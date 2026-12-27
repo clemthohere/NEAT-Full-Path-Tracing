@@ -5,6 +5,7 @@ mod cache;
 mod config;
 mod hardware;
 mod journal;
+mod mods;
 mod native;
 #[cfg(test)]
 mod parity;
@@ -504,6 +505,12 @@ fn main() {
             pc_fix,
             find_saves,
             import_saves,
+            mods::list_mods,
+            mods::set_mod_enabled,
+            mods::install_mods,
+            mods::remove_mod,
+            mods::move_mod,
+            mods::make_mods_folder,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");

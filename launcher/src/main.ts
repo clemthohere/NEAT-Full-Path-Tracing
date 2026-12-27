@@ -82,6 +82,7 @@ import type {
 } from './types'
 import { allowCouch, couchAllowed, couchHints, startCouch } from './couch'
 import { advise, differences, hoverCurve, renderJournal, renderLastSession, type JournalHost } from './journal'
+import { ModsPage } from './mods'
 import { drawPreview } from './preview'
 import { fromCode, OWN, toCode } from './setups'
 import { mountScene, readScene, SCENES, setScene, setSceneStill, type SceneId } from './scene'
@@ -94,6 +95,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Journal', label: 'Journal', icon: icons.spark },
+  { id: 'Mods', label: 'Mods', icon: icons.mods },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
@@ -853,6 +855,8 @@ function getTopbarSubtitle(): string {
     }
     case 'Journal':
       return "How your sessions ran, from the game's own log, and what a changed setting brought."
+    case 'Mods':
+      return 'What others made for the game: add, order, turn on and off.'
     case 'Console':
       return `${logLines.length.toLocaleString()} lines captured`
   }
@@ -3695,6 +3699,9 @@ function renderPane(): void {
     case 'Journal':
       pane.innerHTML = `<div class="journal">${renderJournal(sessions, chosenSession, journalHost())}</div>`
       break
+    case 'Mods':
+      pane.innerHTML = modsPage.render()
+      break
     case 'Runtimes':
       pane.innerHTML = renderRuntimes()
       drawRuntimeProgress()
@@ -3708,6 +3715,26 @@ function renderPane(): void {
 
   updateChrome()
 }
+
+/** Draws the page anew; who uses the keys or a controller stays where they are. */
+function redrawPane(): void {
+  const at = el('pane')?.querySelector<HTMLElement>(':focus')
+  const name = ['aria-label', 'data-action'].find(name => at?.hasAttribute(name))
+  renderPane()
+  if (at && name) el('pane')?.querySelector<HTMLElement>(`[${name}="${CSS.escape(at.getAttribute(name)!)}"]`)?.focus()
+}
+
+const modsPage = new ModsPage({
+  config: () => config,
+  loads: () => config.launch.mods,
+  setLoads: on => setLaunchOptionValue('mods', on),
+  visible: () => tab === 'Mods',
+  redraw: redrawPane,
+  notice: setNotice,
+  esc,
+  formatBytes,
+  icons,
+})
 
 function wireConsoleScroll(): void {
   const output = el('log-console')
@@ -3843,6 +3870,7 @@ async function changePath(key: ShownPath, value: string): Promise<void> {
       runtimesChecked = false
       runtimeRequest++
       void refreshRuntimes(tab === 'Runtimes')
+      void modsPage.opened()
     }
     if (tab === 'Settings') drawSettingsTabContent()
     await refreshReady()
@@ -4389,6 +4417,7 @@ function selectTab(next: Tab, focus = false): void {
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
     if (tab === 'Setup') void refreshSetup()
     if (tab === 'Journal') void refreshSessions()
+    if (tab === 'Mods') void modsPage.opened()
   }
   if (focus) el('tab-' + next)?.focus()
 }
@@ -4666,6 +4695,8 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       updateDismissed = true
       drawUpdateUi()
       break
+    default:
+      await modsPage.action(name)
   }
 }
 
@@ -4909,6 +4940,8 @@ function wireEvents(): void {
         if (canvas) canvas.scrollTop = 0
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
+      } else if (await modsPage.click(button)) {
+        return
       } else if (button.dataset.clearCache) {
         await clearCacheScope(button.dataset.clearCache as CacheScope)
       } else if (button.dataset.link) {
@@ -5000,6 +5033,8 @@ function wireEvents(): void {
       }
     } else if (target instanceof HTMLInputElement && target.id === 'couch-mode') {
       allowCouch(target.checked)
+    } else if (target instanceof HTMLInputElement && modsPage.changed(target)) {
+      return
     } else if (target.dataset.path) {
       void changePath(target.dataset.path as ShownPath, target.value.trim())
     } else if (target.dataset.setting) {
@@ -5238,6 +5273,7 @@ function wireEvents(): void {
 
   window.addEventListener('focus', () => {
     void refreshSettings()
+    void modsPage.focused()
   })
 
   window.setInterval(() => {

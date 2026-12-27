@@ -77,6 +77,11 @@ pub fn pack(root: &Path) -> PathBuf {
     root.join(FOLDER).join(PACK)
 }
 
+/// Where the native program of the release in `root` looks for mods.
+pub fn mods(root: &Path) -> PathBuf {
+    root.join(FOLDER).join("mods")
+}
+
 /// Whether the release in `root` has the native program.
 pub fn present(root: &Path) -> bool {
     let dir = root.join(FOLDER);
