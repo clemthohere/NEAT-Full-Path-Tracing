@@ -155,7 +155,6 @@ pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_w
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
 pub use lower::{host_is_rdna2, set_host_rdna2};
 pub use lower::{direct_tables_asked, direct_tables_enabled, with_direct_tables};
-pub use lower::with_even_noise;
 // 12-20 N5 begin
 /// 12-20. Each native table has one root word. The slot names the title
 /// parameter and dword gives the number of descriptors to check from it.
@@ -394,7 +393,7 @@ pub use shader::{
     SAMPLER_SPACE, SHIFT_PACK_SHIFT, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS,
     SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_STRIDE_CBV, SLOT_TABLES, TABLE_SLOT_MASK,
     USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SRV_SHIFTS,
-    USER_HDR, USER_QUAD_MASK, USER_ZERO, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_WINDOW_NIGHT, VIEW_INTEGER, VIEW_SIGNED,
+    USER_EVEN_NOISE, USER_HDR, USER_QUAD_MASK, USER_ZERO, USER_VIEW_ADDRESS, USER_VIEW_BIAS, USER_WINDOW_NIGHT, VIEW_INTEGER, VIEW_SIGNED,
     VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit,
     view_heap_limit, view_title_limit,
     RING_SIZE, SLOT_RING, SLOT_WORDS,

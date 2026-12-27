@@ -789,6 +789,17 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+### Hair's noise for Ray Reconstruction
+
+The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating
+(interleaved gradient noise, `frac(52.98 * frac(0.0671 * x + 0.00584 * y))`, moved by the number of the frame), which its own smoothing over the frames
+evens out. Ray Reconstruction takes it for detail of the scene and enlarges it: a net of small squares over the hair, 3.7 pixels of the finished picture from
+line to line where that is twice the size of what is drawn. A frozen scene hides most of it, so `docs/scenes/hair-net.txt` lets the world go on.
+So the 14 programs that make hair (`larp-shader`'s `emit/even_noise.rs` names them; `shaders/replace/2d0cace65bc05bb2.pixel.hlsl` is one written by hand)
+have another noise beside the title's: a hash of the pixel, moved on by the golden ratio from frame to frame (`shaders/replace/rr_noise.hlsli`). They take it
+while a word of ours is not 0 (`render/even_noise.rs`), which is while Ray Reconstruction makes the picture. Thousands of other programs use the title's
+noise too, to fade things out or for single rays; no net was seen of theirs.
+
 ### Single bright pixels
 
 Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
@@ -1057,6 +1068,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
+| `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `LARP_PC_RENDER_MICROMAPS=0` | the card is not told where leaves and fences have holes: rays ask the program at each |

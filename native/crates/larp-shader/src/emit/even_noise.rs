@@ -6,12 +6,14 @@
 //! under a net of small squares. The noise here is a hash of the pixel, moved on from frame to frame by the golden ratio: no pattern within a
 //! frame, and as even over a pixel's frames as numbers of one kind can be.
 //!
-//! `shaders/replace/rr_noise.hlsli` has the same for programs written by hand.
+//! The program has both, and takes this one while a word of the host's says so ([`USER_EVEN_NOISE`]): Super Resolution and the title's own
+//! temporal pass get what the title made for them. `shaders/replace/rr_noise.hlsli` has the same for programs written by hand.
 use std::collections::HashMap;
 
-use super::{Bin, Cast, Lower, V, Value, Why};
+use super::super::shader::USER_EVEN_NOISE;
+use super::{Bin, Cast, Lower, Reg, RootType, V, Value, Why, pred};
 use crate::gfx10::{Fields, Operand};
-use crate::ir::{Inst, Program, Reg};
+use crate::ir::{Inst, Program};
 
 /// 52.9829189, 0.06711056, 0.00583715 and 5.588238 as the console code has them.
 const OUTER: u32 = 0x4253_ee82;
@@ -19,21 +21,24 @@ const ALONG_X: u32 = 0x3d89_7143;
 const ALONG_Y: u32 = 0x3bbf_4590;
 const STEP: u32 = 0x40b2_d2d8;
 
-thread_local! {
-    static WANTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Runs `f` with this noise in what is translated on this thread.
-pub fn with_even_noise<T>(f: impl FnOnce() -> T) -> T {
-    struct Back(bool);
-    impl Drop for Back {
-        fn drop(&mut self) {
-            WANTED.set(self.0);
-        }
-    }
-    let _back = Back(WANTED.replace(true));
-    f()
-}
+/// The programs that have it: those that choose which strands of hair a pixel sees and turn the strands' normals, from the way the title
+/// draws them to the G-buffer. (Thousands of others use the title's noise, to fade things out or for single rays; no net was seen of theirs.)
+const PROGRAMS: [u64; 14] = [
+    0x0c03_80d9_ec64_8626, // CS_ResolveToGBufferTiled_6
+    0x0ccc_1487_7cbe_c21e, // _1
+    0x0ce8_8770_4e52_e51d, // PS_HairStrandGBuffer
+    0x1204_a7eb_55bd_b895, // CS_ResolveToMirrorGBuffer
+    0x1c81_6562_6a58_1de4, // CS_ResolveToGBufferTiled_0
+    0x2d0c_ace6_5bc0_5bb2, // PS_HairStrandVBuffer (by hand too: `shaders/replace`)
+    0x4454_eab1_bf64_eca9, // PS_HairStrandGBuffer
+    0x54bc_c847_8432_ba15, // CS_ResolveToGBufferTiled_7
+    0x7383_50c1_a01b_713a, // _3
+    0xa83a_0864_ccef_9b67, // _2
+    0xb6df_66af_105d_8b2d, // CS_VisHair
+    0xd240_837d_597c_e9d1, // CS_ResolveToGBufferTiled_4
+    0xedc4_3d3e_658a_4b9d, // CS_VisHair
+    0xf7fe_cc64_e2b9_8ed5, // CS_ResolveToGBufferTiled_5
+];
 
 /// Where the title's noise is made: its place along both axes, moved by the frame, and the number of the frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,9 +48,9 @@ pub(super) struct Noise {
     frame: Value,
 }
 
-/// The instructions (block, place) of `p` that make the title's noise, if this translation is to have the other.
-pub(super) fn sites(p: &Program) -> HashMap<(usize, usize), Noise> {
-    if WANTED.get() { find(p) } else { HashMap::new() }
+/// The instructions (block, place) of program `hash` that make the title's noise, if it is one of [`PROGRAMS`].
+pub(super) fn sites(p: &Program, hash: u64) -> HashMap<(usize, usize), Noise> {
+    if PROGRAMS.contains(&hash) { find(p) } else { HashMap::new() }
 }
 
 fn find(p: &Program) -> HashMap<(usize, usize), Noise> {
@@ -147,9 +152,9 @@ fn frame_of(made: &HashMap<Value, &Inst>, x: Value, steps: u32) -> Option<Value>
 }
 
 impl Lower<'_> {
-    /// The other noise for the instruction being emitted, if it makes the title's.
-    pub(super) fn even_noise(&mut self) -> Result<Option<V>, Why> {
-        let Some(&Noise { x, y, frame }) = self.noises.get(&self.cur_site) else { return Ok(None) };
+    /// `titles`, what the instruction being emitted makes; where that is the title's noise and the host says so ([`USER_EVEN_NOISE`]), the other.
+    pub(super) fn even_noise(&mut self, titles: V) -> Result<V, Why> {
+        let Some(&Noise { x, y, frame }) = self.noises.get(&self.cur_site) else { return Ok(titles) };
         let c = self.cur;
         let frame = self.float_of(frame)?;
         let step = self.s.m.f32(STEP);
@@ -187,6 +192,63 @@ impl Lower<'_> {
         let word = k(self, Bin::LShr, word, 8);
         let r = self.s.m.cast(c, Cast::UiToFp, word, self.s.t.f32);
         let unit = self.s.m.f32((1.0f32 / 16_777_216.0).to_bits());
-        Ok(Some(self.s.m.bin(c, Bin::Mul, r, unit)))
+        let ours = self.s.m.bin(c, Bin::Mul, r, unit);
+        let wanted = self.host_word(RootType::Other(USER_EVEN_NOISE), 0, 0);
+        let zero = self.s.m.i32(0);
+        let wanted = self.s.m.cmp(c, pred::NE, wanted, zero);
+        Ok(self.s.m.select(c, wanted, ours, titles))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `v_<op> v<to>, <src0>, v<src1>`; VGPR n as src0 is 256 + n, 255 the literal behind the instruction.
+    fn vop2(op: u32, to: u32, src0: u32, src1: u32) -> u32 {
+        op << 25 | to << 17 | src1 << 9 | src0
+    }
+
+    fn fract(to: u32, from: u32) -> u32 {
+        0x7e00_0000 | to << 17 | 0x20 << 9 | (256 + from)
+    }
+
+    /// The title's noise of the pixel (v0, v1) in frame v2, as its compiler writes it, with `outer` in the place of 52.98.
+    fn noise(outer: u32) -> Program {
+        let (add, mul, fmac) = (0x03, 0x07, 0x2b);
+        let code = [
+            vop2(mul, 3, 255, 2),
+            STEP,
+            vop2(add, 4, 256 + 3, 0),
+            vop2(add, 5, 256 + 3, 1),
+            vop2(mul, 5, 255, 5),
+            ALONG_Y,
+            vop2(fmac, 5, 255, 4),
+            ALONG_X,
+            fract(5, 5),
+            vop2(mul, 5, 255, 5),
+            outer,
+            fract(6, 5),
+            0xbf81_0000,
+        ];
+        crate::ir::build(&code.map(u32::to_le_bytes).concat(), false, 8).unwrap()
+    }
+
+    #[test]
+    fn the_titles_noise_is_found_with_its_pixel_and_frame() {
+        let p = noise(OUTER);
+        let insts = &p.blocks[0].insts;
+        let (last, noise) = find(&p).into_iter().next().expect("the noise");
+        assert_eq!((find(&p).len(), last), (1, (0, 7)));
+        let writes = |i: usize| insts[i].writes[0].1;
+        assert_eq!((noise.x, noise.y), (writes(1), writes(2)));
+        assert_eq!(Some(noise.frame), insts[0].read(Reg::V(2)));
+    }
+
+    #[test]
+    fn another_noise_and_other_programs_stay() {
+        assert!(find(&noise(0x4228_0000)).is_empty());
+        assert!(sites(&noise(OUTER), 0x1234).is_empty() && !sites(&noise(OUTER), PROGRAMS[0]).is_empty());
+        assert!(PROGRAMS.is_sorted());
     }
 }
