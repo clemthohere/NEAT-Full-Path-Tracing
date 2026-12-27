@@ -92,12 +92,13 @@ pub(super) struct Underway {
     left: Arc<Left>,
     since: Instant,
     number: u64,
+    lane: usize,
 }
 
 impl Underway {
     /// (The renderer is asked at once where it goes: what a texture is read into is known by its address only until all of it is there.)
     pub(super) fn new(read: Read, left: Arc<Left>) -> Underway {
-        Underway { landing: landing(read.to, read.bytes as usize), read, left, since: Instant::now(), number: 0 }
+        Underway { landing: landing(read.to, read.bytes as usize), read, left, since: Instant::now(), number: 0, lane: URGENT }
     }
 
     /// What it takes of the threads' time, more or less.
@@ -112,7 +113,7 @@ pub(super) const SOON: usize = 1;
 pub(super) const SOMETIME: usize = 2;
 
 /// The reads nobody has begun yet, by how urgent they are. Each kind pays for what it takes, the more urgent ones less, and the one that has paid
-/// least is next.
+/// least is next. So those that wait at the same time are never further apart than one read costs.
 #[derive(Default)]
 struct Lanes {
     waiting: [VecDeque<Underway>; 3],
@@ -123,6 +124,11 @@ impl Lanes {
     const PRICE: [u64; 3] = [1, 4, 16];
 
     fn add(&mut self, lane: usize, reads: impl Iterator<Item = Underway>) {
+        // (What was paid counts only among those that waited then. A game's worth of loading later, whoever had taken more of it would wait
+        // for as much of the others' as that was: urgent ones behind half a gigabyte of the rest.)
+        if self.waiting.iter().all(VecDeque::is_empty) {
+            self.paid = [0; 3];
+        }
         // (One that had nothing to do cannot save up for later.)
         if self.waiting[lane].is_empty()
             && let Some(least) = (0..3).filter(|&other| !self.waiting[other].is_empty()).map(|other| self.paid[other]).min()
@@ -182,8 +188,8 @@ struct Counts {
     kept: AtomicU64,
     reading: AtomicU64,
     unpacking: AtomicU64,
-    /// The longest a read has waited for its turn, in microseconds.
-    waited: AtomicU64,
+    /// The longest a read of each kind has waited for its turn, in microseconds.
+    waited: [AtomicU64; 3],
     failed: AtomicU64,
 }
 
@@ -267,6 +273,7 @@ impl Reads {
             let mut places = lock(&self.places);
             for (underway, number) in reads.iter_mut().zip(first..) {
                 underway.number = number;
+                underway.lane = lane;
                 if matches!(underway.landing, Landing::There) {
                     places.add(underway.read.to, number, underway.read.bytes as usize);
                 }
@@ -290,7 +297,7 @@ impl Reads {
                     lanes = self.more.wait(lanes).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            self.counts.waited.fetch_max(next.since.elapsed().as_micros() as u64, Relaxed);
+            self.counts.waited[next.lane].fetch_max(next.since.elapsed().as_micros() as u64, Relaxed);
             self.finish(next, &mut room);
         }
     }
@@ -465,16 +472,17 @@ pub(super) fn line() -> String {
     let Some(reads) = READS.get() else { return "files: none yet".into() };
     let take = |count: &AtomicU64| count.swap(0, Relaxed);
     let (counts, mb) = (&reads.counts, |bytes: u64| bytes as f64 / (1 << 20) as f64);
+    // (Urgent ones, those of soon, the rest.)
+    let [urgent, soon, sometime] = counts.waited.each_ref().map(|waited| take(waited) / 1000);
     let waiting: usize = lock(&reads.lanes).waiting.iter().map(VecDeque::len).sum();
     format!(
-        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed; {}",
+        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept; {} ms reading, {} ms unpacking, {urgent}, {soon} and {sometime} ms the longest waits, {waiting} waiting, {} tried again, {} failed; {}",
         take(&counts.reads),
         mb(take(&counts.stored)),
         mb(take(&counts.bytes)),
         take(&counts.kept),
         take(&counts.reading) / 1000,
         take(&counts.unpacking) / 1000,
-        take(&counts.waited) / 1000,
         super::files::AGAIN.load(Relaxed),
         take(&counts.failed),
         reads.store.as_ref().map_or_else(|| "nothing is kept".into(), Store::line),
