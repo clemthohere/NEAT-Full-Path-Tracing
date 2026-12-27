@@ -288,6 +288,27 @@ pub struct Config {
     pub theme: Theme,
 }
 
+/// What [`Config::open`] found.
+pub struct Opened {
+    pub config: Config,
+    /// What the player has to know of it.
+    pub notice: Option<String>,
+    /// The file that is there could be neither read nor copied: nothing may be written over it.
+    pub unkept: bool,
+}
+
+/// Reads a file that a scanner or a backup may have open for a moment.
+fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match fs::read(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound && tries < 10 => std::thread::sleep(std::time::Duration::from_millis(50)),
+            done => return done,
+        }
+        tries += 1;
+    }
+}
+
 impl Config {
     pub fn initial(base: &Path) -> Self {
         let from_env = |key| {
@@ -344,11 +365,32 @@ impl Config {
         }
     }
 
+    /// The config to begin with, whatever is in the file. One that cannot be read is kept first, for the next change is written in its place.
+    pub fn open(base: &Path) -> Opened {
+        let error = match Self::load(base) {
+            Ok(config) => return Opened { config, notice: None, unkept: false },
+            Err(error) => error,
+        };
+        let kept = Self::keep(base);
+        let fate = match &kept {
+            Ok(Some(copy)) => format!("What stood there is kept in {}.", copy.display()),
+            Ok(None) => String::new(),
+            Err(why) => format!("Nothing is saved for as long as it cannot be copied either ({why:#})."),
+        };
+        let notice = format!("{error:#}\nThe launcher begins with the paths and options of a new installation. {fate}");
+        Opened { config: Self::initial(base), notice: Some(notice), unkept: kept.is_err() }
+    }
+
+    /// Keeps the file that is there beside it.
+    pub fn keep(base: &Path) -> Result<Option<PathBuf>> {
+        settings::keep_copy(&base.join("launcher-config.json"), "broken")
+    }
+
     pub fn load(base: &Path) -> Result<Self> {
         let path = base.join("launcher-config.json");
-        match fs::read(&path) {
+        match read_patiently(&path) {
             Ok(bytes) => {
-                let mut config: Self = serde_json::from_slice(&bytes)
+                let mut config: Self = serde_json::from_str(settings::text_of(bytes).trim_start_matches('\u{feff}'))
                     .with_context(|| format!("Reading {}", path.display()))?;
                 let beside = env::current_exe()
                     .ok()
@@ -926,6 +968,53 @@ mod tests {
             fs::read(old_title.join("saves").join("slot1.bin")).unwrap(),
             b"save-data"
         );
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_kept_before_another_takes_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("launcher-config.json");
+        let mut config = Config::default();
+        config.paths.data_dir = dir.path().join("größer");
+        config.save(dir.path()).unwrap();
+        let good = fs::read_to_string(&file).unwrap();
+        // As Notepad may save it, that is no other text.
+        for bytes in [format!("\u{feff}{good}").into_bytes(), good.chars().map(|c| c as u8).collect()] {
+            fs::write(&file, bytes).unwrap();
+            let opened = Config::open(dir.path());
+            assert!(opened.config == config && opened.notice.is_none() && !opened.unkept);
+        }
+        // In use for a moment is no reason to begin anew.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+            assert!(fs::read(&file).is_err());
+            let holder = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                drop(held);
+            });
+            assert_eq!(Config::load(dir.path()).unwrap(), config);
+            holder.join().unwrap();
+        }
+
+        let broken = good.replace("\"closeOnLaunch\": true", "\"closeOnLaunch\": \"yes\"");
+        assert_ne!(broken, good);
+        fs::write(&file, &broken).unwrap();
+        let copy = dir.path().join("launcher-config.json.broken");
+        for _ in 0..2 {
+            let opened = Config::open(dir.path());
+            assert!(opened.notice.unwrap().contains(copy.to_str().unwrap()) && !opened.unkept);
+            assert_eq!(opened.config.paths.data_dir, Config::initial(dir.path()).paths.data_dir);
+        }
+        Config::open(dir.path()).config.save(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), broken);
+        assert!(!dir.path().join("launcher-config.json.broken2").exists());
+
+        // What cannot be copied either is not written over. (A folder is as good as a file that is not ours to read.)
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(Config::open(dir.path()).unkept);
     }
 
     #[test]

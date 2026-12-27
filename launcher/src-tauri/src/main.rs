@@ -19,7 +19,10 @@ mod updater;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 use anyhow::{Context, Result, ensure};
@@ -33,6 +36,8 @@ struct Launcher {
     base: PathBuf,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
+    /// The config that is there could be neither read nor copied.
+    config_unkept: Arc<AtomicBool>,
     runner: process::Runner,
 }
 
@@ -57,10 +62,8 @@ struct Bootstrap {
 
 #[tauri::command]
 fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
-    let (config, notice) = match Config::load(&state.base) {
-        Ok(config) => (config, None),
-        Err(error) => (Config::initial(&state.base), Some(format!("{error:#}"))),
-    };
+    let config::Opened { config, notice, unkept } = Config::open(&state.base);
+    state.config_unkept.store(unkept, Relaxed);
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         updates_enabled: !updater::REPO.is_empty(),
@@ -109,7 +112,14 @@ fn check_path(key: String, path: PathBuf) -> Reply<()> {
 #[tauri::command]
 fn save_config(state: State<'_, Launcher>, config: Config) -> Reply<()> {
     let _lock = state.settings_io.lock().unwrap();
-    reply(config.save(&state.base))
+    reply((|| {
+        if state.config_unkept.load(Relaxed) {
+            // (It may be free by now.)
+            Config::keep(&state.base).context("Not saved: the launcher-config.json that is there can be neither read nor copied")?;
+            state.config_unkept.store(false, Relaxed);
+        }
+        config.save(&state.base)
+    })())
 }
 
 #[tauri::command]
@@ -463,6 +473,7 @@ fn main() {
                 base,
                 operations: Arc::default(),
                 settings_io: Arc::default(),
+                config_unkept: Arc::default(),
                 runner: process::Runner::default(),
             });
             let window = &app.config().app.windows[0];
