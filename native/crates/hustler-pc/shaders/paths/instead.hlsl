@@ -91,7 +91,13 @@ void putLight(uint3 id : SV_DispatchThreadID)
     if (giFlags.Load(int3(id.xy, 0)).y & 8u)
     {
         float3 behind = tight ? unpack9e5(asuint(thruPacked[id.xy].x)) : thruFloat[id.xy].rgb;
-        if (sorts.Load(int3(id.xy, 0)).y & 8u) world.Store(OFF_LEAF + ((id.y >> 3) * ((full.x + 7u) >> 3) + (id.x >> 3)) * 4u, world.Load(0));
+        if (sorts.Load(int3(id.xy, 0)).y & 8u)
+        {
+            // (What is solid says so only where no plant was within the last frames: that is known by some of its pixels.)
+            uint tile = OFF_LEAF + ((id.y >> 3) * ((full.x + 7u) >> 3) + (id.x >> 3)) * 4u, had = world.Load(tile), now = world.Load(0), was;
+            bool solid = (world.Load(OFF_SUN + (id.y * full.x + id.x) * 4u) & IS_SOLID) != 0u;
+            if (!solid || !(had & 1u) || now - (had >> 1) >= 4u) world.InterlockedMax(tile, now << 1 | (solid ? 0u : 1u), was);
+        }
         uint v = skin ? 0xffffffffu : beside;
         // Not known before this frame: about what comes to its front.
         float3 far_ = v != 0xffffffffu ? unpack9e5(v) : cut() & 5u ? 0.6 * ours : behind;
