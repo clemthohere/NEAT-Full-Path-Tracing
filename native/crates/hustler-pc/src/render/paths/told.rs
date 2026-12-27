@@ -119,7 +119,7 @@ fn say(words: &[u32]) {
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
-    let unknown: Vec<usize> = (0..512).filter(|n| word(PATH + 1088 + n / 32 * 4) >> (n % 32) & 1 != 0).collect();
+    let numbers = |at: usize| (0..512).filter(|n| word(at + n / 32 * 4) >> (n % 32) & 1 != 0).collect::<Vec<usize>>();
     // Of a kilometre of air, red, green and blue ("airKnown").
     let air = |at: usize| [word(at) as u16, (word(at) >> 16) as u16, word(at + 4) as u16].map(half);
     let taken: u32 = (0..32).map(|i| word(PATH + 4 * i).count_ones()).sum();
@@ -140,7 +140,9 @@ fn say(words: &[u32]) {
         water = ?[word(PATH + 460), word(PATH + 500)],
         air_near = ?air(2196),
         air_far = ?air(2208),
-        materials_without_a_rule = ?unknown,
+        materials_without_a_rule = ?numbers(PATH + 1088),
+        // (OFF_SHINES: in the last picture, where a mirror asked it.)
+        materials_that_shone = ?numbers(2304),
         "path tracing: what it found"
     );
     met(words);
