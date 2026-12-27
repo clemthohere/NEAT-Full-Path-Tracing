@@ -266,6 +266,10 @@ export interface BindingsPayload {
   path: string
   exists: boolean
   bindings: Bindings
+  /** The lines that the game does not understand and leaves out. */
+  wrong: string[]
+  /** After a reset: the file that has what was there before. */
+  kept: string | null
 }
 
 export interface SetupCheck {

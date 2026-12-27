@@ -7,11 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::{
+    bindings::{self, ACTION_KEYS, KEY_NAMES, ONE_KEY},
     config::Config,
     settings::{Page, SETTINGS},
 };
 
 const NATIVE_PRESETS: &str = include_str!("../../../native/crates/hustler-pc/src/settings/mod.rs");
+const NATIVE_KEYS: &str = include_str!("../../../native/crates/hustler-input/src/mnk.rs");
 
 /// Launch options that have no row on purpose: `resolution` is a setting's row, `rainFix` was one; the rest is the compatibility layer's and does nothing in
 /// the native program, or holds what was typed into the file by hand.
@@ -159,4 +161,91 @@ fn console_presets_are_the_programs() {
         let ours = part(&text, &format!("\n    id: '{}'", quoted("name")), "settings: {");
         assert!(ours.contains(&format!("console: '{}'", quoted("console"))), "{name}");
     }
+}
+
+/// What stands between double quotes.
+fn quoted(text: &str) -> Vec<&str> {
+    text.split('"').skip(1).step_by(2).collect()
+}
+
+#[test]
+fn a_new_file_for_the_keys_is_the_games_own() {
+    let native = NATIVE_KEYS.replace("\r\n", "\n");
+    assert_eq!(part(&native, "const DEFAULT_BINDINGS_INI: &str = \"\\\n", "\";"), bindings::DEFAULT_INI);
+    let (all, wrong) = bindings::parse(bindings::DEFAULT_INI);
+    assert!(wrong.is_empty(), "{wrong:?}");
+    // What an action has in a file that does not name it is what a new file says too.
+    for (action, key) in ONE_KEY {
+        assert_eq!(all.keys[*action], [*key], "{action}");
+    }
+}
+
+#[test]
+fn the_launcher_knows_the_keys_by_the_games_names() {
+    let native = NATIVE_KEYS.replace("\r\n", "\n");
+    let number = |text: &str| match text.trim().trim_end_matches(',') {
+        name if name.starts_with("WHEEL_") => part(&native, &format!("const {name}: u8 = 0x"), ";").to_owned(),
+        hex if hex.starts_with("0x") => hex[2..].to_owned(),
+        number => format!("{:X}", number.parse::<u8>().unwrap()),
+    };
+    let number = |text: &str| u8::from_str_radix(&number(text), 16).unwrap();
+    let read = part(&native, "fn key(name: &str) -> Option<u8> {", "\n}\n");
+    let theirs: BTreeMap<String, u8> = read
+        .lines()
+        .filter(|line| line.trim_start().starts_with('"'))
+        .filter_map(|line| line.split_once("=>"))
+        .flat_map(|(names, code)| quoted(names).into_iter().map(move |name| (name.to_owned(), code)))
+        .map(|(name, code)| (name, number(code)))
+        .collect();
+    let ours = KEY_NAMES.iter().flat_map(|(code, names)| names.iter().map(|name| (name.to_ascii_uppercase(), *code))).collect();
+    assert_eq!(theirs, ours);
+    // And the launcher writes them as the game does.
+    let written = part(&native, "pub fn vk_name(vk: u8) -> String {", "\n}\n");
+    let mut count = 0;
+    for (code, name) in written.lines().filter_map(|line| line.strip_suffix(".to_owned(),")?.split_once("=>")) {
+        assert_eq!(bindings::normalize_key(quoted(name)[0]).unwrap(), quoted(name)[0]);
+        assert_eq!(KEY_NAMES.iter().find(|(ours, _)| *ours == number(code)).unwrap().1[0], quoted(name)[0]);
+        count += 1;
+    }
+    assert!(count > 40, "{count}");
+}
+
+#[test]
+fn every_action_of_the_game_has_a_row_with_the_room_it_has() {
+    let native = NATIVE_KEYS.replace("\r\n", "\n");
+    let controls = part(&native, "pub const CONTROLS: &[ControlMeta] = &[", "\n];");
+    let mut theirs = BTreeSet::new();
+    for control in controls.split("ControlMeta { key: ").skip(1) {
+        let (names, _) = control.split_once(", label:").unwrap();
+        let names = quoted(names);
+        theirs.insert(names[0]);
+        for name in &names {
+            assert_eq!(bindings::canonical(name), Some(names[0]), "{name}");
+        }
+    }
+    assert_eq!(theirs, ACTION_KEYS.iter().copied().collect());
+
+    // The names in the game's own reader, line by line, and which of them have room for one key.
+    let reader = part(&native, "fn decode_bindings(file: &str) -> Decoded {", "\n}\n");
+    let mut one_key = BTreeSet::new();
+    for branch in reader.split("\n            if out.").skip(1) {
+        let (names, does) = branch.split_once(" {\n").unwrap();
+        let known: BTreeSet<_> = quoted(names).into_iter().map(|name| bindings::canonical(name).unwrap_or_else(|| panic!("{name} is new"))).collect();
+        assert_eq!(known.len(), 1, "{names}");
+        if does.contains("= single()?") {
+            one_key.extend(known);
+        }
+    }
+    assert_eq!(one_key, ONE_KEY.iter().map(|(action, _)| *action).collect());
+
+    let text = controls_of_keys();
+    let rows: Vec<&str> = text.split("{ key: '").skip(1).collect();
+    let action = |row: &&str| ACTION_KEYS.iter().copied().find(|action| row.starts_with(&format!("{action}'")));
+    assert_eq!(rows.len(), ACTION_KEYS.len());
+    assert_eq!(rows.iter().filter_map(action).collect::<BTreeSet<_>>(), theirs);
+    assert_eq!(rows.iter().filter(|row| row.lines().next().unwrap().contains("oneKey: true")).filter_map(action).collect::<BTreeSet<_>>(), one_key);
+}
+
+fn controls_of_keys() -> String {
+    part(&controls(), "export const keybindGroups: KeybindGroupMeta[] = [", "\n]\n").to_owned()
 }
