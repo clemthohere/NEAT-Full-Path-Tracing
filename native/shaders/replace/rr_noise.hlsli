@@ -1,8 +1,9 @@
 // Noise for what DLSS Ray Reconstruction makes the picture of, in place of the title's interleaved gradient noise
 // (frac(52.9829189 * frac(dot(pixel + 5.588238 * frame, float2(0.06711056, 0.00583715))))). That is a grating, which Ray Reconstruction takes for
-// detail of the scene and enlarges: a net of small squares, most of all over hair. Here every pixel has a number of its own (PCG's hash), moved on
+// detail of the scene and enlarges: a net of small squares, most of all over hair. Here every pixel has a number of its own (PCG's hash:
+// Melissa O'Neill's, as in Mark Jarzynski and Marc Olano, "Hash Functions for GPU Rendering", 2020), moved on
 // from frame to frame by the golden ratio: no pattern within a frame, and even over a pixel's frames.
-// larp-shader's emit/even_noise.rs puts the same into translated programs (there `half_pixel` is in halves of a pixel too).
+// larp-shader's emit/even_noise.rs puts the same into translated programs.
 #ifndef RR_NOISE_HLSLI
 #define RR_NOISE_HLSLI
 

@@ -798,15 +798,28 @@ line to line where that is twice the size of what is drawn. A frozen scene hides
 So the 14 programs that make hair (`larp-shader`'s `emit/even_noise.rs` names them; `shaders/replace/2d0cace65bc05bb2.pixel.hlsl` is one written by hand)
 have another noise beside the title's: a hash of the pixel, moved on by the golden ratio from frame to frame (`shaders/replace/rr_noise.hlsli`). They take it
 while a word of ours is not 0 (`render/even_noise.rs`), which is while Ray Reconstruction makes the picture. Thousands of other programs use the title's
-noise too, to fade things out or for single rays; no net was seen of theirs.
+noise too, to fade things out or for single rays; no net was seen of theirs. `set hair_noise off` in a scene is the title's way, `LARP_HAIR_NOISE=0` always.
+
+### The light from all around
+
+Light that comes from everywhere (`2dc364df5d3278b8` takes it from the title's probes, `117143a278e9a631` says how much a pixel sees of what is around it)
+is noise in one frame, and `34fb51b8a0312e82` mixes it with that of up to 15 frames before. Nothing smooths it behind that. The title takes the history away
+where a pixel's occlusion differs from the last frame's, for things that move. But beside a pole, along a window's frame, at a curtain's side, one frame's
+occlusion is off by as much as that test looks for: in a frozen room the history was 15 frames long on open walls and 1 to 10 there, and that light changed by
+half from frame to frame beside the shower's pole. In the shade nothing else lights a surface, so all of it flashed. While Ray Reconstruction makes the picture,
+a word of ours (`steady_light.rs`) has the program ask the occlusion's smoothed cells of 8 x 8 pixels instead, and look around for a surface it does not find
+where it was. `set steady_light off` in a scene is the title's way, `LARP_STEADY_LIGHT=0` always.
 
 ### Single bright pixels
 
 Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
 window from a dim room's wall, it shows that pixel as it is: dots and specks that come and go. So the pass that makes its inputs (`rr_decode.hlsl`) holds such pixels
 down first, up to 40 m away. On the ground one is no brighter than the second brightest beside it or four times the mean around it (`without_dot`). On every other
-surface that is not smooth, up to three pixels of 5 x 5 that stand out are held to four times what the darker ones have, and what they had more goes to all 25
-(`without_specks`): it is light the wall does mirror, and without it walls near a window would be darker. Five and more are the edge of a real light and stay.
+surface that is not smooth, what stands out in 5 x 5 pixels is noise unless its shape is a line or an edge or it is half of them (`without_specks`). Up to 8 m away twice
+the darker ones stands out, from 16 m on four times. Up to three such pixels are held to what is beside them and the rest of their light is lost: shared out it drew
+squares of 5 x 5, for a lamp or a raindrop is hundreds of times as bright as a dark wall. More of them, the sheen of a window that some of the rays find, are held to
+the limit and give some to those around, so that the sheen does not end where its rays get few. What is drawn in front of a wall is not known here: of rain the
+streaks stay, being lines, and single drops go.
 The mask that keeps single bright pixels from the denoiser is made from the held colour. `set dots` in a scene turns it off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 
@@ -1067,6 +1080,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_SECONDARY_MIP_BIAS=0` | what the engine asks for while the picture is enlarged is not looked at (textures a level or two too soft) |
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
+| `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
 | `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |

@@ -1,17 +1,18 @@
 # White specks on the walls of a dim bathroom (Clem's picture of 27 December, the motel): one ray in some hundred of what the paint mirrors meets a
-# bright window, and Ray Reconstruction shows such a pixel as it is. In play a wall's bright pixels are held down and their light goes to the 25 pixels
-# around (shaders/rr_decode.hlsl, without_specks). Every cause there could be has its picture here. As Clem played:
+# bright window, and Ray Reconstruction shows such a pixel as it is. In play a wall's bright pixels are held down to what is beside them, and clusters
+# give some of their light to the pixels around (shaders/rr_decode.hlsl, without_specks). Every cause there could be has its picture here. As Clem played:
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
 #   first, -first-play       right behind the cut to the camera, as before and as in play: is it only light that has not come together yet?
 #   specks-1, specks-2       as before, seconds apart in a still world: single rays change place, paint does not
 #   play                     as in play now
-#   held                     held down only, the light is lost: is the wall darker than in specks and play?
-#   tight, wide              2.5 and 8 times what is around it, not 4
+#   held                     clusters give nothing: are soft reflections on the tiles smaller than in play?
+#   tight, wide              a pixel stands out from 1.5 and 3.3 times what is around it, not from 2 (`set dots` 2.5 and 8; 4 in play)
 #   no-rr                    the engine's own smoothing: what the wall is to look like
 #   game-rays                as before, but what the picture itself shows is mirrored without a ray: other specks say it is the reflections
 #   moving, moving-play      time runs
-#   pan-specks, -play, -held right behind a turn of the camera by ten degrees in 24 frames: does what goes to the pixels around show as soft patches,
-#                            and are those gone where the light is only held down (held)?
+#   pan-specks, -play, -held right behind a turn of the camera by ten degrees in 24 frames: does what goes to the pixels around show as soft patches or
+#                            squares, and are those gone where the light is only held down (held)?
+#   r-specks, r-play         the bedroom: its ceiling
 #   b-...                    the same in the bathroom beside it. night: its lamps, 22:00
 # Count, on painted walls and tiles: pixels over 1.5 times the median of the 15 x 15 around them. None are to be left in the -play ones beyond what no-rr
 # has. To stay within 2 of 100 from specks to play: the mean of the wall; and the lettering, the taps' glints, the edges of light as they are.
@@ -225,6 +226,17 @@ set ray_reconstruction off
 wait 5
 shot a-no-rr
 set ray_reconstruction on
+freeze off
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 10
+freeze on
+ready 60
+wait 4
+shot r-specks
+set dots off
+wait 4
+shot r-play
+set dots on
 freeze off
 camera -5369.47 3480.82 67.41 -10 40 65
 wait 10

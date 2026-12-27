@@ -2,7 +2,7 @@
 use super::super::micromaps::Moved;
 use super::super::micromaps_bake::RECORD;
 use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
-use super::super::{records, tape};
+use super::super::{pictures, records, tape};
 use super::*;
 
 /// Room for builds to work in, at first. A build that needs more gets it.
@@ -253,6 +253,14 @@ impl Recorder {
                     let mut instances = vec![0u8; 64 * job.of.count as usize];
                     if r.space.read(r.space.title_address(job.of.at), instances.as_mut_ptr(), instances.len() as u64) {
                         listing::lay(format!("-top-{:x}.bin", job.to), instances);
+                    }
+                }
+            }
+            if pictures::filming() {
+                for job in jobs.iter().filter(|j| j.of.kind == TOP) {
+                    let mut instances = vec![0u8; 64 * job.of.count as usize];
+                    if r.space.read(r.space.title_address(job.of.at), instances.as_mut_ptr(), instances.len() as u64) {
+                        pictures::film_list(job.to, &instances);
                     }
                 }
             }

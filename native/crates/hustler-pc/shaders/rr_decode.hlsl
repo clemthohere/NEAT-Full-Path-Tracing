@@ -16,7 +16,7 @@ cbuffer Constants : register(b0)
     float3 camera_up;
     float projection_y;
     float3 camera_forward;
-    float dot_share;            // of what is taken from a wall's bright pixels, how much the pixels around get
+    float dot_share;            // of what clusters of bright pixels on a wall may give to those around, how much they do
     // The last frame's camera axes in the world, w: this frame's eye along each
     // (a point x from this frame's eye is at dot(axis, x) + w in the last frame's view).
     float4 previous_right;
@@ -573,13 +573,20 @@ float3 without_dot(int2 at, float3 light)
 
 // Specks: the same on every other surface, such as the paint of a dim room's wall, where one ray in
 // some hundred meets a bright window. A surface that is not smooth (SPECK_ROUGH) shows no mirror image
-// as small as a pixel, so up to three pixels of the 5 x 5 around that stand out (dot_times what those
-// up to the mean have) are noise: they are held to that, and what they had more goes to all 25 alike,
-// for it is light that the wall does mirror. Five and more are the edge or the line of a real light,
-// and stay. Only pixels of the same surface count, and with too few of those (SPECK_SAME) it is a rim,
-// a wire or a thing of its own. Paint that is brighter than what is around it may be brighter by as much.
+// as small as a pixel, so what stands out in the 5 x 5 around is noise, unless its shape is that of a line
+// or an edge (shape_of), or half of the pixels do: then it is a real light, and stays.
+// Up to three such pixels are held to what the surface has beside them (SPECK_HELD), and what they had more
+// is lost: one can be hundreds of times as bright (a lamp, a raindrop in front of the wall), and given to
+// those around it, it would draw a square. More of them are a soft sheen that few rays find, or a crease that
+// glitters: held to the limit, they give to those around what all but the three brightest speak for, from five on.
+// Up close (SPECK_NEAR, in metres) the limit is a third as far above the surface as dot_times: Ray Reconstruction shows
+// a speck of twice its surroundings, too. Farther away a pixel can be a thing of its own. Only pixels of the
+// same surface count, and with too few of those (SPECK_SAME) it is a rim, a wire or a thing of its own.
+// Paint that is brighter than what is around it may be brighter by as much.
 #define SPECK_ROUGH 0.1
 #define SPECK_SAME 12.0
+#define SPECK_HELD 1.25
+#define SPECK_NEAR float2(8.0, 16.0)
 float3 light_at(int2 q)
 {
     float4 c = color_in.Load(int3(clamp(q, int2(0, 0), int2(int(width) - 1, int(height) - 1)), 0));
@@ -594,20 +601,35 @@ float gives_back(int2 q)
     return max(a.r, max(a.g, a.b)) + 0.02;
 }
 
-// Whether the pixel q is of the surface at `place` (from the eye), about as rough and facing the same way.
+// Whether the pixel q is of the surface at `place` (from the eye). Its relief may turn it by up to 60 degrees:
+// the creases of cloth and the dirt on it glitter most.
 bool same_surface(int2 q, float3 place, float z, float3 normal, float rough)
 {
     bool there = all(q >= 0) && q.x < int(width) && q.y < int(height);
     float zq = linear_depth(depth_in.Load(int3(q, 0)));
     float4 t = normals_in.Load(int3(q, 0));
-    float off = dot(normal, zq * ray_at(float2(q) + 0.5) - place);
-    return there && zq > 0.0 && abs(off) < 0.005 + 0.01 * z && abs(1.0 - t.x - rough) < 0.2 && dot(oct24(t), normal) > 0.9;
+    float off = dot(normal, zq * ray_at(float2(q) + 0.5) - place), rq = 1.0 - t.x;
+    return there && zq > 0.0 && abs(off) < 0.005 + 0.01 * z && rq > SPECK_ROUGH && abs(rq - rough) < 0.5 && dot(oct24(t), normal) > 0.5;
+}
+
+// 1 where the pixels set in `on` (5 x 5, a bit each, row by row) are lines or areas, 0 where they lie about: in a line
+// nearly each has its next in one of the four directions, or in two beside each other if it is a slanted one.
+float shape_of(uint on, float many)
+{
+    float4 pairs = float4(countbits(on & (on >> 1) & 0x0f7bdefu), countbits(on & (on >> 6) & 0x0f7bdefu),
+                          countbits(on & (on >> 5)), countbits(on & (on >> 4) & 0x1ef7bdeu)) / many;
+    float4 both = pairs + pairs.yzwx;
+    float one = max(max(pairs.x, pairs.y), max(pairs.z, pairs.w)), two = max(max(both.x, both.y), max(both.z, both.w));
+    return max(saturate((one - 0.5) / 0.15), saturate((two - 0.7) / 0.1));
 }
 
 float3 without_specks(int2 at, float3 light, float3 place, float z, float3 normal, float rough)
 {
     float own = max(light.x, max(light.y, light.z)), sum = own, top = own, many = 0.0;
-    float own_back = 0.0, paint = 0.0;
+    float far = smoothstep(SPECK_NEAR.x, SPECK_NEAR.y, z);
+    float times = lerp(1.0 + (dot_times - 1.0) / 3.0, dot_times, far);
+    float own_back = 0.0, paint = 0.0, low = 0.0, lows = 0.0;
+    float3 tops = float3(own, 0.0, 0.0); // the three brightest of the surface
     float bright[24], back[24];
     float3 result = light;
     uint i;
@@ -618,7 +640,14 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
         sum += bright[i];
         top = max(top, bright[i]);
     }
-    [branch] if (top > dot_times * sum / 25.0)
+    // (Whether anything stands out at all: most pixels are done here.)
+    [loop] for (i = 0u; i < 24u; ++i)
+    {
+        float dark = bright[i] * 25.0 <= sum ? 1.0 : 0.0;
+        low += bright[i] * dark;
+        lows += dark;
+    }
+    [branch] if (top * max(lows, 1.0) > times * low)
     {
         own_back = gives_back(at);
         paint = own_back;
@@ -633,13 +662,16 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
                 paint += back[i];
                 sum += bright[i];
                 many += 1.0;
+                float v = bright[i];
+                tops = v > tops.x ? float3(v, tops.xy) : v > tops.y ? float3(tops.x, v, tops.y) : float3(tops.xy, max(tops.z, v));
             }
         }
     }
     [branch] if (many >= SPECK_SAME)
     {
         float mean = sum / many;
-        float lows = own <= mean ? 1.0 : 0.0, low = own * lows;
+        lows = own <= mean ? 1.0 : 0.0;
+        low = own * lows;
         paint /= many;
         [loop] for (i = 0u; i < 24u; ++i)
         {
@@ -649,21 +681,39 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
                 lows += 1.0;
             }
         }
-        float most = dot_times * low / max(lows, 1.0);
-        float left = min(1.0, most * max(1.0, own_back / paint) / max(own, 1e-6));
-        float found = left < 1.0 ? 1.0 : 0.0;
-        float3 over = light * (1.0 - left);
+        low /= max(lows, 1.0);
+        float most = times * low;
+        float may_give = dot_share * dot_times * max((sum - tops.x - tops.y - tops.z) / (many - 3.0) - low, 0.0);
+        float own_paint = max(1.0, own_back / paint);
+        bool stands_out = own > most * own_paint;
+        float found = stands_out ? 1.0 : 0.0;
+        uint on = stands_out ? 1u << 12 : 0u;
+        float own_more = stands_out ? own - most * own_paint : 0.0;
+        // What each gives is more for the nearer ones, 9 parts for itself down to 1 for a corner.
+        float parts = 9.0;
+        float3 given = light * (9.0 * min(own_more, may_give) / max(own, 1e-6));
         [loop] for (i = 0u; i < 24u; ++i)
         {
-            float may = most * max(1.0, back[i] / paint);
-            [branch] if (back[i] > 0.0 && bright[i] > may)
+            [branch] if (back[i] > 0.0)
             {
-                over += light_at(at + AROUND[i]) * (1.0 - may / bright[i]);
-                found += 1.0;
+                float part = float((3 - abs(AROUND[i].x)) * (3 - abs(AROUND[i].y)));
+                float more = bright[i] - most * max(1.0, back[i] / paint);
+                parts += part;
+                [branch] if (more > 0.0)
+                {
+                    given += light_at(at + AROUND[i]) * (part * min(more, may_give) / bright[i]);
+                    found += 1.0;
+                    on |= 1u << uint(AROUND[i].y * 5 + AROUND[i].x + 12);
+                }
             }
         }
-        float noise = saturate(0.5 * (5.0 - found * 25.0 / many));
-        result = lerp(light, light * left + over * (dot_share / many), noise);
+        float dense = found * 25.0 / many;
+        float single = saturate((4.5 - dense) / 1.5);
+        float noise = saturate((13.0 - dense) / 3.0) * (dense > 3.01 ? 1.0 - shape_of(on, found) : 1.0);
+        float held = low * own_paint * lerp(times, lerp(min(SPECK_HELD, times), times, far), single);
+        float left = stands_out ? min(1.0, held / own) : 1.0;
+        if (found > 0.0)
+            result = lerp(light, light * left + given * (saturate((dense - 4.0) / 3.0) / parts), noise);
     }
     return result;
 }

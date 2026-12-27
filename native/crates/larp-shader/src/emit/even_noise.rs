@@ -173,7 +173,7 @@ impl Lower<'_> {
             let k = l.s.m.i32(k);
             l.s.m.bin(c, op, v, k)
         };
-        // PCG's hash (RXS M XS, 32 bits) of the pixel
+        // PCG's hash (Melissa O'Neill's RXS M XS, 32 bits, as Mark Jarzynski and Marc Olano use it in "Hash Functions for GPU Rendering", 2020)
         let y = k(self, Bin::Shl, y, 16);
         let key = self.s.m.bin(c, Bin::Add, x, y);
         let key = k(self, Bin::Mul, key, 747_796_405);

@@ -66,6 +66,8 @@ enum Step {
     Wait(u128),
     Ready(u128),
     Shot(String),
+    /// Every frame of a stretch, so many, none left out ([`crate::render::pictures`]).
+    Film(String, u32),
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
@@ -85,6 +87,9 @@ const MIRROR_TREES: &str = "mirror_trees";
 const TIMECYCLE: &str = "timecycle";
 const WET: &str = "wet";
 const DOTS: &str = "dots";
+const RAW_SHADOWS: &str = "raw_shadows";
+const STEADY_LIGHT: &str = "steady_light";
+const HAIR_NOISE: &str = "hair_noise";
 
 /// The keys a scene can press, by name.
 const KEYS: [(&str, u8); 12] = [
@@ -211,6 +216,14 @@ fn step(words: &[&str]) -> Result<Step, String> {
             }
             Ok(Step::Shot(name.into()))
         }
+        "film" => match rest {
+            [name, frames] if word_name(name) => {
+                let most = crate::render::pictures::FILM_MOST;
+                let frames = frames.parse().ok().filter(|n| (2..=most).contains(n)).ok_or_else(|| format!("film {name}: want 2 to {most} frames, not `{frames}`"))?;
+                Ok(Step::Film((*name).into(), frames))
+            }
+            _ => Err("`film` takes NAME FRAMES".into()),
+        },
         "freeze" => match rest {
             [] | ["on"] => Ok(Step::Freeze(true)),
             ["off"] => Ok(Step::Freeze(false)),
@@ -267,7 +280,7 @@ fn step(words: &[&str]) -> Result<Step, String> {
             [key, value @ ..] if !value.is_empty() => Ok(Step::Set((*key).into(), value.join(" "))),
             _ => Err("`set` takes KEY VALUE, as in settings.ini".into()),
         },
-        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, camera, fly, freeze, empty, player, key or set")),
+        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, camera, fly, freeze, empty, player, key or set")),
     }
 }
 
@@ -283,7 +296,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
         }
         let at = |e: String| format!("line {}: {e}", n + 1);
         let step = step(&words).map_err(at)?;
-        if let Step::Shot(name) = &step
+        if let Step::Shot(name) | Step::Film(name, _) = &step
             && !names.insert(name.clone())
         {
             return Err(at(format!("a second shot named `{name}`")));
@@ -306,6 +319,8 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
 /// is written.
 trait Pictures: Send {
     fn ask(&mut self, path: &Path);
+    /// The same for a film of so many frames.
+    fn film(&mut self, path: &Path, frames: u32);
     /// `None` while the picture is not written; then how it went, once.
     fn answer(&mut self, path: &Path) -> Option<Result<(), String>>;
     /// Wants the contact sheet that goes with a picture: files whose names begin with `path`.
@@ -320,6 +335,11 @@ impl Pictures for Screen {
     fn ask(&mut self, path: &Path) {
         let frame = crate::render::pictures::want(path);
         tracing::info!("scene: the picture will be of frame {frame}");
+    }
+
+    fn film(&mut self, path: &Path, frames: u32) {
+        let first = crate::render::pictures::film(path, frames);
+        tracing::info!("scene: the film will be of {frames} frames from {first} on");
     }
 
     fn answer(&mut self, path: &Path) -> Option<Result<(), String>> {
@@ -345,6 +365,7 @@ enum Doing {
     /// or that long.
     Ready { until_ms: u128, since_ms: Option<u128> },
     Shot { name: String, path: PathBuf, since_ms: u128 },
+    Film { name: String, path: PathBuf, since_ms: u128 },
     /// The picture is there, its contact sheet not yet.
     Sheet { since_ms: u128 },
     Done,
@@ -452,6 +473,9 @@ impl Scene {
             let _ = crate::engine::mirror_trees::try_out("default");
             let _ = crate::render::mirror_leaves::try_out("default");
             let _ = crate::render::rrdecode::try_out("off");
+            let _ = crate::render::raw_shadows::try_out("on");
+            let _ = crate::render::steady_light::try_out("on");
+            let _ = crate::render::even_noise::try_out("on");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
@@ -532,6 +556,9 @@ impl Scene {
                                 TIMECYCLE => crate::engine::timecycle::try_out(&value),
                                 WET => crate::engine::wet_ground::try_out(&value),
                                 DOTS => crate::render::rrdecode::try_out(&value),
+                                RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
+                                STEADY_LIGHT => crate::render::steady_light::try_out(&value),
+                                HAIR_NOISE => crate::render::even_noise::try_out(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
                             if let Err(why) = tried {
@@ -567,6 +594,12 @@ impl Scene {
                         Step::Empty(on) => {
                             self.hold.set_empty(on);
                             tracing::info!("scene: empty streets {on}, {}", stamp(frame));
+                        }
+                        Step::Film(name, frames) => {
+                            let path = self.shots.join(format!("{name}.png"));
+                            tracing::info!("scene: film {name} asked for, {}", stamp(frame));
+                            self.pictures.film(&path, frames);
+                            self.doing = Doing::Film { name, path, since_ms: now };
                         }
                         Step::Shot(name) => {
                             if let Some(m) = camera_away(world) {
@@ -628,6 +661,17 @@ impl Scene {
                     Some(Err(why)) => return Some(End::Lost(format!("shot {name}: {why}"))),
                     None if (self.ms)().saturating_sub(*since_ms) >= SHOT_MOST_MS => {
                         return Some(End::Lost(format!("shot {name}: not written in {} s", SHOT_MOST_MS / 1000)));
+                    }
+                    None => return None,
+                },
+                Doing::Film { name, path, since_ms } => match self.pictures.answer(path) {
+                    Some(Ok(())) => {
+                        tracing::info!("scene: film {name} written, {}", stamp(frame));
+                        self.doing = Doing::Next;
+                    }
+                    Some(Err(why)) => return Some(End::Lost(format!("film {name}: {why}"))),
+                    None if (self.ms)().saturating_sub(*since_ms) >= SHOT_MOST_MS => {
+                        return Some(End::Lost(format!("film {name}: not written in {} s", SHOT_MOST_MS / 1000)));
                     }
                     None => return None,
                 },
@@ -772,6 +816,10 @@ mod tests {
             self.waited = 0;
         }
 
+        fn film(&mut self, path: &Path, _: u32) {
+            self.ask(path);
+        }
+
         fn answer(&mut self, path: &Path) -> Option<Result<(), String>> {
             if self.pending.as_deref() != Some(path) {
                 return None;
@@ -818,12 +866,12 @@ mod tests {
 
     #[test]
     fn a_scene_runs_its_steps_in_order_and_ends_after_its_last_shot_is_written() {
-        let text = "go dock 10 20 3 90\nclock 21:30\nweather am_rain\nwait 2\nshot dock-night\ngo pier 40 50 air\nshot pier";
+        let text = "go dock 10 20 3 90\nclock 21:30\nweather am_rain\nwait 2\nshot dock-night\nfilm dock 60\ngo pier 40 50 air\nshot pier";
         let (end, did, shots) = run(text, 3, false);
         assert_eq!(end, End::Done);
         let rain = joaat("am_rain");
         assert_eq!(did, ["go 10 20".to_owned(), "clock 21:30".into(), format!("weather {rain:#x}"), "go 40 50".into()]);
-        assert_eq!(shots, [Path::new("/shots").join("dock-night.png"), Path::new("/shots").join("pier.png")]);
+        assert_eq!(shots, ["dock-night.png", "dock.png", "pier.png"].map(|name| Path::new("/shots").join(name)));
     }
 
     #[test]
@@ -1106,6 +1154,9 @@ mod tests {
             ("shot a/b", 1),
             ("shot", 1),
             ("shot a\nshot a", 2),
+            ("shot a\nfilm a 60", 2),
+            ("film a", 1),
+            ("film a 1000", 1),
             ("jump 3", 1),
             ("freeze now", 1),
             ("empty yes", 1),
@@ -1143,6 +1194,9 @@ mod tests {
                     Step::Set(key, value) if key == MIRROR_TREES => crate::engine::mirror_trees::times(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == TIMECYCLE => (!crate::engine::timecycle::can_be(value)).then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
                     _ => None,

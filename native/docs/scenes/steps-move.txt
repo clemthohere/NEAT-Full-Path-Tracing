@@ -1,0 +1,135 @@
+# Steps in the shadows of rooms while something moves (Clem, 27 December, walking through the motel: "a lot of step in the shadows, around the character
+# too"). A still picture shows none (steps.txt), so here the camera walks round the player and pictures are taken on the way: in number 06, lit by the
+# bathroom's window, and in the room beside it, lit by a lamp at the bed. Time runs all along, so the exposure is right. Some five minutes. To look for:
+# edges like stairs, square blocks, bands in the soft shade, and a shade that trails behind.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# -1 to -3 on the way, -end after it has stood for some seconds; -film the same walk back, every frame (tools/films.py).
+# paths- with path traced light, off- without; before- without, and the light from all around keeps its history as the title has it (render/steady_light.rs);
+# title- without, and the sun's and the lamps' shadows as the title has them.
+# (The rooms are turned by 29 degrees and lie wall to wall, that at the lamp's back: a walk from one to the other goes through it.)
+clock 12:00
+weather sunny
+go room -5369.70 3485.40 65.85 300
+set path_tracing normal
+camera -5366.32 3487.71 67.51 -10 124 50
+wait 12
+ready 90
+wait 6
+fly -5368.91 3487.64 67.51 -14 161 4
+wait 0.5
+shot paths-room-1
+shot paths-room-2
+shot paths-room-3
+wait 6
+shot paths-room-end
+fly -5366.32 3487.71 67.51 -10 124 4
+film paths-room-film 24
+wait 4
+set path_tracing off
+ready 60
+wait 5
+fly -5368.91 3487.64 67.51 -14 161 4
+wait 0.5
+shot off-room-1
+shot off-room-2
+shot off-room-3
+wait 6
+shot off-room-end
+fly -5366.32 3487.71 67.51 -10 124 4
+film off-room-film 24
+wait 4
+set steady_light off
+wait 2
+fly -5368.91 3487.64 67.51 -14 161 4
+wait 0.5
+shot before-room-1
+shot before-room-2
+shot before-room-3
+wait 6
+shot before-room-end
+fly -5366.32 3487.71 67.51 -10 124 4
+film before-room-film 24
+wait 4
+set steady_light on
+go lamp -5365.39 3482.74 65.85 100
+camera -5367.92 3482.14 67.41 -14 283 50
+wait 10
+ready 60
+wait 3
+fly -5367.38 3480.95 67.41 -14 312 4
+wait 0.5
+shot off-lamp-1
+shot off-lamp-2
+shot off-lamp-3
+wait 6
+shot off-lamp-end
+fly -5367.92 3482.14 67.41 -14 283 4
+film off-lamp-film 24
+wait 4
+set steady_light off
+wait 2
+fly -5367.38 3480.95 67.41 -14 312 4
+wait 0.5
+shot before-lamp-1
+shot before-lamp-2
+shot before-lamp-3
+wait 6
+shot before-lamp-end
+fly -5367.92 3482.14 67.41 -14 283 4
+film before-lamp-film 24
+wait 4
+set steady_light on
+set raw_shadows off
+wait 2
+fly -5367.38 3480.95 67.41 -14 312 4
+wait 0.5
+shot title-lamp-1
+shot title-lamp-2
+shot title-lamp-3
+wait 6
+shot title-lamp-end
+fly -5367.92 3482.14 67.41 -14 283 1
+wait 2
+set raw_shadows on
+set path_tracing normal
+ready 60
+wait 6
+fly -5367.38 3480.95 67.41 -14 312 4
+wait 0.5
+shot paths-lamp-1
+shot paths-lamp-2
+shot paths-lamp-3
+wait 6
+shot paths-lamp-end
+fly -5367.92 3482.14 67.41 -14 283 4
+film paths-lamp-film 24
+wait 4
+clock 22:00
+wait 12
+fly -5367.38 3480.95 67.41 -14 312 4
+wait 0.5
+shot paths-lamp-night-1
+shot paths-lamp-night-2
+shot paths-lamp-night-3
+wait 6
+shot paths-lamp-night-end
+fly -5367.92 3482.14 67.41 -14 283 1
+wait 2
+set path_tracing off
+ready 60
+wait 6
+fly -5367.38 3480.95 67.41 -14 312 4
+wait 0.5
+shot off-lamp-night-1
+shot off-lamp-night-2
+shot off-lamp-night-3
+wait 6
+shot off-lamp-night-end
+fly -5367.92 3482.14 67.41 -14 283 4
+film off-lamp-night-film 24
+wait 4
+# The other bathroom, the player at the basin, seen by the title's own camera: where Clem stood. (Last: the place is an estimate.)
+clock 12:00
+go basin -5369.47 3480.82 65.85 209
+wait 12
+shot basin

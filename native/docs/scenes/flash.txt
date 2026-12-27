@@ -1,0 +1,70 @@
+# Shadows that flash: every frame of some two seconds each, by a still camera, in a still world and on the way (render/pictures.rs, tools/films.py). What
+# Clem saw on 27 December: the palms' shadows on the motel's yard, a parked scooter's on the pavement, a tower's on itself, and the grilles of the car park.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# -play as played, -lost the light from all around loses its history beside things as the title has it, -title the shadows as the title has them, -leaves near leaves throw the shadow of whole triangles, -still time stands
+# still: whatever still flashes there comes from the rays alone, -no-rr the title's own smoothing, -fly the camera moves.
+go motel -5362.524 3485.619 66.743 -
+camera -5358.5 3486 69.5 -12 190 60
+wait 12
+ready 60
+wait 5
+shot motel
+film motel-play 90
+fly -5358.5 3481 69.5 -14 205 3
+film motel-fly 90
+wait 2
+film motel-end 60
+set steady_light off
+wait 3
+film motel-lost 60
+set steady_light on
+set raw_shadows leaves-whole
+wait 3
+film motel-leaves 60
+set raw_shadows off
+wait 3
+film motel-title 60
+set raw_shadows on
+freeze on
+wait 4
+film motel-still 60
+freeze off
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+wait 12
+camera -652.87 -185.7 3.9 -6 0
+wait 4
+ready 60
+wait 6
+shot street
+film street-play 90
+set steady_light off
+wait 3
+film street-lost 90
+set steady_light on
+set raw_shadows off
+wait 3
+film street-title 60
+set raw_shadows on
+camera -658 -179 4.8 -20 10
+wait 5
+shot scooters
+film scooters-play 90
+camera -652.87 -185.7 3.9 -6 0
+wait 4
+freeze on
+wait 4
+film street-still 60
+set steady_light off
+wait 3
+film street-still-lost 60
+set steady_light on
+set raw_shadows off
+wait 3
+film street-still-title 60
+set raw_shadows on
+set ray_reconstruction off
+wait 4
+film street-still-no-rr 60
+set ray_reconstruction on

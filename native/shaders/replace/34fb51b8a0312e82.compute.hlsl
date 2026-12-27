@@ -18,6 +18,14 @@
 // - Eliminates redundant CBV/raw/texture re-loads (cbMain+32 4x->1x, cbMain+256 5x->1x,
 //   prevExp 3x->1x, cbTonemap+672 3x->1x, expLut/cbTonemap+144 2x->1x).
 // - Unifies early-clear path and lazily skips view-ray alignment math unless specular/translucent blends.
+//
+// STEADY (ud[0].x, a word of the renderer's: crates/hustler-pc/src/render/steady_light.rs), while DLSS Ray Reconstruction makes the picture. The title
+// lets a pixel's history go where the occlusion of this frame and the last differ. Beside a thing that stands on or near a surface the occlusion of one
+// frame is noise as large as what that test looks for (two directions, two steps a side), so in the shade of a pole or of a window's frame next to
+// nothing was averaged and the light there flashed, frame by frame, in a room where nothing moves. With the word on:
+// - the occlusion says only by its 8 x 8 cells (117143a278e9a631 clamps to the neighbours what it compares, and 3811b0734e389cd6 smooths the cells) that
+//   something moves: a cell of 0.8 keeps all of the history, one of 0.55 none. The pixel's own two values and how dark it is no longer count;
+// - a pixel at an edge that finds its surface at none of the four pixels it came from looks for it at those around them, for the diffuse light.
 
 cbuffer UserData : register(b0, space0)
 {
@@ -151,6 +159,27 @@ float3 weighted_gather_rgb(float4 w, float4 gR, float4 gG, float4 gB)
         dot(select(pos, gB, 0.0f), w));
 }
 
+// Perceptually compressed HDR temporal blend for diffuse GI.
+float3 blend_diffuse(float3 cur, float3 prev, float share)
+{
+    float3 prevComp = select(prev > 1.0f, sqrt(prev), prev);
+    float3 curComp  = select(cur  > 1.0f, sqrt(cur),  cur);
+    float3 blended  = lerp(curComp, prevComp, share);
+    return select(blended > 1.0f, blended * blended, blended);
+}
+
+// STEADY: how much of the history the occlusion's cells leave a pixel. Cells of another distance do not count; by none of its own it keeps all.
+float steady_confidence(float2 uv, float z)
+{
+    float2 f = frac(mad(asfloat(cbMain_d[32].xy), uv, -0.5f));
+    float4 cellZ = halfDepthAoTex.GatherGreen(s1, uv);
+    float4 w = select(abs(cellZ - z) < 0.05f * max(0.001f, z), 1.0f, 0.0f)
+        * float4(f.y * (1.0f - f.x), f.x * f.y, f.x * (1.0f - f.y), (1.0f - f.x) * (1.0f - f.y));
+    float sum = dot(w, 1.0f);
+    float cell = sum > 0.0f ? dot(halfDepthAoTex.GatherRed(s1, uv), w) / sum : 1.0f;
+    return saturate(mad(cell, 4.0f, -2.2f));
+}
+
 [WaveSize(32)]
 [numthreads(8, 4, 1)]
 void main(uint3 dtid : SV_DispatchThreadID)
@@ -266,6 +295,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float2 gatherUV = (floor(prevPixF) + 1.0f) * screenParams.zw;
 
     // 5. Temporal reprojection and diffuse GI accumulation.
+    const bool steady = ud[0].x != 0u;
     float4 reprojW = 0.0f;
     float3 diffOut = curDiff;
     float  blendFactor = 0.0f;
@@ -354,6 +384,12 @@ void main(uint3 dtid : SV_DispatchThreadID)
         float4 bilinW = float4(omf.x * f.y, f.x * f.y, f.x * omf.y, omf.x * omf.y);
         reprojW = select(tapValid, bilinW * (1.0f - disocc), 0.0f);
 
+        float useRoughDisocc = asfloat(cbMain_d[13].w); // +208 .w
+        float specHistScale  = asfloat(cbMain_d[30].z); // +480 .z
+        bool byOcclusion = ((matFlags & 23u) != 3u) & (useRoughDisocc > 0.0f) & !roughBit7 & (matId3 != 5u);
+        float2 cbMain400 = asfloat(cbMain_d[25].xy);
+        float roughMod4 = select(isMat1Or2 & (cbMain400.x > 0.0f), mad(cbMain400.y, 1.0f - rough4, rough4), rough4);
+
         float wSum = reprojW.x + reprojW.y + reprojW.z + reprojW.w;
         if (wSum > 0.0f)
         {
@@ -375,11 +411,13 @@ void main(uint3 dtid : SV_DispatchThreadID)
             float3 prevDiff = weighted_gather_rgb(reprojW, gDiffR, gDiffG, gDiffB) * prevExp;
 
             float3 cbMain512 = asfloat(cbMain_d[32].xyz);
-            float  useRoughDisocc = asfloat(cbMain_d[13].w); // +208 .w
-            float  specHistScale  = asfloat(cbMain_d[30].z); // +480 .z
 
             float conf = reprojConf;
-            if (((matFlags & 23u) != 3u) & (useRoughDisocc > 0.0f) & !roughBit7 & (matId3 != 5u))
+            if (byOcclusion & steady)
+            {
+                conf *= steady_confidence(uv, linearZ);
+            }
+            else if (byOcclusion)
             {
                 float4 gHalfZ = halfDepthAoTex.GatherGreen(s1, uv);
                 float2 halfF = frac(mad(cbMain512.xy, uv, -0.5f));
@@ -412,19 +450,49 @@ void main(uint3 dtid : SV_DispatchThreadID)
                 conf = (reprojConf * ao4) * roughRamp * roughMod;
             }
 
-            float2 cbMain400 = asfloat(cbMain_d[25].xy);
-            float roughMod4 = select(isMat1Or2 & (cbMain400.x > 0.0f), mad(cbMain400.y, 1.0f - rough4, rough4), rough4);
-
             specHistFactor = specHistScale * roughMod4;
             effHistCount = min((int)max(1.0f, 16.0f * conf * specHistFactor), histCount);
             int clampedHist = min(select(isMat1Or2, maxHistB, maxHistA), effHistCount);
             blendFactor = 1.0f - (1.0f / (float)clampedHist);
 
-            // Perceptually compressed HDR temporal blend for diffuse GI.
-            float3 prevComp = select(prevDiff > 1.0f, sqrt(prevDiff), prevDiff);
-            float3 curComp  = select(curDiff  > 1.0f, sqrt(curDiff),  curDiff);
-            float3 blended  = lerp(curComp, prevComp, blendFactor);
-            diffOut = select(blended > 1.0f, blended * blended, blended);
+            diffOut = blend_diffuse(curDiff, prevDiff, blendFactor);
+        }
+        else if (steady)
+        {
+            // The nearest pixel around that shows this surface. (blendFactor stays 0: the light beside the diffuse has no history here.)
+            int2 near = int2(round(prevPixF));
+            float best = 0.0f;
+            int2 from = near;
+            uint fromMeta = 0u;
+            [loop] for (int i = 0; i < 9; i++)
+            {
+                int2 way = int2(i % 3, i / 3) - 1;
+                int2 at = near + way;
+                if (any(at < 0) || any(at > maxCoordI))
+                {
+                    continue;
+                }
+                float z = abs(prevDepthTex.Load(int3(at, 0)).x);
+                uint meta = asuint(prevMetaTex.Load(int3(at, 0)).x);
+                float3 n = decode_oct(mad(prevNormTex.Load(int3(at, 0)).xy, 2.0f, -1.0f));
+                float off = min(abs(z - linearZ), abs((z - linearZ) + depthBias)) * invSafeZ;
+                bool same = (z != 0.0f) & ((meta >> 6u) == surfaceClass) & (dot(n, N) >= 0.75f);
+                float w = select(same, (1.0f - saturate(off * depthRejScale)) / (1.0f + float(dot(way, way))), 0.0f);
+                if (w > best)
+                {
+                    best = w;
+                    from = at;
+                    fromMeta = meta;
+                }
+            }
+            if (best > 0.0f)
+            {
+                float conf = byOcclusion ? steady_confidence(uv, linearZ) : 1.0f;
+                effHistCount = min((int)max(1.0f, 16.0f * conf * (specHistScale * roughMod4)), int(fromMeta & 15u) + 1);
+                int clampedHist = min(select(isMat1Or2, maxHistB, maxHistA), effHistCount);
+                float3 prevDiff = prevDiffTex.Load(int3(from, 0)).xyz * asfloat(prevExpBuf.Load(srv_bias(2u)));
+                diffOut = blend_diffuse(curDiff, prevDiff, 1.0f - (1.0f / (float)clampedHist));
+            }
         }
     }
 

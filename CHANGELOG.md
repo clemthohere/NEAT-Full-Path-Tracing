@@ -9,9 +9,13 @@ the older layer stays available beside it.
 - **Reflections** meet real trees four times as far away and show textures as sharp as the finished picture. Leaves and fences keep their holes in them.
 - **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change. By day it is grey daylight, not dusk.
 - **Pace:** pipelines are compiled before play and kept, and the engine's threads are spread over the processor's cores by their work.
-- **The launcher** has every option of the native program: anisotropic filtering, texture sharpness, trees in mirrors, first person, HDR grading, Ray
+- **The launcher** has every option of the native program: anisotropic filtering, texture sharpness, trees in mirrors, lamp shadows, first person, HDR grading, Ray
   Reconstruction's model and shadows, render scale, game language, controller and mod options, and presets of the consoles. Options that did nothing are gone,
   the Cache page shows what the native program keeps, and an About has the version, the license and the credits.
+- **The launcher's journal** shows how each session ran, from the game's own log: frame rate, 1% lows, memory, how busy the card was, what was changed since
+  the session before and what that brought, with suggestions to apply in one click. The log no longer grows without end.
+- **Setups** keep all graphics settings under a name and share them as a short code. A street that the launcher draws shows texture filtering and sharpness
+  live, a controller works the whole launcher from the couch, and Home has a bay under the sky of the present hour.
 - **The front page** describes the native program. The older layer's page is now `docs/LAYER.md`.
 
 ## 0.2.0

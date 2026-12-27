@@ -1,0 +1,38 @@
+# Path traced light in the noon street: what blinked there without it on 27 December (a parked scooter's shadow, a tower's on itself, the grilles of the car
+# park), hair from near, the trees. Films of every frame (tools/films.py), time runs. Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# With path tracing, but in the pictures at the end, "off-".
+go street -652.87 -182.82 2.39 0
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 90
+wait 8
+shot street
+film street-film 60
+camera -658 -179 4.8 -20 10
+wait 6
+shot scooters
+film scooters-film 60
+camera -652.87 -184.2 4.1 -4 0
+wait 6
+shot hair
+film hair-film 40
+camera -652.87 -185.7 3.9 -6 0
+wait 4
+fly -652.87 -175.7 3.9 -6 0 3
+film street-fly 60
+wait 3
+camera -663 -173.7 3.9 -3 0
+wait 6
+fly -663 -73.7 3.9 -3 0 5
+wait 1.5
+film drive-film 60
+wait 3
+camera -652.87 -184.2 4.1 -4 0
+set path_tracing off
+wait 8
+shot off-hair
+film off-hair-film 40
