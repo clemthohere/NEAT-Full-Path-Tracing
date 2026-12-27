@@ -143,6 +143,16 @@ impl<'a> Said<'a> {
         let listed = self.lists.iter().rev().enumerate().flat_map(|(i, l)| l.1.iter().copied().chain(if i == 0 { after..all } else { 0..0 }));
         listed.chain(0..all).filter(|&i| !std::mem::replace(&mut seen[i], true)).collect()
     }
+
+    /// A file with these pipelines, in this order, and without lists. (The start waits for it, and there may be ten thousand of them.)
+    fn anew(&self, order: &[usize]) -> Vec<u8> {
+        let mut file = TAG.to_vec();
+        for &i in order {
+            let ((_, quad), words) = &self.met[i];
+            file.extend(record(words, u32::from(*quad)));
+        }
+        file
+    }
 }
 
 fn record(words: &[u8], kind: u32) -> Vec<u8> {
@@ -176,7 +186,7 @@ impl Drawn {
         let order = said.by_use();
         let mut whole = said.whole;
         if said.lists.iter().map(|l| 16 * l.1.len()).sum::<usize>() > LISTS {
-            let anew = order.iter().fold(TAG.to_vec(), |all, &i| [all, record(said.met[i].1, u32::from(said.met[i].0.1))].concat());
+            let anew = said.anew(&order);
             drop(file);
             match replace(&path, &anew) {
                 Ok(()) => whole = anew.len(),
@@ -497,6 +507,20 @@ mod tests {
         drop(drawn);
         assert_eq!(open().1, [&order[..], &[8]].concat());
         let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// The start of the game waits for this. (Each time all that is there copied once more, it was a hundred gigabytes here: half a minute.)
+    #[test]
+    fn a_file_with_years_of_play_in_it_is_written_anew_in_no_time() {
+        let words = [&compute(7)[..], &[0; 600]].concat();
+        let said = Said { met: vec![((of(&compute(7)), false), &words[..]); 20_000], ..Said::default() };
+        let order: Vec<usize> = (0..said.met.len()).collect();
+        let began = Instant::now();
+        let file = said.anew(&order);
+        let took = began.elapsed();
+        assert_eq!(file.len(), TAG.len() + 20_000 * (BEFORE + words.len()));
+        assert!(file.ends_with(&record(&words, 0)));
+        assert!(took < Duration::from_secs(4), "{took:?}");
     }
 
     #[test]
