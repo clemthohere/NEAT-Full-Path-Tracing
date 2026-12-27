@@ -23,6 +23,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, GetThreadTimes, OpenT
 use windows::core::Interface;
 
 use crate::d3d::err;
+use crate::system::Patience;
 
 const WAKE: &[u8] = include_bytes!("../../shaders/wake.dxil");
 /// Where such files are, below the user's `AppData\Local`.
@@ -157,7 +158,7 @@ fn number(n: &str) -> bool {
     (1..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn local() -> Option<PathBuf> {
+pub(super) fn local() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
 }
 
@@ -199,6 +200,25 @@ impl Place {
     fn is_in(&self, local: &Path) -> bool {
         number(&self.name) && Self::now(local, &self.name).is_some_and(|now| now.made == self.made && now.bytes >= self.bytes)
     }
+}
+
+/// Deletes all that Windows keeps of one program, by the folder's name below the user's `AppData\Local`: how many bytes that were. Nothing is changed
+/// where somebody has a file of it open.
+pub(super) fn empty(local: &Path, name: &str) -> std::io::Result<u64> {
+    if !number(name) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let (folder, gone) = (local.join(WINDOWS).join(name), local.join(WINDOWS).join(format!("{name}-gone")));
+    // (What was broken off.)
+    let _ = std::fs::remove_dir_all(&gone);
+    let bytes = std::fs::read_dir(&folder)?.flatten().filter_map(|file| file.metadata().ok()).map(|m| m.len()).sum();
+    // (Windows gives a folder no other name while something in it is open. So all of it goes, or nothing. Whoever only looks at the files is soon through.)
+    let patience = Patience::of(Duration::from_secs(2));
+    patience.with(|| std::fs::rename(&folder, &gone))?;
+    if let Err(why) = patience.with(|| std::fs::remove_dir_all(&gone)) {
+        tracing::info!("{}: {why}; what is left goes another time", gone.display());
+    }
+    Ok(bytes)
 }
 
 /// The time the threads of this process took that the driver compiles on with behind everybody.
@@ -292,6 +312,32 @@ mod tests {
         for name in others {
             assert!(local.join(name).exists(), "{name}");
         }
+        let _ = std::fs::remove_dir_all(&local);
+    }
+
+    #[test]
+    fn what_windows_keeps_of_one_program_goes_whole_or_not_at_all() {
+        let local = crate::render::compiled::tests::folder("empty");
+        let file = |name: &str| {
+            let path = local.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, [7; 100]).unwrap();
+            path
+        };
+        let ours = [r"D3DSCache\5b2c\A.dxcache", r"D3DSCache\5b2c\A.dxcache-wal"].map(file);
+        let others = [r"D3DSCache\5b2d\A.dxcache", r"D3DSCache\loose.txt", r"Else\5.bin"].map(file);
+        let open = std::fs::File::open(&ours[1]).unwrap();
+        assert!(empty(&local, "5b2c").is_err());
+        assert!(ours.iter().all(|f| f.is_file()));
+        drop(open);
+        // (One that was broken off.)
+        file(r"D3DSCache\5b2c-gone\B.dxcache");
+        assert_eq!(empty(&local, "5b2c").unwrap(), 200);
+        for name in ["5b2c", r"..\Else", "", "loose.txt", "5b2c-gone"] {
+            assert!(empty(&local, name).is_err(), "{name}");
+        }
+        assert!(others.iter().all(|f| f.is_file()));
+        assert_eq!(std::fs::read_dir(local.join("D3DSCache")).unwrap().count(), 2);
         let _ = std::fs::remove_dir_all(&local);
     }
 

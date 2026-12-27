@@ -479,13 +479,17 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   pipeline at the most. They begin with the card, the driver's version and the build of Direct3D (the program's own, `D3D12\D3D12Core.dll`; what
   one build kept another refuses, Windows' own too): with another one both begin anew. The name of a blob is made of the
   pipeline's description, its root signature and the digests of both programs, so a changed program makes only its own pipelines compile again.
-  A blob the driver refuses is counted and made anew. From disk a pipeline takes about a millisecond, but only if its other half is there, too:
+  A blob the driver refuses is counted and made anew. One in twelve is the same as another one: it stands there once, and both lines say so. The file gets its
+  room from Windows 128 MB at a time (`system/room.rs`). From disk a pipeline takes about a millisecond, but only if its other half is there, too:
 * **The other half is with Windows.** The blob has the first half of the compiler's work, five sixths of it. The code the card runs is the second. The driver
   gives that to Windows, which keeps it in a folder that belongs to the path of the program (`D3DSCache\<number>` in the user's `AppData\Local`), and
   no call says whether it has one. Where it is missing, a pipeline with a blob takes 14 ms in the middle and up to 660, and for each the driver's own threads
   ("D3D Background Thread") go on for 0.28 s behind the game's back. So `finished.rs` writes down the names of those that were made in a program at this
   path (`finished-<number>.bin`, beside the blobs). It begins with the time Windows' file was made: if somebody empties the folder, as Windows
   offers when it tidies up, there is another file afterwards, and nothing counts as finished.
+* **Windows' file only grows**, too, by 1 to 2 GB for each version with other programs: with three times as many as are of use there it had 12 GB. So where
+  fewer than one in four of the pack's programs are those of the last start, which `seen-<number>.bin` has a list of, it is deleted before there is a device
+  (`outgrown.rs`): then nearly everything is compiled anew anyway.
 * **And Windows' file is not always at hand.** It is a database that every lookup of the driver's goes through. While the game runs the driver compiles some
   programs again by what it saw of them, and puts them in there; once a minute or so Windows works 4 MB of its journal into the file, which takes 60 to 90 ms on
   this PC's disk, and whoever looks for a program meanwhile waits that long (`D3DSCache.dll` holds a lock; seen in the stacks of the long frames of 12-23). In
