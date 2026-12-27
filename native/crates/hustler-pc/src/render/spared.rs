@@ -14,7 +14,6 @@ use super::waits::{ALL, COMPUTE, COPY, INDEX_INPUT, INDIRECT, MOST, PIXEL, READ,
 
 const DEPTH: u32 = 0x20;
 const TARGET: u32 = 0x40;
-const CONSTANTS: u32 = 0x2;
 /// What draws and dispatches are made of.
 const DRAWS: u32 = INDEX_INPUT | VERTEX | PIXEL | DEPTH | TARGET | COMPUTE | INDIRECT | SHADING;
 /// More different things than these are not remembered: then it is as if a dispatch had not said what it touches.
@@ -93,8 +92,8 @@ impl Since {
     /// Why a dispatch has to stand behind `waits`; `None`: it may go ahead of them. It touches `what`, of which `textures` are all textures and whether
     /// it writes them, and the card reads its numbers of groups at `numbers`.
     pub(crate) fn holds(&self, waits: &Waits, what: Option<&Access>, textures: &[(u32, bool)], numbers: Option<Bytes>) -> Option<Why> {
-        if self.ours || waits.each().any(|w| *w == Wait::FULL) || waits.each().count() + 1 >= MOST {
-            // (One more that differs from all others, and it would be waited for everything.)
+        if self.ours || waits.each().any(|w| *w == Wait::FULL) || waits.each().count() + 2 >= MOST {
+            // (Two more that differ from all others, and it would be waited for everything.)
             return Some(Why::Everything);
         }
         // What a wait of dispatches is about is looked up below. A wait of other stages can be for anything they did.
@@ -152,8 +151,10 @@ impl Since {
     pub(crate) fn waits(&mut self, waits: &mut Waits, spares: bool) {
         let dispatched = self.unsaid || !(self.textures.is_empty() && self.read.is_empty() && self.written.is_empty());
         if spares && dispatched && waits.each().any(|w| computes(w.sync[0]) && computes(w.sync[1])) {
-            let before = if self.numbers { COMPUTE | INDIRECT } else { COMPUTE };
-            waits.add(Wait { sync: [before, COMPUTE], access: [WRITTEN, WRITTEN | READ | CONSTANTS] });
+            waits.add(Wait::DISPATCHED);
+            if self.numbers {
+                waits.add(Wait::NUMBERS_READ);
+            }
             self.forget();
         }
         if waits.each().any(|w| *w == Wait::FULL) {
@@ -216,7 +217,7 @@ mod tests {
         assert_eq!(since.holds(&said, Some(&bytes(&[], &[[300, 301]])), &[], None), None);
         // The wait comes in front of the third and covers whatever the two did: nothing is held any more.
         since.waits(&mut said, true);
-        assert!(said.each().any(|w| *w == Wait { sync: [COMPUTE; 2], access: [WRITTEN, WRITTEN | READ | CONSTANTS] }), "{}", said.says());
+        assert!(said.each().any(|w| *w == Wait::DISPATCHED), "{}", said.says());
         since.dispatched(Some(&reader), &[], None);
         assert_eq!(since.holds(&waits(&[BEHIND_A_DISPATCH]), Some(&bytes(&[], &[[0, 150], [160, 300]])), &[], None), None);
         assert_eq!(since.holds(&waits(&[BEHIND_A_DISPATCH]), Some(&bytes(&[], &[[0, 151]])), &[], None), Some(Why::Meets));
@@ -277,6 +278,21 @@ mod tests {
         // More than is worth remembering.
         (0..=REMEMBERS as u64).for_each(|n| since.dispatched(Some(&bytes(&[[n, n + 1]], &[])), &[], None));
         assert_eq!(holds(&since, &dispatch, None), Some(Why::Unsaid));
+    }
+
+    #[test]
+    fn numbers_the_card_read_are_waited_for_by_who_writes_them() {
+        // (With the stage that reads them in the wait for dispatches Direct3D refuses the list: nothing such a stage does is among its accesses.)
+        let mut since = Since::default();
+        since.dispatched(Some(&bytes(&[], &[[100, 200]])), &[], Some([0, 12]));
+        let mut said = waits(&[BEHIND_A_DISPATCH]);
+        since.waits(&mut said, true);
+        assert_eq!(said.each().copied().collect::<Vec<_>>(), [Wait::DISPATCHED, Wait::NUMBERS_READ]);
+        // Nobody's were read since.
+        since.dispatched(Some(&bytes(&[], &[[100, 200]])), &[], None);
+        let mut said = waits(&[BEHIND_A_DISPATCH]);
+        since.waits(&mut said, true);
+        assert_eq!(said.each().copied().collect::<Vec<_>>(), [Wait::DISPATCHED]);
     }
 
     #[test]
