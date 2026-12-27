@@ -868,7 +868,8 @@ Computing beside the graphics needs a second context for the thread that records
 threads that fits. In five frozen views of the city at 4K it took 0.9 to 1.4 ms off a frame (24.6 to 28.1 ms). On a drive at 1440p it brought 54.9 frames a
 second instead of 53.1, but the slowest came later (99 of 100 within 26.4 ms instead of 24.7): five threads are done with recording after 15 ms, eight after
 10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`, `LARP_PC_BESIDE_SHARED=1`); the log says which jobs have
-one, whether they asked for it and used it, and how long jobs waited for one.
+one, whether they asked for it and used it, and how long jobs waited for one. A job without one still has its turn on the engine's compute queue, which takes
+the lists strictly by the jobs' numbers, and has to hand it on; that was missing at first, and the engine stood still a few frames into the world.
 
 ## Present
 
