@@ -17,10 +17,10 @@ set ray_reconstruction off
 wait 6
 shot a-no-rr
 set ray_reconstruction on
-set rt_local_shadows off
+set rt_dynamic_shadows off
 wait 6
 shot a-lamp-maps
-set rt_local_shadows high
+set rt_dynamic_shadows on
 set reflection_rays game
 wait 6
 shot a-game-rays
