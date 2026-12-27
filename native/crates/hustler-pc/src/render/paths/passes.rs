@@ -102,6 +102,7 @@ programs! {
     PaintB "paintB" Some(Kit::GatherB),
     BeginA "begin" Some(Kit::GatherA),
     BeginB "begin" Some(Kit::GatherB),
+    Cloth "cloth" Some(Kit::GatherB),
     LampsSameA "lampsSame" Some(Kit::GatherA),
     LampsSameB "lampsSame" Some(Kit::GatherB),
     GlassInputs "glassInputs" Some(Kit::GlassInputs),

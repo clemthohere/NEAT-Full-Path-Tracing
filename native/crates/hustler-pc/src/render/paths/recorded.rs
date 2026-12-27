@@ -44,6 +44,10 @@ impl Recorder {
         let full = every(groups(picture, 8));
         // SAFETY: the caller's, all the way down.
         unsafe {
+            // (Only the second gather has what cloth is like at hand, and it may come behind our light: it is for the next frame's.)
+            if role == Role::GatherB {
+                self.beside_theirs(list, pipe, &world, own, &[(Cloth, ONCE)]);
+            }
             match role {
                 Role::Probes => {
                     self.note_scenes(pipe);

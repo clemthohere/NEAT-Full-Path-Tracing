@@ -25,6 +25,9 @@ void matter(uint3 id : SV_DispatchThreadID)
     float through = 0.0;
     if ((1u << kind) & 0x1014189Cu) through = saturate((1.0 - beside.Load(int3(id.xy, 0)).y) * shines.Load(int3(id.xy, 0)).w);
     uint thin = uint(through * 63.0 + 0.5);
+    // Thick curtains and the like have their colour in the light that comes through ("throughCloth").
+    bool cloth = kind == 19u;
+    if (cloth) thin = uint(saturate(shines.Load(int3(id.xy, 0)).w) * 31.0 + 0.5) | (uint(255.0 * more.Load(int3(id.xy, 0)).w) >> 7) << 5;
     if (woven || velvet || thin) v = (velvet ? STUFF_VELVET : 0u) | ((world.Load(0) + 1u) & 7u) << 23 | 32u << 16 | thin << 26;
     if (kind == 7u)
     {
@@ -54,12 +57,12 @@ void matter(uint3 id : SV_DispatchThreadID)
         float up = n.z >= 0.0 ? 1.0 : -1.0, a = 1.0 / (up + n.z), b = n.y * a;
         float3 t = float3(b * n.x * along + (up * n.x * n.x * a - 1.0) * across, (b * n.y - up) * along + across * up * b * n.x, along * n.y + across * up * n.x);
         uint2 o = uint2(octEncode(normalize(t)) * 255.0 + 0.5);
-        v = (v & ~(63u << 16)) | o.x | o.y << 8 | uint(much * 32.0 + 32.5) << 16;
+        v = (v & ~(63u << 16)) | o.x | o.y << 8 | (velvet ? uint(much * 16.0 + 16.5) << 17 | (cloth ? STUFF_CLOTH : 0u) : uint(much * 32.0 + 32.5) << 16);
     }
     world.Store(stuffAt(id.y * f.x + id.x), v);
     // For the log.
     uint2 sum = uint2(WaveActiveCountBits(woven), WaveActiveCountBits(velvet));
-    uint unused, thins = WaveActiveCountBits(thin > 3u);
+    uint unused, thins = WaveActiveCountBits(cloth || thin > 3u);
     if (WaveIsFirstLane())
     {
         if (thins) world.InterlockedAdd(OFF_PATH + 560u, thins, unused);

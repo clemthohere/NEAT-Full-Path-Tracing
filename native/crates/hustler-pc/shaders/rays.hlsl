@@ -270,15 +270,16 @@ void instances(uint3 id : SV_DispatchThreadID) {
     if (id.x < many) put(id.x, false);
 }
 
-// The most instances a second list may have (src/render/rays.rs, `MORE`), a third more places to find them by, and one group for all.
-#define MORE 3072
-#define PLACES 4096
+// The most instances a second list may have (src/render/rays.rs, `MORE`: a street at night has some 5,900), as many places to
+// find them by as a group has room for (32 KiB), and one group for all.
+#define MORE 6144
+#define PLACES 7936
 #define LANES 1024
 // By where they stand: an instance's number and one more (0: nobody). And a bit for each that the first list has.
 groupshared uint stand[PLACES], there[MORE / 32];
 
 uint3 stands_at(ByteAddressBuffer list, uint a) { return uint3(list.Load(a + 12), list.Load(a + 28), list.Load(a + 44)); }
-uint first_place(uint3 p) { return (p.x * 0x9e3779b1 ^ p.y * 0x85ebca77 ^ p.z * 0xc2b2ae3d) >> 20; }
+uint first_place(uint3 p) { return ((p.x * 0x9e3779b1 ^ p.y * 0x85ebca77 ^ p.z * 0xc2b2ae3d) >> 16) * PLACES >> 16; }
 
 [RootSignature(ROOT)]
 [numthreads(LANES, 1, 1)]
