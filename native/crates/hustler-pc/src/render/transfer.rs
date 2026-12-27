@@ -542,13 +542,7 @@ impl Recorder {
                 touch.bytes(r.space.va(address), len, false);
             }
             let list = self.list();
-            // (Programs or a copy wrote it. The engine does not say that a copy reads it: it knows of none.)
-            const WROTE: [u32; 2] = [
-                (D3D12_BARRIER_SYNC_ALL_SHADING.0 | D3D12_BARRIER_SYNC_COPY.0) as u32,
-                (D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 | D3D12_BARRIER_ACCESS_COPY_DEST.0) as u32,
-            ];
-            const READS: [u32; 2] = [D3D12_BARRIER_SYNC_COPY.0 as u32, D3D12_BARRIER_ACCESS_COPY_SOURCE.0 as u32];
-            self.tracker.wait(Wait::of([WROTE[0], READS[0]], [WROTE[1], READS[1]]).unwrap_or(Wait::FULL));
+            self.tracker.wait(Wait::FETCHED);
             self.tracker.emit_said(&list);
             list.CopyBufferRegion(to, place, from, at, len);
             self.worked = true;

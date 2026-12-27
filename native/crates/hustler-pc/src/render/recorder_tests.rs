@@ -506,6 +506,7 @@ fn a_list_closes_with_whatever_is_waited_for() {
         waits.add(*w);
         waits.api().chain(with_ours(w)).collect::<Vec<_>>()
     };
+    let mut refused = Vec::new();
     for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
         let closes = |waits: &[Wait]| {
             let of: Vec<_> = waits.iter().flat_map(one).collect();
@@ -518,14 +519,15 @@ fn a_list_closes_with_whatever_is_waited_for() {
                 l.Close().is_ok()
             }
         };
-        // (What stands in a compute queue's lists is only what dispatches and copies do.)
-        let computes = |w: &&Wait| kind == D3D12_COMMAND_LIST_TYPE_DIRECT || w.sync.iter().all(|s| s & !(0x1 | 0x80 | 0x200 | 0x800) == 0);
-        let these: Vec<Wait> = all.iter().filter(computes).copied().collect();
+        // (In a compute queue's lists each wait of the engine's is for everything, as that takes no word about targets or vertices: [`Recorder::wait`].)
+        let of_ours = [Wait::FULL, Wait::REWRITTEN, Wait::COPIED, Wait::FETCHED];
+        let these = if kind == D3D12_COMMAND_LIST_TYPE_DIRECT { [all.as_slice(), &of_ours].concat() } else { of_ours.to_vec() };
         for part in these.chunks(256).filter(|part| !closes(part)) {
-            let refused = part.iter().find(|w| !closes(std::slice::from_ref(w)));
-            panic!("Direct3D does not take {refused:x?} in a list of kind {}, alone or with ours", kind.0);
+            let each = part.iter().filter(|w| !closes(std::slice::from_ref(w)));
+            refused.extend(each.map(|w| format!("kind {}: {:x}:{:x}>{:x}:{:x}", kind.0, w.sync[0], w.access[0], w.sync[1], w.access[1])));
         }
     }
+    assert!(refused.is_empty(), "Direct3D does not take these {}, alone or with ours (stages:accesses before > after):\n{}", refused.len(), refused.join("\n"));
 }
 
 /// The engine's wait between two dispatches stands behind one that has nothing to do with it, and in front of the one it is for ([`super::super::spared`]).
