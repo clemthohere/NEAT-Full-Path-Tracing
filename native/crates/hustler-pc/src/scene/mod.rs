@@ -111,6 +111,7 @@ const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
 const LEAF_RECORDS: &str = "leaf_records";
 const HAIR_NOISE: &str = "hair_noise";
+const FIRST_FRAMES: &str = "first_frames";
 const MIRRORS_ASK: &str = "mirrors_ask_picture";
 const ASK_LIGHT: &str = "ask_light";
 
@@ -562,6 +563,7 @@ impl Scene {
             let _ = crate::render::clear_air::try_out("on");
             let _ = crate::render::micromaps::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
+            let _ = crate::render::rrhit::try_out("off");
             let _ = crate::render::paths::try_out("on");
             let _ = crate::render::paths::ask("off");
             let at = world.coords(world.player());
@@ -696,6 +698,7 @@ impl Scene {
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 LEAF_RECORDS => crate::render::micromaps::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
+                                FIRST_FRAMES => crate::render::rrhit::try_out(&value),
                                 MIRRORS_ASK => crate::render::paths::try_out(&value),
                                 ASK_LIGHT => crate::render::paths::ask(&value),
                                 _ => crate::settings::try_out(&key, &value),
@@ -1378,6 +1381,7 @@ mod tests {
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LEAF_RECORDS => crate::render::micromaps::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == FIRST_FRAMES => crate::render::rrhit::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == MIRRORS_ASK => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),

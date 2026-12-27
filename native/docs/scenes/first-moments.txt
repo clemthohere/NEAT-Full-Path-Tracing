@@ -1,8 +1,10 @@
 # The first moments behind a jump into a room, frame by frame: how long are walls full of coloured glints and hair is dark, before Ray Reconstruction and the
-# title's own light have come together? With path tracing off and on. Some two minutes, 240 MB in films: delete them when they are judged.
+# title's own light have come together? With path tracing off and on. Some three minutes, 400 MB in films: delete them when they are judged.
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
 #   room, bath              45 frames from the first one behind the jump; -late: three frames ten seconds later, what they are to look like
 #   paths-room, paths-bath  the same with path tracing
+#   room-eight, bath-eight, paths-room-eight    the title's own smoothing goes on for the eight frames behind the jump (`set first_frames 8`): fewer glints, or only
+#                           a blur that takes as long to go?
 # Count, on painted walls: pixels over 1.5 times the median of the 15 x 15 around them, frame by frame; and the mean of the player's hair.
 clock 22:00
 weather sunny
@@ -21,6 +23,14 @@ film bath 45 1
 wait 10
 film bath-late 3 1
 wait 1
+set first_frames 8
+go room -5366.82 3487.82 65.85 119
+film room-eight 45 1
+wait 5
+go bath -5364.28 3483.23 65.85 119
+film bath-eight 45 1
+wait 5
+set first_frames off
 set path_tracing normal
 ready 60
 wait 10
@@ -35,3 +45,8 @@ film paths-bath 45 1
 wait 10
 film paths-bath-late 3 1
 wait 1
+set first_frames 8
+go room -5366.82 3487.82 65.85 119
+film paths-room-eight 45 1
+wait 5
+set first_frames off

@@ -77,10 +77,23 @@ pub(crate) fn word(program: u64) -> Option<(u32, u32)> {
     Some((number, if !raw { 0 } else if FIRST_PASSES.contains(&program) { PLACES } else { RAW }))
 }
 
+/// So many frames behind a cut of the camera the title's own smoothing works in front of Ray Reconstruction, which knows nothing of the place yet. (None in
+/// play: whether that is better than the glints of single rays is for `docs/scenes/first-moments.txt` to tell.)
+static FIRST: AtomicU32 = AtomicU32::new(0);
+/// The frames since the last cut.
+static SINCE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+/// What a scene's `set first_frames` says: how many, or `off` as in play.
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    let frames = if value == "off" { 0 } else { value.parse().ok().filter(|n| (1..=120).contains(n)).ok_or("it is off, or 1 to 120 frames")? };
+    FIRST.store(frames, Relaxed);
+    Ok(())
+}
+
 /// Ray Reconstruction makes the picture: it did the last one, and still is to.
 #[inline]
 pub(crate) fn raw() -> bool {
-    TAKES.load(Relaxed) && super::dlss::watching()
+    TAKES.load(Relaxed) && SINCE.load(Relaxed) >= FIRST.load(Relaxed) && super::dlss::watching()
 }
 
 /// The last upscaling was Ray Reconstruction's.
@@ -90,8 +103,10 @@ pub(crate) fn taken() -> bool {
 }
 
 /// The last upscaling was Ray Reconstruction's, or it was Super Resolution's.
-pub(crate) fn took(it: bool) {
+/// `cut`: the camera had jumped.
+pub(crate) fn took(it: bool, cut: bool) {
     TAKES.store(it, Relaxed);
+    SINCE.store(if cut { 0 } else { SINCE.load(Relaxed).saturating_add(1) }, Relaxed);
 }
 
 /// Whether the reflections are traced at the size that is drawn, as the last resolve's snapshot said.

@@ -1362,7 +1362,7 @@ pub(crate) fn run(list: &ID3D12GraphicsCommandList7, input: &Inputs) -> Result<(
     let back: Vec<Turn> = second.iter().rev().chain(rr_turns.iter().rev()).chain(changes.iter().rev()).map(Turn::back).collect();
     turn(list, &back);
     // (The word the reflection programs read goes by whether this dispatch was Ray Reconstruction's.)
-    super::rrhit::took(evaluated_rr);
+    super::rrhit::took(evaluated_rr, input.reset);
     note(input, evaluated_rr);
     IN_A_ROW.store(if evaluated_rr && !input.reset { IN_A_ROW.load(Relaxed) + 1 } else { 0 }, Relaxed);
     if evaluated_rr {
@@ -1563,7 +1563,7 @@ pub(super) fn evaluates(list: &ID3D12GraphicsCommandList7, input: &Inputs, Halfw
     turn(list, &turns);
     let done = evaluate_rr(list, ngx, input, rr_raw_route(), guides, &stuff, bound);
     turn(list, &turns.iter().rev().map(Turn::back).collect::<Vec<_>>());
-    super::rrhit::took(done.is_ok());
+    super::rrhit::took(done.is_ok(), input.reset);
     note(input, done.is_ok());
     IN_A_ROW.store(if done.is_ok() { IN_A_ROW.load(Relaxed) + 1 } else { 0 }, Relaxed);
     done.map_err(|fail| {

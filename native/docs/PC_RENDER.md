@@ -840,6 +840,9 @@ half from frame to frame beside the shower's pole. In the shade nothing else lig
 a word of ours (`steady_light.rs`) has the program ask the occlusion's smoothed cells of 8 x 8 pixels instead, and look around for a surface it does not find
 where it was. `set steady_light off` in a scene is the title's way, `LARP_STEADY_LIGHT=0` always.
 
+Right behind a cut of the camera Ray Reconstruction knows nothing of the place and shows single rays as glints. `set first_frames 8` in a scene lets the title's own
+smoothing work for the eight frames after the first one. Off in play: `docs/scenes/first-moments.txt` has yet to tell which is better.
+
 ### Single bright pixels
 
 Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
