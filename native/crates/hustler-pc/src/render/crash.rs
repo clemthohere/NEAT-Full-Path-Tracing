@@ -108,8 +108,35 @@ fn fault(device: &ID3D12Device) -> String {
     }
 }
 
-/// What the runtime kept of our lists the card did not finish.
+/// Pictures of the engine's that went for good a moment ago: their numbers, and what they were.
+static WENT: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+/// A picture of the engine's of a megabyte and more goes for good.
+pub(super) fn goes(id: u32, bytes: u64, what: impl FnOnce() -> String) {
+    if watched() && bytes >= 1 << 20 {
+        WENT.lock().unwrap_or_else(PoisonError::into_inner).push((id, what()));
+    }
+}
+
+/// Tells of those that went, and in which slots their views still stand (`shows`): programs that read such a slot lose the card.
+pub(super) fn tell_of_those_that_went(frame: u64, shows: &dyn Fn(u32) -> Vec<u32>) {
+    const MOST: u32 = 200;
+    static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if !watched() {
+        return;
+    }
+    for (id, what) in std::mem::take(&mut *WENT.lock().unwrap_or_else(PoisonError::into_inner)) {
+        if TOLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < MOST {
+            let slots = shows(id);
+            tracing::info!("PC renderer: picture {id} went in frame {frame}: {what}; {} slots still show it: {:?}", slots.len(), &slots[..slots.len().min(12)]);
+        }
+    }
+}
+
+/// What the runtime kept of the lists the card did not finish: of ours by the names of their pieces, of every other by the kinds of its commands.
 fn lists_of(device: &ID3D12Device) -> String {
+    /// So many lists are told of.
+    const MOST: usize = 12;
     let mut text = String::new();
     let Ok(kept) = device.cast::<ID3D12DeviceRemovedExtendedData>() else { return text };
     // SAFETY: what the runtime kept is there as long as the device; the nodes are walked as they are linked, each record has its count.
@@ -117,15 +144,35 @@ fn lists_of(device: &ID3D12Device) -> String {
         let Ok(crumbs) = kept.GetAutoBreadcrumbsOutput() else { return text };
         let lists = lists();
         let mut node = crumbs.pHeadAutoBreadcrumbNode;
+        let mut told = 0;
         while let Some(n) = node.as_ref() {
             node = n.pNext;
             let done = n.pLastBreadcrumbValue.as_ref().map_or(0, |&d| d as usize);
-            let Some(names) = n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize))) else { continue };
-            if done == 0 || done >= n.BreadcrumbCount as usize || n.pCommandHistory.is_null() {
+            if done >= n.BreadcrumbCount as usize || n.pCommandHistory.is_null() {
+                continue;
+            }
+            told += 1;
+            if told > MOST {
                 continue;
             }
             let history = std::slice::from_raw_parts(n.pCommandHistory, n.BreadcrumbCount as usize);
-            let _ = write!(text, "; a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, names, done));
+            let queue = n.pCommandQueue.as_ref().map_or(0, |q| q.as_raw() as usize);
+            let _ = write!(text, "; on queue {queue:#x} ");
+            match n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize))).filter(|names| !names.is_empty()) {
+                Some(names) if done != 0 => {
+                    let _ = write!(text, "a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, names, done));
+                }
+                Some(names) => {
+                    let _ = write!(text, "a list of the PC renderer of {} commands has not begun: \"{}\"", history.len(), names[0]);
+                }
+                None => {
+                    let near: Vec<String> = history[done.saturating_sub(4)..(done + 5).min(history.len())].iter().map(|op| op.0.to_string()).collect();
+                    let _ = write!(text, "a list without names stopped at command {done} of {}, the ones around it: {}", history.len(), near.join(" "));
+                }
+            }
+        }
+        if told > MOST {
+            let _ = write!(text, "; and {} lists more", told - MOST);
         }
     }
     text
@@ -141,7 +188,10 @@ fn at(history: &[D3D12_AUTO_BREADCRUMB_OP], names: &[String], done: usize) -> St
     let first = history[..from].iter().filter(marker).count().saturating_sub(1);
     let here = history[..=done].iter().filter(marker).count().saturating_sub(1);
     let last = history[..to].iter().filter(marker).count();
-    let mut text = format!("commands {from} to {to} between barriers, it was at op {} of \"{}\"; there:", history[done].0, names.get(here).map_or("?", |n| n));
+    // (Ray Reconstruction puts markers of its own into the list it is given: then there are more than names, and it is behind our last one.)
+    let name = names.get(here).map_or_else(|| format!("{}\" or what it calls, \"", names.last().map_or("?", |n| n)), Clone::clone);
+    let near: Vec<String> = history[from.max(done.saturating_sub(6))..to.min(done + 7)].iter().map(|op| op.0.to_string()).collect();
+    let mut text = format!("commands {from} to {to} between barriers ({}), it was at op {} of \"{name}\"; there:", near.join(" "), history[done].0);
     for (i, name) in names.iter().enumerate().take(last).skip(first.max(here.saturating_sub(NAMES / 2))).take(NAMES) {
         let _ = write!(text, " [{i}{} {name}]", if i == here { " HERE" } else { "" });
     }

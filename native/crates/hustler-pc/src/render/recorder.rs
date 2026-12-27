@@ -494,6 +494,7 @@ impl Renderer {
         self.space.frame();
         self.textures.frame();
         self.views.frame();
+        crash::tell_of_those_that_went(super::frames::now(), &|id| self.views.slots_of(id));
         self.rays.frame();
         paths::frame(&self.device, self.rays.on());
     }
@@ -1190,6 +1191,9 @@ impl Recorder {
         let list = List::from(&api);
         if let Some(clock) = clock::running() {
             clock.mark(&mut open, &list, clock::ASIDE, || "lists of our own".into());
+        }
+        if crash::on() {
+            crash::mark(&mut open, if compute { "beside the next frame: Ray Reconstruction" } else { "what the card's clock says" }.into());
         }
         f(&api);
         if let Some(clock) = clock::running() {

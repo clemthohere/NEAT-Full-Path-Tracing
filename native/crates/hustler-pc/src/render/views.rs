@@ -664,6 +664,10 @@ impl Views {
     pub(super) fn texture_in(&self, slot: u32) -> u32 {
         self.texture_of[slot as usize].load(Relaxed)
     }
+    /// Every slot that shows the texture with this number, those of the ring too, for [`super::crash`]: it goes through all of them.
+    pub(super) fn slots_of(&self, texture: u32) -> Vec<u32> {
+        (0..SLOTS).filter(|&slot| self.texture_in(slot) == texture).collect()
+    }
     /// The bytes of the slot's buffer view: the card's address and how many (0: it is none, or shows constants); and whether it is one for writing.
     #[inline]
     pub(super) fn bytes_in(&self, slot: u32) -> (u64, u64, bool) {

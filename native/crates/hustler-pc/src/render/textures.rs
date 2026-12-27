@@ -31,6 +31,12 @@ pub(crate) const UNORDERED: u32 = 4;
 const PC_FLAGS: u32 = 0xf;
 /// Frames after which no list uses a texture that was let go.
 const FRAMES: u64 = 6;
+
+/// The same as `LARP_PC_RENDER_KEEP=<frames>` has it: whether a card that is lost was reading a picture that went is seen by keeping them longer.
+fn frames() -> u64 {
+    static ASKED: OnceLock<u64> = OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("LARP_PC_RENDER_KEEP").ok().and_then(|v| v.trim().parse().ok()).map_or(FRAMES, |n: u64| n.max(FRAMES)))
+}
 /// Of so many MiB made or given up in one frame the log hears.
 const MANY: u64 = 64;
 /// When so many bytes wait for their frames to pass, they go before the engine makes others ([`Textures::make_room`]).
@@ -1001,9 +1007,17 @@ impl Textures {
         let mut done = Vec::new();
         {
             let mut gone = self.gone.lock().unwrap_or_else(|e| e.into_inner());
-            while gone.front().is_some_and(|g| g.frame + FRAMES <= now) {
+            while gone.front().is_some_and(|g| g.frame + frames() <= now) {
                 done.extend(gone.pop_front());
             }
+        }
+        for Gone { frame, tex, .. } in &done {
+            super::crash::goes(tex.id, tex.bytes, || {
+                format!(
+                    "{}x{}x{} format {}, given up in frame {frame}, {} others keep it",
+                    tex.title.width, tex.title.height, tex.title.depth, tex.format, Arc::strong_count(tex) - 1
+                )
+            });
         }
         self.waiting.fetch_sub(done.iter().filter(|g| !g.held).map(|g| g.tex.bytes).sum(), Relaxed);
         self.tell_of_many(done.iter().map(|g| g.tex.bytes).sum());

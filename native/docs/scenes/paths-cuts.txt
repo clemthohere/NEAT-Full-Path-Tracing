@@ -1,0 +1,73 @@
+# Hard cuts with path tracing on: the camera jumps from one end of the motel's room to the other and back, twenty-four times. At such a cut the
+# engine gives up pictures and makes others, and the card was lost there twice (paths-leaks25 and leaks26, 27 December). Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_D3D12_DRED=1  LARP_SCENE_END=quit
+# If the card is lost, the last lines of the log say which list of which queue was at what, which picture it read, and since when that one was gone.
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 24 178 65
+wait 15
+ready 90
+wait 20
+shot first
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 2
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 4
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+camera -5371.75 3484.93 67.41 24 178 65
+wait 5
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 4
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 2
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 5
+camera -5371.75 3484.93 67.41 24 178 65
+wait 3
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 2
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 4
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+camera -5371.75 3484.93 67.41 24 178 65
+wait 5
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 4
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 2
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 5
+camera -5371.75 3484.93 67.41 24 178 65
+wait 3
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 2
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 4
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+camera -5371.75 3484.93 67.41 24 178 65
+wait 5
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 4
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 2
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 5
+camera -5371.75 3484.93 67.41 24 178 65
+wait 3
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+shot bedroom
+clock 22:00
+wait 6
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 4
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 4
+shot night
