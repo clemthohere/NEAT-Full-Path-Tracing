@@ -62,6 +62,8 @@ pub(super) trait World {
     /// Holds one of the title's controls (named by the joaat hash of its
     /// name) at `value` for the next frame, as a pad or a key would.
     fn press(&self, _control: u32, _value: f32) {}
+    /// Holds a stick of the pad there until it is let go (`None`), as a player's hand would.
+    fn stick(&self, _right: bool, _at: Option<(f32, f32)>) {}
     /// Puts the player's camera straight behind the player, level.
     fn camera_behind(&self) {}
     /// The title shows the player from cameras of its own choice, as it does once nobody has touched the controls for half a minute.
@@ -144,6 +146,9 @@ impl World for Natives<'_> {
     }
     fn set_clock(&self, h: u32, m: u32) {
         self.call(Native::SetClockTime, &mut cells(&[u64::from(h), u64::from(m), 0, 0]), 4, 0);
+    }
+    fn stick(&self, right: bool, at: Option<(f32, f32)>) {
+        hustler_input::hold_stick(right, at);
     }
     fn set_weather(&self, name: u32) {
         self.call(Native::SetWeatherType, &mut cells(&[u64::from(name), 1, 1, 0, 0, 0, 0]), 7, 0);
@@ -275,6 +280,9 @@ impl World for Fake {
     }
     fn set_clock(&self, h: u32, m: u32) {
         self.did.borrow_mut().push(format!("clock {h}:{m}"));
+    }
+    fn stick(&self, right: bool, at: Option<(f32, f32)>) {
+        self.did.borrow_mut().push(format!("stick {right} {at:?}"));
     }
     fn set_weather(&self, name: u32) {
         self.did.borrow_mut().push(format!("weather {name:#x}"));

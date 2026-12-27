@@ -245,22 +245,25 @@ impl Scripted {
 
     /// The host pad, and the script's state where nobody's hand is: a player who takes over is never overruled.
     pub(super) fn over(&self, pad: PadState) -> PadState {
-        /// Farther off its rest than a worn stick stands by itself.
-        const HELD: f32 = 0.25;
-        let stick = |script: Option<(f32, f32)>, own: (f32, f32)| script.filter(|_| own.0.abs().max(own.1.abs()) <= HELD).unwrap_or(own);
         let trigger = |script: Option<f32>, own: f32| script.filter(|_| own <= HELD).unwrap_or(own);
-        let (left_x, left_y) = stick(self.sticks[0], (pad.left_x, pad.left_y));
-        let (right_x, right_y) = stick(self.sticks[1], (pad.right_x, pad.right_y));
         PadState {
             buttons: pad.buttons | self.buttons,
             left_trigger: trigger(self.triggers[0], pad.left_trigger),
             right_trigger: trigger(self.triggers[1], pad.right_trigger),
-            left_x,
-            left_y,
-            right_x,
-            right_y,
+            ..sticks_over(self.sticks, pad)
         }
     }
+}
+
+/// Farther off its rest than a worn stick stands by itself.
+const HELD: f32 = 0.25;
+
+/// The pad with its left and its right stick where these are, unless a hand holds one.
+pub(super) fn sticks_over(sticks: [Option<(f32, f32)>; 2], pad: PadState) -> PadState {
+    let stick = |held: Option<(f32, f32)>, own: (f32, f32)| held.filter(|_| own.0.abs().max(own.1.abs()) <= HELD).unwrap_or(own);
+    let (left_x, left_y) = stick(sticks[0], (pad.left_x, pad.left_y));
+    let (right_x, right_y) = stick(sticks[1], (pad.right_x, pad.right_y));
+    PadState { left_x, left_y, right_x, right_y, ..pad }
 }
 
 /// When the process was created; the script's seconds count from it.

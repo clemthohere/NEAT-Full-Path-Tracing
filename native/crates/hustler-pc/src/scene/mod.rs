@@ -75,6 +75,8 @@ enum Step {
     Camera(Option<Pose>),
     /// The scene's camera travels there in so many milliseconds, at one speed, while the scene goes on with its next steps. (Its field of view stays.)
     Fly { to: Pose, ms: u128 },
+    /// The pad's left or (true) right stick is held there until the next one of these, the next `go` or the end: the player walks, or looks round.
+    Stick(bool, Option<(f32, f32)>),
     /// A key is pressed so many times, as if the player did (for our panels, which keep it from the title once they are open).
     Key(u8, u32),
     /// One of the player's settings gets another value; their file does not hear of it.
@@ -259,6 +261,16 @@ fn step(words: &[&str]) -> Result<Step, String> {
             }
             _ => Err("`fly` takes X Y Z PITCH HEADING SECONDS".into()),
         },
+        "stick" => match rest {
+            [side @ ("l" | "r"), x, y] => {
+                let (x, y) = (number(x, "x")?, number(y, "y")?);
+                if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+                    return Err(format!("stick {side} {x} {y}: want -1 to 1"));
+                }
+                Ok(Step::Stick(*side == "r", (x != 0.0 || y != 0.0).then_some((x, y))))
+            }
+            _ => Err("`stick` takes l or r, X and Y".into()),
+        },
         "empty" => match rest {
             [] | ["on"] => Ok(Step::Empty(true)),
             ["off"] => Ok(Step::Empty(false)),
@@ -279,7 +291,7 @@ fn step(words: &[&str]) -> Result<Step, String> {
             [key, value @ ..] if !value.is_empty() => Ok(Step::Set((*key).into(), value.join(" "))),
             _ => Err("`set` takes KEY VALUE, as in settings.ini".into()),
         },
-        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, camera, fly, freeze, empty, player, key or set")),
+        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, camera, fly, stick, freeze, empty, player, key or set")),
     }
 }
 
@@ -406,6 +418,8 @@ struct Scene {
     ms: fn() -> u128,
     hold: Hold,
     flight: Option<Flight>,
+    /// The scene holds the left stick, and the right one.
+    sticks: [bool; 2],
     /// A `go` of this scene has put the player somewhere.
     went: bool,
     /// Where the scene is, by its last `go`, and what time it is there.
@@ -423,7 +437,7 @@ struct Scene {
 impl Scene {
     fn new(steps: Vec<Step>, shots: &Path, pictures: Box<dyn Pictures>, ms: fn() -> u128, touched: fn() -> Option<Duration>) -> Self {
         let shots = shots.to_path_buf();
-        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
+        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, sticks: [false; 2], went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
     }
 
     /// The scene is over, and nobody plays.
@@ -466,6 +480,7 @@ impl Scene {
         let end = held.map_or_else(|why| Some(End::Lost(why)), |()| self.step(frame, world));
         if end.is_some() {
             self.hold.release(world);
+            self.let_go(world);
             crate::engine::weather::keep_for_a_scene(false);
             // (What was tried out goes with the scene. Without the engine there was nothing.)
             let _ = crate::engine::timecycle::try_out("off");
@@ -479,6 +494,15 @@ impl Scene {
             self.doing = Doing::Done;
         }
         end
+    }
+
+    /// The sticks the scene holds are let go.
+    fn let_go(&mut self, world: &dyn World) {
+        for (right, held) in [false, true].into_iter().zip(std::mem::take(&mut self.sticks)) {
+            if held {
+                world.stick(right, None);
+            }
+        }
     }
 
     /// A player who has left the controls may be anywhere, and the title's camera with them, or still where the save was loaded: the scene goes to
@@ -500,6 +524,7 @@ impl Scene {
             world.set_clock(h, m);
         }
         self.returns = true;
+        self.let_go(world);
         self.doing = Doing::Go(Box::new(Go::new(stop, self.ms)));
     }
 
@@ -524,6 +549,7 @@ impl Scene {
                     let now = (self.ms)();
                     match step {
                         Step::Go(stop) => {
+                            self.let_go(world);
                             // (A `go` waits for the title's camera to come along.)
                             self.hold.set_camera(None);
                             self.flight = None;
@@ -544,6 +570,10 @@ impl Scene {
                             let away = (0..3).map(|i| (to.at[i] - from.at[i]).powi(2)).sum::<f32>().sqrt();
                             tracing::info!("scene: the camera flies {away:.0} m at {:.1} m/s, {}", away * 1000.0 / ms as f32, stamp(frame));
                             self.flight = Some(Flight { from, to, since_ms: now, ms });
+                        }
+                        Step::Stick(right, at) => {
+                            self.sticks[usize::from(right)] = at.is_some();
+                            world.stick(right, at);
                         }
                         Step::Key(vk, times) => (0..times).for_each(|_| crate::system::window::press(vk)),
                         Step::Set(key, value) => {
@@ -869,6 +899,17 @@ mod tests {
         let rain = joaat("am_rain");
         assert_eq!(did, ["go 10 20".to_owned(), "clock 21:30".into(), format!("weather {rain:#x}"), "go 40 50".into()]);
         assert_eq!(shots, ["dock-night.png", "dock.png", "pier.png"].map(|name| Path::new("/shots").join(name)));
+    }
+
+    #[test]
+    fn a_stick_is_held_until_the_next_place_or_the_end() {
+        let (end, did, _) = run("go dock 10 20 3\nstick l 0 0.5\nstick r 1 0\nwait 1\nstick r 0 0\ngo pier 40 50 6\nstick l 0 -1\nwait 1", 1, false);
+        assert_eq!(end, End::Done);
+        let walk = |what: &str| format!("stick {what}");
+        assert_eq!(did, ["go 10 20".into(), walk("false Some((0.0, 0.5))"), walk("true Some((1.0, 0.0))"), walk("true None"), walk("false None"), "go 40 50".into(), walk("false Some((0.0, -1.0))"), walk("false None")]);
+        for wrong in ["stick l 0", "stick x 0 1", "stick l 0 1.5", "stick r a 0"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

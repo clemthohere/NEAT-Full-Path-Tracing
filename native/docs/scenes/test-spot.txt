@@ -10,6 +10,8 @@
 #   fly X Y Z PITCH HEADING SECONDS
 #                               the scene's camera travels there from where it is, at one speed, while the scene goes on: `wait 3`, `shot a`
 #                               is a picture on the way. A second `fly` waits for the first, so two make a way there and back
+#   stick l|r X Y               the pad's left stick (the player walks) or right stick (the camera turns) is held there, -1 to 1, up positive, until the
+#                               next `stick` of that side, `stick l 0 0`, the next `go` or the end. With the title's own camera it is how a player sees it
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long
