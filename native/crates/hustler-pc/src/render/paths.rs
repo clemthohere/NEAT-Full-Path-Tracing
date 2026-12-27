@@ -154,6 +154,8 @@ static LEAVING: Mutex<Vec<(u64, Arc<World>)>> = Mutex::new(Vec::new());
 const GONE: u64 = 16;
 /// Why it cannot be on this card.
 static REFUSED: OnceLock<&'static str> = OnceLock::new();
+/// There was no memory for a buffer of this size, with the setting as it was then: tried again once either is another.
+static SHORT: Mutex<Option<(u32, Size)>> = Mutex::new(None);
 
 /// What this frame's light is made of: 1 paths on every pixel, 2 the lamps too, 4 what is mirrored too, 8 with what glows. 0: none of it is ours.
 static WHOLE: AtomicU32 = AtomicU32::new(0);
@@ -286,6 +288,8 @@ pub(crate) fn being_made() -> bool {
 fn unready() -> Option<&'static str> {
     if let Some(why) = REFUSED.get() {
         Some(why)
+    } else if SHORT.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
+        Some("not enough video memory: turn it off and on to try again")
     } else if !super::dlss::active() {
         Some("needs DLSS")
     } else if super::dlss::rr_broken() {
@@ -303,13 +307,18 @@ fn unready() -> Option<&'static str> {
 pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     let now = super::frames::now();
     told::frame(now);
-    LEAVING.lock().unwrap_or_else(PoisonError::into_inner).retain(|(since, _)| now < since + GONE);
+    let leaving = {
+        let mut leaving = LEAVING.lock().unwrap_or_else(PoisonError::into_inner);
+        leaving.retain(|(since, _)| now < since + GONE);
+        !leaving.is_empty()
+    };
     let wanted = crate::settings::wanted(Target::PathTracing).map_or(0, |v| v as u32).min(PROFILES.len() as u32);
     if WANTED.swap(wanted, Relaxed) != wanted {
         tracing::info!(wanted, "path tracing: the player's choice");
     }
     let mut world = WORLD.lock().unwrap_or_else(PoisonError::into_inner);
     let size = if wanted == 0 { None } else { picture().and_then(Size::for_picture) };
+    SHORT.lock().unwrap_or_else(PoisonError::into_inner).take_if(|(then, of)| *then != wanted || Some(*of) != size);
     if world.as_ref().map(|w| w.size) == size {
         return;
     }
@@ -318,7 +327,8 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
         LEAVING.lock().unwrap_or_else(PoisonError::into_inner).push((now, old));
         return;
     }
-    let Some(size) = size.filter(|_| REFUSED.get().is_none()) else { return };
+    // (The memory of the one before is free again in a few frames: both together need twice as much for nothing.)
+    let Some(size) = size.filter(|_| !leaving && REFUSED.get().is_none() && SHORT.lock().unwrap_or_else(PoisonError::into_inner).is_none()) else { return };
     if !rays || !nvidia() {
         let _ = REFUSED.set("needs an NVIDIA RTX card");
         return;
@@ -332,7 +342,7 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
         }
         Err(why) => {
             tracing::warn!(why, "path tracing: no memory for it");
-            let _ = REFUSED.set("not enough video memory");
+            *SHORT.lock().unwrap_or_else(PoisonError::into_inner) = Some((wanted, size));
         }
     }
 }
