@@ -876,6 +876,23 @@ rays were enough to be let through. So `without_dot` has the last word on all gr
 without the two brightest pixels. On made-up streets of four roughnesses near by that leaves 20 to 96 bright dots where the calming alone had 465 to 860 and
 `without_dot` alone 194 to 1420, with streaks as bright as with `without_dot` alone or brighter. The light a surface has without its rays is never held there.
 
+### Water and varnish on a surface
+
+The G-buffer's normals and smoothness are of what a surface is made of, not of the film of water that rain leaves on it or of a car's varnish. The title mirrors in
+those: a pass of its own (`CS_GenerateMaterialMasks`) writes down for each pixel by what normal and what roughness its ray is sent, 0.27 on the wet paving of a
+street at night whose stone has 0.91. Without path traced light Ray Reconstruction was told of the stone, a surface that hardly mirrors at all, and
+`calm_mirrored` went by it too: it looked for light in a cone ten times too wide and took a sixth of what is mirrored for all of it. So the red dots and the glints
+at a kerb stayed, and the paint of a parked car got mottled. Now both go by what the title wrote down (`mirrors_at`; `rrhit.rs` notes the picture).
+
+How much of a ray is in the picture there was measured in one of that street, from the single bright rays (408 on wet ground, 309 on varnish). Varnish: a mirror of
+0.04 at a right angle. Water: one of 0.02, a tenth rougher than its ray, times how wet it is, which its roughness tells, being what is below it less the square of
+that. The light seen is 0.91 to 0.92 of it however wet it is, as on dry walls (0.92).
+
+Where rain lies in the joints of a pavement each pixel is a mirror of its own, some 5 degrees off the next: one has a headlight in it, the next the night. Such a film
+counts as rough as it is uneven from pixel to pixel (`film_cone`). In the saved picture of the street (`docs/scenes/wet-look.txt`) the glints become a soft
+streak, with the same light to some hundredths. Of the pixels on the ground that a ray makes more than 3, 5 and 10 times as bright as what is around them 69, 42 and 21 are left, which
+were 215, 160 and 94, and 178, 136 and 69 with the calming alone. `set calm_mirrors below` in a scene is as if nothing were known of water and varnish.
+
 ### What smooth things mirror from near
 
 What a ray of the reflections meets is lit by quick means of the title's own. In a corner, a bathtub or behind a toilet's lid that light is often

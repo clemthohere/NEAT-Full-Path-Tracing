@@ -1623,6 +1623,7 @@ fn rr_dispatches(
             hit_size: found.hit_size,
             mirror: found.mirror,
             light: found.light.as_ref().map(read_input),
+            films: found.films.as_ref().map(read_input),
             vectors: found.vectors.as_ref().map(read_input),
             water: found.water.as_ref().map(|(a, b, c)| (read_input(a), read_input(b), read_input(c))),
             water_rays: found.water_rays.as_ref().map(read_input),
@@ -1631,7 +1632,7 @@ fn rr_dispatches(
             bias: found.bias,
             haze: found.haze.as_ref().map(|(volume, rule)| (read_input(volume), *rule)),
         },
-        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
+        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, films: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
     };
     let hit_bound = extra.hit.is_some() || stuff.paths.is_some();
     let colour_tex = input.color_tex.as_ref().expect("hooks resolves the dispatch's colour");
