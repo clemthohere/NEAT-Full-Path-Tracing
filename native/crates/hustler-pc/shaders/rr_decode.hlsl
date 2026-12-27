@@ -423,6 +423,29 @@ bool traced()
     return paths.Load(16) == width && paths.Load(20) == height;
 }
 
+// What this picture shows, for the mirrors of the next one (paths/path.hlsl, "shownThen").
+uint pack9(float3 rgb)
+{
+    float3 c = min(max(rgb, 0.0), 65000.0);
+    float m = max(1.52587891e-05, max(c.x, max(c.y, c.z)));
+    uint e = (asuint(m) + 125845504u) & 2139095040u;
+    float b = asfloat(e);
+    return ((e << 4) + 268435456u) | (asuint(b + c.z) << 18) | ((asuint(b + c.y) & 511u) << 9) | (asuint(b + c.x) & 511u);
+}
+
+void remember(uint2 pixel, float3 light)
+{
+    if (all(pixel == 0u))
+    {
+        uint tick = paths.Load(0), camera = CAMERAS_AT + (tick & 1u) * 96u;
+        [unroll] for (uint i = 0u; i < 4u; ++i)
+            paths.Store4(SHOWN_AT + i * 16u, paths.Load4(camera + i * 16u));
+        paths.Store3(SHOWN_AT + 80u, uint3(width, height, tick));
+    }
+    uint index = index_of(pixel);
+    paths.Store2(SHOWN_AT + 96u + index * 8u, uint2(pack9(light), paths.Load(FACE_AT + index * 16u)));
+}
+
 // How far away the mirrored rays of this very pixel ended; FAR for those that left the scene.
 float path_distance(uint2 pixel)
 {
@@ -732,7 +755,11 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     bool ours = traced();
     quick_out[id.xy] = float((paths_say >> 16) & 255u) / 255.0;
     [branch] if (ours)
-        color_out[id.xy] = float4(drowned(id.xy, clean), 1.0);
+    {
+        float3 left = drowned(id.xy, clean);
+        color_out[id.xy] = float4(left, 1.0);
+        remember(id.xy, left);
+    }
 #endif
     bool smv = (flags & 32u) != 0u;
     bool mirror = (flags & 64u) != 0u;

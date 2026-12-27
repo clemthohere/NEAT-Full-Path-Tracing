@@ -21,6 +21,7 @@ cbuffer Settings : register(b0)
 #define MISTY (tune & 1u)        // what is mirrored lies in the haze too
 #define HALF_OF_THEM (tune & 2u) // every other pixel rests while it still knows a way
 #define EARLY (tune & 4u)        // before the gather has counted the frame: glass.hlsl
+#define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs

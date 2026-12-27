@@ -179,6 +179,8 @@ fn paths_source(size: Size) -> String {
         ("RAISE_FROM", at.rise),
         ("SEA_AT", at.sea),
         ("SEA_PIXELS", size.pixels()),
+        ("CAMERAS_AT", super::paths::CAMERAS),
+        ("SHOWN_AT", at.shown),
         ("PANES_AT", at.glass),
         ("PANE_PIXELS", size.pixels()),
     ];

@@ -111,6 +111,8 @@ fn say(words: &[u32]) {
         rays = word(384),
         sky = word(388),
         looks = word(392),
+        // (What mirrors met, and how much of it the last picture showed.)
+        mirrored = ?[word(400), word(404)],
         cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
