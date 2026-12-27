@@ -81,8 +81,14 @@ pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
-fn ps_single_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+/// A text for PowerShell, which takes each of the typographic apostrophes for the plain one, also where a text ends.
+pub(crate) fn ps_single_quote(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for mark in text.chars() {
+        quoted.extend(std::iter::repeat_n(mark, if matches!(mark, '\'' | '\u{2018}'..='\u{201B}') { 2 } else { 1 }));
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// What has NVIDIA's driver keep enough room for the game's shaders: exits with 0 if that is so, 2 if only an administrator may say it, 3 where there is
@@ -1532,6 +1538,14 @@ mod tests {
         assert!(old.script(root).contains("-ArgumentList 'nvprofile' -WorkingDirectory 'C:\\Games\\NEAT O''Neil'"), "{}", old.script(root));
         let native = Profile { exe: "hustler.exe".into(), args: vec!["driver-room".into(), r"C:\NEAT O'Neil\larp.exe".into()] };
         assert!(native.script(root).contains("-ArgumentList 'driver-room','\"C:\\NEAT O''Neil\\larp.exe\"'"), "{}", native.script(root));
+    }
+
+    #[test]
+    fn no_mark_that_powershell_takes_for_an_apostrophe_ends_a_text() {
+        assert_eq!(ps_single_quote("O'Neil"), "'O''Neil'");
+        for mark in ["\u{2018}", "\u{2019}", "\u{201A}", "\u{201B}"] {
+            assert_eq!(ps_single_quote(&format!("Clem{mark}s")), format!("'Clem{mark}{mark}s'"));
+        }
     }
 
     #[test]

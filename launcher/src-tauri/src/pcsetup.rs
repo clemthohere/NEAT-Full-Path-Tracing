@@ -16,7 +16,10 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use crate::{config::Config, process::command};
+use crate::{
+    config::Config,
+    process::{command, ps_single_quote},
+};
 
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
@@ -114,9 +117,9 @@ fn processes() -> Vec<String> {
 
 /// Runs `script` in an elevated PowerShell (one UAC prompt) and waits for it.
 fn elevated_powershell(script: &str) -> Result<()> {
-    let inner = script.replace('\'', "''");
     let outer = format!(
-        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-Command','{inner}'; exit $p.ExitCode"
+        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-Command',{}; exit $p.ExitCode",
+        ps_single_quote(script)
     );
     let status = command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &outer])
