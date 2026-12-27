@@ -150,7 +150,7 @@ fn say(words: &[u32]) {
 }
 
 /// Two parts of the picture, each from its left and upper edge to its right and lower one, as two words of two numbers of 16 bits: what light meets on
-/// its way to eight places in each is said with the rest. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
+/// its way to eight places in each is said with the rest, every other time to the brightest of some places around each. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
 /// A scene names others with `set ask_light`.
 pub(super) fn places() -> Option<[[u32; 2]; 2]> {
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -198,15 +198,18 @@ fn met(words: &[u32]) {
                 lamp_type = row[0] >> 4 & 15,
                 found = row[0] >> 2 & 3,
                 gives = f32::from_bits(row[2]),
-                of_the_brightest = share,
-                ways_to_the_sky = row[5] >> 16,
+                of_the_brightest = ?(all != 3).then_some(share),
+                ways_to_the_sky = ?(all != 3).then_some(row[5] >> 16),
+                // (Which lamp would give the most if nothing were in its way, and how much.)
+                brightest = ?(all == 3).then_some((row[5] >> 16, share)),
                 away,
                 far,
                 before,
                 off,
                 way = format_args!("{:#x}", row[6]),
                 light = ?colour(row[13]),
-                mirrored = ?colour(row[14]),
+                mirrored = ?(all == 2).then(|| colour(row[14])),
+                bounced = ?(all != 2).then(|| colour(row[14])),
                 picture = ?colour(row[15]),
                 meets = %things.collect::<Vec<_>>().join("; "),
                 "path tracing: what light bounces there"

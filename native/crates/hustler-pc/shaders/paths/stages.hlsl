@@ -59,6 +59,7 @@ void seedFor(uint2 ray, uint stage)
     gDimension = 0u;
 }
 struct Start { uint kind; float3 from, way; float begin, spread; };
+#define CELL_OUT 0.012 // how far before its place a cell's rays start
 // Where a ray starts, from its pixel: as "place" has it.
 Start startOfRay(uint2 ray)
 {
@@ -67,8 +68,8 @@ Start startOfRay(uint2 ray)
     if (ray.x & OF_CELL)
     {
         uint4 at = world.Load4(OFF_FROM + index * 16u);
-        o.kind = 0u; o.way = unpackNormal(ray.y); o.begin = 0.003; o.spread = 0.15;
-        o.from = asfloat(at.xyz) - gCam.position + unpackNormal(at.w) * 0.012;
+        o.kind = 0u; o.way = unpackNormal(ray.y); o.begin = 0.0; o.spread = 0.15;
+        o.from = asfloat(at.xyz) - gCam.position + unpackNormal(at.w) * CELL_OUT;
         return o;
     }
     uint2 id = uint2(index % gFull.x, index / gFull.x);
@@ -162,6 +163,13 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // (Its place in the row stays empty: nothing traces what is known.)
         [unroll] for (uint e = 0; e < CELL_RAYS; e++) world.Store2(rayAt(at * CELL_RAYS + e), uint2(at | OF_CELL | KNOWN, 0u));
         return;
+    }
+    // Its rays start a little out from it, but not beyond what is right before it: from the underside of
+    // what stands on a floor they began below that floor, and floors mirrored a bin that glowed with the sky.
+    if (isNear(c.p))
+    {
+        float gap = block(1u, LIGHT_SEES & 0x7Fu, c.p + c.n * 0.001, c.n, 0.0, 2.0 * CELL_OUT);
+        if (gap >= 0.0) world.Store3(OFF_FROM + at * 16u, asuint(asfloat(world.Load3(OFF_FROM + at * 16u)) - c.n * (CELL_OUT - 0.5 * gap)));
     }
     gSeed = hash32(c.cell * 0x9e3779b1u + 0x3c6ef372u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
@@ -913,6 +921,7 @@ uint slots()
 uint choiceAt(uint index) { return OFF_RAYS + 64u + index * (16u + 8u * slots()); }
 uint packLamp(uint i, float w) { return i | (asuint(clamp(w, 0.0, 1e30)) >> 7) << 8; }
 float lampWeight(uint v) { return asfloat((v >> 8) << 7); }
+uint evenPart(uint index) { return choiceAt(index); } // of a pixel's light what has bounced ("mix"): the choices are done with
 // The spot on a lamp that a pixel looks at, for its shadow's edge.
 float2 spotFor(uint index, uint slot)
 {
@@ -1308,7 +1317,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
 // two parts of it. By day that from the sun, as "sunTrace" asks for it; that from the lamp that lights the place the most,
 // or would if nothing were in its way; and the light that bounces, all around or where the place mirrors: the brightest
 // of its ways, and all the faces on that, from behind too. One of these in each frame. With them how much light ours
-// is there, how much it mirrors, and what the last picture had there.
+// is there, how much of that has bounced or how much it mirrors, and what the last picture had there.
 [RootSignature(RS)]
 [numthreads(8, 1, 1)]
 void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -1320,6 +1329,18 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint row = OFF_MET + id.x * 64u;
     float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
     uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
+    // Every other time the brightest of some around there: what shines where nothing should is often small.
+    if (second && (hash32(gTick) >> 2) & 1u)
+    {
+        float bright = -1.0;
+        gSeed = hash32(gTick ^ (id.x + 1u) * 0x9e3779b1u); gDimension = 0u;
+        [loop] for (uint k = 0; k < 24u; k++)
+        {
+            uint2 a = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + rnd2()) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
+            float much = lum(unpack9(world.Load(OFF_SHOWN + 96u + (a.y * gFull.x + a.x) * 8u)));
+            if (much > bright) { bright = much; at = a; }
+        }
+    }
     uint index = at.y * gFull.x + at.x, w[16];
     [unroll] for (uint c = 0; c < 16u; c++) w[c] = 0u;
     uint4 g = world.Load4(OFF_FG + index * 16u);
@@ -1360,6 +1381,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         else if (!sun)
         {
             float most = 0.0, best = 0.0;
+            float3 spot = 0.0;
             uint first = NO_LAMP;
             [loop] for (uint i = 0; i < gCount; i++)
             {
@@ -1367,17 +1389,22 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 float much = lum(lampLight(i, p, n, l, away));
                 if (much > best) { best = much; first = i; }
                 if (!(much > most)) continue;
-                float3 there = lampNear(i, p) - o;
-                float span = max(length(there), 1e-4);
-                if (clear(o, there / span, max(span - LAMP_GAP, 0.01))) { most = much; lamp = i; }
+                // Its middle, then places all over it, as "look" takes them: often only a part of a lamp gets there.
+                [loop] for (uint k = 0u; k < 9u; k++)
+                {
+                    float3 there = (k ? onThisLamp(i, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0) : lampNear(i, p)) - o;
+                    float span = max(length(there), 1e-4);
+                    if (clear(o, there / span, max(span - LAMP_GAP, 0.01))) { most = much; lamp = i; spot = there; break; }
+                }
             }
             shines = lamp != NO_LAMP;
             if (!shines) { most = best; lamp = first; }
             if (lamp != NO_LAMP)
             {
-                float3 there = lampNear(lamp, p) - o;
+                float3 there = shines ? spot : lampNear(lamp, p) - o;
                 d = normalize(there); far = max(length(there) - LAMP_GAP, 0.01);
                 w[2] = asuint(most * gCam.exposure);
+                w[5] = f32tof16(best * gCam.exposure) | first << 16; // what would give the most if nothing were in its way
             }
         }
         if (all_ || shines)
@@ -1404,9 +1431,9 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 along += 0.002;
             }
             w[4] = f32tof16(outer.before) | f32tof16(outer.off) << 16;
-            // What there is of it: light, what is mirrored, the last picture.
+            // What there is of it: light, what is mirrored or (of the light) has bounced, the last picture.
             w[13] = pack9(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb);
-            w[14] = pack9(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb);
+            w[14] = all_ == 2u ? pack9(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb) : world.Load(evenPart(index));
             w[15] = world.Load(OFF_SHOWN + 96u + index * 8u);
         }
         w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8 | (shines ? 3u : all_) << 28;
@@ -1556,7 +1583,6 @@ void seenKeep(uint k, uint at)
 #define EVEN_LONG 14.0
 #define STRAY_LONG 8.0
 uint evenStray(uint2 tile, uint width, uint side) { return evenAt(tile, width, 2u) + 8u + side * 4u; }
-uint evenPart(uint index) { return choiceAt(index); } // the choices are done with
 bool evenFlat(float3 p, float3 at, float3 facing_) { return abs(dot(p - at, facing_)) < 0.01 + 0.004 * length(at); }
 bool evenLike(float3 p, float3 n, float3 at, float3 facing_) { return dot(n, facing_) > 0.94 && evenFlat(p, at, facing_); }
 groupshared float4 gsFound[64]; // what the rays of this frame found; how many

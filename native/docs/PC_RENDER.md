@@ -950,6 +950,8 @@ came from, and a cache of light by place.
   looks around itself with four short rays now (`noWall`, `cellsSettle`): it takes nothing from cells beside it that lie behind something solid, and if a wall is that
   near it only says so, and the light there is kept in cells a quarter as wide (`CELL_FINE`, `cache.hlsli`). Up to 40 m away. The log has how many cells
   were lit, asked for and split (`cells`); `set split_cells off` in a scene leaves it out (`paths-leaks.txt`).
+  A cell's rays start 12 mm before its place, but no farther than half way to what is right before it: from the underside of a bin or a paper roll they began
+  below the floor it stands on, and the floor mirrored a bin that glowed with the sky (`cellsAim`; `paths-foot.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
