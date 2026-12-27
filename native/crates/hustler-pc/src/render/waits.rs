@@ -32,6 +32,8 @@ pub(super) const NUMBERS: u32 = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT.0 as u32;
 const VERTICES: u32 = (D3D12_BARRIER_ACCESS_VERTEX_BUFFER.0 | D3D12_BARRIER_ACCESS_INDEX_BUFFER.0) as u32;
 const COPIES: u32 = (D3D12_BARRIER_ACCESS_COPY_DEST.0 | D3D12_BARRIER_ACCESS_COPY_SOURCE.0) as u32;
 const NO_ACCESS: u32 = D3D12_BARRIER_ACCESS_NO_ACCESS.0 as u32;
+pub(super) const CONSTANTS: u32 = D3D12_BARRIER_ACCESS_CONSTANT_BUFFER.0 as u32;
+const DEPTH_WRITTEN: u32 = D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE.0 as u32;
 
 /// The stages and accesses the engine has words for.
 const STAGES: u32 = 0x1 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x200 | 0x400 | 0x800 | 0x1000;
@@ -44,7 +46,21 @@ const TOGETHER: [u32; 5] = [0x80 | 0x400 | 0x800 | 0x10, 0x80 | 0x800 | 0x40 | 0
 /// More different waits than this at one place, and it is waited for everything.
 pub(crate) const MOST: usize = 6;
 
-/// The engine's bits, by the stages Direct3D takes them with. A union of stages permits the union of their accesses.
+/// What each stage does to memory. A barrier has to name one of these accesses for each of its stages, or the list does not close.
+const DOES: [(u32, u32); 10] = [
+    (INDEX_INPUT, 0x4),
+    (VERTEX, 0x1 | CONSTANTS | WRITTEN | READ),
+    (PIXEL, CONSTANTS | WRITTEN | READ | 0x1_0000),
+    (COMPUTE, CONSTANTS | WRITTEN | READ),
+    (SHADING, 0x1 | CONSTANTS | WRITTEN | READ | 0x1_0000),
+    (0x20, DEPTH_WRITTEN | 0x40),
+    (0x40, 0x8),
+    (COPY, COPIES),
+    (0x400, 0x1000 | 0x2000),
+    (INDIRECT, NUMBERS),
+];
+
+/// Whether these stages do that: each something of it, and nothing of it is left.
 fn valid(sync: u32, access: u32) -> bool {
     if sync == 0 {
         return access == NO_ACCESS;
@@ -52,35 +68,8 @@ fn valid(sync: u32, access: u32) -> bool {
     if sync & ALL != 0 || access == COMMON || access == NO_ACCESS {
         return true;
     }
-    let mut left = access;
-    if sync & INDEX_INPUT != 0 {
-        left &= !0x4;
-    }
-    if sync & (VERTEX | SHADING) != 0 {
-        left &= !0x1;
-    }
-    if sync & (PIXEL | SHADING) != 0 {
-        left &= !0x1_0000;
-    }
-    if sync & (VERTEX | PIXEL | COMPUTE | SHADING) != 0 {
-        left &= !(0x2 | WRITTEN | READ);
-    }
-    if sync & 0x20 != 0 {
-        left &= !(0x20 | 0x40);
-    }
-    if sync & 0x40 != 0 {
-        left &= !0x8;
-    }
-    if sync & COPY != 0 {
-        left &= !COPIES;
-    }
-    if sync & 0x400 != 0 {
-        left &= !(0x1000 | 0x2000);
-    }
-    if sync & INDIRECT != 0 {
-        left &= !NUMBERS;
-    }
-    left == 0
+    let each = || DOES.iter().filter(|(stage, _)| sync & stage != 0).map(|(_, does)| does);
+    each().all(|does| access & does != 0) && access & !each().fold(0, |all, does| all | does) == 0
 }
 
 impl Wait {
@@ -89,6 +78,10 @@ impl Wait {
 
     /// Behind a dispatch, for another that writes the same memory.
     pub(crate) const REWRITTEN: Wait = Wait { sync: [COMPUTE; 2], access: [WRITTEN; 2] };
+
+    /// Behind dispatches, for whatever another can do; and behind some whose numbers the card read, for one that writes such.
+    pub(crate) const DISPATCHED: Wait = Wait { sync: [COMPUTE; 2], access: [WRITTEN, WRITTEN | READ | CONSTANTS] };
+    pub(crate) const NUMBERS_READ: Wait = Wait { sync: [COMPUTE | INDIRECT, COMPUTE], access: [READ | NUMBERS, WRITTEN] };
 
     /// Behind a copy, for whatever comes.
     pub(crate) const COPIED: Wait = Wait { sync: [COPY, ALL], access: [COPIES, COMMON] };
@@ -127,8 +120,8 @@ impl Wait {
     fn goes_together(&self) -> bool {
         let [before, after] = self.access;
         if before == COMMON || after == COMMON {
-            // (Any access before has any behind it. The other way round is taken.)
-            return after == COMMON && before != NO_ACCESS;
+            // (Any access before has any behind it. The other way round is taken, but for a depth that was written.)
+            return after == COMMON && before != NO_ACCESS && before & DEPTH_WRITTEN == 0;
         }
         if before == NO_ACCESS || after == NO_ACCESS {
             return false;
@@ -297,6 +290,19 @@ mod tests {
         assert_eq!(Wait::of([COPY, PIXEL], [WRITTEN, READ]), Some(Wait::FULL));
         assert_eq!(Wait::of([COMPUTE, PIXEL], [WRITTEN, NUMBERS]), Some(Wait::FULL));
         assert_eq!(Wait::of([COMPUTE, 0], [WRITTEN, READ]), Some(Wait::FULL));
+    }
+
+    #[test]
+    fn every_stage_has_an_access_of_its_own() {
+        // Direct3D refuses a list with one that has none, whatever the others do.
+        assert_eq!(Wait::of([COMPUTE | INDIRECT, COMPUTE], [WRITTEN, READ]), Some(Wait::FULL));
+        assert_eq!(Wait::of([COMPUTE | COPY, PIXEL], [WRITTEN, READ]), Some(Wait::FULL));
+        assert_eq!(Wait::of([COMPUTE | PIXEL, PIXEL], [WRITTEN, READ]), Some(Wait { sync: [COMPUTE | PIXEL, PIXEL], access: [WRITTEN, READ] }));
+        for w in [Wait::DISPATCHED, Wait::NUMBERS_READ, Wait::REWRITTEN] {
+            assert!((0..2).all(|i| valid(w.sync[i], w.access[i])) && w.goes_together(), "{w:x?}");
+        }
+        // And one for a depth that was written, if anything may come behind it.
+        assert_eq!(Wait::of([0x20, ALL], [DEPTH_WRITTEN, COMMON]), Some(Wait { sync: [0x20, ALL], access: [COMMON; 2] }));
     }
 
     #[test]

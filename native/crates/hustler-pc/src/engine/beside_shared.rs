@@ -14,6 +14,8 @@
 //!
 //! The first job of a frame that is not done must never wait for later ones, for those may wait for it ([`super::order`]). So the contexts go out in the
 //! order in which the jobs were taken ([`Pool::lines_up`]), and whoever has one out of that order leaves the last for those in it ([`Pool::spares`]).
+//! A thread stands in some jobs until the engine knows what is seen of them, before it comes for its context. Until then one stays there for it, and
+//! those behind it have the others ([`Pool::wait`]).
 //!
 //! `LARP_PC_BESIDE_SHARED=1` turns it on. It is of use with more than five recording threads only; with five every thread has its own.
 use std::cell::Cell;
@@ -34,6 +36,9 @@ const TRIES: u32 = 16;
 const NEEDS: u32 = u32::MAX;
 /// How long a job that turned out to need a context waits for one. (Nobody promises it that those who have them do not wait for it.)
 const PATIENCE: Duration = Duration::from_millis(100);
+/// How long one that lined up does. It is far longer than any frame, and only for the case that something else than a job keeps the contexts: the job is
+/// recorded without one then, where the engine would stand still for good.
+const ENOUGH: Duration = Duration::from_secs(2);
 
 /// `mov cl, [the switch]` follows this call, which makes a recording thread's second context.
 const MAKES: (usize, [u8; 5]) = (0x43C_39A3, [0xE8, 0x38, 0x50, 0x55, 0x01]);
@@ -114,11 +119,11 @@ impl Use {
     }
 }
 
-#[derive(Default)]
 struct Free {
     contexts: Vec<usize>,
-    /// Whose turn it is among those that lined up.
-    turn: u64,
+    /// Who lined up and has none yet, in order, and the next one's number.
+    line: Vec<u64>,
+    next: u64,
 }
 
 struct Pool {
@@ -127,8 +132,6 @@ struct Pool {
     /// How many there are, and how many are left when all who lined up have one (below nought: so many wait).
     made: AtomicUsize,
     left: AtomicIsize,
-    /// How many lined up.
-    lined: AtomicU64,
     kinds: [Use; KINDS],
     /// Since the last line in the log: how long jobs waited for a context, all together and the longest (microseconds); and how many got one late, and
     /// how many of those none.
@@ -141,11 +144,10 @@ struct Pool {
 impl Pool {
     const fn new() -> Pool {
         Pool {
-            free: Mutex::new(Free { contexts: Vec::new(), turn: 0 }),
+            free: Mutex::new(Free { contexts: Vec::new(), line: Vec::new(), next: 0 }),
             came: Condvar::new(),
             made: AtomicUsize::new(0),
             left: AtomicIsize::new(0),
-            lined: AtomicU64::new(0),
             kinds: [const { Use { without: AtomicU32::new(0), recorded: AtomicU32::new(0), asked: AtomicU32::new(0), listed: AtomicU32::new(0) } }; KINDS],
             waited: AtomicU64::new(0),
             longest: AtomicU64::new(0),
@@ -176,7 +178,11 @@ impl Pool {
         } else if !self.spares() {
             return None;
         }
-        Some(self.lined.fetch_add(1, Relaxed))
+        let mut free = self.free();
+        let number = free.next;
+        free.next += 1;
+        free.line.push(number);
+        Some(number)
     }
 
     /// Puts one aside for a job out of the order, unless it is the last: an earlier job may need that, and this one may have to wait for the earlier.
@@ -191,23 +197,25 @@ impl Pool {
         false
     }
 
-    /// The context for a job that lined up, and how long that took (microseconds).
-    fn wait(&self, number: u64) -> (usize, u32) {
+    /// The context for a job that lined up, as soon as there is one more than others before it still have to get; and how long that took (microseconds).
+    /// None if there was none for so long.
+    fn wait(&self, number: u64, patience: Duration) -> (Option<usize>, u32) {
         let began = Instant::now();
-        let mut free = self.free();
-        let context = loop {
-            if free.turn == number
-                && let Some(context) = free.contexts.pop()
-            {
-                break context;
-            }
-            free = self.came.wait(free).unwrap_or_else(PoisonError::into_inner);
-        };
-        free.turn += 1;
-        // (The next in line may find another.)
-        let more = !free.contexts.is_empty();
+        let place = |free: &Free| free.line.iter().position(|&n| n == number);
+        let too_few = |free: &mut Free| place(free).is_some_and(|before| free.contexts.len() <= before);
+        let (mut free, gone) = self.came.wait_timeout_while(self.free(), patience, too_few).unwrap_or_else(PoisonError::into_inner);
+        let context = if gone.timed_out() { None } else { free.contexts.pop() };
+        if let Some(at) = place(&free) {
+            free.line.remove(at);
+        }
+        if context.is_none() {
+            tracing::warn!("the engine: no context for its compute queues for {:?}: {} there, {} before others; a job is recorded without", began.elapsed(), free.contexts.len(), free.line.len());
+            self.left.fetch_add(1, Relaxed);
+            self.refused.fetch_add(1, Relaxed);
+        }
         drop(free);
-        if more {
+        if context.is_none() {
+            // (Those behind it are one place further.)
             self.came.notify_all();
         }
         (context, self.stood(began))
@@ -367,8 +375,9 @@ extern "system" fn records(job: usize, graphics: usize, own: usize) {
     // SAFETY: a job of the engine's, which has its kind's number there.
     let kind = unsafe { get::<u32>(job + KIND_AT) } as usize;
     let number = NUMBER.take().unwrap_or_else(|| POOL.needs(kind).then(|| POOL.lines_up(false)).flatten());
-    let (context, stood) = number.map_or((0, 0), |n| POOL.wait(n));
-    JOB.set(Some(Job { at: job, kind, context, late: false, ended: false, asked: false, refused: false, stood }));
+    let (context, stood) = number.map_or((Some(0), 0), |n| POOL.wait(n, ENOUGH));
+    let (context, refused) = (context.unwrap_or(0), context.is_none());
+    JOB.set(Some(Job { at: job, kind, context, late: false, ended: false, asked: false, refused, stood }));
     engines(context);
     ends();
     let Some(done) = JOB.take() else { return };
@@ -544,10 +553,10 @@ mod tests {
             for &n in numbers.iter().rev() {
                 let (pool, got) = (&pool, &got);
                 s.spawn(move || {
-                    let (context, _) = pool.wait(n);
+                    let (context, _) = pool.wait(n, ENOUGH);
                     got.lock().unwrap().push(n);
                     std::thread::sleep(Duration::from_millis(5));
-                    pool.gives_back(context);
+                    pool.gives_back(context.unwrap());
                 });
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -570,11 +579,51 @@ mod tests {
         let ahead = pool.lines_up(true).unwrap();
         assert_eq!((pool.at_once(Duration::from_millis(1)), pool.lines_up(true)), (None, None));
         let in_order = pool.lines_up(false).unwrap();
-        let mut all = [late, pool.wait(ahead).0, pool.wait(in_order).0];
+        let mut all = [late, pool.wait(ahead, ENOUGH).0.unwrap(), pool.wait(in_order, ENOUGH).0.unwrap()];
         all.sort();
         assert_eq!(all, [0x100, 0x200, 0x300]);
         assert_eq!((pool.left.load(Relaxed), pool.late.load(Relaxed), pool.refused.load(Relaxed)), (0, 1, 2));
         all.iter().for_each(|&context| pool.gives_back(context));
         assert_eq!(pool.left.load(Relaxed), 3);
+    }
+
+    #[test]
+    fn nobody_waits_for_one_that_has_not_come_for_its_context() {
+        let pool = Pool::new();
+        [0x100, 0x200, 0x300].into_iter().for_each(|context| pool.has(context));
+        // One ahead of its turn stands until something is known that comes of the jobs before it. Those go on one after the other, all the while.
+        let ahead = pool.lines_up(true).unwrap();
+        let mut before = Vec::new();
+        for _ in 0..4 {
+            before.push(pool.lines_up(false).unwrap());
+        }
+        for &n in &before {
+            let (context, _) = pool.wait(n, Duration::ZERO);
+            pool.gives_back(context.expect("one of the other two"));
+        }
+        // Two of them at once, and there is still one for the first.
+        let two = [pool.lines_up(false).unwrap(), pool.lines_up(false).unwrap()].map(|n| pool.wait(n, Duration::ZERO).0.unwrap());
+        let third = pool.lines_up(false).unwrap();
+        assert_eq!(pool.wait(third, Duration::from_millis(1)).0, None, "the last is the first one's");
+        let first = pool.wait(ahead, Duration::ZERO).0.unwrap();
+        [first, two[0], two[1]].into_iter().for_each(|context| pool.gives_back(context));
+        assert_eq!((pool.left.load(Relaxed), pool.free().line.len(), pool.refused.load(Relaxed)), (3, 0, 1));
+    }
+
+    #[test]
+    fn whoever_waits_in_vain_keeps_nobody_after_it() {
+        let pool = Pool::new();
+        pool.has(0x100);
+        pool.has(0x200);
+        let kept = [pool.lines_up(false).unwrap(), pool.lines_up(false).unwrap()].map(|n| pool.wait(n, Duration::ZERO).0.unwrap());
+        let (in_vain, next) = (pool.lines_up(false).unwrap(), pool.lines_up(false).unwrap());
+        std::thread::scope(|s| {
+            let last = s.spawn(|| pool.wait(next, ENOUGH).0);
+            assert_eq!(pool.wait(in_vain, Duration::from_millis(5)).0, None);
+            pool.gives_back(kept[0]);
+            assert_eq!(last.join().unwrap(), Some(kept[0]));
+        });
+        kept.into_iter().for_each(|context| pool.gives_back(context));
+        assert_eq!((pool.left.load(Relaxed), pool.free().line.len()), (2, 0));
     }
 }

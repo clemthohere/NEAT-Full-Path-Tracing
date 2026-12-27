@@ -478,6 +478,56 @@ fn a_program_that_names_no_views_is_said_to_read_them_all() {
     d.quiet();
 }
 
+/// Whatever the engine says it waits for, in whatever words, and what is added where dispatches went ahead ([`super::super::spared`]): Direct3D takes it.
+/// (One it does not take shows in no result; the whole list is refused at its end, and all that was drawn in it is missing.)
+#[test]
+fn a_list_closes_with_whatever_is_waited_for() {
+    use super::super::waits::{Wait, Waits};
+    let Some(gpu) = Gpu::get() else { return };
+    let ones = [0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x200, 0x400, 0x800, 0x1000];
+    let accesses = [0u32, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x200, 0x400, 0x800, 0x1000, 0x2000, 0x1_0000, 0x8000_0000];
+    let stages: Vec<u32> = ones.iter().flat_map(|a| ones.iter().map(move |b| a | b)).chain([0x1]).collect();
+    let singles: Vec<[u32; 2]> = stages.iter().flat_map(|&s| accesses.map(|a| [s, a])).collect();
+    let pairs = stages.iter().flat_map(|&s| accesses.iter().flat_map(move |a| accesses.map(|b| [s, a | b])));
+    // Every side with one access opposite every other, and those with two opposite what most waits are about.
+    let common = [[0x1, 0], [0x80, 0x10], [0x80, 0x80], [0x10, 0x80], [0x880, 0x280], [0x20, 0x20], [0x40, 0x8], [0x200, 0x400]];
+    let mut all: Vec<Wait> = singles.iter().flat_map(|b| singles.iter().map(move |a| (*b, *a))).filter_map(|(b, a)| Wait::of([b[0], a[0]], [b[1], a[1]])).collect();
+    all.extend(pairs.flat_map(|p| common.into_iter().flat_map(move |c| [(p, c), (c, p)])).filter_map(|(b, a)| Wait::of([b[0], a[0]], [b[1], a[1]])));
+    all.sort_by_key(|w| (w.sync, w.access));
+    all.dedup();
+    assert!(all.contains(&Wait::FULL) && all.len() > 1000, "{}", all.len());
+    let with_ours = |w: &Wait| {
+        let mut waits = Waits::default();
+        [*w, Wait::DISPATCHED, Wait::NUMBERS_READ].into_iter().for_each(|w| waits.add(w));
+        waits.api().collect::<Vec<_>>()
+    };
+    let one = |w: &Wait| {
+        let mut waits = Waits::default();
+        waits.add(*w);
+        waits.api().chain(with_ours(w)).collect::<Vec<_>>()
+    };
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        let closes = |waits: &[Wait]| {
+            let of: Vec<_> = waits.iter().flat_map(one).collect();
+            let group = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_GLOBAL, NumBarriers: of.len() as u32, Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: of.as_ptr() } };
+            // SAFETY: a list of our own that never runs; the barriers live for the call.
+            unsafe {
+                let a: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(kind).expect("an allocator");
+                let l: ID3D12GraphicsCommandList7 = gpu.device.CreateCommandList(0, kind, &a, None).expect("a list");
+                l.Barrier(&[group]);
+                l.Close().is_ok()
+            }
+        };
+        // (What stands in a compute queue's lists is only what dispatches and copies do.)
+        let computes = |w: &&Wait| kind == D3D12_COMMAND_LIST_TYPE_DIRECT || w.sync.iter().all(|s| s & !(0x1 | 0x80 | 0x200 | 0x800) == 0);
+        let these: Vec<Wait> = all.iter().filter(computes).copied().collect();
+        for part in these.chunks(256).filter(|part| !closes(part)) {
+            let refused = part.iter().find(|w| !closes(std::slice::from_ref(w)));
+            panic!("Direct3D does not take {refused:x?} in a list of kind {}, alone or with ours", kind.0);
+        }
+    }
+}
+
 /// The engine's wait between two dispatches stands behind one that has nothing to do with it, and in front of the one it is for ([`super::super::spared`]).
 #[test]
 fn a_dispatch_goes_ahead_of_a_wait_that_is_not_its_own() {

@@ -412,7 +412,9 @@ a dispatch on the engine's own queue goes ahead of the barriers that wait if
 * none of the waits is for draws or copies (where the list had any), for everything, or for numbers of groups while it has some of the card's.
 
 Then the barriers stand behind it, in front of the first command that needs them. None is ever left out or made smaller: one that comes later covers more. Where
-dispatches wait for dispatches in what goes into the list, it is for all that a dispatch does, so that what they touched need not be remembered further. Programs that
+dispatches wait for dispatches in what goes into the list, it is for all that a dispatch does, so that what they touched need not be remembered further.
+(Direct3D wants an access for each stage a barrier names, or it refuses the whole list at its end. So whoever writes numbers of groups the card has read waits for that
+in a barrier of its own.) Programs that
 we do something for ourselves (paths, parts, the exposure's count, depth textures with twins) stay where they are. The recorder's line in the log says how many went
 ahead and what kept the others back. The rules' test has an engine that says every wait that is needed, in 3,000 lists of anything in any order, and looks whether
 each is still between the two it is for.
