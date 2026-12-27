@@ -9,6 +9,8 @@ the older layer stays available beside it.
 - **Reflections** meet real trees four times as far away and show textures as sharp as the finished picture. Leaves and fences keep their holes in them.
 - **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change. By day it is grey daylight, not dusk.
 - **Pace:** pipelines are compiled before play and kept, and the engine's threads are spread over the processor's cores by their work.
+- **Less wear on the drive:** compiled pipelines that are the same are kept once, the files that grow get their room in large pieces, so Windows does not have to
+  tidy them up, and what Windows kept of an older version's programs goes when a new version makes it useless.
 - **The launcher** has every option of the native program: anisotropic filtering, texture sharpness, trees in mirrors, lamp shadows, first person, HDR grading,
   Ray Reconstruction's model, shadows, steady light, hair, chrome and haze, render scale, game language, controller and mod options, and presets of the
   consoles. Options that did nothing are gone, the Cache page shows what the native program keeps, and an About has the version, the license and the credits.

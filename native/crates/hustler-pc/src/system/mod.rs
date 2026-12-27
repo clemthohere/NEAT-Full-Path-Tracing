@@ -15,6 +15,7 @@ pub mod own_heap;
 pub(crate) mod pieces;
 pub mod program;
 mod reads;
+mod room;
 mod saves;
 mod services;
 mod store;
@@ -41,6 +42,7 @@ pub(crate) use imports::Ours;
 pub(crate) use memory::{Allocate, Free, allocator};
 pub use movies::libraries;
 pub(crate) use larp_core::patience::Patience;
+pub(crate) use room::Room;
 pub(crate) use saves::roomy;
 pub use window::Messages;
 

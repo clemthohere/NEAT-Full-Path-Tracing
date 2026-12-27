@@ -18,6 +18,7 @@
 //! translation where the usual form is written by hand, and the other way round for those that make the picture for a screen in HDR.
 use std::cmp::Ordering;
 use std::fs::File;
+use std::io::Read;
 use std::ops::Deref;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,7 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 use super::bindings::Bindings;
+use super::compiled;
 use super::desc::Stage;
 
 const TAG: &[u8; 8] = b"HUSTLER2";
@@ -198,6 +200,22 @@ impl Pack {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self { map: Arc::new(map), programs, others: None })
+    }
+
+    /// A number for each program in a pack's file, that is another one for other code or other binding data. (Only the list in front is read.)
+    pub(super) fn numbers(path: &Path) -> std::io::Result<Vec<u64>> {
+        let mut file = File::open(path)?;
+        let mut head = [0; HEAD];
+        file.read_exact(&mut head)?;
+        let count = u32::from_le_bytes(head[8..12].try_into().expect("four bytes")) as usize;
+        if !head.starts_with(TAG) || (HEAD + count * ENTRY) as u64 > file.metadata()?.len() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let mut list = vec![0; count * ENTRY];
+        file.read_exact(&mut list)?;
+        // (Its place in the file is another one as soon as one before it has another length.)
+        let number = |e: &[u8; ENTRY]| compiled::sum(&[&e[..16], &e[24..]].concat());
+        Ok(list.as_chunks::<ENTRY>().0.iter().map(number).collect())
     }
 
     /// Programs of a folder run in the place of the pack's, for tests: the code of `<hash>.<stage>.dxil`, with the bindings of the one it

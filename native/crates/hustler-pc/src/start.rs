@@ -168,6 +168,7 @@ fn set_up() -> Result<Option<usize>, String> {
         pipelines: at.made("pipelines")?,
     };
     if let Some(threads) = render::only_compiles() {
+        render::before_card(&places);
         render::card()?;
         return render::compile_everything(&places, threads).map(|()| None);
     }
@@ -187,6 +188,7 @@ fn set_up() -> Result<Option<usize>, String> {
     // SAFETY: the program of this build, by the hash of the file it was made from; nothing of it has run, and this is its first thread.
     unsafe {
         engine::threads::recording_threads(base);
+        render::before_card(&places);
         render::card()?;
         // (NGX, where DLSS is wanted, on the device just made and before the title runs.)
         load_ngx_if_dlss_wanted();

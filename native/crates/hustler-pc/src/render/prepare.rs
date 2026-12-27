@@ -88,13 +88,16 @@ impl Ready {
 
     /// `head`: names the card and what belongs to it ([`compiled::card`]). `files`: a file that is another one has another length or time.
     fn new(folder: &Path, program: &Path, head: &[u8], files: &[PathBuf]) -> Ready {
-        let program = compiled::name(NAMELESS, program.to_string_lossy().to_lowercase().as_bytes());
         let of = files.iter().fold(compiled::name(NAMELESS, head), |of, file| {
             let is = std::fs::metadata(file).ok();
             let time = is.as_ref().and_then(|m| m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
             compiled::name(compiled::name(of, &is.map_or(u64::MAX, |m| m.len()).to_le_bytes()), &time.to_le_bytes())
         });
-        Ready { folder: folder.to_owned(), file: folder.join(format!("ready-{:016x}.bin", program as u64)), of }
+        Ready { folder: folder.to_owned(), file: Self::file(folder, program), of }
+    }
+
+    fn file(folder: &Path, program: &Path) -> PathBuf {
+        folder.join(format!("ready-{:016x}.bin", number(program)))
     }
 
     /// How long the list of what is kept is now.
@@ -125,6 +128,30 @@ impl Ready {
     fn no_longer(&self) {
         let _ = std::fs::remove_file(&self.file);
     }
+}
+
+/// A number for the path a program is started from, for the names of files.
+pub(super) fn number(program: &Path) -> u64 {
+    compiled::name(NAMELESS, program.to_string_lossy().to_lowercase().as_bytes()) as u64
+}
+
+/// The name of the folder in which Windows kept its half for this program when nothing was missing last ([`Place`]).
+pub(super) fn windows_folder(folder: &Path, program: &Path) -> Option<String> {
+    let have = std::fs::read(Ready::file(folder, program)).ok()?;
+    // (Behind what it is for and three numbers.)
+    let name = have.strip_prefix(Ready::TAG)?.get(size_of::<Name>() + 24..)?;
+    String::from_utf8(name.to_vec()).ok().filter(|name| !name.is_empty())
+}
+
+/// Nothing was missing, and Windows kept its half in the folder `windows`.
+#[cfg(test)]
+pub(super) fn say(folder: &Path, program: &Path, windows: &str) {
+    Ready::new(folder, program, &[], &[]).say(Some(&Place { name: windows.into(), made: 0, bytes: 0 })).unwrap();
+}
+
+/// Whether a start looks for what is missing.
+pub(super) fn looks() -> bool {
+    !std::env::var(LOOKS).is_ok_and(|v| v.trim() == "0")
 }
 
 // ---- What the two processes tell each other ----------------------------------------------------------------------------------------------
@@ -260,7 +287,7 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
     let Some(folder) = folder(places) else { return };
     // (Why there is no card to name is said where what is kept is opened.)
     let Ok(head) = compiled::card(device) else { return };
-    if std::env::var(LOOKS).is_ok_and(|v| v.trim() == "0") {
+    if !looks() {
         return;
     }
     let Ok(program) = std::env::current_exe() else { return };
