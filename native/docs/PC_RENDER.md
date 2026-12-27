@@ -904,9 +904,12 @@ as well as at the frames in a second.
 * **When not.** With generated pictures, which are made of what the engine's queue has at the present; while the renderer takes pictures of its lists; when the window changes; in the
   first eight pictures of Ray Reconstruction. Then the engine's queue waits for the end and goes on as before.
 
-What it brings (RTX 5080 for laptops, the same street by day in turns of one run, `old=end` against `usual`): at 4K 28.8 ms a frame instead of 30.2, but the card is through with a frame
-80 ms after its tick began instead of 75 (the difference is good to 4 ms); at 1440p, where the processor has its share in the time, 22.4 ms instead of 21.6. No more long frames than without. So it
-stays something to ask for.
+What it brings (RTX 5080 for laptops, the same street by day in turns of one run, `usual` against `old=end`): at 4K 26.9 ms a frame instead of 28.7 and as even, but the card is
+through with a frame 78 ms after its tick began instead of 64. At 1440p, where the processor has its share in the time, 21.2 ms instead of 20.5, and 55 instead of 51 after the tick.
+The delay comes with it: a frame's beginning shares the card with the end of the one before, and its end with the beginning of the next, so both take longer, and only what the card
+does better with two things at once comes off the time for a frame. A queue for Ray Reconstruction that goes first ends no sooner. So it stays something to ask for, and there is no rule
+that turns it on where the card is the slowest: that is where the delay is longest. Nor would a copy help where the next frame reads what the end writes (two thirds of the
+ends at 4K, one texture): it would be the picture of one frame before.
 
 The log says how many ends ran beside the next frame, how often a list had to wait and for what. `LARP_PC_RENDER_OVERLAP=says`: the log has every reason to wait there is, with the
 list it is in; a folder's path: the same, and a file for each hundredth such frame with what its lists touch. `old=end` in `LARP_PC_TURNS` puts Ray Reconstruction back on
