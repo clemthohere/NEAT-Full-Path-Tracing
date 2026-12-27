@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! What a micromap says of each triangle of a leaf: where a ray meets nothing. The part without the card ([`super::micromaps`]).
 //!
 //! The card looks at a texture once and says for each of [`CELLS`] by [`CELLS`] cells whether every sample taken in it is a hole

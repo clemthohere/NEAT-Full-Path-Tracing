@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! Micromaps of leaves (`docs/PC_RENDER.md`, "Micromaps").
 //!
 //! A leaf is two triangles with a picture of a leaf on them, and most of that picture is a hole. For every triangle a ray meets there, the

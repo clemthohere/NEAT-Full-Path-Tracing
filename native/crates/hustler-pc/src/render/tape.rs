@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! Lists written by two threads, one behind the other.
 //!
 //! The frame's recording is over when its longest job is, the lighting's, and more than half of that job's time was the driver's: 6.8 of 12.2 ms went into

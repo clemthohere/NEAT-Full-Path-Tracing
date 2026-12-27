@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! What the card's graphics queue still had to run whenever it got more, or how long it had stood empty by then. The wait before a game tick goes by
 //! it ([`super::tickpace`]), and nothing else does: without that nothing here is made.
 //!

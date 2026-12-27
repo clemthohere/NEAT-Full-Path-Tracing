@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! The last word on the timecycle's numbers: what the light, the sky and the weather look like at this moment.
 //!
 //! Once a frame the engine works them all out anew, by the hour, the weather and the place. Then its clouds, its rain and its people read them, the

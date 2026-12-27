@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! The wait before each of the engine's game ticks, timed from the engine's own threads and the card: Reflex's aim (the input is read as late as the
 //! frame allows) without the driver's guess at how late that is (`docs/PC_RENDER.md`, "Reflex").
 //!

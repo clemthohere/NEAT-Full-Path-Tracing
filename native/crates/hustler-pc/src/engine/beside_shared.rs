@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! The contexts for the compute queues, which the recording threads share.
 //!
 //! The engine computes some passes beside its drawing, on the card's compute queues ([`super::beside`]). Whoever records one needs a second context for

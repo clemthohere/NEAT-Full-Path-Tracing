@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! The recorder's part of [`super::super::micromaps`]: what a frame's list does for them, behind the first list of instances it builds.
 use super::super::micromaps::{HOLES_BYTES, PLACE, Todo};
 use super::super::rays;

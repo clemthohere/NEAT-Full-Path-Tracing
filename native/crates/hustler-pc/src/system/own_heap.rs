@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! What our own code has from its heap, and who took it (`LARP_PC_OWN_HEAP=1`): the library's allocator goes through [`Counted`], which writes
 //! down every block while the switch says so. Off, it costs one look at a word.
 use std::alloc::{GlobalAlloc, Layout};

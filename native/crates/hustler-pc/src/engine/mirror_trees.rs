@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! How far trees are real ones for rays.
 //!
 //! The scene that rays go through has a tree twice: its model, and from some way off a stand-in, a card for the sun and a solid body of 576 triangles that
