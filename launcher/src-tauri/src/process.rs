@@ -209,8 +209,8 @@ fn resolve_mfg_unlocker(
     if !launch.use_mfg_unlocker || !streamline_present {
         return Ok(None);
     }
-    if !launch.mfg_unlocker.as_os_str().is_empty() {
-        config::validate_path("mfgUnlocker", &launch.mfg_unlocker)?;
+    // (No row is left to change the file: one that is gone must not keep the game from starting.)
+    if !launch.mfg_unlocker.as_os_str().is_empty() && config::validate_path("mfgUnlocker", &launch.mfg_unlocker).is_ok() {
         return Ok(Some(launch.mfg_unlocker.clone()));
     }
     Ok([
@@ -1856,6 +1856,15 @@ mod tests {
             resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(),
             Some(mfg.clone())
         );
+
+        // A file chosen in an older version comes first for as long as it is there.
+        launch.mfg_unlocker = temp.path().join("chosen.dll");
+        assert_eq!(resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(), Some(mfg.clone()));
+        fs::write(&launch.mfg_unlocker, b"dll").unwrap();
+        assert_eq!(resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(), Some(launch.mfg_unlocker.clone()));
+        fs::remove_file(&launch.mfg_unlocker).unwrap();
+        fs::remove_file(&mfg).unwrap();
+        assert_eq!(resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(), None);
     }
 
     /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
