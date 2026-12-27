@@ -117,7 +117,7 @@ fn game(at: &Folders) -> Result<Game, String> {
         id: title::ID,
         folder: at.game.clone(),
         temporary: at.kept("temp")?,
-        unpacked: if gigabytes == 0 { None } else { Some((at.made("dstorage")?, gigabytes.saturating_mul(1 << 30))) },
+        unpacked: (at.made("dstorage")?, gigabytes.saturating_mul(1 << 30)),
         saves: at.kept("saves")?,
         storage: at.kept("storage")?,
         storage_bytes: title::STORAGE_BYTES,

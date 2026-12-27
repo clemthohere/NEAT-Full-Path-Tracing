@@ -72,6 +72,12 @@ fn drives() -> &'static [Drive] {
     DRIVES.get().map_or(&[], |drives| drives)
 }
 
+/// How long one of the game's files is and when it was written, by its name as [`File`] has it; nothing: nobody can say just now.
+pub(super) fn is_now(folder: &Path, name: &str) -> Option<[u64; 2]> {
+    let path: Vec<u16> = folder.join(name.strip_prefix("g:\\")?).as_os_str().encode_wide().chain([0]).collect();
+    File::open(&path, name).ok().map(|file| [file.bytes, file.time])
+}
+
 /// A file that is open for reading at any place, by any number of threads at once.
 pub(super) struct File {
     /// (Another one after [`Self::anew`].)

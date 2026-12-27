@@ -559,8 +559,9 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: us
         Ok(what) => lock(&missing).push((i, what)),
         Err(why) => lock(&failed).push(why),
     });
-    // (With other programs in the place of some, those that stay away are wanted still.)
-    if looked && lock(&failed).is_empty() && std::env::var_os("LARP_PC_RENDER_SWAP").is_none() {
+    // (With other programs in the place of some, those that stay away are wanted still. One that cannot be described has nothing that is kept; many of them
+    // say that something is wrong with the programs.)
+    if looked && few(lock(&failed).len(), wanted.len()) && std::env::var_os("LARP_PC_RENDER_SWAP").is_none() {
         pipelines.only_these();
     }
     let mut missing = missing.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -612,6 +613,11 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, threads: us
         tracing::warn!("PC renderer: what is compiled cannot be written: is the disk full?");
     }
     Ok((said(at), whole))
+}
+
+/// Whether so many of `all` are no reason to wonder: this PC's own list may have a pipeline of a program the pack does not have.
+fn few(some: usize, all: usize) -> bool {
+    some * 100 <= all
 }
 
 /// The order to compile `missing` in (places in `wanted`: [`in_order`]), each with what it costs.

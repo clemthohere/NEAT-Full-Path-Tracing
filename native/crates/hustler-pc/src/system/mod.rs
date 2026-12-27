@@ -42,7 +42,7 @@ pub(crate) use imports::Ours;
 pub(crate) use memory::{Allocate, Free, allocator};
 pub use movies::libraries;
 pub(crate) use larp_core::patience::Patience;
-pub(crate) use room::Room;
+pub(crate) use room::{Room, begins};
 pub(crate) use saves::roomy;
 pub use window::Messages;
 
@@ -52,8 +52,8 @@ pub struct Game {
     /// The folder with its files, and the one for what it needs only for a while.
     pub folder: PathBuf,
     pub temporary: PathBuf,
-    /// Where textures are kept as they are once unpacked, and how many bytes of them; nothing: they are unpacked each time.
-    pub unpacked: Option<(PathBuf, u64)>,
+    /// Where textures are kept as they are once unpacked, and how many bytes of them; none: they are unpacked each time, and what was kept goes.
+    pub unpacked: (PathBuf, u64),
     /// The folders for its saves and for what else it keeps, and how much the latter may hold.
     pub saves: PathBuf,
     pub storage: PathBuf,
@@ -95,7 +95,7 @@ fn game() -> &'static Game {
             id: 0x1234_ABCD,
             folder: folder.join("game"),
             temporary: folder.join("temporary"),
-            unpacked: None,
+            unpacked: (folder.join("dstorage"), 0),
             saves: folder.join("saves"),
             storage: folder.join("storage"),
             storage_bytes: 1000,
@@ -143,10 +143,14 @@ pub unsafe fn install(hash: &str, base: usize, game: Game) -> Result<(), String>
     let own = program::own().ok_or("this is not the game's own PC program")?;
     BASE.store(base, Relaxed);
     let asked = streamed::Asked { target: game.stream_budget.or_else(|| small_card(crate::render::card_memory())), awaited: reads::into };
-    let store = game.unpacked.as_ref().and_then(|(folder, bytes)| {
-        let store = store::Store::open(folder, *bytes);
+    let (folder, bytes) = &game.unpacked;
+    let store = if *bytes == 0 {
+        store::Store::remove(folder);
+        None
+    } else {
+        let store = store::Store::open(folder, *bytes, &|name| files::is_now(&game.folder, name));
         store.inspect_err(|why| tracing::warn!("files: textures are unpacked each time, for {} cannot be used: {why}", folder.display())).ok()
-    });
+    };
     reads::install(reading_threads(), store)?;
     let _ = SAYS.set(game.says);
     window::tell(game.messages);
