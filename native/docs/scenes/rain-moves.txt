@@ -13,7 +13,7 @@
 #   flash-1, flash-2        four seconds of a thunderstorm at night each: lightning lights all of the street for a moment and leaves no shadow, gleam or
 #                           block behind. If none falls into them, say so
 #   room, bath              the motel's rooms by day: no drop falls inside, the floor is dry, the panes show drops and no squares
-#   yard                    the palms and the pool side in rain
+#   yard                    the palms in rain, and the wet ground of the yard
 empty on
 go street -652.87 -182.82 2.39 0
 set path_tracing normal
