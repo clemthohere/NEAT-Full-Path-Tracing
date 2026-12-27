@@ -337,9 +337,7 @@ impl Recorder {
         let (mut to, mut from, mut len) = (r.space.title_address(to), r.space.title_address(from), len);
         self.reach("a copy", to, len);
         self.reach("a copy", from, len);
-        if crate::render::whole::on() {
-            crate::render::whole::card_writes(to, len);
-        }
+        crate::render::whole::card_writes(to, len);
         if let Some(touch) = self.touch() {
             touch.bytes(r.space.va(to), len, true);
             touch.bytes(r.space.va(from), len, false);

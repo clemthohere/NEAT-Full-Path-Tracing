@@ -975,7 +975,9 @@ came from, and a cache of light by place.
   through the engine's structure begin 3 cm away, for it has nothing else to tell a surface from itself, and along the foot of a wall a thin line stayed
   lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). Where
   the structures have the wall some centimetres farther into the room than the picture, even that began inside of it. So the picture has a say first: a ray that
-  goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). What
+  goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). To a lamp
+  behind something thin the ray leaves 10 cm behind it, as the engine's do, for a curtain's own folds stand in the way right there, unless a wall is on that
+  stretch (`behindThin`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
@@ -1233,7 +1235,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_TITLES=1`, `=<hash>+<hash>` | the translations run in the place of the compute and pixel programs we wrote ourselves, all or these ("A program both ways") |
 | `LARP_NATIVE_MESHES=0` | the translations run in the place of the mesh programs written by hand ("Mesh programs written by hand") |
 | `LARP_PC_RENDER_LEAN_LISTS=0` | a list for graphics begins with a wait for everything again, though the one before it ended with one, and textures go home and back where the engine only splits a list |
-| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second. `=all`: every difference has its line, not only the first 48 of a kind |
+| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second. `=all`: every difference has its line, not only the first 48 of a kind. `=1,later` and `=all,later`: it waits for `set check on` in a scene, so that loading goes at its usual pace |
 | `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `LARP_PC_RENDER_LOOK=scene` | with a `shot`: which structures there are for rays, of how many triangles (`-structures.txt`), and the lists of what stands where (`-top-….bin`): some hundred KiB, where `rays` keeps all of their memory |
