@@ -628,7 +628,9 @@ mod tests {
 
     #[test]
     fn the_words_are_the_usual_ones() {
-        let w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
+        let mut w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
+        // (By which frame it is.)
+        w[7] &= !AGED;
         assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN]);
         assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
