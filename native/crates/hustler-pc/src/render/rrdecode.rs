@@ -157,24 +157,24 @@ fn near_now() -> u32 {
     if wanted { NEAR.load(Relaxed) } else { 0 }
 }
 
-/// What rough walls mirror is what the rays of the pixels around brought, not one's own alone (`calm_mirrored` in the shader): the bits of its flags.
+/// What rough things mirror is what the rays of the pixels around brought, not one's own alone (`calm_mirrored` in the shader): the bits of its flags.
 const CALM_WALLS: u32 = 1 << 8;
 const CALM_GROUND: u32 = 1 << 9;
-static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS);
+static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS | CALM_GROUND);
 
-/// What `set calm_mirrors` says: `on` as in play, on walls and ceilings; `all` on the ground too; `off` for the rays as they are.
+/// What `set calm_mirrors` says: `on` as in play; `walls` on walls and ceilings, but not on the ground; `off` for the rays as they are.
 pub(crate) fn calm_mirrors(value: &str) -> Option<u32> {
     match value {
-        "on" => Some(CALM_WALLS),
-        "all" => Some(CALM_WALLS | CALM_GROUND),
+        "on" => Some(CALM_WALLS | CALM_GROUND),
+        "walls" => Some(CALM_WALLS),
         "off" => Some(0),
         _ => None,
     }
 }
 
 pub(crate) fn try_calm_mirrors(value: &str) -> Result<(), String> {
-    CALM.store(calm_mirrors(value).ok_or("it is on, all or off")?, Relaxed);
-    tracing::info!("DLSS Ray Reconstruction: what rough walls mirror comes from the pixels around too: {value}");
+    CALM.store(calm_mirrors(value).ok_or("it is on, walls or off")?, Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: what rough things mirror comes from the pixels around too: {value}");
     Ok(())
 }
 
@@ -797,7 +797,7 @@ mod tests {
     fn a_scene_says_how_near_a_mirrored_place_is() {
         assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
-        assert_eq!(["on", "all", "off", "1"].map(calm_mirrors), [Some(0x100), Some(0x300), Some(0), None]);
+        assert_eq!(["on", "walls", "off", "1"].map(calm_mirrors), [Some(0x300), Some(0x100), Some(0), None]);
     }
 
     #[test]

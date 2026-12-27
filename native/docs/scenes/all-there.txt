@@ -1,0 +1,119 @@
+# Whether everything of a room is drawn: once in some six visits the motel's nightstand was not in the picture, while its shadow and what stands on it
+# were (paths-leaks24, 27 December). Ten visits, each from a street far away, so that the room's things are read and made anew. Some four minutes.
+#   LARP_RESOLUTION=1920x1080  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# To look for in room-1 to room-10: the nightstand under the lamp and the phone beside the bed, and any other thing that only some of the ten have.
+# With one that lacks something, the log around that visit: what was not drawn (`something is not drawn`), what was read, `recorded:` and the pipelines' line.
+empty on
+clock 12:00
+weather sunny
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-1
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-2
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-3
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-4
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-5
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-6
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-7
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-8
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-9
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 6
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot room-10
+player show
+camera off

@@ -1,12 +1,11 @@
 # Walls, door frames, the ceiling and the kitchen's floor sparkle while one walks or turns (Clem, 27 December, "the wall is sparking"): raw rays of the
-# reflections that met a window. The way of steps-walk.txt through the motel's room at noon without path traced light. Three minutes.
+# reflections that met a window. The way of steps-walk.txt through the motel's room at noon without path traced light. Two minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
-#   raw-         as before 27 December: bright pixels are kept from the denoiser (render/rrmask.rs), each pixel mirrors what its own ray met
-#   mask-        only the first of the two mended
-#   play-        both, as in play (shaders/rr_decode.hlsl, calm_mirrored)
-#   all-         and the ground too
+#   play-        as in play: rough things mirror what the rays of the pixels around met (shaders/rr_decode.hlsl, calm_mirrored)
+#   walls-       only walls and ceilings do, the ground does not
+#   raw-         as before 27 December: each pixel mirrors what its own ray met, and bright ones are kept from the denoiser (render/rrmask.rs)
 #   -walk-1, -2  on the way, -turn while looking round, -end after standing for some seconds. To look for: the red wall round the lamp (right half), the
-#                door's frame, the ceiling's edge, the kitchen's floor. To stay: the window's sheen on that wall, the lamps, letters on the notes
+#                door's frame, the ceiling, the kitchen's floor along the carpet. To stay: the window's sheen on that wall, the lamps, letters on the notes
 # (The first placement after the start walks another way: "warm" is that one.)
 clock 12:00
 weather sunny
@@ -14,41 +13,7 @@ set path_tracing off
 go warm -5366.82 3487.82 65.85 119
 ready 60
 wait 5
-go raw -5366.82 3487.82 65.85 119
-set bright_mask on
-set calm_mirrors off
-wait 5
-stick l 0 0.5
-wait 2
-shot raw-walk-1
-wait 1
-shot raw-walk-2
-stick l 0 0
-stick r 0.6 0
-wait 1
-shot raw-turn
-stick r 0 0
-wait 5
-shot raw-end
-go mask -5366.82 3487.82 65.85 119
-set bright_mask off
-set calm_mirrors off
-wait 5
-stick l 0 0.5
-wait 2
-shot mask-walk-1
-wait 1
-shot mask-walk-2
-stick l 0 0
-stick r 0.6 0
-wait 1
-shot mask-turn
-stick r 0 0
-wait 5
-shot mask-end
 go play -5366.82 3487.82 65.85 119
-set bright_mask off
-set calm_mirrors on
 wait 5
 stick l 0 0.5
 wait 2
@@ -62,19 +27,34 @@ shot play-turn
 stick r 0 0
 wait 5
 shot play-end
-go all -5366.82 3487.82 65.85 119
-set bright_mask off
-set calm_mirrors all
+go walls -5366.82 3487.82 65.85 119
+set calm_mirrors walls
 wait 5
 stick l 0 0.5
 wait 2
-shot all-walk-1
+shot walls-walk-1
 wait 1
-shot all-walk-2
+shot walls-walk-2
 stick l 0 0
 stick r 0.6 0
 wait 1
-shot all-turn
+shot walls-turn
 stick r 0 0
 wait 5
-shot all-end
+shot walls-end
+go raw -5366.82 3487.82 65.85 119
+set calm_mirrors off
+set bright_mask on
+wait 5
+stick l 0 0.5
+wait 2
+shot raw-walk-1
+wait 1
+shot raw-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot raw-turn
+stick r 0 0
+wait 5
+shot raw-end

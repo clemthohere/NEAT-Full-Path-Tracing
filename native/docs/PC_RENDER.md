@@ -831,18 +831,22 @@ which never had that part of the mask, none did. So it has only the title's own 
 `docs/scenes/sparks-walk.txt` shows both). `set dots` in a scene turns the holding off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 
-Without path traced light all of that is for the ground, and for walls only where what the rays brought is not at hand; otherwise the next one does it.
+Without path traced light all of that is for smooth wet ground, and for the rest only where what the rays brought is not at hand; otherwise the next one does it.
 
-### What rough walls mirror
+### What rough things mirror
 
 The picture has of a reflection's ray its light times what the surface mirrors: taken out of it (`tap-look`, a bathroom's wall, curtain and tiles), no speck is left
-and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of 48 pixels around, on walls and ceilings
-at any distance. Pixels beside each other mirror the same as long as they are closer together than the cone is wide into which the roughness spreads the light: they
-are looked for within 0.7 of that, at most a fortieth of the picture's height away, on the same plane and the less the more the normal is turned. Where all their
-light is from a few rays (fewer than eight of the same strength) it is held back, down to a grain nobody sees: spread out, one lone ray would draw a disc. Paint,
-lamps, signs and shadows are not touched. Of that bathroom's picture 1 in 68 specks is left on the wall, the cloth of the curtain has none, the window's sheen on the tiles is
-a gleam instead of a scatter of dots, and the picture is 1.5 % darker, most of it on metal rods beside the window. `set calm_mirrors off` in a scene leaves the
-rays as they are, `all` takes the ground in too, `LARP_CALM_MIRRORS=0` is off always; `docs/scenes/sparks-walk.txt` shows all of it.
+and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of 48 pixels around, at any distance. Pixels
+beside each other mirror the same as long as they are closer together than the cone is wide into which the roughness spreads the light: they are looked for within
+0.7 of that, at most a fortieth of the picture's height away, on the same plane and the less the more the normal is turned, and at a slant in a narrow ellipse, as
+the cone is one there. Where all their light is from a few rays, 144 are asked, farther out; what is still from fewer than eight of the same strength (four on the
+ground) is held back, down to a grain nobody sees: spread out, one lone ray would draw a disc. Paint, lamps, signs and shadows are not touched.
+
+In the game (`docs/scenes/sparks-walk.txt`, walking) the wall of a motel's room round its lamp had 360 and 450 white points and has some 20, and
+an even gleam of the window. On a made-up wet street (`GGX`, roughness 0.18 and 0.3) the streaks of lamps and windows have more of their light than
+with `without_dot` alone, a window's 0.75 instead of 0.55, a red light's at 10 m 0.25 instead of 0.03, at the same noise: a rule for single pixels takes a streak
+that few rays find for dots. `docs/scenes/wet-walk.txt` is for the real one. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground
+to `without_dot`, `LARP_CALM_MIRRORS=0` is off always.
 
 ### What smooth things mirror from near
 
@@ -930,7 +934,9 @@ came from, and a cache of light by place.
   them from behind (`fromBehind`), as the engine's own rays to its lamps do not. From outside panes stay solid. The glass of doors is not in the rays' scene at
   all where it was looked at. Left to itself the engine lets many lamps shine through walls and pillars into a room ("Lamps behind walls"); ours do not, and
   such a room is darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
-  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). What
+  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). Rays to lamps
+  go through the engine's own structure for them as well, within 30 m (`clearOfOwn`, `paths::of_lamps`): it has skirting boards, thresholds and the like that
+  the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16

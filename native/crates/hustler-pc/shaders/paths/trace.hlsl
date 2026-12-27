@@ -4,7 +4,7 @@
 #include "shared.hlsli"
 
 #define RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants=8,b0), " \
-    "UAV(u0), UAV(u1), UAV(u2), UAV(u3), SRV(t0), SRV(t1), SRV(t2), UAV(u4), " \
+    "UAV(u0), UAV(u1), UAV(u2), UAV(u3), SRV(t0), SRV(t1), SRV(t2), UAV(u4), SRV(t3), " \
     "StaticSampler(s0,filter=FILTER_MIN_MAG_MIP_LINEAR,addressU=TEXTURE_ADDRESS_WRAP,addressV=TEXTURE_ADDRESS_WRAP,addressW=TEXTURE_ADDRESS_WRAP)"
 
 cbuffer Settings : register(b0)
@@ -23,6 +23,7 @@ cbuffer Settings : register(b0)
 #define EARLY (tune & 4u)        // before the gather has counted the frame: glass.hlsl
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
 #define SPLITS (tune & 16u)      // cells that a wall goes through are looked for (cache.hlsli)
+#define OWN (tune & 32u)         // the title's own structure for rays to its lamps is there
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
@@ -42,6 +43,7 @@ RWByteAddressBuffer dump : register(u3);
 RWByteAddressBuffer instances1 : register(u4);
 RaytracingAccelerationStructure scene : register(t0);  // what is far, made simply ("farFrom")
 RaytracingAccelerationStructure scene1 : register(t2); // all that is near, if there is one
+RaytracingAccelerationStructure ofLamps : register(t3); // what the title's own rays to its lamps go through
 ByteAddressBuffer shifts : register(t1);
 SamplerState wrapLinear : register(s0);
 
@@ -461,9 +463,30 @@ bool clear1(uint which, uint sees, float3 o, float3 d, float tmin, float tmax)
     WALK_CLEAR(q)
     return q.CommittedStatus() == COMMITTED_NOTHING;
 }
-bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
+// The title's own rays to its lamps meet another structure than its probes do, and so do ours besides: it has all that is
+// drawn near the camera, down to skirting boards and thresholds, and what stops light there does from both sides.
+// Panes are not in it. Without it a lamp outside shone in between wall and floor, where the inner face of the wall ends
+// and the outer one is met from behind, onto the carpet along it. The title starts its rays up to 5 cm off what is
+// seen: things in there are not made as finely as they are drawn, and from inside of one all would be dark.
+#define OWN_REACH 30.0
+#define OWN_FROM 0.03
+bool clearOfOwn(float3 o, float3 d, float tmin, float tmax)
+{
+    float along = dot(o, d), left = OWN_REACH * OWN_REACH - dot(o, o);
+    RayDesc w = { o, max(tmin, OWN_FROM), d, min(tmax, sqrt(along * along + max(left, 0.0)) - along) };
+    if (!OWN || !(left > 0.0) || !(w.TMin < w.TMax)) return true;
+    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
+    q.TraceRayInline(ofLamps, RAY_FLAG_NONE, LAMP_SEES, w);
+    // (What belongs to a lamp is marked above the 14 bits of its record: it does not count for that one.)
+    WALKS(q, 48u, !(q.CandidateInstanceContributionToHitGroupIndex() & 0xFFC000u)
+        && stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
+    return q.CommittedStatus() == COMMITTED_NOTHING;
+}
+// "lamp": the way leads to one.
+bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES, bool lamp = false)
 {
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
+    if (lamp && !clearOfOwn(o, d, tmin, tmax)) return false;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
 }
 // Whether the sun shines there. (Where the trees' pictures are not known their solid ones cast the shade.)
@@ -929,7 +952,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clear(o, l, max(dist - LAMP_GAP, 0.01))) { e += v / often; gLit |= 2u; }
+        if (clear(o, l, max(dist - LAMP_GAP, 0.01), LAMP_SEES, true)) { e += v / often; gLit |= 2u; }
     }
     gNear = 0.0;
     return e;
