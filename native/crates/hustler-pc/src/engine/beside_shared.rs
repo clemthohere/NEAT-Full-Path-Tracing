@@ -17,6 +17,11 @@
 //! A thread stands in some jobs until the engine knows what is seen of them, before it comes for its context. Until then one stays there for it, and
 //! those behind it have the others ([`Pool::wait`]).
 //!
+//! **Every job has its turn on the compute queue, also one that has nothing for it.** The engine numbers the jobs of a frame and hands their lists to that
+//! queue strictly by these numbers: whoever ends its list there also hands on the turn, and as long as the next number is missing, everything behind it
+//! stays where it is. The engine never notices, for its threads have a context for every job and end it, empty or not. A job of ours without one has to say
+//! that itself ([`passes`]). Otherwise the drawing waits on the card for what is computed beside it, for good, from the first such job on.
+//!
 //! `LARP_PC_BESIDE_SHARED=1` turns it on. It is of use with more than five recording threads only; with five every thread has its own.
 use std::cell::Cell;
 use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
@@ -53,9 +58,10 @@ const ASKS: (usize, &[u8]) = (0x522_DDA0, &[0x56, 0x48, 0x83, 0xEC, 0x20]);
 /// The switch for all of it, which the engine turned on when it began.
 const SWITCH: usize = 0xA94_3959;
 
-/// In a job, the kind's number. The name for the marks behind it.
+/// In a job, the kind's number. The name for the marks behind it, and in that the job's number in the frame, counted from nought.
 const KIND_AT: usize = 8;
 const NAME_AT: usize = 0x28;
+const NUMBER_AT: usize = 0x2C;
 /// Where a thread's block of data has the job's compute context.
 const CONTEXT_AT: usize = 0x1108;
 /// In a context: what it calls before a draw or dispatch, and with what.
@@ -68,6 +74,17 @@ const UNKNOWN_ALL: usize = 0x4FA_8650;
 const CALLS: usize = 0x9C3_B790;
 const BEGINS: usize = 0x4E8_9C50;
 const ENDS: usize = 0x4FB_3AB0;
+
+/// Where the engine has its compute queue. `(queue, number) -> slot`: the job's place in the queue's ring of 64, which waits until that one is free. And
+/// `(queue, number, which list allocators or 0xFF)`: hands out what the job of that number and those after it have ready, up to the first that is not done.
+const QUEUE: usize = 0x75E_7088;
+const SLOT: usize = 0x537_8C70;
+const HANDS_ON: usize = 0x4FD_FD70;
+/// The first eight bytes of a slot: the job's number; how far it is; which allocators the one before it left (`0xFF`: none); who waits for the slot. The
+/// lists are in the eight behind them, null if there are none. Nought is neither done nor its turn; the first bit alone says it is its turn.
+const STATE_BITS: u32 = 32;
+const LEFT_BITS: u32 = 40;
+const DONE: u64 = 3 << STATE_BITS;
 
 /// The engine's functions that begin work in a compute context, and ours in front of them. The passes that do not ask come to one of them first.
 type Begins = extern "system" fn(usize, usize, usize, usize) -> usize;
@@ -363,6 +380,19 @@ extern "system" fn makes(what: usize) -> usize {
     context
 }
 
+/// The job of this slot has nothing for the compute queue. If its turn has come, nobody else will hand that on: then with these allocators.
+fn passes(slot: &AtomicU64) -> Option<u8> {
+    let mut is = slot.load(Acquire);
+    while (is >> STATE_BITS) as u8 == 0 {
+        // (The lists' half stays as it is: only the job itself changes that before it is done.)
+        match slot.compare_exchange_weak(is, is | DONE, AcqRel, Acquire) {
+            Ok(_) => return None,
+            Err(now) => is = now,
+        }
+    }
+    Some((is >> LEFT_BITS) as u8)
+}
+
 /// In place of a recording thread's call for a job.
 extern "system" fn records(job: usize, graphics: usize, own: usize) {
     // SAFETY: the function the call was to, with its arguments, or another context of the same sort, which this thread has alone.
@@ -404,6 +434,17 @@ pub(super) fn ends() {
         if job.late {
             // SAFETY: as above; the engine does so itself for one it gave out.
             unsafe { std::mem::transmute::<usize, extern "system" fn(usize)>(function(ENDS))(job.context) };
+        }
+    } else {
+        // SAFETY: the engine's queue, there since before its first job, and its own functions for a job's end on it, with a job it is recording now.
+        unsafe {
+            let (queue, number): (usize, u32) = (get(function(QUEUE)), get(job.at + NUMBER_AT));
+            if queue != 0 {
+                let slot = std::mem::transmute::<usize, extern "system" fn(usize, u32) -> usize>(function(SLOT))(queue, number);
+                if let Some(left) = passes(&*(slot as *const AtomicU64)) {
+                    std::mem::transmute::<usize, extern "system" fn(usize, u32, u8)>(function(HANDS_ON))(queue, number, left);
+                }
+            }
         }
     }
     if let Some(k) = POOL.kinds.get(job.kind) {
@@ -520,6 +561,74 @@ mod tests {
         assert_eq!([5, 6, 7, 8, 11, 12].map(contexts_for), [5, 5, 4, 3, 0, 0]);
         assert_eq!([9, 10].map(contexts_for), [2, 0]);
         assert!((5..12).all(|threads| 1 + threads + contexts_for(threads) <= PLACES));
+    }
+
+    /// The queue's ring as the engine has it: what [`HANDS_ON`] and the end of a list do with it.
+    struct Ring {
+        slots: Vec<(AtomicU64, Option<u32>)>,
+        handed_out: Vec<u32>,
+    }
+
+    impl Ring {
+        /// As it is when a frame begins: the first job's turn.
+        fn new() -> Ring {
+            let slot = |n: u64| (AtomicU64::new(0xFF << LEFT_BITS | u64::from(n == 0) << STATE_BITS | n), None);
+            Ring { slots: (0..64).map(slot).collect(), handed_out: Vec::new() }
+        }
+
+        fn is_free_for(&self, job: u32) -> bool {
+            self.slots[job as usize % 64].0.load(Relaxed) as u32 == job
+        }
+
+        fn hands_on(&mut self, mut job: u32, mut left: u8) {
+            loop {
+                let (slot, lists) = &mut self.slots[job as usize % 64];
+                let is = slot.load(Relaxed);
+                self.handed_out.extend(lists.take());
+                if (is >> STATE_BITS) as u8 == 0 {
+                    slot.store(is & !(0xFF << LEFT_BITS) | u64::from(left) << LEFT_BITS | 1 << STATE_BITS, Relaxed);
+                    return;
+                }
+                slot.store(0xFF << LEFT_BITS | u64::from(job + 64), Relaxed);
+                (job, left) = (job + 1, 0xFF);
+            }
+        }
+
+        /// A job is recorded: with a context, which the engine ends, or without.
+        fn ends(&mut self, job: u32, context: bool) {
+            let (slot, lists) = &mut self.slots[job as usize % 64];
+            assert_eq!(slot.load(Relaxed) as u32, job);
+            if context {
+                *lists = Some(job);
+            }
+            if let Some(left) = passes(slot) {
+                self.hands_on(job, left);
+            }
+        }
+    }
+
+    #[test]
+    fn a_job_without_a_context_hands_on_the_turn() {
+        let context = |job: u32| !matches!(job % 7, 0 | 3 | 4);
+        // Whoever comes first, as far as the ring reaches: one after the other, each four backwards, and all it holds backwards.
+        for at_a_time in [1, 4, 64] {
+            let mut ring = Ring::new();
+            for first in (0..256).step_by(at_a_time) {
+                for job in (first..first + at_a_time as u32).rev() {
+                    assert!(ring.is_free_for(job));
+                    ring.ends(job, context(job));
+                }
+            }
+            assert_eq!(ring.handed_out, (0..256).filter(|&job| context(job)).collect::<Vec<_>>());
+            assert!(ring.is_free_for(256 + 63));
+        }
+        // As it was: the fourth says nothing, and nothing behind it reaches the card.
+        let mut ring = Ring::new();
+        (0..64).filter(|&job| job != 3).for_each(|job| ring.ends(job, true));
+        assert_eq!(ring.handed_out, [0, 1, 2]);
+        assert!(!ring.is_free_for(3 + 64), "and whoever comes round to its place waits");
+        ring.ends(3, false);
+        assert_eq!(ring.handed_out, (0..64).filter(|&job| job != 3).collect::<Vec<_>>());
     }
 
     #[test]
