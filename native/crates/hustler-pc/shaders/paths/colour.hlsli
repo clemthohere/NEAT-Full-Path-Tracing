@@ -12,10 +12,13 @@ static float3 gW3;
 static float gArea, gFoot;
 static bool gShaped;
 
+static uint gListed; // the tick "materials" noted all of these in
+uint2 noted(uint at) { uint2 view = world.Load2(at); return stands(view.x, gListed) ? view : 0u; }
 void materialHeader()
 {
-    gLists = world.Load4(944); gLooks = world.Load4(960);
-    gKnown = world.Load(976) == 1u && all(gLists.xz != 0u) && all(gLooks.xz != 0u);
+    gListed = world.Load(976);
+    gLists = uint4(noted(944u), noted(952u)); gLooks = uint4(noted(960u), noted(968u));
+    gKnown = gListed != 0u && all(gLists.xz != 0u) && all(gLooks.xz != 0u);
 }
 uint rawWord(uint2 view, uint at) { ByteAddressBuffer b = ResourceDescriptorHeap[view.x]; return b.Load(at + view.y); }
 uint matWord(uint at) { return rawWord(gLists.xy, at); }
@@ -66,7 +69,7 @@ float levelOf(float density, float foot, float mips)
 float4 tap(uint handle, Uv u, float4 none)
 {
     uint slot = handle & 0x7ffffffu;
-    if (slot == 0u || slot >= 606782u) return none;
+    if (slot == 0u || slot >= NOTHING || !isFlat(slot, IS_COLOUR)) return none;
     Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     float2 size; float mips;
     t.GetDimensions(0, size.x, size.y, mips);
@@ -79,7 +82,7 @@ float4 tap(uint handle, Uv u, float4 none)
 float3 paletteTint(uint handle, uint row, uint3 index)
 {
     uint slot = handle & 0x7ffffffu;
-    if (slot == 0u || slot >= 606782u) return 1.0;
+    if (slot == 0u || slot >= NOTHING || !isRow(slot, IS_ROW)) return 1.0;
     Texture1D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint w; p.GetDimensions(w);
     uint k = w & 7u, rows = w >> (8u - k);
@@ -102,7 +105,7 @@ uint tintRow(uint instance, uint constants)
 // this very thing (scrolling signs, or the one ad of a sheet that a screen shows).
 Uv carried(Uv u, uint instance, uint at, float2 part)
 {
-    uint2 table = world.Load2(OFF_MOVES);
+    uint2 table = noted(OFF_MOVES);
     float which = matReal(at);
     if (table.x == 0u || !(which >= 0.0)) return u;
     uint look = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u);
@@ -124,8 +127,8 @@ Uv celled(Uv u, uint number, uint instance, uint constants)
     uint from = constants + (number == 167u ? 72u : ((number == 34u || number == 322u) ? 80u : 32u));
     float2 start = float2(matReal(from), matReal(from + 4u)), size = float2(matReal(from + 8u), matReal(from + 12u));
     if (matWord(from + 16u) != 0u) { float2 n = round(size); size = select(n == 0.0, 0.0, n / select(size == 0.0, 1.0, size)); }
-    uint2 table = world.Load2(OFF_MOVES + 8u);
-    if (table.x != 0u)
+    uint4 table = world.Load4(OFF_MOVES + 8u); // "series"
+    if (table.x != 0u && stands(table.x, table.w))
     {
         ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(table.x)];
         uint3 own = b.Load3((instance & 1023u) * 128u + 108u + table.y);
@@ -293,14 +296,15 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     if (!ours) unruled(number);
     // 255: none, or not known.
     uint over = (number == 156u || number == 40u) ? 196u : (number == 204u ? 224u : ((!ours || number == 191u) ? 255u : 208u));
-    uint2 coats = world.Load2(OFF_WORN + 32u), said = world.Load2(OFF_PATH + 568u);
+    uint2 coats = noted(OFF_WORN + 32u), said = noted(OFF_PATH + 568u);
     uint paints = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 48u) & 0x7ffffffu;
     // As the title does: a vehicle without paints of its own wears the plain ones.
     if (paints == 0u) paints = world.Load(OFF_WORN + 24u) & 0x7ffffffu;
-    if (coats.x == 0u || paints == 0u || paints >= 606782u) return true;
+    uint2 its = bytesOf(paints, IS_LIST);
+    if (coats.x == 0u || paints == 0u || its.x == NO_BYTES) return true;
     ByteAddressBuffer vb = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)];
     ByteAddressBuffer p = ResourceDescriptorHeap[NonUniformResourceIndex(paints)];
-    uint shift = shiftOf(paints), part = vb.Load(vertexAt(4u).x) >> 24;
+    uint shift = its.y, part = vb.Load(vertexAt(4u).x) >> 24;
     uint paint = p.Load(part * 4u + shift), first = p.Load(1024u + shift);
     // An empty list is no paint: the first of all coats made every car alike.
     if (first == 0u) return true;
@@ -320,7 +324,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     else
     {
         uint row = rawWord(coats, coat + 20u), table = matWord(list + (far ? 28u : 32u)) & 0x7ffffffu;
-        if (table == 0u || table >= 606782u || (row & 0xffffu) == 0xffffu) return true; // (all ones: none)
+        if (table == 0u || table >= NOTHING || !isFlat(table, IS_ROW) || (row & 0xffffu) == 0xffffu) return true; // (all ones: none)
         // A pile of pictures: the row's second byte says which. Read as how
         // blurred the first one is, whole cars came out magenta.
         Texture2DArray<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(table)];
@@ -341,11 +345,12 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     {
         uint marks = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 60u) & 0x7ffffffu;
         if (marks == 0u) marks = world.Load(OFF_WORN + 28u) & 0x7ffffffu;
-        uint2 rows = world.Load2(OFF_WORN + 40u);
-        if (rows.x != 0u && marks != 0u && marks < 606782u)
+        uint2 rows = noted(OFF_WORN + 40u);
+        uint2 where_ = bytesOf(marks, IS_LIST);
+        if (rows.x != 0u && marks != 0u && where_.x != NO_BYTES)
         {
             ByteAddressBuffer m = ResourceDescriptorHeap[NonUniformResourceIndex(marks)];
-            uint2 which = uint2(m.Load(part * 16u + 8u + shiftOf(marks)), m.Load(part * 16u + shiftOf(marks))) & 65535u;
+            uint2 which = uint2(m.Load(part * 16u + 8u + where_.y), m.Load(part * 16u + where_.y)) & 65535u;
             if (which.x) marked(rows, which.x, colour);
             if (which.y) marked(rows, which.y, colour);
         }
@@ -361,7 +366,7 @@ float3 person(uint record, uint instance, uint how)
 {
     uint list = recordWord(record, 64);
     if (how >= 8u && how < 32u) return tap(matWord(list + (how - 4u) * 4u), coordinates(12u), float4(0.3, 0.2, 0.15, 1)).rgb;
-    uint2 worn = world.Load2(OFF_WORN), cloths = world.Load2(OFF_WORN + (how == 33u ? 16u : 8u));
+    uint2 worn = noted(OFF_WORN), cloths = noted(OFF_WORN + (how == 33u ? 16u : 8u));
     if (worn.x == 0u || cloths.x == 0u) return 0.2;
     uint mine = (((rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 52u) >> 13) & 8191u) + ((recordWord(record, 92) >> 8) & 255u)) * 48u;
     if (how >= 32u)
@@ -370,7 +375,7 @@ float3 person(uint record, uint instance, uint how)
         if (rawWord(cloths, at + 3600u) & (1u << (((recordWord(record, 108) >> 24) + 1u) & 31u)))
         {
             uint slot = rawWord(cloths, at) & 0x7ffffffu;
-            if (slot == 0u || slot >= 606782u) return 0.2;
+            if (slot == 0u || slot >= NOTHING || !isFlat(slot, IS_COLOUR)) return 0.2;
             Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
             uint2 size; t.GetDimensions(size.x, size.y);
             which = uint(63.0 * t.Load(int3(int2(frac(coordinates(12u).at) * float2(size)), 0)).x);
@@ -384,7 +389,7 @@ float3 person(uint record, uint instance, uint how)
         // How light its weave is, over all of it.
         float weave = 0.5;
         uint slot = rawWord(cloths, at + 1936u) & 0x7ffffffu;
-        if (slot != 0u && slot < 606782u)
+        if (slot != 0u && slot < NOTHING && isFlat(slot, IS_COLOUR))
         {
             Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
             weave = saturate(t.SampleLevel(wrapLinear, 0.5, 16.0).y);
@@ -395,7 +400,7 @@ float3 person(uint record, uint instance, uint how)
     }
     float3 m = tap(matWord(list + how * 4u), coordinates(12u), 0.5).rgb;
     uint slot = recordWord(record, 60) & 0x7ffffffu, rows = rawWord(worn, mine + 4u);
-    if (slot == 0u || slot >= 606782u || (rows & 255u) == 255u) return m;
+    if (slot == 0u || slot >= NOTHING || !isFlat(slot, IS_ROW) || (rows & 255u) == 255u) return m;
     Texture2D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     float step_ = asfloat(rawWord(worn, mine)), along = clamp(m.y, 0.002, 0.998);
     float3 colour = p.SampleLevel(wrapLinear, float2(along, step_ * (0.5 + float(rows & 255u))), 0.0).rgb;
@@ -413,10 +418,10 @@ bool said(uint number, uint instance, out float3 colour)
     if (rows == 0xffffffffu) { unruled(number); return false; }
     if (rows >> 31)
     {
-        uint slot = rows & 0x7ffffffu;
-        if (slot == 0u || slot >= 606782u) return false;
-        ByteAddressBuffer own = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
-        rows = own.Load(at + shiftOf(slot));
+        uint2 view = bytesOf(rows, IS_LIST);
+        if (view.x == 0u || view.x == NO_BYTES) return false;
+        ByteAddressBuffer own = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
+        rows = own.Load(at + view.y);
     }
     else rows = matWord(rows + at);
     colour = bytes4(rows).rgb / 255.0;
@@ -519,7 +524,7 @@ int glowRow(uint number)
 // The switch, dimmer, colour and blinking of this very sign.
 float3 stateOf(uint instance)
 {
-    uint2 states = world.Load2(OFF_PATH + 484u);
+    uint2 states = noted(OFF_PATH + 484u);
     if (states.x == 0u) return 1.0;
     uint look = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u);
     uint at = (rawWord(gLooks.xy, look * 48u + 16u) >> 16) * 24u;
@@ -529,8 +534,8 @@ float3 stateOf(uint instance)
     {
         uint a = rawWord(states, at + 16u) & 0x7ffffffu, b = rawWord(states, at + 20u) & 0x7ffffffu;
         float2 uv = float2(asfloat(rawWord(states, at + 8u)), asfloat(curve));
-        if (a != 0u && a < 606782u) { Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(a)]; v *= t.SampleLevel(wrapLinear, uv, 0.0).rgb; }
-        if (b != 0u && b < 606782u) { Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(b)]; v *= t.SampleLevel(wrapLinear, uv, 0.0).x; }
+        if (a != 0u && a < NOTHING && isFlat(a, IS_ROW)) { Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(a)]; v *= t.SampleLevel(wrapLinear, uv, 0.0).rgb; }
+        if (b != 0u && b < NOTHING && isFlat(b, IS_ROW)) { Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(b)]; v *= t.SampleLevel(wrapLinear, uv, 0.0).x; }
     }
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }

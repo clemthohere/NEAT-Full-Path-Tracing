@@ -1258,7 +1258,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         uint k = firstbitlow(todo);
         todo &= todo - 1u;
         float3 o = from, d, gn = facing_;
-        float far;
+        float far, skip = 0.004;
         if (k == 0u)
         {
             float length_ = f16tof32(c.y & 65535u);
@@ -1266,7 +1266,6 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
             float3 way = unpackNormal(c.x), to = sky ? way * reach : p + way * length_ - o;
             float span = max(length(to), 1e-4);
             d = to / span; far = sky ? reach : max(0.98 * span - 0.03, 0.002);
-            gSkip = 0.004;
         }
         else
         {
@@ -1276,16 +1275,12 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
             float3 to = onThisLamp(a[slot] & 255u, p, spotFor(index, slot)) - o;
             float span = max(length(to), 1e-4);
             d = to / span; far = max(span - LAMP_GAP, 0.01);
-            gSkip = hedged;
+            skip = hedged;
         }
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
-        if (k > 0u && !person && !leaf && gSkip < FLAT_REACH && far > 2.0 * FLAT_REACH)
-        {
-            gSkip = pastItself(o, d, gn);
-            if (gSkip < 0.0) continue;
-        }
-        if (clear(o, d, far, LAMP_SEES, k > 0u)) open |= 1u << k;
+        gSkip = skip;
+        if (k ? seesLamp(o, d, gn, far, skip, !person && !leaf) : clear(o, d, far)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
@@ -1330,14 +1325,13 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         bool sun = world.Load(60) != 0u;
         Outer outer;
         unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-        float3 o = startOf(outer, p, plane(int2(at), p, z, n), back, z), d = s;
+        float3 around = plane(int2(at), p, z, n), o = startOf(outer, p, around, back, z), d = s;
         float far = reach, skip = sun ? (outer.found && !outer.person ? 0.002 : 0.012 + 0.001 * z) : 0.004;
         uint lamp = NO_LAMP, turn = hash32(gTick) & 3u, all_ = turn == 3u ? 0u : turn;
         bool shines = false;
         if (turn == 3u) sun = false;
         if (all_)
         {
-            float3 around = plane(int2(at), p, z, n);
             float most = -1.0, sum = 0.0, away;
             uint ways = all_ == 1u ? 32u : 8u, none = 0u;
             gSees = all_ == 1u ? LIGHT_SEES : MIRROR_SEES;
@@ -1372,7 +1366,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 {
                     float3 there = (k ? onThisLamp(i, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0) : lampNear(i, p)) - o;
                     float span = max(length(there), 1e-4);
-                    if (clear(o, there / span, max(span - LAMP_GAP, 0.01), LAMP_SEES, true)) { most = much; lamp = i; spot = there; break; }
+                    if (seesLamp(o, there / span, around, max(span - LAMP_GAP, 0.01), 0.004, !outer.person)) { most = much; lamp = i; spot = there; break; }
                 }
             }
             shines = lamp != NO_LAMP;

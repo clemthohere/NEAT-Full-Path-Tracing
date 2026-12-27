@@ -49,7 +49,7 @@ float3 plane(int2 id, float3 p, float z, float3 n)
 float roughnessAt(uint2 id, float bound)
 {
     uint slot = world.Load(868);
-    if (world.Load(896) != 0u && slot != 0u && all(world.Load2(800) == gFull))
+    if (world.Load(896) != 0u && slot != 0u && (slot > NOTHING || isFlat(slot, IS_COLOUR)) && all(world.Load2(800) == gFull))
     {
         Texture2D<float4> t = ResourceDescriptorHeap[slot];
         return saturate(1.0 - t.Load(int3(id, 0)).x);
@@ -537,7 +537,8 @@ float3 inside(uint i, Pixel s, float3 r, float3 l, out float3 soft)
     uint4 w = world.Load4(OFF_CLIP + i * 256u + 192u);
     soft = 1.0;
     if (w.x == 0u) return 1.0;
-    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, 606782u);
+    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, NOTHING);
+    if (!(type == 0u || type == 2u ? isRound(slot, IS_LAMP) : isFlat(slot, IS_LAMP))) return 1.0;
     float3 axis = lampB(i).xyz, side = asfloat(world.Load3(a + 80u)), across = cross(axis, side);
     float size = max(lampR(i).x, 1e-3), sizes = float((w.y >> 8) & 15u), more = float((lampMore(i) >> 16) & 255u) / 255.0;
     float3 v = lampA(i).xyz - s.p, off = dot(v, r) * r - v, t, u;
