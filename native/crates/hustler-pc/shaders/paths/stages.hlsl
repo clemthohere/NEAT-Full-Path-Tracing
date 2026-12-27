@@ -1253,6 +1253,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         lerp(gsLeaf[uint(4 + 3 * step_.y)], gsLeaf[uint(4 + 3 * step_.y + step_.x)], inTile.x), inTile.y);
     float hedged = max(0.004, HEDGE * green);
     uint open = 0u, rays = 0u;
+    axes(gCam);
     [loop] while (todo)
     {
         uint k = firstbitlow(todo);
@@ -1280,7 +1281,8 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
         gSkip = skip;
-        if (k ? seesLamp(o, d, gn, far, skip, !person && !leaf) : clear(o, d, far)) open |= 1u << k;
+        bool plain = !person && !leaf;
+        if (k ? !(plain && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, skip, plain) : clear(o, d, far)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
@@ -1323,6 +1325,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     {
         float3 way = viewRay(at), p = way * z, n = unpackNormal(g.y), back = -normalize(p), s = asfloat(world.Load3(48));
         bool sun = world.Load(60) != 0u;
+        axes(gCam);
         Outer outer;
         unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
         float3 around = plane(int2(at), p, z, n), o = startOf(outer, p, around, back, z), d = s;
@@ -1366,7 +1369,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 {
                     float3 there = (k ? onThisLamp(i, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0) : lampNear(i, p)) - o;
                     float span = max(length(there), 1e-4);
-                    if (seesLamp(o, there / span, around, max(span - LAMP_GAP, 0.01), 0.004, !outer.person)) { most = much; lamp = i; spot = there; break; }
+                    if ((outer.person || !intoSeen(p, there / span, around, span - LAMP_GAP)) && seesLamp(o, there / span, around, max(span - LAMP_GAP, 0.01), 0.004, !outer.person)) { most = much; lamp = i; spot = there; break; }
                 }
             }
             shines = lamp != NO_LAMP;
