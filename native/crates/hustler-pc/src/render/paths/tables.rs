@@ -30,6 +30,7 @@ pub(crate) enum Kit {
     Cones,
     ProbePlaces,
     MirrorTiles,
+    LampRays,
     LampTiles,
     Haze,
     HazeSlices,
@@ -102,6 +103,7 @@ impl Kit {
             Cones,
             ProbePlaces,
             MirrorTiles,
+            LampRays,
             LampTiles,
             Haze,
             HazeSlices,
@@ -198,6 +200,8 @@ impl Kit {
             Kit::Cones => Reads { writes: vec![view(0, (1, 7), PLANE)], ..none() },
             Kit::ProbePlaces => Reads { words: vec![shifts(6)], count: 12, constants: &[(129, (1, 8))], writes: vec![raw(0, (1, 5), 11)], ..none() },
             Kit::MirrorTiles => Reads { words: vec![shifts(10)], count: 12, writes: vec![raw(0, (1, 4), 15), raw(1, (1, 10), 14)], ..none() },
+            // (Its list of the lamps by the same register and the same bits as below: the programs of both are the same.)
+            Kit::LampRays => Reads { words: vec![FIRST, shifts(7)], count: 12, views: vec![raw(0, (0, 27), 15)], numbers: &[(0, 24)], lists: true, ..none() },
             Kit::LampTiles => Reads { words: vec![SECOND, shifts(7)], count: 12, views: vec![raw(0, (0, 27), 15)], numbers: &[(1, 1)], lists: true, ..none() },
             Kit::Haze => Reads {
                 words: vec![shifts(8)],

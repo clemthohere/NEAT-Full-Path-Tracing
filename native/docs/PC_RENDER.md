@@ -342,6 +342,7 @@ views lie in the engine's order, so its ready tables need no copy at all. A tabl
 | 606,782 | nothing (null) |
 | 606,783 | the arena, raw |
 | 606,784 .. +3 | tables, shifts, a buffer of nothing, strides: the table every root signature has |
+| 606,788, 606,789 | what path traced light tells the engine's rays to its lamps, for reading and for writing |
 | behind | a ring for the views made for one draw |
 
 A raw view on the PC begins at a multiple of 16 bytes; the rest is a shift, which stands in the word of a table and in `t253`.
@@ -965,6 +966,10 @@ came from, and a cache of light by place.
   stretch (`behindThin`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
+- **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
+  traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
+  before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
+  ray, but in the tiles that show its own bulb, where the lamp stays the engine's. It is so with the raw traces alone, that is with Ray Reconstruction.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
   and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
