@@ -1992,11 +1992,12 @@ function formatKeyLabel(token: string): string {
   return token
 }
 
+/**
+ * The key as Windows names it on the player's keyboard, for that is what the game asks for: `keyCode` goes by the letter on the key, `code` by its place on
+ * an American keyboard. By its place only what `keyCode` does not tell apart: Shift, the number pad.
+ */
 function domKeyToToken(event: KeyboardEvent): string | null {
-  const { code, key } = event
-  if (/^Key([A-Z])$/.test(code)) return code.slice(3)
-  if (/^Digit([0-9])$/.test(code)) return code.slice(5)
-  if (key.length === 1 && /^[a-z0-9]$/i.test(key)) return key.toUpperCase()
+  const { code, keyCode } = event
   const named: Record<string, string> = {
     Backspace: 'Backspace',
     Tab: 'Tab',
@@ -2014,6 +2015,12 @@ function domKeyToToken(event: KeyboardEvent): string | null {
     ArrowUp: 'Up',
     ArrowRight: 'Right',
     ArrowDown: 'Down',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    End: 'End',
+    Home: 'Home',
+    Insert: 'Insert',
+    Delete: 'Delete',
   }
   if (named[code]) return named[code]
   if (/^F([1-9]|1[0-2])$/.test(code)) {
@@ -2022,29 +2029,13 @@ function domKeyToToken(event: KeyboardEvent): string | null {
   if (/^Numpad([0-9])$/.test(code)) {
     return 'Num' + code.slice(6)
   }
-  const extraVk: Record<string, number> = {
-    CapsLock: 0x14,
-    PageUp: 0x21,
-    PageDown: 0x22,
-    End: 0x23,
-    Home: 0x24,
-    Insert: 0x2d,
-    Delete: 0x2e,
-    Semicolon: 0xba,
-    Equal: 0xbb,
-    Comma: 0xbc,
-    Minus: 0xbd,
-    Period: 0xbe,
-    Slash: 0xbf,
-    Backquote: 0xc0,
-    BracketLeft: 0xdb,
-    Backslash: 0xdc,
-    BracketRight: 0xdd,
-    Quote: 0xde,
+  if ((keyCode >= 0x30 && keyCode <= 0x39) || (keyCode >= 0x41 && keyCode <= 0x5a)) return String.fromCharCode(keyCode)
+  // (The keys that are other ones in each country, the one beside the left Shift among them.)
+  if ((keyCode >= 0xba && keyCode <= 0xc0) || (keyCode >= 0xdb && keyCode <= 0xdf) || keyCode === 0xe2) {
+    return '0x' + keyCode.toString(16).toUpperCase()
   }
-  if (extraVk[code] != null) {
-    return '0x' + extraVk[code].toString(16).toUpperCase().padStart(2, '0')
-  }
+  // (229: an input method has taken the key. Its place is all there is to go by.)
+  if (keyCode === 229 && /^(Key[A-Z]|Digit[0-9])$/.test(code)) return code.slice(-1)
   return null
 }
 
