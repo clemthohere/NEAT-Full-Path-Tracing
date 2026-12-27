@@ -492,6 +492,40 @@ pub(crate) fn view_format(format: u32, srgb: bool, casts: &[u32]) -> u32 {
     if format == want || casts.contains(&want) { want } else { format }
 }
 
+/// The near plane, then the far one, as the shader takes them. (Where its depth is inverted the title names the far one first. Taken as it says
+/// them, everything was 0.15 m away: no reflection had its distance, and nothing here that goes by distance did what it was made for.)
+fn near_then_far(said: [f32; 2]) -> [f32; 2] {
+    super::rrhit::planes(said).unwrap_or(said)
+}
+
+/// What the pass goes by in a frame, for the log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Has {
+    flags: u32,
+    layers: u32,
+    /// As the title says them.
+    planes: [f32; 2],
+    near_mirrors: f32,
+    /// The reflections' distances or mirror depths: their format and size.
+    hit: Option<(u32, [u32; 2])>,
+    /// What the reflections' rays brought: its format.
+    light: Option<u32>,
+}
+
+/// Says it when it changes, so many times at the most.
+fn say_what_it_has(has: Has) {
+    const TIMES: u32 = 40;
+    static SAID: Mutex<(Option<Has>, u32)> = Mutex::new((None, 0));
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    // (Bit 5, the specular motion vectors, goes and comes with every cut of the camera.)
+    let same = |h: Has| Has { flags: h.flags & !32, layers: 0, ..h };
+    if said.1 < TIMES && said.0.map(same) != Some(same(has)) {
+        *said = (Some(has), said.1 + 1);
+        let Has { flags, layers, planes, near_mirrors, hit, light } = has;
+        tracing::info!(flags = format_args!("{flags:#x}"), layers, ?planes, near_mirrors, ?hit, ?light, "DLSS Ray Reconstruction: what its guides are made from");
+    }
+}
+
 /// The rotation of the row-vector world-to-view matrix is orthonormal; its
 /// columns are the camera's right, up and forward vectors in world space
 /// (the old renderer's `camera_constants`).
@@ -590,7 +624,8 @@ pub(crate) fn record(
     };
     let hit_size = if hit_bound { extra.hit_size } else { [0; 2] };
     let mut words = [0u32; WORDS];
-    words[..7].copy_from_slice(&[size[0], size[1], flags, planes[0].to_bits(), planes[1].to_bits(), hit_size[0], hit_size[1]]);
+    let [near, far] = near_then_far(planes);
+    words[..7].copy_from_slice(&[size[0], size[1], flags, near.to_bits(), far.to_bits(), hit_size[0], hit_size[1]]);
     words[8..20].copy_from_slice(&camera_constants(camera));
     if let Some(spec_mv) = spec_mv {
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
@@ -601,6 +636,7 @@ pub(crate) fn record(
         words[40..43].copy_from_slice(&[rule.slices[0], rule.slices[1], rule.reach].map(f32::to_bits));
     }
     words[43] = near_now();
+    say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
         words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
@@ -703,6 +739,13 @@ mod tests {
             camera_constants(&[to_view, to_clip]).map(f32::from_bits),
             [0.0, -1.0, 0.0, 1.25, 0.0, 0.0, 1.0, 2.5, 1.0, 0.0, 0.0, 0.0],
         );
+    }
+
+    #[test]
+    fn the_shader_is_told_the_near_plane_first() {
+        // (The title's own order with inverted depth, the other one, and an endless far plane.)
+        assert_eq!([[10000.0, 0.15], [0.15, 10000.0]].map(near_then_far), [[0.15, 10000.0]; 2]);
+        assert_eq!(near_then_far([f32::INFINITY, 0.15]), [0.15, f32::INFINITY]);
     }
 
     #[test]

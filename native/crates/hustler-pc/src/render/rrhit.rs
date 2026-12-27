@@ -327,6 +327,15 @@ impl Found {
     }
 }
 
+/// Why the decode has not got what the reflections' rays brought, said once.
+fn say_no_light(noted: Option<&Weak<Tex>>, hit: bool, hit_size: [u32; 2], render: [u32; 2]) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        let light = noted.map(|t| t.upgrade().map(|t| (t.format, size(&t))));
+        tracing::info!(hit, ?hit_size, ?render, ?light, "DLSS Ray Reconstruction: what the reflections' rays brought is not there for its guides (noted, then its format and size)");
+    }
+}
+
 /// What there is of a frame's reflections for a picture of `render` whose motion vectors are `motion`:
 /// the fresh notes, each whole or not at all, as [`super::rrdecode`] takes them. Never a reason to
 /// fall back: a missing piece is left unbound there.
@@ -340,6 +349,9 @@ pub(crate) fn find(render: [u32; 2], motion: &Arc<Tex>, now: u64) -> Found {
         if mirror {
             hit_size = [hit_size[0].min(render[0]), hit_size[1].min(render[1])];
             light = h.of.light.as_ref().filter(|_| hit.is_some() && hit_size == render).and_then(|t| Read::of(t, Reads::Floats)).filter(|r| r.covers(render));
+            if light.is_none() {
+                say_no_light(h.of.light.as_ref(), hit.is_some(), hit_size, render);
+            }
         }
     }
     let mut water = None;
