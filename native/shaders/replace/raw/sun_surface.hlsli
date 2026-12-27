@@ -380,12 +380,14 @@ bool sun_on_layer(SunView v, uint flags, uint2 pixel, float depth)
 
 // A pixel's surface. `flags` is the tile's word of the list, `layer` as sun_on_layer() says.
 // Returns true if the pixel is strictly back-facing opaque (`away = true`, no ray needed).
-bool sun_surface_fast(SunView v, uint2 pixel, float depth, uint flags, bool layer, out SunPixel s, out bool movable, out bool glossy, out bool skin)
+bool sun_surface_fast(SunView v, uint2 pixel, float depth, uint flags, bool layer, out SunPixel s, out bool movable, out bool glossy, out bool skin,
+    out bool indoors)
 {
     s = (SunPixel)0;
     movable = false;
     glossy = false;
     skin = false;
+    indoors = false;
 
     Texture2D<float4> normal_tex = ResourceDescriptorHeap[v.normal_slot];
     float4 norm_raw = normal_tex.Load(int3(pixel, 0));
@@ -398,7 +400,10 @@ bool sun_surface_fast(SunView v, uint2 pixel, float depth, uint flags, bool laye
 
     Texture2D<float4> stencil_tex = ResourceDescriptorHeap[v.stencil_slot];
     uint stencil = asuint(stencil_tex.Load(int3(pixel, 0)).y);
-    movable = ((stencil & 3u) == 1u) || ((stencil & 7u) == 2u) || ((stencil & 8u) != 0u) || ((stencil & 64u) != 0u) || skin;
+    // What the title takes for movable (ffd9788ba9fec033: (s & 3) == 1, (s & 7) == 2, bit 6). Bit 3 says that the pixel is
+    // indoors (tiled_lighting.hlsli), where nothing need move: what is still there starts its rays later by its height, too.
+    movable = ((stencil & 3u) == 1u) || ((stencil & 7u) == 2u) || ((stencil & 64u) != 0u) || skin;
+    indoors = (stencil & 8u) != 0u;
 
 #if SUN_AWAY_ALONE
     // Strictly back-facing opaque pixels have N.L < -max_disc across the entire sun disc and back == 0:
