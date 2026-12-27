@@ -3,7 +3,7 @@
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
 # First of all: is there fog? "fog" and "misty" are names nobody has tried here. If a picture is as clear as clear, the title does not know that name, and only
 # the other one's pictures count. (The log's air_near and air_far, from path tracing, say what a kilometre takes: 0.1 or so on a clear day.)
-# A pair "x" and "x-paths" stands still in between, so whatever differs is path tracing's doing.
+# (No setting is changed in a still world: the exposure starts anew behind one and does not move there. So people and cars have moved between a pair's two.)
 #   fog-day, misty-day      the street: it fades step by step into one even grey, the far towers last of all and the sky no darker than they are. No squares nor
 #                           bands in the grey, no dark or light rim around people, cars, poles and leaves, no dark panes in the towers, no lines from the sky down
 #   fog-tower               the same towers from near by their picture: the glass as light as the wall beside it
@@ -27,15 +27,21 @@ freeze on
 ready 60
 wait 3
 shot fog-day
+freeze off
 set path_tracing normal
 ready 90
 wait 7
+freeze on
+wait 1
 shot fog-day-paths
 camera -652.87 -185.7 3.9 6.8 10.05 12
 wait 5
 shot fog-tower-paths
+freeze off
 set path_tracing off
 wait 5
+freeze on
+wait 1
 shot fog-tower
 camera -652.87 -185.7 3.9 -6 0
 freeze off
@@ -44,8 +50,11 @@ wait 12
 freeze on
 wait 3
 shot misty-day
+freeze off
 set path_tracing normal
 wait 7
+freeze on
+wait 1
 shot misty-day-paths
 freeze off
 weather fog
@@ -54,8 +63,11 @@ wait 14
 freeze on
 wait 4
 shot fog-dawn-paths
+freeze off
 set path_tracing off
 wait 5
+freeze on
+wait 1
 shot fog-dawn
 freeze off
 clock 22:00
@@ -76,8 +88,11 @@ wait 5
 freeze on
 wait 3
 shot fog-night
+freeze off
 set path_tracing normal
 wait 7
+freeze on
+wait 1
 shot fog-night-paths
 freeze off
 film fog-night-paths-film 30
@@ -97,8 +112,11 @@ wait 10
 freeze on
 wait 4
 shot fog-night-wet-paths
+freeze off
 set path_tracing off
 wait 5
+freeze on
+wait 1
 shot fog-night-wet
 freeze off
 set wet 0
@@ -111,9 +129,12 @@ freeze on
 ready 60
 wait 3
 shot fog-room
+freeze off
 set path_tracing normal
 ready 60
 wait 7
+freeze on
+wait 1
 shot fog-room-paths
 freeze off
 player show
@@ -123,7 +144,10 @@ freeze on
 ready 60
 wait 6
 shot fog-window-paths
+freeze off
 set path_tracing off
 wait 5
+freeze on
+wait 1
 shot fog-window
 freeze off

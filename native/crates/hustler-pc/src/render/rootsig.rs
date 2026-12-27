@@ -614,15 +614,11 @@ pub(crate) mod tests {
             }
     }
 
-    /// What a program declares and its signature does not serve: D3D12 refuses to make a pipeline of the two.
-    pub(crate) fn unserved(stage: Stage, bindings: &Bindings, code: &[u8]) -> Vec<(u32, u32, u32, u32)> {
-        let (params, samplers, _) = read_back(&build(&[(stage, bindings)], false).unwrap().bytes);
-        let mut declared = declared(code);
-        declared.retain(|d| {
-            let fixed = d.0 == 1 && d.1 == 0 && (d.2..=d.3).all(|r| samplers.iter().any(|s| s.1 == r));
-            !fixed && !params.iter().any(|p| serves(p, *d))
-        });
-        declared
+    /// What a program declares that a signature, by its bytes, does not serve.
+    pub(crate) fn unserved(code: &[u8], signature: &[u8]) -> Vec<(u32, u32, u32, u32)> {
+        let (params, samplers, _) = read_back(signature);
+        let fixed = |d: &(u32, u32, u32, u32)| d.0 == 1 && d.1 == 0 && (d.2..=d.3).all(|r| samplers.iter().any(|s| s.1 == r));
+        declared(code).into_iter().filter(|d| !fixed(d) && !params.iter().any(|p| serves(p, *d))).collect()
     }
 
     /// The binding data of every program names every register the program declares, so that D3D12 takes the signature for it: what the
@@ -631,10 +627,10 @@ pub(crate) mod tests {
     #[ignore = "needs the pack of the game's programs"]
     fn every_register_of_a_program_is_in_its_signature() {
         let pack = Pack::open(&real()).unwrap();
-        let (mut looked, mut missing, mut idle) = (BTreeMap::new(), Vec::new(), BTreeMap::new());
+        let (mut looked, mut unserved, mut idle) = (BTreeMap::new(), Vec::new(), BTreeMap::new());
         for (hash, stage) in pack.programs() {
             let program = pack.find(hash, stage).unwrap();
-            let (params, ..) = read_back(&build(&[(stage, &program.bindings)], false).unwrap().bytes);
+            let (params, samplers, _) = read_back(&build(&[(stage, &program.bindings)], false).unwrap().bytes);
             // The program itself, and its joined forms, which have the same bindings.
             let joined: Vec<_> = match stage {
                 Stage::Mesh => super::super::joined::forms(hash).filter_map(|key| pack.joined(key, stage)).collect(),
@@ -643,15 +639,20 @@ pub(crate) mod tests {
             for (code, form) in joined.iter().map(|c| (c, "joined")).chain([(&program.code, "usual")]) {
                 *looked.entry((format!("{stage:?}"), form)).or_insert(0) += 1;
                 let declared = declared(code);
-                missing.extend(unserved(stage, &program.bindings, code).iter().map(|d| format!("{stage:?} {hash:016x} {form}: {d:?}")));
+                for d in &declared {
+                    let fixed = d.0 == 1 && d.1 == 0 && (d.2..=d.3).all(|r| samplers.iter().any(|s| s.1 == r));
+                    if !fixed && !params.iter().any(|p| serves(p, *d)) {
+                        unserved.push(format!("{stage:?} {hash:016x} {form}: {d:?}"));
+                    }
+                }
                 for p in params.iter().filter(|p| !declared.iter().any(|d| serves(p, *d))) {
                     *idle.entry((format!("{stage:?}"), p.kind, p.space, p.count)).or_insert(0) += 1;
                 }
             }
         }
-        println!("{looked:?}\nnot served: {}: {:?}", missing.len(), &missing[..missing.len().min(20)]);
+        println!("{looked:?}\nnot served: {}: {:?}", unserved.len(), &unserved[..unserved.len().min(20)]);
         println!("parameters nobody declares (stage, kind, space, size): {idle:?}");
-        assert!(missing.is_empty());
+        assert!(unserved.is_empty());
     }
 
     /// (b) Every pipeline of the game has a signature: D3D12 writes it, reads it back as planned and makes it.

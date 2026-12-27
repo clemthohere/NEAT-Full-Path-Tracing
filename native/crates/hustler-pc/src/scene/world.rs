@@ -9,6 +9,7 @@
 
 use super::camera::{self, Pose};
 use super::natives::{Cells, Native, Natives};
+use super::things::Held;
 
 /// A ped as the natives name it: two cells.
 pub(super) type Ped = [u64; 2];
@@ -64,6 +65,10 @@ pub(super) trait World {
     fn press(&self, _control: u32, _value: f32) {}
     /// Holds a stick of the pad there until it is let go (`None`), as a player's hand would.
     fn stick(&self, _right: bool, _at: Option<(f32, f32)>) {}
+    /// The same with a trigger; and a button is down for that long, or all of them come up.
+    fn trigger(&self, _right: bool, _at: Option<f32>) {}
+    fn button(&self, _name: &str, _held: std::time::Duration) {}
+    fn buttons_up(&self) {}
     /// Puts the player's camera straight behind the player, level.
     fn camera_behind(&self) {}
     /// The title shows the player from cameras of its own choice, as it does once nobody has touched the controls for half a minute.
@@ -82,6 +87,14 @@ pub(super) trait World {
         Ok(())
     }
     fn title_cameras(&self) {}
+    /// The title's room at a place, and whether it calls it ready.
+    fn room(&self, _at: [f32; 3]) -> Option<(i32, bool)> {
+        None
+    }
+    /// Who holds the title's thing at this address; `None`: no script has asked for it.
+    fn held(&self, _thing: u64) -> Option<Held> {
+        None
+    }
 }
 
 /// How far the picture's camera is from the player, in metres.
@@ -150,6 +163,16 @@ impl World for Natives<'_> {
     fn stick(&self, right: bool, at: Option<(f32, f32)>) {
         hustler_input::hold_stick(right, at);
     }
+    fn trigger(&self, right: bool, at: Option<f32>) {
+        hustler_input::hold_trigger(right, at);
+    }
+    fn button(&self, name: &str, held: std::time::Duration) {
+        // (The scene has looked at the name.)
+        let _ = hustler_input::press_button(name, held);
+    }
+    fn buttons_up(&self) {
+        hustler_input::release_buttons();
+    }
     fn set_weather(&self, name: u32) {
         self.call(Native::SetWeatherType, &mut cells(&[u64::from(name), 1, 1, 0, 0, 0, 0]), 7, 0);
     }
@@ -207,6 +230,18 @@ impl World for Natives<'_> {
     }
     fn title_cameras(&self) {
         camera::end();
+    }
+    fn room(&self, at: [f32; 3]) -> Option<(i32, bool)> {
+        if !self.has(Native::GetInteriorAtCoords) || !self.has(Native::IsInteriorReady) {
+            return None;
+        }
+        let room = self.call(Native::GetInteriorAtCoords, &mut cells(&vector(at)), 2, 1).0[0] as i32;
+        Some((room, room > 0 && self.call(Native::IsInteriorReady, &mut cells(&[room as u64]), 1, 1).0[0] & 0xFF != 0))
+    }
+    fn held(&self, thing: u64) -> Option<Held> {
+        let name = self.name_of(thing)?;
+        let of = |native| if self.has(native) { self.call(native, &mut cells(&name), 2, 1).0[0] as u32 } else { 0 };
+        Some(Held { population: of(Native::GetEntityPopulationType), script: of(Native::GetEntityScript) })
     }
 }
 
@@ -283,6 +318,15 @@ impl World for Fake {
     }
     fn stick(&self, right: bool, at: Option<(f32, f32)>) {
         self.did.borrow_mut().push(format!("stick {right} {at:?}"));
+    }
+    fn trigger(&self, right: bool, at: Option<f32>) {
+        self.did.borrow_mut().push(format!("trigger {right} {at:?}"));
+    }
+    fn button(&self, name: &str, held: std::time::Duration) {
+        self.did.borrow_mut().push(format!("button {name} {held:?}"));
+    }
+    fn buttons_up(&self) {
+        self.did.borrow_mut().push("buttons up".into());
     }
     fn set_weather(&self, name: u32) {
         self.did.borrow_mut().push(format!("weather {name:#x}"));

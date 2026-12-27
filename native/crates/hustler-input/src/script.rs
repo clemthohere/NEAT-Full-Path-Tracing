@@ -115,7 +115,7 @@ fn when(word: &str) -> Result<When, String> {
     }
 }
 
-fn button(word: &str) -> Result<u32, String> {
+pub(super) fn button(word: &str) -> Result<u32, String> {
     BUTTONS
         .iter()
         .find(|b| b.0.eq_ignore_ascii_case(word))
@@ -245,25 +245,28 @@ impl Scripted {
 
     /// The host pad, and the script's state where nobody's hand is: a player who takes over is never overruled.
     pub(super) fn over(&self, pad: PadState) -> PadState {
-        let trigger = |script: Option<f32>, own: f32| script.filter(|_| own <= HELD).unwrap_or(own);
-        PadState {
-            buttons: pad.buttons | self.buttons,
-            left_trigger: trigger(self.triggers[0], pad.left_trigger),
-            right_trigger: trigger(self.triggers[1], pad.right_trigger),
-            ..sticks_over(self.sticks, pad)
-        }
+        played_over(self.sticks, self.triggers, self.buttons, pad)
     }
 }
 
 /// Farther off its rest than a worn stick stands by itself.
 const HELD: f32 = 0.25;
 
-/// The pad with its left and its right stick where these are, unless a hand holds one.
-pub(super) fn sticks_over(sticks: [Option<(f32, f32)>; 2], pad: PadState) -> PadState {
+/// The pad with its left and its right stick and trigger where these are, unless a hand holds one, and with these buttons down as well.
+pub(super) fn played_over(sticks: [Option<(f32, f32)>; 2], triggers: [Option<f32>; 2], buttons: u32, pad: PadState) -> PadState {
+    let trigger = |held: Option<f32>, own: f32| held.filter(|_| own <= HELD).unwrap_or(own);
     let stick = |held: Option<(f32, f32)>, own: (f32, f32)| held.filter(|_| own.0.abs().max(own.1.abs()) <= HELD).unwrap_or(own);
     let (left_x, left_y) = stick(sticks[0], (pad.left_x, pad.left_y));
     let (right_x, right_y) = stick(sticks[1], (pad.right_x, pad.right_y));
-    PadState { left_x, left_y, right_x, right_y, ..pad }
+    PadState {
+        buttons: pad.buttons | buttons,
+        left_trigger: trigger(triggers[0], pad.left_trigger),
+        right_trigger: trigger(triggers[1], pad.right_trigger),
+        left_x,
+        left_y,
+        right_x,
+        right_y,
+    }
 }
 
 /// When the process was created; the script's seconds count from it.

@@ -17,6 +17,10 @@
 #                               the same, so many metres east, north and up of where the camera is
 #   stick l|r X Y               the pad's left stick (the player walks) or right stick (the camera turns) is held there, -1 to 1, up positive, until the
 #                               next `stick` of that side, `stick l 0 0`, the next `go` or the end. With the title's own camera it is how a player sees it
+#   trigger l|r HOW             the pad's left or right trigger is held as far as that, 0 to 1, for as long as a stick is: in a car the player drives
+#   button NAME [SECONDS]       a button of the pad (A, B, X, Y, MENU, UP, DOWN, LEFT, RIGHT, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_STICK, RIGHT_STICK)
+#                               is held for so long (0.15), while the scene goes on: Y beside a car gets the player into it. Not VIEW: the title
+#                               keeps the view it changes
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long
@@ -43,9 +47,9 @@
 #   set near_mirrors on|off|METRES
 #                               what smooth things mirror from up to 1.5 metres away gets its light from the picture, or stays as the title lights it
 #                               (shaders/rr_decode.hlsl, with_near_light)
-#   set calm_mirrors on|walls|off
-#                               what rough things mirror comes from the rays of the pixels around as well; walls: not on the ground
-#                               (shaders/rr_decode.hlsl, calm_mirrored)
+#   set calm_mirrors on|walls|below|off
+#                               what rough things mirror comes from the rays of the pixels around as well; walls: not on the ground; below: on wet
+#                               ground and varnish by the surface below them (shaders/rr_decode.hlsl, calm_mirrored and mirrors_at)
 #   set bright_mask on|off      pixels far brighter than those around them are kept from Ray Reconstruction, which then shows them raw; off in play
 #   set raw_shadows on|sun|off|leaves-whole
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
@@ -66,6 +70,10 @@
 #   set LARP_SCENE=WORK\ref\hustler\docs\scenes\test-spot.txt
 #   set LARP_SCENE_END=quit        (or stay, the default: the run goes on after the last step)
 #   set LARP_SCENE_SHOTS=<folder>  (default: the folder of LARP_LOG_FILE, else a scenes folder beside the title's temp folder)
+#   set LARP_SCENE_THINGS=<metres> the log also says what the title makes and gives up so near to the scene's place, and lists all that is there with each
+#                                  shot (src/scene/things.rs): for a thing that is missing although nothing of ours is at fault. things.txt uses it,
+#                                  and tools/things.py reads it
+#   set LARP_SCENE_PACE=<frames>   no more than so many frames a second from the start on, as on a console with 30: for what depends on how fast frames go by
 # The log's "scene:" lines say each step, and the player's place at the end of the run.
 #
 # The test spot. These are PengVIn's downtown coordinates (the first stop of its tour), NOT yet the street the

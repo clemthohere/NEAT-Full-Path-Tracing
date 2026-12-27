@@ -1,0 +1,15 @@
+# The first visit of things.txt alone, for many starts one behind the other (some 70 s each): how often is the nightstand missing with a change, and without?
+#   LARP_SCENE_THINGS=14  LARP_RESOLUTION=1920x1080  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit   and what is tried, LARP_SCENE_PACE=30 for one
+# `python tools/things.py LOG LOG ... --model <the nightstand's, from things.txt>` tells the starts that lack it. It is missing in some three of ten, so twelve
+# starts with none missing (one chance in seventy that it is luck) say that the change does it.
+empty on
+clock 12:00
+weather sunny
+set path_tracing off
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot things-first

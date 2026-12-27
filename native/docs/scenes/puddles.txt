@@ -1,0 +1,44 @@
+# How full must the puddles be in plain rain to be seen? In play they get 0.6 of a full world then, a storm all of it (engine/rain.rs, how), and at 0.6 the
+# paving of this street had none, though it had rained enough. Two minutes and a half. Nothing else than rain may come before, because a storm's puddles stay.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   night-6 to night-10, day-6 to day-10    six to ten tenths. (The least of the timecycle for puddles, 0xAB49F84, is held at that.)
+# To look for on the paving before and beside the player: from which number on are there puddles with mirror images, are they some and not one sheet, are
+# their edges soft, and is it still less than in a storm?
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -10 0
+clock 12:00
+weather rain
+set wet 1
+wait 20
+ready 60
+shot day-6
+set timecycle 0xAB49F84 0.7
+wait 6
+shot day-7
+set timecycle 0xAB49F84 0.8
+wait 6
+shot day-8
+set timecycle 0xAB49F84 0.9
+wait 6
+shot day-9
+set timecycle 0xAB49F84 1
+wait 6
+shot day-10
+set timecycle off
+clock 22:00
+wait 15
+ready 60
+shot night-6
+set timecycle 0xAB49F84 0.7
+wait 6
+shot night-7
+set timecycle 0xAB49F84 0.8
+wait 6
+shot night-8
+set timecycle 0xAB49F84 0.9
+wait 6
+shot night-9
+set timecycle 0xAB49F84 1
+wait 6
+shot night-10

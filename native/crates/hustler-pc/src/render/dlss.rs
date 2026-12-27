@@ -1362,7 +1362,7 @@ pub(crate) fn run(list: &ID3D12GraphicsCommandList7, input: &Inputs) -> Result<(
     let back: Vec<Turn> = second.iter().rev().chain(rr_turns.iter().rev()).chain(changes.iter().rev()).map(Turn::back).collect();
     turn(list, &back);
     // (The word the reflection programs read goes by whether this dispatch was Ray Reconstruction's.)
-    super::rrhit::took(evaluated_rr);
+    super::rrhit::took(evaluated_rr, input.reset);
     note(input, evaluated_rr);
     IN_A_ROW.store(if evaluated_rr && !input.reset { IN_A_ROW.load(Relaxed) + 1 } else { 0 }, Relaxed);
     if evaluated_rr {
@@ -1563,7 +1563,7 @@ pub(super) fn evaluates(list: &ID3D12GraphicsCommandList7, input: &Inputs, Halfw
     turn(list, &turns);
     let done = evaluate_rr(list, ngx, input, rr_raw_route(), guides, &stuff, bound);
     turn(list, &turns.iter().rev().map(Turn::back).collect::<Vec<_>>());
-    super::rrhit::took(done.is_ok());
+    super::rrhit::took(done.is_ok(), input.reset);
     note(input, done.is_ok());
     IN_A_ROW.store(if done.is_ok() { IN_A_ROW.load(Relaxed) + 1 } else { 0 }, Relaxed);
     done.map_err(|fail| {
@@ -1623,6 +1623,7 @@ fn rr_dispatches(
             hit_size: found.hit_size,
             mirror: found.mirror,
             light: found.light.as_ref().map(read_input),
+            films: found.films.as_ref().map(read_input),
             vectors: found.vectors.as_ref().map(read_input),
             water: found.water.as_ref().map(|(a, b, c)| (read_input(a), read_input(b), read_input(c))),
             water_rays: found.water_rays.as_ref().map(read_input),
@@ -1631,7 +1632,7 @@ fn rr_dispatches(
             bias: found.bias,
             haze: found.haze.as_ref().map(|(volume, rule)| (read_input(volume), *rule)),
         },
-        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
+        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, films: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
     };
     let hit_bound = extra.hit.is_some() || stuff.paths.is_some();
     let colour_tex = input.color_tex.as_ref().expect("hooks resolves the dispatch's colour");

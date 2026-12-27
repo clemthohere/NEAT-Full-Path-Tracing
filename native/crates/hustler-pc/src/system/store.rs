@@ -20,7 +20,7 @@ use larp_formats::bcpack;
 use zlib_rs::crc32::crc32;
 
 use super::files::File;
-use super::Patience;
+use super::{Patience, Room};
 use super::saves::roomy;
 
 const LETTERS: &[u8; 16] = b"larp dstorage\0\0\0";
@@ -105,6 +105,8 @@ struct Files {
     data: std::fs::File,
     index: std::fs::File,
     ends: [u64; 2],
+    /// For the data.
+    room: Room,
 }
 
 /// Those that wait, and how many bytes they have.
@@ -206,7 +208,7 @@ impl Store {
             known: RwLock::new(known),
             queue: Mutex::default(),
             more: Condvar::new(),
-            files: Mutex::new(Files { data, index, ends }),
+            files: Mutex::new(Files { room: Room::of(&data), data, index, ends }),
             most,
             folder: folder.to_owned(),
             new: AtomicU64::new(0),
@@ -276,7 +278,8 @@ impl Store {
             return Err(io::Error::other("there is little room left on the disk"));
         }
         let mut files = lock(&self.files);
-        let mut end = files.ends[0];
+        let Files { data, index, ends, room } = &mut *files;
+        let mut end = ends[0];
         let (mut entries, mut places, mut keys) = (Vec::new(), Vec::new(), HashSet::new());
         for New { key, name, bytes } in new {
             let place = Place { at: end, name: name.len() as u32, bytes: bytes.len() as u32, sum: crc32(0, bytes) };
@@ -284,13 +287,14 @@ impl Store {
             if there || end + place.all() as u64 > self.most {
                 continue;
             }
-            write_at(&files.data, &[&place.head(key, name)[..], bytes].concat(), end)?;
+            room.until(data, end + place.all() as u64);
+            write_at(data, &[&place.head(key, name)[..], bytes].concat(), end)?;
             end += place.all() as u64;
             entries.extend_from_slice(&place.entry(key));
             places.push((*key, place));
         }
-        write_at(&files.index, &entries, files.ends[1])?;
-        files.ends = [end, files.ends[1] + entries.len() as u64];
+        write_at(index, &entries, ends[1])?;
+        *ends = [end, ends[1] + entries.len() as u64];
         self.new.fetch_add(places.len() as u64, Relaxed);
         self.known.write().unwrap_or_else(|e| e.into_inner()).extend(places);
         Ok(())

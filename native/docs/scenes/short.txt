@@ -1,0 +1,197 @@
+# A new version in one start of the title, in some eight minutes with the start: for the last look at a build whose changes were all played before, or nearly.
+# Every place without path tracing and with it, still and in motion, as it is played: time runs, people and cars are there, and no setting is changed in a
+# still world. Pictures and speed in one: compare the frames' times and the card's memory with those of the version before in the same places.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   wet, wet-paths          the street at night in rain. No single red pixels on the ground (dots.txt says how they are counted), puddles with mirror images,
+#                           parked cars' paint without mottles; with path tracing the log has no "no room"
+#   wet-walk                behind the player who walks there: no specks on the ground, no net in the hair
+#   ride, ride-paths        at the speed of a car, 100 m in 5 s; the way there has no picture and is for the frames' times, the way back has the film
+#   fog-night, -paths       the same street in fog, its ground still wet: a soft round glow at each lamp, no squares, rings or steps in it, no red or white dots; what
+#                           the ground mirrors fades with the distance as the street above it does. Films: still (nothing flashes nor crawls) and on the way past
+#                           (no trail of clear air behind poles and cars)
+#   fog-day, -paths         noon: the street fades step by step into one even grey, no rim around people, cars, trees and wires, no hard shadows. fog-tower: the
+#                           glass as light as the wall beside it, no dark panes. misty-day: the same in thin mist, if the title knows that name
+#   fog-room, fog-window    the fog stays outdoors: no veil in the motel's front room, no blue or grey shine on doors and floor; its window mirrors trees as pale
+#                           as the real ones are at that distance. (More places, dawn too: fog.txt. As clear as in sun: the title does not know the name.)
+#   curtain, -plain         the motel's front room at night: the street's lamps come through the curtain, no thin bright line at the wall's foot
+#   sofa, -plain            the carpet between the bathroom's door and the sofa: no line there, no steps in the lamps' shadows
+#   room-walk, -plain       the player walks through the room at night: no steps nor blinking shadows around them
+#   bath-plain, bath        noon: no specks on the walls and tiles, the tap whole, no black squares; the shower's shadow does not blink
+#   noon, noon-plain        the same front room by day, the sun behind the curtain
+#   sun, sun-plain          the player from near, in the street: hair without a net, a shadow at the feet, trees; then ten seconds for the frames' times
+#   sun-walk, -plain        behind the player who walks there
+# Films, 300 MB, are for tools/films.py (what blinks); delete them when they are judged. In those of a still camera nothing may flash but what moves.
+clock 22:00
+weather rain
+set wet 1
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 12
+ready 60
+shot wet
+film wet-film 30
+camera off
+stick l 0 0.5
+wait 1.5
+shot wet-walk
+film wet-walk-film 30
+stick l 0 0
+camera -663 -173.7 3.9 -3 0
+wait 3
+fly -663 -73.7 3.9 -3 0 5
+wait 6
+fly -663 -173.7 3.9 -3 0 5
+wait 1
+film ride-film 30 2
+wait 0.5
+shot ride
+wait 2
+set path_tracing normal
+ready 90
+wait 3
+fly -663 -73.7 3.9 -3 0 5
+wait 6
+fly -663 -173.7 3.9 -3 0 5
+wait 1
+film ride-paths-film 30 2
+wait 0.5
+shot ride-paths
+camera -652.87 -185.7 3.9 -6 0
+wait 7
+shot wet-paths
+film wet-paths-film 30
+weather fog
+wait 14
+shot fog-night-paths
+film fog-night-paths-film 30
+wait 1
+fly by 3 6 0.5 0 0 1.5
+film fog-by-paths-film 30
+wait 2
+set path_tracing off
+camera -652.87 -185.7 3.9 -6 0
+wait 7
+shot fog-night
+film fog-night-film 30
+wait 1
+fly by 3 6 0.5 0 0 1.5
+film fog-by-film 30
+wait 2
+set path_tracing normal
+weather sunny
+set wet 0
+go room -5366.82 3487.82 65.85 119
+ready 60
+wait 6
+stick l 0 0.5
+wait 1.5
+shot room-walk
+film room-walk-film 30
+stick l 0 0
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 8
+shot curtain
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 7
+shot sofa
+set path_tracing off
+wait 7
+shot sofa-plain
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 6
+shot curtain-plain
+player show
+go room-again -5366.82 3487.82 65.85 119
+wait 5
+stick l 0 0.5
+wait 1.5
+shot room-walk-plain
+film room-walk-plain-film 30
+stick l 0 0
+player hide
+clock 12:00
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 12
+shot noon-plain
+camera -5371.75 3484.93 67.41 -9 178 65
+ready 60
+wait 6
+shot bath-plain
+film bath-plain-film 40
+set path_tracing normal
+ready 60
+wait 7
+shot bath
+film bath-film 40
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 7
+shot noon
+player show
+go street-again -652.87 -182.82 2.39 0
+camera -652.87 -184.2 4.1 -4 0
+ready 60
+wait 7
+shot sun
+wait 10
+camera off
+stick l 0 0.5
+wait 1.5
+shot sun-walk
+film sun-walk-film 30
+stick l 0 0
+set path_tracing off
+go street-plain -652.87 -182.82 2.39 0
+camera -652.87 -184.2 4.1 -4 0
+wait 7
+shot sun-plain
+wait 10
+camera off
+stick l 0 0.5
+wait 1.5
+shot sun-walk-plain
+film sun-walk-plain-film 30
+stick l 0 0
+weather fog
+camera -652.87 -185.7 3.9 -6 0
+wait 14
+shot fog-day
+fly by 3 6 0.5 0 0 1.5
+film fog-day-film 30
+wait 2
+camera -652.87 -185.7 3.9 6.8 10.05 12
+wait 4
+shot fog-tower
+set path_tracing normal
+ready 60
+wait 6
+shot fog-tower-paths
+camera -652.87 -185.7 3.9 -6 0
+wait 5
+shot fog-day-paths
+fly by 3 6 0.5 0 0 1.5
+film fog-day-paths-film 30
+wait 2
+camera -652.87 -185.7 3.9 -6 0
+weather misty
+wait 12
+shot misty-day-paths
+weather fog
+player hide
+go room-fog -5366.82 3487.82 65.85 119
+camera -5367.92 3482.14 67.41 -5 328 65
+ready 60
+wait 9
+shot fog-room-paths
+set path_tracing off
+wait 6
+shot fog-room
+player show
+go window-fog -5362.524 3485.619 66.743 -
+ready 60
+wait 6
+shot fog-window
+set path_tracing normal
+wait 7
+shot fog-window-paths

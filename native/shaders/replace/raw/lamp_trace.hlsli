@@ -15,12 +15,12 @@
 //   are loaded once per workgroup into scalar registers (SGPRs) via WaveReadLaneFirst.
 // - Fast !casts light-level short-circuit: writes 255u to vtable_out for all LAMP_TILES with zero surface loads or rays.
 //   The same for lamps that path traced light shines for itself (taken_lamps.hlsli).
+// - Only pixels that the lamp can light get rays and count (lamp_reach.hlsli, and lamp_surface() for those that face
+//   away from it). A tile without one stores 0, and the title's next pass takes the lamp out of it.
 // - Per-tile 2-pass adaptive checkerboard (32 lanes x 2 pixels = 64 pixels per 8x8 tile):
-//     Pass 0 traces 32 checkerboard pixels; if all 32 agree and all 32 second pixels pass 4-neighbor depth continuity,
-//     Pass 1 is skipped (50% ray savings on uniform tiles) and the tile is encoded as constant via lamp_constant.
-// - Moving-shadow anti-grain: 5-tap read of tile_flags (center + 4 cardinal neighbors) OR'd with light motion and
-//   global reset gives 1-tile dilation without separate dilate passes. On disagreeing moving tiles, both Pass 0 and
-//   Pass 1 trace 4 unbiased rays/pixel while the surface state stays live in registers.
+//     Pass 0 traces 32 checkerboard pixels, Pass 1 the others, where the first ones cannot speak for them.
+//     How many rays a pixel gets is lamp_tile()'s: few where the lamp's light was even last frame, all of them where the
+//     tile lies on a shadow's edge.
 // - Direct atlas_final output: paged tiles write full 8-bit linear visibility directly to atlas_final (T1 + 608)
 //   without appending to the blur tile list (so b1eb5db3 / c0782359 dispatch 0 groups).
 // - Single RayQuery + single shadow_rays_body call site inside a unified 2-turn loop keeps DXIL compact.
@@ -47,6 +47,7 @@ SamplerState smp_alpha : register(s0, space0);
 #endif
 #include "../raw_lamps.hlsli"
 #include "taken_lamps.hlsli"
+#include "lamp_reach.hlsli"
 
 // Wave-uniform descriptor slot and view-shift helpers (hoisted into SGPRs).
 uint lamp_slot_u(uint table, uint entry)
@@ -191,8 +192,19 @@ struct LampLight
     uint shape;
     bool casts;
     bool light_moved;
-    uint prev_slot;
     int2 vtable_base;
+
+    // What it can light, and where its record is (for the planes)
+    LampReach reach;
+    uint record_slot;
+    uint record_shift;
+    uint record_at;
+
+    // Its tiles in last frame's table: where they begin, how many there are, and which columns are its own
+    bool has_before;
+    int2 before_base;
+    int2 before_size;
+    int2 before_columns;
     uint tlas_slot;
     bool has_tlas;
     float gap;
@@ -341,36 +353,45 @@ float3 lamp_shading(LampView v, uint2 pixel, uint kind, float3 normal, float4 co
     return (blends != 0u) ? lamp_unit((mixed - bent) * weight + bent) : bent;
 }
 
+// What lamp_surface() says of a pixel besides its surface.
+static const uint LAMP_MOVES = 1u;     // of a person or of something that can move
+static const uint LAMP_SMOOTH = 2u;
+static const uint LAMP_SKIN = 4u;
+static const uint LAMP_INDOORS = 8u;
+
 // Per-pixel surface setup with conservative opaque back-face early-reject.
 // Returns true if strictly back-facing opaque (vis = 0, skip remaining G-buffer loads & RayQuery).
-bool lamp_surface(LampView v, LampLight l, uint2 pixel, float dist, out LampPixel s, out bool movable, out bool glossy, out bool skin)
+bool lamp_surface(LampView v, LampLight l, uint2 pixel, float dist, out LampPixel s, out uint marks)
 {
     s = (LampPixel)0;
-    movable = false;
-    glossy = false;
-    skin = false;
+    marks = 0u;
 
     float2 at = v.texel * (0.5f + float2(pixel)) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
     float3 pos = dist * lamp_ahead(v, at);
 
     Texture2D<float4> normal_tex = ResourceDescriptorHeap[v.normal_slot];
     float4 norm_raw = normal_tex.Load(int3(pixel, 0));
-    glossy = (norm_raw.x > 0.75f);
     float3 normal = lamp_octahedral12(norm_raw.yzw);
     Texture2D<float4> kind_tex = ResourceDescriptorHeap[v.kind_slot];
     uint kind_raw = uint(255.0f * kind_tex.Load(int3(pixel, 0)).w);
     uint kind = 31u & kind_raw;
-    skin = (kind == 19u) || (kind == 20u);
+    bool skin = (kind == 19u) || (kind == 20u);
     bool has_thin_back = ((0x101c18fcu >> kind) & 1u) != 0u;
     bool back_possible = has_thin_back || (kind == 27u) || (kind == 29u);
     bool is_fibre = (kind == 21u) || (kind == 22u);
 
     Texture2D<float4> stencil_tex = ResourceDescriptorHeap[v.stencil_slot];
     uint stencil = asuint(stencil_tex.Load(int3(pixel, 0)).y);
-    movable = ((stencil & 3u) == 1u) || ((stencil & 7u) == 2u) || ((stencil & 8u) != 0u) || ((stencil & 64u) != 0u) || skin;
+    // What the title takes for movable (ffd9788ba9fec033: (s & 3) == 1, (s & 7) == 2, bit 6). Bit 3 says that the pixel is
+    // indoors (tiled_lighting.hlsli), where nothing need move.
+    bool movable = ((stencil & 3u) == 1u) || ((stencil & 7u) == 2u) || ((stencil & 64u) != 0u) || skin;
+    marks = (movable ? LAMP_MOVES : 0u)
+        | ((norm_raw.x > 0.75f) ? LAMP_SMOOTH : 0u)
+        | (skin ? LAMP_SKIN : 0u)
+        | (((stencil & 8u) != 0u) ? LAMP_INDOORS : 0u);
 
     // Conservative opaque back-face reject: entire area light lies behind surface tangent plane and back == 0.
-    // `movable`/`glossy`/`skin` are read above so back-facing moving/character contours still trigger elevated spp.
+    // `marks` is read above so back-facing moving/character contours still trigger elevated spp.
     float3 to_center = l.centre - pos;
     if (!back_possible && !is_fibre && (dot(normal, to_center) <= -l.light_extent))
     {
@@ -626,32 +647,19 @@ LampRayHit lamp_trace_ray(LampView v, LampLight l, LampPixel s, float3 base_u, u
     return res;
 }
 
-// Bounds-checked previous-frame vtable read using hoisted slots/shifts (called by lane 0 only).
-uint lamp_prev_value_fast(LampView v, LampLight l, bool allow_prev, uint2 tile)
+// The word last frame's table has for one of the lamp's tiles: 0 dark, 255 lit, 256 and more a page of its own.
+// LAMP_NONE where the lamp had none there.
+static const uint LAMP_NONE = 4294967295u;
+
+uint lamp_before(LampView v, LampLight l, int2 tile)
 {
-    if (!allow_prev || (l.prev_slot >= 511u))
+    int2 at = l.before_base + tile;
+    if (!l.has_before || (tile.x < l.before_columns.x) || (tile.x > l.before_columns.y) || any(at < 0) || any(at >= l.before_size))
     {
-        return 4294967295u;
+        return LAMP_NONE;
     }
-    uint x = tile.x << 3u;
-    uint2 bounds = lamp_load2_fast(v.prev_bounds_slot, v.prev_bounds_shift, l.prev_slot << 3u);
-    if ((bounds.x > x) || (bounds.y < x))
-    {
-        return 4294967295u;
-    }
-    uint2 off = lamp_load2_fast(v.prev_offsets_slot, v.prev_offsets_shift, l.prev_slot << 3u);
-    int px = int(off.x + x);
-    int py = int(off.y + (tile.y << 3u));
     Texture2D<float4> last = ResourceDescriptorHeap[v.prev_vtable_slot];
-    uint w, h;
-    last.GetDimensions(w, h);
-    int tx = px / 8;
-    int ty = py / 8;
-    if ((px < 0) || (py < 0) || (uint(tx) >= w) || (uint(ty) >= h))
-    {
-        return 4294967295u;
-    }
-    return asuint(last.Load(int3(tx, ty, 0)).x);
+    return asuint(last.Load(int3(at, 0)).x);
 }
 
 // Hoist all per-dispatch uniform constants, descriptor slots, and view shifts once per workgroup.
@@ -768,8 +776,33 @@ LampLight lamp_load_light(LampView v, uint T0, uint T1, uint light_idx)
     bool casts_flag_28 = (r20.y & 0x10000000u) != 0u;
     bool casts_traced = ((r96.w >> 21u) & 1u) != 0u;
     l.casts = WaveReadLaneFirst(casts_flag_28 && casts_traced);
-    l.light_moved = WaveReadLaneFirst(((r96.w >> 22u) & 1u) != 0u);
-    l.prev_slot = WaveReadLaneFirst((r52 >> 16u) & 511u);
+    // Bit 22 only says that the record holds how far the lamp moved (+132). The title asks for more than a thousandth.
+    l.light_moved = WaveReadLaneFirst((((r96.w >> 22u) & 1u) != 0u) && (f16tof32(r128.y & 65535u) > 0.001f));
+
+    // Its tiles of last frame, as lamp_prev_value() finds them (raw_lamps.hlsli).
+    uint prev_slot = WaveReadLaneFirst((r52 >> 16u) & 511u);
+    uint2 prev_columns = lamp_load2_fast(v.prev_bounds_slot, v.prev_bounds_shift, prev_slot << 3u);
+    uint2 prev_offset = lamp_load2_fast(v.prev_offsets_slot, v.prev_offsets_shift, prev_slot << 3u);
+    Texture2D<float4> last = ResourceDescriptorHeap[v.prev_vtable_slot];
+    uint2 last_size;
+    last.GetDimensions(last_size.x, last_size.y);
+    l.has_before = (prev_slot < 511u) && !v.global_reset;
+    l.before_base = WaveReadLaneFirst(int2(prev_offset) >> 3);
+    l.before_size = WaveReadLaneFirst(int2(last_size));
+    // A tile is one of its own from column x to column y, both told in pixels.
+    l.before_columns = WaveReadLaneFirst(int2((min(prev_columns, 0x7ffffff0u) + uint2(7u, 0u)) >> 3u));
+
+    // What it can light.
+    uint2 r56 = lamp_load2_fast(lights_slot, lights_shift, at + 56u);
+    uint r68 = lamp_load_fast(lights_slot, lights_shift, at + 68u);
+    float end = asfloat(lamp_load_fast(v.light_bias_slot, v.light_bias_shift, light_idx << 3u));
+    l.reach = lamp_reach_of(WaveReadLaneFirst(lamp_load_fast(lights_slot, lights_shift, at + 12u)), WaveReadLaneFirst(r20),
+        WaveReadLaneFirst(uint2(r36, lamp_load_fast(lights_slot, lights_shift, at + 40u))),
+        WaveReadLaneFirst(lamp_load_fast(lights_slot, lights_shift, at + 44u)), WaveReadLaneFirst(r56),
+        WaveReadLaneFirst(r68), WaveReadLaneFirst(lamp_load_fast(lights_slot, lights_shift, at + 92u)), WaveReadLaneFirst(end));
+    l.record_slot = lights_slot;
+    l.record_shift = lights_shift;
+    l.record_at = at;
 
     uint cur_slot = WaveReadLaneFirst(r84 & 511u);
     uint cur_off_raw = lamp_slot_u(T1, 64u);
@@ -804,7 +837,51 @@ LampLight lamp_load_light(LampView v, uint T0, uint T1, uint light_idx)
     return l;
 }
 
+// The most rays a pixel of a tile gets: where the tile lies on a shadow's edge. `moves`: something that the rays meet, or
+// the lamp itself, moved. Rooms get as many as what moves, for their lamps are near and their shadows soft and wide.
+uint lamp_most(uint marks, bool moves)
+{
+    uint fine = marks & (LAMP_MOVES | LAMP_SMOOTH | LAMP_INDOORS);
+    return ((marks & LAMP_SKIN) != 0u) ? 16u : ((moves || (fine != 0u)) ? 8u : 4u);
+}
+
+// Whether the lamp can light each of the lane's two pixels, `dist` away from the camera. No surface is looked at for it.
+bool2 lamp_can_light(LampView v, LampLight l, uint2 p0, uint2 p1, float2 dist, bool2 surface)
+{
+    float3 to[2];
+    [unroll] for (uint i = 0u; i < 2u; i++)
+    {
+        float2 at = v.texel * (0.5f + float2((i == 0u) ? p0 : p1)) * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f);
+        to[i] = l.centre - ((i == 0u) ? dist.x : dist.y) * lamp_ahead(v, at);
+    }
+    bool can0 = surface.x && lamp_reaches(l.reach, to[0]);
+    bool can1 = surface.y && lamp_reaches(l.reach, to[1]);
+    [loop] for (uint k = 0u; k < l.reach.planes; k++)
+    {
+        float4 plane = WaveReadLaneFirst(asfloat(lamp_load4_fast(l.record_slot, l.record_shift, l.record_at + 160u + (k << 5u))));
+        can0 = can0 && lamp_reach_plane(plane, to[0]);
+        can1 = can1 && lamp_reach_plane(plane, to[1]);
+    }
+    if (lamp_reach_marked(l.reach.set))
+    {
+        Texture2D<float4> stencil_tex = ResourceDescriptorHeap[v.stencil_slot];
+        can0 = can0 && lamp_reach_marks(l.reach.set, asuint(stencil_tex.Load(int3(p0, 0)).y));
+        can1 = can1 && lamp_reach_marks(l.reach.set, asuint(stencil_tex.Load(int3(p1, 0)).y));
+    }
+    return bool2(can0, can1);
+}
+
 // Process one 8x8 tile (32 lanes x 2 checkerboard pixels/lane = 64 pixels).
+//
+// A pixel that the lamp cannot light, for its reach or because the surface faces away, asks for no ray and has no say.
+// The others first get a few rays, and if those see both light and shadow the tile lies on a shadow's edge: every pixel
+// gets lamp_most() rays. If they agree, the whole tile is lit or dark. How many the first few are:
+//   - a tile that was on an edge last frame gets all of them at once, and is taken for even only when all agree. So a
+//     faint edge that few rays find is not there in one frame and gone in the next;
+//   - a tile that had the same light as the eight around it is far from every edge: one ray in every second pixel, or two
+//     in all where something can move;
+//   - all others, beside an edge or new to the lamp: two in all, in rooms and where something moved four.
+// Counted on a dump of a room with 14 lamps: a third of the rays that eight in every pixel take, with the same noise.
 void lamp_tile(LampView v, LampLight l, uint2 tile, uint lane)
 {
     uint2 tile_origin = tile << 3u;
@@ -831,9 +908,22 @@ void lamp_tile(LampView v, LampLight l, uint2 tile, uint lane)
     old_flag = WaveReadLaneFirst(old_flag);
     bool tile_moving = ((old_flag & 2u) != 0u) || l.light_moved || v.global_reset;
 
-    // Non-short-circuiting bitwise uint ops: DXC -HV 2021 -O3 sinks @dx.op.waveAnyTrue
+    Texture2D<float4> depth_tex = ResourceDescriptorHeap[v.depth_slot];
+    float d0 = in0 ? depth_tex.Load(int3(p0, 0)).x : 0.0f;
+    float d1 = in1 ? depth_tex.Load(int3(p1, 0)).x : 0.0f;
+    bool surf0 = in0 && (d0 != 0.0f);
+    bool surf1 = in1 && (d1 != 0.0f);
+    float dist0 = surf0 ? (v.reach * (1.0f / (v.top - abs(d0)))) : 0.0f;
+    float dist1 = surf1 ? (v.reach * (1.0f / (v.top - abs(d1)))) : 0.0f;
+
+    // The pixels that ask, and later (for the ones whose turn it was) only those that do not face away.
+    bool2 can = lamp_can_light(v, l, p0, p1, float2(dist0, dist1), bool2(surf0, surf1));
+    bool asks0 = can.x;
+    bool asks1 = can.y;
+
+    // Votes are kept as numbers and joined with & and |: DXC -HV 2021 -O3 sinks @dx.op.waveAnyTrue
     // into &&/|| short-circuit arms, miscompiling wave votes over divergent lanes.
-    if (!WaveActiveAnyTrue((uint(in0) | uint(in1)) != 0u))
+    if (!WaveActiveAnyTrue((uint(asks0) | uint(asks1)) != 0u))
     {
         if (WaveIsFirstLane())
         {
@@ -844,77 +934,57 @@ void lamp_tile(LampView v, LampLight l, uint2 tile, uint lane)
         return;
     }
 
-    Texture2D<float4> depth_tex = ResourceDescriptorHeap[v.depth_slot];
-    float d0 = in0 ? depth_tex.Load(int3(p0, 0)).x : 0.0f;
-    float d1 = in1 ? depth_tex.Load(int3(p1, 0)).x : 0.0f;
-    bool surf0 = in0 && (d0 != 0.0f);
-    bool surf1 = in1 && (d1 != 0.0f);
-    float dist0 = surf0 ? (v.reach * (1.0f / (v.top - abs(d0)))) : 0.0f;
-    float dist1 = surf1 ? (v.reach * (1.0f / (v.top - abs(d1)))) : 0.0f;
+    // What last frame's table had here and in the eight tiles around: nine lanes read one each.
+    uint word = LAMP_NONE;
+    if (lane < 9u)
+    {
+        word = lamp_before(v, l, int2(tile) + int2(int(lane % 3u) - 1, int(lane / 3u) - 1));
+    }
+    uint before = WaveReadLaneAt(word, 4u);
+    bool was_edge = (before >= 256u) && (before != LAMP_NONE);
+    bool differs = WaveActiveAnyTrue((uint(word != before) & uint(word != LAMP_NONE)) != 0u);
+    bool even = (uint(before < 256u) & uint(!differs) & uint(!tile_moving)) != 0u;
 
     float vis0 = (in0 && !surf0) ? 1.0f : 0.0f;
     float vis1 = (in1 && !surf1) ? 1.0f : 0.0f;
-    bool wave_hit_moved = false;
-    bool wave_movable = false;
-    bool wave_glossy = false;
-    bool wave_skin = false;
-    bool did_pass1 = false;
-    bool disagree = false;
-    bool turn0_was_lit = false;
-    uint probe_rays = (LAMP_TILES <= 2u) ? 2u : 1u;
-    uint extra_rays = probe_rays - 1u;
+    uint marks = 0u;
+    uint any_lit = 0u;
+    uint any_dark = 0u;
+    uint moved = 0u;
+    uint first_rays = (LAMP_TILES <= 2u) ? 2u : 1u;
 
     // Unified 2-turn loop: one RayQuery and one shadow_rays_body site in the compiled DXIL.
     [loop] for (uint turn = 0u; turn < 2u; turn++)
     {
-        bool mine = (turn == 0u) ? surf0 : surf1;
+        bool mine = (turn == 0u) ? asks0 : asks1;
         uint2 px = (turn == 0u) ? p0 : p1;
         float dist = (turn == 0u) ? dist0 : dist1;
-        float vis = (turn == 0u) ? vis0 : vis1;
+
+        LampPixel s = (LampPixel)0;
+        uint own = 0u;
+        if (mine)
+        {
+            mine = !lamp_surface(v, l, px, dist, s, own);
+        }
+        marks |= WaveActiveBitOr(own);
 
         if (WaveActiveAnyTrue(mine))
         {
-            LampPixel s = (LampPixel)0;
-            bool away = true;
-            bool movable = false;
-            bool glossy = false;
-            bool skin = false;
-            if (mine)
-            {
-                away = lamp_surface(v, l, px, dist, s, movable, glossy, skin);
-            }
-            // Non-short-circuiting bitwise uint ops: DXC -HV 2021 -O3 sinks @dx.op.waveAnyTrue
-            // into &&/|| short-circuit arms, miscompiling wave votes over divergent lanes.
-            bool turn_movable = WaveActiveAnyTrue((uint(mine) & uint(movable)) != 0u);
-            bool turn_glossy = WaveActiveAnyTrue((uint(mine) & uint(glossy)) != 0u);
-            bool turn_skin = WaveActiveAnyTrue((uint(mine) & uint(skin)) != 0u);
-            wave_movable = (uint(wave_movable) | uint(turn_movable)) != 0u;
-            wave_glossy = (uint(wave_glossy) | uint(turn_glossy)) != 0u;
-            wave_skin = (uint(wave_skin) | uint(turn_skin)) != 0u;
+            uint most = lamp_most(marks, tile_moving || (moved != 0u));
+            uint wanted = even
+                ? (((marks & LAMP_MOVES) != 0u) ? 2u : 1u)
+                : ((tile_moving || ((marks & LAMP_INDOORS) != 0u)) ? 4u : 2u);
+            first_rays = was_edge ? most : min(max(first_rays, wanted), most);
+            uint ray_count = ((any_lit & any_dark) != 0u) ? most : first_rays;
 
-            if (turn == 0u)
-            {
-                if (wave_movable)
-                {
-                    probe_rays = 8u;
-                    extra_rays = 7u;
-                }
-                else if (tile_moving)
-                {
-                    probe_rays = 4u;
-                    extra_rays = 3u;
-                }
-            }
-
-            uint ray_count = (turn == 0u) ? probe_rays : (1u + extra_rays);
-            float3 base_u = (mine && !away) ? lamp_noise(v, l, px) : float3(0.5f, 0.5f, 0.5f);
+            float3 base_u = mine ? lamp_noise(v, l, px) : float3(0.5f, 0.5f, 0.5f);
             float sum = 0.0f;
             bool hit_m = false;
 
             [loop] for (uint r_idx = 0u; r_idx < ray_count; r_idx++)
             {
                 bool reached = false;
-                if (mine && !away)
+                if (mine)
                 {
                     LampRayHit rh = lamp_trace_ray(v, l, s, base_u, r_idx);
                     reached = rh.lit;
@@ -922,138 +992,57 @@ void lamp_tile(LampView v, LampLight l, uint2 tile, uint lane)
                 }
                 sum += reached ? 1.0f : 0.0f;
 
-                if ((turn == 0u) && (r_idx == (probe_rays - 1u)))
+                if (r_idx == (first_rays - 1u))
                 {
-                    wave_hit_moved = WaveActiveAnyTrue(hit_m);
-                    float v0_probe = mine ? sum : (vis0 * float(probe_rays));
-                    bool any_lit0 = WaveActiveAnyTrue((uint(in0) & uint(v0_probe > 0.0f)) != 0u);
-                    bool any_dark0 = WaveActiveAnyTrue((uint(in0) & uint(v0_probe < float(probe_rays))) != 0u);
-                    disagree = (uint(any_lit0) & uint(any_dark0)) != 0u;
-                    turn0_was_lit = any_lit0;
-                    if (disagree)
+                    any_lit |= uint(WaveActiveAnyTrue((uint(mine) & uint(sum > 0.0f)) != 0u));
+                    any_dark |= uint(WaveActiveAnyTrue((uint(mine) & uint(sum < float(first_rays))) != 0u));
+                    moved |= uint(WaveActiveAnyTrue(hit_m));
+                    if ((any_lit & any_dark) != 0u)
                     {
-                        if (wave_skin)
-                        {
-                            extra_rays = 15u;
-                            ray_count = 16u;
-                        }
-                        else if (tile_moving || wave_hit_moved || wave_movable || wave_glossy)
-                        {
-                            extra_rays = 7u;
-                            ray_count = 8u;
-                        }
-                        else if (ray_count < 4u)
-                        {
-                            extra_rays = 3u;
-                            ray_count = 4u;
-                        }
-                    }
-                }
-                else if ((turn == 1u) && !disagree && (ray_count < (wave_skin ? 16u : 8u)) && (r_idx == (probe_rays - 1u)))
-                {
-                    // If Turn 0 falsely agreed unanimously on a sparse grazing edge,
-                    // let Turn 1 catch the disagreement and escalate instead of outputting low-spp noise.
-                    bool t1_hit_moved = WaveActiveAnyTrue(hit_m);
-                    wave_hit_moved = (uint(wave_hit_moved) | uint(t1_hit_moved)) != 0u;
-                    float v1_probe = mine ? sum : (vis1 * float(probe_rays));
-                    uint t1_diff_lane = turn0_was_lit
-                        ? (uint(in1) & uint(v1_probe < float(probe_rays)))
-                        : (uint(in1) & uint(v1_probe > 0.0f));
-                    bool t1_disagree = WaveActiveAnyTrue(t1_diff_lane != 0u);
-                    if (t1_disagree)
-                    {
-                        if (wave_skin)
-                        {
-                            ray_count = 16u;
-                        }
-                        else if (tile_moving || wave_hit_moved || wave_movable || wave_glossy)
-                        {
-                            ray_count = 8u;
-                        }
-                        else if (ray_count < 4u)
-                        {
-                            ray_count = 4u;
-                        }
+                        ray_count = max(ray_count, lamp_most(marks, tile_moving || (moved != 0u)));
                     }
                 }
             }
+            moved |= uint(WaveActiveAnyTrue(hit_m));
 
-            bool turn_hit_moved = WaveActiveAnyTrue(hit_m);
-            wave_hit_moved = (uint(wave_hit_moved) | uint(turn_hit_moved)) != 0u;
             if (mine)
             {
-                vis = (ray_count > 1u) ? (sum * (1.0f / float(ray_count))) : sum;
+                float vis = sum * (1.0f / float(ray_count));
+                vis0 = (turn == 0u) ? vis : vis0;
+                vis1 = (turn == 0u) ? vis1 : vis;
             }
         }
 
         if (turn == 0u)
         {
-            vis0 = vis;
-            // Direct p0-vs-p1 depth continuity check (avoids cross-silhouette bleed from 4-peer scan).
-            float inv1 = surf1 ? (1.0f / dist1) : 0.0f;
-            bool similar = (surf1 == surf0) && (!surf1 || (0.1f > abs((-dist0) * inv1 + 1.0f)));
-            bool any_lit0 = WaveActiveAnyTrue((uint(in0) & uint(vis0 > 0.0f)) != 0u);
-            bool any_dark0 = WaveActiveAnyTrue((uint(in0) & uint(vis0 < 1.0f)) != 0u);
-            disagree = (uint(any_lit0) & uint(any_dark0)) != 0u;
-            turn0_was_lit = any_lit0;
-            bool any_dissimilar1 = WaveActiveAnyTrue((uint(in1) & uint(!similar)) != 0u);
-            bool need_pass1 = (uint(disagree) | uint(any_dissimilar1) | uint(tile_moving) | uint(wave_movable)) != 0u;
-            if (!need_pass1)
+            asks0 = mine;
+            // Whether the lane's first pixel can speak for its second one: only if it got rays and is about as far away
+            // (a direct p0-vs-p1 depth check avoids cross-silhouette bleed from 4-peer scan).
+            bool similar = asks0 && asks1 && (0.1f > abs(dist0 / max(dist1, 1e-6f) - 1.0f));
+            uint apart = uint(WaveActiveAnyTrue((uint(asks1) & uint(!similar)) != 0u));
+            if (((any_lit & any_dark) | apart | uint(!even) | (marks & LAMP_MOVES)) == 0u)
             {
-                uint prev_vt = 4294967295u;
-                if (WaveIsFirstLane())
-                {
-                    prev_vt = lamp_prev_value_fast(v, l, !(wave_hit_moved || l.light_moved || v.global_reset), tile);
-                }
-                prev_vt = WaveReadLaneFirst(prev_vt);
-                if ((prev_vt >= 256u) && (prev_vt != 4294967295u))
-                {
-                    need_pass1 = true;
-                }
-            }
-            if (!need_pass1)
-            {
+                asks1 = false;
                 break;
             }
-            did_pass1 = true;
         }
         else
         {
-            vis1 = vis;
+            asks1 = mine;
         }
     }
-
-    bool moving_reset = wave_hit_moved || l.light_moved || v.global_reset;
 
     if (WaveIsFirstLane())
     {
-        tile_flags[vt_coord] = asfloat((wave_hit_moved ? 2u : 0u) | (old_flag & 16u)).xxxx;
+        tile_flags[vt_coord] = asfloat(((moved != 0u) ? 2u : 0u) | (old_flag & 16u)).xxxx;
     }
 
-    if (!did_pass1)
+    if ((any_lit & any_dark) == 0u)
     {
-        bool any_lit0 = WaveActiveAnyTrue((uint(in0) & uint(vis0 > 0.0f)) != 0u);
+        // One word for all. It is 0, too, where every pixel turned out to face away.
         if (WaveIsFirstLane())
         {
-            uint prev_vt = lamp_prev_value_fast(v, l, !moving_reset, tile);
-            uint cval = any_lit0 ? 255u : 0u;
-            vtable_out[vt_coord] = asfloat(lamp_constant(true, cval, any_lit0 ? 1.0f : 0.0f, prev_vt, 32u)).xxxx;
-            class_table_out[vt_coord] = asfloat(0u).xxxx;
-        }
-        return;
-    }
-
-    uint lit_lane = (uint(in0) & uint(vis0 > 0.0f)) | (uint(in1) & uint(vis1 > 0.0f));
-    uint dark_lane = (uint(in0) & uint(vis0 < 1.0f)) | (uint(in1) & uint(vis1 < 1.0f));
-    bool any_lit = WaveActiveAnyTrue(lit_lane != 0u);
-    bool any_dark = WaveActiveAnyTrue(dark_lane != 0u);
-    if (!(any_lit && any_dark))
-    {
-        if (WaveIsFirstLane())
-        {
-            uint prev_vt = lamp_prev_value_fast(v, l, !moving_reset, tile);
-            uint cval = any_lit ? 255u : 0u;
-            vtable_out[vt_coord] = asfloat(lamp_constant(true, cval, any_lit ? 1.0f : 0.0f, prev_vt, 64u)).xxxx;
+            vtable_out[vt_coord] = asfloat((any_lit != 0u) ? 255u : 0u).xxxx;
             class_table_out[vt_coord] = asfloat(0u).xxxx;
         }
         return;
@@ -1100,12 +1089,12 @@ void lamp_tile(LampView v, LampLight l, uint2 tile, uint lane)
     }
     else
     {
-        float sum_vis = WaveActiveSum((in0 ? vis0 : 0.0f) + (in1 ? vis1 : 0.0f));
-        float in_cnt = WaveActiveSum((in0 ? 1.0f : 0.0f) + (in1 ? 1.0f : 0.0f));
+        // No page is left: the mean of the pixels that count.
+        float sum_vis = WaveActiveSum((asks0 ? vis0 : 0.0f) + (asks1 ? vis1 : 0.0f));
+        float count = WaveActiveSum((asks0 ? 1.0f : 0.0f) + (asks1 ? 1.0f : 0.0f));
         if (WaveIsFirstLane())
         {
-            uint prev_vt = lamp_prev_value_fast(v, l, !moving_reset, tile);
-            vtable_out[vt_coord] = asfloat(lamp_constant(false, 0u, sum_vis / max(in_cnt, 1.0f), prev_vt, 64u)).xxxx;
+            vtable_out[vt_coord] = asfloat(lamp_constant(false, 0u, sum_vis / max(count, 1.0f), 0u, 64u)).xxxx;
             class_table_out[vt_coord] = asfloat(0u).xxxx;
         }
     }

@@ -2,6 +2,7 @@
 # Its streaks of lamps must be as long, as narrow and as bright as without, or better. The street of dots.txt. Two minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
 #   -on, -walls  as in play, and only on walls and ceilings, so that the ground has the rule of its own (without_dot): from the same place in a still world
+#   -below       as in play, but as if nothing were known of the film of water on the ground (mirrors_at): glints at the kerb, dots, mottled paint of cars
 #   -no-rr       the engine's own smoothing: how long and bright the streaks are to be
 #   -walk-on, -walk-walls  the player walking on the same way, for grain and streaks in motion
 # To measure from -walls to -on: the light of each lamp's streak and its width, the mean of the ground, red dots (dots.txt says how); by day the paving
@@ -21,6 +22,9 @@ shot night-on
 set calm_mirrors walls
 wait 3
 shot night-walls
+set calm_mirrors below
+wait 3
+shot night-below
 set ray_reconstruction off
 wait 3
 shot night-no-rr

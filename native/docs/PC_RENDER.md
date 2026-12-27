@@ -491,13 +491,17 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   pipeline at the most. They begin with the card, the driver's version and the build of Direct3D (the program's own, `D3D12\D3D12Core.dll`; what
   one build kept another refuses, Windows' own too): with another one both begin anew. The name of a blob is made of the
   pipeline's description, its root signature and the digests of both programs, so a changed program makes only its own pipelines compile again.
-  A blob the driver refuses is counted and made anew. From disk a pipeline takes about a millisecond, but only if its other half is there, too:
+  A blob the driver refuses is counted and made anew. One in twelve is the same as another one: it stands there once, and both lines say so. The file gets its
+  room from Windows 128 MB at a time (`system/room.rs`). From disk a pipeline takes about a millisecond, but only if its other half is there, too:
 * **The other half is with Windows.** The blob has the first half of the compiler's work, five sixths of it. The code the card runs is the second. The driver
   gives that to Windows, which keeps it in a folder that belongs to the path of the program (`D3DSCache\<number>` in the user's `AppData\Local`), and
   no call says whether it has one. Where it is missing, a pipeline with a blob takes 14 ms in the middle and up to 660, and for each the driver's own threads
   ("D3D Background Thread") go on for 0.28 s behind the game's back. So `finished.rs` writes down the names of those that were made in a program at this
   path (`finished-<number>.bin`, beside the blobs). It begins with the time Windows' file was made: if somebody empties the folder, as Windows
   offers when it tidies up, there is another file afterwards, and nothing counts as finished.
+* **Windows' file only grows**, too, by 1 to 2 GB for each version with other programs: with three times as many as are of use there it had 12 GB. So where
+  fewer than one in four of the pack's programs are those of the last start, which `seen-<number>.bin` has a list of, it is deleted before there is a device
+  (`outgrown.rs`): then nearly everything is compiled anew anyway.
 * **And Windows' file is not always at hand.** It is a database that every lookup of the driver's goes through. While the game runs the driver compiles some
   programs again by what it saw of them, and puts them in there; once a minute or so Windows works 4 MB of its journal into the file, which takes 60 to 90 ms on
   this PC's disk, and whoever looks for a program meanwhile waits that long (`D3DSCache.dll` holds a lock; seen in the stacks of the long frames of 12-23). In
@@ -808,6 +812,13 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+Bit 3 of the stencil says that a pixel is indoors, not that it can move. Taken for the second it gave every pixel of a room 8 rays from every lamp near it,
+some 16 million a frame at night, and 3 ms. Now the lamps' traces (`raw/lamp_trace.hlsli`, `lamp_tile()`) ask as the picture needs it: nothing for a pixel the
+lamp cannot light (`raw/lamp_reach.hlsli`: its range, cone, sides and planes, with a little to spare; or the surface faces away), one or two in every second
+pixel where a block of 8 x 8 and the eight around it had one light last frame, four in rooms beside a shadow's edge, and 8 in every pixel of a block that lies
+on one or did last frame. A block with no pixel the lamp can light has the word 0, and the pass behind takes the lamp out of it. Of the sun, a room's blocks get
+4 rays a pixel, and 8 on an edge.
+
 ### Hair's noise for Ray Reconstruction
 
 The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating
@@ -828,6 +839,9 @@ occlusion is off by as much as that test looks for: in a frozen room the history
 half from frame to frame beside the shower's pole. In the shade nothing else lights a surface, so all of it flashed. While Ray Reconstruction makes the picture,
 a word of ours (`steady_light.rs`) has the program ask the occlusion's smoothed cells of 8 x 8 pixels instead, and look around for a surface it does not find
 where it was. `set steady_light off` in a scene is the title's way, `LARP_STEADY_LIGHT=0` always.
+
+Right behind a cut of the camera Ray Reconstruction knows nothing of the place and shows single rays as glints. `set first_frames 8` in a scene lets the title's own
+smoothing work for the eight frames after the first one. Off in play: `docs/scenes/first-moments.txt` has yet to tell which is better.
 
 ### Single bright pixels
 
@@ -850,17 +864,49 @@ Without path traced light all of that is for smooth wet ground, and for the rest
 ### What rough things mirror
 
 The picture has of a reflection's ray its light times what the surface mirrors: taken out of it (`tap-look`, a bathroom's wall, curtain and tiles), no speck is left
-and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of 48 pixels around, at any distance. Pixels
+and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of the pixels around, at any distance. Pixels
 beside each other mirror the same as long as they are closer together than the cone is wide into which the roughness spreads the light: they are looked for within
-0.7 of that, at most a fortieth of the picture's height away, on the same plane and the less the more the normal is turned, and at a slant in a narrow ellipse, as
-the cone is one there. Where all their light is from a few rays, 144 are asked, farther out; what is still from fewer than eight of the same strength (four on the
-ground) is held back, down to a grain nobody sees: spread out, one lone ray would draw a disc. Paint, lamps, signs and shadows are not touched.
+0.7 of that, on the same plane and the less the more the normal is turned, and at a slant in a narrow ellipse, as the cone is one there. Paint, lamps, signs and
+shadows are not touched.
 
-In the game (`docs/scenes/sparks-walk.txt`, walking) the wall of a motel's room round its lamp had 360 and 450 white points and has some 20, and
-an even gleam of the window. On a made-up wet street (`GGX`, roughness 0.18 and 0.3) the streaks of lamps and windows have more of their light than
-with `without_dot` alone, a window's 0.75 instead of 0.55, a red light's at 10 m 0.25 instead of 0.03, at the same noise: a rule for single pixels takes a streak
-that few rays find for dots. `docs/scenes/wet-walk.txt` is for the real one. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground
-to `without_dot`, `LARP_CALM_MIRRORS=0` is off always.
+One ray in some hundreds meets the window at a room's other end, so that a ceiling needs a thousand of them. Before the decoding a pass of its own
+(`larp_rr_blocks`) sums up the rays of each 4 x 4 and 8 x 8 pixels that are of one surface: their light, the mean of its squares, where they lie and point to.
+Then up to 24 of those blocks within a 24th of the picture's height are 1500 rays, and the first 8 will do where all of them brought the same or nobody would
+see the difference. A block counts if it lies on the plane of the block the pixel is in and points the same way: in the creases of a curtain less than half
+do, and the pixels themselves are asked, or the blocks would show as squares. So they are where the ellipse is narrower than a block (streaks on wet ground,
+smooth tiles): 48 of them, up to 144 where few rays bring all the light, or 8 if the blocks around say that there is nothing to find. What is still from fewer
+than eight rays of the same strength (four on the ground) is held back: spread out, one lone ray would draw a disc.
+
+In the game (`docs/scenes/sparks-walk.txt`, walking, still without the blocks) the wall of a motel's room round its lamp had 360 and 450 white points and has some
+20, and an even gleam of the window; it took 0.5 ms at 2560x1440 and 1.1 to 1.5 at 3840x2160. The blocks are for that and for yellowish patches on the ceiling.
+Reckoned on made-up rays (`GGX`), against how it was without them: a ceiling of roughness 0.6 has 0.9 of its sheen instead of 0.4 and is uneven by 5 in 100
+instead of 15; a wet street of roughness 0.3 keeps 0.7 of the streak of a lamp 15 m away instead of 0.17, of a red light's at 10 m 0.7 instead of 0.25, as
+wide as they should be; and a pixel reads 41, 37 and 77 times from the pictures (the ceiling, the street, a bathroom) instead of 170, 95 and 137.
+
+`docs/scenes/wet-walk.txt` is for the real street. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground to `without_dot`,
+`LARP_CALM_MIRRORS=0` is off always.
+
+On that street by night it also brought some 20 red dots back (`dots.txt`: 1 and 0 before, 23 and 24 with it): each pixel near a stray ray gets a part of it, and two such
+rays were enough to be let through. So `without_dot` has the last word on all ground now, at any distance, and holds what is calmed to three times the mean around it
+without the two brightest pixels. On made-up streets of four roughnesses near by that leaves 20 to 96 bright dots where the calming alone had 465 to 860 and
+`without_dot` alone 194 to 1420, with streaks as bright as with `without_dot` alone or brighter. The light a surface has without its rays is never held there.
+
+### Water and varnish on a surface
+
+The G-buffer's normals and smoothness are of what a surface is made of, not of the film of water that rain leaves on it or of a car's varnish. The title mirrors in
+those: a pass of its own (`CS_GenerateMaterialMasks`) writes down for each pixel by what normal and what roughness its ray is sent, 0.27 on the wet paving of a
+street at night whose stone has 0.91. Without path traced light Ray Reconstruction was told of the stone, a surface that hardly mirrors at all, and
+`calm_mirrored` went by it too: it looked for light in a cone ten times too wide and took a sixth of what is mirrored for all of it. So the red dots and the glints
+at a kerb stayed, and the paint of a parked car got mottled. Now both go by what the title wrote down (`mirrors_at`; `rrhit.rs` notes the picture).
+
+How much of a ray is in the picture there was measured in one of that street, from the single bright rays (408 on wet ground, 309 on varnish). Varnish: a mirror of
+0.04 at a right angle. Water: one of 0.02, a tenth rougher than its ray, times how wet it is, which its roughness tells, being what is below it less the square of
+that. The light seen is 0.91 to 0.92 of it however wet it is, as on dry walls (0.92).
+
+Where rain lies in the joints of a pavement each pixel is a mirror of its own, some 5 degrees off the next: one has a headlight in it, the next the night. Such a film
+counts as rough as it is uneven from pixel to pixel (`film_cone`). In the saved picture of the street (`docs/scenes/wet-look.txt`) the glints become a soft
+streak, with the same light to some hundredths. Of the pixels on the ground that a ray makes more than 3, 5 and 10 times as bright as what is around them 69, 42 and 21 are left, which
+were 215, 160 and 94, and 178, 136 and 69 with the calming alone. `set calm_mirrors below` in a scene is as if nothing were known of water and varnish.
 
 ### What smooth things mirror from near
 
@@ -869,9 +915,14 @@ missing: of 254 pixels on the underside of a chrome tap that mirror one edge of 
 by which of the title's programs had shaded them. The title's smoothing hides it; Ray Reconstruction showed small black and white squares. The rays
 themselves are right. So while each pixel has a ray of its own, `rr_decode.hlsl` (`with_near_light`) looks for the mirrored place in the picture: what a ray
 met up to 1.5 m away (fading out from half of that) and is itself seen has its light from there. What is hidden behind something stays as it is unless it is
-nearly black against what is seen within 25 cm of it: then it has that light, from the same plane if there is one. The picture gets the difference, times what
-the surface mirrors, on surfaces up to a roughness of 0.2 to 0.3. Path traced light needs none of this. `set near_mirrors off` in a scene is the
+nearly black against what is seen within 25 cm of it: then it has that light, from the same plane if there is one. So has one that is much brighter than that, if
+some of the pixels around it that mirror the same place are black: the same quick means light some of a tub's rim twenty times too bright, but a lamp or a patch
+of sun has no black in it. The picture gets the difference, times what the surface mirrors, on surfaces up to a roughness of 0.2 to 0.3, metal up to 0.45 to 0.6. Path traced light needs none of this. `set near_mirrors off` in a scene is the
 title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows both.
+
+An edge that is rounded over less than a pixel or two (a tap's, a shower rail's, a door frame's) sends each pixel's one ray another way, and was a row of bright
+dots. `along_a_rim` gives such a pixel the mean of the rays within five pixels whose normals are no farther off than the normal turns there from pixel to pixel,
+which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. The same two switches turn it off.
 
 ### Haze in front of a surface
 
@@ -1238,7 +1289,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_TITLES=1`, `=<hash>+<hash>` | the translations run in the place of the compute and pixel programs we wrote ourselves, all or these ("A program both ways") |
 | `LARP_NATIVE_MESHES=0` | the translations run in the place of the mesh programs written by hand ("Mesh programs written by hand") |
 | `LARP_PC_RENDER_LEAN_LISTS=0` | a list for graphics begins with a wait for everything again, though the one before it ended with one, and textures go home and back where the engine only splits a list |
-| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second |
+| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second. `=all`: every difference has its line, not only the first 48 of a kind. `=1,later` and `=all,later`: it waits for `set check on` in a scene, so that loading goes at its usual pace |
 | `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `LARP_PC_RENDER_LOOK=scene` | with a `shot`: which structures there are for rays, of how many triangles (`-structures.txt`), and the lists of what stands where (`-top-….bin`): some hundred KiB, where `rays` keeps all of their memory |

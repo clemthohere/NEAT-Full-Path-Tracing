@@ -81,6 +81,7 @@ mod micromaps_work;
 pub(crate) mod mirror_leaves;
 pub(crate) mod ngx;
 mod objects;
+mod outgrown;
 mod overlap;
 mod on256;
 mod pace;
@@ -126,7 +127,7 @@ mod turns;
 mod written;
 pub(crate) mod views;
 mod waits;
-mod whole;
+pub(crate) mod whole;
 #[cfg(test)]
 pub(crate) mod testgpu;
 #[cfg(test)]
@@ -136,6 +137,7 @@ pub(crate) use files::Landing;
 pub(crate) use layouts::{wait, wait_by};
 pub(crate) use waits::{go_old, old_by};
 pub use driver_profile::{Room, room_for};
+pub use outgrown::before_card;
 pub use prepare::{compile_everything, only_compiles};
 pub use start::{Places, install};
 

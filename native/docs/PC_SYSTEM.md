@@ -242,6 +242,8 @@ never asked for.
 - **Streams**: the engine puts reads into one, hands them in, and asks now and then whether they are done. Handing in is one list appended to another.
 - **Threads**: a quarter of the processor's, 2 to 6. A read has one of three degrees of urgency; the more urgent pays less of what it costs
   (1 : 4 : 16), and whoever has paid least is next. So music does not wait for scenery, and scenery is never forgotten.
+  What was paid is forgotten whenever nothing waits: else a kind that had read much while the game started would stand behind the others until
+  they had paid as much, also if it is the urgent one. The log's `files:` lines say how long the longest of each kind waited.
 - **What fails** because the file cannot be read just then (a drive wakes up, a cable was touched, Windows has no memory for the read) is tried again
   for two seconds, and for ten if the drive has gone. A handle to a drive that went stays dead though the drive is back, so the file is opened anew
   meanwhile, if it is still the same one. Bytes that make no sense are read once more. Then it is said with file and place, and its bytes are
@@ -254,6 +256,9 @@ Unpacking a texture takes longer than reading it. `<cache>/dstorage/data.bin` an
 time), place and format; both files begin with a sum over the unpacking code, and another sum empties them. The layout is that of the versions
 before, so their folders are still good. Data goes first and the entry behind it, each with a sum: a run that ends in the middle costs at most what it
 was writing. At most 8 GB (`LARP_DSTORAGE_CACHE_GB`; 0 = none).
+
+A file that grows by little at a time gets its room from Windows in as many small pieces, and once a month Windows tidies such files up: it writes them all once
+more. So `system/room.rs` asks for room 128 MB at a time, which writes nothing, and gives back what is over when the file is closed.
 
 ## The window
 
