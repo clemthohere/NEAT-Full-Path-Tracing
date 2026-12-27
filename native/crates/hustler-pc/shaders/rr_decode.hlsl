@@ -555,17 +555,20 @@ float3 without_dot(int2 at, float3 light)
             sum += v;
         }
     }
-    [branch] if (own <= second)
-        return light;
-    [loop] for (y = -2; y <= 2; ++y)
+    float share = 1.0;
+    [branch] if (own > second)
     {
-        [loop] for (x = -2; x <= 2; ++x)
+        [loop] for (y = -2; y <= 2; ++y)
         {
-            if (max(abs(x), abs(y)) == 2)
-                sum += peak_at(at + int2(x, y));
+            [loop] for (x = -2; x <= 2; ++x)
+            {
+                if (max(abs(x), abs(y)) == 2)
+                    sum += peak_at(at + int2(x, y));
+            }
         }
+        share = min(1.0, max(second, dot_times * (sum - first) / 23.0) / own);
     }
-    return light * min(1.0, max(second, dot_times * (sum - first) / 23.0) / own);
+    return light * share;
 }
 
 [numthreads(8, 8, 1)]
