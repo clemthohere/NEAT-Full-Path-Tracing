@@ -1,62 +1,64 @@
-# Path traced light in rooms: the motel's room 06 and the bathrooms behind it, by day with the sun in the window and at night under their lamps, each
-# with path tracing (-paths) and without. Some four minutes.
-#   LARP_SCENE_END=quit
-# Where the rooms are was read off the list of what rays can hit (the building is turned by 29 degrees, its floor lies at z 65.81).
-#   room            from beside the window to the back; window: the other way, against the light
-#   bath, bath2     the basins and what is over them. White specks on their smooth walls: compare with and without
-# What to look for: is a room lit from where its light comes, and dark where none gets to; does the light of the lamps outside stay outside; mirrors;
-# patches or specks that boil. The world stands still between the two pictures of a pair.
+# Path traced light in rooms: number 06 of the motel and the two bathrooms behind it, and the yard in front, by day and at night. Some five minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# The building is turned by 29 degrees, its floor lies at z 65.81. With path tracing everywhere but in the pictures at the end, "off-".
+#   bath, tap       the shower, the window and its shelf, a smooth wall; the chrome tap from near
+#   bath2           the other bathroom: basin and mirror
+#   bed, window     the room to the back and to the window, against the light
+#   yard            the palms' shadows
+# What Clem saw without path tracing on 27 December, and what must not be here: shadows that blink (shower, window frame, bed, palms), squares on the tap,
+# white specks on smooth walls, stepped shadows. The films (tools/films.py) are for what blinks: time runs in them and nothing but leaves should move.
 empty on
 go motel -5362.524 3485.619 66.743 -
+player hide
 set path_tracing normal
-wait 2
-set path_tracing off
 clock 12:00
 weather sunny
-camera -5366.32 3487.71 67.51 -10 161 65
-wait 15
-freeze on
-ready 60
-wait 3
-shot room
-set path_tracing normal
-ready 60
-wait 6
-shot room-paths
-camera -5367.92 3482.14 67.41 -5 328 65
-wait 8
-shot window-paths
-set path_tracing off
-wait 6
-shot window
 camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+ready 90
 wait 8
 shot bath
-set path_tracing normal
-ready 60
+film bath-film 60
+camera -5371.20 3484.10 66.95 -33 214 50
 wait 6
-shot bath-paths
+shot tap
+film tap-film 30
 camera -5369.47 3480.82 67.41 -10 40 65
 wait 8
-shot bath2-paths
-set path_tracing off
-wait 6
 shot bath2
-freeze off
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 10
+shot bed
+film bed-film 60
+fly -5367.92 3482.14 67.41 -5 328 3
+film room-fly 60
+wait 8
+shot window
+film window-film 60
+camera -5358.5 3486 69.5 -12 190 60
+wait 10
+shot yard
+film yard-film 60
 clock 22:00
 camera -5366.32 3487.71 67.51 -10 161 65
 wait 15
-freeze on
-ready 60
-wait 3
-shot night-room
-set path_tracing normal
-ready 60
-wait 6
-shot night-room-paths
+shot night-bed
+film night-bed-film 40
 camera -5371.75 3484.93 67.41 -9 178 65
-wait 8
-shot night-bath-paths
-set path_tracing off
-wait 6
+wait 10
 shot night-bath
+set path_tracing off
+wait 8
+shot off-night-bath
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 8
+shot off-night-bed
+clock 12:00
+wait 15
+shot off-bed
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 8
+shot off-window
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 10
+shot off-bath
