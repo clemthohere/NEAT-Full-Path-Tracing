@@ -1,0 +1,59 @@
+# The motel's rooms seen from the shower. Since lamps throw real shadows the room behind the bathroom's door is darker than it was: is that right? What is
+# path traced says how much light there is; the others say which of the shadows takes it. Time runs, so that the exposure settles. Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+#   day, night              as in play, path tracing off
+#   -lamps                  lamps' rays hit nothing that has a structure of its own, as before version 12
+#   -raw                    the title's own way with its shadow rays
+#   -maps                   shadow maps
+#   -paths                  path traced
+#   -again                  as in play once more: what changed by itself in between
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5369.47 3480.82 67.41 -10 40 65
+wait 15
+ready 60
+shot day
+set lamp_rays off
+wait 8
+shot day-lamps
+set lamp_rays on
+set raw_shadows off
+wait 8
+shot day-raw
+set raw_shadows on
+set rt_dynamic_shadows off
+wait 8
+shot day-maps
+set rt_dynamic_shadows on
+set path_tracing normal
+ready 60
+wait 12
+shot day-paths
+set path_tracing off
+clock 22:00
+wait 15
+ready 60
+shot night
+set lamp_rays off
+wait 8
+shot night-lamps
+set lamp_rays on
+set raw_shadows off
+wait 8
+shot night-raw
+set raw_shadows on
+set rt_dynamic_shadows off
+wait 8
+shot night-maps
+set rt_dynamic_shadows on
+set path_tracing normal
+ready 60
+wait 12
+shot night-paths
+set path_tracing off
+wait 10
+shot night-again
