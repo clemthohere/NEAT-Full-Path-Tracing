@@ -18,6 +18,7 @@ pub mod first_person;
 mod hair;
 pub(crate) mod job_trace;
 pub(crate) mod jobs;
+mod lamp_shadows;
 pub(crate) mod mirror_trees;
 mod occlusion;
 pub(crate) mod order;
@@ -161,6 +162,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         batch_contexts::install(base);
         title_pools::install(base);
         hair::install(base);
+        lamp_shadows::install(base);
         mirror_trees::install(base);
         beside::install(base);
         occlusion::install(base);
