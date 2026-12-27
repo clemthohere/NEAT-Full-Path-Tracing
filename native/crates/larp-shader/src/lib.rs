@@ -90,6 +90,7 @@ pub fn sources() -> &'static [&'static str] {
         include_str!("emit/counted.rs"),
         // (12-19, M5 step 3) The direct table decode the translation emits (`LARP_DIRECT_TABLES`).
         include_str!("emit/direct.rs"),
+        include_str!("emit/even_noise.rs"),
         include_str!("emit/f16native.rs"),
         include_str!("emit/halves.rs"),
         // The HDR join (Sandwich 165078c): its code and the DXIL text it replays are translator
