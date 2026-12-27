@@ -237,9 +237,15 @@ impl Recorder {
             let mut batch = Batch::default();
             let since = Instant::now();
             let completed = self.completed(jobs);
+            // (Those of instances that are built.)
+            let mut tops = Vec::new();
             for job in jobs {
                 let more = completed.filter(|&(to, _)| to == job.to).map(|(_, more)| more);
-                if let Err(why) = self.prepare(&mut batch, job, more) {
+                let done = self.prepare(&mut batch, job, more);
+                if done.is_ok() && job.of.kind == TOP {
+                    tops.push(job.to);
+                }
+                if let Err(why) = done {
                     r.why(&why);
                     // Rays may come to it nevertheless: then there is nothing in it.
                     if let Some((room, None)) = r.rays.at(job.to)
@@ -251,9 +257,7 @@ impl Recorder {
                 }
             }
             self.finish(&mut batch);
-            for job in jobs.iter().filter(|j| j.of.kind == TOP) {
-                paths::built(job.to, r.rays.now());
-            }
+            paths::built(&tops, r.rays.now());
             if jobs.iter().any(|j| j.of.kind == TOP) {
                 self.micromaps();
             }

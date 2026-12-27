@@ -240,7 +240,7 @@ impl Recorder {
         let far = self.scene_at(first)?;
         let near = self.scene_at(second);
         let other = near.unwrap_or(far);
-        let lamps = paths::of_lamps(r.rays.now()).filter(|_| near.is_some()).and_then(|at| self.scene_at(at)).map(|l| l.0);
+        let lamps = near.and_then(|(at, _)| paths::of_lamps(at, r.rays.now())).and_then(|at| self.scene_at(at)).map(|l| l.0);
         Some(Scenes { scenes: [far.0, other.0, lamps.unwrap_or(other.0)], places: [far.1, other.1], pool: r.rays.pool(), near: near.is_some(), lamps: lamps.is_some() })
     }
 }
