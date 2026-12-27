@@ -2,7 +2,8 @@
 // Runs in 20/33 Prologue windows (0.124 ms avg / 0.394 ms max).
 //
 // Interface (matches translation 1:1):
-// - b0, space0: UserData (16 dwords): ud[2].x = tab0, ud[2].z = flagBits, ud[3].y = hairInstIdx
+// - b0, space0: UserData (16 dwords): ud[2].x = tab0, ud[2].z = flagBits, ud[3].y = hairInstIdx,
+//   ud[3].w = not 0 while Ray Reconstruction makes the picture (larp-shader's USER_EVEN_NOISE)
 // - t252, space1: descriptor table slot lists
 // - t253, space1: per-slot raw buffer view byte shifts
 // - Inputs: SV_Position (xyz), nointerpolation uint TEXCOORD0, float TEXCOORD6, SV_Barycentrics
@@ -12,6 +13,8 @@
 // - Immediate early discard on 2x2 pixel mask before loading frame-noise buffer or running IGN.
 // - Eliminates all 64-bit integer (i64) bit-packing shifts and dead SV_Barycentrics.z packing
 //   (pure 32-bit bit-packing; removes 64-bit integer shader requirement completely).
+
+#include "rr_noise.hlsli"
 
 cbuffer UserData : register(b0, space0)
 {
@@ -59,6 +62,7 @@ uint2 main(PSIn inp) : SV_Target0
     const uint tab0        = ud[2].x;
     const uint flagBits    = ud[2].z;
     const uint hairInstIdx = ud[3].y;
+    const uint evenNoise   = ud[3].w;
 
     uint px = uint(inp.pos.x);
     uint py = uint(inp.pos.y);
@@ -80,10 +84,19 @@ uint2 main(PSIn inp) : SV_Target0
     uint frameIdx = frameBuf.Load(frameBase + 1520u);
 
     uint seed = ((inp.tc0 >> 23u) + frameIdx + 37u) & 63u;
-    float fseed = float(seed);
-    float sx = mad(5.588238f, fseed, inp.pos.x);
-    float sy = mad(5.588238f, fseed, inp.pos.y);
-    float ign = frac(52.982918f * frac(mad(0.06711056f, sx, 0.00583715f * sy)));
+    float ign;
+    [branch]
+    if (evenNoise != 0u)
+    {
+        ign = rr_noise(uint2(inp.pos.xy * 2.0f), seed);
+    }
+    else
+    {
+        float fseed = float(seed);
+        float sx = mad(5.588238f, fseed, inp.pos.x);
+        float sy = mad(5.588238f, fseed, inp.pos.y);
+        ign = frac(52.982918f * frac(mad(0.06711056f, sx, 0.00583715f * sy)));
+    }
 
     [branch]
     if (inp.tc6 < ign)

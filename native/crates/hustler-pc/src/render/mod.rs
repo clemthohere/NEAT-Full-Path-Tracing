@@ -54,6 +54,7 @@ pub(crate) mod rrdecode;
 pub(crate) mod rrhit;
 pub(crate) mod rrmask;
 mod ends;
+pub(crate) mod even_noise;
 pub(crate) mod engine;
 mod fast;
 mod field;

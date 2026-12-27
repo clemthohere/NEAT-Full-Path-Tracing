@@ -41,6 +41,9 @@ use super::meshexact::MeshExact;
 /// the detailed-interior and distant-window programs, a child module likewise.
 #[path = "window_rooms.rs"]
 pub(super) mod window_rooms;
+/// Noise without a pattern in place of the title's, for what Ray Reconstruction makes, a child module likewise.
+#[path = "even_noise.rs"]
+mod even_noise;
 
 type Why = &'static str;
 
@@ -1682,6 +1685,8 @@ struct Lower<'a> {
     window_gains: Option<(usize, [V; 3])>,
     /// Where the player's HDR settings go in (`super::hdr_join`, Sandwich 165078c).
     hdr_sites: super::hdr_join::Sites,
+    /// Where the title's noise is made, in the programs that have another beside it ([`even_noise`]).
+    noises: HashMap<(usize, usize), even_noise::Noise>,
     /// What is written goes here instead (the HDR flag a join needs, made on the spot).
     capture: Option<Vec<V>>,
     /// The code of lane booleans by DXIL block, by node of [`Self::reordered`] (`true`)
@@ -4856,6 +4861,7 @@ impl<'a> Lower<'a> {
             cur: 0,
             window_gains: None,
             hdr_sites: super::hdr_join::sites(x.p, super::by_hash::current_hash()),
+            noises: even_noise::sites(x.p, super::by_hash::current_hash()),
             capture: None,
             bools: HashMap::new(),
             reordered: Reordered::new(&x.st.bools),
@@ -15971,6 +15977,7 @@ impl<'a> Lower<'a> {
                     22 => self.fract(a, 1.0, f32::from_bits(0x3F7F_FFFF)),
                     _ => self.unary(op, a),
                 };
+                let r = self.even_noise(r)?;
                 float(self, r)
             }
             "v_cvt_i32_f32" | "v_cvt_u32_f32" | "v_cvt_flr_i32_f32" | "v_cvt_rpi_i32_f32" => {
