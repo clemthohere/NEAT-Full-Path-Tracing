@@ -56,7 +56,8 @@
 //!
 //! 1. Walks the game folder (or one file, e.g. `shaders.rpf`), reads files of
 //!    at most `--max-file-mb` (default 2048 MiB, the in-tree survey's limit;
-//!    larger files are counted and skipped), unpacks SGD5 records and takes
+//!    larger files are counted and skipped; an archive of the game's, or
+//!    itself, that cannot be read ends it), unpacks SGD5 records and takes
 //!    raw DXBC containers, and deduplicates by the full BLAKE3 of the
 //!    container - the hash above.
 //! 2. Probes the host card the way the layer does before translating
@@ -348,7 +349,19 @@ struct Scan {
     unreadable: usize,
 }
 
-fn scan(root: &Path, max_file_mb: u64) -> Scan {
+/// Whether the game's programs come from this file: one of its archives, itself, or the file that was asked for. Of others in its folder, such as
+/// what another program keeps there and holds, nothing is missed.
+fn holds_programs(root: &Path, file: &Path) -> bool {
+    let named = |name: Option<&std::ffi::OsStr>, wanted: &str| name.is_some_and(|name| name.eq_ignore_ascii_case(wanted));
+    file == root || named(file.extension(), "rpf") || named(file.file_name(), hustler_pc::title::PROGRAM)
+}
+
+/// A file that is held for a moment (by whoever looks for viruses, or copies it) is asked for so many times, this far apart.
+const TRIES: usize = 20;
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 250 });
+
+/// All containers under `root`. An error: a file with the game's programs cannot be read. A pack without them would count as a whole one.
+fn scan(root: &Path, max_file_mb: u64) -> Result<Scan, String> {
     let mut files = Vec::new();
     collect_files(root, &mut files);
     let max = (max_file_mb > 0).then(|| max_file_mb.saturating_mul(1024 * 1024));
@@ -356,17 +369,28 @@ fn scan(root: &Path, max_file_mb: u64) -> Scan {
         (HashMap::new(), Vec::new(), 0usize, 0usize, 0usize, 0usize);
     let mut read_files = 0usize;
     for file in &files {
-        let Ok(meta) = std::fs::metadata(file) else {
-            unreadable += 1;
-            continue;
+        let needed = holds_programs(root, file);
+        let mut tries = if needed { TRIES } else { 1 };
+        let read = loop {
+            let too_large = |meta: std::fs::Metadata| max.is_some_and(|m| meta.len() > m);
+            let read = std::fs::metadata(file).and_then(|meta| if too_large(meta) { Ok(None) } else { std::fs::read(file).map(Some) });
+            tries -= 1;
+            if read.is_ok() || tries == 0 {
+                break read;
+            }
+            std::thread::sleep(PAUSE);
         };
-        if max.is_some_and(|m| meta.len() > m) {
-            skipped += 1;
-            continue;
-        }
-        let Ok(data) = std::fs::read(file) else {
-            unreadable += 1;
-            continue;
+        let data = match read {
+            Ok(Some(data)) => data,
+            Ok(None) => {
+                skipped += 1;
+                continue;
+            }
+            Err(why) if needed => return Err(format!("{} cannot be read: {why}", file.display())),
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         read_files += 1;
         for bytes in sources(&data) {
@@ -384,14 +408,14 @@ fn scan(root: &Path, max_file_mb: u64) -> Scan {
             });
         }
     }
-    Scan {
+    Ok(Scan {
         found,
         files: read_files,
         skipped_large: skipped,
         records,
         duplicates,
         unreadable,
-    }
+    })
 }
 
 /// The stage of the program a container holds, as `emit::translate` finds it:
@@ -1584,7 +1608,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let mut scan = scan(&args.root, args.max_file_mb);
+    let mut scan = scan(&args.root, args.max_file_mb)?;
     let mut tally = BTreeMap::new();
     classify(&mut scan.found, &mut tally);
     let usable: Vec<usize> = scan
@@ -1633,6 +1657,9 @@ fn run() -> Result<(), String> {
     }
     if args.out.is_none() && args.only_hash.is_empty() {
         usage();
+    }
+    if usable.is_empty() {
+        return Err(format!("there is no program to translate in {}", args.root.display()));
     }
     println!("{}", setup_host(args.no_probe, args.no_view_limits)?);
 
@@ -2176,6 +2203,36 @@ mod tests {
         let pipes = parse_pipelines(&data).unwrap();
         assert_eq!(pipes, [vec![(0, 0x1234), (1, 0x99)]]);
         assert!(parse_pipelines(b"nope").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_game_file_out_of_reach_is_waited_for_and_never_left_out() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = std::env::temp_dir().join(format!("pack-builder-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [archive, other] = ["shaders.rpf", "somebody.log"].map(|name| {
+            std::fs::write(dir.join(name), name).unwrap();
+            dir.join(name)
+        });
+        let held = |file: &Path| std::fs::File::options().read(true).share_mode(0).open(file).unwrap();
+        let log = held(&other);
+        let read = |of: Result<Scan, String>| of.map(|scan| (scan.files, scan.unreadable));
+        assert_eq!(read(scan(&dir, 0)), Ok((1, 1)), "what is no file of the game's is not missed");
+        let archive_held = held(&archive);
+        let why = read(scan(&dir, 0)).unwrap_err();
+        assert!(why.starts_with(&*archive.to_string_lossy()), "{why}");
+        // Let go while it is waited for.
+        let soon = std::thread::spawn(move || {
+            std::thread::sleep(3 * PAUSE);
+            drop(archive_held);
+        });
+        assert_eq!(read(scan(&dir, 0)), Ok((1, 1)));
+        soon.join().unwrap();
+        // Asked for by itself it is needed, whatever its name.
+        assert!(scan(&other, 0).is_err());
+        drop(log);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
