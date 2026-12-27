@@ -34,7 +34,6 @@ cbuffer Settings : register(b0)
 #define ONE_FROM 0.5          // and of all else
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
-#define HEDGE 0.5             // and how near a pixel its own surroundings: hedges are thicker for the rays than they are drawn
 RWByteAddressBuffer worldBytes : register(u0);
 #include "bounds.hlsli"
 RWByteAddressBuffer instances : register(u1);
@@ -561,7 +560,7 @@ float pastItself(float3 o, float3 d, float3 n, float from)
     gSees = sees;
     return from < 0.0 ? from : max(from, FLAT_REACH);
 }
-// The way to a lamp from what is seen, which lies as "n". "plain": it is no person and no leaf, and what lies nearly as it
+// The way to a lamp from what is seen, which lies as "n". "plain": it is no person, and what lies nearly as it
 // does right before it counts as itself. The title's own structure has no such things to leave out: along the foot of a wall
 // all within OWN_FROM of it would be lit through it when the light comes in flat. What stands there is met from a little
 // higher up as well, where nothing that lies as the place does is in the way, and from its front.
@@ -1187,21 +1186,21 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
 bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
 // How far behind something thin a ray to a lamp there begins. The title's leave 10 cm behind what is seen: right behind a
 // curtain its own folds are in the way, and it stayed dark with the lamps of the street behind it. But here what else lies
-// on that stretch counts: before a wall it stays "from", and the wall keeps the light out.
+// on that stretch counts, a wall or a window: it begins right before that. (Other leaves are as thin as this one.)
 #define THIN_DEEP 0.1
-float behindThin(float3 p, float3 n, float from)
+float behindThin(float3 p, float3 n, float from, bool plant)
 {
     if (!isNear(p) || !(from < THIN_DEEP)) return from;
-    uint own = block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.04 + from) >= 0.0 ? gBlocker : ~0u;
+    uint own = !plant && block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.04 + from) >= 0.0 ? gBlocker : ~0u;
     float at = from;
-    [loop] for (uint i = 0u; i < 4u; i++)
+    [loop] for (uint i = 0u; i < 6u; i++)
     {
         float t = block(1u, LAMP_SEES, p, -n, at, THIN_DEEP + 0.02);
         if (t < 0.0) return THIN_DEEP;
-        if (gBlocker != own) return from;
+        if (gBlocker != own && (recordWord(gBlocker, 0) & 7u) != 3u) return clamp(t - 0.01, from, THIN_DEEP);
         at = t + 0.002;
     }
-    return from;
+    return min(at, THIN_DEEP);
 }
 // (Never past the lamp itself: a shade hangs right around its bulb.)
 float3 startBehind(float3 p, float3 n, float from, float deep, float3 lamp) { return p - n * clamp(0.5 * dot(p - lamp, n), from, deep); }
@@ -1210,7 +1209,7 @@ float3 startBehind(float3 p, float3 n, float from, float deep, float3 lamp) { re
 // be outside ("before" towards the eye, "off" straight out), whether it belongs
 // to somebody, and whether the rays' scene has this surface at all: they start
 // right on it then, and what touches the ground is dark where it does.
-struct Outer { float before, off; bool person, found, solid; }; // "solid": and has it as no plant and without holes
+struct Outer { float before, off; bool person, found; };
 #define OUT_EYE 0.2
 #define OUT_UP 0.08
 #define OUT_THROUGH 0.95 // as far as "packOuter" can say
@@ -1232,8 +1231,6 @@ Outer outside(float3 p, float3 n, float3 back, float z)
         o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
         if (o.found)
         {
-            uint head = recordWord(gBlocker, 0);
-            o.solid = !o.person && (head & 7u) != 3u && !(head & SEE_THROUGH) && !cutOut(head, gBlocker);
             o.before = max(before, 0.0);
             return o;
         }
@@ -1314,11 +1311,11 @@ float building(float3 o, float3 d, float tmin, float tmax)
 // What "outside" found is kept beside the sun, for the passes after it.
 uint packOuter(Outer o)
 {
-    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | (o.solid ? IS_SOLID : 0u) | min(uint(ceil(o.before * 4096.0)), 4095u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
+    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 4096.0)), 4095u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
 }
 bool unpackOuter(uint v, out Outer o)
 {
-    o.before = float((v >> 16) & 4095u) / 4096.0; o.solid = (v & IS_SOLID) != 0u; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
+    o.before = float((v >> 16) & 4095u) / 4096.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
     o.off = float((v >> 8) & 255u) / 2048.0;
     return (v & 0x80000000u) != 0u;
 }

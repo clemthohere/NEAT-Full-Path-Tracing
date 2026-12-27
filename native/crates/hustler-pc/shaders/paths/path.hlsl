@@ -23,7 +23,6 @@ struct Pixel
     float much;           // how much rougher it is that way; 0: not woven
     float slant;          // of the eye's way ("stretch")
     float2 even;          // of the light it spreads: "spreads"
-    float green;          // how much it is among plants
     bool person;
 };
 float depthAt(int2 q)
@@ -301,8 +300,11 @@ bool intoSeen(float3 p, float3 d, float3 n, float most)
     return false;
 }
 // What such a thing sends on: of the light it had, and of the sun if it has it.
-float3 plantLight(uint at, bool green)
+bool isPlant(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_PLANT)) == STUFF_PLANT; }
+float3 plantLight(uint at)
 {
+    uint stuff = world.Load(stuffAt(at));
+    bool green = ((stuff >> 23) & 7u) == (gTick & 7u) && isPlant(stuff);
     float3 e = max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20);
     uint4 sun = world.Load4(48);
     if (sun.w)
@@ -680,34 +682,20 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
 }
 
 // ------------------------------------------------------------ every pixel's
-groupshared bool gsLeaf[9]; // whether this tile or one beside it has leaves
-// Or carpet or cloth with a material like that of leaves: light comes through and has the same place of its own, but they
-// are solid things. (Taken for plants their rays began up to HEDGE on: along the foot of a wall that was behind the wall.)
-groupshared bool gsSheet[9];
 groupshared uint gsMirrored, gsPeople; // what people of the tile mirror, all together; how many
-void leaves(uint2 group, uint lane)
-{
-    if (lane >= 9u) return;
-    int2 tile = int2(group) + int2(lane % 3u, lane / 3u) - 1, tiles = int2((gFull + 7u) / 8u);
-    uint had = all(tile >= 0) && all(tile < tiles) ? world.Load(OFF_LEAF + uint(tile.y * tiles.x + tile.x) * 4u) : 0u;
-    bool any_ = had && gTick - (had >> 1) < 4u;
-    gsLeaf[lane] = any_ && (had & 1u); gsSheet[lane] = any_ && !(had & 1u);
-}
 struct Place
 {
     Pixel s, c;       // the surface; the varnish or the water on it
-    bool coat, leaf, sheet; // (a sheet: "gsSheet")
-    float thin;       // how much light comes through from behind, but for leaves
-    bool cloth;       // of the kind that has a rule of its own for that ("throughCloth")
+    bool coat, plant; // (leaves and grass)
+    float thin;       // how much light comes through from behind; of cloth with a rule of its own ("throughCloth") 1
     float3 through;   // in which colour; how much of what shines on the front is left then
     float front;
-    bool behind;      // whether what shines from behind is asked for: that, or a leaf
     bool coatRay;     // whether what is on top mirrors sharply enough for a ray
     bool velvet;      // whether that is the sheen of cloth
     bool one;         // whether one way does for its light and its mirror
     bool keep;        // whether its ways are kept
 };
-// How much light lampshades, frosted glass and thin cloth let through ("matter"):
+// How much light leaves, curtains, lampshades and frosted glass let through ("matter"):
 // for what is all around behind, and for a lamp there; and how much less then
 // comes back of what shines on the front. The title's own formulas.
 bool isCloth(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_CLOTH)) == (STUFF_VELVET | STUFF_CLOTH); }
@@ -725,7 +713,7 @@ float thinAt(uint index)
     if (((stuff >> 23) & 7u) != (gTick & 7u)) return 0.0;
     return isCloth(stuff) ? (lum(throughCloth(stuff)) > 0.01 ? 1.0 : 0.0) : float(stuff >> 26) / 63.0;
 }
-bool thinEnough(float thin) { return thin > 0.05; }
+bool thinEnough(float thin) { return thin > 0.08; } // (less lets some hundredths through)
 float throughOf(float thin)
 {
     float a = saturate(thin + thin), e = exp2((a * a * 0.0913707 - 0.0961797) / max(0.2 * thin, 1e-4));
@@ -737,7 +725,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
 {
     Place o;
     Pixel s;
-    s.green = 0.0; s.z = z; s.n = unpackNormal(g.y); s.p = viewRay(id) * z; s.back = -normalize(s.p);
+    s.z = z; s.n = unpackNormal(g.y); s.p = viewRay(id) * z; s.back = -normalize(s.p);
     s.g = plane(int2(id), s.p, z, s.n);
     s.rough = roughnessAt(id, float(g.z & 127u) / 127.0);
     // Normal maps lean surfaces away from the eye: never quite.
@@ -747,18 +735,8 @@ Place place(uint2 id, uint index, uint4 g, float z)
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     s.person = outer.person;
     s.from = startOf(outer, s.p, s.g, s.back, z);
-    o.leaf = false; o.sheet = false;
-    [unroll] for (uint i = 0; i < 9u; i++) { o.leaf = o.leaf || gsLeaf[i]; o.sheet = o.sheet || gsSheet[i]; }
-    o.leaf = o.leaf && !s.person;
-    o.sheet = o.sheet && !s.person && !o.leaf;
-    // How much this place is among plants, evenly from tile to tile.
-    float2 inTile = (float2(id & 7u) + 0.5) / 8.0 - 0.5;
-    int2 step_ = int2(inTile.x < 0.0 ? -1 : 1, inTile.y < 0.0 ? -1 : 1);
-    inTile = abs(inTile);
-    s.green = s.person ? 0.0 : lerp(lerp(gsLeaf[4], gsLeaf[uint(4 + step_.x)], inTile.x),
-        lerp(gsLeaf[uint(4 + 3 * step_.y)], gsLeaf[uint(4 + 3 * step_.y + step_.x)], inTile.x), inTile.y);
-    // Car paint and wet things: "s" is what lies under, "c" what is on it, which
-    // the title takes for the first mirror.
+    // Car paint, varnish, satin and wet things: "s" is what lies under, "c" what is on it,
+    // which the title takes for the first mirror.
     o.coat = (g.w >> 31) != 0u && !s.person;
     if (o.coat) s.rough = float(g.z & 127u) / 127.0;
     s.alpha = max(s.rough * s.rough, 0.0025);
@@ -776,7 +754,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
         }
     }
     s.slant = stretch(s, s.alpha, s.back);
-    s.even = s.person || o.leaf || o.sheet ? 0.0 : spreads(s.alpha, s.nv);
+    s.even = s.person ? 0.0 : spreads(s.alpha, s.nv);
     o.velvet = o.coat && (stuff & STUFF_VELVET);
     Pixel c = s;
     if (o.coat)
@@ -788,15 +766,14 @@ Place place(uint2 id, uint index, uint4 g, float z)
         if (c.nv < 0.02) { c.n = normalize(c.n + c.back * (0.02 - c.nv)); c.nv = max(dot(c.n, c.back), 0.02); }
         c.t = 0.0; c.much = 0.0;
         c.slant = stretch(c, c.alpha, c.back);
-        o.leaf = false; o.sheet = false;
     }
     o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
-    o.thin = s.person || o.leaf || o.sheet || o.coatRay ? 0.0 : thinAt(index);
+    o.thin = s.person || o.coatRay ? 0.0 : thinAt(index);
     if (!thinEnough(o.thin)) o.thin = 0.0;
-    o.cloth = o.thin > 0.0 && isCloth(stuff);
-    o.through = o.cloth ? throughCloth(stuff) : throughOf(o.thin);
-    o.front = o.cloth ? 1.0 : frontOf(o.thin);
-    o.behind = o.leaf || o.sheet || o.thin > 0.0;
+    bool cloth = o.thin > 0.0 && isCloth(stuff);
+    o.through = cloth ? throughCloth(stuff) : throughOf(o.thin);
+    o.front = cloth ? 1.0 : frontOf(o.thin);
+    o.plant = o.thin > 0.0 && isPlant(stuff);
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
     o.one = s.rough >= (o.coat ? DULL_LEAST : ONE_FROM);
@@ -837,17 +814,15 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / gCam.exposure);
         // The rays did not meet what only the title's measure knows of: grass
         // on their way, hair and folds, the small holes of rough things.
-        float dull = max(max(smoothstep(0.2, 0.55, s.rough), s.green), s.person ? 1.0 : 0.0);
+        float dull = max(smoothstep(0.2, 0.55, s.rough), s.person ? 1.0 : 0.0);
         float left = lerp(1.0, max(veil(s, open, wide), 1e-3), dull);
-        // The other side of a leaf, or the layer on top.
-        float3 third = 0.0;
+        float3 third = 0.0; // the layer on top
         if (o.coat)
         {
             float over = lerp(1.0, max(veil(o.c, open, wide), 1e-3), smoothstep(0.2, 0.55, o.c.rough));
             // Velvet glances all around: the light there does for it, lamps' and all.
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
-        else if (o.leaf || o.sheet) third = other * sqrt(shade) + lampBack;
         light *= shade;
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
@@ -865,7 +840,6 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
             gleam = third;
             rough = o.c.rough; nv = o.c.nv;
         }
-        else if (o.leaf || o.sheet) through = pack9(third * power);
         else if (s.person) through = pack9(lampLit * power);
         light *= power;
         gleam *= power / (o.velvet ? 1.0 : whole(rough, nv));
