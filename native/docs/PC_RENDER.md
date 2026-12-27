@@ -826,6 +826,17 @@ streaks stay, being lines, and single drops go.
 The mask that keeps single bright pixels from the denoiser is made from the held colour. `set dots` in a scene turns it off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 
+### What smooth things mirror from near
+
+What a ray of the reflections meets is lit by quick means of the title's own. In a corner, a bathtub or behind a toilet's lid that light is often
+missing: of 254 pixels on the underside of a chrome tap that mirror one edge of the tub, 185 were black, 35 as bright as they should be and 34 in between,
+by which of the title's programs had shaded them. The title's smoothing hides it; Ray Reconstruction showed small black and white squares. The rays
+themselves are right. So while each pixel has a ray of its own, `rr_decode.hlsl` (`with_near_light`) looks for the mirrored place in the picture: what a ray
+met up to 1.5 m away (fading out from half of that) and is itself seen has its light from there. What is hidden behind something stays as it is unless it is
+nearly black against what is seen within 25 cm of it: then it has that light, from the same plane if there is one. The picture gets the difference, times what
+the surface mirrors, on surfaces up to a roughness of 0.2 to 0.3. Path traced light needs none of this. `set near_mirrors off` in a scene is the
+title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows both.
+
 ### Haze in front of a surface
 
 The picture Ray Reconstruction is given has the title's haze in it, its guides come from the surfaces alone. In a hurricane a kilometre of haze takes a surface's

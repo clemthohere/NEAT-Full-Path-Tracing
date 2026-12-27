@@ -4,7 +4,8 @@ cbuffer Constants : register(b0)
     uint height;
     // bit 0: hit distance snapshot bound; bit 1: depth inverted (1 near); bit 2: depth bound;
     // bits 3..4: hit filter mode (0 = bilateral3, 1 = nearest, 2 = legacy);
-    // bit 5: specular motion vectors; bit 6: the snapshot holds the mirror image's view depth
+    // bit 5: specular motion vectors; bit 6: the snapshot holds the mirror image's view depth;
+    // bit 7: mirrored_in is bound
     uint flags;
     float near_plane;
     float far_plane;
@@ -30,7 +31,7 @@ cbuffer Constants : register(b0)
     float dot_near;             // and up to so many metres away
     float2 haze_slices;         // where in haze_in a distance lies (let_through),
     float haze_reach;           // up to so many metres away; 0: it is not bound
-    float haze_unused;
+    float near_mirrors;         // up to so many metres away what smooth things mirror gets its light from the picture (with_near_light), 0: not
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
@@ -62,6 +63,8 @@ Texture2D<uint> glass_rays_in : register(t12);
 Texture2D<float4> color_in : register(t13);
 // How much the title's haze lets through (clear_air.rs), as wide and high as the picture and by distance.
 Texture3D<float4> haze_in : register(t14);
+// What the rays of the reflections brought, one for each pixel, as the title lights the surfaces with it.
+Texture2D<float4> mirrored_in : register(t15);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
 RWTexture2D<float4> specular_out : register(u2);
@@ -364,17 +367,17 @@ float layer_distance(int2 p, bool glass, float3 n)
     return d < 0.0 ? FAR : d;
 }
 
-// GI Ultra's snapshot holds the mirror image's view depth at dq; the hit
-// distance is the stretch of the view ray beyond the surface at dq
-// (Fidelity's mirror_distance). FAR for a ray that left the scene, 0 where
-// the depth there is none.
-float mirror_distance(float d, float zq, float2 at)
+// GI Ultra's snapshot holds the view depth at dq with the ray's way added to it, in metres as it is: not
+// drawn out by the slant of the view ray, as Fidelity's mirror_distance had it (in a picture's corner that
+// made it 1.6 times as far; against the ways the trace itself writes down it is right to 1 % without).
+// FAR for a ray that left the scene, 0 where the depth there is none.
+float mirror_distance(float d, float zq)
 {
     if (d >= FAR)
         return FAR;
     if (zq <= 0.0)
         return 0.0;
-    return (d - zq) * length(ray_at(at));
+    return d - zq;
 }
 
 // Where a point (from this frame's eye, world axes) was on the last frame's
@@ -754,6 +757,126 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
     return result;
 }
 
+// What smooth things mirror from near. The title lights what a ray meets by quick means of its own, and in a corner, a
+// bathtub or behind a toilet's lid most of it comes out black: pixels of a chrome tap that mirror the same edge of
+// the tub were black or bright, whichever program had lit them, and Ray Reconstruction showed that as small squares.
+// But here the whole picture is there, lit as it should be. So a place that is mirrored from up to near_mirrors metres
+// away and is itself seen in the picture has its light from there. One that is not seen (behind the tap) stays as it is
+// unless it is black (NEAR_BLACK, of what is around it): then it has the light of what is seen within
+// NEAR_AROUND metres of it, of its own plane if there is any, else of everything there, NEAR_ELSE of it.
+// Metal gives no light to others: what it shows is another's.
+#define NEAR_ROUGH float2(0.2, 0.3)
+#define NEAR_BLACK float2(0.04, 0.15)
+#define NEAR_AROUND 0.25
+#define NEAR_ELSE 0.7
+#define NEAR_LOOKS 24u
+
+// The place that pixel q mirrors, from the eye, and how far its ray went; false if it is none from near.
+bool mirrored_place(int2 q, out float3 spot, out float3 way, out float away)
+{
+    spot = 0.0;
+    way = 0.0;
+    away = 0.0;
+    if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
+        return false;
+    float z = linear_depth(depth_in.Load(int3(q, 0))), d = abs(hit_in.Load(int3(q, 0)).x);
+    float4 t = normals_in.Load(int3(q, 0));
+    float3 ray = ray_at(float2(q) + 0.5);
+    away = isfinite(d) ? mirror_distance(d, z) : 0.0;
+    way = reflect(normalize(ray), oct24(t));
+    spot = z * ray + away * way;
+    return z > 0.0 && away > 0.003 && away < near_mirrors && all(isfinite(spot));
+}
+
+// The plane of the mirrored places around pixel `at`, as its normal towards the ray; 0 where they are not of one.
+float3 mirrored_plane(int2 at, float3 way)
+{
+    float3 a, b, c, d, unused;
+    float far;
+    bool all_near = mirrored_place(at - int2(2, 0), a, unused, far);
+    all_near = mirrored_place(at + int2(2, 0), b, unused, far) && all_near;
+    all_near = mirrored_place(at - int2(0, 2), c, unused, far) && all_near;
+    all_near = mirrored_place(at + int2(0, 2), d, unused, far) && all_near;
+    float3 across = b - a, down = d - c, n = cross(across, down);
+    float wide = length(across), high = length(down), size = length(n);
+    if (!all_near || !(size > 0.2 * wide * high) || max(wide, high) > NEAR_AROUND || min(wide, high) < 1e-5)
+        return 0.0;
+    n /= size;
+    return dot(n, way) > 0.0 ? -n : n;
+}
+
+// The light of pixel q's surface, if it can give any: its place against `spot`, its normal, and what is seen of it.
+bool gives_light(int2 q, float3 spot, out float3 off, out float3 normal, out float3 seen)
+{
+    off = 0.0;
+    normal = 0.0;
+    seen = 0.0;
+    if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
+        return false;
+    float z = linear_depth(depth_in.Load(int3(q, 0)));
+    float3 s = specular_in.Load(int3(q, 0)).rgb;
+    s *= s;
+    off = z * ray_at(float2(q) + 0.5) - spot;
+    normal = oct24(normals_in.Load(int3(q, 0)));
+    seen = light_at(q);
+    // (Metal: over 0.3 at a right angle.)
+    return z > 0.0 && max(s.r, max(s.g, s.b)) < 0.164;
+}
+
+// What is to be added to the light of pixel `at`, a surface as rough as this that mirrors `share` of what comes to it.
+float3 with_near_light(int2 at, float rough, float3 share)
+{
+    float3 spot, way, off, normal, seen;
+    float away;
+    bool near = mirrored_place(at, spot, way, away);
+    float z = dot(spot, camera_forward);
+    if (!near || z < 0.05)
+        return 0.0;
+    float3 raw = mirrored_in.Load(int3(at, 0)).rgb;
+    raw = min(float3(valid_sample(raw.x, 0.0), valid_sample(raw.y, 0.0), valid_sample(raw.z, 0.0)), 65000.0);
+    float2 size = float2(width, height);
+    float2 centre = (0.5 + float2(0.5, -0.5) * float2(dot(spot, camera_right) * projection_x, dot(spot, camera_up) * projection_y) / z) * size;
+    float3 light = raw;
+    bool gives = gives_light(int2(floor(centre)), spot, off, normal, seen);
+    [branch] if (gives && dot(normal, way) < 0.05 && length(off) < 0.01 + 0.01 * z)
+        light = seen;
+    else
+    {
+        float3 plane = mirrored_plane(at, way);
+        float reach = min(NEAR_AROUND, 0.05 + away);
+        float2 wide = 0.5 * reach / z * float2(projection_x, projection_y) * size;
+        float3 of_plane = 0.0, of_all = 0.0;
+        float planes = 0.0, alls = 0.0;
+        [loop] for (uint i = 0u; i < NEAR_LOOKS; ++i)
+        {
+            float2 turn;
+            sincos(float(i) * 2.399963, turn.y, turn.x);
+            int2 q = int2(floor(centre + turn * wide * pow((float(i) + 0.5) / float(NEAR_LOOKS), 0.75)));
+            [branch] if (gives_light(q, spot, off, normal, seen))
+            {
+                float gone = dot(off, off) / (reach * reach);
+                float weight = saturate(1.0 - gone) / (gone + 0.01);
+                float beside = abs(dot(off, plane)) / (0.02 + 0.15 * length(off));
+                float same = saturate(dot(normal, plane));
+                same *= same;
+                same *= same * saturate(1.0 - beside * beside) * (dot(normal, way) < 0.05 ? 1.0 : 0.0);
+                of_all += weight * seen;
+                alls += weight;
+                of_plane += weight * same * seen;
+                planes += weight * same;
+            }
+        }
+        of_all *= NEAR_ELSE / max(alls, 1e-6);
+        of_plane /= max(planes, 1e-6);
+        float3 around = lerp(of_all, of_plane, saturate(planes));
+        float dark = max(raw.r, max(raw.g, raw.b)) / max(max(around.r, max(around.g, around.b)), 1e-6);
+        float known = max(saturate(planes), saturate(alls / 1.5));
+        light = lerp(raw, max(raw, around), known * (1.0 - smoothstep(NEAR_BLACK.x, NEAR_BLACK.y, dark)));
+    }
+    float part = saturate(2.0 - 2.0 * away / near_mirrors) * saturate((NEAR_ROUGH.y - rough) / (NEAR_ROUGH.y - NEAR_ROUGH.x));
+    return (light - raw) * part * share;
+}
+
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:
 // between the eight cells around the place. (The slices' rule is from noasden's VIPT, fogLight in
 // paths/instead.hlsl, GPL-3.0-or-later.)
@@ -868,13 +991,21 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     bool dots = dot_times > 0.0;
 #endif
     float dot_away = with_depth ? linear_depth(raw_depth) : FAR;
+    float3 shown = clean;
     [branch] if (dots && !layer.on && dot_away < dot_near)
     {
         [branch] if (normal.z > 0.7)
-            color_out[id.xy] = float4(without_dot(int2(id.xy), clean), 1.0);
+            shown = without_dot(int2(id.xy), clean);
         else if (rough > SPECK_ROUGH)
-            color_out[id.xy] = float4(without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough), 1.0);
+            shown = without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough);
+        color_out[id.xy] = float4(shown, 1.0);
     }
+    bool mirrors = near_mirrors > 0.0 && (flags & 0xc4u) == 0xc4u && !layer.on && rough < NEAR_ROUGH.y;
+#ifdef PATHS
+    mirrors = mirrors && !ours;
+#endif
+    [branch] if (mirrors)
+        color_out[id.xy] = float4(clamp(shown + with_near_light(int2(id.xy), rough, specular), 0.0, 65000.0), 1.0);
     // Behind a reflecting pane the room's diffuse albedo darkened (beer), so that Ray
     // Reconstruction is less likely to rebuild the room's edges over the reflection.
     if (layer.glass)
@@ -961,7 +1092,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
                                 continue;
                             [branch] if (mirror)
                             {
-                                d = mirror_distance(d, zq, float2(dq) + 0.5);
+                                d = mirror_distance(d, zq);
                                 if (!(d > 1e-3))
                                     continue;
                             }
@@ -988,7 +1119,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
                 if (isfinite(raw) && d > 0.001)
                 {
                     [branch] if (mirror)
-                        d = mirror_distance(d, zc, float2(id.xy) + 0.5);
+                        d = mirror_distance(d, zc);
                     if (d > 0.001)
                     {
                         float got = (d >= 9999.0) ? max_hit : clamp(d, 0.05, max_hit);
@@ -1034,14 +1165,14 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
                             [branch] if (mirror)
                             {
                                 float zq = with_depth ? linear_depth(depth_in.Load(int3(dq, 0))) : 0.0;
-                                d = mirror_distance(d, zq, float2(dq) + 0.5);
+                                d = mirror_distance(d, zq);
                                 if (!(d > 1e-3))
                                     continue;
                             }
                         }
                         else if (mirror)
                         {
-                            d = mirror_distance(d, zc, float2(id.xy) + 0.5);
+                            d = mirror_distance(d, zc);
                             if (!(d > 1e-3))
                                 continue;
                         }
