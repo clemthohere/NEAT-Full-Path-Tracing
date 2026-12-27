@@ -403,7 +403,9 @@ pub(super) fn ask(device: &ID3D12Device5, inputs: &D3D12_BUILD_RAYTRACING_ACCELE
 
 /// A buffer of the card's own memory that builds work in: programs of ours and the builder read some of it and write some at the same time.
 /// (It is made without a state for the whole of it, which would be one or the other.)
+#[track_caller]
 pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource, String> {
+    let whose = std::panic::Location::caller();
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
         Width: bytes,
@@ -422,8 +424,11 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
     unsafe { device.CreateCommittedResource3(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, None, None, None, &mut made) }
         .map_err(err("a buffer for builds"))?;
     let made = made.ok_or("no buffer for builds")?;
-    // SAFETY: a name for whoever looks at a capture.
-    let _ = unsafe { made.SetName(w!("the builds' bench")) };
+    // SAFETY: a query, and a name for whoever looks at a capture.
+    unsafe {
+        super::crash::lies(made.GetGPUVirtualAddress(), bytes, whose);
+        let _ = made.SetName(w!("the builds' bench"));
+    }
     Ok(made)
 }
 

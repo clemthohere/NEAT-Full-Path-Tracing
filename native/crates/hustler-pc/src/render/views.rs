@@ -108,7 +108,9 @@ pub(crate) struct Mapped {
 }
 
 impl Mapped {
+    #[track_caller]
     pub(crate) fn new(device: &ID3D12Device, bytes: u64) -> Result<Mapped, String> {
+        let whose = std::panic::Location::caller();
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: bytes,
@@ -127,6 +129,7 @@ impl Mapped {
             let resource = r.ok_or("no buffer")?;
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;
+            super::crash::lies(resource.GetGPUVirtualAddress(), bytes, whose);
             Ok(Mapped { va: resource.GetGPUVirtualAddress(), cpu: cpu as usize, resource, bytes, short: 0 })
         }
     }
