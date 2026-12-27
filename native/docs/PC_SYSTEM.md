@@ -76,7 +76,7 @@ leaves and twigs (465 MB on the card, no time that could be measured).
 **While the game runs** the player changes them in the menu (F10, `src/panels/`). Ours change by themselves. For the engine's own, the function its
 keeper of settings is asked by once a frame, whether there is anything to do (+0x4F6C90), gets a step before it: a copy of what is current with the
 new values in it goes to the keeper's own function for that, the way the console's menus would do it, and it makes them current when it is time. It is
-given one change at a time: while a former one still waits, the next one does too.
+given one change at a time: while a former one still waits, the next one does too. All that a graphics preset sets is one change.
 
 **The four effects** (`engine/effects.rs`) are left out at their source, so that no work is done for them and no program of the game's is another one:
 

@@ -60,6 +60,8 @@ struct State {
     output: Option<(u32, u32)>,
     /// What of the engine's own the player changed, and the engine has not heard of.
     changed: Vec<&'static str>,
+    /// More of them follow at once ([`apply_preset`]): it is to hear of all together.
+    several: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -231,7 +233,7 @@ pub fn load(path: PathBuf) {
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
     crate::session::settings(&path, &now, &later, opts.len());
     opts.iter().for_each(tell);
-    *state() = Some(State { path, unread, opts, output: None, changed: Vec::new() });
+    *state() = Some(State { path, unread, opts, output: None, changed: Vec::new(), several: false });
 }
 
 /// What the player should know of the file.
@@ -482,6 +484,14 @@ fn keep_stray(path: &Path, key: &str, value: &str) -> Result<(), String> {
     write(path, before.as_deref(), &file.text()).map_err(|e| format!("it is not kept: {e}"))
 }
 
+/// Many changes begin, or are through. (The engine may make all its pictures anew for one, and takes the next when it has.)
+fn several(more: bool) {
+    if let Some(s) = state().as_mut() {
+        s.several = more;
+        CHANGED.store(!s.changed.is_empty(), Release);
+    }
+}
+
 /// Applies a graphics preset as if each of its settings were chosen in the menu: the same path
 /// ([`choose`], so the file, the live tell and the engine's changed list all agree), except that a
 /// setting the environment fixes is skipped and named once below rather than failing the preset.
@@ -513,6 +523,7 @@ fn apply_preset(name: &str) {
     }
     let path = state().as_ref().map(|s| s.path.clone()).unwrap_or_default();
     let (mut applied, mut strays, mut skipped) = (0usize, 0usize, Vec::new());
+    several(true);
     for (key, text) in preset_sets(name).unwrap_or_default() {
         match SETTINGS.iter().find(|d| d.key == key) {
             Some(def) => match choice(def, text) {
@@ -529,6 +540,7 @@ fn apply_preset(name: &str) {
             },
         }
     }
+    several(false);
     let skipped = if skipped.is_empty() {
         String::new()
     } else {
@@ -930,6 +942,9 @@ const BY_DISTANCE: [&str; 3] = ["lod_scale", "grass_lod", "small_cull_threshold"
 /// # Safety
 /// As for [`applying`].
 unsafe fn changing(s: &mut State, block: Block) -> String {
+    if s.several {
+        return String::new();
+    }
     let changed = std::mem::take(&mut s.changed);
     let farther = changed.contains(&"draw_scale");
     let scale = s.opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::value);
@@ -1144,7 +1159,7 @@ mod tests {
                 b.put(0x638, Kind::Bool, 0.0);
             };
             fill();
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new(), several: false };
             opt(&mut s.opts, "draw_scale").env = Some(0.5);
             let said = applying(&mut s, b).unwrap();
             assert!(said.contains("frame_rate = 60 (it had 30)") && said.contains("the picture is 1920x1080"), "{said}");
@@ -1162,7 +1177,7 @@ mod tests {
             near(b.get(lod.0, lod.1), 0.5);
             assert_eq!(b.get(height_at, Kind::U32), 1080.0);
             // As large as the interface's picture: it needs none.
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(""), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(""), output: None, changed: Vec::new(), several: false };
             b.put(width_at, Kind::U32, 3840.0);
             b.put(height_at, Kind::U32, 2160.0);
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
@@ -1177,7 +1192,7 @@ mod tests {
         let block = Block(bytes.as_mut_ptr());
         let of = |key: &str| setting(key).target;
         for (text, begins) in [("reflection_quality = high\n", 2.0), ("", 1.0)] {
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(text), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(text), output: None, changed: Vec::new(), several: false };
             // SAFETY: a block of this test's.
             let apply = |s: &mut State| unsafe {
                 block.takes(of("reflection_quality"), 1.0);
@@ -1216,7 +1231,7 @@ mod tests {
         put("frame_rate", 30.0);
         put("lod_scale", 1.0);
         put("small_cull_threshold", 1.0);
-        let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new() };
+        let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new(), several: false };
         // SAFETY: as above.
         let turn = |s: &mut State| unsafe { changing(s, block) };
         // (What the engine had by itself is known from its first settings.)
@@ -1239,6 +1254,10 @@ mod tests {
         assert_eq!((get("lod_scale"), get("small_cull_threshold"), get("grass_lod")), (0.5, 4.0, 0.0));
         pick(&mut s, "draw_scale", "default");
         pick(&mut s, "small_cull_threshold", "default");
+        // (More are on their way: all go together.)
+        s.several = true;
+        assert_eq!((turn(&mut s).as_str(), get("lod_scale")), ("", 0.5));
+        s.several = false;
         turn(&mut s);
         assert_eq!((get("lod_scale"), get("small_cull_threshold")), (1.0, 1.0));
         assert!(s.changed.is_empty());
@@ -1372,7 +1391,7 @@ mod tests {
             guard.as_ref().unwrap().opts.iter().find(|o| o.def.key == key).unwrap().value()
         };
         // (PS5 Pro over a performance upscaler mode: the bundle's choices stand, in the options and the file.)
-        *state() = Some(State { path: path.clone(), unread: None, opts: opts("upscaler_mode = performance\n"), output: Some((1920, 1080)), changed: Vec::new() });
+        *state() = Some(State { path: path.clone(), unread: None, opts: opts("upscaler_mode = performance\n"), output: Some((1920, 1080)), changed: Vec::new(), several: false });
         choose("graphics_preset", Some(pick("ps5-pro"))).unwrap();
         assert_eq!(value("bvh_quality"), Some(3.0), "ultra");
         assert_eq!(value("global_illumination_quality"), Some(2.0), "high");
@@ -1381,13 +1400,15 @@ mod tests {
         assert_eq!(value("hair_simulation_quality"), Some(2.0), "high, an ini key of the preset");
         assert_eq!(value("vrs_enabled"), Some(0.0), "off, by the sweep");
         assert_eq!(value("texture_detail"), None, "back to default, by the sweep");
+        // (From here on the engine may take them.)
+        assert!(state().as_ref().is_some_and(|s| !s.several && s.changed.contains(&"bvh_quality")) && CHANGED.load(Acquire));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("bvh_quality = ultra") && text.contains("hair_simulation_quality = high") && text.contains("graphics_preset = ps5-pro"), "{text}");
         // (The same choice with the environment saying the upscaler mode: that one is skipped, the rest applied.)
         let _ = std::fs::remove_file(&path);
         let mut all = opts("");
         all.iter_mut().find(|o| o.def.key == "upscaler_mode").unwrap().env = Some(0.5);
-        *state() = Some(State { path: path.clone(), unread: None, opts: all, output: Some((1920, 1080)), changed: Vec::new() });
+        *state() = Some(State { path: path.clone(), unread: None, opts: all, output: Some((1920, 1080)), changed: Vec::new(), several: false });
         choose("graphics_preset", Some(pick("ps5-pro"))).unwrap();
         assert_eq!(value("upscaler_mode"), Some(0.5), "the environment's word stands");
         assert_eq!(value("bvh_quality"), Some(3.0), "the rest of the bundle applied");
