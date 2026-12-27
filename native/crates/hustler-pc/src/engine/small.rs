@@ -133,6 +133,64 @@ mod probes {
     pub(super) const HAS: [u8; 7] = [0x44, 0x8B, 0x3D, 0x42, 0x5C, 0xC6, 0x04];
     // mov r15d, 32; nop
     pub(super) const GETS: [u8; 7] = [0x41, 0xBF, 32, 0, 0, 0, 0x90];
+
+    /// Where the first grid's step is read, in front of the two divisions that make columns and rows of the picture: rax is the quality's numbers,
+    /// r12 the picture.
+    pub(super) const STEP_READ: usize = 0x01EE_8006;
+    // mov esi, [rax]; mov ebx, [rax + 4]; mov rdi, rax; mov rcx, r12
+    pub(super) const STEP: [u8; 11] = [0x8B, 0x30, 0x8B, 0x58, 0x04, 0x48, 0x89, 0xC7, 0x4C, 0x89, 0xE1];
+    /// The engine's functions that say how wide and how high a picture is.
+    pub(super) const SIZE: [usize; 2] = [0x007B_4DC0, 0x007B_4D80];
+}
+
+/// The most of those probes. A ray is written as its number and its probe's, with 16 bits for the latter: those from here on got no light, and those
+/// before them the rays of both. The finest quality, which neither console has, wants one for every 8 x 8 pixels, 129,600 at 3840 x 2160, and the lower
+/// half of the picture had no light that bounces.
+const MOST_PROBES: u32 = 1 << 16;
+
+/// [`probes::SIZE`] in the program.
+static SIZE: [AtomicUsize; 2] = [const { AtomicUsize::new(0) }; 2];
+
+/// How far apart the probes are, `in_cell` of them in each place, so that there are no more than there can be: `step` pixels, or twice as many, and so on.
+fn step_that_fits(step: u32, in_cell: u32, [width, height]: [u32; 2]) -> u32 {
+    let fits = |step: u32| u64::from(width.div_ceil(step)) * u64::from(height.div_ceil(step)) * u64::from(in_cell) <= u64::from(MOST_PROBES);
+    let mut fitting = step;
+    while step != 0 && fitting < 64 && !fits(fitting) {
+        fitting *= 2;
+    }
+    fitting
+}
+
+extern "system" fn step(step: u32, in_cell: u32, picture: usize) -> u32 {
+    let size = SIZE.each_ref().map(|at| {
+        // SAFETY: the engine's own function, given the picture that the code around ours gives it.
+        let engines: extern "system" fn(usize) -> u32 = unsafe { std::mem::transmute(at.load(Acquire)) };
+        engines(picture)
+    });
+    let fits = step_that_fits(step, in_cell, size);
+    if fits != step {
+        tracing::info!("the engine: a probe of the light for every {fits} x {fits} pixels at {} x {}, not {step} x {step}: it has numbers for {MOST_PROBES}", size[0], size[1]);
+    }
+    fits
+}
+
+/// In place of [`probes::STEP`]: what stood there, with [`step`] between.
+#[unsafe(naked)]
+extern "C" fn step_read() {
+    core::arch::naked_asm!(
+        "mov rdi, rax",
+        "mov ebx, dword ptr [rax + 4]",
+        "sub rsp, 0x28",
+        "mov ecx, dword ptr [rax]",
+        "mov edx, ebx",
+        "mov r8, r12",
+        "call {step}",
+        "add rsp, 0x28",
+        "mov esi, eax",
+        "mov rcx, r12",
+        "ret",
+        step = sym step,
+    )
 }
 
 /// # Safety
@@ -157,6 +215,9 @@ pub(super) unsafe fn install(base: usize, hooks: &'static Hooks) -> Result<(), S
         super::change(base, turn.rva, turn.old, turn.new, "the camera's turn")?;
         reflections(base)?;
         super::change(base, probes::LIMIT_READ, &probes::HAS, &probes::GETS, "how far apart the light's probes are")?;
+        SIZE.iter().zip(probes::SIZE).for_each(|(at, rva)| at.store(base + rva, Release));
+        larp_loader::call_instead(base + probes::STEP_READ, &probes::STEP, step_read as *const () as usize)
+            .map_err(|e| format!("the engine: how many of the light's probes there are at +{:#x}: {e}", probes::STEP_READ))?;
     }
     if !crate::settings::screen_effect_kept(ScreenEffect::AimVignette) {
         // The dark edges when the player aims or moves fast: both jumps around them are always taken. (Found by TrustNo1 and ZiZc3: Darner, GPL-3.0.)
@@ -212,6 +273,49 @@ mod tests {
         image[row(3, 0x90)] ^= 1;
         // SAFETY: as above.
         assert!(unsafe { reflections(base) }.is_err());
+    }
+
+    #[test]
+    fn there_are_no_more_probes_than_have_a_number() {
+        let finest = |size| step_that_fits(8, 1, size);
+        assert_eq!([finest([1920, 1080]), finest([2560, 1440]), finest([2048, 2048])], [8; 3]);
+        assert_eq!([finest([3840, 2160]), finest([3440, 1440]), finest([2056, 2048]), finest([5120, 2880])], [16; 4]);
+        assert_eq!(finest([7680, 4320]), 32);
+        // The others are the engine's own at any size there is.
+        assert_eq!([step_that_fits(32, 4, [3840, 2160]), step_that_fits(32, 2, [5120, 2880])], [32; 2]);
+        // (Nothing to divide by, and a size that is none.)
+        assert_eq!([step_that_fits(0, 1, [3840, 2160]), step_that_fits(8, 1, [u32::MAX; 2])], [0, 64]);
+    }
+
+    /// What the engine's code around ours has in its registers: calls [`step_read`] with a quality's numbers and a picture.
+    #[unsafe(naked)]
+    extern "system" fn as_the_engine(_numbers: *const u32, _picture: usize, _found: *mut u64) {
+        core::arch::naked_asm!(
+            "push rbx", "push rsi", "push rdi", "push r12", "push r13",
+            "mov rax, rcx", "mov r12, rdx", "mov r13, r8",
+            "call {ours}",
+            "mov [r13], rsi", "mov [r13 + 8], rbx", "mov [r13 + 16], rdi", "mov [r13 + 24], rcx", "mov [r13 + 32], r12",
+            "pop r13", "pop r12", "pop rdi", "pop rsi", "pop rbx",
+            "ret",
+            ours = sym step_read,
+        )
+    }
+
+    #[test]
+    fn the_step_is_read_as_the_engine_reads_it() {
+        extern "system" fn width(picture: usize) -> u32 {
+            picture as u32 * 16
+        }
+        extern "system" fn height(picture: usize) -> u32 {
+            picture as u32 * 9
+        }
+        SIZE[0].store(width as *const () as usize, Release);
+        SIZE[1].store(height as *const () as usize, Release);
+        for (numbers, picture, wanted) in [([8, 1], 160, 8), ([8, 1], 240, 16), ([32, 4], 240, 32)] {
+            let mut found = [0u64; 5];
+            as_the_engine(numbers.as_ptr(), picture, found.as_mut_ptr());
+            assert_eq!(found, [wanted, u64::from(numbers[1]), numbers.as_ptr() as u64, picture as u64, picture as u64]);
+        }
     }
 
     #[test]
