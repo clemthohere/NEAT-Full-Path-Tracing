@@ -665,7 +665,9 @@ Hence `sampler_places.rs`: the 27 samplers of the game's 27,649 programs are nam
 one order, and stay. **The list may only grow at its end.** A pipeline with a sampler that is not in it is not kept. Their places are also part of what a
 kept pipeline is named by, so what was kept under another order — or before the naming to the driver was written — is not read but made anew. And because
 somebody else may have been first, an overlay or a mod, one program is kept with the others (`places.bin`) that reads through all 27 and has to read what it should;
-if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms.
+if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms. If the next start reads the very same
+(`places.wrong`), that will not pass by itself: somebody came to stay, or was there only when all was compiled and has gone since. Then the game begins
+`pipelines.bin` and `places.bin` anew with the places of now, and the step before play of the start after that compiles everything.
 
 ## Structures for rays
 
