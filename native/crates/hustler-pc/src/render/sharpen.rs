@@ -260,8 +260,13 @@ mod tests {
 
     /// A picture on the card, its left half `dark` and its right half `bright`, through a filter.
     fn sharpened(gpu: &Gpu, filter: Filter, linear: bool, strength: f32, [dark, bright]: [f32; 2]) -> Vec<[f32; 4]> {
+        filtered(gpu, filter, linear, strength, |x, _| if x < WIDE / 2 { dark } else { bright })
+    }
+
+    /// A grey picture through a filter.
+    fn filtered(gpu: &Gpu, filter: Filter, linear: bool, strength: f32, grey: impl Fn(usize, usize) -> f32) -> Vec<[f32; 4]> {
         let device = &gpu.device;
-        let picture: Vec<[f32; 4]> = (0..WIDE * HIGH).map(|n| if n % WIDE < WIDE / 2 { [dark, dark, dark, 0.5] } else { [bright, bright, bright, 0.5] }).collect();
+        let picture: Vec<[f32; 4]> = (0..WIDE * HIGH).map(|n| grey(n % WIDE, n / WIDE)).map(|c| [c, c, c, 0.5]).collect();
         let bytes = size_of_val(&picture[..]) as u64;
         let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, bytes, D3D12_RESOURCE_FLAG_NONE);
         // SAFETY: plain numbers.
@@ -311,6 +316,22 @@ mod tests {
                 let less = sharpened(&gpu, filter, linear, 0.3, sides)[WIDE * (HIGH / 2) + 31][0];
                 assert!(at(31)[0] < less && less < dark, "{what}, {less}");
             }
+        }
+    }
+
+    /// A lamp that touches a pixel with a corner only does not make a white dot of it.
+    #[test]
+    fn a_bright_corner_does_not_let_a_dot_through() {
+        let Some(gpu) = Gpu::get() else { return };
+        let (dim, lit, lamp) = (0.2, 1.0, 1000.0);
+        for filter in [Filter::Rcas, Filter::Cas] {
+            let made = filtered(&gpu, filter, true, 1.0, |x, y| match (x, y) {
+                (20, 8) => lit,
+                (21, 9) => lamp,
+                _ => dim,
+            });
+            let (dot, bright) = (made[8 * WIDE + 20][0], made[9 * WIDE + 21][0]);
+            assert!(dot > lit && dot < lit * 5.0 / 3.0 + 1e-2 && bright >= lamp, "{filter:?}: {dot}, {bright}");
         }
     }
 
