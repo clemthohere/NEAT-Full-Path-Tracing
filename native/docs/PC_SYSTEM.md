@@ -285,6 +285,9 @@ is in front.
 which gets a second), saves on their way go to disk (eight seconds at the most), gamepads stop shaking. Then the process goes at once, with all threads as they
 are. Nothing is taken down, for everything runs until the last moment. A game that begins anew starts the same program with the new arguments.
 
+When Windows shuts down, begins anew or signs its user out, it ends every process as soon as its window has answered, and waits some five seconds for that.
+So the answer comes only when the same three things are done, or after three and a half seconds.
+
 If the card stops answering, what is known of it is written down and the game ends (`render/crash.rs`). The game's own reporter of crashes would send
 them away; it is kept and never called.
 

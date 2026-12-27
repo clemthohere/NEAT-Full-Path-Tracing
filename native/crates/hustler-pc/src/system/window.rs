@@ -361,6 +361,8 @@ extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam:
 #[derive(Debug, PartialEq)]
 enum Wish {
     End,
+    /// The same, and the process is gone once this is answered.
+    EndNow,
     /// Alt+Enter, and what else comes of that key while it is down.
     Change,
     /// It would do harm: Alt or F10 alone, or a click on the title's right or left end, opens a menu and holds the thread until something closes it. The
@@ -383,6 +385,8 @@ fn wish(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Wish> {
     const WM_POPUPSYSTEMMENU: u32 = 0x0313;
     match message {
         WM_CLOSE | WM_DESTROY => Some(Wish::End),
+        // (Nought: somebody else kept Windows from it.)
+        WM_ENDSESSION if wparam != 0 => Some(Wish::EndNow),
         WM_SYSCOMMAND => match (wparam & 0xFFF0) as u32 {
             SC_CLOSE => Some(Wish::End),
             SC_KEYMENU | SC_MOUSEMENU | SC_SCREENSAVE | SC_MONITORPOWER => Some(Wish::Nothing),
@@ -401,6 +405,10 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
     match wish(message, wparam, lparam) {
         Some(Wish::End) => {
             super::ending::end("the window was closed");
+            return Some(0);
+        }
+        Some(Wish::EndNow) => {
+            super::ending::end_with_windows();
             return Some(0);
         }
         Some(Wish::Change) => {
@@ -545,6 +553,8 @@ mod tests {
         assert_eq!(of(WM_CLOSE, 0, 0), Some(Wish::End));
         // (Windows uses the lowest four bits itself.)
         assert_eq!(of(WM_SYSCOMMAND, SC_CLOSE | 3, 0), Some(Wish::End));
+        // Windows asks whether it may end, then says that it does or that it does not.
+        assert_eq!((of(WM_QUERYENDSESSION, 0, 0), of(WM_ENDSESSION, 1, 0), of(WM_ENDSESSION, 0, 0)), (None, Some(Wish::EndNow), None));
         assert_eq!(of(WM_SYSCOMMAND, SC_KEYMENU, 0), Some(Wish::Nothing));
         assert_eq!(of(WM_SYSCOMMAND, SC_MINIMIZE, 0), None);
         // What holds the thread until a key or a click ends it.
