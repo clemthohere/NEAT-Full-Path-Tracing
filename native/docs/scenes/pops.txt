@@ -24,7 +24,7 @@ set traffic_density 150%
 camera -652.87 -185.7 3.9 -6 0
 wait 40
 ready 60
-shot crowd
+shot crowd-start
 film crowd 90 4
 camera off
 wait 3
