@@ -432,10 +432,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'ray_reconstruction' && pathTraced) {
     return { disabled: true, offHint: 'Path tracing keeps it on.' }
   }
-  if (['rr_raw', 'reflection_rays', 'rrModel', 'rawShadows', 'leafShadows'].includes(key)) {
+  if (['rr_raw', 'reflection_rays', 'rrModel', 'rawShadows', 'leafShadows', 'steadyLight', 'hairNoise', 'hazeGuides'].includes(key)) {
     if (pathTraced && (key === 'rr_raw' || key === 'reflection_rays')) {
       return { disabled: true, offHint: 'Path tracing makes the reflections.' }
     }
+    if (pathTraced && key === 'steadyLight') return { disabled: true, offHint: 'Path tracing makes this light.' }
     if (noDlss || (settingValue('ray_reconstruction') === 'off' && !pathTraced)) {
       return { disabled: true, offHint: 'Only with DLSS Ray Reconstruction.' }
     }
