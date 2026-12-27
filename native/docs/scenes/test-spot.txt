@@ -42,6 +42,9 @@
 #   set near_mirrors on|off|METRES
 #                               what smooth things mirror from up to 1.5 metres away gets its light from the picture, or stays as the title lights it
 #                               (shaders/rr_decode.hlsl, with_near_light)
+#   set calm_mirrors on|all|off
+#                               what rough walls and ceilings mirror comes from the rays of the pixels around as well; all: on the ground too
+#                               (shaders/rr_decode.hlsl, calm_mirrored)
 #   set bright_mask on|off      pixels far brighter than those around them are kept from Ray Reconstruction, which then shows them raw; off in play
 #   set raw_shadows on|sun|off|leaves-whole
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves

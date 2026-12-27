@@ -97,6 +97,7 @@ const WET: &str = "wet";
 const DOTS: &str = "dots";
 const NEAR_MIRRORS: &str = "near_mirrors";
 const BRIGHT_MASK: &str = "bright_mask";
+const CALM_MIRRORS: &str = "calm_mirrors";
 const RAW_SHADOWS: &str = "raw_shadows";
 const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
@@ -514,6 +515,7 @@ impl Scene {
             let _ = crate::render::rrdecode::try_out("off");
             let _ = crate::render::rrdecode::try_near_mirrors("on");
             let _ = crate::render::rrmask::try_out("off");
+            let _ = crate::render::rrdecode::try_calm_mirrors("on");
             let _ = crate::render::raw_shadows::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
             let _ = crate::render::clear_air::try_out("on");
@@ -629,6 +631,7 @@ impl Scene {
                                 DOTS => crate::render::rrdecode::try_out(&value),
                                 NEAR_MIRRORS => crate::render::rrdecode::try_near_mirrors(&value),
                                 BRIGHT_MASK => crate::render::rrmask::try_out(&value),
+                                CALM_MIRRORS => crate::render::rrdecode::try_calm_mirrors(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
@@ -1305,6 +1308,7 @@ mod tests {
                     Step::Set(key, value) if [MIRRORS_ASK, SPLIT_CELLS].contains(&key.as_str()) => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == CALM_MIRRORS => crate::render::rrdecode::calm_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == NEAR_MIRRORS => crate::render::rrdecode::near_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
