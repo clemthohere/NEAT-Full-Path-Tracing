@@ -41,6 +41,10 @@ use super::meshexact::MeshExact;
 /// the detailed-interior and distant-window programs, a child module likewise.
 #[path = "window_rooms.rs"]
 pub(super) mod window_rooms;
+/// Noise without a pattern in place of the title's, for what Ray Reconstruction makes, a child module likewise.
+#[path = "even_noise.rs"]
+mod even_noise;
+pub use even_noise::with_even_noise;
 
 type Why = &'static str;
 
@@ -1682,6 +1686,8 @@ struct Lower<'a> {
     window_gains: Option<(usize, [V; 3])>,
     /// Where the player's HDR settings go in (`super::hdr_join`, Sandwich 165078c).
     hdr_sites: super::hdr_join::Sites,
+    /// Where the title's noise is made, if this translation is to have another ([`even_noise`]).
+    noises: HashMap<(usize, usize), even_noise::Noise>,
     /// What is written goes here instead (the HDR flag a join needs, made on the spot).
     capture: Option<Vec<V>>,
     /// The code of lane booleans by DXIL block, by node of [`Self::reordered`] (`true`)
@@ -4856,6 +4862,7 @@ impl<'a> Lower<'a> {
             cur: 0,
             window_gains: None,
             hdr_sites: super::hdr_join::sites(x.p, super::by_hash::current_hash()),
+            noises: even_noise::sites(x.p),
             capture: None,
             bools: HashMap::new(),
             reordered: Reordered::new(&x.st.bools),
@@ -15952,6 +15959,9 @@ impl<'a> Lower<'a> {
             "v_rsq_f32" | "v_sqrt_f32" | "v_log_f32" | "v_exp_f32" | "v_fract_f32"
             | "v_trunc_f32" | "v_floor_f32" | "v_ceil_f32" | "v_rndne_f32" | "v_sin_f32"
             | "v_cos_f32" => {
+                if let Some(r) = self.even_noise()? {
+                    return float(self, r);
+                }
                 let a = f(self, 0)?;
                 let op = match name {
                     "v_rsq_f32" => 25,

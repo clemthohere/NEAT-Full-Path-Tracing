@@ -155,6 +155,7 @@ pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_w
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
 pub use lower::{host_is_rdna2, set_host_rdna2};
 pub use lower::{direct_tables_asked, direct_tables_enabled, with_direct_tables};
+pub use lower::with_even_noise;
 // 12-20 N5 begin
 /// 12-20. Each native table has one root word. The slot names the title
 /// parameter and dword gives the number of descriptors to check from it.

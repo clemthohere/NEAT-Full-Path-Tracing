@@ -13,6 +13,8 @@
 // - Eliminates all 64-bit integer (i64) bit-packing shifts and dead SV_Barycentrics.z packing
 //   (pure 32-bit bit-packing; removes 64-bit integer shader requirement completely).
 
+#include "rr_noise.hlsli"
+
 cbuffer UserData : register(b0, space0)
 {
     uint4 ud[4];
@@ -80,10 +82,14 @@ uint2 main(PSIn inp) : SV_Target0
     uint frameIdx = frameBuf.Load(frameBase + 1520u);
 
     uint seed = ((inp.tc0 >> 23u) + frameIdx + 37u) & 63u;
+#ifdef RAY_RECONSTRUCTION
+    float ign = rr_noise(uint2(inp.pos.xy * 2.0f), seed);
+#else
     float fseed = float(seed);
     float sx = mad(5.588238f, fseed, inp.pos.x);
     float sy = mad(5.588238f, fseed, inp.pos.y);
     float ign = frac(52.982918f * frac(mad(0.06711056f, sx, 0.00583715f * sy)));
+#endif
 
     [branch]
     if (inp.tc6 < ign)
