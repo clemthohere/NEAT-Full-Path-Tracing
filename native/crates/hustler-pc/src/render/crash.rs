@@ -6,6 +6,7 @@
 //! list is the n-th name of ours.
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::panic::Location;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -65,6 +66,26 @@ pub(crate) fn ask(says: Where) {
     let _ = WHERE.set(says);
 }
 
+/// Buffers of ours by where they begin: how long they are, and who made them. (The big ones stay; of one that went the line says no more than that it
+/// was there.)
+static OURS: Mutex<BTreeMap<u64, (u64, &'static Location<'static>)>> = Mutex::new(BTreeMap::new());
+
+/// A buffer of ours lies there from now on.
+pub(super) fn lies(va: u64, bytes: u64, whose: &'static Location<'static>) {
+    if watched() {
+        OURS.lock().unwrap_or_else(PoisonError::into_inner).insert(va, (bytes, whose));
+    }
+}
+
+/// The buffers of ours that begin next before and next behind an address: programs reach some of them by their address alone, and what is read
+/// beyond the end of such a one is found at no place anybody knows.
+fn beside(ours: &BTreeMap<u64, (u64, &'static Location<'static>)>, va: u64) -> String {
+    let name = |(bytes, whose): &(u64, &Location)| format!("the buffer of {:#x} bytes of {}:{}", bytes, whose.file().rsplit(['/', '\\']).next().unwrap_or(""), whose.line());
+    let before = ours.range(..=va).next_back().map(|(at, of)| format!("{:#x} behind the begin of {}", va - at, name(of)));
+    let behind = ours.range(va + 1..).next().map(|(at, of)| format!("{:#x} before {}", at - va, name(of)));
+    [before, behind].into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// All that is known of a device that is gone, for the end of a message.
 pub(crate) fn told(device: &ID3D12Device) -> String {
     let mut text = String::new();
@@ -95,6 +116,7 @@ fn fault(device: &ID3D12Device) -> String {
         if let Some(what) = WHERE.get().and_then(|says| says(found.PageFaultVA)) {
             let _ = write!(text, ": {what}");
         }
+        let _ = write!(text, "; it is {}", beside(&OURS.lock().unwrap_or_else(PoisonError::into_inner), found.PageFaultVA));
         for (what, mut node) in [("there now", found.pHeadExistingAllocationNode), ("gone lately", found.pHeadRecentFreedAllocationNode)] {
             let mut all = Vec::new();
             while let Some(n) = node.as_ref()
@@ -208,6 +230,17 @@ fn at(history: &[D3D12_AUTO_BREADCRUMB_OP], names: &[String], done: usize) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_nobody_has_is_told_by_the_buffers_beside_it() {
+        let here = Location::caller();
+        let ours = BTreeMap::from([(0x1000, (0x800, here)), (0x9000, (0x100, here))]);
+        let one = format!("0x3000 behind the begin of the buffer of 0x800 bytes of crash.rs:{}", here.line());
+        let other = format!("0x5000 before the buffer of 0x100 bytes of crash.rs:{}", here.line());
+        assert_eq!(beside(&ours, 0x4000), format!("{one}, {other}"));
+        assert_eq!(beside(&ours, 0x1000), format!("0x0 behind the begin of the buffer of 0x800 bytes of crash.rs:{0}, 0x8000 before the buffer of 0x100 bytes of crash.rs:{0}", here.line()));
+        assert_eq!(beside(&BTreeMap::new(), 0x4000), "");
+    }
 
     #[test]
     fn the_name_of_the_command_the_card_was_at_is_found() {
