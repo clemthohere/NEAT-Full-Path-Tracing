@@ -1119,8 +1119,14 @@ float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 plac
 // away and is itself seen in the picture has its light from there. One that is not seen (behind the tap) stays as it is
 // unless it is black (NEAR_BLACK, of what is around it): then it has the light of what is seen within
 // NEAR_AROUND metres of it, of its own plane if there is any, else of everything there, NEAR_ELSE of it.
-// Metal gives no light to others: what it shows is another's.
+// The same quick means also make some of such places far too bright, side by side with the black ones. So where some of the pixels
+// around that mirror the same place are black (NEAR_DOUBT of them), one that is brighter than what is seen there (NEAR_BRIGHT) has the light of that too. A real
+// light or a patch of sun has no black in it.
+// Metal gives no light to others: what it shows is another's. It shows little but that, so it is mended when rougher as well.
 #define NEAR_ROUGH float2(0.2, 0.3)
+#define NEAR_ROUGH_METAL float2(0.45, 0.6)
+#define NEAR_DOUBT float2(0.05, 0.2)
+#define NEAR_BRIGHT float2(1.5, 3.0)
 #define NEAR_BLACK float2(0.04, 0.15)
 #define NEAR_AROUND 0.25
 #define NEAR_ELSE 0.7
@@ -1178,8 +1184,30 @@ bool gives_light(int2 q, float3 spot, out float3 off, out float3 normal, out flo
     return z > 0.0 && max(s.r, max(s.g, s.b)) < 0.164;
 }
 
-// The light of what pixel `at` mirrors, a surface as rough as this, and how much of the pixel's own (`raw`) it is to take the place of.
-float4 with_near_light(int2 at, float rough, float3 raw)
+// How many of the pixels around `at` that mirror something close to `spot` got next to nothing from there, less than `black`: a share.
+float left_black(int2 at, float3 spot, float black)
+{
+    float many = 0.0, blacks = 0.0;
+    [loop] for (int y = -3; y <= 3; y += 2)
+    {
+        [loop] for (int x = -3; x <= 3; x += 2)
+        {
+            float3 there, way;
+            float away;
+            int2 q = at + int2(x, y);
+            [branch] if (mirrored_place(q, there, way, away) && length(there - spot) < 0.5 * NEAR_AROUND)
+            {
+                float3 light = brought(q);
+                many += 1.0;
+                blacks += max(light.r, max(light.g, light.b)) < black ? 1.0 : 0.0;
+            }
+        }
+    }
+    return many > 3.0 ? blacks / many : 0.0;
+}
+
+// The light of what pixel `at` mirrors, and how much of the pixel's own (`raw`) it is to take the place of.
+float4 with_near_light(int2 at, float3 raw)
 {
     float3 spot, way, off, normal, seen;
     float away;
@@ -1223,13 +1251,17 @@ float4 with_near_light(int2 at, float rough, float3 raw)
         of_all *= NEAR_ELSE / max(alls, 1e-6);
         of_plane /= max(planes, 1e-6);
         float3 around = lerp(of_all, of_plane, saturate(planes));
-        float dark = max(raw.r, max(raw.g, raw.b)) / max(max(around.r, max(around.g, around.b)), 1e-6);
+        float top = max(around.r, max(around.g, around.b)), dark = max(raw.r, max(raw.g, raw.b)) / max(top, 1e-6);
         float known = max(saturate(planes), saturate(alls / 1.5));
         light = max(raw, around);
         part = known * (1.0 - smoothstep(NEAR_BLACK.x, NEAR_BLACK.y, dark));
+        [branch] if (known > 0.0 && dark > NEAR_BRIGHT.x)
+        {
+            light = around;
+            part = known * smoothstep(NEAR_BRIGHT.x, NEAR_BRIGHT.y, dark) * smoothstep(NEAR_DOUBT.x, NEAR_DOUBT.y, left_black(at, spot, NEAR_BLACK.x * top));
+        }
     }
-    part *= saturate(2.0 - 2.0 * away / near_mirrors) * saturate((NEAR_ROUGH.y - rough) / (NEAR_ROUGH.y - NEAR_ROUGH.x));
-    return float4(light, part);
+    return float4(light, part * saturate(2.0 - 2.0 * away / near_mirrors));
 }
 
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:
@@ -1373,10 +1405,14 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         else if (normal.z <= 0.7 && rough > SPECK_ROUGH && !calmed)
             shown = without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough);
     }
-    [branch] if (rays && near_mirrors > 0.0 && rough < NEAR_ROUGH.y)
+    float2 smooth = max(f0.r, max(f0.g, f0.b)) > 0.3 ? NEAR_ROUGH_METAL : NEAR_ROUGH;
+    [branch] if (rays && near_mirrors > 0.0 && rough < smooth.y)
     {
-        float4 near = with_near_light(int2(id.xy), rough, raw);
-        shown = clamp(shown + (near.rgb - mirrored) * (near.a * share), 0.0, 65000.0);
+        float4 near = with_near_light(int2(id.xy), raw);
+        near.a *= saturate((smooth.y - rough) / (smooth.y - smooth.x));
+        // (Never less than what is put there: where the picture had less of the ray than its light, taking all of that away would leave a black or
+        // coloured dot.)
+        shown = min(max(shown + (near.rgb - mirrored) * (near.a * share), near.rgb * (near.a * share)), 65000.0);
     }
 #ifdef PATHS
     [branch] if (!ours)
