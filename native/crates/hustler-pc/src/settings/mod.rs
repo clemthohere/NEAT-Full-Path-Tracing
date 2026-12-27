@@ -77,7 +77,12 @@ fn choice(of: &Setting, text: &str) -> Option<Option<usize>> {
     }
     let by_text = of.choices.iter().position(|c| c.text.eq_ignore_ascii_case(text));
     let by_number = || text.parse::<f64>().ok().and_then(|n| of.choices.iter().position(|c| (c.value - n).abs() < 1e-4));
-    by_text.or_else(by_number).map(Some)
+    // (Upscalers for other cards, which files of older versions still name. DLSS stands in their place; the line stays until the player chooses.)
+    let gone = || {
+        let one = of.target == Target::Upscaler && ["fsr", "xess", "2", "3"].iter().any(|old| text.eq_ignore_ascii_case(old));
+        one.then(|| of.choices.iter().position(|c| c.text == "dlss")).flatten()
+    };
+    by_text.or_else(by_number).or_else(gone).map(Some)
 }
 
 /// A part of the whole: "75%", "0.75".
@@ -1240,7 +1245,7 @@ mod tests {
 
     #[test]
     fn beer_rr_composites_at_read_time_and_leaves_the_players_values() {
-        let mut all = opts("beer_rr = on\nupscaler = fsr\nray_reconstruction = off\nrr_raw = off\nrr_rt_blend = on\nrt_ultra = off\n");
+        let mut all = opts("beer_rr = on\nupscaler = off\nray_reconstruction = off\nrr_raw = off\nrr_rt_blend = on\nrt_ultra = off\n");
         let eff = |all: &[Opt], target: Target| effective(all, target);
         assert_eq!(eff(&all, Target::Upscaler), Some(1.0), "dlss");
         assert_eq!(eff(&all, Target::RayReconstruction), Some(1.0));
@@ -1251,7 +1256,7 @@ mod tests {
         assert_eq!(eff(&all, Target::ReflectionRays), None);
         assert_eq!(eff(&opts("beer_rr = on\nreflection_rays = game\n"), Target::ReflectionRays), Some(0.0));
         // (The player's own values underneath are untouched.)
-        assert_eq!(opt(&mut all, "upscaler").value(), Some(2.0));
+        assert_eq!(opt(&mut all, "upscaler").value(), Some(0.0));
         assert_eq!(opt(&mut all, "ray_reconstruction").value(), Some(0.0));
         assert_eq!(opt(&mut all, "rr_raw").value(), Some(0.0));
         assert_eq!(opt(&mut all, "rr_rt_blend").value(), Some(1.0));
@@ -1265,8 +1270,8 @@ mod tests {
         assert_eq!(eff(&bare, Target::Upscaler), Some(1.0));
         assert_eq!(eff(&bare, Target::RrRtBlend), Some(0.0));
         // (Beer RR off: everything is as the player set it.)
-        let off = opts("beer_rr = off\nupscaler = fsr\nray_reconstruction = off\nrr_rt_blend = on\n");
-        assert_eq!(eff(&off, Target::Upscaler), Some(2.0));
+        let off = opts("beer_rr = off\nupscaler = off\nray_reconstruction = off\nrr_rt_blend = on\n");
+        assert_eq!(eff(&off, Target::Upscaler), Some(0.0));
         assert_eq!(eff(&off, Target::RayReconstruction), Some(0.0));
         assert_eq!(eff(&off, Target::RrRaw), Some(1.0), "said nothing of: raw");
         assert_eq!(eff(&off, Target::RrRtBlend), Some(1.0));
@@ -1287,10 +1292,23 @@ mod tests {
         assert_eq!(eff("rr_raw = off\n", Target::RrRaw), Some(0.0));
         assert_eq!(eff("rr_raw = off\n", Target::RayReconstruction), Some(1.0));
         assert_eq!(eff("ray_reconstruction = off\n", Target::RayReconstruction), Some(0.0));
-        // (Ray Reconstruction needs DLSS: with another upscaler it is not asked for by itself.)
-        for upscaler in ["off", "fsr", "xess"] {
-            assert_eq!(eff(&format!("upscaler = {upscaler}\n"), Target::RayReconstruction), None, "{upscaler}");
+        // (Ray Reconstruction needs DLSS: with the game's own upscaler it is not asked for by itself.)
+        assert_eq!(eff("upscaler = off\n", Target::RayReconstruction), None);
+    }
+
+    #[test]
+    fn an_upscaler_that_is_no_more_counts_as_dlss_and_its_line_stays() {
+        for old in ["fsr", "XeSS", "2", "3"] {
+            let text = format!("[picture]\nupscaler = {old}\n");
+            assert_eq!([Target::Upscaler, Target::RayReconstruction].map(|t| effective(&opts(&text), t)), [Some(1.0); 2], "{old}");
+            assert_eq!(meant(setting("upscaler"), old), Some(1.0), "{old}");
+            let mut file = file::File::parse(&text);
+            file.set("hdr", "on", Page::Picture);
+            assert!(file.text().contains(&format!("upscaler = {old}\n")), "{old}");
         }
+        // (XeSS still makes pictures between two.)
+        assert_eq!(meant(setting("frame_generator"), "xess"), Some(crate::render::xess::GENERATOR_XESS));
+        assert_eq!(choice(setting("upscaler"), "tsr"), None);
     }
 
     #[test]
