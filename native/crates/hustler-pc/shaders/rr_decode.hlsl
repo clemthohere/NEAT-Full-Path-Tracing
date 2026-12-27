@@ -5,7 +5,7 @@ cbuffer Constants : register(b0)
     // bit 0: hit distance snapshot bound; bit 1: depth inverted (1 near); bit 2: depth bound;
     // bits 3..4: hit filter mode (0 = bilateral3, 1 = nearest, 2 = legacy);
     // bit 5: specular motion vectors; bit 6: the snapshot holds the mirror image's view depth;
-    // bit 7: mirrored_in is bound; bit 8: what rough walls mirror is calmed (calm_mirrored), bit 9: and the ground
+    // bit 7: mirrored_in is bound; bit 8: what rough walls mirror is calmed (calm_mirrored), bit 9: what rough ground does
     uint flags;
     float near_plane;
     float far_plane;
@@ -763,9 +763,11 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
 // around brought, as far away as the cone is wide where they end (CALM_CONE of its radius) but no farther than the picture's height by CALM_REACH. Seen
 // at a slant the cone is flat: narrow across, along the surface. Only what is on the same plane counts, and the more its normal is turned the less.
 // Where all of it is from a few rays (one bright one among many dark ones, spread out, would draw a disc) it is no measure: fewer than CALM_SURE rays hold back
-// what they had more, as far as it could be seen as a grain of CALM_GRAIN of the surface's own light.
+// what they had more, as far as it could be seen as a grain of CALM_GRAIN of the surface's own light. Before that up to CALM_MOST pixels are asked,
+// farther out, where the cone is wide enough: a ceiling that mirrors a window at the room's other end has one such ray in fifty.
 // The rest of the picture, paint, lamps, signs, shadows, is not touched: what the picture has of a ray is its light times what the surface mirrors.
 #define CALM_LOOKS 48u
+#define CALM_MOST 144u
 #define CALM_CONE 0.7
 #define CALM_REACH 40.0
 #define CALM_SURE float2(1.0, 8.0)
@@ -799,28 +801,36 @@ float rays_way(int2 at, float z)
 }
 
 // `raw` is what the pixel's own ray brought, `share` how much of it the surface at `place` (from the eye) mirrors, `rest` all the other light of it.
-float3 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 place, float z, float3 normal, float rough)
+// In w how much of what comes out is the others', 0 where the surface is too smooth for that.
+float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 place, float z, float3 normal, float rough)
 {
     float away = rays_way(at, z), cone = rough * rough;
-    float reach = min(CALM_CONE * cone * 0.5 * projection_x * float(width) * away / (z + away), float(height) / CALM_REACH);
+    float wide = CALM_CONE * cone * 0.5 * projection_x * float(width) * away / (z + away);
+    float reach = min(wide, float(height) / CALM_REACH);
     if (!(reach > 0.5))
-        return raw;
+        return float4(raw, 0.0);
+    bool ground = normal.z > 0.7;
     float slant = saturate(abs(dot(normal, normalize(place))));
-    slant = normal.z > 0.7 ? slant : max(slant, 0.5); // (Streaks on wet ground stay narrow; walls have more relief than their normals say.)
+    slant = ground ? slant : max(slant, 0.5); // (Streaks on wet ground stay narrow; walls have more relief than their normals say.)
     float2 along = float2(dot(normal, camera_right), -dot(normal, camera_up)); // where the normal points in the picture
     along = dot(along, along) > 1e-6 ? normalize(along) : float2(1.0, 0.0);
+    float across = min(reach, max(reach * slant, 1.5)); // (Or the looks of a far street would all be in one column.)
     // (Another turn for each pixel, or the pattern of the looks would show around a bright ray.)
     float first = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715)))) * 6.2831853;
     float own = max(raw.x, max(raw.y, raw.z)), squares = own * own, weights = 1.0;
+    float mirrors = max(share.x, max(share.y, share.z)), seen = max(rest.x, max(rest.y, rest.z));
+    float narrow = 1.5 * reach * reach / (wide * wide), enough = ground ? 0.5 * CALM_SURE.y : CALM_SURE.y; // (On wet ground it is far lamps, and their streaks are to last.)
+    // As if so many rays had brought all of it, each as much.
+    float rays = 0.0, all_light = 0.0;
     float3 sum = raw;
     float4 tops = float4(own, 0.0, 0.0, 0.0); // the four that bring most, falling
-    [loop] for (uint i = 0u; i < CALM_LOOKS; ++i)
+    uint looks = CALM_LOOKS;
+    [loop] for (uint i = 0u; i < looks; ++i)
     {
         float2 turn;
         float part = (float(i) + 0.5) / float(CALM_LOOKS);
         sincos(first + float(i) * 2.399963, turn.y, turn.x);
-        turn *= reach * sqrt(part);
-        turn.y *= slant;
+        turn *= float2(reach, across) * sqrt(part);
         int2 q = at + int2(round(turn.x * along + turn.y * float2(-along.y, along.x)));
         [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height))
         {
@@ -829,7 +839,7 @@ float3 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 plac
             float off = dot(normal, zq * ray_at(float2(q) + 0.5) - place);
             // How far their normals are apart, against the cone.
             float turned = max(1.0 - dot(oct24(t), normal), 0.0) / (cone * cone);
-            float weight = zq > 0.0 && abs(off) < 0.005 + 0.01 * z && abs(1.0 - t.x - rough) < 0.2 ? exp(-1.5 * part) * max(exp(-4.0 * turned), 0.05) : 0.0;
+            float weight = zq > 0.0 && abs(off) < 0.005 + 0.01 * z && abs(1.0 - t.x - rough) < 0.2 ? exp(-narrow * part) * max(exp(-4.0 * turned), 0.05) : 0.0;
             float3 light = brought(q);
             float v = weight * max(light.x, max(light.y, light.z));
             sum += weight * light;
@@ -837,20 +847,26 @@ float3 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 plac
             squares += v * v;
             tops = v > tops.x ? float4(v, tops.xyz) : v > tops.y ? float4(tops.x, v, tops.yz) : v > tops.z ? float4(tops.xy, v, tops.z) : float4(tops.xyz, max(tops.w, v));
         }
+        [branch] if (i + 1u == looks)
+        {
+            all_light = max(sum.x, max(sum.y, sum.z));
+            rays = all_light * all_light / max(squares, 1e-12);
+            // (Not for what nobody sees.)
+            if (looks < CALM_MOST && rays < enough && wide * wide > reach * reach * float(CALM_MOST / CALM_LOOKS) && all_light * mirrors > 0.02 * seen * weights)
+                looks = CALM_MOST;
+        }
     }
-    float all_light = max(sum.x, max(sum.y, sum.z)), mirrors = max(share.x, max(share.y, share.z));
-    // As if so many rays had brought all of it, each as much. (Close by, the looks are of a few pixels, and thin metal has few of its own: it shows nothing
-    // but what it mirrors, and would turn dark.)
-    float rays = all_light * all_light / max(squares, 1e-12);
-    float pixels = 3.1416 * reach * max(reach * slant, 0.5);
+    // (Close by, the looks are of a few pixels, and thin metal has few of its own: it shows nothing but what it mirrors, and would turn dark.)
+    float pixels = 3.1416 * reach * across;
     pixels = lerp(pixels, min(pixels, weights), saturate(4.0 * mirrors - 0.6));
-    float sure = smoothstep(CALM_SURE.x, clamp(0.25 * pixels, 1.5, CALM_SURE.y), rays);
+    float sure = smoothstep(CALM_SURE.x, clamp(0.25 * pixels, 1.5, enough), rays);
     float others = max(all_light - dot(tops, 1.0), 0.0);
-    float most = 4.0 * others / weights + CALM_GRAIN * max(rest.x, max(rest.y, rest.z)) * weights / max(mirrors, 1e-4);
+    float most = 4.0 * others / weights + CALM_GRAIN * seen * weights / max(mirrors, 1e-4);
     float held = others + dot(min(tops, most), 1.0);
     float3 calm = sum / weights * lerp(held / max(all_light, 1e-12), 1.0, sure);
     // A rim or a wire has none of its own beside it.
-    return lerp(raw, calm, saturate(reach - 0.5) * saturate(2.0 * weights - 2.4));
+    float known = saturate(reach - 0.5) * saturate(2.0 * weights - 2.4);
+    return float4(lerp(raw, calm, known), known);
 }
 
 // What smooth things mirror from near. The title lights what a ray meets by quick means of its own, and in a corner, a
@@ -1095,20 +1111,23 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     rays = rays && !ours;
 #endif
     float3 shown = clean, share = specular * through, raw = rays ? brought(int2(id.xy)) : (float3)0.0, mirrored = raw;
+    float known = 0.0;
     bool calmed = rays && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= 1.1 * clean + 1e-4);
     [branch] if (calmed)
     {
         // (The share is right to some hundredths. Of a ray a hundred times as bright as the wall they would still be a speck.)
-        float3 own = raw * share, rest = max(clean - own, 0.0);
-        rest = max(rest - 0.04 * max(own - 4.0 * rest, 0.0), 0.1 * rest);
-        mirrored = calm_mirrored(int2(id.xy), raw, share, rest, dot_away * view_ray, dot_away, normal, rough);
-        shown = rest + mirrored * share;
+        float3 own = raw * share, without = max(clean - own, 0.0), rest = max(without - 0.04 * max(own - 4.0 * without, 0.0), 0.1 * without);
+        float4 calm = calm_mirrored(int2(id.xy), raw, share, rest, dot_away * view_ray, dot_away, normal, rough);
+        mirrored = calm.rgb;
+        known = calm.a;
+        shown = lerp(without, rest, known) + mirrored * share;
     }
     [branch] if (dots && !layer.on && dot_away < dot_near)
     {
-        [branch] if (normal.z > 0.7)
-            shown = without_dot(int2(id.xy), shown);
-        else if (rough > SPECK_ROUGH && !calmed)
+        // (Smooth wet ground is not calmed: there each pixel mirrors a place of its own.)
+        [branch] if (normal.z > 0.7 && known < 1.0)
+            shown = lerp(without_dot(int2(id.xy), shown), shown, known);
+        else if (normal.z <= 0.7 && rough > SPECK_ROUGH && !calmed)
             shown = without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough);
     }
     [branch] if (rays && near_mirrors > 0.0 && rough < NEAR_ROUGH.y)

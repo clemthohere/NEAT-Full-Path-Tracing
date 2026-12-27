@@ -1,0 +1,53 @@
+# A wet street by night and by day: what the rough ground mirrors comes from the rays of the pixels around as well (shaders/rr_decode.hlsl, calm_mirrored).
+# Its streaks of lamps must be as long, as narrow and as bright as without, or better. The street of dots.txt. Two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   -on, -walls  as in play, and only on walls and ceilings, so that the ground has the rule of its own (without_dot): from the same place in a still world
+#   -no-rr       the engine's own smoothing: how long and bright the streaks are to be
+#   -walk-on, -walk-walls  the player walking on the same way, for grain and streaks in motion
+# To measure from -walls to -on: the light of each lamp's streak and its width, the mean of the ground, red dots (dots.txt says how); by day the paving
+# that mirrors the sky.
+set path_tracing off
+clock 22:00
+weather rain
+set wet 1
+go street -652.87 -182.82 2.39 0
+ready 60
+camera -652.87 -185.7 3.9 -6 0
+player hide
+wait 10
+freeze on
+wait 3
+shot night-on
+set calm_mirrors walls
+wait 3
+shot night-walls
+set ray_reconstruction off
+wait 3
+shot night-no-rr
+set ray_reconstruction on
+set calm_mirrors on
+freeze off
+player show
+go night-walk -652.87 -182.82 2.39 0
+wait 4
+stick l 0 0.5
+wait 2
+shot night-walk-on
+set calm_mirrors walls
+wait 1
+shot night-walk-walls
+stick l 0 0
+set calm_mirrors on
+clock 12:00
+weather sunny
+set wet 1
+camera -652.87 -185.7 3.9 -6 0
+player hide
+wait 10
+freeze on
+wait 3
+shot day-on
+set calm_mirrors walls
+wait 3
+shot day-walls
+freeze off
