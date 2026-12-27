@@ -748,6 +748,8 @@ picture and say whether something is there. RTX cards from the 40 series on can 
 * The numbers of the materials change from frame to frame, as things come and go. The lists are compared with the records the engine unlocked last
   (`written.rs`); the view of those may be written behind the lists, and showed the ones of the frame before. A film's `.rays` tells for each frame where the
   records were for the lists and for the sun's rays, and which leaves had others; `set leaf_records 16` in a scene has every 16th frame without any.
+* What jumps while the camera moves is told by `tools/pops.py`, out of a film's `.rays`: which things came near the camera, went there or made room for
+  another one (a coarser level). `docs/scenes/pops.txt` drives, turns, walks and stands in a crowd for it.
 * **Without**: the solid, water and panes, structures of more than 32 geometries or 100,000 triangles, a few triangles out of a long list of corners, cards
   before tier 1.2. The line `structures:` of the log ends with the counts: first those since the start, with why some were left alone, then what there is
   *now*, with why some go without. (The two do not add up: a structure the engine gave back is in the first only.)

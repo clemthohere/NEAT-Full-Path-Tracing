@@ -51,8 +51,8 @@ def told(path: pathlib.Path) -> None:
     all_ = [(frame, kind, note.tolist()) for frame, kind, note in lists(path, True)]
     if not all_:
         return
-    # (The film's first frame is shown two frames after the first list was recorded.)
-    first = all_[0][0] + 1
+    # (Its first frame, counted as the lists are: they were recorded while the one before was shown. Older films do not say it.)
+    first = next((n[0] - 1 for _, kind, n in all_ if kind == 4), all_[0][0] + 1)
     at = {n[0]: frame - first for frame, kind, n in all_ if kind == 1}
     late = [frame - first for frame, kind, n in all_ if kind == 1 and n[1] != n[3]]
     print(f"records of the materials: {len(at)} frames, in {len(set(late))} the last view was of others when the lists were recorded" + (f": {sorted(set(late))[:20]}" if late else ""))

@@ -3,7 +3,8 @@
 //! A *film* is every frame of a stretch, none left out: what flashes for a single frame is in no picture that is asked for now and then. Its frames
 //! are half as wide and as high as the window, and lie in one file row by row: first the top row of each frame, one below the other, then the second
 //! row of each. So what stands still makes columns and packs well, and what flashes is a stripe across them (`tools/films.py` takes them apart). Beside
-//! it lies what rays could hit in those frames ([`film_list`]), so that a shadow that goes can be told from a thing that was gone.
+//! it lies what rays could hit in those frames ([`film_list`]), so that a shadow that goes can be told from a thing that was gone. What comes and
+//! stays is as well seen in every fourth frame, and that way a film lasts for a whole street (`every`).
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -19,15 +20,21 @@ struct Wish {
     path: PathBuf,
     /// The first frame it may be of.
     from: u64,
-    /// So many frames of it are still to be taken.
+    /// So many frames of it are still to be taken, one of how many.
     left: u32,
+    every: u64,
     film: Option<Film>,
     done: Option<Result<(), String>>,
 }
 
 impl Wish {
     fn wants(&self, n: u64) -> bool {
-        self.left != 0 && self.from <= n
+        self.left != 0 && self.from <= n && (n - self.from).is_multiple_of(self.every)
+    }
+
+    /// Whether the lists recorded now are those of a frame it wants. (That one is shown next.)
+    fn wants_lists(&self, so_far: u64) -> bool {
+        self.left != 0 && self.film.is_some() && (self.every == 1 || (so_far + 1) % self.every == self.from % self.every)
     }
 }
 
@@ -53,22 +60,22 @@ fn wishes() -> MutexGuard<'static, Vec<Wish>> {
 /// Wants the window's picture as it will be a few frames from now, as the file `path`. Which frame that is. (Asked for the same file again, the wish
 /// before is forgotten.)
 pub fn want(path: &Path) -> u64 {
-    wish(path, 1, None)
+    wish(path, 1, 1, None)
 }
 
-/// Wants a film of so many frames, from the same one on.
-pub fn film(path: &Path, frames: u32) -> u64 {
+/// Wants a film of so many frames, from the same one on, each of them or one of so many.
+pub fn film(path: &Path, frames: u32, every: u32) -> u64 {
     let frames = frames.clamp(1, FILM_MOST);
-    let from = wish(path, frames, Some(Film { frames: (0..frames).map(|_| None).collect(), size: [0; 2], lists: Vec::new() }));
+    let from = wish(path, frames, every.max(1), Some(Film { frames: (0..frames).map(|_| None).collect(), size: [0; 2], lists: Vec::new() }));
     FILMS.store(true, Relaxed);
     from
 }
 
-fn wish(path: &Path, left: u32, film: Option<Film>) -> u64 {
+fn wish(path: &Path, left: u32, every: u32, film: Option<Film>) -> u64 {
     let from = frames::so_far() + LATER;
     let mut all = wishes();
     all.retain(|w| w.path != path);
-    all.push(Wish { path: path.to_owned(), from, left, film, done: None });
+    all.push(Wish { path: path.to_owned(), from, left, every: every.into(), film, done: None });
     from
 }
 
@@ -99,11 +106,22 @@ pub(super) fn filming() -> bool {
 /// has 24 bytes in front: the frames shown so far, `to`, and the bytes that follow.
 pub(super) fn film_list(to: u64, instances: &[u8]) {
     let so_far = frames::so_far();
-    if let Some(film) = wishes().iter_mut().filter(|w| w.left != 0).find_map(|w| w.film.as_mut()) {
-        for word in [so_far, to, instances.len() as u64] {
-            film.lists.extend(word.to_le_bytes());
+    if let Some(w) = wishes().iter_mut().find(|w| w.wants_lists(so_far)) {
+        let (from, every) = (w.from, w.every);
+        let Some(film) = w.film.as_mut() else { return };
+        if film.lists.is_empty() {
+            film.list(so_far, Note::Film as u64, &note(&[from, every]));
         }
-        film.lists.extend(instances);
+        film.list(so_far, to, instances);
+    }
+}
+
+impl Film {
+    fn list(&mut self, so_far: u64, to: u64, instances: &[u8]) {
+        for word in [so_far, to, instances.len() as u64] {
+            self.lists.extend(word.to_le_bytes());
+        }
+        self.lists.extend(instances);
     }
 }
 
@@ -116,12 +134,18 @@ pub(super) enum Note {
     Others = 2,
     /// The sun's rays are recorded: the frame of the rays, where they look for the records, and in which slot.
     Sun = 3,
+    /// In front of all others: the film's first frame, counted as those a list has in front, and one of how many it has.
+    Film = 4,
 }
 
-pub(super) fn film_note(note: Note, words: &[u64]) {
+pub(super) fn film_note(kind: Note, words: &[u64]) {
+    film_list(kind as u64, &note(words));
+}
+
+fn note(words: &[u64]) -> Vec<u8> {
     let mut all = [0u64; 8];
     all.iter_mut().zip(words).for_each(|(to, word)| *to = *word);
-    film_list(note as u64, &all.map(u64::to_le_bytes).concat());
+    all.map(u64::to_le_bytes).concat()
 }
 
 /// Frame `n`: `picture` gives its size and its texels (red, green, blue), or why there is none of it.
@@ -306,7 +330,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("hustler-film-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("film.png");
-        let from = film(&path, 3);
+        let from = film(&path, 3, 1);
         assert!(filming() && wanted(from) && only_films(from));
         film_list(0x1234, &[7; 64]);
         film_note(Note::Sun, &[1, 2, 3]);
@@ -325,10 +349,23 @@ mod tests {
         let two = Film { frames: vec![Some(vec![1, 1, 1, 2, 2, 2]), Some(vec![3, 3, 3, 4, 4, 4])], size: [1, 2], lists: Vec::new() };
         assert_eq!(row_by_row(two), ([1, 4], vec![1, 1, 1, 3, 3, 3, 2, 2, 2, 4, 4, 4]));
         let lists = std::fs::read(path.with_extension("rays")).unwrap();
-        assert_eq!((lists.len(), &lists[8..24], &lists[24..88]), (2 * 88, &[0x1234u64.to_le_bytes(), 64u64.to_le_bytes()].concat()[..], &[7; 64][..]));
+        assert_eq!((lists.len(), &lists[8..48]), (3 * 88, &[4u64, 64, from, 1, 0].map(u64::to_le_bytes).concat()[..]));
+        let lists = &lists[88..];
+        assert_eq!((&lists[8..24], &lists[24..88]), (&[0x1234u64.to_le_bytes(), 64u64.to_le_bytes()].concat()[..], &[7; 64][..]));
         assert_eq!(&lists[96..144], [3u64, 64, 1, 2, 3, 0].map(u64::to_le_bytes).concat());
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(halved([3, 2], &[0, 10, 20, 4, 10, 20, 99, 99, 99, 0, 10, 20, 5, 11, 21, 99, 99, 99]), ([1, 1], vec![2, 10, 20]));
+    }
+
+    #[test]
+    fn a_film_can_have_one_frame_of_four() {
+        let film = Film { frames: vec![None; 2], size: [0; 2], lists: Vec::new() };
+        let mut w = Wish { path: PathBuf::new(), from: 10, left: 2, every: 4, film: Some(film), done: None };
+        assert_eq!((0..20).filter(|&n| w.wants(n)).collect::<Vec<_>>(), [10, 14, 18]);
+        // (The lists of frame 10 are recorded while the ninth is the last one shown.)
+        assert_eq!((8..20).filter(|&n| w.wants_lists(n)).collect::<Vec<_>>(), [9, 13, 17]);
+        w.left = 0;
+        assert!(!w.wants(14) && !w.wants_lists(13));
     }
 
     fn want_again(path: &Path) -> u64 {

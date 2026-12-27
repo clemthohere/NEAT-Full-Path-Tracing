@@ -50,6 +50,8 @@ use world::{World, camera_away};
 /// A shot not written in this long loses the run: the presenter stopped
 /// presenting, or the picture was never read back.
 const SHOT_MOST_MS: u128 = 30_000;
+/// A film has one frame of so many at the least: with 120 frames it is over in time then, at 30 a second too.
+const FILM_EVERY: u32 = 6;
 /// No pipeline may be asked for in this long before the PC renderer counts as ready.
 const STILL_MS: u128 = 3_000;
 /// Ticks the player ped must be there, and then ticks of the world after
@@ -69,8 +71,8 @@ enum Step {
     Wait(u128),
     Ready(u128),
     Shot(String),
-    /// Every frame of a stretch, so many, none left out ([`crate::render::pictures`]).
-    Film(String, u32),
+    /// So many frames of a stretch, none left out, or one of so many of them ([`crate::render::pictures`]).
+    Film(String, u32, u32),
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
@@ -239,12 +241,13 @@ fn step(words: &[&str]) -> Result<Step, String> {
             Ok(Step::Shot(name.into()))
         }
         "film" => match rest {
-            [name, frames] if word_name(name) => {
+            [name, frames, every @ ..] if word_name(name) && every.len() < 2 => {
                 let most = crate::render::pictures::FILM_MOST;
                 let frames = frames.parse().ok().filter(|n| (2..=most).contains(n)).ok_or_else(|| format!("film {name}: want 2 to {most} frames, not `{frames}`"))?;
-                Ok(Step::Film((*name).into(), frames))
+                let every = every.first().map_or(Some(1), |n| n.parse().ok()).filter(|n| (1..=FILM_EVERY).contains(n)).ok_or_else(|| format!("film {name}: want each frame or one of up to {FILM_EVERY}"))?;
+                Ok(Step::Film((*name).into(), frames, every))
             }
-            _ => Err("`film` takes NAME FRAMES".into()),
+            _ => Err("`film` takes NAME FRAMES [EVERY]".into()),
         },
         "freeze" => match rest {
             [] | ["on"] => Ok(Step::Freeze(true)),
@@ -327,7 +330,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
         }
         let at = |e: String| format!("line {}: {e}", n + 1);
         let step = step(&words).map_err(at)?;
-        if let Step::Shot(name) | Step::Film(name, _) = &step
+        if let Step::Shot(name) | Step::Film(name, ..) = &step
             && !names.insert(name.clone())
         {
             return Err(at(format!("a second shot named `{name}`")));
@@ -352,7 +355,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
 trait Pictures: Send {
     fn ask(&mut self, path: &Path);
     /// The same for a film of so many frames.
-    fn film(&mut self, path: &Path, frames: u32);
+    fn film(&mut self, path: &Path, frames: u32, every: u32);
     /// `None` while the picture is not written; then how it went, once.
     fn answer(&mut self, path: &Path) -> Option<Result<(), String>>;
     /// Wants the contact sheet that goes with a picture: files whose names begin with `path`.
@@ -369,8 +372,8 @@ impl Pictures for Screen {
         tracing::info!("scene: the picture will be of frame {frame}");
     }
 
-    fn film(&mut self, path: &Path, frames: u32) {
-        let first = crate::render::pictures::film(path, frames);
+    fn film(&mut self, path: &Path, frames: u32, every: u32) {
+        let first = crate::render::pictures::film(path, frames, every);
         tracing::info!("scene: the film will be of {frames} frames from {first} on");
     }
 
@@ -676,10 +679,10 @@ impl Scene {
                             self.hold.set_empty(on);
                             tracing::info!("scene: empty streets {on}, {}", stamp(frame));
                         }
-                        Step::Film(name, frames) => {
+                        Step::Film(name, frames, every) => {
                             let path = self.shots.join(format!("{name}.png"));
                             tracing::info!("scene: film {name} asked for, {}", stamp(frame));
-                            self.pictures.film(&path, frames);
+                            self.pictures.film(&path, frames, every);
                             self.doing = Doing::Film { name, path, since_ms: now };
                         }
                         Step::Shot(name) => {
@@ -897,7 +900,7 @@ mod tests {
             self.waited = 0;
         }
 
-        fn film(&mut self, path: &Path, _: u32) {
+        fn film(&mut self, path: &Path, _: u32, _: u32) {
             self.ask(path);
         }
 
@@ -1263,6 +1266,9 @@ mod tests {
             ("shot a\nfilm a 60", 2),
             ("film a", 1),
             ("film a 1000", 1),
+            ("film a 10 0", 1),
+            ("film a 10 7", 1),
+            ("film a 10 2 2", 1),
             ("jump 3", 1),
             ("freeze now", 1),
             ("empty yes", 1),
