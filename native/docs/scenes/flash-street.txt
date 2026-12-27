@@ -1,0 +1,24 @@
+# The noon street's shadows by every frame, the camera still (as flash.txt): the palm's on the pavement, a tower's on itself, the grilles of the car park, parked
+# scooters. The street comes first: within some minutes of a start the sun stands free here, later a cloud can cover it, and nothing can flash in its shade.
+# Look at the pictures first: without a palm's shadow on the pavement the films say nothing.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit      then tools/films.py street-1.png 120, far-1.png 90, scooters-1.png 120
+# Once as played, and once with LARP_PC_RENDER_GO_AHEAD=1: with that on for every other 60 frames, the tower and the grilles flashed on 27 December.
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+wait 12
+camera -652.87 -185.7 3.9 -6 0
+wait 4
+ready 60
+wait 8
+shot street
+film street-1 120
+camera -652.87 -185.7 3.9 10 19 24
+wait 4
+shot far
+film far-1 90
+camera -658 -179 4.8 -20 10
+wait 4
+shot scooters
+film scooters-1 120
+camera off
