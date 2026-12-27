@@ -849,17 +849,27 @@ Without path traced light all of that is for smooth wet ground, and for the rest
 ### What rough things mirror
 
 The picture has of a reflection's ray its light times what the surface mirrors: taken out of it (`tap-look`, a bathroom's wall, curtain and tiles), no speck is left
-and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of 48 pixels around, at any distance. Pixels
+and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of the pixels around, at any distance. Pixels
 beside each other mirror the same as long as they are closer together than the cone is wide into which the roughness spreads the light: they are looked for within
-0.7 of that, at most a fortieth of the picture's height away, on the same plane and the less the more the normal is turned, and at a slant in a narrow ellipse, as
-the cone is one there. Where all their light is from a few rays, 144 are asked, farther out; what is still from fewer than eight of the same strength (four on the
-ground) is held back, down to a grain nobody sees: spread out, one lone ray would draw a disc. Paint, lamps, signs and shadows are not touched.
+0.7 of that, on the same plane and the less the more the normal is turned, and at a slant in a narrow ellipse, as the cone is one there. Paint, lamps, signs and
+shadows are not touched.
 
-In the game (`docs/scenes/sparks-walk.txt`, walking) the wall of a motel's room round its lamp had 360 and 450 white points and has some 20, and
-an even gleam of the window. On a made-up wet street (`GGX`, roughness 0.18 and 0.3) the streaks of lamps and windows have more of their light than
-with `without_dot` alone, a window's 0.75 instead of 0.55, a red light's at 10 m 0.25 instead of 0.03, at the same noise: a rule for single pixels takes a streak
-that few rays find for dots. `docs/scenes/wet-walk.txt` is for the real one. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground
-to `without_dot`, `LARP_CALM_MIRRORS=0` is off always.
+One ray in some hundreds meets the window at a room's other end, so that a ceiling needs a thousand of them. Before the decoding a pass of its own
+(`larp_rr_blocks`) sums up the rays of each 4 x 4 and 8 x 8 pixels that are of one surface: their light, the mean of its squares, where they lie and point to.
+Then up to 24 of those blocks within a 24th of the picture's height are 1500 rays, and the first 8 will do where all of them brought the same or nobody would
+see the difference. A block counts if it lies on the plane of the block the pixel is in and points the same way: in the creases of a curtain less than half
+do, and the pixels themselves are asked, or the blocks would show as squares. So they are where the ellipse is narrower than a block (streaks on wet ground,
+smooth tiles): 48 of them, up to 144 where few rays bring all the light, or 8 if the blocks around say that there is nothing to find. What is still from fewer
+than eight rays of the same strength (four on the ground) is held back: spread out, one lone ray would draw a disc.
+
+In the game (`docs/scenes/sparks-walk.txt`, walking, still without the blocks) the wall of a motel's room round its lamp had 360 and 450 white points and has some
+20, and an even gleam of the window; it took 0.5 ms at 2560x1440 and 1.1 to 1.5 at 3840x2160. The blocks are for that and for yellowish patches on the ceiling.
+Reckoned on made-up rays (`GGX`), against how it was without them: a ceiling of roughness 0.6 has 0.9 of its sheen instead of 0.4 and is uneven by 5 in 100
+instead of 15; a wet street of roughness 0.3 keeps 0.7 of the streak of a lamp 15 m away instead of 0.17, of a red light's at 10 m 0.7 instead of 0.25, as
+wide as they should be; and a pixel reads 41, 37 and 77 times from the pictures (the ceiling, the street, a bathroom) instead of 170, 95 and 137.
+
+`docs/scenes/wet-walk.txt` is for the real street. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground to `without_dot`,
+`LARP_CALM_MIRRORS=0` is off always.
 
 ### What smooth things mirror from near
 

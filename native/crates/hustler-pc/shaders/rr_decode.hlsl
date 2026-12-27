@@ -71,6 +71,9 @@ RWTexture2D<float4> specular_out : register(u2);
 RWTexture2D<float> hit_distance_out : register(u3);
 RWTexture2D<float2> specular_mv_out : register(u4);
 RWTexture2D<float4> color_out : register(u5);
+// What the reflections' rays brought to blocks of pixels (larp_rr_blocks), for calm_mirrored.
+RWTexture2D<float4> blocks_light : register(u8);
+RWTexture2D<uint2> blocks_place : register(u9);
 
 #ifdef PATHS
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
@@ -759,24 +762,174 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
 
 // What rough things mirror. The title gives each pixel one ray, on its way somewhere in the cone the surface's roughness spreads light into: where some
 // of the rays meet a window and the others a dim room, a wall is a scatter of single white pixels, and Ray Reconstruction shows it as one, most of
-// all while the camera moves. But within that cone pixels beside each other mirror the same, so each gets what the rays of CALM_LOOKS pixels
+// all while the camera moves. But within that cone pixels beside each other mirror the same, so each gets what the rays of the pixels
 // around brought, as far away as the cone is wide where they end (CALM_CONE of its radius) but no farther than the picture's height by CALM_REACH. Seen
 // at a slant the cone is flat: narrow across, along the surface. Only what is on the same plane counts, and the more its normal is turned the less.
+// A ceiling that mirrors a window at the room's other end has one ray in some hundreds that meets it, so the more rays the better: larp_rr_blocks has
+// gathered those of 4 x 4 and of 8 x 8 pixels before, and BLOCK_LOOKS of the blocks, if the cone is wide enough for them, are 1500 rays. Where it is
+// too narrow, a streak on wet ground, the pixels themselves are asked, CALM_LOOKS of them and up to CALM_MOST, unless the blocks along it are all alike.
 // Where all of it is from a few rays (one bright one among many dark ones, spread out, would draw a disc) it is no measure: fewer than CALM_SURE rays hold back
-// what they had more, as far as it could be seen as a grain of CALM_GRAIN of the surface's own light. Before that up to CALM_MOST pixels are asked,
-// farther out, where the cone is wide enough: a ceiling that mirrors a window at the room's other end has one such ray in fifty.
+// what they had more, as far as it could be seen as a grain of CALM_GRAIN of the surface's own light, or as a disc of BLOCK_GRAIN.
 // The rest of the picture, paint, lamps, signs, shadows, is not touched: what the picture has of a ray is its light times what the surface mirrors.
 #define CALM_LOOKS 48u
 #define CALM_MOST 144u
 #define CALM_CONE 0.7
-#define CALM_REACH 40.0
+#define CALM_REACH float2(40.0, 24.0)
 #define CALM_SURE float2(1.0, 8.0)
 #define CALM_GRAIN 0.25
+#define BLOCK_LOOKS 24u
+#define BLOCK_LOOKS_FIRST 8u
+#define BLOCK_ACROSS float2(4.0, 10.0)
+#define BLOCK_GRAIN 0.05
+#define BLOCK_ALIKE 0.05
+#define BLOCK_OF_ONE 0.5
+#define BLOCK_TURNED 0.7
+#define BLOCK_UNEVEN float2(0.08, 0.2)
 
 float3 brought(int2 q)
 {
     float3 c = mirrored_in.Load(int3(q, 0)).rgb;
     return min(float3(valid_sample(c.x, 0.0), valid_sample(c.y, 0.0), valid_sample(c.z, 0.0)), 65000.0);
+}
+
+float most_of(float3 light)
+{
+    return max(light.x, max(light.y, light.z));
+}
+
+// The rays of the pixels of a block that are of one surface.
+struct Block
+{
+    float3 light;  // their mean
+    float rms;     // the root of the mean of their squares, of the brightest channel
+    float3 normal; // where they point together
+    float3 place;  // one of them, from the eye
+    float z;       // its depth, 0: nothing there
+    float rough;
+    float many;    // how many they are
+};
+
+// The pixel that says which surface a block of 4 x 4 is of.
+int2 middle_of(int2 block)
+{
+    return block * 4 + 1;
+}
+
+bool of_one(float3 normal, float3 place, float z, float rough, float3 other, float zq, float rq)
+{
+    return zq > 0.0 && abs(dot(normal, other - place)) < 0.005 + 0.01 * z && abs(rq - rough) < 0.2;
+}
+
+// (`rms` holds the mean of the squares and nothing is divided by `many` until they are put together.)
+Block sum_of_four(int2 block)
+{
+    int2 middle = middle_of(block);
+    float4 t = normals_in.Load(int3(middle, 0));
+    Block b;
+    b.light = 0.0;
+    b.rms = 0.0;
+    b.normal = 0.0;
+    b.z = linear_depth(depth_in.Load(int3(middle, 0)));
+    b.place = b.z * ray_at(float2(middle) + 0.5);
+    b.rough = 1.0 - t.x;
+    b.many = 0.0;
+    float3 normal = oct24(t);
+    [branch] if (b.z > 0.0)
+    {
+        [loop] for (uint i = 0u; i < 16u; ++i)
+        {
+            int2 q = block * 4 + int2(i & 3u, i >> 2u);
+            float zq = linear_depth(depth_in.Load(int3(q, 0)));
+            t = normals_in.Load(int3(q, 0));
+            [branch] if (of_one(normal, b.place, b.z, b.rough, zq * ray_at(float2(q) + 0.5), zq, 1.0 - t.x))
+            {
+                float3 light = brought(q);
+                float v = most_of(light);
+                b.light += light;
+                b.rms += v * v;
+                b.normal += oct24(t);
+                b.many += 1.0;
+            }
+        }
+    }
+    return b;
+}
+
+Block mean_of(Block b)
+{
+    float many = max(b.many, 1.0);
+    b.light /= many;
+    b.rms = sqrt(b.rms / many);
+    b.normal = dot(b.normal, b.normal) > 1e-6 ? normalize(b.normal) : float3(0.0, 0.0, 1.0);
+    return b;
+}
+
+// They lie in two textures, those of 8 x 8 pixels right of those of 4 x 4: the light with rms; and in a word the depth, from bit 16 on how many (0 to 64), from
+// 23 on from which of its four a block of 8 x 8 has its place, from 25 on the roughness, and in another the normal.
+int2 large_at(int2 block)
+{
+    return int2(block.x + 2 * int((width + 7u) / 8u), block.y);
+}
+
+void keep_block(int2 at, Block b, uint corner)
+{
+    float2 flat = b.normal.xy / (abs(b.normal.x) + abs(b.normal.y) + abs(b.normal.z));
+    float2 folded = (1.0 - abs(flat.yx)) * (flat.xy >= 0.0 ? 1.0 : -1.0);
+    uint2 bits = uint2(round((b.normal.z < 0.0 ? folded : flat) * 32767.0 + 32767.0));
+    blocks_light[at] = float4(b.light, b.rms);
+    blocks_place[at] = uint2(f32tof16(b.z) | uint(b.many) << 16 | corner << 23 | uint(saturate(b.rough) * 127.0 + 0.5) << 25, bits.x | bits.y << 16);
+}
+
+Block kept_block(int2 block, bool large)
+{
+    int2 at = large ? large_at(block) : block;
+    float4 light = blocks_light[at];
+    uint2 words = blocks_place[at];
+    uint corner = (words.x >> 23) & 3u;
+    float2 flat = (float2(words.y & 0xffffu, words.y >> 16) - 32767.0) / 32767.0;
+    Block b;
+    b.light = light.rgb;
+    b.rms = light.a;
+    b.z = f16tof32(words.x & 0xffffu);
+    b.many = float((words.x >> 16) & 127u);
+    b.rough = float(words.x >> 25) / 127.0;
+    b.normal = float3(flat, 1.0 - abs(flat.x) - abs(flat.y));
+    float fold = saturate(-b.normal.z);
+    b.normal.xy += b.normal.xy >= 0.0 ? -fold : fold;
+    b.normal = normalize(b.normal);
+    b.place = b.z * ray_at(float2(middle_of(large ? block * 2 + int2(corner & 1u, corner >> 1) : block)) + 0.5);
+    return b;
+}
+
+// Before all else, a thread for each 8 x 8 pixels: its four blocks of 4 x 4, and what of them is of one surface with the fullest as one of 8 x 8.
+[numthreads(8, 8, 1)]
+void larp_rr_blocks(uint3 id : SV_DispatchThreadID)
+{
+    int2 tile = int2(id.xy);
+    if (tile.x * 8 >= int(width) || tile.y * 8 >= int(height))
+        return;
+    Block of[4];
+    uint i, first = 0u;
+    [loop] for (i = 0u; i < 4u; ++i)
+    {
+        int2 block = tile * 2 + int2(i & 1u, i >> 1);
+        of[i] = sum_of_four(block);
+        keep_block(block, mean_of(of[i]), 0u);
+        first = of[i].many > of[first].many ? i : first;
+    }
+    Block whole = of[first];
+    float3 normal = mean_of(whole).normal;
+    [loop] for (i = 0u; i < 4u; ++i)
+    {
+        [branch] if (i != first && of[i].many > 0.0 && of_one(normal, whole.place, whole.z, whole.rough, of[i].place, of[i].z, of[i].rough))
+        {
+            whole.light += of[i].light;
+            whole.rms += of[i].rms;
+            whole.normal += of[i].normal;
+            whole.many += of[i].many;
+        }
+    }
+    keep_block(large_at(tile), mean_of(whole), first);
 }
 
 // How far the rays of the pixels around went that ended near, in metres: the harmonic mean, so that where things touch nothing spreads.
@@ -800,72 +953,162 @@ float rays_way(int2 at, float z)
     return many > 0.0 ? many / sum : 0.0;
 }
 
+// What the looks of one pixel have found.
+struct Found
+{
+    float3 light;  // the sum of what the rays brought, each by its weight
+    float weights;
+    float squares; // of what each brought, by the brightest channel
+    float typical; // the same, but each only once by its weight
+    float4 tops;   // the four looks that brought most, falling
+};
+
+void add_to(inout Found f, float3 light, float weight, float squares, float typical)
+{
+    float v = weight * most_of(light);
+    f.light += weight * light;
+    f.weights += weight;
+    f.squares += squares;
+    f.typical += typical;
+    f.tops = v > f.tops.x ? float4(v, f.tops.xyz) : v > f.tops.y ? float4(f.tops.x, v, f.tops.yz) : v > f.tops.z ? float4(f.tops.xy, v, f.tops.z) : float4(f.tops.xyz, max(f.tops.w, v));
+}
+
+// As if so many rays had brought all of it, each as much.
+float rays_of(Found f)
+{
+    float all_light = most_of(f.light);
+    return all_light * all_light / max(f.squares, 1e-12);
+}
+
+// The mean, or less where it is from fewer rays than `enough`: up to `grain` of the surface's own light `seen` each of the brightest looks may show.
+float3 mean_light(Found f, float sure, float grain, float seen, float mirrors)
+{
+    float all_light = most_of(f.light), others = max(all_light - dot(f.tops, 1.0), 0.0);
+    float most = 4.0 * others / f.weights + grain * seen * f.weights / max(mirrors, 1e-4);
+    float held = others + dot(min(f.tops, most), 1.0);
+    return f.light / f.weights * lerp(held / max(all_light, 1e-12), 1.0, sure);
+}
+
 // `raw` is what the pixel's own ray brought, `share` how much of it the surface at `place` (from the eye) mirrors, `rest` all the other light of it.
 // In w how much of what comes out is the others', 0 where the surface is too smooth for that.
 float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 place, float z, float3 normal, float rough)
 {
     float away = rays_way(at, z), cone = rough * rough;
     float wide = CALM_CONE * cone * 0.5 * projection_x * float(width) * away / (z + away);
-    float reach = min(wide, float(height) / CALM_REACH);
-    if (!(reach > 0.5))
+    if (!(wide > 0.5))
         return float4(raw, 0.0);
     bool ground = normal.z > 0.7;
     float slant = saturate(abs(dot(normal, normalize(place))));
     slant = ground ? slant : max(slant, 0.5); // (Streaks on wet ground stay narrow; walls have more relief than their normals say.)
     float2 along = float2(dot(normal, camera_right), -dot(normal, camera_up)); // where the normal points in the picture
     along = dot(along, along) > 1e-6 ? normalize(along) : float2(1.0, 0.0);
-    float across = min(reach, max(reach * slant, 1.5)); // (Or the looks of a far street would all be in one column.)
     // (Another turn for each pixel, or the pattern of the looks would show around a bright ray.)
-    float first = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715)))) * 6.2831853;
-    float own = max(raw.x, max(raw.y, raw.z)), squares = own * own, weights = 1.0;
-    float mirrors = max(share.x, max(share.y, share.z)), seen = max(rest.x, max(rest.y, rest.z));
-    float narrow = 1.5 * reach * reach / (wide * wide), enough = ground ? 0.5 * CALM_SURE.y : CALM_SURE.y; // (On wet ground it is far lamps, and their streaks are to last.)
-    // As if so many rays had brought all of it, each as much.
-    float rays = 0.0, all_light = 0.0;
-    float3 sum = raw;
-    float4 tops = float4(own, 0.0, 0.0, 0.0); // the four that bring most, falling
-    uint looks = CALM_LOOKS;
-    [loop] for (uint i = 0u; i < looks; ++i)
+    float first = frac(52.9829189 * frac(dot(float2(at), float2(0.06711056, 0.00583715))));
+    float mirrors = most_of(share), seen = most_of(rest), enough = ground ? 0.5 * CALM_SURE.y : CALM_SURE.y; // (On wet ground it is far lamps, and their streaks are to last.)
+    Found found;
+    found.light = raw;
+    found.weights = 1.0;
+    found.squares = most_of(raw) * most_of(raw);
+    found.typical = found.squares;
+    found.tops = float4(most_of(raw), 0.0, 0.0, 0.0);
+    Found own = found;
+    uint i;
+    // Its plane is that of the block it lies in: a pixel's own normal has the relief of plaster or asphalt, and what is around would seem to be off its plane.
+    Block home = kept_block(at / 8, true);
+    float3 level = home.many >= 16.0 && of_one(home.normal, home.place, home.z, home.rough, place, z, rough) ? home.normal : normal;
+
+    float reach = min(wide, float(height) / CALM_REACH.y), across = min(reach, max(reach * slant, 1.5));
+    float narrow = 1.5 * reach * reach / (wide * wide);
+    uint usual = CALM_LOOKS;
+    {
+        // (`few`: the cone is narrower than the blocks. The four around only say whether there is anything to look for.)
+        bool few = reach < 2.0 * BLOCK_ACROSS.x, thin = !few && across < BLOCK_ACROSS.x, large = few || (thin ? 0.3 * reach : across) >= BLOCK_ACROSS.y;
+        bool alike = false;
+        float size = large ? 8.0 : 4.0, places = 0.0, asked = 0.0;
+        uint looks = few ? 4u : thin ? BLOCK_LOOKS_FIRST : uint(clamp(3.1416 * reach * across / (size * size), float(BLOCK_LOOKS_FIRST), float(BLOCK_LOOKS)));
+        [loop] for (i = 0u; i < looks && !alike; ++i)
+        {
+            float2 turn;
+            float part = thin ? (float(i) + first) / float(looks) : frac((float(i) + 0.5) * 0.7548777);
+            sincos(6.2831853 * (first + float(i) * 0.5698403), turn.y, turn.x);
+            turn *= float2(reach, across) * sqrt(part);
+            if (thin)
+            {
+                turn = float2(reach * (2.0 * part - 1.0), 0.0);
+                part = (2.0 * part - 1.0) * (2.0 * part - 1.0);
+            }
+            float2 q = float2(at) + 0.5 + turn.x * along + turn.y * float2(-along.y, along.x);
+            if (few)
+                q = float2(at) + 0.5 + float2(i & 1u ? 4.0 : -4.0, i & 2u ? 4.0 : -4.0);
+            [branch] if (all(q >= 0.0) && q.x < float(width) && q.y < float(height))
+            {
+                Block b = kept_block(int2(q / size), large);
+                float turned = max(1.0 - dot(b.normal, normal), 0.0) / (cone * cone);
+                asked += 1.0;
+                [branch] if (b.many > 0.0 && of_one(level, place, z, rough, b.place, b.z, b.rough) && 1.0 - dot(b.normal, level) < BLOCK_TURNED * cone * cone)
+                {
+                    float weight = exp(-narrow * part) * max(exp(-4.0 * turned), 0.05) * b.many;
+                    add_to(found, b.light, weight, weight * weight / b.many * b.rms * b.rms, weight * b.rms * b.rms);
+                    places += 1.0;
+                }
+            }
+            // Where the light comes from everywhere alike, or nobody would see the difference, the first few will do.
+            [branch] if (i + 1u == (few ? 4u : BLOCK_LOOKS_FIRST))
+            {
+                float bright = most_of(found.light), mean = bright / found.weights;
+                if (places < max(3.0, BLOCK_OF_ONE * asked))
+                    break;
+                alike = (found.typical / max(bright, 1e-12) - mean) * mirrors < BLOCK_ALIKE * (seen + mean * mirrors);
+            }
+        }
+        // (Along a line the blocks are wider than the cone. In a crease or beside an edge most are of something else, and the few left would show as squares.)
+        [branch] if (!few && places >= max(3.0, BLOCK_OF_ONE * asked) && (!thin || alike))
+        {
+            float rays = rays_of(found), shown = most_of(found.light) / found.weights * mirrors;
+            float uneven = shown / max(seen + shown, 1e-12) / sqrt(max(rays, 1e-6));
+            float sure = ground ? smoothstep(CALM_SURE.x, enough, rays) : 1.0 - smoothstep(BLOCK_UNEVEN.x, BLOCK_UNEVEN.y, uneven);
+            return float4(mean_light(found, sure, BLOCK_GRAIN, seen, mirrors), 1.0);
+        }
+        usual = alike ? BLOCK_LOOKS_FIRST : CALM_LOOKS;
+    }
+
+    // The pixels themselves, where the cone is narrow or the surface is.
+    reach = min(wide, float(height) / CALM_REACH.x);
+    across = min(reach, max(reach * slant, 1.5));
+    narrow = 1.5 * reach * reach / (wide * wide);
+    found = own;
+    float pixels = 3.1416 * reach * across;
+    usual = min(usual, uint(max(pixels, float(BLOCK_LOOKS_FIRST))));
+    uint looks = usual;
+    [loop] for (i = 0u; i < looks; ++i)
     {
         float2 turn;
-        float part = (float(i) + 0.5) / float(CALM_LOOKS);
-        sincos(first + float(i) * 2.399963, turn.y, turn.x);
+        float part = (float(i) + 0.5) / float(usual);
+        sincos(6.2831853 * first + float(i) * 2.399963, turn.y, turn.x);
         turn *= float2(reach, across) * sqrt(part);
         int2 q = at + int2(round(turn.x * along + turn.y * float2(-along.y, along.x)));
         [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height))
         {
             float zq = linear_depth(depth_in.Load(int3(q, 0)));
             float4 t = normals_in.Load(int3(q, 0));
-            float off = dot(normal, zq * ray_at(float2(q) + 0.5) - place);
             // How far their normals are apart, against the cone.
             float turned = max(1.0 - dot(oct24(t), normal), 0.0) / (cone * cone);
-            float weight = zq > 0.0 && abs(off) < 0.005 + 0.01 * z && abs(1.0 - t.x - rough) < 0.2 ? exp(-narrow * part) * max(exp(-4.0 * turned), 0.05) : 0.0;
-            float3 light = brought(q);
-            float v = weight * max(light.x, max(light.y, light.z));
-            sum += weight * light;
-            weights += weight;
-            squares += v * v;
-            tops = v > tops.x ? float4(v, tops.xyz) : v > tops.y ? float4(tops.x, v, tops.yz) : v > tops.z ? float4(tops.xy, v, tops.z) : float4(tops.xyz, max(tops.w, v));
+            [branch] if (of_one(level, place, z, rough, zq * ray_at(float2(q) + 0.5), zq, 1.0 - t.x))
+            {
+                float3 light = brought(q);
+                float weight = exp(-narrow * part) * max(exp(-4.0 * turned), 0.05), v = weight * most_of(light);
+                add_to(found, light, weight, v * v, v * most_of(light));
+            }
         }
-        [branch] if (i + 1u == looks)
-        {
-            all_light = max(sum.x, max(sum.y, sum.z));
-            rays = all_light * all_light / max(squares, 1e-12);
-            // (Not for what nobody sees.)
-            if (looks < CALM_MOST && rays < enough && wide * wide > reach * reach * float(CALM_MOST / CALM_LOOKS) && all_light * mirrors > 0.02 * seen * weights)
-                looks = CALM_MOST;
-        }
+        // (Not for what nobody sees.)
+        if (i + 1u == CALM_LOOKS && looks == CALM_LOOKS && rays_of(found) < enough && wide * wide > reach * reach * float(CALM_MOST / CALM_LOOKS) && most_of(found.light) * mirrors > 0.02 * seen * found.weights)
+            looks = CALM_MOST;
     }
     // (Close by, the looks are of a few pixels, and thin metal has few of its own: it shows nothing but what it mirrors, and would turn dark.)
-    float pixels = 3.1416 * reach * across;
-    pixels = lerp(pixels, min(pixels, weights), saturate(4.0 * mirrors - 0.6));
-    float sure = smoothstep(CALM_SURE.x, clamp(0.25 * pixels, 1.5, enough), rays);
-    float others = max(all_light - dot(tops, 1.0), 0.0);
-    float most = 4.0 * others / weights + CALM_GRAIN * seen * weights / max(mirrors, 1e-4);
-    float held = others + dot(min(tops, most), 1.0);
-    float3 calm = sum / weights * lerp(held / max(all_light, 1e-12), 1.0, sure);
+    pixels = lerp(pixels, min(pixels, found.weights), saturate(4.0 * mirrors - 0.6));
     // A rim or a wire has none of its own beside it.
-    float known = saturate(reach - 0.5) * saturate(2.0 * weights - 2.4);
+    float known = saturate(reach - 0.5) * saturate(2.0 * found.weights - 2.4);
+    float3 calm = mean_light(found, smoothstep(CALM_SURE.x, clamp(0.25 * pixels, 1.5, enough), rays_of(found)), CALM_GRAIN, seen, mirrors);
     return float4(lerp(raw, calm, known), known);
 }
 
