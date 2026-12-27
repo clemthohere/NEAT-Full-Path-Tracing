@@ -1,0 +1,128 @@
+# Parts of the city away from the test route, by day and in a rainy night. Some six minutes. Anything that looks wrong gets a scene of its own.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Of each place, four pictures from the same spot and a film of 30 frames on the way there: NAME-noon-paths (path tracing), NAME-noon, NAME-rain, NAME-rain-paths,
+# NAME-film. The places are those of survey.txt; the player falls to them from the air, and the camera stands near them.
+#   towers   high-rises and a motorway junction
+#   site     a raised road, a building site, industry
+#   hall     an old open hall, a stadium behind
+#   palms    a wide road with traffic and palms
+#   underpassunder motorway bridges
+# To look for in each pair: anything in one picture that the other does not have (a light, a shadow, a thing, a mirror image); black, white or coloured
+# pixels and squares; edges with a seam or a halo; leaves, grass and water with a pattern in them; things without a shadow or that float; ground far away
+# that flickers or stops. In the films (tools/films.py): what flashes. Films, some 40 MB each, go when they are judged.
+set path_tracing normal
+clock 12:00
+weather sunny
+set wet 0
+go towers -652 400 air:250 0
+camera near 0 0 4 2 0 60
+ready 90
+wait 6
+shot towers-noon-paths
+fly by 0 0 1.5 0 0 1
+film towers-film 30
+wait 1
+set path_tracing off
+wait 6
+shot towers-noon
+clock 22:00
+weather rain
+set wet 1
+wait 12
+shot towers-rain
+set path_tracing normal
+ready 60
+wait 8
+shot towers-rain-paths
+clock 12:00
+weather sunny
+set wet 0
+go site -1800 300 air:250 90
+camera near 0 0 4 -4 90 60
+ready 90
+wait 6
+shot site-noon-paths
+fly by 0 0 1.5 0 90 1
+film site-film 30
+wait 1
+set path_tracing off
+wait 6
+shot site-noon
+clock 22:00
+weather rain
+set wet 1
+wait 12
+shot site-rain
+set path_tracing normal
+ready 60
+wait 8
+shot site-rain-paths
+clock 12:00
+weather sunny
+set wet 0
+go hall -1200 1200 air:250 0
+camera near 0 0 4 -4 0 60
+ready 90
+wait 6
+shot hall-noon-paths
+fly by 0 0 1.5 0 0 1
+film hall-film 30
+wait 1
+set path_tracing off
+wait 6
+shot hall-noon
+clock 22:00
+weather rain
+set wet 1
+wait 12
+shot hall-rain
+set path_tracing normal
+ready 60
+wait 8
+shot hall-rain-paths
+clock 12:00
+weather sunny
+set wet 0
+go palms -2600 0 air:250 90
+camera near 0 0 3 -4 90 60
+ready 90
+wait 6
+shot palms-noon-paths
+fly by 0 0 1.5 0 90 1
+film palms-film 30
+wait 1
+set path_tracing off
+wait 6
+shot palms-noon
+clock 22:00
+weather rain
+set wet 1
+wait 12
+shot palms-rain
+set path_tracing normal
+ready 60
+wait 8
+shot palms-rain-paths
+clock 12:00
+weather sunny
+set wet 0
+go underpass -1500 -1800 air:250 0
+camera near 0 0 3 0 0 60
+ready 90
+wait 6
+shot underpass-noon-paths
+fly by 0 0 1.5 0 0 1
+film underpass-film 30
+wait 1
+set path_tracing off
+wait 6
+shot underpass-noon
+clock 22:00
+weather rain
+set wet 1
+wait 12
+shot underpass-rain
+set path_tracing normal
+ready 60
+wait 8
+shot underpass-rain-paths

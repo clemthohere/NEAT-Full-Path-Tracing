@@ -1,0 +1,92 @@
+# Water nobody has looked at closely yet, by day and after sunset. Some five minutes. Anything that looks wrong gets a scene of its own.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Of each place, four pictures from the same spot and a film of 30 frames on the way there: NAME-noon-paths (path tracing), NAME-noon, NAME-dusk, NAME-dusk-paths,
+# NAME-film. The places are those of survey.txt; the player falls to them from the air, and the camera stands near them.
+#   river    a planted terrace by the river, towers behind
+#   bridge   in the river under a drawbridge (the player swims)
+#   pond     a car park with pavilions, palms and a pond
+#   swamp    a river bank with reeds
+# To look for in each pair: anything in one picture that the other does not have (a light, a shadow, a thing, a mirror image); black, white or coloured
+# pixels and squares; edges with a seam or a halo; leaves, grass and water with a pattern in them; things without a shadow or that float; ground far away
+# that flickers or stops. In the films (tools/films.py): what flashes. Films, some 40 MB each, go when they are judged.
+set path_tracing normal
+clock 12:00
+weather sunny
+go river -300 -900 air:250 90
+camera near 0 0 4 -10 90 60
+ready 90
+wait 6
+shot river-noon-paths
+fly by 0 0 1.5 0 90 1
+film river-film 30
+wait 1
+set path_tracing off
+wait 6
+shot river-noon
+clock 18:20
+wait 12
+shot river-dusk
+set path_tracing normal
+ready 60
+wait 8
+shot river-dusk-paths
+clock 12:00
+weather sunny
+go bridge -1200 -300 air:250 0
+camera near 0 0 5 -8 0 60
+ready 90
+wait 6
+shot bridge-noon-paths
+fly by 0 0 1.5 0 0 1
+film bridge-film 30
+wait 1
+set path_tracing off
+wait 6
+shot bridge-noon
+clock 18:20
+wait 12
+shot bridge-dusk
+set path_tracing normal
+ready 60
+wait 8
+shot bridge-dusk-paths
+clock 12:00
+weather sunny
+go pond -4200 800 air:250 90
+camera near 0 0 4 -10 90 60
+ready 90
+wait 6
+shot pond-noon-paths
+fly by 0 0 1.5 0 90 1
+film pond-film 30
+wait 1
+set path_tracing off
+wait 6
+shot pond-noon
+clock 18:20
+wait 12
+shot pond-dusk
+set path_tracing normal
+ready 60
+wait 8
+shot pond-dusk-paths
+clock 12:00
+weather sunny
+go swamp -5400 4600 air:250 0
+camera near 0 0 4 -10 0 60
+ready 90
+wait 6
+shot swamp-noon-paths
+fly by 0 0 1.5 0 0 1
+film swamp-film 30
+wait 1
+set path_tracing off
+wait 6
+shot swamp-noon
+clock 18:20
+wait 12
+shot swamp-dusk
+set path_tracing normal
+ready 60
+wait 8
+shot swamp-dusk-paths

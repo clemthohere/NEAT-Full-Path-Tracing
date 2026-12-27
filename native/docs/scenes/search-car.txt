@@ -1,0 +1,73 @@
+# The player gets into a car that is parked in the street of the test route and drives, seen as in play from behind: nobody has looked at that closely.
+# Some four minutes. Which car is there differs from run to run; if none is near enough the player runs instead, which the first picture shows.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   in, off-in                 behind the wheel, standing
+#   drive, turn, off-...       on the way: paint, glass, chrome, wheels, the driver through the window
+#   night-drive, off-...       with headlights, on a wet road
+# To look for: trails behind the car and its wheels, its shadow that lags, dark or white glass, mirror images that jump, headlights that light nothing or
+# through things, specks on the road. In the films (tools/films.py): what flashes. They go when they are judged.
+clock 12:00
+weather sunny
+set path_tracing normal
+go street -663.5 -173.5 2.39 42
+ready 90
+wait 4
+button Y 0.4
+wait 6
+shot in
+trigger r 0.5
+wait 2
+shot drive
+film drive-film 30
+stick l 0.5 0
+wait 0.7
+shot turn
+stick l 0 0
+trigger r 0
+trigger l 0.6
+wait 2
+trigger l 0
+set path_tracing off
+go street-off -663.5 -173.5 2.39 42
+wait 4
+button Y 0.4
+wait 6
+shot off-in
+trigger r 0.5
+wait 2
+shot off-drive
+film off-drive-film 30
+stick l 0.5 0
+wait 0.7
+shot off-turn
+stick l 0 0
+trigger r 0
+trigger l 0.6
+wait 2
+trigger l 0
+clock 22:00
+weather rain
+set wet 1
+go street-night -663.5 -173.5 2.39 42
+wait 10
+button Y 0.4
+wait 6
+trigger r 0.5
+wait 2
+shot off-night-drive
+film off-night-film 30
+trigger r 0
+trigger l 0.6
+wait 2
+trigger l 0
+set path_tracing normal
+ready 60
+go street-night-paths -663.5 -173.5 2.39 42
+wait 6
+button Y 0.4
+wait 6
+trigger r 0.5
+wait 2
+shot night-drive
+film night-film 30
+trigger r 0

@@ -1,0 +1,113 @@
+# The country: trees, grass, sand and barns, early in the morning and at night. Some six minutes. Anything that looks wrong gets a scene of its own.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Of each place, four pictures from the same spot and a film of 30 frames on the way there: NAME-morning-paths (path tracing), NAME-morning, NAME-night, NAME-night-paths,
+# NAME-film. The places are those of survey.txt; the player falls to them from the air, and the camera stands near them.
+#   road     a country road with trucks
+#   stable   a riding stable, a red barn, paddocks
+#   barn     a cow barn, tyres on sheeting
+#   forest   a dense forest
+#   ring     a sandy ring, a meadow, a water tower
+# To look for in each pair: anything in one picture that the other does not have (a light, a shadow, a thing, a mirror image); black, white or coloured
+# pixels and squares; edges with a seam or a halo; leaves, grass and water with a pattern in them; things without a shadow or that float; ground far away
+# that flickers or stops. In the films (tools/films.py): what flashes. Films, some 40 MB each, go when they are judged.
+set path_tracing normal
+clock 7:00
+weather sunny
+go road -2600 1500 air:250 0
+camera near 0 0 3 -5 0 60
+ready 90
+wait 6
+shot road-morning-paths
+fly by 0 0 1.5 0 0 1
+film road-film 30
+wait 1
+set path_tracing off
+wait 6
+shot road-morning
+clock 22:00
+wait 12
+shot road-night
+set path_tracing normal
+ready 60
+wait 8
+shot road-night-paths
+clock 7:00
+weather sunny
+go stable -3600 2600 air:250 0
+camera near 0 0 3 -5 0 60
+ready 90
+wait 6
+shot stable-morning-paths
+fly by 0 0 1.5 0 0 1
+film stable-film 30
+wait 1
+set path_tracing off
+wait 6
+shot stable-morning
+clock 22:00
+wait 12
+shot stable-night
+set path_tracing normal
+ready 60
+wait 8
+shot stable-night-paths
+clock 7:00
+weather sunny
+go barn -5000 3300 air:250 90
+camera near 0 0 3 -5 90 60
+ready 90
+wait 6
+shot barn-morning-paths
+fly by 0 0 1.5 0 90 1
+film barn-film 30
+wait 1
+set path_tracing off
+wait 6
+shot barn-morning
+clock 22:00
+wait 12
+shot barn-night
+set path_tracing normal
+ready 60
+wait 8
+shot barn-night-paths
+clock 7:00
+weather sunny
+go forest -5600 1800 air:250 0
+camera near 0 0 3 -3 0 60
+ready 90
+wait 6
+shot forest-morning-paths
+fly by 0 0 1.5 0 0 1
+film forest-film 30
+wait 1
+set path_tracing off
+wait 6
+shot forest-morning
+clock 22:00
+wait 12
+shot forest-night
+set path_tracing normal
+ready 60
+wait 8
+shot forest-night-paths
+clock 7:00
+weather sunny
+go ring -1000 2600 air:250 90
+camera near 0 0 3 -5 90 60
+ready 90
+wait 6
+shot ring-morning-paths
+fly by 0 0 1.5 0 90 1
+film ring-film 30
+wait 1
+set path_tracing off
+wait 6
+shot ring-morning
+clock 22:00
+wait 12
+shot ring-night
+set path_tracing normal
+ready 60
+wait 8
+shot ring-night-paths
