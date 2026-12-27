@@ -823,7 +823,10 @@ the darker ones stands out, from 16 m on four times. Up to three such pixels are
 squares of 5 x 5, for a lamp or a raindrop is hundreds of times as bright as a dark wall. More of them, the sheen of a window that some of the rays find, are held to
 the limit and give some to those around, so that the sheen does not end where its rays get few. What is drawn in front of a wall is not known here: of rain the
 streaks stay, being lines, and single drops go.
-The mask that keeps single bright pixels from the denoiser is made from the held colour. `set dots` in a scene turns it off or tries other numbers;
+Until 27 December the mask that tells Ray Reconstruction to show a pixel as it is had those in it that are over 2.5 times as bright as their neighbours and white in the
+picture, as the old renderer has it. In a room those are the rays of the reflections that met a window: a whole wall sparkled while one walked. With path traced light,
+which never had that part of the mask, none did. So it has only the title's own masks now (`rrmask.rs`; `set bright_mask on` in a scene is the old way,
+`docs/scenes/sparks-walk.txt` shows both). `set dots` in a scene turns the holding off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 
 ### What smooth things mirror from near

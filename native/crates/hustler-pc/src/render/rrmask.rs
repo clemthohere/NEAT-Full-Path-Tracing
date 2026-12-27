@@ -10,7 +10,9 @@
 //! renderer's default `bias` mode, into `R8_UNORM` for
 //! `DLSS.Input.Bias.Current.Color.Mask`), where the firefly term protects
 //! isolated HDR spikes in the colour under the same spatial-contrast guard
-//! as the old pass. The pass runs on the `aside` list just before the
+//! as the old pass. That term is off in play ([`try_out`]): to the denoiser
+//! it says "show this pixel as it is", and the brightest pixels are rays of
+//! the reflections that met a window or a lamp. The pass runs on the `aside` list just before the
 //! evaluation ([`super::dlss::run`]), exactly as the guide decode does.
 //!
 //! Not ported from the old pass: its responsivity mode (`R16_FLOAT`,
@@ -56,6 +58,25 @@ const WRITE_MASK: u32 = 1 << 5;
 const SOURCE: &str = include_str!("../../shaders/rr_mask.hlsl");
 const ENTRY: &str = "larp_dlss_mask_combine";
 const TARGET: &str = "cs_5_1";
+
+/// Whether pixels far brighter than those around them are kept from the denoiser.
+static SPIKES: AtomicBool = AtomicBool::new(false);
+
+/// A scene's `set bright_mask`: `off` as in play, `on` as the old renderer had it.
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    let on = match value {
+        "on" => true,
+        "off" => false,
+        _ => return Err("it is on or off".into()),
+    };
+    SPIKES.store(on, Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: bright pixels are kept from the denoiser: {value}");
+    Ok(())
+}
+
+pub(crate) fn keeps_spikes() -> bool {
+    SPIKES.load(Relaxed)
+}
 
 /// The compiled pass, made on a thread of its own as in [`super::rrdecode`].
 struct Pass {

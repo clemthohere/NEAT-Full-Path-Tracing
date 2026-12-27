@@ -1673,9 +1673,9 @@ fn rr_dispatches(
             let reactive = input.reactive.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
             let transparency =
                 input.transparency.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
-            // The colour as the decode left it, for the single bright pixels it took out are not to be kept from the denoiser.
-            // (Path traced light is as noisy where it is bright as elsewhere: not past the denoiser for that.)
-            let colour = stuff.paths.is_none().then(|| turn_uav_to_srv(stuff.decoded.colour.as_raw()));
+            // (Bright pixels are noise as others are, whether the light is path traced or the reflections are rays: not past the denoiser for that. Where a scene
+            // asks for it: the colour as the decode left it, without the single ones it took out.)
+            let colour = (stuff.paths.is_none() && super::rrmask::keeps_spikes()).then(|| turn_uav_to_srv(stuff.decoded.colour.as_raw()));
             colour.iter().for_each(|t| turn(list, std::slice::from_ref(t)));
             let recorded = super::rrmask::record(
                 list,
