@@ -183,18 +183,9 @@ fn misty() -> u32 {
 /// Mirrors ask the last picture first, but where a scene says otherwise, to compare.
 static ASKED: AtomicBool = AtomicBool::new(true);
 
-/// Cells of the light cache that a wall goes through are taken apart, the same.
-static SPLIT: AtomicBool = AtomicBool::new(true);
-
-pub(crate) fn try_mirrors(value: &str) -> Result<(), String> {
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
     ASKED.store(asks(value).ok_or("it is on or off")?, Relaxed);
     tracing::info!("path tracing: mirrors ask the last picture: {value}");
-    Ok(())
-}
-
-pub(crate) fn try_cells(value: &str) -> Result<(), String> {
-    SPLIT.store(asks(value).ok_or("it is on or off")?, Relaxed);
-    tracing::info!("path tracing: cells that a wall goes through are taken apart: {value}");
     Ok(())
 }
 
@@ -507,6 +498,14 @@ pub(super) fn built(address: u64, frame: u64) {
     }
 }
 
+/// The near structure our rays go through, and that of the rays to the lamps, whose things they are to meet besides: mirrors and light that bounces
+/// miss skirting boards, thresholds and the like without them (`more` of `shaders/rays.hlsl`).
+pub(super) fn completed() -> Option<[u64; 2]> {
+    let near = SCENES.lock().unwrap_or_else(PoisonError::into_inner)[1];
+    let more = OF_LAMPS.load(Relaxed);
+    (running() && near != 0 && more != 0 && near != more).then_some([near, more])
+}
+
 /// The structure of the rays to the lamps, if it was built in this frame: what an older one names may be gone.
 pub(super) fn of_lamps(frame: u64) -> Option<u64> {
     static SAID: AtomicU64 = AtomicU64::new(0);
@@ -525,8 +524,7 @@ const MISTY: u32 = 1;
 const HALF: u32 = 2;
 const EARLY: u32 = 4;
 const SHOWN: u32 = 8;
-const SPLITS: u32 = 16;
-const OWN: u32 = 32;
+const OWN: u32 = 16;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
@@ -535,7 +533,7 @@ const WORDS: usize = 8;
 /// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them.
 fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
-    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(SPLIT.load(Relaxed), SPLITS) | if_(lamps, OWN);
+    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN);
     [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
 }
 
@@ -598,7 +596,7 @@ mod tests {
     #[test]
     fn the_words_are_the_usual_ones() {
         let w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | SPLITS | OWN]);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN]);
         assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");

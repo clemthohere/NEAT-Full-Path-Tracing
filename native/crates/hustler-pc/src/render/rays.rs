@@ -77,6 +77,11 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
+    /// With the instances of another besides its own.
+    pub(super) fn and(self, more: u32) -> Inputs {
+        Inputs { count: self.count + more, ..self }
+    }
+
     /// A structure rays go through without hitting anything.
     pub(super) fn of_nothing() -> Inputs {
         Inputs { kind: BOTTOM, flags: FAST_TRACE, count: 0, layout: 0, at: 0 }
@@ -279,13 +284,15 @@ pub(super) enum Program {
     Corners,
     Positions,
     Instances,
+    More,
 }
 
-const CODE: [&[u8]; 4] = [
+const CODE: [&[u8]; 5] = [
     include_bytes!("../../shaders/rays_triangles.dxil"),
     include_bytes!("../../shaders/rays_corners.dxil"),
     include_bytes!("../../shaders/rays_positions.dxil"),
     include_bytes!("../../shaders/rays_instances.dxil"),
+    include_bytes!("../../shaders/rays_more.dxil"),
 ];
 
 /// Since the start.
@@ -326,7 +333,7 @@ pub(crate) struct Rays {
     /// The stretch the engine deals out by itself.
     dealt: Mutex<Vec<(u64, u64)>>,
     pub(super) signature: ID3D12RootSignature,
-    programs: [ID3D12PipelineState; 4],
+    programs: [ID3D12PipelineState; 5],
     /// A structure with no instances, for programs whose own is not there.
     pub(super) nothing: u64,
     /// The bytes a structure without geometry takes.
@@ -446,7 +453,7 @@ impl Rays {
                 std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
                 made.map_err(err("a program for builds"))
             };
-            (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?])
+            (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?, make(CODE[4])?])
         };
         let structures = Field::new(device, mapper, SPAN, true)?;
         let pool = Field::new(device, mapper, POOL, false)?;

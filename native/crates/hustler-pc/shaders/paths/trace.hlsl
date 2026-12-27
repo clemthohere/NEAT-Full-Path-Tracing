@@ -22,8 +22,7 @@ cbuffer Settings : register(b0)
 #define HALF_OF_THEM (tune & 2u) // every other pixel rests while it still knows a way
 #define EARLY (tune & 4u)        // before the gather has counted the frame: glass.hlsl
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
-#define SPLITS (tune & 16u)      // cells that a wall goes through are looked for (cache.hlsli)
-#define OWN (tune & 32u)         // the title's own structure for rays to its lamps is there
+#define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
@@ -488,6 +487,27 @@ bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES, bool lamp = fa
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
     if (lamp && !clearOfOwn(o, d, tmin, tmax)) return false;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
+}
+// The rays' models are coarse: light that comes in flat along a surface ran into the next facet of that same surface, and
+// the side of a mattress was full of long dark spots. Right before a surface what lies nearly as it does counts as
+// itself; what stands on it does not. From where on all counts (below 0: something is in the way before that).
+#define FLAT 0.4        // light no steeper than this over the surface (a cosine)
+#define FLAT_REACH 0.06 // metres
+#define SAME_FACE 0.7   // how alike two faces lie
+float pastItself(float3 o, float3 d, float3 n)
+{
+    if (!isNear(o) || !(dot(d, n) < FLAT)) return gSkip;
+    float from = gSkip;
+    uint sees = gSees;
+    gSees = LAMP_SEES;
+    [loop] for (uint i = 0u; i < 4u && from < FLAT_REACH; i++)
+    {
+        Hit h = intersect1(1u, o, d, from, FLAT_REACH);
+        if (h.kind && !(h.shaped && dot(h.normal, n) > SAME_FACE)) { from = -1.0; break; }
+        from = h.kind ? h.t + 0.001 : FLAT_REACH;
+    }
+    gSees = sees;
+    return from < 0.0 ? from : max(from, FLAT_REACH);
 }
 // Whether the sun shines there. (Where the trees' pictures are not known their solid ones cast the shade.)
 bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? SUN_SEES : LAMP_SEES); }
@@ -1007,7 +1027,6 @@ void settings()
     world.Store(992, asuint(change));
     world.Store2(984, 0);
     world.Store4(OFF_CACHE, uint4(0u, 0u, world.Load2(OFF_CACHE)));
-    world.Store(OFF_CACHE + 16u, 0u);
     world.Store2(OFF_RAYS, uint2(0u, world.Load(OFF_RAYS)));
     Camera c = camera(gTick), k = camera(gTick ^ 1u);
     float moved = max(length(c.x - k.x) / length(c.x), max(length(c.y - k.y) / length(c.y), length(c.z - k.z) / length(c.z)));
@@ -1232,7 +1251,7 @@ void notes()
     [loop] for (uint j = 0; j < 72u; j++) dump.Store4(1024u + j * 16u, world.Load4(OFF_PATH + j * 16u));
     dump.Store4(2176u, world.Load4(OFF_CACHE));
     // What the air takes on a level way over 128 m and 1024 m.
-    dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), world.Load(OFF_CACHE + 16u)));
+    dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), 0u));
     dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), 0u, 0u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
     // Told once: the next ones may be of another place.

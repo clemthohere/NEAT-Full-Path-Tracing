@@ -689,9 +689,11 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without
   corners". It is marked when a structure is given back. With the crash record on (`LARP_D3D12_DRED=1`) each such instance is counted with its reason:
   there should be none.
+  With path traced light the list of the probes' near structure gets more behind its own: what the structure of the engine's rays to its lamps has within
+  some 35 m and it has not, skirting boards, thresholds and the like, some 500 things in a motel's room (`more` of `rays.hlsl`, `Recorder::completed`). A
+  thing is known by where it stands, to the last bit; how finely it is made differs. If there is no room for them the log says so and all is as before.
 * **Addresses as numbers.** The 13 programs that trace also read their structure's address (they compare it to tell what a hit is in). The word
   comes out of the same view (`Source::Address`).
-
 * **What an update needs** is remembered with the structure instead of asked of the driver again (some 320 updates a frame in the city). The line
   "structures" in the log says how long the recording threads took for them, and how much of that was the list's calls.
 
@@ -935,7 +937,8 @@ came from, and a cache of light by place.
   such a room is darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
   rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). Rays to lamps
   go through the engine's own structure for them as well, within 30 m (`clearOfOwn`, `paths::of_lamps`): it has skirting boards, thresholds and the like that
-  the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. What
+  the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. Light that
+  comes in flat ran into the next facet of the same coarse surface: within 6 cm what lies nearly as the surface does counts as itself (`pastItself`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
@@ -951,13 +954,9 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
-- **Light on both sides of a wall**: a cell of the light cache is 12.5 cm wide near the camera and more farther away, and knows one light. Where a wall goes
-  through it that was the room's or the sky's, whichever was asked for last, and rooms had pale patches along their ceilings. Each cell that gets new light
-  looks around itself with four short rays now (`noWall`, `cellsSettle`): it takes nothing from cells beside it that lie behind something solid, and if a wall is that
-  near it only says so, and the light there is kept in cells a quarter as wide (`CELL_FINE`, `cache.hlsli`). Up to 40 m away. The log has how many cells
-  were lit, asked for and split (`cells`); `set split_cells off` in a scene leaves it out (`paths-leaks.txt`).
-  A cell's rays start 12 mm before its place, but no farther than half way to what is right before it: from the underside of a bin or a paper roll they began
-  below the floor it stands on, and the floor mirrored a bin that glowed with the sky (`cellsAim`; `paths-foot.txt`).
+- **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
+  farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
+  mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
