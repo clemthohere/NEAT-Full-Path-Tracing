@@ -1,0 +1,50 @@
+# Path traced light at the speed of a car: the camera drives up the right lane of the street of the test route, 100 m in 5 s (72 km/h), and back, four
+# times over, with path tracing (-paths) and without, by day and on a wet road at night. The pictures are taken on the way, some 60 m from its start.
+# TO BE MEASURED: the frames' times in the 20 seconds after each line "the camera flies" that begins a set of four.
+#   LARP_SCENE_END=quit
+# What to look for: things that leave a trail, edges with noise behind what has just come into view, reflections that lag, light that comes late.
+empty on
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+camera -663 -173.7 3.9 -3 0
+wait 15
+ready 60
+wait 3
+fly -663 -73.7 3.9 -3 0 5
+fly -663 -173.7 3.9 -3 0 5
+fly -663 -73.7 3.9 -3 0 5
+fly -663 -173.7 3.9 -3 0 5
+fly -663 -73.7 3.9 -3 0 5
+wait 3
+shot drive
+set path_tracing normal
+camera -663 -173.7 3.9 -3 0
+ready 60
+wait 8
+fly -663 -73.7 3.9 -3 0 5
+fly -663 -173.7 3.9 -3 0 5
+fly -663 -73.7 3.9 -3 0 5
+fly -663 -173.7 3.9 -3 0 5
+fly -663 -73.7 3.9 -3 0 5
+wait 3
+shot drive-paths
+clock 22:00
+weather rain
+set wet 1
+camera -663 -173.7 3.9 -3 0
+wait 15
+ready 60
+fly -663 -73.7 3.9 -3 0 5
+fly -663 -173.7 3.9 -3 0 5
+fly -663 -73.7 3.9 -3 0 5
+wait 3
+shot night-drive-paths
+set path_tracing off
+camera -663 -173.7 3.9 -3 0
+wait 8
+fly -663 -73.7 3.9 -3 0 5
+fly -663 -173.7 3.9 -3 0 5
+fly -663 -73.7 3.9 -3 0 5
+wait 3
+shot night-drive

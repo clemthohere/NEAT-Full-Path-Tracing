@@ -1,0 +1,62 @@
+# Path traced light in rooms: the motel's room 06 and the bathrooms behind it, by day with the sun in the window and at night under their lamps, each
+# with path tracing (-paths) and without. Some four minutes.
+#   LARP_SCENE_END=quit
+# Where the rooms are was read off the list of what rays can hit (the building is turned by 29 degrees, its floor lies at z 65.81).
+#   room            from beside the window to the back; window: the other way, against the light
+#   bath, bath2     the basins and what is over them. White specks on their smooth walls: compare with and without
+# What to look for: is a room lit from where its light comes, and dark where none gets to; does the light of the lamps outside stay outside; mirrors;
+# patches or specks that boil. The world stands still between the two pictures of a pair.
+empty on
+go motel -5362.524 3485.619 66.743 -
+set path_tracing normal
+wait 2
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 15
+freeze on
+ready 60
+wait 3
+shot room
+set path_tracing normal
+ready 60
+wait 6
+shot room-paths
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 8
+shot window-paths
+set path_tracing off
+wait 6
+shot window
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 8
+shot bath
+set path_tracing normal
+ready 60
+wait 6
+shot bath-paths
+camera -5369.47 3480.82 67.41 -10 40 65
+wait 8
+shot bath2-paths
+set path_tracing off
+wait 6
+shot bath2
+freeze off
+clock 22:00
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 15
+freeze on
+ready 60
+wait 3
+shot night-room
+set path_tracing normal
+ready 60
+wait 6
+shot night-room-paths
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 8
+shot night-bath-paths
+set path_tracing off
+wait 6
+shot night-bath
