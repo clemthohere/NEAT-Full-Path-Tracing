@@ -1210,7 +1210,7 @@ float3 startBehind(float3 p, float3 n, float from, float deep, float3 lamp) { re
 // be outside ("before" towards the eye, "off" straight out), whether it belongs
 // to somebody, and whether the rays' scene has this surface at all: they start
 // right on it then, and what touches the ground is dark where it does.
-struct Outer { float before, off; bool person, found; };
+struct Outer { float before, off; bool person, found, solid; }; // "solid": and has it as no plant and without holes
 #define OUT_EYE 0.2
 #define OUT_UP 0.08
 #define OUT_THROUGH 0.95 // as far as "packOuter" can say
@@ -1230,7 +1230,13 @@ Outer outside(float3 p, float3 n, float3 back, float z)
         float before = eye - t;
         o.person = isPerson() && before < r;
         o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
-        if (o.found) { o.before = max(before, 0.0); return o; }
+        if (o.found)
+        {
+            uint head = recordWord(gBlocker, 0);
+            o.solid = !o.person && (head & 7u) != 3u && !(head & SEE_THROUGH) && !cutOut(head, gBlocker);
+            o.before = max(before, 0.0);
+            return o;
+        }
     }
     // Not where the picture has it. If the rays' walls stand farther into the room than those that are seen, this place
     // is in them, and rays from it ran up inside the wall and brought in the sky and the lamps next door: ceilings were
@@ -1308,11 +1314,11 @@ float building(float3 o, float3 d, float tmin, float tmax)
 // What "outside" found is kept beside the sun, for the passes after it.
 uint packOuter(Outer o)
 {
-    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 8192.0)), 8191u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
+    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | (o.solid ? IS_SOLID : 0u) | min(uint(ceil(o.before * 4096.0)), 4095u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
 }
 bool unpackOuter(uint v, out Outer o)
 {
-    o.before = float((v >> 16) & 8191u) / 8192.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
+    o.before = float((v >> 16) & 4095u) / 4096.0; o.solid = (v & IS_SOLID) != 0u; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
     o.off = float((v >> 8) & 255u) / 2048.0;
     return (v & 0x80000000u) != 0u;
 }

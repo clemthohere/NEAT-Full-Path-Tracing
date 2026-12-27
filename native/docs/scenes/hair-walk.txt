@@ -1,0 +1,71 @@
+# The player's hair while the player walks down a sunny street, under the title's own camera: are the strands softer with the even noise (render/even_noise.rs)
+# than with the title's own, and is there a net with the title's? Some two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   paths-, off-     with path traced light, without
+#   -net             the title's own noise
+#   -1, -2, -3       on the way (writing a picture holds the title up, after which Ray Reconstruction begins anew: so there is a while between two)
+#   -end             after standing for some seconds
+# (The first placement after the start walks another way: "warm" is that one.)
+empty on
+clock 12:00
+weather sunny
+set path_tracing normal
+go warm -652.87 -182.82 2.39 0
+ready 90
+wait 12
+stick l 0 0.5
+wait 2
+stick l 0 0
+go paths -652.87 -182.82 2.39 0
+wait 5
+stick l 0 0.5
+wait 2
+shot paths-1
+wait 1.7
+shot paths-2
+wait 1.7
+shot paths-3
+stick l 0 0
+wait 4
+shot paths-end
+set hair_noise off
+go paths-net -652.87 -182.82 2.39 0
+wait 5
+stick l 0 0.5
+wait 2
+shot paths-net-1
+wait 1.7
+shot paths-net-2
+wait 1.7
+shot paths-net-3
+stick l 0 0
+wait 4
+shot paths-net-end
+set hair_noise on
+set path_tracing off
+go off -652.87 -182.82 2.39 0
+ready 60
+wait 5
+stick l 0 0.5
+wait 2
+shot off-1
+wait 1.7
+shot off-2
+wait 1.7
+shot off-3
+stick l 0 0
+wait 4
+shot off-end
+set hair_noise off
+go off-net -652.87 -182.82 2.39 0
+wait 5
+stick l 0 0.5
+wait 2
+shot off-net-1
+wait 1.7
+shot off-net-2
+wait 1.7
+shot off-net-3
+stick l 0 0
+wait 4
+shot off-net-end

@@ -681,18 +681,26 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
 
 // ------------------------------------------------------------ every pixel's
 groupshared bool gsLeaf[9]; // whether this tile or one beside it has leaves
+// Or carpet or cloth with a material like that of leaves: light comes through and has the same place of its own, but they
+// are solid things. (Taken for plants their rays began up to HEDGE on: along the foot of a wall that was behind the wall.)
+groupshared bool gsSheet[9];
 groupshared uint gsMirrored, gsPeople; // what people of the tile mirror, all together; how many
 void leaves(uint2 group, uint lane)
 {
     if (lane >= 9u) return;
     int2 tile = int2(group) + int2(lane % 3u, lane / 3u) - 1, tiles = int2((gFull + 7u) / 8u);
-    gsLeaf[lane] = all(tile >= 0) && all(tile < tiles) && gTick - world.Load(OFF_LEAF + uint(tile.y * tiles.x + tile.x) * 4u) < 4u;
+    uint had = all(tile >= 0) && all(tile < tiles) ? world.Load(OFF_LEAF + uint(tile.y * tiles.x + tile.x) * 4u) : 0u;
+    bool any_ = had && gTick - (had >> 1) < 4u;
+    gsLeaf[lane] = any_ && (had & 1u); gsSheet[lane] = any_ && !(had & 1u);
 }
 struct Place
 {
     Pixel s, c;       // the surface; the varnish or the water on it
-    bool coat, leaf;
+    bool coat, leaf, sheet; // (a sheet: "gsSheet")
     float thin;       // how much light comes through from behind, but for leaves
+    bool cloth;       // of the kind that has a rule of its own for that ("throughCloth")
+    float3 through;   // in which colour; how much of what shines on the front is left then
+    float front;
     bool behind;      // whether what shines from behind is asked for: that, or a leaf
     bool coatRay;     // whether what is on top mirrors sharply enough for a ray
     bool velvet;      // whether that is the sheen of cloth
@@ -702,10 +710,20 @@ struct Place
 // How much light lampshades, frosted glass and thin cloth let through ("matter"):
 // for what is all around behind, and for a lamp there; and how much less then
 // comes back of what shines on the front. The title's own formulas.
+bool isCloth(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_CLOTH)) == (STUFF_VELVET | STUFF_CLOTH); }
+float3 throughCloth(uint stuff)
+{
+    uint at = OFF_CLOTH + (stuff >> 31 ? 0u : 32u);
+    float3 colour = asfloat(world.Load3(at)), how = asfloat(world.Load3(at + 16u));
+    float left = 1.0 - float((stuff >> 26) & 31u) / 31.0;
+    float3 e = exp2(-0.48089835 * lerp(how.y, how.z, left > 0.0 ? pow(left, how.x) : 0.0) / max(colour, 1e-4)), t = 0.75 * e * (e * e + 3.0);
+    return any(colour > 0.0) && all(isfinite(t)) ? t : 0.0;
+}
 float thinAt(uint index)
 {
     uint stuff = world.Load(stuffAt(index));
-    return ((stuff >> 23) & 7u) == (gTick & 7u) ? float(stuff >> 26) / 63.0 : 0.0;
+    if (((stuff >> 23) & 7u) != (gTick & 7u)) return 0.0;
+    return isCloth(stuff) ? (lum(throughCloth(stuff)) > 0.01 ? 1.0 : 0.0) : float(stuff >> 26) / 63.0;
 }
 bool thinEnough(float thin) { return thin > 0.05; }
 float throughOf(float thin)
@@ -729,9 +747,10 @@ Place place(uint2 id, uint index, uint4 g, float z)
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     s.person = outer.person;
     s.from = startOf(outer, s.p, s.g, s.back, z);
-    o.leaf = false;
-    [unroll] for (uint i = 0; i < 9u; i++) o.leaf = o.leaf || gsLeaf[i];
+    o.leaf = false; o.sheet = false;
+    [unroll] for (uint i = 0; i < 9u; i++) { o.leaf = o.leaf || gsLeaf[i]; o.sheet = o.sheet || gsSheet[i]; }
     o.leaf = o.leaf && !s.person;
+    o.sheet = o.sheet && !s.person && !o.leaf;
     // How much this place is among plants, evenly from tile to tile.
     float2 inTile = (float2(id & 7u) + 0.5) / 8.0 - 0.5;
     int2 step_ = int2(inTile.x < 0.0 ? -1 : 1, inTile.y < 0.0 ? -1 : 1);
@@ -746,7 +765,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     s.t = 0.0; s.much = 0.0;
     uint stuff = world.Load(stuffAt(index));
     if (((stuff >> 23) & 7u) != (gTick & 7u) || !(stuff >> 16)) stuff = 32u << 16;
-    float much = (float((stuff >> 16) & 63u) - 32.0) / 32.0;
+    float much = (float((stuff >> 16) & (stuff & STUFF_VELVET ? 62u : 63u)) - 32.0) / 32.0;
     if (much != 0.0)
     {
         float3 along = octDecode(float2(stuff & 255u, (stuff >> 8) & 255u) / 255.0);
@@ -757,7 +776,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
         }
     }
     s.slant = stretch(s, s.alpha, s.back);
-    s.even = s.person || o.leaf ? 0.0 : spreads(s.alpha, s.nv);
+    s.even = s.person || o.leaf || o.sheet ? 0.0 : spreads(s.alpha, s.nv);
     o.velvet = o.coat && (stuff & STUFF_VELVET);
     Pixel c = s;
     if (o.coat)
@@ -769,12 +788,15 @@ Place place(uint2 id, uint index, uint4 g, float z)
         if (c.nv < 0.02) { c.n = normalize(c.n + c.back * (0.02 - c.nv)); c.nv = max(dot(c.n, c.back), 0.02); }
         c.t = 0.0; c.much = 0.0;
         c.slant = stretch(c, c.alpha, c.back);
-        o.leaf = false;
+        o.leaf = false; o.sheet = false;
     }
     o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
-    o.thin = s.person || o.leaf || o.coatRay ? 0.0 : thinAt(index);
+    o.thin = s.person || o.leaf || o.sheet || o.coatRay ? 0.0 : thinAt(index);
     if (!thinEnough(o.thin)) o.thin = 0.0;
-    o.behind = o.leaf || o.thin > 0.0;
+    o.cloth = o.thin > 0.0 && isCloth(stuff);
+    o.through = o.cloth ? throughCloth(stuff) : throughOf(o.thin);
+    o.front = o.cloth ? 1.0 : frontOf(o.thin);
+    o.behind = o.leaf || o.sheet || o.thin > 0.0;
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
     o.one = s.rough >= (o.coat ? DULL_LEAST : ONE_FROM);
@@ -825,13 +847,13 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
             // Velvet glances all around: the light there does for it, lamps' and all.
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
-        else if (o.leaf) third = other * sqrt(shade) + lampBack;
+        else if (o.leaf || o.sheet) third = other * sqrt(shade) + lampBack;
         light *= shade;
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {
-            light += (other * sqrt(shade) + lampBack) * throughOf(o.thin);
-            lampLit *= frontOf(o.thin);
+            light += (other * sqrt(shade) + lampBack) * o.through;
+            lampLit *= o.front;
         }
         gleam = gleam * left + lampSpots;
         if (!s.person) { light += lampLit; lampLit = 0.0; }
@@ -843,7 +865,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
             gleam = third;
             rough = o.c.rough; nv = o.c.nv;
         }
-        else if (o.leaf) through = pack9(third * power);
+        else if (o.leaf || o.sheet) through = pack9(third * power);
         else if (s.person) through = pack9(lampLit * power);
         light *= power;
         gleam *= power / (o.velvet ? 1.0 : whole(rough, nv));

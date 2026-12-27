@@ -155,6 +155,7 @@ impl Kit {
                     ]
                 } else {
                     vec![
+                        raw(2, (0, 51), 13),
                         view(4, (0, 86), PLANE),
                         view(6, (0, 94), PLANE),
                         view(7, (0, 58), PLANE),
