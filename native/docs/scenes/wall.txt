@@ -10,6 +10,8 @@
 #   no-rr                    the engine's own smoothing: what the wall is to look like
 #   game-rays                as before, but what the picture itself shows is mirrored without a ray: other specks say it is the reflections
 #   moving, moving-play      time runs
+#   pan-specks, -play, -held right behind a turn of the camera by ten degrees in 24 frames: does what goes to the pixels around show as soft patches,
+#                            and are those gone where the light is only held down (held)?
 #   b-...                    the same in the bathroom beside it. night: its lamps, 22:00
 # Count, on painted walls and tiles: pixels over 1.5 times the median of the 15 x 15 around them. None are to be left in the -play ones beyond what no-rr
 # has. To stay within 2 of 100 from specks to play: the mean of the wall; and the lettering, the taps' glints, the edges of light as they are.
@@ -57,6 +59,163 @@ shot a-wide
 set dots off
 wait 4
 shot a-play
+set dots on
+camera -5371.75 3484.93 67.41 -9 188 65
+wait 2
+camera -5371.75 3484.93 67.41 -9 187.58 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 187.17 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 186.75 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 186.33 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.92 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.50 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.08 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 184.67 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 184.25 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.83 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.42 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.00 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 182.58 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 182.17 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 181.75 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 181.33 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.92 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.50 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.08 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 179.67 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 179.25 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.83 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.42 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.00 65
+wait 0.01
+shot a-pan-specks
+set dots off
+camera -5371.75 3484.93 67.41 -9 188 65
+wait 2
+camera -5371.75 3484.93 67.41 -9 187.58 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 187.17 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 186.75 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 186.33 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.92 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.50 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.08 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 184.67 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 184.25 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.83 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.42 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.00 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 182.58 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 182.17 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 181.75 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 181.33 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.92 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.50 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.08 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 179.67 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 179.25 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.83 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.42 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.00 65
+wait 0.01
+shot a-pan-play
+set dots 4 40 0
+camera -5371.75 3484.93 67.41 -9 188 65
+wait 2
+camera -5371.75 3484.93 67.41 -9 187.58 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 187.17 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 186.75 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 186.33 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.92 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.50 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 185.08 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 184.67 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 184.25 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.83 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.42 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 183.00 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 182.58 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 182.17 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 181.75 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 181.33 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.92 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.50 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 180.08 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 179.67 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 179.25 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.83 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.42 65
+wait 0.01
+camera -5371.75 3484.93 67.41 -9 178.00 65
+wait 0.01
+shot a-pan-held
+wait 3
 set dots on
 set reflection_rays game
 wait 5
