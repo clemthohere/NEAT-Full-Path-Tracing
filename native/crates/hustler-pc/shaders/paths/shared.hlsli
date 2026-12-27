@@ -247,8 +247,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // own (8); coats of paint (8); marks (8). Nothing else may be kept here: when
 // a counter shared the place of the coats, cars came out in any colour.
 #define OFF_WORN 10368u
-// For the log: what stands between a lamp and what is seen through glass ("betweenNote"), 16 x 64 bytes.
-#define OFF_BETWEEN 12480u
+// For the log: what light meets on its way to 16 places ("ask"), 16 x 64 bytes.
+#define OFF_MET 12480u
 // How pictures move over their surfaces: the matrices (8), the things that stand in
 // series (8, "series"), the seconds (4).
 #define OFF_MOVES 13904u

@@ -1169,38 +1169,6 @@ float3 onThisLamp(uint i, float3 p, float2 u)
     float r = min(max(f16tof32(g), LAMP_LEAST), 0.4 * d) * sqrt(type == 2u ? frac(u.x * 97.0) : u.x), phi = 6.28318530718 * u.y;
     return c + t * (r * cos(phi)) + k * (r * sin(phi));
 }
-// For the log: a row of its own for each key, as long as there are any left.
-bool newRow(uint first, uint size, uint many, uint key, out uint at)
-{
-    at = first;
-    [loop] for (uint i = 0; i < many; i++, at += size)
-    {
-        uint was = world.Load(at);
-        if (!was) world.InterlockedCompareExchange(at, 0u, key, was);
-        if (!was) return true;
-        if (was == key) return false;
-    }
-    return false;
-}
-// What stands between a lamp and what is seen through glass, from either side, for the log: a row for each
-// material ("told.rs", LARP_PATH_TELL).
-// "pane": what the picture is seen through there, if the rays' scene has it.
-void betweenNote(float3 o, float3 d, float far, bool free, bool known, uint4 pane)
-{
-    RayDesc r = { o, min(gSkip, 0.5 * far), d, far };
-    QUERY(RAY_FLAG_NONE) q;
-    q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, r);
-    WALK(q, 48u)
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return;
-    uint record = BLOCKER(q), row;
-    uint4 head = recordWord4(record, 0);
-    if (!newRow(OFF_BETWEEN, 64u, 16u, (1u + (head.x >> 22)) | (q.CommittedTriangleFrontFace() ? 0x10000u : 0u) | (free ? 0x20000u : 0u)
-        | (known ? 0x40000u : 0u) | (known && all(madeOf(record) == pane) ? 0x80000u : 0u), row)) return;
-    world.Store3(row + 4u, uint3(asuint(q.CommittedRayT()), asuint(far), q.CommittedInstanceID()));
-    world.Store4(row + 16u, head);
-    world.Store4(row + 32u, uint4(recordWord(record, 52), recordWord(record, 64), recordWord(record, 96), q.CommittedPrimitiveIndex()));
-    world.Store3(row + 48u, asuint(o + d * q.CommittedRayT() + gCam.position));
-}
 // What the eye looks through at this pixel, as far as it is solid for the rays: where the title drew glass
 // (in the last frame: a little off where the camera turns), before what is seen. "way": to a depth of 1.
 bool paneOf(uint index, float3 way, float z, out uint4 pane)
@@ -1260,8 +1228,6 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     float green = person ? 0.0 : lerp(lerp(gsLeaf[4], gsLeaf[uint(4 + step_.x)], inTile.x),
         lerp(gsLeaf[uint(4 + 3 * step_.y)], gsLeaf[uint(4 + 3 * step_.y + step_.x)], inTile.x), inTile.y);
     float hedged = max(0.004, HEDGE * green);
-    bool tell = second && ((index ^ gTick) & 63u) == 0u && all(world.Load2(OFF_GLASS + 16u) == gFull)
-             && (world.Load(OFF_GLASS + 256u + PIXELS * 4u + index * 8u) & 0xffffffu) != 0u;
     uint open = 0u, rays = 0u, asked = 0u; // 1: whether there is a pane, 2: there is
     uint4 pane = 0u;
     [loop] while (todo)
@@ -1298,11 +1264,94 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
             if ((asked & 2u) && all(madeOf(gStopped) == pane)) { free = clearThrough(pane, o, d, far); rays++; }
         }
         if (free) open |= 1u << k;
-        if (tell && k != 0u) betweenNote(o, d, far, free, (asked & 2u) != 0u, pane);
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
     if (WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 8u, sum, unused);
+}
+// For the log ("told.rs", LARP_PATH_ASK): what light has on its way to 16 places in the picture, four by two in each of
+// two parts of it. By day that from the sun, as "sunTrace" asks for it; at night that from the lamp that would light the
+// place the most if nothing were in its way.
+[RootSignature(RS)]
+[numthreads(8, 1, 1)]
+void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
+{
+    header();
+    loadLamps();
+    // (The words are others here: from where to where each part goes.)
+    uint2 part = group.x == 0u ? uint2(bounces, samples) : uint2(budget, leftOut);
+    uint row = OFF_MET + id.x * 64u;
+    float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
+    uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
+    uint index = at.y * gFull.x + at.x, w[16];
+    [unroll] for (uint c = 0; c < 16u; c++) w[c] = 0u;
+    uint4 g = world.Load4(OFF_FG + index * 16u);
+    float z = asfloat(g.x);
+    w[1] = at.x | at.y << 16;
+    if (second && z > 0.0 && z < FAR_FADE && gFull.x * gFull.y <= PIXELS)
+    {
+        float3 way = viewRay(at), p = way * z, n = unpackNormal(g.y), back = -normalize(p), s = asfloat(world.Load3(48));
+        bool sun = world.Load(60) != 0u;
+        Outer outer;
+        unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+        float3 o = startOf(outer, p, plane(int2(at), p, z, n), back, z), d = s;
+        float far = reach, skip = sun ? (outer.found && !outer.person ? 0.002 : 0.012 + 0.001 * z) : 0.004;
+        uint lamp = NO_LAMP;
+        if (!sun)
+        {
+            float most = 0.0;
+            [loop] for (uint i = 0; i < gCount; i++)
+            {
+                float3 l; float away;
+                float much = lum(lampLight(i, p, n, l, away));
+                if (much > most) { most = much; lamp = i; }
+            }
+            if (lamp != NO_LAMP)
+            {
+                float3 there = lampNear(lamp, p) - o;
+                d = normalize(there); far = max(length(there) - LAMP_GAP, 0.01);
+                w[2] = asuint(most * gCam.exposure);
+            }
+        }
+        w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8;
+        w[3] = f32tof16(z) | f32tof16(min(far, 60000.0)) << 16;
+        // The glass before it, and what the rays' scene has there.
+        uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
+        float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
+        float glass = near.x / ((near.y + 1.0) - asfloat(t.y));
+        if (all(world.Load2(OFF_GLASS + 16u) == gFull) && (t.x & 0xffffffu) && asfloat(t.y) > 0.0 && glass > 0.0) w[4] = f32tof16(min(glass, 60000.0));
+        RayDesc e = { float3(0.0, 0.0, 0.0), 0.1, way, max(z - 0.05, 0.11) };
+        QUERY(RAY_FLAG_NONE) eye;
+        eye.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, e);
+        WALKS(eye, 64u, solid(r, eye.CandidatePrimitiveIndex(), eye.CandidateTriangleBarycentrics()))
+        if (eye.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { w[4] |= f32tof16(eye.CommittedRayT()) << 16; w[5] = BLOCKER(eye) / 116u; }
+        w[6] = packNormal(d);
+        if (sun || lamp != NO_LAMP)
+        {
+            uint many = 0u;
+            float along = skip;
+            gSunRays = true;
+            if (sun)
+            {
+                float t0 = building(o, d, skip + 0.2 / max(abs(dot(n, d)), 0.1) + 8.5, far);
+                if (t0 >= 0.0) { w[7] = asuint(t0); w[8] = gBlocker / 116u | 0x40000000u; w[9] = recordWord(gBlocker, 0); many = 1u; }
+            }
+            [loop] for (; many < 3u && along < far; many++)
+            {
+                RayDesc b = { o, along, d, far };
+                QUERY(RAY_FLAG_NONE) q;
+                q.TraceRayInline(scene1, RAY_FLAG_NONE, sun ? 0xE5u : LAMP_SEES, b);
+                WALKS(q, 64u, sun ? stopsSun(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT())
+                                  : stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
+                if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+                w[7u + 3u * many] = asuint(q.CommittedRayT());
+                w[8u + 3u * many] = BLOCKER(q) / 116u | (q.CommittedTriangleFrontFace() ? 0x80000000u : 0u);
+                w[9u + 3u * many] = recordWord(BLOCKER(q), 0);
+                along = q.CommittedRayT() + 0.003;
+            }
+        }
+    }
+    [unroll] for (uint k = 0; k < 4u; k++) world.Store4(row + k * 16u, uint4(w[4u * k], w[4u * k + 1u], w[4u * k + 2u], w[4u * k + 3u]));
 }
 // What the lamps chosen give, those that are seen.
 // Where this pixel's light comes from: each part by how much it would bring to

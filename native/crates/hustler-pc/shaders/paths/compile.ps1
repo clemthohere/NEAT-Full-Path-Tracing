@@ -32,6 +32,7 @@ stages goOn goOn -DGOING
 stages settle settle
 stages choose choose
 stages look look
+stages ask ask
 stages mix mix
 stages evenFind evenFind
 stages even even

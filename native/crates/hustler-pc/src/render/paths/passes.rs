@@ -68,6 +68,7 @@ programs! {
     // From what they found to the light of each pixel.
     Choose "choose" None,
     Look "look" None,
+    Ask "ask" None,
     Mix "mix" None,
     EvenFind "evenFind" None,
     Even "even" None,
@@ -257,6 +258,7 @@ pub(crate) struct Run<'a> {
     /// The shading by programs the card puts in order.
     sorted: Option<&'a Sorted>,
     world: &'a World,
+    words: [u32; WORDS],
     /// The arguments of so many groups, 12 bytes: the card's own dispatch.
     indirect: &'a ID3D12CommandSignature,
     /// Called with the name of what comes next, for the card's clock.
@@ -310,7 +312,7 @@ impl<'a> Run<'a> {
             list.SetComputeRootShaderResourceView(7, scenes.scenes[1]);
             list.SetComputeRootUnorderedAccessView(8, scenes.places[1]);
         }
-        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, indirect, mark, full: groups(picture, 8) }
+        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, full: groups(picture, 8) }
     }
 
     /// Runs one beside what comes next: neither reads what the other writes.
@@ -421,6 +423,12 @@ impl<'a> Run<'a> {
             self.picture(Program::Choose);
             (self.mark)("paths: look");
             self.picture(Program::Look);
+            if let Some([[a, b], [c, d]]) = super::told::places() {
+                let [_, _, picks, _, _, near, reach, tune] = self.words;
+                self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune], 0);
+                self.go(Program::Ask, [2, 1, 1]);
+                self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
+            }
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");
             self.beside(Program::Fog, [16, 9, 6]);

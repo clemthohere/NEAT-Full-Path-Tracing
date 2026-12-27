@@ -804,9 +804,9 @@ came from, and a cache of light by place.
   them from behind (`fromBehind`), as the engine's own rays to its lamps do not. The glass of doors seems to have two sides, though: for what is seen through glass
   `paneOf` asks the rays' scene what stands where the engine drew that glass, and rays to the lamps go through all that is made of the same
   (`clearThrough`). From outside panes stay solid. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
-  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). With
-  `LARP_PATH_TELL=1` the log has a line "between a lamp and what is behind glass" for each material that stands there, whichever way it faces, and
-  whether it is the pane that is looked through (`pane_known`, `is_that_pane`).
+  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). What
+  light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
+  material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
   and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures. The sun's own
   traces run with the engine's filter instead of raw, as ours lays a ray of its own over them.
@@ -1043,7 +1043,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
 | `LARP_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
 | `LARP_PATH_HAZE=0` | what is mirrored lies in no haze |
-| `LARP_PATH_TELL=1` | the log says what stands between the lamps and what is seen through glass: material, side, place, and whether it is the pane itself |
+| `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
 | `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
