@@ -56,7 +56,9 @@ void begin()
     if (tick == 0u) tick = 2u;
     float2 size = asfloat(cbMain_d[1].xy);
     uint2 full = uint2(size + 0.5), last = world.Load2(16);
-    if (any(last != full)) tick = 1u;
+    // A picture of another size: nothing kept for its pixels is the last frame's any more. The clock never goes back: the light
+    // cache's cells keep the frame they were asked for last, and with that ahead of the clock they got no new light.
+    if (any(last != full)) tick += 16u;
     world.Store2(0, uint2(tick, MAGIC));
     world.Store2(16, full);
     float4 c8, c24, c68; float3 c40;
