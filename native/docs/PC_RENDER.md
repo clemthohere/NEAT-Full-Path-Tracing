@@ -958,7 +958,9 @@ came from, and a cache of light by place.
   the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. Light that
   comes in flat ran into the next facet of the same coarse surface: within 6 cm what lies nearly as the surface does counts as itself (`pastItself`). Rays
   through the engine's structure begin 3 cm away, for it has nothing else to tell a surface from itself, and along the foot of a wall a thin line stayed
-  lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). What
+  lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). Where
+  the structures have the wall some centimetres farther into the room than the picture, even that began inside of it. So the picture has a say first: a ray that
+  goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
