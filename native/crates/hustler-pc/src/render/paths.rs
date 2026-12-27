@@ -501,6 +501,34 @@ pub(super) fn built(all: &[u64], frame: u64) {
     }
 }
 
+/// How many things the engine's list for its rays to the lamps had last, how many before that number, and when it changed.
+#[derive(Default)]
+struct Had {
+    last: u32,
+    before: u32,
+    changed: u64,
+}
+
+impl Had {
+    /// Whether it is back to the number it had before the last one, within so few frames: things went and came back.
+    fn again(&mut self, count: u32, frame: u64) -> bool {
+        const FEW: u64 = 30;
+        if count == self.last {
+            return false;
+        }
+        let back = count == self.before && frame.wrapping_sub(self.changed) <= FEW;
+        *self = Had { last: count, before: self.last, changed: frame };
+        back
+    }
+}
+
+/// The engine builds this structure of so many instances: whether it is the one for its lamps, and things blink in it. Light and shadow do so then
+/// (a motel room by day, where the camera stood still).
+pub(super) fn blinks(to: u64, count: u32, frame: u64) -> bool {
+    static HAD: Mutex<Had> = Mutex::new(Had { last: 0, before: 0, changed: 0 });
+    to == OF_LAMPS.load(Relaxed) && HAD.lock().unwrap_or_else(PoisonError::into_inner).again(count, frame)
+}
+
 /// Whether a part of the light is left on: with `<switch>=0` it is off, to find what a fault comes from.
 fn is_on(known: &OnceLock<bool>, switch: &str) -> bool {
     *known.get_or_init(|| !std::env::var(switch).is_ok_and(|v| v.trim() == "0"))
@@ -628,6 +656,14 @@ mod tests {
         }
         // Eight bytes for each tile of 8 x 8, and some rows more, as the light's own buffer has them.
         assert!(4096 + Size::Large.pixels() / 8 + 8192 <= u64::from(TOLD_BYTES));
+    }
+
+    #[test]
+    fn what_goes_and_comes_back_is_noticed_and_what_only_changes_is_not() {
+        let mut had = Had::default();
+        let seen = |had: &mut Had, counts: &[(u64, u32)]| counts.iter().filter(|c| had.again(c.1, c.0)).count();
+        assert_eq!(seen(&mut had, &[(1, 2611), (2, 2611), (3, 2561), (4, 2561), (5, 2611), (6, 2611), (7, 2561)]), 2);
+        assert_eq!(seen(&mut had, &[(8, 2600), (9, 2610), (10, 2620), (50, 2610)]), 0);
     }
 
     #[test]

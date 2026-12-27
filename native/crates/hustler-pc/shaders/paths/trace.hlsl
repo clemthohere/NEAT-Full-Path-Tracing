@@ -219,9 +219,18 @@ uint4 recordWord4(uint record, uint at)
     return b.Load4(record + at + gRecordShift);
 }
 // The numbers of a triangle's corners, in the order the rays know them by. ("head": the record's first
-// four words. Of some things the first corner and the last change places.)
+// four words. Of some things the first corner and the last change places. Most lists are packed; that of some plants is
+// plain, three numbers a triangle, as the title's decals tell them apart: shaders/replace/1f1fbd86759b3da2.compute.hlsl.)
+#define TEXELS 12u // a buffer's texels, among the kinds of views (render/views.rs, `Kind`)
 uint3 corners(uint4 head, uint prim)
 {
+    uint plain = viewOf(head.w);
+    if (kindOf(plain) == TEXELS)
+    {
+        Buffer<uint> list = ResourceDescriptorHeap[NonUniformResourceIndex(plain)];
+        uint3 w = uint3(list.Load(3u * prim), list.Load(3u * prim + 1u), list.Load(3u * prim + 2u));
+        return (head.y & 64u) ? w.zyx : w;
+    }
     uint2 view = bytesOf(head.w, IS_CORNERS);
     if (view.x == NO_BYTES) world.Store2(OFF_WRONG + 72u, uint2(head.x, prim)); // whose has none, for the log
     uint slot = view.x, s = view.y;

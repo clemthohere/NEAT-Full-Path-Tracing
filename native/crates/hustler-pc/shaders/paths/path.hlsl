@@ -873,7 +873,8 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         InterlockedAdd(gsSum[2], uint(min(lum(light) / gLevel, 64.0) * 256.0));
         InterlockedAdd(gsSum[3], 1u);
     }
-    world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? 1.0 : 0.0));
+    // (On people 1, and how much of what is around gets to the place, for "skin".)
+    world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? 1.0 + saturate(shade) : 0.0));
     world.Store(OFF_THRU + index * 4u, through);
     world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam, away));
 }
@@ -891,7 +892,10 @@ void weighLevel()
 // ---------------------------------------------------------------------- skin
 // The light on people that came from around, not from the lamps, evened over
 // the few centimetres that skin and cloth would spread it anyway: a lone ray
-// that found something bright is no dot on a face.
+// that found something bright is no dot on a face. How much of it gets into each
+// fold and between the locks of hair is not evened: hair was one smooth patch then.
+#define FOLD_LEAST 0.05
+float3 unfolded(float4 light) { return light.rgb / max(light.w - 1.0, FOLD_LEAST); }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void skin(uint3 id : SV_DispatchThreadID)
@@ -907,8 +911,8 @@ void skin(uint3 id : SV_DispatchThreadID)
     float wide = clamp(0.03 * float(gFull.y) / max(2.0 * z * length(gCam.y), 1e-3), 2.0, 12.0);
     float turn = 6.28318530718 * float(hash32(index ^ hash32(gTick)) >> 8) / 16777216.0;
     float4 v[17];
-    float mean = lum(own.rgb), total = 1.0;
-    v[0] = float4(own.rgb, 1.0);
+    v[0] = float4(unfolded(own), 1.0);
+    float mean = lum(v[0].rgb), total = 1.0;
     [loop] for (uint i = 1u; i < 17u; i++)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
@@ -922,8 +926,8 @@ void skin(uint3 id : SV_DispatchThreadID)
         float same = saturate(dot(n, unpackNormal(f.y)));
         same *= same; same *= same;
         float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
-        v[i] = float4(c.rgb, w);
-        mean += w * lum(c.rgb); total += w;
+        v[i] = float4(unfolded(c), w);
+        mean += w * lum(v[i].rgb); total += w;
     }
     mean /= total;
     float even = 0.0;
@@ -932,7 +936,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     even /= total;
     float3 sum = 0;
     [loop] for (k = 0u; k < 17u; k++) sum += v[k].w * bounded(v[k].rgb, 4.0 * even);
-    world.Store(OFF_THRU + index * 4u, pack9(sum / total + unpack9(beside)));
+    world.Store(OFF_THRU + index * 4u, pack9(sum / total * max(own.w - 1.0, FOLD_LEAST) + unpack9(beside)));
 }
 
 // ---------------------------------------------------------------------- haze

@@ -258,6 +258,9 @@ impl Recorder {
             let there = jobs.iter().filter(|j| r.rays.at(j.to).is_some_and(|(_, built)| built.is_some()));
             r.views.structures_built(there.map(|j| (j.to, tops.contains(&j.to))));
             paths::built(&tops, r.rays.now());
+            if jobs.iter().any(|j| j.of.kind == TOP && paths::blinks(j.to, j.of.count, r.rays.now())) {
+                r.why("things that rays to the lamps can hit went and came back within some frames");
+            }
             if jobs.iter().any(|j| j.of.kind == TOP) {
                 self.micromaps();
             }
