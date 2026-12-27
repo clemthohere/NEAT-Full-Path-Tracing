@@ -26,6 +26,9 @@
 //!
 //! `LARP_SCENE_THINGS=<metres>` also writes to the log what the title makes and gives up within so many metres of the scene's place (`things.rs`).
 //!
+//! `LARP_SCENE_PACE=<frames a second>` lets the title have no more frames than that, from its start on: what it gives up after so many frames, and
+//! not after so much time, it gives up as late as on a console with 30.
+//!
 //! **Whoever sits there can take over at any time.** Pads, keys and mouse reach
 //! the title while a scene runs as they always do. From the first touch to ten
 //! seconds after the last one the scene lets go of the camera, of time and of
@@ -809,8 +812,28 @@ fn written(info: &larp_pe::ImageInfo) -> Vec<(usize, usize)> {
     info.sections.iter().filter(|s| s.characteristics & WRITTEN != 0).map(|s| (s.rva as usize, s.virtual_size as usize)).collect()
 }
 
+/// How long a frame is at least (`LARP_SCENE_PACE`).
+static PACE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+
+/// Waits on the title's update thread until the frame has been as long as it has to be.
+fn pace() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let (Some(&frame), Ok(mut last)) = (PACE.get(), LAST.lock()) else { return };
+    if let Some(left) = last.and_then(|last| frame.checked_sub(last.elapsed())) {
+        std::thread::sleep(left);
+    }
+    *last = Some(std::time::Instant::now());
+}
+
+/// What `LARP_SCENE_PACE` says, as the time of a frame.
+fn frame_time(text: &str) -> Option<Duration> {
+    let frames = text.trim().parse::<f64>().ok().filter(|n| (1.0..=1000.0).contains(n))?;
+    Some(Duration::from_secs_f64(1.0 / frames))
+}
+
 /// One tick on the title's script thread (`natives.rs`).
 fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
+    pace();
     let may_end = {
         let Ok(mut scene) = SCENE.try_lock() else { return };
         let Some(scene) = scene.as_mut() else { return };
@@ -888,6 +911,10 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
     if let Some(metres) = std::env::var("LARP_SCENE_THINGS").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|&m| m > 0.0) {
         let _ = WATCH.set((base, written(info), metres));
         tracing::info!("scene: what the title makes within {metres} m of each place is told (LARP_SCENE_THINGS)");
+    }
+    if let Some(frame) = std::env::var("LARP_SCENE_PACE").ok().as_deref().and_then(frame_time) {
+        let _ = PACE.set(frame);
+        tracing::info!("scene: a frame takes {frame:?} at least (LARP_SCENE_PACE)");
     }
     process_ms();
     tracing::info!(
@@ -987,6 +1014,12 @@ mod tests {
             }
         }
         panic!("the scene never ended");
+    }
+
+    #[test]
+    fn the_pace_is_a_number_of_frames_a_second() {
+        assert_eq!(frame_time(" 30 "), Some(Duration::from_nanos(33_333_333)));
+        assert!(["", "0", "-5", "fast", "NaN"].iter().all(|text| frame_time(text).is_none()));
     }
 
     #[test]
