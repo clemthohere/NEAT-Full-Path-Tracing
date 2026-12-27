@@ -488,6 +488,27 @@ bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES, bool lamp = fa
     if (lamp && !clearOfOwn(o, d, tmin, tmax)) return false;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
 }
+// The rays' models are coarse: light that comes in flat along a surface ran into the next facet of that same surface, and
+// the side of a mattress was full of long dark spots. Right before a surface what lies nearly as it does counts as
+// itself; what stands on it does not. From where on all counts (below 0: something is in the way before that).
+#define FLAT 0.4        // light no steeper than this over the surface (a cosine)
+#define FLAT_REACH 0.06 // metres
+#define SAME_FACE 0.7   // how alike two faces lie
+float pastItself(float3 o, float3 d, float3 n)
+{
+    if (!isNear(o) || !(dot(d, n) < FLAT)) return gSkip;
+    float from = gSkip;
+    uint sees = gSees;
+    gSees = LAMP_SEES;
+    [loop] for (uint i = 0u; i < 4u && from < FLAT_REACH; i++)
+    {
+        Hit h = intersect1(1u, o, d, from, FLAT_REACH);
+        if (h.kind && !(h.shaped && dot(h.normal, n) > SAME_FACE)) { from = -1.0; break; }
+        from = h.kind ? h.t + 0.001 : FLAT_REACH;
+    }
+    gSees = sees;
+    return from < 0.0 ? from : max(from, FLAT_REACH);
+}
 // Whether the sun shines there. (Where the trees' pictures are not known their solid ones cast the shade.)
 bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? SUN_SEES : LAMP_SEES); }
 // The sun is a disc: a way to some place of it. What is seen itself or in a mirror has

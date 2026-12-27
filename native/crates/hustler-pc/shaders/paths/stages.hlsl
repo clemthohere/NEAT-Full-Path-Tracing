@@ -1280,6 +1280,11 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         }
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
+        if (k > 0u && !person && !leaf && gSkip < FLAT_REACH && far > 2.0 * FLAT_REACH)
+        {
+            gSkip = pastItself(o, d, gn);
+            if (gSkip < 0.0) continue;
+        }
         if (clear(o, d, far, LAMP_SEES, k > 0u)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
