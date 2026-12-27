@@ -624,7 +624,11 @@ impl<'a> List<'a> {
 
     pub(crate) unsafe fn SetPipelineState1(&self, to: &ID3D12StateObject) {
         let to = Bare::of(to);
-        unsafe { self.tell(&[], move |l, _: &[u64]| to.with(|to| l.SetPipelineState1(to)), false) }
+        let set = move |l: &Api| {
+            to.with(|to| unsafe { l.SetPipelineState1(to) });
+            true
+        };
+        unsafe { self.draws_from_now(set) }
     }
 
     /// One call of `Barrier`, for memory and for textures.
