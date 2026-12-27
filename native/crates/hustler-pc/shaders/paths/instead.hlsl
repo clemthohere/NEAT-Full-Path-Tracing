@@ -54,7 +54,6 @@ bool bare(uint2 id, uint2 full)
 
 #ifdef LIGHT
 Texture2D<uint4> giFlags : register(t12, space2);
-Texture2D<uint4> sorts : register(t5, space2); // the title's stencil: 8 lets light through
 RWTexture2D<float4> lightFloat : register(u6, space2);
 RWTexture2D<float4> lightPacked : register(u7, space2);
 RWTexture2D<float4> thruPacked : register(u4, space2);
@@ -87,17 +86,10 @@ void putLight(uint3 id : SV_DispatchThreadID)
         world.InterlockedAdd(OFF_PATH + 448u, 1u);
     }
     if (empty) was = ours;
-    // What lets light through, and what lies under a varnish or water.
+    // What lies under a varnish, water or the sheen of cloth.
     if (giFlags.Load(int3(id.xy, 0)).y & 8u)
     {
         float3 behind = tight ? unpack9e5(asuint(thruPacked[id.xy].x)) : thruFloat[id.xy].rgb;
-        if (sorts.Load(int3(id.xy, 0)).y & 8u)
-        {
-            // (What is solid says so only where no plant was within the last frames: that is known by some of its pixels.)
-            uint tile = OFF_LEAF + ((id.y >> 3) * ((full.x + 7u) >> 3) + (id.x >> 3)) * 4u, had = world.Load(tile), now = world.Load(0), was;
-            bool solid = (world.Load(OFF_SUN + (id.y * full.x + id.x) * 4u) & IS_SOLID) != 0u;
-            if (!solid || !(had & 1u) || now - (had >> 1) >= 4u) world.InterlockedMax(tile, now << 1 | (solid ? 0u : 1u), was);
-        }
         uint v = skin ? 0xffffffffu : beside;
         // Not known before this frame: about what comes to its front.
         float3 far_ = v != 0xffffffffu ? unpack9e5(v) : cut() & 5u ? 0.6 * ours : behind;

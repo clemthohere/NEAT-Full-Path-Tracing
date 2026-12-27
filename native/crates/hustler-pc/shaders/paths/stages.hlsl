@@ -333,7 +333,6 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
 {
     header();
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    leaves(group.xy, lane);
     if (lane == 0u) { gsWant = 0u; gsAsked = 0u; gsHintPick[0] = gsHintPick[1] = 0xffffffffu; gsHint[0] = gsHint[1] = NO_HINT; }
     GroupMemoryBarrierWithGroupSync();
     uint index = id.y * gFull.x + id.x, n = 0u, at = 0u;
@@ -402,7 +401,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         }
         world.Store(OFF_HINTED + index * 4u, hinted);
         bool plants = !s.person && z < 150.0;
-        [loop] for (uint k = 0; k < count + (o.behind || o.coatRay ? 1u : 0u); k++)
+        [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
             uint kind = k == count ? (o.coatRay ? 3u : 2u) : k & 1u;
             if ((o.one && kind == 1u) || (kind == 0u && rest)) continue;
@@ -437,7 +436,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 if (go && kind == 0u && plants && among(s, s.from, d, rnd(), which))
                 {
                     seen = KNOWN;
-                    dones[k >> 1] = packFound(plantLight(which, o.leaf), 0.2, -d);
+                    dones[k >> 1] = packFound(plantLight(which), 0.2, -d);
                 }
             }
             else if (kind == 3u)
@@ -450,7 +449,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             }
             else
             {
-                // Through leaves, from behind.
+                // What comes through, from behind.
                 d = cosineSample(-s.n, rnd2());
                 go = dot(d, s.g) < 0.0;
             }
@@ -733,13 +732,11 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
+void settle(uint3 id : SV_DispatchThreadID)
 {
     header();
-    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    leaves(group.xy, lane);
-    GroupMemoryBarrierWithGroupSync();
-    if (all(group.xy == 0u) && lane == 0u)
+    if (gFull.x * gFull.y > PIXELS) return;
+    if (all(id.xy == 0u))
     {
         MARK(3u)
         world.Store(OFF_PATH + 400u, gTick);
@@ -829,12 +826,12 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(s, d), 4.0 * top); away += dist; }
         else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * top); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
-        else { other = bounded(came * (z < 150.0 && !o.cloth && !o.sheet ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
+        else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
     light /= float(many); gleam /= float(many); away /= float(many);
     // (the hint is done with: its place tells "evenFind" what was found here)
-    world.Store(OFF_HINTED + index * 4u, rest || s.person || o.leaf || !all(isfinite(light)) ? 0u : max(pack9(light * gCam.exposure), 1u));
+    world.Store(OFF_HINTED + index * 4u, rest || s.person || !all(isfinite(light)) ? 0u : max(pack9(light * gCam.exposure), 1u));
     if (rest && o.one) away = far;
     if (o.keep)
     {
@@ -1072,7 +1069,6 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
 {
     header();
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    leaves(group.xy, lane);
     loadLamps();
     if (lane == 0u) { gsZlo = 0x7f7fffffu; gsZhi = 0u; gsListed = 0u; gsNearN = 0u; gsFit = 0u; }
     if (lane < 8u) gsIn[lane] = 0u;
@@ -1185,7 +1181,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     float3 way = o.s.n, light = 0.0;
     float far = 0.0;
     if (o.keep) what = chooseWay(id.xy, index, o, CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), way, far, light);
-    [loop] for (uint side = 0; side < (o.behind ? 2u : 1u); side++)
+    [loop] for (uint side = 0; side < (o.thin > 0.0 ? 2u : 1u); side++)
     {
         Pixel s = o.s;
         if (side == 1u) { s.n = -s.n; s.g = -s.g; }
@@ -1214,13 +1210,10 @@ float3 onThisLamp(uint i, float3 p, float2 u)
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
+void look(uint3 id : SV_DispatchThreadID)
 {
     header();
-    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    leaves(group.xy, lane);
-    GroupMemoryBarrierWithGroupSync();
-    if (any(id.xy >= gFull)) return;
+    if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
     uint index = id.y * gFull.x + id.x;
     uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
@@ -1241,18 +1234,10 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     float3 from = startOf(outer, p, facing_, back, z);
     float under = 0.02 + 0.0014 * z, deep = -1.0;
-    bool leaf = false, sheet = false, person = outer.person;
-    [unroll] for (uint l = 0; l < 9u; l++) { leaf = leaf || gsLeaf[l]; sheet = sheet || gsSheet[l]; }
+    uint stuff = world.Load(stuffAt(index));
+    bool person = outer.person, coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
-    bool coat = (g.w >> 31) != 0u && !person;
-    leaf = leaf && !person && !coat;
-    bool two = leaf || (sheet && !person && !coat) || (!person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(world.Load(stuffAt(index)) & STUFF_VELVET)) && thinEnough(thinAt(index)));
-    float2 inTile = (float2(id.xy & 7u) + 0.5) / 8.0 - 0.5;
-    int2 step_ = int2(inTile.x < 0.0 ? -1 : 1, inTile.y < 0.0 ? -1 : 1);
-    inTile = abs(inTile);
-    float green = person ? 0.0 : lerp(lerp(gsLeaf[4], gsLeaf[uint(4 + step_.x)], inTile.x),
-        lerp(gsLeaf[uint(4 + 3 * step_.y)], gsLeaf[uint(4 + 3 * step_.y + step_.x)], inTile.x), inTile.y);
-    float hedged = max(0.004, HEDGE * green);
+    bool two = !person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(stuff & STUFF_VELVET)) && thinEnough(thinAt(index));
     uint open = 0u, rays = 0u;
     axes(gCam);
     [loop] while (todo)
@@ -1260,7 +1245,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         uint k = firstbitlow(todo);
         todo &= todo - 1u;
         float3 o = from, d, gn = facing_;
-        float far, skip = 0.004;
+        float far;
         if (k == 0u)
         {
             float length_ = f16tof32(c.y & 65535u);
@@ -1276,19 +1261,17 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
             float3 to = onThisLamp(a[slot] & 255u, p, spotFor(index, slot));
             if (behind)
             {
-                if (deep < 0.0) deep = leaf ? under : behindThin(p, facing_, under);
+                if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
                 o = startBehind(p, facing_, under, deep, to); gn = -facing_;
             }
             to -= o;
             float span = max(length(to), 1e-4);
             d = to / span; far = max(span - LAMP_GAP, 0.01);
-            skip = hedged;
         }
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
-        gSkip = skip;
-        bool plain = !person && !leaf;
-        if (k ? !(plain && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, skip, plain) : clear(o, d, far)) open |= 1u << k;
+        gSkip = 0.004;
+        if (k ? !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person) : clear(o, d, far)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
@@ -1367,9 +1350,8 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             // (What is thin has those behind it as well.)
             float back_ = 0.02 + 0.0014 * z, deep = back_;
             float3 front = o;
-            uint had = world.Load(OFF_LEAF + ((at.y >> 3) * ((gFull.x + 7u) >> 3) + (at.x >> 3)) * 4u);
-            uint sides = !outer.person && (thinEnough(thinAt(index)) || (had && !(had & 1u) && gTick - (had >> 1) < 4u)) ? 2u : 1u;
-            if (sides > 1u) deep = behindThin(p, around, back_);
+            uint sides = !outer.person && thinEnough(thinAt(index)) ? 2u : 1u;
+            if (sides > 1u) deep = behindThin(p, around, back_, isPlant(world.Load(stuffAt(index))));
             [loop] for (uint i = 0; i < gCount * sides; i++)
             {
                 uint m = i / sides;
@@ -1718,7 +1700,6 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     header();
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     if (lane < 4u) gsSum[lane] = 0u;
-    leaves(group.xy, lane);
     loadLamps();
     gFrom = 0.0; gLampsFrom = 0.0; gTells = ((id.x + 2u * id.y + gTick) & 3u) == 0u;
     if (lane == 0u) { gsMirrored = 0u; gsPeople = 0u; }
@@ -1778,20 +1759,20 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             cameFrom(s.n, s.n, lit);
         }
         if (!o.keep || !o.one) gleam = mirror.rgb / gCam.exposure;
-        // "even": all but people and leaves, whose light is not that of a surface.
-        if (!s.person && !o.leaf && all(isfinite(lit))) bounced = max(pack9(lit * gCam.exposure), 1u);
+        // "even": all but people.
+        if (!s.person && all(isfinite(lit))) bounced = max(pack9(lit * gCam.exposure), 1u);
         // Of this place or the next, each pixel by itself, as in "settle".
         uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
         float3 back;
         if (here != NO_HINT && cutKnown(here, back)) { lit += back; cameFrom(s.n, s.n, back); }
         shade_ = opened(int2(id.xy), s.n, wide, open);
-        shade_ = pow(max(shade_, 0.02), lerp(NARROW, 1.0, s.green));
+        shade_ = pow(max(shade_, 0.02), NARROW);
         float3 ahead = 0.0;
-        [loop] for (uint k = 0; k < (o.behind ? 2u : 1u); k++)
+        [loop] for (uint k = 0; k < (o.thin > 0.0 ? 2u : 1u); k++)
         {
             float3 lights = 0, spots = 0;
             if (k == 1u) s.n = -s.n;
-            lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.behind ? n : min(2u * n, 4u), o.coat && k == 0u, o.c, k == 0u, lights, spots, coatSpots);
+            lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.thin > 0.0 ? n : min(2u * n, 4u), o.coat && k == 0u, o.c, k == 0u, lights, spots, coatSpots);
             if (k == 0u) { lampLit = bounded(lights, 8.0 * top); lampSpots = bounded(spots, 32.0 * top); }
             else lampBack = bounded(lights, 8.0 * top);
             if (k == 0u) ahead = gLampsFrom;

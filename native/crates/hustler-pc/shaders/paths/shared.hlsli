@@ -44,19 +44,16 @@
 #define OFF_LIGHT (OFF_FG + PIXELS * 16u)
 // 8 bytes: what it mirrors, how far that is.
 #define OFF_GLOW (OFF_LIGHT + PIXELS * 8u)
-// Light on the far side of what lets it through (leaves), 4 bytes packed,
-// 0xffffffff where the title's stays; the tick each 8 x 8 tile last had some, times two, and
-// one more if any of it there is a plant: carpets and cloth have such a material too ("leaves").
+// What lies under a varnish, water or the sheen of cloth mirrors, 4 bytes packed; on people the
+// lamps' light. 0xffffffff where the title's stays.
 #define OFF_THRU (OFF_GLOW + PIXELS * 8u)
 // The sun: how much of it gets there, as the title keeps it (the root, 8 bits); above, how
 // far before the pixel its rays start to be outside of the simpler bodies of
-// the rays' scene (12 bits, 1/4096 m), 0x1000 if the surface is a solid thing of that scene,
-// 0x2000 if that scene has the surface, 0x4000 on somebody, 0x8000 known.
+// the rays' scene (12 bits, 1/4096 m), 0x2000 if that scene has the surface, 0x4000 on
+// somebody, 0x8000 known.
 #define OFF_SUN (OFF_THRU + PIXELS * 4u)
-#define IS_SOLID 0x10000000u
-#define OFF_LEAF (OFF_SUN + PIXELS * 4u)
 // The lamps taken out of the title's own lighting this frame: place, mark.
-#define OFF_GONE (OFF_LEAF + PIXELS / 16u)
+#define OFF_GONE (OFF_SUN + PIXELS * 4u)
 // The title's cloud shadow, 256 x 256 x 8 bytes.
 #define OFF_CLOUD (OFF_GONE + 4096u)
 #define CLOUD_N 256u
@@ -150,8 +147,10 @@ uint foundAt(uint i) { return OFF_RAYS + 64u + (RAYS + i) * 8u; }
 #define OFF_STUFF (OFF_RAYS + 64u + RAYS * 16u)
 // Cloth of the kind 19 is both, and light comes through by a rule of its own: STUFF_CLOTH beside STUFF_VELVET, the lowest bit of
 // how much rougher, and in place of how thin it is how thick (5 bits) and which of the two sorts (OFF_CLOTH).
+// Leaves and grass have neither, and STUFF_PLANT in place of the threads' way.
 #define STUFF_VELVET 0x400000u
 #define STUFF_CLOTH 0x10000u
+#define STUFF_PLANT 0xffffu
 uint stuffAt(uint index) { return OFF_STUFF + index * 4u; }
 // From where light comes, place by place (hints.hlsli): 16 bytes each (its key,
 // the tick it was last taught at, how much it knows, how open it is to the sky:
