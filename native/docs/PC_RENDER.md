@@ -550,6 +550,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     of the two always sees the other. A draw that finds none asks for it behind the same lock the state is taken away under.
   * A list does not hold on to the states set in it. One that was taken away goes when the card is through with all lists begun before that
     (`Submission::through`).
+  * One there was no memory for is asked for again by the draws that want it, ten seconds later and five times in all. What the card refuses for any other
+    reason it will always refuse: that is left out for good.
 * **`prepare.rs`: the step before play.** What is kept is of use to one driver only, so a first start and every new driver leave nothing. The start then has
   everything compiled that the engine is known to create, and shows a window (`panels/waiting.rs`): how far it is, how long that takes, and "Quit" for
   whoever does not want to wait. The game begins only when everything is compiled; what is done by then stays either way, and the next start goes on
