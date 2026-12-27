@@ -191,19 +191,27 @@ pub(crate) fn plain() -> Graphics {
     }
 }
 
-/// Every pipeline of the list at `path`. (The last one may have been cut short by the end of the run that wrote it: then it is left out.)
+/// Every pipeline of the list at `path`. (The last one may have been cut short by the end of the run that wrote it: then it is left out. So is all from
+/// the first one on that nobody can read.)
 pub(crate) fn pipelines(path: &Path) -> Result<Vec<Pipeline>, String> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     list(&data).map(|l| l.0)
 }
 
-/// The pipelines of a list, and how many of its bytes are whole.
+/// The pipelines of a list, and how many of its bytes are whole. (Of a file that was written while the PC lost its power Windows may have the length and
+/// not the last bytes: noughts stand there.)
 pub(super) fn list(data: &[u8]) -> Result<(Vec<Pipeline>, usize), String> {
     let mut r = Reader(data.strip_prefix(TAG).ok_or("not a list of pipelines")?);
     let (mut out, mut whole) = (Vec::new(), TAG.len());
     while !r.0.is_empty() {
         let Ok(record) = r.word().and_then(|len| r.take(len as usize)) else { break };
-        out.push(pipeline(record).map_err(|e| format!("pipeline {}: {e}", out.len()))?);
+        match pipeline(record) {
+            Ok(of) => out.push(of),
+            Err(why) => {
+                tracing::warn!("PC renderer: a list of pipelines is whole up to pipeline {} only: {why}", out.len());
+                break;
+            }
+        }
         whole += 4 + record.len();
     }
     Ok((out, whole))
@@ -320,6 +328,11 @@ fn a_list_cut_short_is_read_as_far_as_it_is_whole() {
         std::fs::write(&path, &file[..file.len() - cut]).unwrap();
         let read: Vec<u64> = pipelines(&path).unwrap().iter().filter_map(|p| p.compute).collect();
         assert_eq!(read, whole, "{cut} bytes short");
+    }
+    // Noughts behind the last one, in the place of what it says, and in the place of all of it.
+    for (noughts, instead_of, stay) in [(40, 0, 2), (11, 11, 1), (15, 15, 1)] {
+        let (read, whole) = list(&[&file[..file.len() - instead_of], &vec![0; noughts]].concat()).unwrap();
+        assert_eq!((read.len(), whole), (stay, TAG.len() + stay * 15), "{noughts} noughts");
     }
     std::fs::write(&path, b"something else").unwrap();
     assert!(pipelines(&path).is_err());
