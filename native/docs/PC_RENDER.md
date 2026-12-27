@@ -789,6 +789,16 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+### The light from all around
+
+Light that comes from everywhere (`2dc364df5d3278b8` takes it from the title's probes, `117143a278e9a631` says how much a pixel sees of what is around it)
+is noise in one frame, and `34fb51b8a0312e82` mixes it with that of up to 15 frames before. Nothing smooths it behind that. The title takes the history away
+where a pixel's occlusion differs from the last frame's, for things that move. But beside a pole, along a window's frame, at a curtain's side, one frame's
+occlusion is off by as much as that test looks for: in a frozen room the history was 15 frames long on open walls and 1 to 10 there, and that light changed by
+half from frame to frame beside the shower's pole. In the shade nothing else lights a surface, so all of it flashed. While Ray Reconstruction makes the picture,
+a word of ours (`steady_light.rs`) has the program ask the occlusion's smoothed cells of 8 x 8 pixels instead, and look around for a surface it does not find
+where it was. `set steady_light off` in a scene is the title's way, `LARP_STEADY_LIGHT=0` always.
+
 ### Single bright pixels
 
 Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
@@ -1056,6 +1066,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_SECONDARY_MIP_BIAS=0` | what the engine asks for while the picture is enlarged is not looked at (textures a level or two too soft) |
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
+| `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |

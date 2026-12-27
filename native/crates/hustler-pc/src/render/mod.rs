@@ -111,6 +111,7 @@ pub(crate) mod slow;
 pub(crate) mod space;
 mod spared;
 mod start;
+pub(crate) mod steady_light;
 mod stock;
 pub(crate) mod submit;
 pub(crate) mod targets;
