@@ -1377,7 +1377,7 @@ pub(crate) fn run(list: &ID3D12GraphicsCommandList7, input: &Inputs) -> Result<(
 /// What an attempt needs beyond the common pictures; `None`, said once: it is not to be had.
 fn rr_stuff(input: &Inputs) -> Option<RrStuff> {
     let device = super::card::get().map(|c| c.device.clone());
-    let paths = super::paths::guides();
+    let paths = super::paths::guides(input.render);
     let made = device
         .ok_or_else(|| RrFail::Transient("DLSS: there is no device yet".into()))
         .and_then(|device| {

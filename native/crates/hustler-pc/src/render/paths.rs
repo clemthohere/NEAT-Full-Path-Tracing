@@ -357,11 +357,14 @@ pub(crate) struct Guides {
     pub(crate) quick: f32,
 }
 
-pub(crate) fn guides() -> Option<Guides> {
+/// `render`: the size of the picture. In the first frame of a larger one the buffer may still be the one for the smaller: the decode writes a place for each
+/// pixel, and nothing but this keeps it from going on behind the buffer's end.
+pub(crate) fn guides([w, h]: [u32; 2]) -> Option<Guides> {
     if !running() || WHOLE.load(Relaxed) & MIRRORS == 0 {
         return None;
     }
-    Some(Guides { world: world()?, relief: if ENLARGED.load(Relaxed) { 1.0 } else { 0.0 }, quick: 0.5 })
+    let world = world().filter(|world| u64::from(w) * u64::from(h) <= world.size.pixels())?;
+    Some(Guides { world, relief: if ENLARGED.load(Relaxed) { 1.0 } else { 0.0 }, quick: 0.5 })
 }
 
 /// What a dispatch of the engine's is to ours.
