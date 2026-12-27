@@ -45,13 +45,15 @@
 // 8 bytes: what it mirrors, how far that is.
 #define OFF_GLOW (OFF_LIGHT + PIXELS * 8u)
 // Light on the far side of what lets it through (leaves), 4 bytes packed,
-// 0xffffffff where the title's stays; the tick each 8 x 8 tile last had some.
+// 0xffffffff where the title's stays; the tick each 8 x 8 tile last had some, times two, and
+// one more if any of it there is a plant: carpets and cloth have such a material too ("leaves").
 #define OFF_THRU (OFF_GLOW + PIXELS * 8u)
 // The sun: how much of it gets there, as the title keeps it (the root, 8 bits); above, how
 // far before the pixel its rays start to be outside of the simpler bodies of
-// the rays' scene (13 bits, 1/16384 m), 0x2000 if that scene
-// has the surface, 0x4000 on somebody, 0x8000 known.
+// the rays' scene (12 bits, 1/4096 m), 0x1000 if the surface is a solid thing of that scene,
+// 0x2000 if that scene has the surface, 0x4000 on somebody, 0x8000 known.
 #define OFF_SUN (OFF_THRU + PIXELS * 4u)
+#define IS_SOLID 0x10000000u
 #define OFF_LEAF (OFF_SUN + PIXELS * 4u)
 // The lamps taken out of the title's own lighting this frame: place, mark.
 #define OFF_GONE (OFF_LEAF + PIXELS / 16u)
@@ -146,7 +148,10 @@ uint foundAt(uint i) { return OFF_RAYS + 64u + (RAYS + i) * 8u; }
 // Of velvet that is not woven too, the colour it glances off with, 5:6:5, instead
 // of the threads' way.
 #define OFF_STUFF (OFF_RAYS + 64u + RAYS * 16u)
+// Cloth of the kind 19 is both, and light comes through by a rule of its own: STUFF_CLOTH beside STUFF_VELVET, the lowest bit of
+// how much rougher, and in place of how thin it is how thick (5 bits) and which of the two sorts (OFF_CLOTH).
 #define STUFF_VELVET 0x400000u
+#define STUFF_CLOTH 0x10000u
 uint stuffAt(uint index) { return OFF_STUFF + index * 4u; }
 // From where light comes, place by place (hints.hlsli): 16 bytes each (its key,
 // the tick it was last taught at, how much it knows, how open it is to the sky:
@@ -259,8 +264,12 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // How pictures move over their surfaces: the matrices (8), the things that stand in
 // series (8, "series"), the seconds (4), the tick of the series (4).
 #define OFF_MOVES 13904u
-// For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes).
+// For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes),
+// then the head and the triangle of a thing without a list of corners.
 #define OFF_WRONG 13952u
+// How light gets through cloth of the title's kind 19 ("cloth", gather.hlsl): for each of the two sorts there can be at a time
+// 32 bytes, the colour that is left and how thickness counts.
+#define OFF_CLOTH 14032u
 #define SKY_N 32u
 #define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;

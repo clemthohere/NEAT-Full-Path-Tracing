@@ -72,7 +72,8 @@ uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 #define IS_LIST 8u    // a list of a thing's own: paints, marks, colours
 bool looked(bool so, uint slot, uint as)
 {
-    if (!so && slot != 0u && slot < NOTHING)
+    // (The first ones are the title's own views of nothing, of each kind one: it names them where a thing has none.)
+    if (!so && slot >= 16u && slot < NOTHING)
     {
         uint times;
         world.InterlockedAdd(OFF_WRONG + as * 8u, 1u, times);
@@ -222,6 +223,7 @@ uint4 recordWord4(uint record, uint at)
 uint3 corners(uint4 head, uint prim)
 {
     uint2 view = bytesOf(head.w, IS_CORNERS);
+    if (view.x == NO_BYTES) world.Store2(OFF_WRONG + 72u, uint2(head.x, prim)); // whose has none, for the log
     uint slot = view.x, s = view.y;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint2 h = b.Load2(s);
@@ -1183,12 +1185,32 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
     return q.CommittedRayT();
 }
 bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
+// How far behind something thin a ray to a lamp there begins. The title's leave 10 cm behind what is seen: right behind a
+// curtain its own folds are in the way, and it stayed dark with the lamps of the street behind it. But here what else lies
+// on that stretch counts: before a wall it stays "from", and the wall keeps the light out.
+#define THIN_DEEP 0.1
+float behindThin(float3 p, float3 n, float from)
+{
+    if (!isNear(p) || !(from < THIN_DEEP)) return from;
+    uint own = block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.04 + from) >= 0.0 ? gBlocker : ~0u;
+    float at = from;
+    [loop] for (uint i = 0u; i < 4u; i++)
+    {
+        float t = block(1u, LAMP_SEES, p, -n, at, THIN_DEEP + 0.02);
+        if (t < 0.0) return THIN_DEEP;
+        if (gBlocker != own) return from;
+        at = t + 0.002;
+    }
+    return from;
+}
+// (Never past the lamp itself: a shade hangs right around its bulb.)
+float3 startBehind(float3 p, float3 n, float from, float deep, float3 lamp) { return p - n * clamp(0.5 * dot(p - lamp, n), from, deep); }
 // Things in the rays' scene are simpler than in the picture: they stand a
 // little before or behind it. How far before the pixel its rays must start to
 // be outside ("before" towards the eye, "off" straight out), whether it belongs
 // to somebody, and whether the rays' scene has this surface at all: they start
 // right on it then, and what touches the ground is dark where it does.
-struct Outer { float before, off; bool person, found; };
+struct Outer { float before, off; bool person, found, solid; }; // "solid": and has it as no plant and without holes
 #define OUT_EYE 0.2
 #define OUT_UP 0.08
 #define OUT_THROUGH 0.95 // as far as "packOuter" can say
@@ -1208,7 +1230,13 @@ Outer outside(float3 p, float3 n, float3 back, float z)
         float before = eye - t;
         o.person = isPerson() && before < r;
         o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
-        if (o.found) { o.before = max(before, 0.0); return o; }
+        if (o.found)
+        {
+            uint head = recordWord(gBlocker, 0);
+            o.solid = !o.person && (head & 7u) != 3u && !(head & SEE_THROUGH) && !cutOut(head, gBlocker);
+            o.before = max(before, 0.0);
+            return o;
+        }
     }
     // Not where the picture has it. If the rays' walls stand farther into the room than those that are seen, this place
     // is in them, and rays from it ran up inside the wall and brought in the sky and the lamps next door: ceilings were
@@ -1286,11 +1314,11 @@ float building(float3 o, float3 d, float tmin, float tmax)
 // What "outside" found is kept beside the sun, for the passes after it.
 uint packOuter(Outer o)
 {
-    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 8192.0)), 8191u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
+    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | (o.solid ? IS_SOLID : 0u) | min(uint(ceil(o.before * 4096.0)), 4095u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
 }
 bool unpackOuter(uint v, out Outer o)
 {
-    o.before = float((v >> 16) & 8191u) / 8192.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
+    o.before = float((v >> 16) & 4095u) / 4096.0; o.solid = (v & IS_SOLID) != 0u; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
     o.off = float((v >> 8) & 255u) / 2048.0;
     return (v & 0x80000000u) != 0u;
 }

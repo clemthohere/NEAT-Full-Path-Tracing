@@ -1,0 +1,37 @@
+# The first moments behind a jump into a room, frame by frame: how long are walls full of coloured glints and hair is dark, before Ray Reconstruction and the
+# title's own light have come together? With path tracing off and on. Some two minutes, 240 MB in films: delete them when they are judged.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+#   room, bath              45 frames from the first one behind the jump; -late: three frames ten seconds later, what they are to look like
+#   paths-room, paths-bath  the same with path tracing
+# Count, on painted walls: pixels over 1.5 times the median of the 15 x 15 around them, frame by frame; and the mean of the player's hair.
+clock 22:00
+weather sunny
+set path_tracing off
+go bath -5364.28 3483.23 65.85 119
+ready 60
+wait 12
+go room -5366.82 3487.82 65.85 119
+film room 45 1
+wait 10
+film room-late 3 1
+wait 1
+shot room-end
+go bath -5364.28 3483.23 65.85 119
+film bath 45 1
+wait 10
+film bath-late 3 1
+wait 1
+set path_tracing normal
+ready 60
+wait 10
+go room -5366.82 3487.82 65.85 119
+film paths-room 45 1
+wait 10
+film paths-room-late 3 1
+wait 1
+shot paths-room-end
+go bath -5364.28 3483.23 65.85 119
+film paths-bath 45 1
+wait 10
+film paths-bath-late 3 1
+wait 1

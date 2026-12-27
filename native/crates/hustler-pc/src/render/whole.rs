@@ -32,7 +32,7 @@ const PIECE: u64 = 4 << 20;
 const FRAMES: u32 = 8;
 /// So often in a row something is not the same before the log has it.
 const SURE: u32 = 3;
-/// Lines of the log for each kind of thing.
+/// Lines of the log for each kind of thing. (`=all`: as many as there are.)
 const TOLD: usize = 48;
 /// Bytes that differ with fewer than so many equal ones between them are one stretch.
 const GAP: usize = 64;
@@ -42,9 +42,41 @@ const STRETCHES: usize = 256;
 const PLACES: u32 = 2048;
 const LATER: u32 = 20;
 
+/// Whether it is wanted: how many lines, and whether it waits for a scene to begin it (`=1,later`, `set check on`), so that all that is loaded before
+/// goes at its usual pace.
+fn asked() -> Option<(usize, bool)> {
+    static ASKED: OnceLock<Option<(usize, bool)>> = OnceLock::new();
+    *ASKED.get_or_init(|| asked_by(&std::env::var("LARP_PC_RENDER_CHECK").ok()?))
+}
+
+fn asked_by(value: &str) -> Option<(usize, bool)> {
+    let value = value.trim();
+    let (lines, later) = value.strip_suffix(",later").map_or((value, false), |lines| (lines, true));
+    match lines {
+        "1" => Some((TOLD, later)),
+        "all" => Some((usize::MAX, later)),
+        _ => None,
+    }
+}
+
+fn lines() -> usize {
+    asked().map_or(TOLD, |(lines, _)| lines)
+}
+
+/// A scene has begun it.
+static BEGUN: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_PC_RENDER_CHECK").is_ok_and(|v| v.trim() == "1"))
+    asked().is_some_and(|(_, later)| !later || BEGUN.load(Relaxed))
+}
+
+/// For a scene: `on` begins it if it waits.
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    if value != "on" {
+        return Err("it is on".into());
+    }
+    BEGUN.store(true, Relaxed);
+    Ok(())
 }
 
 /// Whose bytes a piece is of, and how programs come to them.
@@ -129,9 +161,9 @@ impl Ranges {
 /// Bytes the card has written by a copy, since the start.
 static COPIED_TO: Mutex<Ranges> = Mutex::new(Ranges::new());
 
-/// The card copies something to these bytes.
+/// The card copies something to these bytes. (From the start on, whenever the check begins.)
 pub(super) fn card_writes(address: u64, len: u64) {
-    if len != 0 {
+    if len != 0 && asked().is_some() {
         lock(&COPIED_TO).add(address, len);
     }
 }
@@ -232,7 +264,7 @@ impl Comparer {
         };
         let lines = self.lines.entry(kind).or_default();
         *lines += 1;
-        if *lines > TOLD {
+        if *lines > self::lines() {
             return;
         }
         let n: usize = all.iter().map(|s| s.n).sum();
@@ -372,7 +404,7 @@ impl Check {
             s.0 = wrong;
             if s.1 == SURE && p.told.insert(place) {
                 p.wrong += 1;
-                if p.told.len() <= TOLD {
+                if p.told.len() <= lines() {
                     tracing::warn!("check: persistent place {place}: {}; its record is {w:x?}", s.0);
                 }
             }
@@ -524,6 +556,11 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_asked_of_it() {
+        assert_eq!(["1", " all ", "all,later", "0", "later", ""].map(asked_by), [Some((TOLD, false)), Some((usize::MAX, false)), Some((usize::MAX, true)), None, None, None]);
+    }
 
     #[test]
     fn only_what_the_game_left_alone_counts_and_near_bytes_are_one_stretch() {

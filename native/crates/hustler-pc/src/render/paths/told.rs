@@ -135,6 +135,9 @@ fn say(words: &[u32]) {
     if !wrong.is_empty() {
         tracing::info!(tick = word(0), wrong = ?wrong, "path tracing: views of another kind than they are read as");
     }
+    if word(2368 + 72) != 0 {
+        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing without a list of corners");
+    }
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
@@ -214,11 +217,12 @@ fn met(words: &[u32]) {
                 from = ["all around", "where it mirrors", "a lamp"][all as usize - 1],
                 lamp = row[0] >> 8 & 255,
                 lamp_type = row[0] >> 4 & 15,
+                behind = row[0] >> 16 & 1,
                 found = row[0] >> 2 & 3,
                 gives = f32::from_bits(row[2]),
                 of_the_brightest = ?(all != 3).then_some(share),
                 ways_to_the_sky = ?(all != 3).then_some(row[5] >> 16),
-                // (Which lamp would give the most if nothing were in its way, and how much.)
+                // (Which lamp would give the most if nothing were in its way, and how much; 256 more: one behind something thin.)
                 brightest = ?(all == 3).then_some((row[5] >> 16, share)),
                 away,
                 far,

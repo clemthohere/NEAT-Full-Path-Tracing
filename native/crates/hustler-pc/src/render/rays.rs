@@ -41,6 +41,8 @@ const UNKEPT: u32 = NOWHERE - 1;
 
 /// Kinds of structures, as the API numbers them: one of instances, one of geometry.
 pub(super) const TOP: u32 = 0;
+/// The most instances that may come into a structure from another (`shaders/rays.hlsl`).
+pub(super) const MORE: u32 = 6144;
 pub(super) const BOTTOM: u32 = 1;
 pub(super) const ALLOW_UPDATE: u32 = 1;
 pub(super) const ALLOW_COMPACTION: u32 = 2;
@@ -80,6 +82,11 @@ impl Inputs {
     /// With the instances of another besides its own.
     pub(super) fn and(self, more: u32) -> Inputs {
         Inputs { count: self.count + more, ..self }
+    }
+
+    /// The first `most` of them.
+    pub(super) fn at_most(self, most: u32) -> Inputs {
+        Inputs { count: self.count.min(most), ..self }
     }
 
     /// A structure rays go through without hitting anything.
@@ -565,7 +572,12 @@ impl Rays {
         // SAFETY: the caller's.
         unsafe {
             let of = get::<Inputs>(description);
-            self.sizes(&of, &of.geometries())
+            let mut sizes = self.sizes(&of, &of.geometries());
+            if of.kind == TOP {
+                // (Path tracing puts the instances of another beside its own. The rooms' structures have few and get room for few.)
+                sizes[0] = self.sizes(&of.and(MORE.min(8 * of.count)), &[])[0].max(sizes[0]);
+            }
+            sizes
         }
     }
 

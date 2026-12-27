@@ -46,6 +46,7 @@ gather gbufferFull gbufferFullA
 gather gbufferFull gbufferFullB -DGATHER_B
 gather paint paintA -DPAINT
 gather paint paintB -DPAINT -DGATHER_B
+gather cloth cloth -DCLOTH -DGATHER_B
 scene records records
 sun sunRecords sunRecords
 sun sunInputs sunInputs

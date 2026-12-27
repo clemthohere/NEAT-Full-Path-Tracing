@@ -1,11 +1,12 @@
 # Light of the outdoors where things stand on the floor of a room: under the kitchen's bin and refrigerator, at the foot of a bathroom's wall, below paper
 # rolls on the floor, and on the toaster, that mirrors a bright sky. All of it near the house's outer wall. The player walks as in steps-walk.txt, whose
-# pictures showed it, and stands; then the places are asked (`set ask_light`). Then the strip on the carpet of paths-leaks.txt at night. Some three minutes.
+# pictures showed it, and stands; then the places are asked (`set ask_light`). Then the strip on the carpet of paths-leaks.txt at night. Some three and a half minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
 #   foot-kitchen   the floor on both sides of the refrigerator
 #   foot-bath      the floor below the paper rolls, right and left of the toilet
 #   foot-toaster   the toaster, and the floor before the cupboards
 #   night-strip    the carpet along the front wall and before the door, that a lamp outside lights
+#   sofa-strip     the carpet along the wall between the bathroom's door and the sofa, with the bathroom's lamp behind it
 clock 12:00
 weather sunny
 go room -5366.82 3487.82 65.85 119
@@ -50,3 +51,8 @@ set ask_light 0.835,0.77,0.88,0.79;0.92,0.775,0.99,0.8
 ready 60
 wait 40
 shot night-strip
+camera -5365.073 3482.704 67.286 -6 107 50
+set ask_light 0.574,0.726,0.61,0.736;0.574,0.74,0.61,0.76
+ready 60
+wait 25
+shot sofa-strip

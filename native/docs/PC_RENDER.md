@@ -871,6 +871,11 @@ wide as they should be; and a pixel reads 41, 37 and 77 times from the pictures 
 `docs/scenes/wet-walk.txt` is for the real street. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground to `without_dot`,
 `LARP_CALM_MIRRORS=0` is off always.
 
+On that street by night it also brought some 20 red dots back (`dots.txt`: 1 and 0 before, 23 and 24 with it): each pixel near a stray ray gets a part of it, and two such
+rays were enough to be let through. So `without_dot` has the last word on all ground now, at any distance, and holds what is calmed to three times the mean around it
+without the two brightest pixels. On made-up streets of four roughnesses near by that leaves 20 to 96 bright dots where the calming alone had 465 to 860 and
+`without_dot` alone 194 to 1420, with streaks as bright as with `without_dot` alone or brighter. The light a surface has without its rays is never held there.
+
 ### What smooth things mirror from near
 
 What a ray of the reflections meets is lit by quick means of the title's own. In a corner, a bathtub or behind a toilet's lid that light is often
@@ -968,7 +973,16 @@ came from, and a cache of light by place.
   the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. Light that
   comes in flat ran into the next facet of the same coarse surface: within 6 cm what lies nearly as the surface does counts as itself (`pastItself`). Rays
   through the engine's structure begin 3 cm away, for it has nothing else to tell a surface from itself, and along the foot of a wall a thin line stayed
-  lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). What
+  lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). Where
+  the structures have the wall some centimetres farther into the room than the picture, even that began inside of it. So the picture has a say first: a ray that
+  goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). To a lamp
+  behind something thin the ray leaves 10 cm behind it, as the engine's do, for a curtain's own folds stand in the way right there, unless a wall is on that
+  stretch (`behindThin`).
+  Carpets and some cloth have a material like that of leaves: light comes through. They were taken for plants, whose rays begin farther out because of
+  the grass around, and that was behind the wall: the thin line along its foot stayed lit. What the rays' scene knows as solid and without holes is such a
+  sheet and no plant (`Outer.solid`, `gsSheet`): it has light from behind, and its rays begin as those of a wall. Thick curtains are cloth of a kind of its own in
+  the engine (19), and let light through by how thick they are, in a colour of their own: `cloth` (`gather.hlsl`) notes that rule from the engine's gather, and
+  `throughCloth` goes by it. Before, no light came through them. What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
@@ -1226,7 +1240,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_TITLES=1`, `=<hash>+<hash>` | the translations run in the place of the compute and pixel programs we wrote ourselves, all or these ("A program both ways") |
 | `LARP_NATIVE_MESHES=0` | the translations run in the place of the mesh programs written by hand ("Mesh programs written by hand") |
 | `LARP_PC_RENDER_LEAN_LISTS=0` | a list for graphics begins with a wait for everything again, though the one before it ended with one, and textures go home and back where the engine only splits a list |
-| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second |
+| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second. `=all`: every difference has its line, not only the first 48 of a kind. `=1,later` and `=all,later`: it waits for `set check on` in a scene, so that loading goes at its usual pace |
 | `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `LARP_PC_RENDER_LOOK=scene` | with a `shot`: which structures there are for rays, of how many triangles (`-structures.txt`), and the lists of what stands where (`-top-….bin`): some hundred KiB, where `rays` keeps all of their memory |

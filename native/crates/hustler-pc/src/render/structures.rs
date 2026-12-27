@@ -1,7 +1,7 @@
 //! The recorder's part of [`super::super::rays`]: structures are built, brought up to date, made smaller, and bound.
 use super::super::micromaps::Moved;
 use super::super::micromaps_bake::RECORD;
-use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
+use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, MORE, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
 use super::super::{micromaps, paths, pictures, records, tape, written};
 use super::*;
 
@@ -63,9 +63,6 @@ struct Run {
     known: u64,
     groups: u32,
 }
-
-/// The most instances that may come into a structure from another (`shaders/rays.hlsl`).
-const MORE: u32 = 2048;
 
 /// Geometry that is kept for later ([`super::super::micromaps`]): from where, to where in their memory, and how much.
 struct Keep {
@@ -298,13 +295,17 @@ impl Recorder {
         let [near, more] = paths::completed()?;
         let job = |to: u64| jobs.iter().find(|j| j.to == to && j.of.kind == TOP && j.of.count != 0);
         let (first, second) = (job(near)?, job(more)?);
+        const WHY: &str = "things the lamps' rays meet, for which the probes' structure has no room";
         let r = self.shared();
-        let both = first.of.and(second.of.count);
-        if second.of.count > MORE || r.rays.at(near).is_none_or(|(room, _)| r.rays.sizes(&both, &[])[0] > room) {
-            r.why("things the lamps' rays meet, for which the probes' structure has no room");
-            return None;
+        // (The engine asked how big it gets, and was told more: `Rays::sizes_of`.)
+        let some = second.of.at_most(MORE);
+        let (needs, room) = (r.rays.sizes(&first.of.and(some.count), &[])[0], r.rays.at(near).map_or(0, |(room, _)| room));
+        if some.count < second.of.count || needs > room {
+            r.example(WHY, 4, || format!("{} and {} instances take {needs} bytes of {room}", first.of.count, second.of.count));
+            r.why(WHY);
         }
-        Some((near, second.of))
+        // (Of too many the last ones stay out, the same in every frame.)
+        (needs <= room).then_some((near, some))
     }
 
     /// Keeps all that rays can hit for files beside the frame's list, if it is wanted ([`listing::rays`]).
