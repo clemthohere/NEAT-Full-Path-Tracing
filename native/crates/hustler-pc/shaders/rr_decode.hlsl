@@ -566,6 +566,8 @@ float3 drowned(uint2 pixel, float3 light)
 // a pixel of the ground is no brighter than the second brightest of the eight around it, which leaves
 // edges, lines and whole mirror images, or than dot_times the mean of those around it, 24 less the
 // brightest of the eight, for there are dots of two.
+// Rough ground is calmed (calm_mirrored, `known` of it), which alone made more of them: a pixel gets a part of each bright ray near it, and two rays are enough to
+// let it through. So it is held as well, to less, as it has no ray of its own to keep: the mean is without the two brightest of all 24, and dot_calm as high.
 // (Path traced light has a bound for each ray: paths/trace.hlsl, CLAMP_MAX.)
 float peak_at(int2 q)
 {
@@ -573,7 +575,8 @@ float peak_at(int2 q)
     return min(max(valid_sample(c.x, 0.0), max(valid_sample(c.y, 0.0), valid_sample(c.z, 0.0))), 65000.0);
 }
 
-float3 without_dot(int2 at, float3 light)
+static const float dot_calm = 0.75;
+float3 without_dot(int2 at, float3 light, float known)
 {
     float own = max(light.x, max(light.y, light.z)), first = 0.0, second = 0.0, sum = 0.0;
     int x, y;
@@ -592,15 +595,21 @@ float3 without_dot(int2 at, float3 light)
     float share = 1.0;
     [branch] if (own > second)
     {
+        float2 tops = float2(first, second); // the two brightest of all 24
         [loop] for (y = -2; y <= 2; ++y)
         {
             [loop] for (x = -2; x <= 2; ++x)
             {
-                if (max(abs(x), abs(y)) == 2)
-                    sum += peak_at(at + int2(x, y));
+                [branch] if (max(abs(x), abs(y)) == 2)
+                {
+                    float v = peak_at(at + int2(x, y));
+                    tops = v > tops.x ? float2(v, tops.x) : float2(tops.x, max(tops.y, v));
+                    sum += v;
+                }
             }
         }
-        share = min(1.0, max(second, dot_times * (sum - first) / 23.0) / own);
+        float usual = dot_times * (sum - first), calm = dot_calm * dot_times * (sum - tops.x - tops.y);
+        share = min(1.0, max(second, lerp(usual, calm, known) / 23.0) / own);
     }
     return light * share;
 }
@@ -1441,25 +1450,26 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     rays = rays && !ours;
 #endif
     float3 shown = clean, share = specular * through, raw = rays ? brought(int2(id.xy)) : (float3)0.0, mirrored = raw;
+    float3 rest = 0.0; // the picture's light less the ray's
     float known = 0.0;
     bool calmed = rays && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= 1.1 * clean + 1e-4);
     [branch] if (calmed)
     {
         // (The share is right to some hundredths. Of a ray a hundred times as bright as the wall they would still be a speck.)
-        float3 own = raw * share, without = max(clean - own, 0.0), rest = max(without - 0.04 * max(own - 4.0 * without, 0.0), 0.1 * without);
+        float3 own = raw * share, without = max(clean - own, 0.0);
+        rest = max(without - 0.04 * max(own - 4.0 * without, 0.0), 0.1 * without);
         float4 calm = calm_mirrored(int2(id.xy), raw, share, rest, dot_away * view_ray, dot_away, normal, rough);
         mirrored = calm.rgb;
         known = calm.a;
         shown = lerp(without, rest, known) + mirrored * share;
     }
-    [branch] if (dots && !layer.on && dot_away < dot_near)
-    {
-        // (Smooth wet ground is not calmed: there each pixel mirrors a place of its own.)
-        [branch] if (normal.z > 0.7 && known < 1.0)
-            shown = lerp(without_dot(int2(id.xy), shown), shown, known);
-        else if (normal.z <= 0.7 && rough > SPECK_ROUGH && !calmed)
-            shown = without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough);
-    }
+    // (Smooth wet ground is not calmed: there each pixel mirrors a place of its own. How far away it is counts only for that, for what is held of calmed ground
+    // is never the light it has without the rays, a cat's eye.)
+    bool held = dot_away < dot_near;
+    [branch] if (dots && !layer.on && normal.z > 0.7 && (held || known > 0.0))
+        shown = lerp(shown, max(without_dot(int2(id.xy), shown, known), min(shown, rest * known)), held ? 1.0 : known);
+    else if (dots && !layer.on && held && normal.z <= 0.7 && rough > SPECK_ROUGH && !calmed)
+        shown = without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough);
     float2 smooth = max(f0.r, max(f0.g, f0.b)) > 0.3 ? NEAR_ROUGH_METAL : NEAR_ROUGH;
     [branch] if (rays && near_mirrors > 0.0 && rough < smooth.y)
     {

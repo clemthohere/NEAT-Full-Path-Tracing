@@ -883,6 +883,11 @@ wide as they should be; and a pixel reads 41, 37 and 77 times from the pictures 
 `docs/scenes/wet-walk.txt` is for the real street. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground to `without_dot`,
 `LARP_CALM_MIRRORS=0` is off always.
 
+On that street by night it also brought some 20 red dots back (`dots.txt`: 1 and 0 before, 23 and 24 with it): each pixel near a stray ray gets a part of it, and two such
+rays were enough to be let through. So `without_dot` has the last word on all ground now, at any distance, and holds what is calmed to three times the mean around it
+without the two brightest pixels. On made-up streets of four roughnesses near by that leaves 20 to 96 bright dots where the calming alone had 465 to 860 and
+`without_dot` alone 194 to 1420, with streaks as bright as with `without_dot` alone or brighter. The light a surface has without its rays is never held there.
+
 ### What smooth things mirror from near
 
 What a ray of the reflections meets is lit by quick means of the title's own. In a corner, a bathtub or behind a toilet's lid that light is often
