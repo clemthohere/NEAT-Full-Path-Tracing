@@ -478,6 +478,67 @@ fn a_program_that_names_no_views_is_said_to_read_them_all() {
     d.quiet();
 }
 
+/// The engine's wait between two dispatches stands behind one that has nothing to do with it, and in front of the one it is for ([`super::super::spared`]).
+#[test]
+fn a_dispatch_goes_ahead_of_a_wait_that_is_not_its_own() {
+    use super::super::records;
+    use super::super::spared::Why;
+    use super::super::waits::{COMPUTE as DISPATCHES, READ, WRITTEN};
+    let source = "
+        ByteAddressBuffer i : register(t0, space2);
+        RWByteAddressBuffer o : register(u0, space2);
+        [numthreads(1, 1, 1)] void main() { o.Store(0, i.Load(0) + 1); }";
+    let Some(code) = compiled("cs_6_0", source) else { return };
+    let a = u32::from(TABLE_A);
+    let data = Data { srvs: vec![[0, a, 0, 11]], uavs: vec![[0, a, 1, 11]], shift_base: 1, flags: super::super::bindings::NAMED, ..Data::of(COMPUTE) };
+    let object = Object { programs: vec![(5, 0x71)], parts: vec![] };
+    let Some(mut d) = Desk::new("ahead", &[(0x71, 3, 0, data.written(), code)], &[object]) else { return };
+    // Two that begin with bytes of their own, and one that goes on from the first: what each reads and what it writes.
+    let (first, other, then) = ([HIGH + 0x100, RESULTS], [HIGH + 0x200, RESULTS + 0x10], [RESULTS, RESULTS + 0x20]);
+    d.write(first[0], &[5]);
+    d.write(other[0], &[7]);
+    for ([from, to], slot) in [first, other, then].into_iter().zip([30, 32, 34]) {
+        for (address, slot, unordered) in [(from, slot, false), (to, slot + 1, true)] {
+            // (Four words of raw bytes at the address, as the engine's device writes the record.)
+            let (mut resource, mut desc) = ([0; 14], [0; 16]);
+            (resource[0], desc[0], desc[1], desc[10], desc[11]) = (1, 39, 1, address as u32, (address >> 32) as u32);
+            if unordered { (desc[4], desc[8]) = (4, 1) } else { (desc[2], desc[6], desc[8]) = (0x1688, 4, 1) }
+            put(d.record(slot), records::placed(&records::Shapes::new(1), unordered, &resource, &desc, records::NOWHERE).expect("a record"));
+            // SAFETY: the record just written.
+            unsafe { d.r.views.record(slot, d.record(slot) as u64) };
+            assert_eq!(d.r.views.bytes_in(slot), (d.r.space.va(address), 16, unordered));
+        }
+    }
+    let table = d.layout(2, &[(4, 0)], &[(4, 1)], &[]);
+    let p = d.m.take(0x130);
+    put(p + 0xe8, table);
+    put(p + 0x108, [TABLE_A, 0xff, 0xff, 0xff]);
+    put(p + 0x120, 1usize);
+    d.set(at::PROGRAM, p);
+    for ahead in [true, false] {
+        d.write(RESULTS, &[0; 12]);
+        d.rec.tracker.ahead = ahead;
+        let mut calls = [0; 3];
+        for (n, slot) in [30, 32, 34].into_iter().enumerate() {
+            d.bind(0, 4, d.record(slot));
+            d.bind(1, 4, d.record(slot + 1));
+            d.raise(engine::DISPATCH_MASK);
+            if n == 1 {
+                d.rec.inbox.put([Said::Memory { sync: [DISPATCHES; 2], access: [WRITTEN, READ], object: 1 }]);
+            }
+            // SAFETY: the context is as the engine leaves it before a dispatch, and this is its thread.
+            unsafe { d.rec.dispatch([1, 1, 1], None) };
+            calls[n] = d.rec.tracker.counts.emitted;
+        }
+        let c = d.rec.tracker.counts;
+        assert_eq!([calls[1] - calls[0], calls[2] - calls[1]], if ahead { [0, 1] } else { [1, 0] });
+        assert_eq!((c.ahead, c.held[Why::Meets as usize], c.held.iter().sum::<u64>()), if ahead { (1, 1, 1) } else { (0, 0, 0) });
+        let found = d.results(12);
+        assert_eq!([found[0], found[4], found[8]], [6, 8, 7], "ahead: {ahead}");
+    }
+    d.quiet();
+}
+
 /// More groups than a card takes in a row, whoever knows how many: all of them run, each once and with its own number. And what runs behind them
 /// finds everything as it should be.
 #[test]

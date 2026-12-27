@@ -9,17 +9,19 @@
 //!   what the engine said of it. So the engine's own barriers for its targets are not needed, and neither is its book-keeping of them.
 //!
 //! Between two draws or dispatches of the engine's, what is waited for is what the engine says ([`super::waits`]). Around commands of our own it is
-//! everything in front ([`Tracker::memory`]). On an idle card that costs 1 us either way (1.7 us in front of arguments of the card's); where there is
-//! work, a wait for everything keeps the card from doing side by side what has nothing to do with each other. What does count too is that a texture's
-//! barrier says exactly what is done in the layout it is written in ([`Layout::uses`]): "anything by anybody" on both sides took 2.6 us instead of a
-//! half (measured in `barriers_cost.rs`). How many textures one call has makes no difference, 32 cost what one does (`tools/card-cost`): it is the
-//! calls that count, and there are 800 to 1,200 in a frame.
+//! everything in front ([`Tracker::memory`]). A dispatch that has nothing to do with what waits can go ahead of it ([`super::spared`]). On an idle
+//! card that costs 1 us either way (1.7 us in front of arguments of the card's); where there is work, a wait for everything keeps the card from doing
+//! side by side what has nothing to do with each other. What does count too is that a texture's barrier says exactly what is done in the layout it is
+//! written in ([`Layout::uses`]): "anything by anybody" on both sides took 2.6 us instead of a half (measured in `barriers_cost.rs`). How many
+//! textures one call has makes no difference, 32 cost what one does (`tools/card-cost`): it is the calls that count, and there are 800 to 1,200 in a
+//! frame.
 use std::sync::Arc;
 
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::decode::Part;
 use super::fast::Map;
+use super::spared::{Access, Bytes, Since, Why};
 use super::tape::List;
 use super::textures::Tex;
 use super::waits::{self, Wait, Waits};
@@ -182,6 +184,8 @@ impl Bound {
 /// itself is at home meanwhile, and the texels go to the other side when that one is next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Change {
+    /// The texture's number.
+    id: u32,
     resource: usize,
     /// What shaders write in place of each of its planes (0: the texture has none such).
     twins: [usize; 2],
@@ -349,6 +353,9 @@ pub(crate) struct Counts {
     pub(crate) entered: u64,
     /// Parts of depth textures copied to what shaders write, or back.
     pub(crate) handed: u64,
+    /// Dispatches that went ahead of what waited, and those that did not, by why ([`Why::ALL`]).
+    pub(crate) ahead: u64,
+    pub(crate) held: [u64; Why::ALL.len()],
 }
 
 /// Enough to end a split if the engine discards its continuation. Keep the layouts together so a normal split
@@ -391,6 +398,9 @@ pub(crate) struct Tracker {
     emitted: bool,
     /// Textures with a plane that is not where the title said, because the dispatch before did nothing to it ([`Self::does`]).
     behind: Vec<u32>,
+    /// Dispatches may go ahead of waits that are not theirs ([`waits::ahead`]), and what they have to know of the list for that.
+    pub(crate) ahead: bool,
+    since: Since,
     pub(crate) counts: Counts,
     /// The barriers put into the list since this was last taken, while a frame is written down ([`super::listing`]).
     pub(crate) told: String,
@@ -414,6 +424,11 @@ pub(crate) fn wait(by: [bool; 2]) {
 }
 
 impl Tracker {
+    /// `ahead`: dispatches may go ahead of waits that are not theirs.
+    pub(crate) fn new(ahead: bool) -> Tracker {
+        Tracker { ahead, ..Default::default() }
+    }
+
     /// Changes the layout of a part: one barrier where all of it was in one layout, else one for each subresource.
     fn turn(pending: &mut Pending, waits: &mut Waits, state: &mut State, range: Range, to: impl Fn(usize) -> Layout) {
         let [mips, slices, _] = shape(&state.tex);
@@ -429,7 +444,7 @@ impl Tracker {
         if alike {
             if from != target {
                 let whole = range == Range::whole(&state.tex);
-                if pending.push(Change { resource, twins, of, from, to: target, range: (!whole).then_some(range), anew: [false; 2] }) {
+                if pending.push(Change { id: state.tex.id, resource, twins, of, from, to: target, range: (!whole).then_some(range), anew: [false; 2] }) {
                     waits.all();
                 }
                 range.each(mips, slices).for_each(|i| state.now[i] = target);
@@ -439,7 +454,7 @@ impl Tracker {
         for i in range.each(mips, slices) {
             let (from, to) = (state.now[i], to(i));
             if from != to {
-                if pending.push(Change { resource, twins, of, from, to, range: Some(Range::one(i as u32, mips, slices)), anew: [false; 2] }) {
+                if pending.push(Change { id: state.tex.id, resource, twins, of, from, to, range: Some(Range::one(i as u32, mips, slices)), anew: [false; 2] }) {
                     waits.all();
                 }
                 state.now[i] = to;
@@ -611,6 +626,7 @@ impl Tracker {
             }
             return;
         }
+        self.since.begins();
         if !waited {
             self.waits.all();
         }
@@ -677,6 +693,7 @@ impl Tracker {
     pub(crate) fn forget(&mut self) {
         self.pending = Pending::default();
         self.waits.clear();
+        self.since.ours();
     }
 
     /// The textures that left home in this segment.
@@ -710,33 +727,89 @@ impl Tracker {
         self.told.push(']');
     }
 
+    /// Whether dispatches go ahead of waits that are not theirs, now.
+    pub(crate) fn spares(&self) -> bool {
+        self.ahead && !waits::is_old(waits::Old::Ahead)
+    }
+
+    /// Clears of targets come next.
+    pub(crate) fn emit_to_clear<'a>(&mut self, list: impl Into<List<'a>>) {
+        self.emit_all(list);
+        self.since.drawn();
+    }
+
     /// Puts the barriers that wait into the list, in front of a command of our own: what the engine said of what comes is not said of that.
     pub(crate) fn emit<'a>(&mut self, list: impl Into<List<'a>>) {
         if !self.waits.none() {
             self.waits.all();
         }
-        self.emit_said(list);
+        self.emit_all(list);
+        self.since.ours();
     }
 
-    /// [`Self::emit_said`] for the draw or dispatch that comes next.
+    /// The same for the draw or dispatch of the engine's that comes next: what waits is what it said.
     pub(crate) fn emit_for<'a>(&mut self, list: impl Into<List<'a>>, compute: bool) {
         if all_wait(compute) {
             self.waits.all();
         }
-        self.emit_said(list);
+        self.emit_all(list);
+        if compute { self.since.dispatched(None, &[], None) } else { self.since.drawn() }
     }
 
-    /// The same in front of a draw or dispatch of the engine's: what waits is what it said.
+    /// The same for copies the engine asks for, behind which [`Wait::COPIED`] is said.
     pub(crate) fn emit_said<'a>(&mut self, list: impl Into<List<'a>>) {
+        self.emit_all(list);
+        self.since.copied();
+    }
+
+    /// The same for a dispatch of the engine's that touches `what` (`None`: nobody knows), and whose numbers of groups the card reads at `numbers`:
+    /// where none of this has to do with it, it all stays for what comes behind it ([`super::spared`]). `may`: it is a dispatch that can go ahead.
+    pub(crate) fn emit_or_not<'a>(&mut self, list: impl Into<List<'a>>, what: Option<&Access>, numbers: Option<Bytes>, may: bool) {
+        let nothing = Access::default();
+        let given = what.unwrap_or(&nothing);
+        let of = |id: &u32, stored: bool| (*id, stored || self.states.get(id).is_some_and(|s| s.now.contains(&Layout::Written)));
+        let textures: Vec<(u32, bool)> = given.textures.iter().map(|id| of(id, false)).chain(given.stored.iter().map(|id| of(id, true))).collect();
+        if !(self.pending.changes.is_empty() && self.waits.none()) {
+            match self.holds(what, &textures, numbers).or((!may || all_wait(true)).then_some(Why::Everything)) {
+                None => {
+                    self.counts.ahead += 1;
+                    if super::listing::on() {
+                        self.told.push_str(" AHEAD");
+                    }
+                    self.since.dispatched(what, &textures, numbers);
+                    return;
+                }
+                Some(why) => self.counts.held[why as usize] += 1,
+            }
+        }
+        if all_wait(true) {
+            self.waits.all();
+        }
+        self.emit_all(list);
+        self.since.dispatched(what, &textures, numbers);
+    }
+
+    /// Why a dispatch does not go ahead of the barriers that wait.
+    fn holds(&self, what: Option<&Access>, textures: &[(u32, bool)], numbers: Option<Bytes>) -> Option<Why> {
+        let changes = |(id, _): &(u32, bool)| self.pending.changes.iter().any(|c| c.id == *id);
+        self.since.holds(&self.waits, what, textures, numbers).or_else(|| textures.iter().any(changes).then_some(Why::Layout))
+    }
+
+    /// Everything that waits goes into the list.
+    fn emit_all<'a>(&mut self, list: impl Into<List<'a>>) {
         if self.pending.changes.is_empty() && self.waits.none() {
             return;
         }
+        let spares = self.spares();
+        self.since.waits(&mut self.waits, spares);
         if super::listing::on() {
             self.tell();
         }
         self.emitted = true;
         let list = &list.into();
         let changes = std::mem::take(&mut self.pending.changes);
+        // (Whoever used a texture is waited for by the change of its layout.)
+        changes.iter().filter(|c| c.range.is_none()).for_each(|c| self.since.changed(c.id));
         let mut starts = std::mem::take(&mut self.pending.before);
         starts.push(self.pending.batch);
         for (n, &from) in starts.iter().enumerate() {

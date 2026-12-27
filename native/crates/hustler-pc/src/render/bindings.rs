@@ -39,7 +39,7 @@ const RAW_SHIFTS: u32 = FROM_US + 0x10b;
 /// `USER_WINDOW_NIGHT`, 0x113 in this tree's numbering).
 const WINDOW_NIGHT: u32 = FROM_US + 0x113;
 /// The bit of the flags that says [`Bindings::named`].
-const NAMED: u32 = 4;
+pub(super) const NAMED: u32 = 4;
 /// The bit of the flags that says [`Bindings::only_reads`].
 const ONLY_READS: u32 = 8;
 /// Stands for "every entry of the table" where the data names an entry whose word is taken as a place in the view heap.

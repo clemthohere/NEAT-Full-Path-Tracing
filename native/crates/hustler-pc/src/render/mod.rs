@@ -108,6 +108,7 @@ pub(crate) mod skodar;
 pub(crate) mod xess;
 pub(crate) mod slow;
 pub(crate) mod space;
+mod spared;
 mod start;
 mod stock;
 pub(crate) mod submit;

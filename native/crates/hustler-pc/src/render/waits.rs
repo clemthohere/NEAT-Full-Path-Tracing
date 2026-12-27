@@ -16,19 +16,19 @@ pub(crate) struct Wait {
     pub(crate) access: [u32; 2],
 }
 
-const ALL: u32 = D3D12_BARRIER_SYNC_ALL.0 as u32;
-const INDEX_INPUT: u32 = D3D12_BARRIER_SYNC_INDEX_INPUT.0 as u32;
-const VERTEX: u32 = D3D12_BARRIER_SYNC_VERTEX_SHADING.0 as u32;
-const PIXEL: u32 = D3D12_BARRIER_SYNC_PIXEL_SHADING.0 as u32;
-const COMPUTE: u32 = D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32;
-const SHADING: u32 = D3D12_BARRIER_SYNC_ALL_SHADING.0 as u32;
-const INDIRECT: u32 = D3D12_BARRIER_SYNC_EXECUTE_INDIRECT.0 as u32;
-const COPY: u32 = D3D12_BARRIER_SYNC_COPY.0 as u32;
+pub(super) const ALL: u32 = D3D12_BARRIER_SYNC_ALL.0 as u32;
+pub(super) const INDEX_INPUT: u32 = D3D12_BARRIER_SYNC_INDEX_INPUT.0 as u32;
+pub(super) const VERTEX: u32 = D3D12_BARRIER_SYNC_VERTEX_SHADING.0 as u32;
+pub(super) const PIXEL: u32 = D3D12_BARRIER_SYNC_PIXEL_SHADING.0 as u32;
+pub(super) const COMPUTE: u32 = D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 as u32;
+pub(super) const SHADING: u32 = D3D12_BARRIER_SYNC_ALL_SHADING.0 as u32;
+pub(super) const INDIRECT: u32 = D3D12_BARRIER_SYNC_EXECUTE_INDIRECT.0 as u32;
+pub(super) const COPY: u32 = D3D12_BARRIER_SYNC_COPY.0 as u32;
 /// Any access.
 const COMMON: u32 = 0;
-const WRITTEN: u32 = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32;
-const READ: u32 = D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0 as u32;
-const NUMBERS: u32 = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT.0 as u32;
+pub(super) const WRITTEN: u32 = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 as u32;
+pub(super) const READ: u32 = D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0 as u32;
+pub(super) const NUMBERS: u32 = D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT.0 as u32;
 const VERTICES: u32 = (D3D12_BARRIER_ACCESS_VERTEX_BUFFER.0 | D3D12_BARRIER_ACCESS_INDEX_BUFFER.0) as u32;
 const COPIES: u32 = (D3D12_BARRIER_ACCESS_COPY_DEST.0 | D3D12_BARRIER_ACCESS_COPY_SOURCE.0) as u32;
 const NO_ACCESS: u32 = D3D12_BARRIER_ACCESS_NO_ACCESS.0 as u32;
@@ -171,8 +171,14 @@ pub(crate) fn exact() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_PC_RENDER_EXACT_WAITS").map_or(true, |v| v.trim() != "0")) && !is_old(Old::Waits)
 }
 
+/// Whether a dispatch goes ahead of waits that are not its own (`LARP_PC_RENDER_GO_AHEAD=1`; see [`super::spared`]).
+pub(crate) fn ahead() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_PC_RENDER_GO_AHEAD").is_ok_and(|v| v.trim() == "1"))
+}
+
 /// What can go the old way for a while, to tell in one run what the new one saves (`old=` in `engine/turns.rs`): what `LARP_PC_RENDER_EXACT_WAITS=0`,
-/// `LARP_PC_RENDER_LEAN_LISTS=0` and `LARP_PC_RENDER_HAND_ALL=1` do for the whole run. (Each is asked for anew in front of every command or list, and
+/// `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and no `LARP_PC_RENDER_GO_AHEAD` do for the whole run. (Each is asked for anew in front of every command or list, and
 /// either way is right behind the other.)
 #[derive(Clone, Copy)]
 pub(crate) enum Old {
@@ -181,18 +187,21 @@ pub(crate) enum Old {
     Depth = 4,
     /// Ray Reconstruction runs on the engine's queue, and all behind it waits ([`super::overlap`]). The window keeps the queue it has.
     End = 8,
+    /// Every dispatch stands behind what waits ([`super::spared`]).
+    Ahead = 16,
 }
 
 static OLD: AtomicU8 = AtomicU8::new(0);
 
-/// The bits for `old=waits`, `lists`, `depth`, `end` or `all`.
+/// The bits for `old=waits`, `lists`, `depth`, `end`, `ahead` or `all`.
 pub(crate) fn old_by(what: &str) -> Option<u8> {
     Some(match what {
         "waits" => Old::Waits as u8,
         "lists" => Old::Lists as u8,
         "depth" => Old::Depth as u8,
         "end" => Old::End as u8,
-        "all" => Old::Waits as u8 | Old::Lists as u8 | Old::Depth as u8 | Old::End as u8,
+        "ahead" => Old::Ahead as u8,
+        "all" => Old::Waits as u8 | Old::Lists as u8 | Old::Depth as u8 | Old::End as u8 | Old::Ahead as u8,
         _ => return None,
     })
 }
@@ -232,6 +241,10 @@ impl Waits {
 
     pub(crate) fn none(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(super) fn each(&self) -> impl Iterator<Item = &Wait> {
+        self.0.iter()
     }
 
     pub(crate) fn clear(&mut self) {
