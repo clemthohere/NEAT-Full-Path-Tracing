@@ -13,28 +13,25 @@ ByteAddressBuffer lists : register(t252, space1);
 ByteAddressBuffer shifts : register(t253, space1);
 RWByteAddressBuffer world : register(u247, space1);
 uint slotOf(uint table, uint at) { return lists.Load(((table + at) >> 5u) << 2u); }
-uint shiftOf(uint slot) { return shifts.Load(min(slot, 2097151u) << 2u); }
 // A view and where it starts: bit 31 says it lies in the heap-wide one.
 uint2 viewAt(uint table, uint at)
 {
     uint v = slotOf(table, at);
-    return (v >> 31) ? uint2(0x9423fu, v << 4) : uint2(min(v, 999999u), shiftOf(v));
+    return (v >> 31) ? uint2(606783u, v << 4) : uint2(min(v, 999999u), shifts.Load(min(v, 999999u) << 2u));
 }
 
 [numthreads(1, 1, 1)]
 void sunRecords()
 {
-    uint slot = slotOf(ud[1].x, 256u);
-    world.Store3(776, uint3(min(slot, 999999u), shiftOf(slot), 1u));
+    world.Store3(776, uint3(viewAt(ud[1].x, 256u), 1u));
     // Trees far off cast their shade through a picture of them.
     world.Store4(9792, uint4(viewAt(ud[1].x, 0x20u), viewAt(ud[1].x, 0x2a0u)));
     world.Store(9808, world.Load(0));
     // The sun's disc as the title's own rays have it, by the cosine of half its angle: in a clear sky and behind
     // clouds, which make a wide one of it. Kept as the squares of the sines.
-    uint c = slotOf(ud[1].x, 0x8c0u);
-    bool placed = (c >> 31u) != 0u;
-    ByteAddressBuffer place = ResourceDescriptorHeap[min(placed ? 606783u : c, 999999u)];
-    float2 disc = asfloat(place.Load2((placed ? c << 4u : 0u) + 184u));
+    uint2 c = viewAt(ud[1].x, 0x8c0u);
+    ByteAddressBuffer place = ResourceDescriptorHeap[c.x];
+    float2 disc = asfloat(place.Load2(c.y + 184u));
     bool known = all(disc > 0.5) && all(disc <= 1.0);
     world.Store2(928, asuint(known ? 1.0 - disc * disc : 0.0));
 }
@@ -42,8 +39,8 @@ void sunRecords()
 [numthreads(1, 1, 1)]
 void sunInputs()
 {
-    uint e = slotOf(ud[1].y, 0x80u), s = shiftOf(e);
-    ByteAddressBuffer cam = ResourceDescriptorHeap[min(e, 999999u)];
-    world.Store3(800, uint3(uint2(asfloat(cam.Load2(s + 68u)) + 0.5), 1u));
+    uint2 e = viewAt(ud[1].y, 0x80u);
+    ByteAddressBuffer cam = ResourceDescriptorHeap[e.x];
+    world.Store3(800, uint3(uint2(asfloat(cam.Load2(e.y + 68u)) + 0.5), 1u));
     world.Store2(868, uint2(min(slotOf(ud[1].x, 0x680u), 999999u), min(slotOf(ud[1].x, 0x7e0u), 999999u)));
 }
