@@ -6,9 +6,13 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{self, DEFAULT, SETTINGS};
+use crate::settings::{self, DEFAULT};
 
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
+/// The languages of the game, as Windows names them (from the package's own list of those it has texts in).
+pub const GAME_LANGUAGES: &[&str] = &[
+    "en-US", "fr-FR", "de-DE", "it-IT", "es-ES", "es-MX", "pt-BR", "pl-PL", "ru-RU", "ko-KR", "zh-TW", "zh-CN",
+];
 pub const THEME_TOKENS: &[&str] = &[
     "bg",
     "bg-elevated",
@@ -79,6 +83,34 @@ pub struct LaunchOptions {
     pub ds_trigger_strength: String,
     pub ds_lightbar: String,
     pub ds_haptics: bool,
+    /// How strong the haptics are: `light`, `normal` or `strong` ([`LaunchOptions::haptics_gain_db`]).
+    pub ds_haptics_strength: String,
+    /// What the touchpad does besides its click: `on`, `split` or `off`.
+    pub ds_touchpad: String,
+    pub mouse_keyboard: bool,
+    /// Samples for surfaces seen at a slant; 0 is the game's own.
+    pub anisotropy: u8,
+    /// Also on the surfaces that only mix two levels of detail.
+    pub anisotropy_all: bool,
+    /// How many times as far as in the game mirrors show real trees.
+    pub mirror_trees: u8,
+    /// Which shadows Ray Reconstruction gets unsmoothed: `all`, `sun` or `off`.
+    pub raw_shadows: String,
+    pub leaf_shadows: bool,
+    /// Ray Reconstruction's model: `auto` for the newest the driver runs, or its letter.
+    pub rr_model: String,
+    /// How much of the picture the game draws with the upscaler off, from 0.2 to 1.
+    pub render_scale: String,
+    /// Turn Windows' HDR on for as long as the game runs.
+    pub hdr_auto: bool,
+    /// The figures' size at the start: `full` or `small`.
+    pub perf_overlay_size: String,
+    pub shader_toast: bool,
+    /// `auto` for Windows' language, or one the game has ([`GAME_LANGUAGES`]).
+    pub game_language: String,
+    pub high_priority: bool,
+    pub mods: bool,
+    pub parachute_guard: bool,
     pub dstorage_cache_gb: Option<u64>,
     pub cache_max_gb: Option<u64>,
     pub disable_d3d_implicit_cache: bool,
@@ -122,6 +154,33 @@ impl LaunchOptions {
         self.mip_bias
             .map_or_else(|| self.mip_bias_mode.clone(), |v| v.to_string())
     }
+
+    /// The gain the program is told; none: its own, +8 dB. (+14 dB is the game's own for this controller on a PC. It clips the loudest effects.)
+    pub fn haptics_gain_db(&self) -> Option<i8> {
+        match self.ds_haptics_strength.as_str() {
+            "light" => Some(2),
+            "strong" => Some(14),
+            _ => None,
+        }
+    }
+
+    /// Choices that are no more, or that did nothing, as what they came to.
+    fn migrate(&mut self) -> bool {
+        let before = self.clone();
+        self.subrender_workers = match self.subrender_workers {
+            0 => 0,
+            n => n.clamp(5, 8),
+        };
+        self.rt = "hardware".into();
+        // (Both were the game's own level of detail under another name.)
+        if matches!(self.mip_bias_mode.as_str(), "auto" | "off") {
+            self.mip_bias_mode = "stable".into();
+        }
+        if self.resolution != DEFAULT && !settings::offers_size(&self.resolution) {
+            self.resolution = settings::size_shown_for(&self.resolution);
+        }
+        *self != before
+    }
 }
 
 impl Default for LaunchOptions {
@@ -159,6 +218,23 @@ impl Default for LaunchOptions {
             ds_trigger_strength: "strong".into(),
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
+            ds_haptics_strength: "normal".into(),
+            ds_touchpad: "on".into(),
+            mouse_keyboard: true,
+            anisotropy: 16,
+            anisotropy_all: false,
+            mirror_trees: 4,
+            raw_shadows: "all".into(),
+            leaf_shadows: true,
+            rr_model: "auto".into(),
+            render_scale: "1".into(),
+            hdr_auto: true,
+            perf_overlay_size: "full".into(),
+            shader_toast: true,
+            game_language: "auto".into(),
+            high_priority: false,
+            mods: true,
+            parachute_guard: false,
             dstorage_cache_gb: None,
             cache_max_gb: None,
             disable_d3d_implicit_cache: true,
@@ -266,18 +342,7 @@ impl Config {
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
                 let mut dirty = migrate_core_exe(&mut config.paths, beside.as_deref());
-                let clamped = match config.launch.subrender_workers {
-                    0 => 0,
-                    n => n.clamp(5, 8),
-                };
-                if clamped != config.launch.subrender_workers {
-                    config.launch.subrender_workers = clamped;
-                    dirty = true;
-                }
-                if config.launch.rt != "hardware" {
-                    config.launch.rt = "hardware".into();
-                    dirty = true;
-                }
+                dirty |= config.launch.migrate();
                 if dirty {
                     let _ = config.save(base);
                 }
@@ -302,14 +367,7 @@ impl Config {
             "Choose a console"
         );
         ensure!(
-            options.resolution == DEFAULT
-                || SETTINGS.iter().any(|def| {
-                    def.key == "resolution"
-                        && def
-                            .choices
-                            .iter()
-                            .any(|choice| choice.text == options.resolution)
-                }),
+            options.resolution == DEFAULT || settings::offers_size(&options.resolution),
             "Choose a supported resolution"
         );
         ensure!(
@@ -350,6 +408,45 @@ impl Config {
                 "stable" | "auto" | "auto-soft" | "off"
             ),
             "Choose a supported texture mip bias mode"
+        );
+        ensure!(
+            matches!(options.anisotropy, 0 | 2 | 4 | 8 | 16),
+            "Choose 2, 4, 8 or 16 times anisotropic filtering, or the game's own"
+        );
+        ensure!(
+            (1..=16).contains(&options.mirror_trees),
+            "Choose 1 to 16 times the distance for trees in mirrors"
+        );
+        ensure!(
+            matches!(options.raw_shadows.as_str(), "all" | "sun" | "off"),
+            "Choose which shadows Ray Reconstruction cleans up"
+        );
+        ensure!(
+            matches!(options.rr_model.as_str(), "auto" | "D" | "E" | "F"),
+            "Choose a Ray Reconstruction model"
+        );
+        ensure!(
+            options
+                .render_scale
+                .parse::<f32>()
+                .is_ok_and(|scale| (0.2..=1.0).contains(&scale)),
+            "Render scale is a number from 0.2 to 1"
+        );
+        ensure!(
+            matches!(options.perf_overlay_size.as_str(), "full" | "small"),
+            "Choose a size for the performance overlay"
+        );
+        ensure!(
+            matches!(options.ds_haptics_strength.as_str(), "light" | "normal" | "strong"),
+            "Choose how strong the haptics are"
+        );
+        ensure!(
+            matches!(options.ds_touchpad.as_str(), "on" | "split" | "off"),
+            "Choose what the touchpad does"
+        );
+        ensure!(
+            options.game_language == "auto" || GAME_LANGUAGES.contains(&options.game_language.as_str()),
+            "Choose a language of the game"
         );
         ensure!(
             matches!(options.prepare_mode.as_str(), "fast" | "balanced" | "full"),
@@ -690,6 +787,26 @@ mod tests {
             config.validate().unwrap_err().to_string(),
             "Choose a supported Ultra GI reflection range"
         );
+    }
+
+    #[test]
+    fn choices_that_are_gone_become_what_they_came_to() {
+        for (saved, shown) in [
+            ("default", "default"),
+            ("2560x1440", "2560x1440"),
+            ("3440x1440", "2560x1440"),
+            ("1600x900", "1280x720"),
+            ("800x600", "1280x720"),
+        ] {
+            let mut launch = LaunchOptions { resolution: saved.into(), ..Default::default() };
+            assert_eq!(launch.migrate(), saved != shown, "{saved}");
+            assert_eq!(launch.resolution, shown, "{saved}");
+        }
+        for (saved, same) in [("auto", "stable"), ("off", "stable"), ("auto-soft", "auto-soft")] {
+            let mut launch = LaunchOptions { mip_bias_mode: saved.into(), ..Default::default() };
+            launch.migrate();
+            assert_eq!(launch.mip_bias_mode, same);
+        }
     }
 
     #[test]

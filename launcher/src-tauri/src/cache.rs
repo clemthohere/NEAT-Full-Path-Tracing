@@ -11,16 +11,17 @@ use crate::config;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheStorageStats {
-    pub shaders_bytes: u64,
-    pub shaders_files: u64,
+    /// The game's shaders as PC programs: one file beside the native program, made by Prepare Shaders.
+    pub pack_bytes: u64,
+    /// What the card's compiler made of the native program's pipelines, without the lists of them.
     pub pipelines_bytes: u64,
     pub pipelines_files: u64,
-    pub blobs_bytes: u64,
-    pub blobs_files: u64,
-    pub dstorage_bytes: u64,
-    pub dstorage_files: u64,
-    pub images_bytes: u64,
-    pub images_files: u64,
+    /// Textures as they are once unpacked, and the copies of pictures.
+    pub textures_bytes: u64,
+    pub textures_files: u64,
+    /// What the compatibility layer kept. The native program reads none of it.
+    pub old_bytes: u64,
+    pub old_files: u64,
     pub total_bytes: u64,
     pub drive_free_bytes: Option<u64>,
     pub d3ds_cache_bytes: u64,
@@ -59,21 +60,43 @@ fn dir_usage(root: &Path) -> (u64, u64) {
     (bytes, files)
 }
 
-fn blob_dirs(pipelines_dir: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(pipelines_dir) else {
-        return Vec::new();
-    };
+/// The native program's folder for pipelines.
+fn pipelines_in(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("pipelines").join("pc")
+}
+
+/// What stays there when it is cleared: the lists of which pipelines there are and which the game drew with. Without them a
+/// new compile would not know those this PC met itself, and the game could not have its usual ones ready first.
+const LISTS: [&str; 3] = ["created.bin", "drawn.bin", "programs-wanted.bin"];
+
+/// The files that Compile Pipelines makes again.
+fn compiled(cache_dir: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(pipelines_in(cache_dir)).into_iter().flatten().flatten();
     entries
-        .flatten()
-        .filter_map(|entry| {
-            if !entry.file_type().ok()?.is_dir() {
-                return None;
-            }
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            (name == "blobs" || name.starts_with("blobs-")).then(|| entry.path())
-        })
+        .filter(|entry| !LISTS.iter().any(|list| entry.file_name() == *list))
+        .map(|entry| entry.path())
         .collect()
+}
+
+/// The folders only the compatibility layer reads.
+fn old_dirs(cache_dir: &Path) -> Vec<PathBuf> {
+    let blobs = fs::read_dir(cache_dir.join("pipelines")).into_iter().flatten().flatten().filter_map(|entry| {
+        let name = entry.file_name();
+        let name = name.to_str()?;
+        (entry.file_type().ok()?.is_dir() && (name == "blobs" || name.starts_with("blobs-"))).then(|| entry.path())
+    });
+    [cache_dir.join("shaders")].into_iter().chain(blobs).filter(|dir| dir.is_dir()).collect()
+}
+
+fn texture_dirs(cache_dir: &Path) -> [PathBuf; 2] {
+    [cache_dir.join("dstorage"), cache_dir.join("images")]
+}
+
+fn usage(paths: &[PathBuf]) -> (u64, u64) {
+    paths.iter().fold((0, 0), |(bytes, files), path| {
+        let (b, f) = if path.is_dir() { dir_usage(path) } else { path.metadata().map_or((0, 0), |meta| (meta.len(), 1)) };
+        (bytes.saturating_add(b), files.saturating_add(f))
+    })
 }
 
 #[cfg(windows)]
@@ -119,93 +142,76 @@ fn os_driver_cache_bytes() -> (u64, u64) {
     (d3ds, nv)
 }
 
-pub fn stats(cache_dir: &Path) -> Result<CacheStorageStats> {
+/// `root`: the release's folder, beside whose native program the prepared shaders are.
+pub fn stats(cache_dir: &Path, root: Option<&Path>) -> Result<CacheStorageStats> {
     let dir = config::absolute(cache_dir)?;
-    Ok(stats_in(&dir, true))
+    Ok(stats_in(&dir, root, true))
 }
 
-fn stats_in(dir: &Path, include_os_caches: bool) -> CacheStorageStats {
-    let (shaders_bytes, shaders_files) = dir_usage(&dir.join("shaders"));
-    let pipelines_dir = dir.join("pipelines");
-    let (pipelines_bytes, pipelines_files) = dir_usage(&pipelines_dir);
-    let mut blobs_bytes = 0u64;
-    let mut blobs_files = 0u64;
-    for bdir in blob_dirs(&pipelines_dir) {
-        let (b, f) = dir_usage(&bdir);
-        blobs_bytes = blobs_bytes.saturating_add(b);
-        blobs_files = blobs_files.saturating_add(f);
-    }
-    let (dstorage_bytes, dstorage_files) = dir_usage(&dir.join("dstorage"));
-    let (images_bytes, images_files) = dir_usage(&dir.join("images"));
-    let total_bytes = shaders_bytes
-        .saturating_add(pipelines_bytes)
-        .saturating_add(dstorage_bytes)
-        .saturating_add(images_bytes);
+fn stats_in(dir: &Path, root: Option<&Path>, include_os_caches: bool) -> CacheStorageStats {
+    let pack_bytes = root.map_or(0, |root| crate::native::pack(root).metadata().map_or(0, |meta| meta.len()));
+    let (pipelines_bytes, pipelines_files) = usage(&compiled(dir));
+    let (textures_bytes, textures_files) = usage(&texture_dirs(dir));
+    let (old_bytes, old_files) = usage(&old_dirs(dir));
     let (d3ds_cache_bytes, nv_dxcache_bytes) = if include_os_caches {
         os_driver_cache_bytes()
     } else {
         (0, 0)
     };
     CacheStorageStats {
-        shaders_bytes,
-        shaders_files,
+        pack_bytes,
         pipelines_bytes,
         pipelines_files,
-        blobs_bytes,
-        blobs_files,
-        dstorage_bytes,
-        dstorage_files,
-        images_bytes,
-        images_files,
-        total_bytes,
+        textures_bytes,
+        textures_files,
+        old_bytes,
+        old_files,
+        total_bytes: [pack_bytes, pipelines_bytes, textures_bytes, old_bytes].iter().fold(0, |all, bytes| all.saturating_add(*bytes)),
         drive_free_bytes: drive_free_bytes(dir),
         d3ds_cache_bytes,
         nv_dxcache_bytes,
     }
 }
 
-fn remove_dir_counted(dir: &Path) -> Result<(u64, u64)> {
-    if !dir.exists() {
+fn remove_counted(path: &Path) -> Result<(u64, u64)> {
+    let (bytes, files) = usage(&[path.to_owned()]);
+    if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else if path.is_file() {
+        fs::remove_file(path)
+    } else {
         return Ok((0, 0));
     }
-    let (bytes, files) = dir_usage(dir);
-    fs::remove_dir_all(dir).with_context(|| format!("Clearing {}", dir.display()))?;
+    .with_context(|| format!("Clearing {}", path.display()))?;
     Ok((files, bytes))
 }
 
-/// Clear a safe subset of `cache_dir` (`"shaders"`, `"blobs"`, or `"all"`).
-/// Preserves pipeline creation lists (`created-pipelines.bin`, `created-shaders.bin`,
-/// `drawn-pipelines.txt`, `quad-pipelines.txt`) so offline Compile Pipelines can
-/// immediately rebuild blobs without a cold game launch.
-pub fn clear(cache_dir: &Path, scope: &str) -> Result<ClearCacheResult> {
-    clear_inner(cache_dir, scope, true)
+/// Clears a part of `cache_dir` that is made again when it is needed: `"pipelines"`, `"textures"`, `"old"` or `"all"`. The lists
+/// of pipelines ([`LISTS`], `created-pipelines.bin`) stay, so Compile Pipelines makes everything again without a start of the game.
+pub fn clear(cache_dir: &Path, root: Option<&Path>, scope: &str) -> Result<ClearCacheResult> {
+    clear_inner(cache_dir, root, scope, true)
 }
 
-fn clear_inner(cache_dir: &Path, scope: &str, include_os_caches: bool) -> Result<ClearCacheResult> {
+fn clear_inner(cache_dir: &Path, root: Option<&Path>, scope: &str, include_os_caches: bool) -> Result<ClearCacheResult> {
     let dir = config::writable_dir(cache_dir)?;
-    let mut targets: Vec<PathBuf> = Vec::new();
-    match scope {
-        "shaders" => targets.push(dir.join("shaders")),
-        "blobs" => targets.extend(blob_dirs(&dir.join("pipelines"))),
-        "all" => {
-            targets.push(dir.join("shaders"));
-            targets.extend(blob_dirs(&dir.join("pipelines")));
-            targets.push(dir.join("dstorage"));
-            targets.push(dir.join("images"));
-        }
+    let targets = match scope {
+        "pipelines" => compiled(&dir),
+        "textures" => texture_dirs(&dir).to_vec(),
+        "old" => old_dirs(&dir),
+        "all" => [compiled(&dir), texture_dirs(&dir).to_vec(), old_dirs(&dir)].concat(),
         other => bail!("Unknown cache clear scope: {other}"),
-    }
+    };
     let mut removed_files = 0u64;
     let mut reclaimed_bytes = 0u64;
     for target in targets {
-        let (files, bytes) = remove_dir_counted(&target)?;
+        let (files, bytes) = remove_counted(&target)?;
         removed_files = removed_files.saturating_add(files);
         reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);
     }
     Ok(ClearCacheResult {
         removed_files,
         reclaimed_bytes,
-        stats: stats_in(&dir, include_os_caches),
+        stats: stats_in(&dir, root, include_os_caches),
     })
 }
 
@@ -225,47 +231,49 @@ mod tests {
     }
 
     #[test]
-    fn stats_and_scoped_clear_preserve_pipeline_lists() {
+    fn each_part_is_counted_and_cleared_by_itself_and_the_lists_stay() {
         let root = scratch("scopes");
-        fs::create_dir_all(root.join("shaders/ab")).unwrap();
-        fs::create_dir_all(root.join("pipelines/blobs/01")).unwrap();
-        fs::create_dir_all(root.join("pipelines/blobs-pix/02")).unwrap();
-        fs::create_dir_all(root.join("dstorage")).unwrap();
-        fs::create_dir_all(root.join("images")).unwrap();
+        let cache = root.join("cache");
+        let file = |name: &str, bytes: usize| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, vec![1u8; bytes]).unwrap();
+        };
+        file("native/render.pack", 1000);
+        for (name, bytes) in [("pipelines.bin", 300), ("pipelines.list", 40), ("ready-0a.bin", 5), ("finished-0b.bin", 5)] {
+            file(&format!("cache/pipelines/pc/{name}"), bytes);
+        }
+        let lists = LISTS.map(|list| format!("cache/pipelines/pc/{list}"));
+        for list in lists.iter().map(String::as_str).chain(["cache/pipelines/created-pipelines.bin"]) {
+            file(list, 7);
+        }
+        file("cache/dstorage/data.bin", 80);
+        file("cache/images/a", 20);
+        file("cache/shaders/ab/s1", 100);
+        file("cache/pipelines/blobs/01/b1", 250);
+        file("cache/pipelines/blobs-pix/02/b2", 50);
 
-        fs::write(root.join("shaders/ab/s1"), vec![1u8; 100]).unwrap();
-        fs::write(root.join("pipelines/blobs/01/b1"), vec![2u8; 250]).unwrap();
-        fs::write(root.join("pipelines/blobs-pix/02/b2"), vec![3u8; 50]).unwrap();
-        fs::write(root.join("pipelines/created-pipelines.bin"), vec![4u8; 40]).unwrap();
-        fs::write(root.join("dstorage/data.bin"), vec![5u8; 80]).unwrap();
-        fs::write(root.join("images/img.bin"), vec![6u8; 20]).unwrap();
+        let all = stats_in(&cache, Some(&root), false);
+        assert_eq!((all.pack_bytes, all.pipelines_bytes, all.pipelines_files), (1000, 350, 4));
+        assert_eq!((all.textures_bytes, all.textures_files), (100, 2));
+        assert_eq!((all.old_bytes, all.old_files), (400, 3));
+        assert_eq!(all.total_bytes, 1850);
+        assert_eq!(stats_in(&cache, None, false).pack_bytes, 0);
 
-        let initial = stats_in(&root, false);
-        assert_eq!(initial.shaders_bytes, 100);
-        assert_eq!(initial.shaders_files, 1);
-        assert_eq!(initial.blobs_bytes, 300);
-        assert_eq!(initial.blobs_files, 2);
-        assert_eq!(initial.pipelines_bytes, 340);
-        assert_eq!(initial.dstorage_bytes, 80);
-        assert_eq!(initial.images_bytes, 20);
-        assert_eq!(initial.total_bytes, 540);
+        let cleared = clear_inner(&cache, Some(&root), "pipelines", false).unwrap();
+        assert_eq!((cleared.removed_files, cleared.reclaimed_bytes), (4, 350));
+        assert_eq!((cleared.stats.pipelines_bytes, cleared.stats.textures_bytes, cleared.stats.old_bytes), (0, 100, 400));
+        let cleared = clear_inner(&cache, Some(&root), "old", false).unwrap();
+        assert_eq!((cleared.removed_files, cleared.reclaimed_bytes, cleared.stats.old_bytes), (3, 400, 0));
+        let cleared = clear_inner(&cache, Some(&root), "all", false).unwrap();
+        assert_eq!((cleared.removed_files, cleared.reclaimed_bytes, cleared.stats.total_bytes), (2, 100, 1000));
+        for list in &lists {
+            assert!(root.join(list).is_file(), "{list} is gone");
+        }
+        assert!(cache.join("pipelines/created-pipelines.bin").is_file());
+        assert!(root.join("native/render.pack").is_file());
 
-        let cleared_blobs = clear_inner(&root, "blobs", false).unwrap();
-        assert_eq!(cleared_blobs.removed_files, 2);
-        assert_eq!(cleared_blobs.reclaimed_bytes, 300);
-        assert_eq!(cleared_blobs.stats.blobs_bytes, 0);
-        assert!(root.join("pipelines/created-pipelines.bin").is_file());
-        assert!(root.join("shaders/ab/s1").is_file());
-
-        let cleared_all = clear_inner(&root, "all", false).unwrap();
-        assert_eq!(cleared_all.removed_files, 3);
-        assert_eq!(cleared_all.reclaimed_bytes, 200);
-        assert_eq!(cleared_all.stats.shaders_bytes, 0);
-        assert_eq!(cleared_all.stats.dstorage_bytes, 0);
-        assert_eq!(cleared_all.stats.images_bytes, 0);
-        assert!(root.join("pipelines/created-pipelines.bin").is_file());
-
-        assert!(clear_inner(&root, "invalid", false).is_err());
+        assert!(clear_inner(&cache, None, "invalid", false).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -275,7 +283,7 @@ mod tests {
         fs::write(root.join(".larp-root"), b"").unwrap();
         let inside = root.join("cache");
         fs::create_dir_all(inside.join("shaders")).unwrap();
-        assert!(clear_inner(&inside, "shaders", false).is_err());
+        assert!(clear_inner(&inside, None, "old", false).is_err());
         assert!(inside.join("shaders").is_dir());
         fs::remove_dir_all(&root).unwrap();
     }

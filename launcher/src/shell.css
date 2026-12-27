@@ -1708,6 +1708,7 @@ select:disabled {
 }
 
 .settings-header-right {
+  flex: none;
   padding-bottom: 6px;
 }
 
@@ -1834,6 +1835,45 @@ select:disabled {
 }
 
 .cache-os-note strong {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.about-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.about-card p {
+  margin: 0;
+  max-width: 88ch;
+}
+
+.about-card .link-btn {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  text-align: left;
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.about-version {
+  margin-right: 8px;
   color: var(--fg);
   font-weight: 500;
 }
@@ -2230,6 +2270,11 @@ select:disabled {
 
   .setting-row {
     grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .setting-row .revert-btn {
+    order: 1;
   }
 }
 

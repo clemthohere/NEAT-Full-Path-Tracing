@@ -108,13 +108,37 @@ fn launcher_settings() -> impl Iterator<Item = &'static title::Setting> {
     SETTINGS.iter().filter(|def| !def.ini_only())
 }
 
+/// "2560x1440" in numbers.
+fn size(text: &str) -> Option<(u32, u32)> {
+    let (width, height) = text.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
+/// Whether the game can make its picture this large. (Its list has sizes of other shapes too, which the native program shows as the next smaller one it has.)
+pub fn offers_size(text: &str) -> bool {
+    size(text).is_some_and(|(width, height)| title::title_lists(width, height))
+}
+
+/// What the program shows where `text` is asked for: the largest of its sizes that fits into it.
+pub fn size_shown_for(text: &str) -> String {
+    let (width, height) = size(text).unwrap_or_default();
+    let fits = title::TITLE_SIZES.iter().filter(|&&(w, h)| w <= width && h <= height);
+    let (w, h) = fits.max_by_key(|&&(w, h)| w * h).unwrap_or(&(1280, 720));
+    format!("{w}x{h}")
+}
+
 pub fn definitions() -> Vec<Definition> {
     launcher_settings()
         .map(|def| Definition {
             key: def.key,
             label: def.label,
             description: def.about,
-            choices: def.choices.iter().map(|choice| choice.text).collect(),
+            choices: def
+                .choices
+                .iter()
+                .map(|choice| choice.text)
+                .filter(|text| !def.at_launch() || offers_size(text))
+                .collect(),
             default_detail: def.target.layer_default(),
             advanced: def.page == Page::Untested,
             launch_only: def.at_launch(),

@@ -5,6 +5,8 @@ mod cache;
 mod config;
 mod hardware;
 mod native;
+#[cfg(test)]
+mod parity;
 mod pcsetup;
 mod process;
 mod runtimes;
@@ -177,7 +179,7 @@ fn runtime_operation(
         .map_err(|_| anyhow::anyhow!("An installation is already in progress"))?;
     ensure!(
         !state.runner.busy(),
-        "Stop the current LARP operation before installing runtimes"
+        "Stop the game before installing runtimes"
     );
     let root = process::runtime_dir(exe)?;
     action(&root)?;
@@ -254,6 +256,8 @@ async fn install_update(
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
     ("fork-github", "https://github.com/clemthohere/NEAT-Xbox-compatibility-layer"),
+    ("releases", "https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases"),
+    ("report", "https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/issues"),
 ];
 
 /// The folder `whiskey.exe` runs from (its runtimes, the MFG ini), or the
@@ -328,8 +332,8 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
 }
 
 #[tauri::command]
-async fn cache_storage_stats(cache_dir: PathBuf) -> Reply<cache::CacheStorageStats> {
-    let result = async_runtime::spawn_blocking(move || cache::stats(&cache_dir))
+async fn cache_storage_stats(cache_dir: PathBuf, larp_exe: PathBuf) -> Reply<cache::CacheStorageStats> {
+    let result = async_runtime::spawn_blocking(move || cache::stats(&cache_dir, larp_exe.parent()))
         .await
         .map_err(|error| error.to_string())?;
     reply(result)
@@ -339,12 +343,13 @@ async fn cache_storage_stats(cache_dir: PathBuf) -> Reply<cache::CacheStorageSta
 async fn clear_cache(
     state: State<'_, Launcher>,
     cache_dir: PathBuf,
+    larp_exe: PathBuf,
     scope: String,
 ) -> Reply<cache::ClearCacheResult> {
     if state.runner.is_active() {
         return Err("Stop the active NEAT process before clearing caches.".into());
     }
-    let result = async_runtime::spawn_blocking(move || cache::clear(&cache_dir, &scope))
+    let result = async_runtime::spawn_blocking(move || cache::clear(&cache_dir, larp_exe.parent(), &scope))
         .await
         .map_err(|error| error.to_string())?;
     reply(result)
@@ -373,6 +378,24 @@ fn open_folder(path: PathBuf) -> Reply<()> {
             .arg(&dir)
             .spawn()
             .with_context(|| format!("Opening {}", dir.display()))?;
+        Ok(())
+    })())
+}
+
+/// NEAT's license, a text without an ending that Windows would know, in the editor of Windows.
+#[tauri::command]
+fn open_license(state: State<'_, Launcher>, larp_exe: PathBuf) -> Reply<()> {
+    reply((|| {
+        let license = process::runtime_dir(&larp_exe).unwrap_or_else(|_| state.base.clone()).join("LICENSE");
+        ensure!(license.is_file(), "There is no LICENSE in {}", license.parent().unwrap_or(&license).display());
+        let editor = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .context("The Windows folder could not be located")?
+            .join("notepad.exe");
+        process::command(editor)
+            .arg(&license)
+            .spawn()
+            .with_context(|| format!("Opening {}", license.display()))?;
         Ok(())
     })())
 }
@@ -446,6 +469,7 @@ fn main() {
             install_update,
             open_logs,
             open_folder,
+            open_license,
             cache_storage_stats,
             clear_cache,
             open_link,

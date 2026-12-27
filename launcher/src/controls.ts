@@ -1,11 +1,10 @@
-import type { Definition, LaunchOptions, Paths, SettingsTab } from './types'
+import type { Definition, LaunchOptions, SettingsTab, ShownPath } from './types'
 
 export interface PathFieldMeta {
-  key: keyof Paths
+  key: ShownPath
   label: string
   shortLabel: string
   optional?: boolean
-  advanced?: boolean
   ext?: string
   help: string
 }
@@ -34,7 +33,7 @@ export const pathFields: PathFieldMeta[] = [
     key: 'cacheDir',
     label: 'Shader Cache Directory',
     shortLabel: 'Cache',
-    help: 'Compiled shaders and pipeline cache',
+    help: 'Compiled pipelines and unpacked textures',
   },
   {
     key: 'bindings',
@@ -44,17 +43,9 @@ export const pathFields: PathFieldMeta[] = [
     ext: 'ini',
     help: 'Optional custom bindings.ini file',
   },
-  {
-    key: 'shaderReplace',
-    label: 'Shader Replacements Folder',
-    shortLabel: 'Shaders',
-    optional: true,
-    advanced: true,
-    help: 'Leave blank to use bundled shader-replace/',
-  },
 ]
 
-export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer' | 'decimal' | 'dll'
+export type LaunchControlType = 'segmented' | 'select' | 'toggle' | 'integer'
 
 export interface LaunchFieldMeta {
   key: keyof LaunchOptions
@@ -68,12 +59,10 @@ export interface LaunchFieldMeta {
   max?: number
 }
 
-const pairChoices = (...values: string[]): [string, string][] => values.map(v => [v, v])
-
 export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'console',
-    label: 'Console Profile',
+    label: 'Console profile',
     description: 'Series S uses less VRAM and hits 60 FPS more easily; Series X uses higher console presets.',
     control: 'segmented',
     choices: [
@@ -82,20 +71,133 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'allowTearing',
+    label: 'Allow tearing (VRR, low latency)',
+    description: 'Shows each frame at once, for the lowest latency and for G-SYNC or FreeSync. Turn it off if you see a horizontal tear line on a screen without variable refresh.',
+    control: 'toggle',
+  },
+  {
+    key: 'vsync',
+    label: 'VSync',
+    description: 'Shows frames only when the display refreshes, so nothing tears. Works with DLSS Frame Generation too where the driver supports it.',
+    control: 'toggle',
+  },
+  {
+    key: 'hdrAuto',
+    label: 'Switch Windows HDR on for the game',
+    description: 'Turns HDR on in Windows when the game starts and back off when it ends. Off: the game is in HDR only if Windows already is.',
+    control: 'toggle',
+  },
+  {
+    key: 'anisotropy',
+    label: 'Anisotropic filtering',
+    description: "Keeps roads, walls and floors sharp when you see them at a slant. 16× is the default; Game's own is what the console uses.",
+    control: 'segmented',
+    choices: [
+      ['0', "Game's own"],
+      ['2', '2×'],
+      ['4', '4×'],
+      ['8', '8×'],
+      ['16', '16×'],
+    ],
+  },
+  {
+    key: 'anisotropyAll',
+    label: 'Filter every surface',
+    description: 'Also filters the textures that the game itself never does. We measured no visible difference at 4K, and about 100 MB more video memory.',
+    control: 'toggle',
+  },
+  {
+    key: 'mipBias',
+    label: 'Texture sharpness',
+    description: 'Which size of each texture is used. Standard fits it to the picture and to the upscaler. Sharper shows more detail and may shimmer.',
+    control: 'select',
+    choices: [
+      ['stable', 'Standard'],
+      ['-0.5', 'Sharper'],
+      ['-1', 'Sharpest'],
+      ['auto-soft', 'Softer while upscaling'],
+    ],
+  },
+  {
+    key: 'mirrorTrees',
+    label: 'Trees in mirrors',
+    description: 'How far away reflections still show real trees instead of flat stand-ins, against the console.',
+    control: 'segmented',
+    choices: [
+      ['1', 'Console'],
+      ['2', '2×'],
+      ['4', '4×'],
+      ['8', '8×'],
+    ],
+  },
+  {
     key: 'perfOverlay',
-    label: 'Performance Overlay',
-    description: 'Shows frame time, FPS, and VRAM usage on screen (toggle anytime with F9).',
+    label: 'Performance overlay',
+    description: 'Shows how fast the game runs from the start. In the game F9 goes through off, simple and full.',
+    control: 'toggle',
+  },
+  {
+    key: 'perfOverlaySize',
+    label: 'Performance overlay detail',
+    description: 'Simple is one line: frame rate, frame time, the slowest 1% and the size drawn. Full adds the graph, the card, the processor and memory.',
+    control: 'segmented',
+    choices: [
+      ['small', 'Simple'],
+      ['full', 'Full'],
+    ],
+  },
+  {
+    key: 'renderScale',
+    label: 'Render scale',
+    description: 'How much of the resolution the game draws when no upscaler is on. The rest comes from its own temporal upscaler.',
+    control: 'select',
+    choices: [
+      ['1', '100% (every pixel)'],
+      ['0.9', '90%'],
+      ['0.8', '80%'],
+      ['0.67', '67% (as the console)'],
+      ['0.5', '50%'],
+    ],
+  },
+  {
+    key: 'rrModel',
+    label: 'Ray Reconstruction model',
+    description: 'Automatic takes the newest model that your driver runs: F from driver 580 on, E before it.',
+    control: 'select',
+    choices: [
+      ['auto', 'Automatic'],
+      ['F', 'F (newest)'],
+      ['E', 'E (transformer)'],
+      ['D', 'D (first transformer)'],
+    ],
+  },
+  {
+    key: 'rawShadows',
+    label: 'Raw shadows',
+    description: 'Shadows go to Ray Reconstruction without the console blur in front, so their edges are true. Off is the softer console way.',
+    control: 'segmented',
+    choices: [
+      ['off', 'Off'],
+      ['sun', 'Sun only'],
+      ['all', 'Sun and lamps'],
+    ],
+  },
+  {
+    key: 'leafShadows',
+    label: 'Leaf-shaped shadows',
+    description: 'Leaves near you throw the shadow of a leaf. Off: of the whole triangle that the leaf is drawn on.',
     control: 'toggle',
   },
   {
     key: 'dsTriggers',
-    label: 'DualSense Adaptive Triggers',
+    label: 'DualSense adaptive triggers',
     description: 'Sends the game\'s own PS5 trigger effects to L2/R2 (gun resistance, the throttle notch in cars), with the PS5 rumble curve and the light bar. USB and Bluetooth; turns on by itself when a DualSense is connected.',
     control: 'toggle',
   },
   {
     key: 'dsTriggerStrength',
-    label: 'Trigger Strength',
+    label: 'Trigger strength',
     description: 'How stiff the adaptive triggers feel.',
     control: 'select',
     choices: [
@@ -106,8 +208,36 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
+    key: 'dsHaptics',
+    label: 'DualSense haptics (USB)',
+    description: 'Plays the game\'s PS5 haptic effects on the controller\'s actuators. USB cable only; the controller speaker stays silent.',
+    control: 'toggle',
+  },
+  {
+    key: 'dsHapticsStrength',
+    label: 'Haptics strength',
+    description: 'Strong is as loud as the game sets it for a PC, which clips the hardest effects.',
+    control: 'segmented',
+    choices: [
+      ['light', 'Light'],
+      ['normal', 'Normal'],
+      ['strong', 'Strong'],
+    ],
+  },
+  {
+    key: 'dsTouchpad',
+    label: 'Touchpad',
+    description: 'Swipes work as the D-Pad and a click opens the map. Split: a click on the right half opens the pause menu.',
+    control: 'segmented',
+    choices: [
+      ['off', 'Click only'],
+      ['on', 'Swipes'],
+      ['split', 'Swipes + split'],
+    ],
+  },
+  {
     key: 'dsLightbar',
-    label: 'Light Bar',
+    label: 'Light bar',
     description: 'Dynamic follows the game (police lights flash red and blue, as on PS5).',
     control: 'select',
     choices: [
@@ -121,69 +251,90 @@ export const launchFields: LaunchFieldMeta[] = [
     ],
   },
   {
-    key: 'dsHaptics',
-    label: 'DualSense Haptics (USB)',
-    description: 'Plays the game\'s PS5 haptic effects on the controller\'s actuators. USB cable only; the controller speaker stays silent.',
+    key: 'mouseKeyboard',
+    label: 'Mouse and keyboard',
+    description: 'Off: only controllers reach the game, and nothing below applies.',
     control: 'toggle',
   },
   {
-    key: 'ultrawide',
-    label: 'Ultrawide',
-    description: 'Loads the bundled VI-Ultrawide mod by outcome: renders at your monitor\'s own resolution (21:9, 32:9) with the HUD and menus fitted to it. Options in ultrawide\\uw-options.ini.',
-    control: 'toggle',
-  },
-  {
-    key: 'allowTearing',
-    label: 'Allow Tearing (VRR / Low Latency)',
-    description: 'Uses DXGI tearing presents for lowest latency and G-SYNC/FreeSync. Turn Off if you see a horizontal tear line on non-VRR or hybrid laptop displays.',
-    control: 'toggle',
-  },
-  {
-    key: 'vsync',
-    label: 'VSync',
-    description: 'Locks presents to your display refresh (sync interval 1) to eliminate screen tearing, including with DLSS Frame Generation when supported by your driver.',
-    control: 'toggle',
+    key: 'gameLanguage',
+    label: 'Game language',
+    description: "Automatic takes the one of your regional format in Windows.",
+    control: 'select',
+    choices: [
+      ['auto', 'Automatic'],
+      ['en-US', 'English'],
+      ['fr-FR', 'Français'],
+      ['de-DE', 'Deutsch'],
+      ['it-IT', 'Italiano'],
+      ['es-ES', 'Español (España)'],
+      ['es-MX', 'Español (México)'],
+      ['pt-BR', 'Português (Brasil)'],
+      ['pl-PL', 'Polski'],
+      ['ru-RU', 'Русский'],
+      ['ko-KR', '한국어'],
+      ['zh-TW', '繁體中文'],
+      ['zh-CN', '简体中文'],
+    ],
   },
   {
     key: 'skipIntro',
-    label: 'Skip Intro Movies',
+    label: 'Skip intro movies',
     description: 'Jumps straight past startup logos to the title screen.',
     control: 'toggle',
   },
   {
     key: 'closeOnLaunch',
-    label: 'Close Launcher on Play',
-    description: 'Closes NEAT once the game starts to free WebView RAM. Turn off to keep the Console and live stats open while playing.',
+    label: 'Close the launcher on Play',
+    description: 'Closes NEAT once the game starts to free its memory. Turn off to keep the Console and live stats open while playing.',
     control: 'toggle',
   },
   {
     key: 'weatherFix',
-    label: 'Dynamic Weather Fix (Experimental)',
-    description: 'Fixes stuck weather locks, seasonal schedule progression, and day-0 forecast wraparound (ported from sov87/larp-weather-fix). On by default.',
+    label: 'Dynamic weather fix (experimental)',
+    description: 'Fixes stuck weather locks, seasonal schedule progression, and day-0 forecast wraparound (ported from sov87/larp-weather-fix).',
+    control: 'toggle',
+  },
+  {
+    key: 'shaderToast',
+    label: 'Compile banner',
+    description: 'Shows over the picture that pipelines are being compiled, and how many are left.',
+    control: 'toggle',
+  },
+  {
+    key: 'mods',
+    label: 'Load mods',
+    description: 'Loads each .dll and .asi file from the native\\mods folder beside neat.exe. Turn off to check whether a mod causes a problem.',
+    control: 'toggle',
+  },
+  {
+    key: 'parachuteGuard',
+    label: 'Parachute mission fix',
+    description: 'Turn on only if a mission with a parachute crashes.',
+    control: 'toggle',
+  },
+  {
+    key: 'highPriority',
+    label: 'High Windows priority',
+    description: 'Puts the game in front of other programs. It can help while something else keeps the processor busy, and slows that down.',
     control: 'toggle',
   },
   {
     key: 'subrenderWorkers',
-    label: 'Subrender Workers',
+    label: 'Subrender workers',
     description: 'Threads that record the picture for the graphics card. Automatic fits them to your processor.',
     control: 'select',
-    choices: [['0', 'Automatic'], ...pairChoices('5', '6', '7', '8')],
-  },
-  {
-    key: 'mipBias',
-    label: 'Texture Mip Bias',
-    description: 'Controls texture mip LOD bias. Stable keeps native crispness and scales cleanly during upscaling.',
-    control: 'select',
     choices: [
-      ['stable', 'Stable (Default)'],
-      ['auto', 'Auto'],
-      ['auto-soft', 'Auto · Soft'],
-      ['off', 'Off'],
+      ['0', 'Automatic'],
+      ['5', '5'],
+      ['6', '6'],
+      ['7', '7'],
+      ['8', '8'],
     ],
   },
   {
     key: 'streamBudget',
-    label: 'Stream Budget',
+    label: 'Stream budget',
     description: 'Caps texture and geometry streaming memory requested by the title.',
     control: 'integer',
     min: 1,
@@ -192,7 +343,7 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'dstorageCacheGb',
-    label: 'DirectStorage Cache Cap',
+    label: 'DirectStorage cache cap',
     description: 'Maximum decoded data kept in the DirectStorage disk cache.',
     control: 'integer',
     min: 0,
@@ -217,8 +368,8 @@ export const settingsTabs: { id: SettingsTab; label: string }[] = [
   { id: 'graphics', label: 'Graphics' },
   { id: 'quality', label: 'Quality' },
   { id: 'upscaling', label: 'Upscaling & Frame Gen' },
-  { id: 'keybinds', label: 'Keybinds' },
-  { id: 'game', label: 'Game & Paths' },
+  { id: 'keybinds', label: 'Controls' },
+  { id: 'game', label: 'Game & Launcher' },
   { id: 'advanced', label: 'Advanced' },
 ]
 
@@ -324,78 +475,174 @@ export const keybindGroups: KeybindGroupMeta[] = [
   },
 ]
 
-/** Player-facing primary Graphics tab fields (in clean player priority order). */
-export const graphicsTabFields: string[] = [
-  'console',
-  'path_tracing',
-  'display_mode',
-  'hdr',
-  'hdr_tonemap',
-  'hdr_peak_nits',
-  'hdr_game_nits',
-  'hdr_paper_white',
-  'resolution',
-  'ultrawide',
-  'allowTearing',
-  'vsync',
-  'frame_rate',
-  'texture_detail',
-  'gamma',
-  'perfOverlay',
+/** A group of rows on a page of the settings. All that shows, finds, counts or resets rows goes through this list. */
+export interface FieldSection {
+  tab: SettingsTab
+  /** Without one the rows follow the head of the page. */
+  title?: string
+  /** What the group is called in the search, and other words that find it. */
+  words: string
+  keys: string[]
+  /** Folded away until it is opened, with this line beside its name. */
+  folded?: string
+}
+
+export const sections: FieldSection[] = [
+  {
+    tab: 'graphics',
+    words: 'Display screen monitor window',
+    keys: ['console', 'path_tracing', 'display_mode', 'resolution', 'frame_rate', 'vsync', 'allowTearing', 'gamma'],
+  },
+  {
+    tab: 'graphics',
+    title: 'HDR',
+    words: 'HDR brightness nits oled',
+    keys: ['hdr', 'hdrAuto', 'hdr_tonemap', 'hdr_peak_nits', 'hdr_game_nits', 'hdr_paper_white'],
+  },
+  {
+    tab: 'graphics',
+    title: 'HDR Color Grading',
+    words: 'HDR color grading tone oled renodx',
+    folded: 'Exposure, contrast, saturation and the RenoDX options',
+    keys: [
+      'hdr_exposure',
+      'hdr_contrast',
+      'hdr_highlights',
+      'hdr_shadows',
+      'hdr_black_floor',
+      'hdr_saturation',
+      'hdr_highlight_saturation',
+      'hdr_blowout',
+      'hdr_vignette',
+      'hdr_hue_correction',
+      'hdr_grade_strength',
+      'hdr_renodx_upgrade',
+      'hdr_white_clip',
+      'hdr_gamma_correction',
+      'hdr_saturation_correction',
+      'hdr_grade_hue_correction',
+      'hdr_blowout_restoration',
+      'hdr_hue_processor',
+      'hdr_per_channel',
+    ],
+  },
+  {
+    tab: 'graphics',
+    title: 'Textures & Reflections',
+    words: 'Textures anisotropic filtering mip af sharp reflections mirrors',
+    keys: ['texture_detail', 'anisotropy', 'anisotropyAll', 'mipBias', 'mirrorTrees'],
+  },
+  {
+    tab: 'graphics',
+    title: 'Post-Processing & Screen Effects',
+    words: 'Post processing screen effects blur',
+    keys: [
+      'motion_blur',
+      'motion_blur_limit',
+      'motion_blur_scale',
+      'depth_of_field',
+      'vignette',
+      'aim_vignette',
+      'dark_edges',
+      'heat_haze',
+    ],
+  },
+  {
+    tab: 'graphics',
+    title: 'World & Camera',
+    words: 'World crowd traffic draw distance camera fov first person',
+    keys: ['draw_scale', 'crowd_density', 'traffic_density', 'first_person', 'first_person_fov'],
+  },
+  {
+    tab: 'graphics',
+    title: 'Performance Overlay',
+    words: 'Performance overlay hud fps figures F9',
+    keys: ['perfOverlay', 'perfOverlaySize', 'panel_scale', 'panel_side'],
+  },
+  {
+    tab: 'upscaling',
+    title: 'Upscaling',
+    words: 'Upscaling dlss xess dlaa',
+    keys: ['upscaler', 'upscaler_mode', 'upscaler_sharpening', 'renderScale'],
+  },
+  {
+    tab: 'upscaling',
+    title: 'Ray Reconstruction',
+    words: 'Ray reconstruction denoiser dlss rr shadows reflections',
+    keys: ['ray_reconstruction', 'rrModel', 'rr_raw', 'reflection_rays', 'rawShadows', 'leafShadows'],
+  },
+  {
+    tab: 'upscaling',
+    title: 'Frame Generation & Latency',
+    words: 'Frame generation latency reflex fg mfg',
+    keys: ['frame_generation', 'frame_generator', 'reflex'],
+  },
+  {
+    tab: 'keybinds',
+    title: 'DualSense Controller',
+    words: 'DualSense controller gamepad triggers haptics lightbar touchpad',
+    keys: ['dsTriggers', 'dsTriggerStrength', 'dsHaptics', 'dsHapticsStrength', 'dsTouchpad', 'dsLightbar'],
+  },
+  {
+    tab: 'keybinds',
+    title: 'Mouse & Keyboard',
+    words: 'Mouse keyboard input',
+    keys: ['mouseKeyboard'],
+  },
+  {
+    tab: 'game',
+    title: 'Game',
+    words: 'Game language intro weather rain mods mission',
+    keys: ['gameLanguage', 'skipIntro', 'exit_game_menu', 'weatherFix', 'rain_fix', 'mods', 'parachuteGuard'],
+  },
+  {
+    tab: 'game',
+    title: 'Starting the Game',
+    words: 'Start launch close priority compile',
+    keys: ['closeOnLaunch', 'shaderToast', 'highPriority'],
+  },
+  {
+    tab: 'advanced',
+    title: 'Engine & Performance Tuning',
+    words: 'Engine performance tuning advanced',
+    keys: ['subrenderWorkers', 'streamBudget', 'dstorageCacheGb', 'taa'],
+  },
+  {
+    tab: 'advanced',
+    title: 'Entitlements',
+    words: 'Entitlements add-on dlc edition',
+    keys: ['ultimateEdition', 'viceCityPack'],
+  },
 ]
 
-/** DualSense options shown on the Controls page. */
-export const dualsenseFields: string[] = ['dsTriggers', 'dsTriggerStrength', 'dsLightbar', 'dsHaptics']
+export function sectionsOf(tab: SettingsTab): FieldSection[] {
+  return sections.filter(section => section.tab === tab)
+}
 
-/** Post-processing & screen effect toggles shown under Graphics. */
-export const postfxFields: string[] = [
-  'motion_blur',
-  'depth_of_field',
-  'vignette',
-  'aim_vignette',
-  'dark_edges',
-  'heat_haze',
+export const gameTabPathKeys: ShownPath[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
+
+/**
+ * Settings of the program that are left out on purpose: another row does the same (graphics_preset, scaling_mode,
+ * sync_interval), they are for other cards (upscaler_sharpener), or the native program does nothing with them yet.
+ */
+export const hiddenSettings: string[] = [
+  'graphics_preset',
+  'scaling_mode',
+  'sync_interval',
+  'upscaler_sharpener',
+  'neural_rendering',
+  'neural_rendering_scale',
+  'beer_rr',
+  'rr_rt_blend',
+  'rt_ultra',
 ]
-
-/** World detail & population: lower to cut CPU load in the city (applied live). */
-export const worldFields: string[] = ['draw_scale', 'crowd_density', 'traffic_density']
-
-/** Dedicated Upscaling & Frame Gen tab fields. */
-export const upscalingTabFields: string[] = [
-  'upscaler',
-  'upscaler_mode',
-  'ray_reconstruction',
-  'rr_raw',
-  'reflection_rays',
-  'upscaler_sharpening',
-  'frame_generation',
-  'frame_generator',
-  'reflex',
-]
-
-/** Game & everyday paths tab (launch preference + core user directories). */
-export const gameTabLaunchFields: string[] = ['skipIntro', 'closeOnLaunch', 'weatherFix', 'rain_fix', 'exit_game_menu']
-export const gameTabPathKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
-
-/** Advanced tuning fields moved cleanly out of everyday tabs. */
-export const advancedEngineFields: string[] = [
-  'subrenderWorkers',
-  'mipBias',
-  'streamBudget',
-  'dstorageCacheGb',
-  'taa',
-  'motion_blur_limit',
-  'motion_blur_scale',
-]
-
-export const advancedOverrideFields: string[] = ['ultimateEdition', 'viceCityPack']
 
 /** Friendly player-facing description overrides for common settings.ini fields. */
 export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Borderless fills the whole monitor with Direct Flip and instant Alt+Tab (default). Windowed uses a standard movable frame. Alt+Enter toggles anytime.',
-  hdr: 'HDR10 output (BT.2020 PQ). Requires Windows HDR enabled on an HDR display; falls back cleanly to SDR otherwise (applies on next launch).',
-  path_tracing: 'All light, shadows and reflections follow real rays: the best picture there is, for about half more time a frame. Needs DLSS, and turns Ray Reconstruction on.',
-  hdr_tonemap: 'How bright scenes are fitted to your HDR display. Game keeps the picture as its makers graded it; the others reach further into the display\'s range. More HDR rows are in the F10 menu.',
+  hdr: 'HDR10 output (BT.2020 PQ). Needs an HDR display; without one the picture stays as it is.',
+  path_tracing: 'All light, shadows and reflections follow real rays: the best picture there is, for about a quarter more time a frame. Needs DLSS, and turns Ray Reconstruction on.',
+  hdr_tonemap: 'How bright scenes are fitted to your HDR display. Game keeps the picture as its makers graded it; the others reach further into the display\'s range.',
   hdr_peak_nits: 'The brightest your display can show. Display takes what Windows reports, so run Windows HDR Calibration once.',
   hdr_game_nits: 'How bright white is in the scene, in nits (203 is the reference).',
   hdr_paper_white: 'HUD, menu, and overlay brightness in HDR (80–500 nits).',
@@ -412,14 +659,40 @@ export const friendlyDescriptions: Record<string, string> = {
   reflex: 'Reduces input latency, especially helpful with DLSS Frame Generation.',
   texture_detail: 'Lowering texture detail saves VRAM on 8 GB GPUs.',
   motion_blur: 'Camera and object motion blur.',
-  depth_of_field: 'Experimental. Off keeps distant scenes and backgrounds sharp (applies on next launch).',
-  vignette: 'Experimental. Off removes corner darkening; uses translated composite shader on next launch.',
-  aim_vignette: 'Experimental (build 1.0.2.1). Off removes extra dark vignette when aiming or driving fast.',
-  dark_edges: 'Experimental (partial). Off removes dark top/bottom/side screen gradients; re-enable if blocky artifacts appear.',
-  heat_haze: 'Experimental. Off skips heat shimmer distortion in early composite & scattering while keeping sky/atmosphere intact.',
-  draw_scale: 'How far objects and grass are drawn. Below 100% cuts CPU draw calls in the city; changes apply live.',
-  crowd_density: 'How many pedestrians spawn. Lower cuts CPU AI and draw load; changes apply live.',
-  traffic_density: 'How many road and parked vehicles spawn. Lower cuts CPU simulation and draw load; changes apply live.',
+  motion_blur_limit: 'The longest that a blur can get. The game has 16.',
+  motion_blur_scale: 'How strong the blur is. 1 is as the game has it.',
+  depth_of_field: 'Blurs what is out of focus. Off keeps the background sharp.',
+  vignette: 'Darkens the corners of the picture.',
+  aim_vignette: 'Darkens the edges while you aim or move fast (game build 1.0.2.1).',
+  dark_edges: 'Darkens the top, the bottom and the sides of the picture.',
+  heat_haze: 'Air shimmers over hot ground.',
+  taa: "The game's own edge smoothing. An upscaler takes its place.",
+  first_person: "Shows the game through the character's eyes, on foot and while driving. F7 changes it anytime (game build 1.0.2.1).",
+  first_person_fov: 'How wide the first-person view is. Zooming in still works.',
+  panel_scale: 'Size of the F9 overlay. Large sizes shrink to fit the screen.',
+  panel_side: 'The corner of the screen that the F9 overlay is in.',
+  hdr_exposure: 'Brightness of the whole scene before it is fitted to your display.',
+  hdr_contrast: 'Difference between dark and bright, around a middle grey.',
+  hdr_highlights: 'How bright the brightest parts get.',
+  hdr_shadows: 'Above 1 lifts dark parts, below 1 deepens them.',
+  hdr_black_floor: 'Brings raised blacks back to true black without losing shadows. For an OLED try 0.05 to 0.2.',
+  hdr_saturation: 'How strong all colors are.',
+  hdr_highlight_saturation: 'How strong the colors of the brightest parts are.',
+  hdr_blowout: 'Lets the brightest parts fade to white.',
+  hdr_vignette: 'How dark the corners of the picture get in HDR.',
+  hdr_hue_correction: "Keeps the game's own hues through the tone mapper.",
+  hdr_grade_strength: "How much of the game's own color grade is kept.",
+  hdr_renodx_upgrade: "Carries the game's grade into HDR the way RenoDX does it.",
+  hdr_white_clip: 'Where the curve reaches white. Lower: highlights get to the peak sooner.',
+  hdr_gamma_correction: '2.2 deepens the shadows as a normal screen shows them. None leaves them as computed.',
+  hdr_hue_processor: 'The color space that the hue correction works in.',
+  hdr_per_channel: 'Maps red, green and blue each by itself, so that bright colors drift to white as on film.',
+  hdr_blowout_restoration: 'Brings color back into highlights that the grade turned white. RenoDX itself uses 0.2.',
+  hdr_saturation_correction: "How much of the graded picture's saturation is kept.",
+  hdr_grade_hue_correction: 'Pulls hues back to those before the grade. RenoDX itself uses 0.2.',
+  draw_scale: 'How far objects and grass are drawn. Below 100% cuts CPU draw calls in the city.',
+  crowd_density: 'How many pedestrians spawn. Lower cuts CPU AI and draw load.',
+  traffic_density: 'How many road and parked vehicles spawn. Lower cuts CPU simulation and draw load.',
   gamma: 'Display brightness curve. Console default is 15 (2.40γ).',
 }
 
@@ -501,10 +774,29 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On', matches: ['default', 'on'] },
   ],
+  panel_side: [
+    { value: 'left', label: 'Left' },
+    { value: 'right', label: 'Right', matches: ['default', 'right'] },
+  ],
+  hdr_gamma_correction: [
+    { value: 'none', label: 'None', matches: ['default', 'none'] },
+    { value: '2.2', label: '2.2' },
+    { value: '2.4', label: '2.4' },
+  ],
+  hdr_hue_processor: [
+    { value: 'oklab', label: 'OKLab', matches: ['default', 'oklab'] },
+    { value: 'ictcp', label: 'ICtCp' },
+    { value: 'dtucs', label: 'darktable UCS' },
+  ],
 }
 
 export function isBinarySwitchDef(def: Definition): boolean {
-  return def.choices.length === 2 && def.choices[0] === 'off' && def.choices[1] === 'on'
+  return def.choices.length === 2 && def.choices.includes('off') && def.choices.includes('on')
+}
+
+/** Settings with this many steps get a slider in the place of a list. */
+export function isSliderDef(def: Definition): boolean {
+  return def.choices.length > 12 || def.key === 'upscaler_sharpening'
 }
 
 export function advancedGroup({ key }: Definition): string {
@@ -546,7 +838,7 @@ export const runtimeHighlights: Record<string, string> = {
   streamline: 'DLSS Frame Gen + Reflex',
 }
 
-export type QualityPresetId = 'medium' | 'high' | 'ultra'
+export type QualityPresetId = 'medium' | 'high' | 'ultra' | 'ps5-pro' | 'series-x' | 'series-s'
 
 export interface QualityPreset {
   id: QualityPresetId
@@ -556,6 +848,78 @@ export interface QualityPreset {
     console: string
   }
   settings: Record<string, string>
+}
+
+/** What a console preset leaves to the console, as the program's own presets do (`PRESETS` and `INI_SWEEP` in its settings). */
+const consolesOwn: Record<string, string> = {
+  ...Object.fromEntries(
+    [
+      'bvh_quality',
+      'decal_quality',
+      'directional_shadow_quality',
+      'global_illumination_quality',
+      'grass_lod',
+      'shadow_grass_shadows',
+      'imposter_quality',
+      'lighting_quality',
+      'local_shadow_quality',
+      'lod_scale',
+      'mirror_quality',
+      'particle_quality',
+      'shadow_particle_shadows',
+      'pom_quality',
+      'reflection_quality',
+      'rt_directional_shadows',
+      'rt_local_shadows',
+      'rt_lod_light_shadows',
+      'shadow_soft_shadows',
+      'subsurface_scatter_quality',
+      'tessellation',
+      'texture_streaming_quality',
+      'tree_quality',
+      'volumetrics_quality',
+      'water_quality',
+      'water_tessellation_quality',
+      'water_surface_wave_sim_quality',
+      'texture_detail',
+      'tex_lod_scale_global',
+      'ped_max_texture_quality',
+      'ped_prop_max_texture_quality',
+      'vehicle_max_texture_quality',
+      'vehicle_hd_count',
+      'weapon_max_texture_quality',
+      'volumetrics_lighting_quality',
+      'volumetrics_raymarch_resolution_unclamped',
+      'water_lighting_quality',
+      'water_simulation_quality',
+      'water_reflection_ssr',
+      'shadow_alpha_shadow_quality',
+      'shadow_alpha_tinted_shadows',
+      'ssro_sample_count',
+      'water_reflection_res_x',
+      'water_reflection_res_y',
+      'shadow_long_shadows',
+      'directional_screen_space_shadow_quality',
+      'world_height_shadow_quality',
+      'fur_display_quality',
+      'hair_gpu_memory_budget',
+      'hair_simulation_quality',
+      'deepsurface_quality',
+      'alpha_transmission',
+      'map_msaa',
+      'timecycle_quality',
+      'texture_quality',
+      'async_compute_enabled',
+      'damage_models_enabled',
+      'decoration_resolution_shift',
+      'lens_flares_screen_res_div_exponent',
+      'small_cull_threshold',
+      'max_tex_upgrades_per_frame',
+      'graphics_quality_preset',
+    ].map(key => [key, 'default']),
+  ),
+  tree_tessellation_enabled: 'off',
+  vrs_enabled: 'off',
 }
 
 export const qualityPresets: QualityPreset[] = [
@@ -669,6 +1033,65 @@ export const qualityPresets: QualityPreset[] = [
       crowd_density: '100%',
       traffic_density: '100%',
     },
+  },
+  {
+    id: 'ps5-pro',
+    label: 'PS5 Pro',
+    summary: 'The settings of the PS5 Pro version, on Series X · DLSS Quality · High GI and shadows · Water and hair high',
+    launch: {
+      console: 'series-x',
+    },
+    settings: {
+      ...consolesOwn,
+      upscaler_mode: 'quality',
+      bvh_quality: 'ultra',
+      directional_shadow_quality: 'high',
+      global_illumination_quality: 'high',
+      shadow_grass_shadows: 'medium',
+      lighting_quality: 'medium',
+      local_shadow_quality: 'high',
+      mirror_quality: 'high',
+      reflection_quality: 'low',
+      rt_lod_light_shadows: 'on',
+      shadow_soft_shadows: 'low',
+      tessellation: 'high',
+      texture_streaming_quality: 'medium',
+      tree_quality: 'medium',
+      water_surface_wave_sim_quality: 'high',
+      decoration_resolution_shift: '0',
+      hair_gpu_memory_budget: 'high',
+      hair_simulation_quality: 'high',
+      lens_flares_screen_res_div_exponent: '2',
+      shadow_alpha_shadow_quality: 'high',
+      shadow_alpha_tinted_shadows: 'on',
+      texture_quality: 'high',
+      timecycle_quality: 'medium',
+      vehicle_hd_count: '2',
+      vehicle_max_texture_quality: 'ultra',
+      volumetrics_lighting_quality: 'medium',
+      water_lighting_quality: 'high',
+      water_reflection_ssr: 'on',
+      water_simulation_quality: 'high',
+      weapon_max_texture_quality: 'medium',
+    },
+  },
+  {
+    id: 'series-x',
+    label: 'Series X',
+    summary: "The game's own settings for Xbox Series X · DLSS Quality",
+    launch: {
+      console: 'series-x',
+    },
+    settings: { ...consolesOwn, upscaler_mode: 'quality' },
+  },
+  {
+    id: 'series-s',
+    label: 'Series S',
+    summary: "The game's own settings for Xbox Series S · DLSS Balanced · Least video memory",
+    launch: {
+      console: 'series-s',
+    },
+    settings: { ...consolesOwn, upscaler_mode: 'balanced' },
   },
 ]
 

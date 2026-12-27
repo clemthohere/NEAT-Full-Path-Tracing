@@ -659,7 +659,9 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_gpu_preference(&facts, exe, root));
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
-    checks.push(check_shader_replace(config, root));
+    if !crate::native::present(root) {
+        checks.push(check_shader_replace(config, root));
+    }
     checks.push(check_controllers(&procs));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
     checks
@@ -712,7 +714,7 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                 Ok("shader-replace is already clean.".into())
             } else {
                 Ok(format!(
-                    "Removed {removed} foreign file(s) from shader-replace. Run Prepare Shaders and Pipelines once if needed."
+                    "Removed {removed} foreign file(s) from shader-replace. Run Prepare Shaders and Compile Pipelines once if needed."
                 ))
             }
         }
