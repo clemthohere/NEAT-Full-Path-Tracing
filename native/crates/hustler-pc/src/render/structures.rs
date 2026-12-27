@@ -381,7 +381,11 @@ impl Recorder {
         let more = more.map(|m| (self.on_card(m.at, 64 * u64::from(m.count)), m.count)).filter(|m| m.0 != 0);
         let of = job.of.and(more.map_or(0, |m| m.1));
         let sum = job.of.sum(&geometries);
-        let again = job.again && before.is_some_and(|b| b.sum == sum && b.flags & ALLOW_UPDATE != 0);
+        // (One of instances never is: as many as it was built with would have to be there, and nobody looks at that.)
+        if top && job.again {
+            r.why("a structure of instances the engine wants brought up to date: it is built anew");
+        }
+        let again = job.again && !top && before.is_some_and(|b| b.sum == sum && b.flags & ALLOW_UPDATE != 0);
         let sizes = match before {
             // (With the same sum it is made of the same: the driver says the same, too.)
             Some(b) if again && tape::on() => b.sizes,

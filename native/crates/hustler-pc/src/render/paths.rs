@@ -501,12 +501,18 @@ pub(super) fn built(all: &[u64], frame: u64) {
     }
 }
 
+/// Whether a part of the light is left on: with `<switch>=0` it is off, to find what a fault comes from.
+fn is_on(known: &OnceLock<bool>, switch: &str) -> bool {
+    *known.get_or_init(|| !std::env::var(switch).is_ok_and(|v| v.trim() == "0"))
+}
+
 /// The near structure our rays go through, and that of the rays to the lamps, whose things they are to meet besides: mirrors and light that bounces
 /// miss skirting boards, thresholds and the like without them (`more` of `shaders/rays.hlsl`).
 pub(super) fn completed() -> Option<[u64; 2]> {
     let near = SCENES.lock().unwrap_or_else(PoisonError::into_inner)[1];
     let more = OF_LAMPS.load(Relaxed);
-    (running() && near != 0 && more != 0 && near != more).then_some([near, more])
+    static ON: OnceLock<bool> = OnceLock::new();
+    (is_on(&ON, "LARP_PATH_MORE") && running() && near != 0 && more != 0 && near != more).then_some([near, more])
 }
 
 /// The structure of the rays to the lamps, if it was built along with the near one of this frame: when the engine has no use for it, it stays as it
@@ -515,7 +521,8 @@ pub(super) fn completed() -> Option<[u64; 2]> {
 pub(super) fn of_lamps(near: u64, frame: u64) -> Option<u64> {
     static SAID: AtomicU64 = AtomicU64::new(0);
     let (both, when) = *TOGETHER.lock().unwrap_or_else(PoisonError::into_inner);
-    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| at != 0 && both == [near, at] && frame.wrapping_sub(when) <= 1);
+    static ON: OnceLock<bool> = OnceLock::new();
+    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| is_on(&ON, "LARP_PATH_LAMPS") && at != 0 && both == [near, at] && frame.wrapping_sub(when) <= 1);
     // (Each change is told, up to a few of them.)
     let (before, now) = (SAID.load(Relaxed), u64::from(at.is_some()));
     if before & 1 != now && before < 32 {
