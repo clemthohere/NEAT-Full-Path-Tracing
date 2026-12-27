@@ -8,6 +8,8 @@
 //  putGleamB   dce085c07b9414b6, the blur after that (-DBLUR)
 //  lampsKnown, lampsTaken  307e048e4cdd99d4, its lamps of each tile
 //  wideCone    117143a278e9a631, what it takes to hide a pixel's mirror
+//  fogLight, airKnown  9c15f00bc28065f6, the last over the lamps in its haze
+//  fogSlices   c7feccae4e01e454, the last that fills the volume of its haze
 //  noProbes    b538852f58c99307, where it puts its light probes
 //  noTiles     2cc4c197ee29e291, its lists of the tiles that mirror
 #include "shared.hlsli"
@@ -416,6 +418,7 @@ void noTiles(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+#define FOG_AMOUNT 0.9
 #ifdef FOG
 // The haze in the title's own picture of it, on its last pass over the lamps
 // that shine in it: how much of the light all around each stretch of air
@@ -448,6 +451,7 @@ void fogLight(uint3 id : SV_DispatchThreadID)
     int2 column = clamp(int2(floor(uv * float2(deep.xy) - 0.5 + u)), 0, int2(deep.xy) - 1);
     int2 cell = clamp(int2(floor(uv * float2(FOG_X, FOG_Y) - 0.5 + u.yx)), 0, int2(FOG_X, FOG_Y) - 1);
     float3 sum = 0, part = 0, before = 1.0, light = 0;
+    float from = 0.0;
     [loop] for (uint k = 0u; k <= FOG_Z; k++)
     {
         // The first step is all the air before the first cell.
@@ -462,19 +466,19 @@ void fogLight(uint3 id : SV_DispatchThreadID)
         if (its.w > 0.0 && all(isfinite(its))) light = its.rgb;
         float3 add = light * (before - t);
         sum += add;
-        if (split && z <= close) part += add;
-        before = t;
+        // (of the last cell before a clear thing only what lies before that)
+        if (split) part += add * saturate((close - from) / max(z - from, 1e-4));
+        before = t; from = z;
         if (z >= end) break;
     }
-    const float amount = 0.9;
     if (all((id.xy & 7u) == 3u))
     {
         world.InterlockedAdd(OFF_PATH + 516u, uint(min(lum(airAll[id.xy].rgb) * 4096.0, 65535.0)));
-        world.InterlockedAdd(OFF_PATH + 520u, uint(min(lum(sum) * amount * 4096.0, 65535.0)));
+        world.InterlockedAdd(OFF_PATH + 520u, uint(min(lum(sum) * FOG_AMOUNT * 4096.0, 65535.0)));
         world.InterlockedAdd(OFF_PATH + 524u, 1u);
     }
-    airAll[id.xy] += float4(sum * amount, 0.0);
-    if (split) airNear[id.xy] += float4(part * amount, 0.0);
+    airAll[id.xy] += float4(sum * FOG_AMOUNT, 0.0);
+    if (split) airNear[id.xy] += float4(part * FOG_AMOUNT, 0.0);
 }
 // How much of the light the title's haze lets through, by the way's rise and length, for what
 // is mirrored ("hazed", path.hlsl): 64 looks into that picture, others in each frame.
@@ -545,5 +549,56 @@ void airKnown(uint lane : SV_GroupIndex)
     }
     AllMemoryBarrierWithGroupSync();
     if (lane == 0u) { MARK(15u) world.Store(OFF_AIR, tick); }
+}
+#endif
+
+#ifdef FOG_SLICES
+// The same light once more, in the title's volume of its haze's light. The picture of the haze knows two distances for each pixel: that of what stands there and
+// that of the nearest clear thing before it. What is neither, as the glass of a tower around every streak of rain, takes its haze from the volume, and came out
+// dark there while only the picture had ours. This runs right behind the last pass that fills the volume: the title's blur of it, over its columns and over
+// frames, comes after. How the slices lie: as in "fogLight", solved for the distance.
+ByteAddressBuffer farBuf : register(t128, space1);
+ByteAddressBuffer exposures : register(t129, space1); // the title's, and one through it: the volume's light is not exposed, that of the cells is
+RWTexture3D<float4> through : register(u1, space2);
+RWTexture3D<float4> shone : register(u2, space2);
+[numthreads(8, 8, 1)]
+void fogSlices(uint3 id : SV_DispatchThreadID)
+{
+    uint2 made = world.Load2(OFF_FOG);
+    uint tick = max(made.x, made.y), side = made.y > made.x ? 1u : 0u, i, j;
+    uint3 deep; shone.GetDimensions(deep.x, deep.y, deep.z);
+    if (all(id.xy == 0u)) { MARK(16u) }
+    if (any(id.xy >= deep.xy) || world.Load(4) != MAGIC || tick == 0u || tick + 3u < world.Load(0)) return;
+    uint shift = (ud[2].x & 3u) << 2;
+    float2 rule = asfloat(farBuf.Load2(592u + shift));
+    float reach = asfloat(farBuf.Load(576u + shift)), exposure = asfloat(exposures.Load(ud[2].x & 12u));
+    if (!(reach > 0.0) || !all(rule > 0.0) || !(exposure > 0.0) || !isfinite(exposure)) return;
+    float2 at = (float2(id.xy) + 0.5) / float2(deep.xy) * float2(FOG_X, FOG_Y) - 0.5, f = frac(at);
+    float3 sum = 0, before = 1.0, light = 0;
+    float from = 0.0;
+    [loop] for (i = 0u; i < deep.z; i++)
+    {
+        float z = reach * (exp2((float(i) + 0.5) / (float(deep.z) * rule.x)) - 1.0) / rule.y;
+        float3 t = through[uint3(id.xy, i)].rgb;
+        if (!all(isfinite(t))) break;
+        t = min(t, before);
+        if (from < FOG_FAR)
+        {
+            // Of the four cells around it, as far as they are known; else as light as the air before it.
+            uint k = min(uint(fogSlice(0.5 * (from + z))), FOG_Z - 1u);
+            float4 all_ = 0.0;
+            [loop] for (j = 0u; j < 4u; j++)
+            {
+                int2 beside = int2(j & 1u, j >> 1), cell = clamp(int2(floor(at)) + beside, 0, int2(FOG_X, FOG_Y) - 1);
+                float4 its = unpackHalf4(world.Load2(fogCell(uint3(cell, k), side)));
+                float2 share = lerp(1.0 - f, f, float2(beside));
+                if (its.w > 0.0 && all(isfinite(its))) all_ += float4(its.rgb, 1.0) * (share.x * share.y);
+            }
+            if (all_.w > 1e-3) light = all_.rgb / all_.w;
+            sum += light * (before - t) * saturate((FOG_FAR - from) / max(z - from, 1e-4));
+        }
+        if (any(sum > 0.0)) shone[uint3(id.xy, i)] += float4(sum * (FOG_AMOUNT * exposure), 0.0);
+        before = t; from = z;
+    }
 }
 #endif

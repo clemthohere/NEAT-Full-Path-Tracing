@@ -1,10 +1,12 @@
-# Dark panes on a glass tower in a hurricane (build 12's test): the guides of DLSS Ray Reconstruction knew the glass, not the haze in front of it
-# (render/clear_air.rs). Some three minutes, by day, with path traced light first and then without.
+# Dark panes on a glass tower in a hurricane (build 12's test). Some three minutes, by day, with path traced light first and then without.
 #   LARP_RESOLUTION=3840x2160  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
-# before- the guides say nothing of the haze, after- they do, as in play. The tower stands behind the truck, at 1460-1545, 450-645 of a 3840 x 2160 picture;
-# -near is that tower alone.
-# What to look for: no dark or blue panes in after-, nor their outlines; before- has them. sr is Super Resolution, which knows no guides: the haze over the
-# tower as the title draws it, so after- should be like it there. Near things, wet ground and lamps as before. sunny: no difference between the two.
+# Two causes (docs/PC_RENDER.md, "Haze in front of a surface"): path traced light's haze was missing from the title's volume of the haze's light (fogSlices),
+# and between two streaks of rain a pane took the haze before a drop (d9978c76c746d809: the pack must be of the same version as the program).
+# before- the guides of Ray Reconstruction say nothing of the haze, after- they do, as in play. The tower stands behind the truck, at 1460-1545, 450-645 of a
+# 3840 x 2160 picture; -near is that tower alone. sr is Super Resolution, which knows no guides.
+# What to look for: no dark steps beside the streaks of rain on the tower (they were strongest in paths-before-near), no dark blue panes nor outlines, in none of
+# the pictures; the tower as light in the haze with path traced light as beside the rain. Near things, wet ground and lamps as before. sunny: no difference between
+# the two.
 # The log has "its guides know the haze" once, with a reach of 10000 and slices [0.1, 1023.0].
 empty on
 go street -652.87 -182.82 2.39 0

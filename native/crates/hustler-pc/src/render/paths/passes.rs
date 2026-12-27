@@ -121,6 +121,7 @@ programs! {
     LampsTaken "lampsTaken" Some(Kit::LampTiles),
     FogLight "fogLight" Some(Kit::Haze),
     AirKnown "airKnown" Some(Kit::Haze),
+    FogSlices "fogSlices" Some(Kit::HazeSlices),
     GlassPut "glassPut" Some(Kit::GlassPut),
     WaterPut "waterPut" Some(Kit::Gleam),
 }
