@@ -960,7 +960,9 @@ came from, and a cache of light by place.
   through the engine's structure begin 3 cm away, for it has nothing else to tell a surface from itself, and along the foot of a wall a thin line stayed
   lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). Where
   the structures have the wall some centimetres farther into the room than the picture, even that began inside of it. So the picture has a say first: a ray that
-  goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). What
+  goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). To a lamp
+  behind something thin the ray leaves 10 cm behind it, as the engine's do, for a curtain's own folds stand in the way right there, unless a wall is on that
+  stretch (`behindThin`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
