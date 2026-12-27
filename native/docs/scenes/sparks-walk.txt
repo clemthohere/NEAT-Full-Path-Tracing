@@ -7,11 +7,14 @@
 #   all-         and the ground too
 #   -walk-1, -2  on the way, -turn while looking round, -end after standing for some seconds. To look for: the red wall round the lamp (right half), the
 #                door's frame, the ceiling's edge, the kitchen's floor. To stay: the window's sheen on that wall, the lamps, letters on the notes
+# (The first placement after the start walks another way: "warm" is that one.)
 clock 12:00
 weather sunny
 set path_tracing off
-go raw -5366.82 3487.82 65.85 119
+go warm -5366.82 3487.82 65.85 119
 ready 60
+wait 5
+go raw -5366.82 3487.82 65.85 119
 set bright_mask on
 set calm_mirrors off
 wait 5
