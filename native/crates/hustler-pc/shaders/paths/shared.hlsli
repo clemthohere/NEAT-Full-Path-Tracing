@@ -253,6 +253,9 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 #define OFF_WORN 10368u
 // For the log: what light meets on its way to 16 places ("ask"), 16 x 64 bytes.
 #define OFF_MET 12480u
+// One bit for each number of a material that shone in the last picture where a mirror asked it (16 x 32), for
+// the log: one that "GLOWS" (colour.hlsli) lacks is dark in a mirror where the picture does not have it.
+#define OFF_SHINES 13504u
 // How pictures move over their surfaces: the matrices (8), the things that stand in
 // series (8, "series"), the seconds (4).
 #define OFF_MOVES 13904u

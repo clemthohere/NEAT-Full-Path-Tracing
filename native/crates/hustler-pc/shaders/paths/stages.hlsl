@@ -571,6 +571,11 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     float3 light;
     if (!shownThen(h.position, h.normal, light)) return false;
     world.Store2(foundAt(i), packFound(light, h.t, h.normal) | uint2(0u, OF_PICTURE));
+    if (lum(light) * gCam.exposure > 4.0)
+    {
+        uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22, at = OFF_SHINES + ((number >> 5) & 15u) * 4u, bit = 1u << (number & 31u), old_;
+        if (!(world.Load(at) & bit)) world.InterlockedOr(at, bit, old_);
+    }
     return true;
 }
 // How many asked it, and how many of them it had an answer for.
