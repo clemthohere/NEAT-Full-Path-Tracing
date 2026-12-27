@@ -533,6 +533,11 @@ impl Pipelines {
         s.recipe(of, quad)?.1.keep(&s.device, &s.pack, compiled, s.finished.get())
     }
 
+    /// Whether what is compiled from nothing here is left for another process to finish ([`Recipe::keep`]).
+    pub(super) fn finishes(&self) -> bool {
+        self.shared.finished.get().is_some() && in_two()
+    }
+
     /// What [`Self::keep`] has to do for a pipeline.
     pub(super) fn missing(&self, of: &Pipeline, quad: bool) -> Result<Missing, String> {
         let s = &*self.shared;
@@ -902,6 +907,12 @@ impl AtWork {
     }
 }
 
+/// `LARP_PC_RENDER_FINISH=0`: what was compiled from nothing counts as finished, as it did until 2026-12-27.
+fn in_two() -> bool {
+    static IS: LazyLock<bool> = LazyLock::new(|| std::env::var("LARP_PC_RENDER_FINISH").map_or(true, |v| v.trim() != "0"));
+    *IS
+}
+
 /// What has to be done of a pipeline before a draw can have it in no time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Missing {
@@ -1095,6 +1106,9 @@ impl Recipe {
     }
 
     /// Has the driver do what is missing. `Ok(false)`: nothing was.
+    ///
+    /// It is finished only when it was made of the half we keep. The driver gives Windows the card's code of one compiled from nothing, too, but under
+    /// another name than the one it looks under when it gets that half: a game that drew with it had the same code compiled once more.
     fn keep(&self, device: &ID3D12Device2, pack: &Pack, compiled: &Compiled, finished: Option<&Finished>) -> Result<bool, String> {
         let keep = || {
             let (first, pixel) = self.programs.code(pack)?;
@@ -1105,10 +1119,13 @@ impl Recipe {
             }
             // (One that waits to be written cannot be read yet: it has only just been compiled.)
             let half = if missing == Missing::Rest { compiled.get(name) } else { None };
-            if half.is_none_or(|half| self.make_of(device, &first, pixel.as_deref(), Some(&half)).is_err()) {
+            let anew = half.is_none_or(|half| self.make_of(device, &first, pixel.as_deref(), Some(&half)).is_err());
+            if anew {
                 self.compile(device, &first, pixel.as_deref(), compiled, name)?;
             }
-            finished.inspect(|f| f.add(name));
+            if !(anew && in_two()) {
+                finished.inspect(|f| f.add(name));
+            }
             Ok(true)
         };
         keep().map_err(|why: String| format!("{}: {why}", self.programs))

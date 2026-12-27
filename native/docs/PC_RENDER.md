@@ -515,6 +515,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   draw that has to wait also asks for the 64 before and the 64 after its pipeline in the list of what was drawn with (`ahead::Beside`), because
   what came into the picture together stands together there. They are made by the threads that have nothing to do, before all that is made
   ahead, behind all that a draw waits for; and when a draw comes to one of them, that goes to the front. `LARP_PC_RENDER_BESIDE=0` turns it off.
+  The log counts them ("were made with one that was missed").
 * **A list goes on without what is missing.** Who comes into a room for the first time misses programs that no run drew with, so none of the above has them: 44 in
   one motel room, on disk all of them, but 14 ms each to fetch on that PC, and the recorder waited for one after the other. Four frames took 50 to 293 ms, and
   nearly all of that was these waits. A recorder needs nothing of a pipeline but its plan and its signature, which are known at once, and only the list needs
@@ -522,7 +523,6 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   the thread that plays the tape waits where the pipeline is set (`Made::set_when_there`). All of a frame's are made at the same time then, on eight threads, and
   the frame waits for the slowest and not for the sum. If there never is a state, what is drawn with it is left out, as before. The log counts how often lists went on,
   and long frames say `lists played waiting for theirs`. `LARP_PC_RENDER_GO_ON=0`: the recorder waits, as it did; so it does where there are no tapes.
-  The log counts them ("were made with one that was missed").
 * **Not all stay.** The driver has 0.3 to 0.5 MB of ordinary memory for a state, none of the card's. The engine's 84,000 are out of the question, and all
   that was ever drawn with grows with every hour of play. So 4,096 stay at the most, 8,192 on a PC with 32 GB and 16,384 on one with more
   (`LARP_PC_RENDER_PIPELINES=<n>`): once a second
@@ -549,6 +549,10 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
+  * **What was compiled from nothing is made once more, from the half we keep, by a second process of the same kind** (`Came::halves`). Until 2026-12-27 it
+    counted as finished at once, but 14 ms for each in the motel room said otherwise, and Windows' file why: of the 20 larger pieces of code the driver put in
+    there during those frames, 17 were in it already, byte for byte, from the process that had compiled them, under another key. When the driver gets our half
+    it looks under a key of its own, finds nothing and compiles the second half again. `LARP_PC_RENDER_FINISH=0`: they count as finished, as they did.
   * With less than a minute of one thread's work missing there is no window, unless it takes longer than six seconds. What this PC's own list has (below)
     is compiled beside the game, a few after each run.
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
