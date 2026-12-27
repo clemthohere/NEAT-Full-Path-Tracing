@@ -1,11 +1,12 @@
 # Chrome, car paint, glass doors and mirrors, with path tracing first ("-paths"), then without ("-off"), each pair of the same still moment. Some four
 # minutes. The cars are whichever stand there.
-#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
 #   cars, doors, bikes       the street of the test route by day: a waiting car from near, a shop's glass doors, bicycles in the shade
 #   cars-night, doors-night  the same on a wet road at night
 #   tap, sink, lamp          the motel at noon: the bathtub's tap, what is at the other end of the bathroom, the glazed lamp by the bed
 # What to look for: no small squares and no black or coloured patches where a surface mirrors what is near; the edges of what is mirrored as sharp as the
 # surface is smooth; no colour that nothing around has. What is mirrored is about as bright as the thing itself is in the picture.
+# After tap-paths the log says what lights the tub on both sides of a straight edge right of its drain, where a bluish light ended (`set ask_light`).
 go street -652.87 -182.82 2.39 0
 player hide
 clock 12:00
@@ -68,6 +69,9 @@ ready 60
 freeze on
 wait 5
 shot tap-paths
+set ask_light 0.51,0.54,0.56,0.62;0.6,0.56,0.64,0.63
+wait 20
+set ask_light off
 camera -5371.2 3484.4 67.3 -12 40 65
 wait 4
 shot sink-paths
