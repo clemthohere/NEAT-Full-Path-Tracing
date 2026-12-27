@@ -188,6 +188,11 @@ fn words(w: &[u32]) -> Vec<u8> {
 
 impl Desk {
     fn new(name: &str, programs: &[(u64, u8, u8, Vec<u8>, Vec<u8>)], objects: &[Object]) -> Option<Desk> {
+        Desk::with(name, programs, objects, 2)
+    }
+
+    /// `makers`: so many threads make pipelines.
+    fn with(name: &str, programs: &[(u64, u8, u8, Vec<u8>, Vec<u8>)], objects: &[Object], makers: usize) -> Option<Desk> {
         // (With `LARP_PC_RENDER_TAPE=2` every list of these tests goes over a tape.)
         // (A test may have begun them itself, for every list.)
         if !tape::on() {
@@ -232,7 +237,7 @@ impl Desk {
         let views = Views::new(&gpu.device, space.clone(), textures.clone(), tables, files).expect("views");
         let descriptions: Vec<Arc<[u8]>> = objects.iter().map(description).collect();
         let programs = Programs::new(
-            Pipelines::new(&gpu.device, Arc::new(pack(name, programs)), 2).expect("pipelines"),
+            Pipelines::new(&gpu.device, Arc::new(pack(name, programs)), makers).expect("pipelines"),
             // (The objects are numbers from one.)
             Box::new(move |o| descriptions.get(o.checked_sub(1)?).cloned()),
             Duration::from_secs(20),
@@ -409,6 +414,70 @@ fn a_dispatch_reads_everything_the_engine_bound() {
             return;
         }
     }
+}
+
+/// Programs are missing one after the other: the list goes on over a tape and all of them are asked for, though nobody has made one yet. Whoever plays
+/// the list waits, and what there never will be a pipeline for is left out, and nothing else.
+#[test]
+fn a_list_goes_on_while_its_programs_are_made() {
+    let source = |n: u32| format!("RWByteAddressBuffer o : register(u4, space1); [numthreads(1, 1, 1)] void main() {{ o.Store({}, {}); }}", 4 * n, n + 1);
+    let programs: Vec<_> = (0..5u32)
+        .map_while(|n| {
+            let data = Data { stage: COMPUTE, roots: [vec![], vec![], vec![ROOT_UAV]], ..Data::default() };
+            Some((0x71 + u64::from(n), 3, 0, data.written(), compiled("cs_6_0", &source(n))?))
+        })
+        .collect();
+    let objects: Vec<_> = (0..programs.len() as u64).map(|n| Object { programs: vec![(5, 0x71 + n)], parts: vec![] }).collect();
+    if objects.len() < 5 {
+        return;
+    }
+    // (The players are there on a small PC too.)
+    if !tape::on() {
+        tape::begin(false).expect("the players");
+    }
+    let Some(mut d) = Desk::with("goes on", &programs, &objects, 0) else { return };
+    let table = d.layout(0, &[], &[], &[]);
+    let engines = [1usize, 2, 3, 4, 5].map(|object| {
+        let p = d.m.take(0x130);
+        put(p + 0xe8, table);
+        put(p + 0x108, [TABLE_A, 0xff, 0xff, 0xff]);
+        put(p + 0x112, [ROOT_UAV, 1]);
+        put(p + 0x120, object);
+        p
+    });
+    d.set(Pipe::Compute.values().3, RESULTS);
+    d.write(RESULTS, &[0; 5]);
+    let dispatch = |d: &mut Desk, n: usize| {
+        d.set(at::PROGRAM, engines[n]);
+        d.raise(engine::DISPATCH_MASK);
+        // SAFETY: the context is as the engine leaves it before a dispatch, and this is its thread.
+        unsafe { d.rec.dispatch([1, 1, 1], None) };
+    };
+    // Two are there before.
+    for object in [1, 5] {
+        d.r.programs.of(object).expect("described");
+        d.r.programs.pipelines.make_next(false);
+    }
+    dispatch(&mut d, 0);
+    let before = d.rec.tape.is_some();
+    // Nobody makes the others yet: whoever waited for one here would do so for twenty seconds, and leave it out.
+    [1, 2, 4, 3].iter().for_each(|&n| dispatch(&mut d, n));
+    let s = d.r.programs.pipelines.stats();
+    assert_eq!((s.made, s.waiting, d.rec.tape.is_some(), d.count(|c| &c.left_out)), (2, 3, true, 0), "{before}");
+    let r = d.r.clone();
+    let made = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        [false, true, false].iter().for_each(|&fails| r.programs.pipelines.make_next(fails));
+    });
+    assert_eq!(d.results(5), [1, 2, 0, 4, 5]);
+    made.join().unwrap();
+    assert_eq!(d.r.programs.counts.without.load(Relaxed), 1);
+    // The next list has the one there is from the start, and the other is left out at once.
+    d.write(RESULTS, &[0; 5]);
+    [1, 2].iter().for_each(|&n| dispatch(&mut d, n));
+    assert_eq!(d.results(5), [0, 2, 0, 0, 0]);
+    assert_eq!(d.count(|c| &c.left_out), 1);
+    d.quiet();
 }
 
 /// Counts its groups, takes the greatest of their numbers, and adds those up.

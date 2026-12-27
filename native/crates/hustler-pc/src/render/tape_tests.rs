@@ -71,6 +71,29 @@ fn everything_is_played_once_and_in_order_however_long_it_is() {
     assert_eq!(next.load(Relaxed), n);
 }
 
+/// A recorder that comes to many things that are not there yet: it has told of all of them long before the first is, and whoever plays waits for one after
+/// the other, in their order.
+#[test]
+fn a_player_waits_and_who_records_does_not() {
+    let t = Played::new();
+    let (there, seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
+    for n in 1..=30 {
+        let (its, seen) = (there.clone(), seen.clone());
+        let play = move |_: &[u64]| {
+            spin(|| its.load(Relaxed) >= n);
+            seen.lock().unwrap().push(n);
+        };
+        t.put(&[], play, true);
+    }
+    // (All are on the tape, and none is played.)
+    assert!(seen.lock().unwrap().is_empty());
+    there.store(29, Relaxed);
+    spin(|| seen.lock().unwrap().len() == 29);
+    there.store(30, Relaxed);
+    t.tape.settle();
+    assert_eq!(*seen.lock().unwrap(), (1..=30).collect::<Vec<_>>());
+}
+
 #[test]
 fn a_player_that_slept_is_woken_and_whoever_needs_it_waits() {
     let t = Played::new();

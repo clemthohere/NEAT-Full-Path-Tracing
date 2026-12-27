@@ -15,10 +15,16 @@ use super::fast::Map;
 use super::pipelines::{Made, Pipelines};
 use super::raw_shadows::Raw;
 use super::slow::{self, On};
+use super::tape::List;
 
 /// After so many turns (seconds) what was drawn with in them is written down ([`Drawn::lately`]). What a session draws with after the last time is not
 /// made ahead in the next one: where the player stopped, a frame then waited a fifth of a second for some fifty pipelines from disk.
 const LATELY: u32 = 30;
+
+/// `LARP_PC_RENDER_GO_ON=0`: who records a draw waits for its pipeline there and then, and comes to the next one that is missing only after that.
+fn goes_on() -> bool {
+    std::env::var("LARP_PC_RENDER_GO_ON").map_or(true, |v| v.trim() != "0")
+}
 
 /// Whether a compute/pixel pair is one of the night-window programs of
 /// larp-more-better #437: the distance culling
@@ -63,6 +69,8 @@ pub(crate) struct Programs {
     by_object: RwLock<Map<usize, Known>>,
     /// Draws wait this long for a pipeline that is not made yet; then they are left out.
     wait: Duration,
+    /// Lists go on without one that is not made yet, where they can ([`Self::ready`]).
+    goes_on: bool,
     /// The list of what is drawn with, for the next start.
     drawn: Option<Drawn>,
     beside: OnceLock<Beside>,
@@ -81,6 +89,9 @@ pub(crate) struct Counts {
     /// Draws without their quad mask, because the pipeline for that was not there yet.
     whole: AtomicU64,
     waited_us: AtomicU64,
+    /// Set in lists that went on while they were made, and how long whoever plays those waited, all together.
+    behind: AtomicU64,
+    behind_us: AtomicU64,
     /// Asked for because they were drawn with beside one that a draw missed.
     beside: AtomicU64,
 }
@@ -115,7 +126,7 @@ impl Program {
 
 impl Programs {
     pub(crate) fn new(pipelines: Pipelines, describe: Describe, wait: Duration) -> Programs {
-        Programs { raw: Raw::of(&pipelines), pipelines, describe, by_object: RwLock::default(), wait, drawn: None, beside: OnceLock::new(), counts: Counts::default(), failed: Mutex::default() }
+        Programs { raw: Raw::of(&pipelines), pipelines, describe, by_object: RwLock::default(), wait, goes_on: goes_on(), drawn: None, beside: OnceLock::new(), counts: Counts::default(), failed: Mutex::default() }
     }
 
     /// Writes down from now on what is drawn with.
@@ -198,7 +209,10 @@ impl Programs {
     /// (the exact Series X programs of `emit::window_rooms` in
     /// `larp-shader`, plus its culling compute program). A protected
     /// pipeline that fails to make is still left out at once (above).
-    pub(crate) fn ready<'a>(&self, p: &'a Program, quad: bool) -> Option<&'a Arc<Made>> {
+    ///
+    /// `goes_on`: whether the list can go on without it, if it is not there. Then it is asked for, what comes behind it is asked for as soon as the
+    /// recorder comes to that, and its state may be missing in what is returned: [`Self::set`] sees to it.
+    pub(crate) fn ready<'a>(&self, p: &'a Program, quad: bool, goes_on: impl FnOnce() -> bool) -> Option<&'a Arc<Made>> {
         let with_mask = || {
             self.note(&p.of, true, &p.words);
             self.pipelines.get(&p.of, true)
@@ -224,17 +238,13 @@ impl Programs {
         if let Some(beside) = self.beside.get() {
             self.counts.beside.fetch_add(beside.ask(made, &self.pipelines), Relaxed);
         }
+        if !self.wait.is_zero() && self.goes_on && goes_on() {
+            return Some(made);
+        }
         let there = if p.window_protected() {
-            // Waited for outright, in slices so a failed making still ends
-            // the wait (its maker always finishes, failed or not).
-            loop {
-                if made.wait(Duration::from_secs(60)).is_some() {
-                    break true;
-                }
-                if made.failed().is_some() {
-                    break false;
-                }
-            }
+            // Waited for outright (its maker always finishes, failed or not).
+            made.wait_until_over();
+            made.state().is_some()
         } else {
             !self.wait.is_zero() && made.wait(self.wait).is_some()
         };
@@ -244,6 +254,32 @@ impl Programs {
             self.counts.late.fetch_add(1, Relaxed);
         }
         there.then_some(made)
+    }
+
+    /// Sets what [`Self::ready`] returned. `false`: there is no state of it, and the list cannot go on without.
+    ///
+    /// # Safety
+    /// The programs stay until the card is through with the list.
+    pub(crate) unsafe fn set(&self, made: &Made, list: &List) -> bool {
+        if made.set(*list) {
+            return true;
+        }
+        if !list.is_taped() {
+            return false;
+        }
+        self.counts.behind.fetch_add(1, Relaxed);
+        let counts = std::ptr::from_ref(&self.counts);
+        // SAFETY: the caller's; a pipeline stays as long as they do.
+        unsafe {
+            made.set_when_there(list, move |waited, there| {
+                (*counts).behind_us.fetch_add(waited.as_micros() as u64, Relaxed);
+                slow::spent(On::Players, waited);
+                if !there {
+                    (*counts).without.fetch_add(1, Relaxed);
+                }
+            });
+        }
+        true
     }
 
     /// Waits for an object's form with the quad mask: a test looks at the first picture, not at one a few frames later.
@@ -278,7 +314,8 @@ impl Programs {
         format!(
             "pipelines: {} objects of the engine's ({} not understood), {} made in {:.0} ms of threads (longest {:.0} ms), {} of them from disk in {:.0} ms, {} gone again ({} \
              may stay), {} waiting, {} failed; \
-             {} draws left out until theirs is there, {} for good, {} whole meanwhile; waited {} ms, and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}",
+             {} draws left out until theirs is there, {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
+             and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}",
             n(&c.objects),
             n(&c.unknown),
             s.made,
@@ -294,6 +331,8 @@ impl Programs {
             n(&c.without),
             n(&c.whole),
             n(&c.waited_us) / 1000,
+            n(&c.behind),
+            n(&c.behind_us) / 1000,
             n(&c.beside),
             s.signatures,
             self.pipelines.kept(),

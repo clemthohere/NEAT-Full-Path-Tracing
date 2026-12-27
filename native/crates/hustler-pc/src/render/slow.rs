@@ -13,6 +13,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub(crate) enum On {
     /// A draw waits for its graphics program.
     Programs,
+    /// Whoever plays a list waits for the program of a draw in it ([`super::tape::some`]); what records the list went on.
+    Players,
     /// Work the engine does only once waits for a texture of the files.
     Textures,
     /// A texture of the files gets its memory on the card.
@@ -39,8 +41,9 @@ pub(crate) enum On {
     Driver,
 }
 
-const NAMES: [&str; 13] = [
+const NAMES: [&str; 14] = [
     "waiting for graphics programs",
+    "lists played waiting for theirs",
     "waiting for textures",
     "making textures",
     "mapping memory",

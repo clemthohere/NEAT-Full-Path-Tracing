@@ -14,10 +14,13 @@
 //! sake is kept for the tape's as well. What the API reads only during the call is copied onto the tape. Descriptors of targets are neither:
 //! [`caught_up`].
 //!
+//! A list whose program is not made yet goes on over a tape too, however short its job ([`some`], [`super::programs`]): the recorder comes to all that is
+//! missing and asks for it, and only the player waits, for all of it at the same time ([`List::draws_from_now`]).
+//!
 //! `LARP_PC_RENDER_TAPE=0`: whoever records a job makes the calls (and the driver is asked anew how big each structure for rays gets), as before there was
 //! this. `=2`: every list goes over a tape, however short its job, for tests. While something looks at the calls themselves ([`crash`], [`listing`],
 //! [`slow`]) no list does.
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::mem::{MaybeUninit, align_of, size_of};
@@ -148,6 +151,11 @@ static NONE_IDLE: AtomicU64 = AtomicU64::new(0);
 static SETTLED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static FULL: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static QUEUES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+thread_local! {
+    /// On a player: the list has no pipeline, because there never will be a state of the one that was to be set last. Nothing is drawn until the next.
+    static WITHOUT: Cell<bool> = const { Cell::new(false) };
+}
 
 /// The players are there from now on, unless the switch says that nobody wants them or the PC has no processors for them.
 pub(super) fn start() -> std::io::Result<()> {
@@ -427,10 +435,12 @@ impl Tape {
 
 /// A tape for a list that begins, if the job this thread records is long enough and nobody has the last one.
 pub(super) fn take(list: &Api) -> Option<&'static Tape> {
-    if !on() || order::takes() < LONG && !ALWAYS.load(Relaxed) {
-        return None;
-    }
-    if listing::on() || crash::on() || slow::times_calls() {
+    if order::takes() < LONG && !ALWAYS.load(Relaxed) { None } else { some(list) }
+}
+
+/// A tape for a list, from here on (what it was told before is in it), however short its job.
+pub(super) fn some(list: &Api) -> Option<&'static Tape> {
+    if !on() || listing::on() || crash::on() || slow::times_calls() {
         return None;
     }
     let tape = {
@@ -447,8 +457,12 @@ pub(super) fn take(list: &Api) -> Option<&'static Tape> {
         return None;
     };
     let list = list.clone();
+    let begins = move |now: &mut Option<Api>, _: &[u64]| {
+        *now = Some(list);
+        WITHOUT.set(false);
+    };
     // SAFETY: it is this thread's until its list ends. It keeps the list as long as it plays into it.
-    unsafe { tape.put(&[], move |now: &mut Option<Api>, _: &[u64]| *now = Some(list), true) };
+    unsafe { tape.put(&[], begins, true) };
     Some(tape)
 }
 
@@ -500,8 +514,19 @@ impl<'a> From<&List<'a>> for List<'a> {
     }
 }
 
-/// The calls whose arguments are all there is to them.
+/// The calls whose arguments are all there is to them. (Those behind `draws` need a pipeline.)
 macro_rules! calls {
+    (draws $($name:ident($($arg:ident: $t:ty),*);)*) => {
+        $(
+            #[inline]
+            pub(crate) unsafe fn $name(&self, $($arg: $t),*) {
+                // SAFETY: the caller's: what the API's own wants.
+                let draw = move |l: &Api, _: &[u64]| if !WITHOUT.get() { unsafe { l.$name($($arg),*) } };
+                // SAFETY: as above.
+                unsafe { self.tell(&[], draw, true) }
+            }
+        )*
+    };
     ($($(#[$doc:meta])* $now:literal $name:ident($($arg:ident: $t:ty),*);)*) => {
         $(
             $(#[$doc])*
@@ -561,18 +586,40 @@ impl<'a> List<'a> {
         false OMSetStencilRef(to: u32);
         false OMSetDepthBounds(from: f32, to: f32);
         false IASetPrimitiveTopology(to: D3D_PRIMITIVE_TOPOLOGY);
-        true DrawInstanced(count: u32, instances: u32, first: u32, first_instance: u32);
-        true DrawIndexedInstanced(count: u32, instances: u32, first: u32, base: i32, first_instance: u32);
-        true DispatchMesh(x: u32, y: u32, z: u32);
-        true Dispatch(x: u32, y: u32, z: u32);
         true CopyRaytracingAccelerationStructure(to: u64, from: u64, how: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE);
+    }
+
+    calls! {
+        draws
+        DrawInstanced(count: u32, instances: u32, first: u32, first_instance: u32);
+        DrawIndexedInstanced(count: u32, instances: u32, first: u32, base: i32, first_instance: u32);
+        DispatchMesh(x: u32, y: u32, z: u32);
+        Dispatch(x: u32, y: u32, z: u32);
+    }
+
+    /// Whether what it is told goes on a tape.
+    pub(crate) fn is_taped(&self) -> bool {
+        self.tape.is_some()
+    }
+
+    /// `set` sets a pipeline, now or when the tape has come that far, or says that it cannot: then nothing is drawn until the next is set.
+    ///
+    /// # Safety
+    /// As [`Self::tell`].
+    pub(crate) unsafe fn draws_from_now(&self, set: impl FnOnce(&Api) -> bool) {
+        // SAFETY: the caller's.
+        unsafe { self.tell(&[], move |l, _: &[u64]| WITHOUT.set(!set(l)), false) }
     }
 
     /// (One of the title's programs' is set by [`super::pipelines::Made::set`].)
     pub(crate) unsafe fn SetPipelineState(&self, to: &ID3D12PipelineState) {
         let to = Bare::of(to);
-        // SAFETY: the caller's, here and below.
-        unsafe { self.tell(&[], move |l, _: &[u64]| to.with(|to| l.SetPipelineState(to)), false) }
+        let set = move |l: &Api| {
+            // SAFETY: the caller's, here and below.
+            to.with(|to| unsafe { l.SetPipelineState(to) });
+            true
+        };
+        unsafe { self.draws_from_now(set) }
     }
 
     pub(crate) unsafe fn SetPipelineState1(&self, to: &ID3D12StateObject) {
@@ -658,7 +705,12 @@ impl<'a> List<'a> {
 
     pub(crate) unsafe fn ExecuteIndirect(&self, what: &ID3D12CommandSignature, most: u32, from: &ID3D12Resource, at: u64) {
         let (what, from) = (Bare::of(what), Bare::of(from));
-        unsafe { self.tell(&[], move |l, _: &[u64]| what.with(|what| from.with(|from| l.ExecuteIndirect(what, most, from, at, None, 0))), true) }
+        let draw = move |l: &Api, _: &[u64]| {
+            if !WITHOUT.get() {
+                what.with(|what| from.with(|from| unsafe { l.ExecuteIndirect(what, most, from, at, None, 0) }));
+            }
+        };
+        unsafe { self.tell(&[], draw, true) }
     }
 
     pub(crate) unsafe fn ClearRenderTargetView(&self, view: D3D12_CPU_DESCRIPTOR_HANDLE, to: &[f32; 4]) {
