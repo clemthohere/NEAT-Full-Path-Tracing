@@ -164,7 +164,7 @@ bool levelAt(float2 at, out float level)
 float wavesHere(float2 at)
 {
     uint3 had = world.Load3(OFF_WORN + 48u); // "materials"
-    if (world.Load(976) != 1u || had.x == 0u || had.x >= 606783u || int(had.z) <= 0) return 0.0;
+    if (world.Load(976) == 0u || had.x == 0u || had.x >= 606783u || int(had.z) <= 0) return 0.0;
     ByteAddressBuffer about = ResourceDescriptorHeap[had.x];
     Texture2D<float4> tells = ResourceDescriptorHeap[min(had.z & 0xfffffffu, 606782u)];
     float3 b = asfloat(about.Load3(836u + had.y));

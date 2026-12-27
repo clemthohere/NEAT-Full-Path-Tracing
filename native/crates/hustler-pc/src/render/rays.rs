@@ -41,6 +41,8 @@ const UNKEPT: u32 = NOWHERE - 1;
 
 /// Kinds of structures, as the API numbers them: one of instances, one of geometry.
 pub(super) const TOP: u32 = 0;
+/// The most instances that may come into a structure from another (`shaders/rays.hlsl`).
+pub(super) const MORE: u32 = 3072;
 pub(super) const BOTTOM: u32 = 1;
 pub(super) const ALLOW_UPDATE: u32 = 1;
 pub(super) const ALLOW_COMPACTION: u32 = 2;
@@ -77,6 +79,16 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
+    /// With the instances of another besides its own.
+    pub(super) fn and(self, more: u32) -> Inputs {
+        Inputs { count: self.count + more, ..self }
+    }
+
+    /// The first `most` of them.
+    pub(super) fn at_most(self, most: u32) -> Inputs {
+        Inputs { count: self.count.min(most), ..self }
+    }
+
     /// A structure rays go through without hitting anything.
     pub(super) fn of_nothing() -> Inputs {
         Inputs { kind: BOTTOM, flags: FAST_TRACE, count: 0, layout: 0, at: 0 }
@@ -279,13 +291,15 @@ pub(super) enum Program {
     Corners,
     Positions,
     Instances,
+    More,
 }
 
-const CODE: [&[u8]; 4] = [
+const CODE: [&[u8]; 5] = [
     include_bytes!("../../shaders/rays_triangles.dxil"),
     include_bytes!("../../shaders/rays_corners.dxil"),
     include_bytes!("../../shaders/rays_positions.dxil"),
     include_bytes!("../../shaders/rays_instances.dxil"),
+    include_bytes!("../../shaders/rays_more.dxil"),
 ];
 
 /// Since the start.
@@ -326,7 +340,7 @@ pub(crate) struct Rays {
     /// The stretch the engine deals out by itself.
     dealt: Mutex<Vec<(u64, u64)>>,
     pub(super) signature: ID3D12RootSignature,
-    programs: [ID3D12PipelineState; 4],
+    programs: [ID3D12PipelineState; 5],
     /// A structure with no instances, for programs whose own is not there.
     pub(super) nothing: u64,
     /// The bytes a structure without geometry takes.
@@ -396,7 +410,9 @@ pub(super) fn ask(device: &ID3D12Device5, inputs: &D3D12_BUILD_RAYTRACING_ACCELE
 
 /// A buffer of the card's own memory that builds work in: programs of ours and the builder read some of it and write some at the same time.
 /// (It is made without a state for the whole of it, which would be one or the other.)
+#[track_caller]
 pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Resource, String> {
+    let whose = std::panic::Location::caller();
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
         Width: bytes,
@@ -415,8 +431,11 @@ pub(super) fn own_buffer(device: &ID3D12Device, bytes: u64) -> Result<ID3D12Reso
     unsafe { device.CreateCommittedResource3(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_BARRIER_LAYOUT_UNDEFINED, None, None, None, &mut made) }
         .map_err(err("a buffer for builds"))?;
     let made = made.ok_or("no buffer for builds")?;
-    // SAFETY: a name for whoever looks at a capture.
-    let _ = unsafe { made.SetName(w!("the builds' bench")) };
+    // SAFETY: a query, and a name for whoever looks at a capture.
+    unsafe {
+        super::crash::lies(made.GetGPUVirtualAddress(), bytes, whose);
+        let _ = made.SetName(w!("the builds' bench"));
+    }
     Ok(made)
 }
 
@@ -446,7 +465,7 @@ impl Rays {
                 std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
                 made.map_err(err("a program for builds"))
             };
-            (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?])
+            (queue, signature.clone(), [make(CODE[0])?, make(CODE[1])?, make(CODE[2])?, make(CODE[3])?, make(CODE[4])?])
         };
         let structures = Field::new(device, mapper, SPAN, true)?;
         let pool = Field::new(device, mapper, POOL, false)?;
@@ -553,7 +572,12 @@ impl Rays {
         // SAFETY: the caller's.
         unsafe {
             let of = get::<Inputs>(description);
-            self.sizes(&of, &of.geometries())
+            let mut sizes = self.sizes(&of, &of.geometries());
+            if of.kind == TOP {
+                // (Path tracing puts the instances of another beside its own. The rooms' structures have few and get room for few.)
+                sizes[0] = self.sizes(&of.and(MORE.min(8 * of.count)), &[])[0].max(sizes[0]);
+            }
+            sizes
         }
     }
 

@@ -185,9 +185,10 @@ impl Recorder {
             let mut mark = |name: &'static str| {
                 self.mark(kind_of(name) | u64::from(unsorted) << 61, || if unsorted { format!("{name} (unsorted)") } else { name.to_owned() });
             };
-            let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.shifts_at(), &words, picture, unsorted, &mut mark);
+            let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.kinds_at(), &words, picture, unsorted, &mut mark);
             match what {
                 Frame::Light => {
+                    paths::made(crate::render::frames::now());
                     let run = run.light();
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);
@@ -240,7 +241,7 @@ impl Recorder {
         let far = self.scene_at(first)?;
         let near = self.scene_at(second);
         let other = near.unwrap_or(far);
-        let lamps = paths::of_lamps(r.rays.now()).filter(|_| near.is_some()).and_then(|at| self.scene_at(at)).map(|l| l.0);
+        let lamps = near.and_then(|(at, _)| paths::of_lamps(at, r.rays.now())).and_then(|at| self.scene_at(at)).map(|l| l.0);
         Some(Scenes { scenes: [far.0, other.0, lamps.unwrap_or(other.0)], places: [far.1, other.1], pool: r.rays.pool(), near: near.is_some(), lamps: lamps.is_some() })
     }
 }

@@ -101,12 +101,12 @@ const NEAR_MIRRORS: &str = "near_mirrors";
 const BRIGHT_MASK: &str = "bright_mask";
 const CALM_MIRRORS: &str = "calm_mirrors";
 const RAW_SHADOWS: &str = "raw_shadows";
+const LAMP_RAYS: &str = "lamp_rays";
 const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
 const LEAF_RECORDS: &str = "leaf_records";
 const HAIR_NOISE: &str = "hair_noise";
 const MIRRORS_ASK: &str = "mirrors_ask_picture";
-const SPLIT_CELLS: &str = "split_cells";
 const ASK_LIGHT: &str = "ask_light";
 
 /// The keys a scene can press, by name.
@@ -520,12 +520,12 @@ impl Scene {
             let _ = crate::render::rrmask::try_out("off");
             let _ = crate::render::rrdecode::try_calm_mirrors("on");
             let _ = crate::render::raw_shadows::try_out("on");
+            let _ = crate::render::views::structures::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
             let _ = crate::render::clear_air::try_out("on");
             let _ = crate::render::micromaps::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
-            let _ = crate::render::paths::try_mirrors("on");
-            let _ = crate::render::paths::try_cells("on");
+            let _ = crate::render::paths::try_out("on");
             let _ = crate::render::paths::ask("off");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
@@ -636,12 +636,12 @@ impl Scene {
                                 BRIGHT_MASK => crate::render::rrmask::try_out(&value),
                                 CALM_MIRRORS => crate::render::rrdecode::try_calm_mirrors(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
+                                LAMP_RAYS => crate::render::views::structures::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 LEAF_RECORDS => crate::render::micromaps::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
-                                MIRRORS_ASK => crate::render::paths::try_mirrors(&value),
-                                SPLIT_CELLS => crate::render::paths::try_cells(&value),
+                                MIRRORS_ASK => crate::render::paths::try_out(&value),
                                 ASK_LIGHT => crate::render::paths::ask(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
@@ -1307,11 +1307,12 @@ mod tests {
                     Step::Set(key, value) if key == TIMECYCLE => (!crate::engine::timecycle::can_be(value)).then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == LAMP_RAYS => crate::render::views::structures::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LEAF_RECORDS => crate::render::micromaps::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
-                    Step::Set(key, value) if [MIRRORS_ASK, SPLIT_CELLS].contains(&key.as_str()) => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if key == MIRRORS_ASK => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == CALM_MIRRORS => crate::render::rrdecode::calm_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),

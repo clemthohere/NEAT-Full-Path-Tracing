@@ -49,7 +49,7 @@ float3 plane(int2 id, float3 p, float z, float3 n)
 float roughnessAt(uint2 id, float bound)
 {
     uint slot = world.Load(868);
-    if (world.Load(896) != 0u && slot != 0u && all(world.Load2(800) == gFull))
+    if (world.Load(896) != 0u && slot != 0u && (slot > NOTHING ? slot < 999999u : isFlat(slot, IS_COLOUR)) && all(world.Load2(800) == gFull))
     {
         Texture2D<float4> t = ResourceDescriptorHeap[slot];
         return saturate(1.0 - t.Load(int3(id, 0)).x);
@@ -428,8 +428,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
         // A cell alone is worth a few rays: those around know as much.
         float3 t_, k_, all_ = l.rest; float n_ = l.known ? 1.0 : 0.0;
         frame(h.normal, t_, k_);
-        // (Not beside a wall: some of them are beyond it.)
-        [loop] for (uint i = 0u; i < (l.fine ? 0u : 4u); i++)
+        [unroll] for (uint i = 0u; i < 4u; i++)
         {
             float2 u = (rnd2() - 0.5) * 3.0 * size;
             Lit q = cellLight(cellAt(h.position + gCam.position + t_ * u.x + k_ * u.y, h.normal, size, level, false));
@@ -504,12 +503,6 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (cell >= CELLS || world.Load(OFF_KEY + cell * 4u) == 0u) return;
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
-    // One that a wall goes through is only looked at now and then, whether it still does.
-    if (cellSplit(cell))
-    {
-        world.InterlockedAdd(OFF_CACHE + 16u, 1u, unused);
-        if ((hash32(cell) ^ gTick) & 15u) return;
-    }
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
     float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
     bool young = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u)) < CELL_SURE;
@@ -544,7 +537,8 @@ float3 inside(uint i, Pixel s, float3 r, float3 l, out float3 soft)
     uint4 w = world.Load4(OFF_CLIP + i * 256u + 192u);
     soft = 1.0;
     if (w.x == 0u) return 1.0;
-    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, 606782u);
+    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, NOTHING);
+    if (!(type == 0u || type == 2u ? isRound(slot, IS_LAMP) : isFlat(slot, IS_LAMP))) return 1.0;
     float3 axis = lampB(i).xyz, side = asfloat(world.Load3(a + 80u)), across = cross(axis, side);
     float size = max(lampR(i).x, 1e-3), sizes = float((w.y >> 8) & 15u), more = float((lampMore(i) >> 16) & 255u) / 255.0;
     float3 v = lampA(i).xyz - s.p, off = dot(v, r) * r - v, t, u;

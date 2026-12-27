@@ -103,6 +103,20 @@ pub(super) fn base() -> Option<usize> {
     STATE.get().map(|s| s.base)
 }
 
+/// The bytes the card has memory of its own for because of a buffer object, if it has: their address and number.
+pub(super) fn held(object: usize) -> Option<(u64, u64)> {
+    STATE.get().and_then(|s| s.buffers.held(object))
+}
+
+/// What the processor has at an address in the part of the frames' data it reads too, for the log.
+pub(super) fn name_in_frames(at: usize) -> String {
+    STATE.get().map_or(String::new(), |s| {
+        // SAFETY: the engine's image, and its variables with the pools of lasting data, set once.
+        let ([lasting, len], name) = unsafe { (get::<[usize; 2]>(s.base + rva::LASTING), s.stock.name(at)) };
+        if at.wrapping_sub(lasting) < len { format!("the lasting data at {:#x}", at - lasting) } else { name }
+    })
+}
+
 pub(super) fn pipelines_waiting() -> u64 {
     STATE.get().map_or(0, |s| s.r.programs.waiting())
 }
@@ -405,6 +419,9 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
         color_tex: Some(color.clone()),
         extras,
     };
+    if super::crash::watched() {
+        tell_of_inputs([Some(&color), Some(&depth), Some(&vectors), exposure.as_ref(), Some(&output), reactive.as_ref(), transparency.as_ref()]);
+    }
     let mut textures = vec![color, depth.clone(), vectors.clone(), output.clone()];
     textures.extend(exposure.clone());
     if let Some(g) = &input.guides {
@@ -454,6 +471,25 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
         });
     }
     done
+}
+
+/// The log hears what DLSS is given whenever it is another picture than the last time, for a card that is lost at a picture that went ([`super::crash`]).
+fn tell_of_inputs(of: [Option<&Arc<Tex>>; 7]) {
+    const MOST: u32 = 60;
+    static LAST: std::sync::Mutex<([u32; 7], u32)> = std::sync::Mutex::new(([0; 7], 0));
+    let ids = of.map(|t| t.map_or(0, |t| t.id));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.0 == ids || last.1 >= MOST {
+        return;
+    }
+    *last = (ids, last.1 + 1);
+    let names = ["colour", "depth", "vectors", "exposure", "output", "reactive", "transparency"];
+    let all: Vec<String> = names
+        .iter()
+        .zip(of)
+        .filter_map(|(name, t)| t.map(|t| format!("{name} {} ({}x{} format {}, at {:#x})", t.id, t.title.width, t.title.height, t.format, t.viewed(false, 0).as_raw() as usize)))
+        .collect();
+    tracing::info!("PC renderer: DLSS in frame {} is given {}", super::frames::now(), all.join(", "));
 }
 
 /// The same in two lists, the second beside the next frame ([`super::dlss::decodes`]).
@@ -1306,6 +1342,9 @@ extern "system" fn frame_ends() -> u64 {
                 }
             }
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
+            if super::whole::on() {
+                super::whole::frame(r, &s.buffers, get::<u64>(s.base + place::VIEWS));
+            }
         });
         s.r.frame();
         super::frames::ends(s.r.counts.draws.load(Relaxed));

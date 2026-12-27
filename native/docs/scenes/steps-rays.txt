@@ -1,0 +1,73 @@
+# The square steps where the lamps' light ends (steps-lamp.txt), with the lamps' rays through the structure of their room and, before-, without
+# (`LARP_LAMP_RAYS=0`, as it was). Each pair is the same place and the same second of the scene. About three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# To look for: no stairs under the table, along the sofa and round the player's feet; real shadows as in -paths; no lamp that has gone dark or
+# blinks, no dark blotches on the player. The card's time is in the log every few seconds (nothing else changes within a pair).
+# (Writing a picture holds the title up for a second or more, after which Ray Reconstruction begins anew: so there are seconds between any two of them.)
+clock 22:00
+weather sunny
+go lamp -5364.28 3483.23 65.85 119
+ready 60
+wait 6
+stick l 0 0.5
+wait 1.7
+shot walking
+wait 1
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot turning
+stick r 0 0
+wait 5
+shot walked
+set lamp_rays off
+wait 5
+shot before-walked
+set lamp_rays on
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 8
+shot plain
+set lamp_rays off
+wait 8
+shot before-plain
+set lamp_rays on
+player hide
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 8
+shot alone
+set lamp_rays off
+wait 8
+shot before-alone
+set raw_shadows off
+wait 4
+shot before-raw-off
+set lamp_rays on
+wait 5
+shot raw-off
+set raw_shadows on
+wait 4
+set path_tracing normal
+ready 60
+wait 6
+shot paths
+set path_tracing off
+clock 12:00
+go room -5366.82 3487.82 65.85 119
+ready 60
+wait 6
+stick l 0 0.5
+wait 1.7
+shot room-walking
+wait 1
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot room-turning
+stick r 0 0
+wait 5
+shot room-walked
+set lamp_rays off
+wait 5
+shot before-room-walked
+set lamp_rays on
+wait 2

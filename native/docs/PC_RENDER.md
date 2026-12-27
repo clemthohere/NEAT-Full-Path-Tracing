@@ -341,10 +341,21 @@ views lie in the engine's order, so its ready tables need no copy at all. A tabl
 | 0 .. 606,781 | the engine's persistent views |
 | 606,782 | nothing (null) |
 | 606,783 | the arena, raw |
-| 606,784 .. +3 | tables, shifts, null, strides: the table every root signature has |
+| 606,784 .. +3 | tables, shifts, a buffer of nothing, strides: the table every root signature has |
 | behind | a ring for the views made for one draw |
 
 A raw view on the PC begins at a multiple of 16 bytes; the rest is a shift, which stands in the word of a table and in `t253`.
+
+**A view is read as what it is, also when it is of nothing.** The card describes pictures and buffers in different ways, and a program that reads a
+picture's slot as a buffer's bytes takes an address out of words that are none: nothing is there, and the device is gone. A slot that is emptied shows
+nothing of the kind it had (`emptied`), for lists on their way still read it as that. Our path tracing programs take numbers of views out of the engine's
+tables themselves. Right behind a jump of the camera the number of a thing and the table that says what it is made of may be of different frames, so
+they look into a list of what every persistent slot shows (`Kind`, `kindOf` of `shaders/paths/trace.hlsl`) before they read it; what does not fit counts as
+nothing, and the log says how often that was and where ("views of another kind than they are read as").
+
+**A number of the ring is good for its own frame.** Its slots are written over when their block comes round again, and only where something else needs
+room there. What our programs noted of the engine's views they therefore take for two frames at most if it lies there (`stands`), and textures that nobody
+keeps any more stay until no slot of the ring shows them (`forget`).
 
 ### Records
 
@@ -689,9 +700,11 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   built one of ours or that lies nowhere. The list of places tells: `all ones` is "no structure here", one less is "a structure without
   corners". It is marked when a structure is given back. With the crash record on (`LARP_D3D12_DRED=1`) each such instance is counted with its reason:
   there should be none.
+  With path traced light the list of the probes' near structure gets more behind its own: what the structure of the engine's rays to its lamps has within
+  some 35 m and it has not, skirting boards, thresholds and the like, some 500 things in a motel's room (`more` of `rays.hlsl`, `Recorder::completed`). A
+  thing is known by where it stands, to the last bit; how finely it is made differs. If there is no room for them the log says so and all is as before.
 * **Addresses as numbers.** The 13 programs that trace also read their structure's address (they compare it to tell what a hit is in). The word
   comes out of the same view (`Source::Address`).
-
 * **What an update needs** is remembered with the structure instead of asked of the driver again (some 320 updates a frame in the city). The line
   "structures" in the log says how long the recording threads took for them, and how much of that was the list's calls.
 
@@ -900,6 +913,13 @@ come first. The line `lamp shadows:` of the log says how many lamps the engine l
 picture is. Cars' lamps get none of their own (`LARP_LAMP_SHADOWS=cars` gives them some), and the haze keeps the engine's shadow maps. `docs/scenes/night.txt` shows
 it; `LARP_LAMP_SHADOWS=0` is the engine as it was.
 
+Many lamps' rays do not go through the structure of the whole world but through one of their own: of the room they are in, of what moves, or of one character. The
+light's record names it by the number of a persistent place, and the programs trace such a place only if the list of the raw views' shifts has a mark for it, because
+anything else read as a structure hangs the card. `views/structures.rs` shows the structure in the place's own slot and writes the mark, from the first time it is
+built until its memory is given back. Without that every ray of such a lamp misses. Its light then goes through all the room, ends only where the engine leaves
+squares of 32 pixels out of what a lamp lights, and has stairs for edges: under tables, along sofas, round the player. The line `views:` of the log says how many
+places name structures and how many show them. `docs/scenes/steps-rays.txt` has both side by side; `LARP_LAMP_RAYS=0`, or `set lamp_rays off` in a scene, is as it was.
+
 ### Path traced light
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
@@ -936,7 +956,10 @@ came from, and a cache of light by place.
   such a room is darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
   rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). Rays to lamps
   go through the engine's own structure for them as well, within 30 m (`clearOfOwn`, `paths::of_lamps`): it has skirting boards, thresholds and the like that
-  the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. What
+  the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. Light that
+  comes in flat ran into the next facet of the same coarse surface: within 6 cm what lies nearly as the surface does counts as itself (`pastItself`). Rays
+  through the engine's structure begin 3 cm away, for it has nothing else to tell a surface from itself, and along the foot of a wall a thin line stayed
+  lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
@@ -952,13 +975,9 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
-- **Light on both sides of a wall**: a cell of the light cache is 12.5 cm wide near the camera and more farther away, and knows one light. Where a wall goes
-  through it that was the room's or the sky's, whichever was asked for last, and rooms had pale patches along their ceilings. Each cell that gets new light
-  looks around itself with four short rays now (`noWall`, `cellsSettle`): it takes nothing from cells beside it that lie behind something solid, and if a wall is that
-  near it only says so, and the light there is kept in cells a quarter as wide (`CELL_FINE`, `cache.hlsli`). Up to 40 m away. The log has how many cells
-  were lit, asked for and split (`cells`); `set split_cells off` in a scene leaves it out (`paths-leaks.txt`).
-  A cell's rays start 12 mm before its place, but no farther than half way to what is right before it: from the underside of a bin or a paper roll they began
-  below the floor it stands on, and the floor mirrored a bin that glowed with the sky (`cellsAim`; `paths-foot.txt`).
+- **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
+  farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
+  mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
@@ -1117,6 +1136,12 @@ may make the same one at once; the first in stays), and each of the engine's sha
   lately. (Windows' system log has the driver's own record beside it, source `nvlddmkm`: the same `ESR` address in two losses is the same
   instruction.) With it the lists of instances are also gone through on the processor, slowly, and the first bad instance of each kind is
   written down.
+* `LARP_PC_RENDER_CHECK=1`: whether the card has what the game has (`whole.rs`). What the game loads reaches the card as copies, and one that went wrong and is never
+  made again leaves a thing out of the picture for as long as the game has it, while nothing fails and nothing is logged. So all that lasts comes back from the
+  card, 32 MiB every nine frames, through the windows that programs read it through, and is compared with the game's memory: the buffers, constants at their short
+  addresses too, texels of 12 bytes through their windows, and the frames' data the processor reads too; and each persistent view is compared with
+  its record. The log has a line that begins with `check:` for each round of the bytes and of the views, and a warning for whatever was not the same three
+  times in a row: which bytes, of which object, and both sides of the first of them. What the card writes itself, by programs or copies, is left out.
 * The scene runner's `shot` also asks for a contact sheet, once its picture is written (`sheet.rs`; it holds the game up for a second or two, and after
   more than a second DLSS begins anew: a picture of the first frames after that has every second column without samples of its own): `<shot>-targets1.bmp` and on, every texture we draw into in a tile of 320 x
   180 with its number, and `<shot>-targets.txt` with size, format, least, greatest and mean value and texels that are no numbers. The first
@@ -1159,6 +1184,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
+| `LARP_LAMP_RAYS=0` | rays of lamps that have a structure of their own (of a room, of what moves, of a character) hit nothing: stairs at the edge of their light |
 | `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
@@ -1191,11 +1217,15 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_TITLES=1`, `=<hash>+<hash>` | the translations run in the place of the compute and pixel programs we wrote ourselves, all or these ("A program both ways") |
 | `LARP_NATIVE_MESHES=0` | the translations run in the place of the mesh programs written by hand ("Mesh programs written by hand") |
 | `LARP_PC_RENDER_LEAN_LISTS=0` | a list for graphics begins with a wait for everything again, though the one before it ended with one, and textures go home and back where the engine only splits a list |
+| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second |
 | `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `LARP_PC_RENDER_LOOK=scene` | with a `shot`: which structures there are for rays, of how many triangles (`-structures.txt`), and the lists of what stands where (`-top-….bin`): some hundred KiB, where `rays` keeps all of their memory |
 | `LARP_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
 | `LARP_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
+| `LARP_PATH_MORE=0` | with path tracing, the near structure of the rays gets nothing of the one the lamps' rays go through |
+| `LARP_PATH_LAMPS=0` | with path tracing, our rays to lamps go through the near structure, not through the one the engine has for its own |
+| `LARP_PC_RENDER_KEEP=<frames>` | pictures the engine gave up stay on the card for so many frames, not six: a card that is no longer lost then was reading one of them. With either `LARP_D3D12_DRED` the log names each that goes and the slots that still show it, and what DLSS is given whenever that changes |
 | `LARP_PATH_HAZE=0` | what is mirrored lies in no haze |
 | `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |

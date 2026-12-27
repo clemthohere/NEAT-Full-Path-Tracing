@@ -113,10 +113,31 @@ fn say(words: &[u32]) {
         looks = word(392),
         // (What mirrors met, and how much of it the last picture showed.)
         mirrored = ?[word(400), word(404)],
-        // (Lit in this frame, asked for, and with a wall through them.)
-        cells = ?[word(2176), word(2180), word(2204)],
+        cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
+    // The numbers of the engine's views it goes by, and since which tick (0: that is not said). Those from 606788 on were made for one draw and are
+    // anybody's some frames later (`stands` of `shaders/paths/trace.hlsl`).
+    tracing::info!(
+        tick = word(0),
+        records = ?[word(32), word(40)],
+        records_of_the_sun = ?[word(776), word(1024 + 592)],
+        materials = ?[word(976), word(944), word(952), word(960), word(968), word(1024 + 484), word(1024 + 568), word(2224)],
+        worn = ?[word(2240), word(2244), word(2248), word(2252), word(2256), word(2260)],
+        series = ?[word(2228), word(2232)],
+        trees = ?[word(2264), word(2268), word(2236)],
+        of_the_sun_and_lamps = ?[word(868), word(872)],
+        "path tracing: views of the engine's"
+    );
+    // (OFF_WRONG, by what each was to be: "looked" of `shaders/paths/trace.hlsl`; the kinds are those of `render/views.rs`.)
+    let wrong = ["records", "corners", "vertices", "normals", "cut", "colour", "row", "lamp", "list"].iter().enumerate().map(|(i, what)| (what, word(2368 + 8 * i), word(2372 + 8 * i)));
+    let wrong: Vec<String> = wrong.filter(|w| w.1 != 0).map(|(what, times, last)| format!("{times} as {what}, the last {} of kind {}", last & 0xff_ffff, last >> 24)).collect();
+    if !wrong.is_empty() {
+        tracing::info!(tick = word(0), wrong = ?wrong, "path tracing: views of another kind than they are read as");
+    }
+    if word(2368 + 72) != 0 {
+        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing without a list of corners");
+    }
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);

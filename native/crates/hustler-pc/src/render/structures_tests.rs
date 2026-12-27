@@ -51,6 +51,31 @@ const MISS: Hit = Hit { far: 0.0, what: 0, all: 0, facing: 0 };
 /// (0, -1/2, 1), the way every triangle of [`corners`] faces: on the octahedron (0, -1/3), of 32,767.
 const FACING: u32 = (-10922i16 as u16 as u32) << 16;
 
+/// The same rays, each through the structure of a place of the heap ([`PLACE`] and on) if the place has the mark for that, as a lamp's are.
+const LAMPS: &str = "
+    RaytracingAccelerationStructure scene : register(t248, space1);
+    ByteAddressBuffer shifts : register(t253, space1);
+    RWByteAddressBuffer places : register(u248, space1);
+    RWByteAddressBuffer pool : register(u254, space1);
+    RWByteAddressBuffer o : register(u4, space1);
+    [numthreads(8, 1, 1)] void main(uint n : SV_DispatchThreadID) {
+        uint2 hit = 0;
+        if (shifts.Load(4 * (70 + n)) == 0x80) {
+            RayDesc ray;
+            ray.Origin = float3(2 * n + 0.25, 0.25, -10);
+            ray.Direction = float3(0, 0, 1);
+            ray.TMin = 0;
+            ray.TMax = 1000;
+            RaytracingAccelerationStructure of = ResourceDescriptorHeap[NonUniformResourceIndex(70 + n)];
+            RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+            q.TraceRayInline(of, 0, 0xff, ray);
+            q.Proceed();
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) hit = uint2(asuint(round(q.CommittedRayT() * 1024) / 1024), q.CommittedInstanceID());
+        }
+        o.Store4(16 * n, uint4(hit, 0, 0));
+    }";
+const PLACE: u32 = 70;
+
 /// Where the test has its things, behind [`HIGH`].
 const INSTANCES: u64 = HIGH + 0x4000;
 const SIZES: u64 = RESULTS + 0x4000;
@@ -66,7 +91,7 @@ impl Scene {
         let code = compiled("cs_6_6", program)?;
         let data = Data {
             stage: COMPUTE,
-            roots: [vec![], vec![248], vec![ROOT_UAV, 248, 254]],
+            roots: [vec![], vec![248, 253], vec![ROOT_UAV, 248, 254]],
             raw_srvs: vec![[248, u32::from(TABLE_A), 1, 1]],
             ..Data::default()
         };
@@ -116,27 +141,45 @@ impl Scene {
         object
     }
 
-    /// Instances (an identity moved along x, its number, its structure) and a structure of them, bound to the program.
-    fn top(&mut self, instances: &[(f32, u32, u64)]) {
+    /// Instances (an identity moved along x, its number, its structure) from `at` on, and the engine's record of a structure of them.
+    fn instances(&mut self, at: u64, instances: &[(f32, u32, u64)]) -> (usize, u64) {
         for (i, &(x, number, of)) in instances.iter().enumerate() {
             let rows = [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0].map(f32::to_bits);
             let mut words = rows.to_vec();
             words.extend([number | 0xff << 24, 0, of as u32, (of >> 32) as u32]);
-            self.d.write(INSTANCES + 64 * i as u64, &words);
+            self.d.write(at + 64 * i as u64, &words);
         }
-        let (record, to) = self.record_of(Inputs::new(TOP, 8, instances.len() as u32, INSTANCES), 0);
+        self.record_of(Inputs::new(TOP, 8, instances.len() as u32, at), 0)
+    }
+
+    /// Such a structure, built and bound to the program.
+    fn top(&mut self, instances: &[(f32, u32, u64)]) {
+        let (record, to) = self.instances(INSTANCES, instances);
         // SAFETY: records of the test's.
         unsafe { self.d.rec.build(&[record], &[to], &[]) };
         self.show(to);
     }
 
-    /// The view of a structure, bound to the program.
-    fn show(&mut self, at: u64) {
+    /// The engine's record of a view of a structure.
+    fn view_of(at: u64) -> records::Words {
         let mut desc = [0u32; 10];
         (desc[1], desc[4], desc[5]) = (11, at as u32, (at >> 32) as u32);
         let words = records::of_object(false, Name::default(), Some(&desc), records::NOWHERE).expect("a view of a structure");
         assert_eq!(records::structure_of(&words), Some(at));
-        let record = self.d.m.of(words);
+        words
+    }
+
+    /// The view of a structure is what persistent place `place` says from now on.
+    fn names(&mut self, place: u32, at: u64) {
+        let record = self.d.record(place);
+        put(record, Scene::view_of(at));
+        // SAFETY: a record of the test's heap.
+        unsafe { self.d.r.views.record(place, record as u64) };
+    }
+
+    /// The view of a structure, bound to the program.
+    fn show(&mut self, at: u64) {
+        let record = self.d.m.of(Scene::view_of(at));
         self.d.bind(0, 3, record);
         self.d.raise(engine::DISPATCH_MASK);
     }
@@ -265,6 +308,53 @@ fn hit_what_was_described() {
     s.top(&[(0.0, 1, a_at), (0.0, 2, unbuilt), (0.0, 3, HIGH), (0.0, 4, small + 8), (f32::NAN, 5, small), (2.0, 6, small)]);
     let got = s.hits();
     assert_eq!((got[0], got[1]), (MISS, hit(60000, 2.0, 3)));
+    s.d.rec.segment();
+    s.d.quiet();
+}
+
+/// The rays of a lamp go through the structure its light names by the number of a place: the place shows it, with the mark, while it is there.
+#[test]
+fn a_place_shows_the_structure_it_names() {
+    use super::super::super::views::structures::try_out;
+    let Some(mut s) = Scene::new("lamps", LAMPS) else { return };
+    let found = |number: u32, z: f32| Hit { far: z + 10.125, what: number, all: 0, facing: 0 };
+    let frames = |s: &Scene| (0..8).for_each(|_| s.d.r.frame());
+    let floats = corners(0.0, 5.0).iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
+    s.d.write(HIGH + 0x100, &floats);
+    let one = s.geometry([0, 6], [0, 3], 0, 0, HIGH + 0x100, 12);
+    let (a, a_at) = s.record(4, &[one], 0);
+    // SAFETY: records of the test's, here and below.
+    unsafe { s.d.rec.build(&[a], &[a_at], &[]) };
+    let (room, room_at) = s.instances(INSTANCES, &[(0.0, 1, a_at)]);
+    let (next, next_at) = s.instances(INSTANCES + 0x100, &[(4.0, 2, a_at)]);
+
+    // The first and third name structures of instances nobody built yet, the second one that is of triangles: no program may trace that.
+    [(PLACE, room_at), (PLACE + 1, a_at), (PLACE + 2, next_at)].iter().for_each(|&(place, at)| s.names(place, at));
+    assert_eq!(s.hits(), [MISS; 8]);
+    unsafe { s.d.rec.build(&[room, next], &[room_at, next_at], &[]) };
+    let both = [found(1, 5.0), MISS, found(2, 5.0), MISS, MISS, MISS, MISS, MISS];
+    assert_eq!(s.hits(), both);
+    // Written again, and named by another place when it is there already.
+    s.names(PLACE, room_at);
+    s.names(PLACE + 3, room_at);
+    assert!(s.d.r.views.shows_structure(PLACE) && s.d.r.views.shows_structure(PLACE + 3) && !s.d.r.views.shows_structure(PLACE + 1));
+    assert_eq!(s.d.r.views.word(PLACE, true), PLACE);
+    assert_eq!(s.hits(), both);
+
+    try_out("off").unwrap();
+    frames(&s);
+    assert_eq!(s.hits(), [MISS; 8]);
+    try_out("on").unwrap();
+    frames(&s);
+    assert_eq!(s.hits(), both);
+
+    // It is given back, and the other place says something else.
+    assert!(s.d.r.rays.given_back(room_at, ""));
+    frames(&s);
+    assert_eq!(s.hits(), [MISS, MISS, both[2], MISS, MISS, MISS, MISS, MISS]);
+    s.names(PLACE + 2, 0);
+    assert_eq!(s.hits(), [MISS; 8]);
+    println!("{}", s.d.r.views.line());
     s.d.rec.segment();
     s.d.quiet();
 }

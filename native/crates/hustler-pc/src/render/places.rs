@@ -57,6 +57,11 @@ impl Places {
         }
     }
 
+    /// The sum of the words the view in a slot is made from (0: nothing is, or not any more).
+    pub(crate) fn made_from(&self, slot: u32) -> u64 {
+        self.from.get(slot as usize).map_or(0, |s| s.load(Acquire))
+    }
+
     /// Nobody else writes a view or words for `place` until this is dropped.
     pub(crate) fn making(&self, place: u32) -> MutexGuard<'_, ()> {
         lock(&self.making[place as usize % SHARDS])

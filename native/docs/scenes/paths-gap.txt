@@ -1,0 +1,19 @@
+# The floor between the kitchen's cupboard and the refrigerator mirrors something as bright as the sky, from far off only: the walk of paths-foot.txt, that
+# stops where it was seen. The place is asked (`set ask_light`), with its like before the refrigerator. One minute.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+clock 12:00
+weather sunny
+go room -5366.82 3487.82 65.85 119
+set path_tracing normal
+ready 60
+wait 5
+go kitchen -5366.82 3487.82 65.85 119
+wait 4
+stick l 0 0.5
+wait 4
+stick l 0 0
+wait 2
+shot gap
+set ask_light 0.602,0.66,0.622,0.715;0.68,0.67,0.695,0.7
+wait 30
+shot gap-asked
