@@ -1497,9 +1497,16 @@ fn save_edit(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<PathBu
         // Only expand the unchanged settings-only file that was loaded at boot.
         // An external editor may currently be writing a different, incomplete map.
         let whole = if disk == raw && !decode_bindings(raw).has_actions { with_default_keys(disk) } else { disk.to_owned() };
-        live.new_text(raw, &whole)?;
-        edit(&whole)
+        let (before, _) = live.new_text(raw, &whole)?;
+        Ok(keep_layout(before.auto_pad_layout, edit(&whole)?))
     })
+}
+
+/// An edited file that does not say whether keys go by the pad's layout, and did before the edit (`was`): without a word on it one other key would
+/// turn that off, and with it what the rest of them do. So it says it from now on.
+fn keep_layout(was: bool, text: String) -> String {
+    let lost = was && understood(&text, true).is_ok_and(|(b, _)| !b.auto_pad_layout) && !decode_bindings(&text).explicit_layout;
+    if lost { upsert_ini_key(&text, "AutoPadLayout", &["auto_pad_layout"], "1") } else { text }
 }
 
 fn mutate_key(key_name: &str, aliases: &[&str], value: &str) -> Result<PathBuf, String> {
@@ -3000,6 +3007,28 @@ mod tests {
             assert!(!parse(&format!("{custom}\nAutoPadLayout = 0")).unwrap().auto_pad_layout);
             assert!(parse(&format!("{custom}\nauto_pad_layout = 1")).unwrap().auto_pad_layout);
         }
+    }
+
+    /// The launcher's file has the usual keys and not a word on the layout.
+    #[test]
+    fn a_rebound_key_leaves_the_layout_on() {
+        let Some(path) = alone_with_bindings(concat!(module_path!(), "::a_rebound_key_leaves_the_layout_on"), false) else { return };
+        let launchers: String = DEFAULT_BINDINGS_INI.lines().filter(|line| !line.starts_with("AutoPadLayout")).flat_map(|line| [line, "\n"]).collect();
+        std::fs::write(&path, &launchers).unwrap();
+        set_invert_y(true).unwrap();
+        assert!(auto_pad_layout_enabled() && !std::fs::read_to_string(&path).unwrap().contains("AutoPadLayout"), "no key was changed");
+        set_binding("Headlights", Some(b'P')).unwrap();
+        assert!(auto_pad_layout_enabled());
+        // It says so, for the next start too.
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(parse(&saved).unwrap().auto_pad_layout && saved.contains("Headlights = P\n") && saved.ends_with("AutoPadLayout = 1\n"));
+        set_auto_pad_layout(false).unwrap();
+        set_binding("Headlights", Some(b'O')).unwrap();
+        assert!(!auto_pad_layout_enabled(), "off by the player's own hand");
+        // The switch itself, where the file says nothing yet.
+        std::fs::write(&path, &launchers).unwrap();
+        set_auto_pad_layout(false).unwrap();
+        assert!(!auto_pad_layout_enabled());
     }
 
     #[test]
