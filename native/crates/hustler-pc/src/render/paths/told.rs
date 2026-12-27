@@ -217,11 +217,12 @@ fn met(words: &[u32]) {
                 from = ["all around", "where it mirrors", "a lamp"][all as usize - 1],
                 lamp = row[0] >> 8 & 255,
                 lamp_type = row[0] >> 4 & 15,
+                behind = row[0] >> 16 & 1,
                 found = row[0] >> 2 & 3,
                 gives = f32::from_bits(row[2]),
                 of_the_brightest = ?(all != 3).then_some(share),
                 ways_to_the_sky = ?(all != 3).then_some(row[5] >> 16),
-                // (Which lamp would give the most if nothing were in its way, and how much.)
+                // (Which lamp would give the most if nothing were in its way, and how much; 256 more: one behind something thin.)
                 brightest = ?(all == 3).then_some((row[5] >> 16, share)),
                 away,
                 far,

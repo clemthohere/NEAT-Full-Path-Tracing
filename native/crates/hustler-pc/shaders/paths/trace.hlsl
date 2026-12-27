@@ -1185,6 +1185,26 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
     return q.CommittedRayT();
 }
 bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
+// How far behind something thin a ray to a lamp there begins. The title's leave 10 cm behind what is seen: right behind a
+// curtain its own folds are in the way, and it stayed dark with the lamps of the street behind it. But here what else lies
+// on that stretch counts: before a wall it stays "from", and the wall keeps the light out.
+#define THIN_DEEP 0.1
+float behindThin(float3 p, float3 n, float from)
+{
+    if (!isNear(p) || !(from < THIN_DEEP)) return from;
+    uint own = block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.04 + from) >= 0.0 ? gBlocker : ~0u;
+    float at = from;
+    [loop] for (uint i = 0u; i < 4u; i++)
+    {
+        float t = block(1u, LAMP_SEES, p, -n, at, THIN_DEEP + 0.02);
+        if (t < 0.0) return THIN_DEEP;
+        if (gBlocker != own) return from;
+        at = t + 0.002;
+    }
+    return from;
+}
+// (Never past the lamp itself: a shade hangs right around its bulb.)
+float3 startBehind(float3 p, float3 n, float from, float deep, float3 lamp) { return p - n * clamp(0.5 * dot(p - lamp, n), from, deep); }
 // Things in the rays' scene are simpler than in the picture: they stand a
 // little before or behind it. How far before the pixel its rays must start to
 // be outside ("before" towards the eye, "off" straight out), whether it belongs
