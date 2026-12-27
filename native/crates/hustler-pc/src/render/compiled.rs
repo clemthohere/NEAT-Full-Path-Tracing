@@ -9,6 +9,9 @@
 //! Both are written at their ends only, a blob before its entry. So what a run leaves that is killed is whole up to some entry, and what
 //! stands behind that one is cut off when the files are opened next. Of two entries with a name the later counts.
 //!
+//! One blob in twelve is the same as another one, of pipelines that differ only in what the compiler does not care about: it stands there once, and both
+//! entries say so ([`Twins`]). (Smaller they do not get: what the driver gives is packed already.)
+//!
 //! With another pack nearly all names are others, and what was made of the last one's programs, some 3 GB, is of no use to anybody. Once everything
 //! that is wanted is there, the rest gives its room back ([`Compiled::only_asked`]).
 use std::collections::{HashMap, HashSet};
@@ -30,7 +33,7 @@ use windows::core::{Interface, w};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
 use super::fast::Sum;
-use crate::system::{Patience, roomy};
+use crate::system::{Patience, Room, roomy};
 
 const CODE: &str = "pipelines.bin";
 pub(super) const LIST: &str = "pipelines.list";
@@ -75,6 +78,8 @@ struct Counts {
     damaged: AtomicU64,
     written: AtomicU64,
     bytes: AtomicU64,
+    /// Not written, because the same is there under another name.
+    twins: AtomicU64,
     not_written: AtomicU64,
 }
 
@@ -111,7 +116,7 @@ pub(super) fn card(device: &ID3D12Device) -> Result<[u8; HEAD], String> {
     Ok(head)
 }
 
-fn sum(bytes: &[u8]) -> u64 {
+pub(super) fn sum(bytes: &[u8]) -> u64 {
     let mut s = Sum::default();
     s.write(bytes);
     s.write_usize(bytes.len());
@@ -166,6 +171,27 @@ fn read_all(file: &File, bytes: &mut [u8], mut at: u64) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Where a blob stands, by its length and its sum: for others that are the same.
+struct Twins(HashMap<(u64, u64), u64>);
+
+impl Twins {
+    fn of(known: &HashMap<Name, Place>) -> Twins {
+        let mut all = HashMap::with_capacity(known.len());
+        for p in known.values() {
+            // (Of two the later: it was written because something was wrong with the other one.)
+            all.entry((p.len, p.sum)).and_modify(|at: &mut u64| *at = p.at.max(*at)).or_insert(p.at);
+        }
+        Twins(all)
+    }
+
+    /// Where the same bytes stand, if they do. (That is looked at: the sum alone does not say so, and what stands there may be damaged.)
+    fn at(&self, code: &File, blob: &[u8], sum: u64) -> Option<u64> {
+        let at = *self.0.get(&(blob.len() as u64, sum))?;
+        let mut there = vec![0; blob.len()];
+        (read_all(code, &mut there, at).is_ok() && there == blob).then_some(at)
+    }
+}
+
 /// Has Windows do something with a file of ours, by a word for it and what that wants to know.
 fn control(file: &File, what: u32, with: &[u64]) -> std::io::Result<()> {
     let mut took = 0;
@@ -176,7 +202,7 @@ fn control(file: &File, what: u32, with: &[u64]) -> std::io::Result<()> {
     if done == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Gives back the room of every blob that is not `asked` for, if that is `worth` it: how many there were, and their bytes.
+/// Gives back the room of every blob that is not `asked` for, under none of its names, if that is `worth` it: how many names there were, and the bytes.
 ///
 /// The disk writes next to nothing for it: a file may have holes, and only the list is made anew. First the holes, then the list: whoever is killed in
 /// between has entries of blobs that are none, which nobody asks for.
@@ -186,13 +212,14 @@ fn sweep(code: &File, list: &File, known: &HashMap<Name, Place>, asked: &HashSet
     const HOLE: u32 = 0x0009_80c8;
     /// Windows gives back whole pieces of this size, and writes noughts into what is less.
     const PIECE: u64 = 64 << 10;
-    let gone = known.iter().filter(|(name, _)| !asked.contains(name)).map(|(_, p)| p.len);
-    let (count, bytes) = (gone.clone().count(), gone.sum());
+    let mut stay: Vec<(Name, Place)> = known.iter().filter(|(name, _)| asked.contains(name)).map(|(name, p)| (*name, *p)).collect();
+    stay.sort_unstable_by_key(|(_, p)| p.at);
+    let held: HashSet<u64> = stay.iter().map(|(_, p)| p.at).collect();
+    let gone: HashMap<u64, u64> = known.values().filter(|p| !held.contains(&p.at)).map(|p| (p.at, p.len)).collect();
+    let (count, bytes) = (known.len() - stay.len(), gone.values().sum());
     if bytes < worth {
         return Ok((0, 0));
     }
-    let mut stay: Vec<(Name, Place)> = known.iter().filter(|(name, _)| asked.contains(name)).map(|(name, p)| (*name, *p)).collect();
-    stay.sort_unstable_by_key(|(_, p)| p.at);
     control(code, HOLES, &[])?;
     let mut from = HEAD as u64;
     // (Behind the last one that stays the file is cut off when it is opened next.)
@@ -203,7 +230,8 @@ fn sweep(code: &File, list: &File, known: &HashMap<Name, Place>, asked: &HashSet
         }
         from = p.at + p.len;
     }
-    // (In the order they were written in: so none goes to a place whose entry is not in a new one yet.)
+    // (In the order they were written in: so none goes to a place whose entry is not in a new one yet. Only one that shares its blob may, and then a run
+    // that is killed right there leaves some to be made again.)
     let entries: Vec<u8> = stay.iter().flat_map(|(name, p)| entry(*name, *p)).collect();
     write_all(list, &entries, HEAD as u64)?;
     list.set_len((HEAD + entries.len()) as u64)?;
@@ -257,23 +285,39 @@ impl Compiled {
             let (asked, worth) = (asked.clone(), worth.clone());
             let folder = folder.to_owned();
             let write = move || {
-                let mut room = true;
+                let (mut free, mut room, mut twins) = (true, Room::of(&code), None);
                 for (n, (name, blob)) in waiting.into_iter().enumerate() {
                     if n % 16 == 0 {
-                        room = roomy(&folder);
+                        free = roomy(&folder);
                     }
-                    let place = Place { at: end, len: blob.len() as u64, sum: sum(&blob) };
-                    if room && write_all(&code, &blob, end).and_then(|()| write_all(&list, &entry(name, place), list_end)).is_ok() {
-                        (end, list_end) = (end + place.len, list_end + ENTRY as u64);
+                    let twins = twins.get_or_insert_with(|| Twins::of(&lock(&known)));
+                    let (len, sum) = (blob.len() as u64, sum(&blob));
+                    let twin = twins.at(&code, &blob, sum);
+                    let place = Place { at: twin.unwrap_or(end), len, sum };
+                    let wrote = free
+                        && (twin.is_some() || {
+                            room.until(&code, end + len);
+                            write_all(&code, &blob, end).is_ok()
+                        })
+                        && write_all(&list, &entry(name, place), list_end).is_ok();
+                    if wrote {
+                        list_end += ENTRY as u64;
+                        if twin.is_some() {
+                            counts.twins.fetch_add(1, Relaxed);
+                        } else {
+                            end += len;
+                            twins.0.insert((len, sum), place.at);
+                            counts.written.fetch_add(1, Relaxed);
+                            counts.bytes.fetch_add(len, Relaxed);
+                        }
                         lock(&known).insert(name, place);
-                        counts.written.fetch_add(1, Relaxed);
-                        counts.bytes.fetch_add(place.len, Relaxed);
                     } else {
                         // (No room, most likely. The next one goes to the same place.)
                         counts.not_written.fetch_add(1, Relaxed);
                     }
                     lock(&coming).remove(&name);
                 }
+                room.enough(&code);
                 // (Nobody has the files any more but this.)
                 let worth = worth.load(Relaxed);
                 if worth != 0 {
@@ -346,13 +390,14 @@ impl Compiled {
         let c = &self.counts;
         let n = |v: &AtomicU64| v.load(Relaxed);
         format!(
-            "{} kept on disk; {} found there ({} refused by the driver, {} damaged), {} written ({} MiB), {} not",
+            "{} kept on disk; {} found there ({} refused by the driver, {} damaged), {} written ({} MiB), {} the same as another one, {} not",
             self.len(),
             n(&c.found),
             n(&c.refused),
             n(&c.damaged),
             n(&c.written),
             n(&c.bytes) >> 20,
+            n(&c.twins),
             n(&c.not_written)
         )
     }
@@ -435,6 +480,57 @@ pub(super) mod tests {
         // Another driver: nothing of it is of use.
         assert_eq!(open(2).len(), 0);
         assert_eq!((size(CODE), size(LIST)), (HEAD as u64, HEAD as u64));
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    #[test]
+    fn the_same_blob_stands_there_once() {
+        let at = folder("twins");
+        let open = || Compiled::open(&at, [7; HEAD]).expect("the files");
+        let size = |name: &str| std::fs::metadata(at.join(name)).unwrap().len();
+        let of = |n: u8| blob(n, 100_000 + usize::from(n));
+        // Two of four, in the same run and in the next one.
+        let kept = open();
+        [(1, 1), (2, 2), (3, 1), (4, 3)].into_iter().for_each(|(name, n)| kept.put(name, of(n)));
+        drop(kept);
+        let whole = HEAD as u64 + (1..=3).map(|n| of(n).len() as u64).sum::<u64>();
+        assert_eq!((size(CODE), size(LIST)), (whole, (HEAD + 4 * ENTRY) as u64));
+        let kept = open();
+        kept.put(5, of(2));
+        kept.put(2, of(2));
+        drop(kept);
+        assert_eq!(size(CODE), whole);
+        let all = |kept: &Compiled, have: &[(Name, u8)]| {
+            assert_eq!(kept.len(), have.len());
+            have.iter().for_each(|&(name, n)| assert!(kept.get(name) == Some(of(n)), "blob {name}"));
+        };
+        let kept = open();
+        all(&kept, &[(1, 1), (2, 2), (3, 1), (4, 3), (5, 2)]);
+        // One that is damaged is no twin: it is written once more, and the other name stays without.
+        let place = lock(&kept.known)[&1];
+        write_all(&kept.code, &[1, 2, 3], place.at + 500).unwrap();
+        kept.put(1, of(1));
+        drop(kept);
+        let kept = open();
+        assert_eq!((size(CODE), kept.get(3)), (whole + of(1).len() as u64, None));
+        assert!(kept.get(1) == Some(of(1)));
+        kept.put(3, of(1));
+        drop(kept);
+        assert_eq!(size(CODE), whole + of(1).len() as u64);
+        // One name goes: the blob stays for the other. With both it goes.
+        let ask = |all: &[Name]| {
+            let kept = open();
+            all.iter().for_each(|&n| kept.ask(n));
+            kept.only_asked(1);
+            drop(kept);
+            open()
+        };
+        all(&ask(&[3, 5]), &[(3, 1), (5, 2)]);
+        all(&ask(&[3]), &[(3, 1)]);
+        let kept = open();
+        kept.put(5, of(2));
+        drop(kept);
+        all(&open(), &[(3, 1), (5, 2)]);
         let _ = std::fs::remove_dir_all(&at);
     }
 
