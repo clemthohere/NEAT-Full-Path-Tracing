@@ -85,7 +85,7 @@ What it costs is [measured below](#measured): 6.0 ms a frame at normal, at 4K wi
 - **Weather that works.** Rain falls, wets the ground and leaves puddles.
 - **An even pace.** Pipelines are compiled before play and kept, so new places seldom stutter.
 
-DLSS, XeSS and FSR upscaling, NVIDIA Reflex, HDR, mouse and keyboard, and pads are there as well. Frame generation is optional, and none of the numbers below
+DLSS upscaling, NVIDIA Reflex, HDR, mouse and keyboard, and pads are there as well. Frame generation is optional, and none of the numbers below
 use it.
 
 ## Measured

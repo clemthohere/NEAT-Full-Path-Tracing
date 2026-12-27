@@ -628,7 +628,7 @@ export const sections: FieldSection[] = [
   {
     tab: 'upscaling',
     title: 'Upscaling',
-    words: 'Upscaling dlss xess dlaa',
+    words: 'Upscaling dlss dlaa',
     keys: ['upscaler', 'upscaler_mode', 'upscaler_sharpening', 'renderScale'],
   },
   {
@@ -720,7 +720,7 @@ export const friendlyDescriptions: Record<string, string> = {
   hdr_paper_white: 'HUD, menu, and overlay brightness in HDR (80–500 nits).',
   resolution: 'Size of the finished picture. More than your screen has is smoother, but slower.',
   frame_rate: 'The most frames the game itself draws in a second. Generated frames come on top.',
-  upscaler: 'Render at a lower internal resolution and reconstruct cleanly with NVIDIA DLSS or Intel XeSS.',
+  upscaler: 'Render at a lower internal resolution and reconstruct cleanly with NVIDIA DLSS.',
   upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (Series X only, needs the most VRAM).',
   ray_reconstruction: "NVIDIA's AI denoiser for ray-traced light, shadows and reflections. Needs nvngx_dlssd.dll from Runtimes.",
   rr_raw: 'Reflections at the full size that is drawn, given to Ray Reconstruction untouched. The sharpest picture; Off is faster.',
@@ -804,7 +804,6 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   upscaler: [
     { value: 'off', label: 'Off' },
     { value: 'dlss', label: 'DLSS', matches: ['default', 'dlss'] },
-    { value: 'xess', label: 'XeSS' },
   ],
   ray_reconstruction: [
     { value: 'off', label: 'Off' },
@@ -862,6 +861,18 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   ],
 }
 
+/** Saved choices that are no longer offered, for the game does nothing with them: DLSS takes their place. */
+const removedChoices: Record<string, string[]> = { upscaler: ['fsr', 'xess'], frame_generator: ['fsr'] }
+
+export function offeredChoice(key: string, value: string): string {
+  return removedChoices[key]?.includes(value) ? 'dlss' : value
+}
+
+/** The same for all that a setup says. */
+export function offeredChoices(settings: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, offeredChoice(key, value)]))
+}
+
 export function isBinarySwitchDef(def: Definition): boolean {
   return def.choices.length === 2 && def.choices.includes('off') && def.choices.includes('on')
 }
@@ -906,7 +917,7 @@ export const runtimeHighlights: Record<string, string> = {
   sdl: 'Window & Input',
   dlss: 'RTX Upscaling',
   'dlss-rr': 'RTX Ray Reconstruction',
-  xess: 'Intel XeSS SR + FG',
+  xess: 'Intel XeSS Frame Gen',
   streamline: 'DLSS Frame Gen + Reflex',
 }
 

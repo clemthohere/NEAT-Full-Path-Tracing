@@ -14,6 +14,8 @@ import {
   isSliderDef,
   keybindGroups,
   launchFields,
+  offeredChoice,
+  offeredChoices,
   pathFields,
   programKeys,
   promptStyleOptions,
@@ -437,7 +439,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
   }
   if (key === 'renderScale' && up !== 'off') return { disabled: true, offHint: 'Only when Upscaler is Off.' }
-  const noDlss = up === 'off' || up === 'xess'
+  const noDlss = up === 'off'
   if ((key === 'ray_reconstruction' || key === 'path_tracing') && noDlss) {
     return { disabled: true, offHint: 'Only when Upscaler is set to DLSS.' }
   }
@@ -1376,7 +1378,7 @@ function requiredRuntimeIds(): string[] {
 
   if (usesDlss) ids.push('dlss')
   if (usesDlss && (settingValue('ray_reconstruction') !== 'off' || isPathTraced())) ids.push('dlss-rr')
-  if (up === 'xess' || (fgActive && gen === 'xess')) ids.push('xess')
+  if (fgActive && gen === 'xess') ids.push('xess')
   if (fgActive && gen !== 'xess') ids.push('streamline')
   return ids
 }
@@ -1874,7 +1876,7 @@ function renderUpscalingCallout(): string {
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>NVIDIA only:</strong> NEAT supports NVIDIA GeForce RTX GPUs. DLSS needs one; Intel XeSS also runs on other GPUs.
+            <strong>NVIDIA only:</strong> NEAT supports NVIDIA GeForce RTX GPUs, and DLSS needs one.
           </p>
         </div>
       </div>`
@@ -1906,7 +1908,7 @@ function renderDlssRuntimeCallouts(): string {
   const dlssAvailable = !getFieldDimState('ray_reconstruction').disabled
   const fg = settingValue('frame_generation')
   const fgActive = fg !== 'default' && fg !== 'off'
-  const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
+  const wantsXess = fgActive && settingValue('frame_generator') === 'xess'
   const features = [
     { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
     { enabled: dlssAvailable && settingValue('ray_reconstruction') !== 'off', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
@@ -2857,8 +2859,9 @@ async function readPastedCode(code: string): Promise<void> {
           if (!field) return false
           return field.control === 'toggle' ? typeof value === 'boolean' : field.choices?.some(([choice]) => choice === String(value)) === true && typeof value === typeof boot.defaultLaunch[key as keyof LaunchOptions]
         },
-        setting: (key, value) => keys.settings.includes(key) && definitions.get(key)!.choices.includes(value),
+        setting: (key, value) => keys.settings.includes(key) && definitions.get(key)!.choices.includes(offeredChoice(key, value)),
       })
+      pastedSetup.setup.settings = offeredChoices(pastedSetup.setup.settings)
       said = renderPastedSetup()
     } catch (error) {
       said = esc(error instanceof Error ? error.message : error)
@@ -3874,13 +3877,14 @@ async function refreshReady(): Promise<void> {
   }
 }
 
-/** FSR is no longer offered: a saved FSR choice moves to DLSS, so every saved choice stays visible. */
+/** What is saved but no longer offered moves to DLSS, so every saved choice stays visible, and is what the game does. */
 function migrateRemovedChoices(): void {
   const moved: string[] = []
   for (const [key, label] of [['upscaler', 'Upscaler'], ['frame_generator', 'Frame generator']] as const) {
-    if (values[key] === 'fsr') {
-      values[key] = 'dlss'
-      pendingSettingWrites[key] = 'dlss'
+    const choice = values[key] && offeredChoice(key, values[key])
+    if (choice !== values[key]) {
+      values[key] = choice
+      pendingSettingWrites[key] = choice
       moved.push(label)
     }
   }
@@ -5680,7 +5684,7 @@ async function main(): Promise<void> {
   void refreshSettings()
   void refreshSessions()
   void invoke<Setup[]>('load_setups').then(all => {
-    setups = all ?? []
+    setups = (all ?? []).map(setup => ({ ...setup, settings: offeredChoices(setup.settings) }))
   }).catch(error => setNotice(error, true))
   void refreshBindings()
   if (config.paths.larpExe) {
