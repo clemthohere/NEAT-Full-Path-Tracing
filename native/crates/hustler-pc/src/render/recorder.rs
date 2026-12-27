@@ -493,6 +493,7 @@ impl Renderer {
         self.uploads.frame();
         self.space.frame();
         self.textures.frame();
+        super::dlss::frame();
         // (Before the views are emptied.)
         crash::tell_of_those_that_went(super::frames::now(), &|id| self.views.slots_of(id));
         self.views.frame();

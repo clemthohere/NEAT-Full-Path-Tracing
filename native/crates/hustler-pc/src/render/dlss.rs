@@ -1120,9 +1120,8 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     }
 }
 
-/// A feature made for one (render, output) pair: its handle and the parameter map it evaluates with, kept for the run. What a
-/// size change leaves behind is not released here (NGX releases on its own schedule in the old renderer; a handle a size); the
-/// sizes a run asks for are few.
+/// A feature made for one (render, output) pair: its handle and the parameter map it evaluates with. What a change of size leaves
+/// behind goes some time later ([`let_go`]): each has a history and working textures of its own, hundreds of MB at 4K.
 struct Feature {
     wanted_render: [u32; 2],
     upscale: [u32; 2],
@@ -1134,6 +1133,8 @@ struct Feature {
     handle: usize,
     params: usize,
     evaluated: bool,
+    /// The frame a list last had it in ([`FRAMES`]).
+    used: u64,
     /// A Ray Reconstruction feature's camera matrices, kept at a stable
     /// address (boxed, updated in place): the evaluation hands NGX their
     /// pointers ([`evaluate_rr`]). Unused by Super Resolution.
@@ -1144,6 +1145,49 @@ static FEATURES: Mutex<Vec<Feature>> = Mutex::new(Vec::new());
 
 fn features() -> std::sync::MutexGuard<'static, Vec<Feature>> {
     FEATURES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The frames that count so far: with each the card is through with the lists of those some frames before it ([`super::ends`]).
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// So many of them a feature nobody uses stays. The six that everything else waits for would do for the card; whoever goes to and
+/// fro between two modes finds it still there.
+const LEFT: u64 = 300;
+
+/// Takes out what is for nothing any more: not used for [`LEFT`] frames, and of another size than the last one, or of a kind that
+/// is not wanted (`on`: DLSS is, `rr`: Ray Reconstruction). Super Resolution stays beside Ray Reconstruction of the same size: it
+/// stands in for it from one picture to the next.
+fn let_go(made: &mut Vec<Feature>, now: u64, on: bool, rr: bool) -> Vec<Feature> {
+    let size = |f: &Feature| (f.wanted_render, f.upscale, f.quality);
+    let last = made.iter().max_by_key(|f| f.used).map(size);
+    made.extract_if(.., |f| now >= f.used + LEFT && (!on || (f.rr && !rr) || Some(size(f)) != last)).collect()
+}
+
+/// Another frame that counts is over: the renderer's, where everything goes that lists used.
+pub(super) fn frame() {
+    let now = FRAMES.fetch_add(1, Relaxed) + 1;
+    // (Whoever records with one of them just now has the lock: the next frame does as well.)
+    let Ok(mut made) = FEATURES.try_lock() else { return };
+    if made.iter().all(|f| now < f.used + LEFT) {
+        return;
+    }
+    let left = let_go(&mut made, now, active(), rr_wanted() && !rr_broken());
+    drop(made);
+    let Some(ngx) = ngx::loaded().filter(|_| !left.is_empty()) else { return };
+    let _held = ngx::lock();
+    for f in left {
+        // SAFETY: a handle and a map of the core's, under its lock. Nobody finds them any more, and the card is through with every list that had them.
+        let result = unsafe {
+            let result = (ngx.release)(f.handle as *mut c_void);
+            (ngx.destroy)(f.params as *mut ngx::Params);
+            result
+        };
+        let ([width, height], [out_width, out_height]) = (f.wanted_render, f.upscale);
+        if ngx::succeeded(result) {
+            tracing::info!(ray_reconstruction = f.rr, "DLSS: the feature for {width}x{height} to {out_width}x{out_height} went, nobody uses it any more");
+        } else {
+            tracing::warn!("DLSS: the feature for {width}x{height} to {out_width}x{out_height} could not be released ({})", ngx::result_text(result));
+        }
+    }
 }
 
 /// The create flags for one dispatch, from what its context was made with.
@@ -1732,6 +1776,7 @@ fn feature_at(
         .iter()
         .position(|f| f.rr == rr && f.wanted_render == wanted_render && f.upscale == upscale && f.flags == flags && f.quality == quality)
     {
+        made[at].used = FRAMES.load(Relaxed);
         return Ok(at);
     }
     let (handle, params) = create(
@@ -1754,6 +1799,7 @@ fn feature_at(
         handle,
         params,
         evaluated: false,
+        used: FRAMES.load(Relaxed),
         camera: Box::new([[[0.0; 4]; 4]; 2]),
     });
     Ok(made.len() - 1)
@@ -2034,6 +2080,34 @@ mod tests {
         let mode = larp_game::settings::SETTINGS.iter().find(|s| s.target == Target::UpscalerScale).unwrap();
         let named = mode.choices.iter().find(|c| Some(c.text) == mode.target.layer_default()).unwrap();
         assert_eq!((named.value, scale_of(Some(0.5)), scale_of(Some(7.0))), (scale_of(None), 0.5, scale_of(None)));
+    }
+
+    #[test]
+    fn what_a_change_of_mode_leaves_behind_goes_after_a_while() {
+        let of = |side: u32, rr, used| Feature {
+            wanted_render: [side; 2],
+            upscale: [2160; 2],
+            flags: 0,
+            quality: 0,
+            rr,
+            handle: used as usize,
+            params: 0,
+            evaluated: true,
+            used,
+            camera: Box::default(),
+        };
+        let gone = |now, on, rr| {
+            let mut made = vec![of(1440, true, 100), of(1080, false, 160), of(1080, true, 700)];
+            let left: Vec<_> = let_go(&mut made, now, on, rr).iter().map(|f| f.used).collect();
+            assert_eq!(left.len() + made.len(), 3);
+            left
+        };
+        // The one of the mode before, once no list has had it for so long; what stands in for the one that is used stays.
+        assert_eq!((gone(99 + LEFT, true, true), gone(100 + LEFT, true, true), gone(710, true, true)), (vec![], vec![100], vec![100]));
+        // A long time nothing was upscaled (the game loads): the last size stays.
+        assert_eq!(gone(90_000, true, true), [100]);
+        // Without Ray Reconstruction its features go, without DLSS all of them.
+        assert_eq!((gone(90_000, true, false), gone(90_000, false, false)), (vec![100, 700], vec![100, 160, 700]));
     }
 
     #[test]

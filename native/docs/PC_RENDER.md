@@ -163,6 +163,9 @@ six frames after the last one went (frames that count, see below). It is card me
   card is through with every list that was begun before the last three frames that counted (`Submission::through`, which pipelines go by as well). Until
   then a frame of the engine's changes nothing. After ten seconds they go on all the same, and the log warns: there is a list that does not
   end. The log's line with the frames says how many did not count.
+* **DLSS's features go too.** Each size, quality and kind (Super Resolution, Ray Reconstruction) has one of its own in NGX, with a history and working
+  textures. After a change of mode the one before stays for 300 frames that count, in case the player goes back, and is released then (`dlss::frame`);
+  so is Ray Reconstruction's when that is switched off, and all of them without DLSS. (Before, each mode that was tried kept its own until the end.)
 * **When there is not enough**, Windows puts some of it away into ordinary memory, and what it put away stays there for a while after there is
   room again. It begins with what counts least, and by itself Direct3D counts only textures that are drawn to for more than the rest: structures
   for rays in a heap of ours went first, and the light then read them from there, at 3 frames a second. So those come above everything, the
