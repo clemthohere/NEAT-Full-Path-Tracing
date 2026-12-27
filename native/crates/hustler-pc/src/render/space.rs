@@ -181,8 +181,43 @@ struct Backing {
     held: HashMap<u64, u32>,
     /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
     meant: HashMap<u64, Meant>,
-    /// Granules the last holder left, and in which frame.
-    leaving: VecDeque<(u64, u64)>,
+    leaving: Leaving,
+}
+
+/// Granules the last holder left: others may have their memory once no list reads what was in it.
+#[derive(Default)]
+struct Leaving {
+    /// As they were left: the frame, and the granule.
+    order: VecDeque<(u64, u64)>,
+    /// The frame in which each that nobody holds was left last. (One that somebody held again and left again is in `order` twice, and lists still
+    /// read what was there the second time when the first one's frames are over.)
+    since: HashMap<u64, u64>,
+}
+
+impl Leaving {
+    fn left(&mut self, granule: u64, frame: u64) {
+        self.order.push_back((frame, granule));
+        self.since.insert(granule, frame);
+    }
+
+    /// Somebody holds it again.
+    fn stays(&mut self, granule: u64) {
+        self.since.remove(&granule);
+    }
+
+    /// One that nobody has held for [`FRAMES`] frames.
+    fn next(&mut self, now: u64) -> Option<u64> {
+        while let Some(&(frame, granule)) = self.order.front()
+            && frame + FRAMES <= now
+        {
+            self.order.pop_front();
+            if self.since.get(&granule) == Some(&frame) {
+                self.since.remove(&granule);
+                return Some(granule);
+            }
+        }
+        None
+    }
 }
 
 /// Who needs the title's own memory in a granule.
@@ -443,7 +478,7 @@ impl Space {
                 places: HashMap::new(),
                 held: HashMap::new(),
                 meant: HashMap::new(),
-                leaving: VecDeque::new(),
+                leaving: Leaving::default(),
             }),
             mapper: Mapper::new(device)?,
             worker: AtomicBool::new(false),
@@ -655,6 +690,13 @@ impl Space {
             // SAFETY: in the block, which is one piece for the processor.
             unsafe { self.written_back(at as usize, len as usize) };
         }
+    }
+
+    /// The same part: its title address, where the processor has it, and its bytes.
+    pub(crate) fn read_too(&self) -> Option<(u64, usize, u64)> {
+        let b = self.arena.get()?;
+        let (own, len) = b.cached.as_ref()?.own();
+        Some((b.address + (own as u64 - b.cpu), own, len as u64))
     }
 
     /// The part of the frames' data the processor reads too.
@@ -1005,7 +1047,7 @@ impl Space {
         }
         self.back_locked(&mut b, address, len, shown && !needed)?;
         for (g, _) in Self::touched(address, len) {
-            *b.held.entry(g).or_default() += 1;
+            Self::one_more(&mut b, g);
         }
         Ok(shown && !needed)
     }
@@ -1015,15 +1057,24 @@ impl Space {
         if !Self::holds(address, len) {
             return;
         }
-        let frame = self.frame.load(Relaxed);
         let mut b = self.lock();
+        let frame = self.frame.load(Relaxed);
         for (g, _) in Self::touched(address, len) {
             let Some(held) = b.held.get_mut(&g) else { continue };
             *held -= 1;
             if *held == 0 {
                 b.held.remove(&g);
-                b.leaving.push_back((frame, g));
+                b.leaving.left(g, frame);
             }
+        }
+    }
+
+    /// Somebody more holds a granule.
+    fn one_more(b: &mut Backing, granule: u64) {
+        let held = b.held.entry(granule).or_default();
+        *held += 1;
+        if *held == 1 {
+            b.leaving.stays(granule);
         }
     }
 
@@ -1036,14 +1087,8 @@ impl Space {
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         let mut b = self.lock();
-        while let Some(&(since, g)) = b.leaving.front()
-            && since + FRAMES <= now
-        {
-            b.leaving.pop_front();
-            // (Held again since: it leaves another time.)
-            if !b.held.contains_key(&g)
-                && let Some(tile) = b.places.remove(&g)
-            {
+        while let Some(g) = b.leaving.next(now) {
+            if let Some(tile) = b.places.remove(&g) {
                 let heap = &mut b.heaps[tile.0 as usize];
                 heap.used -= 1;
                 if heap.used == 0 {
@@ -1324,7 +1369,7 @@ impl Space {
         }
         self.map(&mut b, runs)?;
         for (tile, g) in (from..to).enumerate() {
-            *b.held.entry(g).or_default() += 1;
+            Self::one_more(&mut b, g);
             self.set_granule(g, cpu + tile * GRANULE as usize);
         }
         drop(b);
@@ -1373,6 +1418,18 @@ impl Space {
             self.counts.no_second.fetch_add(1, Relaxed);
         }
         found
+    }
+
+    /// The same for a check: `None` also where nobody has asked for it yet.
+    pub(crate) fn known_short(&self, address: u64, len: u64) -> Option<u64> {
+        if address + len <= SHORT || self.shown(address).is_some() || self.in_arena(address) {
+            return self.short(address, len);
+        }
+        let first = address / GRANULE;
+        let count = ((address + len.max(1) - 1) / GRANULE - first + 1) as u32;
+        let b = self.lock();
+        let second = b.second.as_ref()?;
+        second.of.get(&(first, count)).map(|&n| second.from + u64::from(n) * GRANULE + address % GRANULE)
     }
 
     fn second(&self, address: u64, len: u64) -> Option<u64> {
@@ -1722,6 +1779,27 @@ mod tests {
         }
         assert_eq!((space.counts.heaps.load(Relaxed), space.counts.given_back.load(Relaxed)), (HEAP, 3 * GRANULE));
         println!("{}", space.line());
+    }
+
+    #[test]
+    fn what_was_left_twice_waits_for_the_lists_of_the_second_time() {
+        let mut l = Leaving::default();
+        let of = |l: &mut Leaving, now: u64| std::iter::from_fn(|| l.next(now)).collect::<Vec<_>>();
+        l.left(7, 10);
+        l.left(8, 10);
+        // Held again, and left again five frames after the first time.
+        l.stays(7);
+        l.left(7, 15);
+        assert!(of(&mut l, 9 + FRAMES).is_empty());
+        assert_eq!(of(&mut l, 10 + FRAMES), [8]);
+        assert!(of(&mut l, 14 + FRAMES).is_empty());
+        assert_eq!(of(&mut l, 15 + FRAMES), [7]);
+        // Twice in one frame: once. Held for good: not at all.
+        (0..2).for_each(|_| l.left(7, 30));
+        l.left(9, 30);
+        l.stays(9);
+        assert_eq!(of(&mut l, 30 + FRAMES), [7]);
+        assert!(of(&mut l, 1000).is_empty() && l.order.is_empty() && l.since.is_empty());
     }
 
     /// Times for people: what heaps of several sizes cost.
