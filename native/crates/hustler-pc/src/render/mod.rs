@@ -46,6 +46,7 @@ pub mod plan;
 pub(crate) mod pool;
 pub mod rootsig;
 pub mod values;
+mod decal_tiles;
 pub(crate) mod decode;
 pub(crate) mod dlss;
 pub(crate) mod hlsl;

@@ -6,8 +6,8 @@ NEAT is now based on Hustler: a native Windows program (`native/`) in the place 
 the older layer stays available beside it.
 
 - **Path tracing** (off, light, normal, high, max): bounced light, reflections, lamps, sun shadows, glass, water and haze from real rays.
-- **Reflections** meet real trees twice as far away and show textures as sharp as the finished picture. Leaves and fences keep their holes in them.
-- **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change.
+- **Reflections** meet real trees four times as far away and show textures as sharp as the finished picture. Leaves and fences keep their holes in them.
+- **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change. By day it is grey daylight, not dusk.
 - **Pace:** pipelines are compiled before play and kept, and the engine's threads are spread over the processor's cores by their work.
 - **The front page** describes the native program. The older layer's page is now `docs/LAYER.md`.
 

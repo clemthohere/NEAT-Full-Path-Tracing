@@ -48,15 +48,16 @@ float3 from_work(float3 t, float max_linear) {
 #if SHARPEN_HDR
     t = max(t, 0.0);
     float tm = max(t.r, max(t.g, t.b));
-    if (tm <= 1e-7) {
-        return float3(0.0, 0.0, 0.0);
-    }
     float u = min(tm, 1.0);
     float m = exp2(u * u * 16.0) - 1.0;
     // Limit overshoot both locally and at the FP16 storage boundary.
+#if SHARPEN_CAS
+    m = min(m, max_linear); // The bound is made where the eight neighbours are known.
+#else
     m = min(m, max_linear * 1.25 + 0.25);
+#endif
     m = min(m, 65504.0);
-    return t * (m / tm);
+    return tm > 1e-7 ? t * (m / max(tm, 1e-7)) : 0.0;
 #else
     return saturate(t);
 #endif
@@ -127,7 +128,12 @@ void main(uint3 tid : SV_DispatchThreadID) {
     float3 c = to_work(c_lin);
     float3 g = to_work(g_lin);
     float3 i = to_work(i_lin);
-    max_lin = max(max_lin, max(max(max3(a_lin), max3(c_lin)), max(max3(g_lin), max3(i_lin))));
+#if SHARPEN_HDR
+    // Darner b71ed85 (GPL-3.0-or-later): only the five of the cross are in the sum, so a bright corner must not let a white dot through. What the
+    // filter can make of the five at most (5/3 of the brightest), in linear light, and no more than the limit over all nine.
+    float peak = max(max_lin, max(max(max3(a_lin), max3(c_lin)), max(max3(g_lin), max3(i_lin))));
+    max_lin = min(max_lin * (5.0 / 3.0), peak * 1.25 + 0.25);
+#endif
 
     float3 mnRGB = min(min(min(d, e), min(f, b)), h);
     float3 mnRGB2 = min(mnRGB, min(min(a, c), min(g, i)));

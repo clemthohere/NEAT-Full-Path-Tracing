@@ -21,13 +21,16 @@ pub(crate) mod jobs;
 pub(crate) mod mirror_trees;
 mod occlusion;
 pub(crate) mod order;
+mod phone;
 pub mod rain;
 mod rain_range;
 mod ranges;
+mod ray_pool;
 pub(crate) mod ray_scene;
 mod record_room;
 mod record_sets;
 pub(crate) mod reflections;
+mod save_wait;
 mod small;
 mod tables;
 mod textures;
@@ -68,6 +71,31 @@ unsafe fn before(base: usize, f: &Function, ours: usize, original: &AtomicUsize,
 unsafe fn change(base: usize, rva: usize, old: &[u8], new: &[u8], what: &str) -> Result<(), String> {
     // SAFETY: by contract; the bytes are compared.
     unsafe { larp_loader::patch(base + rva, old, new) }.map_err(|e| format!("the engine: {what} at +{rva:#x}: {e}"))
+}
+
+/// Whether the engine's code has these bytes at these places; else which it has not.
+///
+/// # Safety
+/// The places are in the program mapped at `base`.
+unsafe fn seen(base: usize, code: &[(usize, &[u8])]) -> Result<(), String> {
+    // SAFETY: by contract.
+    let not = code.iter().find(|&&(rva, bytes)| unsafe { std::slice::from_raw_parts((base + rva) as *const u8, bytes.len()) } != bytes);
+    not.map_or(Ok(()), |(rva, _)| Err(format!("other code than expected at +{rva:#x}")))
+}
+
+/// Puts two functions of ours in the places of two of the engine's that only work with each other. Their bytes were compared ([`seen`]); if the second
+/// cannot be changed after the first was, the game must not begin.
+///
+/// # Safety
+/// The two are functions of the program mapped at `base`, of which nothing runs yet, by the instructions they begin with (five bytes or more), and ours
+/// have their signatures.
+unsafe fn instead(base: usize, both: [((usize, &[u8]), usize); 2], what: &str) -> Result<(), String> {
+    for ((rva, entry), ours) in both {
+        // SAFETY: by contract.
+        unsafe { larp_loader::replace(base + rva, entry, ours) }.map_err(|e| format!("the engine: {what} at +{rva:#x}: {e}"))?;
+    }
+    tracing::info!("the engine: {what} is ours");
+    Ok(())
 }
 
 /// Whether a switch is on: it is unless the environment says `0`, `off`, `false` or `no`.
@@ -115,6 +143,9 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         job_trace::install(base)?;
         order::install(base, hooks)?;
         ray_scene::install(base)?;
+        ray_pool::install(base, crate::render::card_memory());
+        phone::install(base)?;
+        save_wait::install(base)?;
         effects::install(base)?;
         first_person::install(base, hooks)?;
         view_angle::install(base)?;
@@ -140,4 +171,46 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     rain::install(base, weather::installed());
     tracing::info!("the engine: every change is in place");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::System::Memory::{MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree};
+
+    /// Addresses as a mapped program has them, with memory only where a test puts something.
+    pub(super) struct Image {
+        pub base: usize,
+    }
+
+    impl Image {
+        pub(super) fn new(bytes: usize) -> Image {
+            // SAFETY: addresses of its own.
+            let base = unsafe { VirtualAlloc(None, bytes, MEM_RESERVE, PAGE_EXECUTE_READWRITE) } as usize;
+            assert_ne!(base, 0);
+            Image { base }
+        }
+
+        pub(super) fn put(&self, rva: usize, bytes: &[u8]) {
+            let at = self.base + rva;
+            // SAFETY: inside the addresses above (the system says so if not), in memory made here.
+            unsafe {
+                assert!(!VirtualAlloc(Some(at as *const _), bytes.len(), MEM_COMMIT, PAGE_EXECUTE_READWRITE).is_null());
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), at as *mut u8, bytes.len());
+            }
+        }
+
+        pub(super) fn get(&self, rva: usize, len: usize) -> &[u8] {
+            // SAFETY: what [`Self::put`] made memory of.
+            unsafe { std::slice::from_raw_parts((self.base + rva) as *const u8, len) }
+        }
+    }
+
+    impl Drop for Image {
+        fn drop(&mut self) {
+            // SAFETY: made in `new`, let go once.
+            unsafe {
+                let _ = VirtualFree(self.base as *mut _, 0, MEM_RELEASE);
+            }
+        }
+    }
 }

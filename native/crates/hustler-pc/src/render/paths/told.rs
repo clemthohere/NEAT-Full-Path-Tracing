@@ -101,7 +101,9 @@ fn say(words: &[u32]) {
         lamps = word(76),
         // (Counted by "lampsCopy", OFF_LOOK: of the lamp's word at 24 the bits 0x20000 and 0x4000000.)
         lamps_for_people_alone = word(LOOK),
-        lamps_not_for_people = word(LOOK + 9 * 4),
+        lamps_not_for_people = word(LOOK + 4),
+        // (Within 20 m, by why they throw no shadow without path tracing: those at 0 and 16 throw one.)
+        lamps_near_by_shadow = ?&words[(LOOK + 16) / 4..(LOOK + 144) / 4],
         lamp_tick = word(92),
         sky_tick = word(96),
         camera = ?three(80),
