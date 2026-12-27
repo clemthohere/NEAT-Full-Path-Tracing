@@ -277,6 +277,29 @@ bool among(Pixel s, float3 o, float3 d, float u, out uint at)
     }
     return false;
 }
+// Whether a ray from a place that is seen goes into a surface that is seen as well, within the first few centimetres. Things
+// in the rays' scenes lie a little beside those of the picture: next to a wall that stands farther into the room there, a ray
+// began inside of it, and a line of the carpet along its foot had the light of the lamps behind. The picture knows
+// better: it has the wall in front of where the ray gets to, and the place it comes from before the wall. ("axes" of this frame.)
+#define SEEN_REACH 0.08
+bool intoSeen(float3 p, float3 d, float3 n, float most)
+{
+    float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ), far = min(SEEN_REACH + 1.5 * pixel, most), least = 0.003 + 0.6 * pixel;
+    [loop] for (uint i = 1u; i < 5u; i++)
+    {
+        float3 to = p + d * (far * 0.25 * float(i));
+        float c = dot(to, gZ);
+        if (c <= 0.05) return false;
+        float2 uv = float2(dot(to, gX), -dot(to, gY)) / c * 0.5 + 0.5;
+        if (any(uv < 0.0) || any(uv >= 1.0)) return false;
+        uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u), g = world.Load2(OFF_FG + (q.y * gFull.x + q.x) * 16u);
+        float z = asfloat(g.x);
+        float3 it = viewRay(q) * z, face = unpackNormal(g.y);
+        // (What lies as the place itself does is the same surface.)
+        if (z > 0.0 && c > z && dot(face, n) < SAME_FACE && dot(it - to, face) > least && dot(it - p, face) < least) return true;
+    }
+    return false;
+}
 // What such a thing sends on: of the light it had, and of the sun if it has it.
 float3 plantLight(uint at, bool green)
 {

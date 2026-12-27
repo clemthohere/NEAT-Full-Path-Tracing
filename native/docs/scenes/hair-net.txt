@@ -6,7 +6,7 @@
 #   paths-, off-     with path traced light, without
 #   -net             the title's own noise (render/even_noise.rs): the net is there
 #   -1, -2           two seconds apart: another number of the frame, so another place of the net
-#   -film            24 frames at half the size (tools/films.py): does the hair flicker with the one or the other
+#   -film            24 frames at half the size with the world frozen: all that changes on the hair is its noise. Does it flicker with the one or the other?
 #   off-far, -move   from where it was first seen; and while the camera goes round
 empty on
 go street -652.87 -182.82 2.39 0
@@ -26,7 +26,15 @@ wait 4
 shot paths-net-1
 wait 2
 shot paths-net-2
+freeze on
+wait 2
+film paths-net-film 24
+wait 2
 set hair_noise on
+wait 3
+film paths-film 24
+wait 2
+freeze off
 set path_tracing off
 wait 5
 ready 60
@@ -34,16 +42,20 @@ wait 5
 shot off-1
 wait 2
 shot off-2
-film off-film 24
-wait 3
 set hair_noise off
 wait 4
 shot off-net-1
 wait 2
 shot off-net-2
+freeze on
+wait 2
 film off-net-film 24
-wait 3
+wait 2
 set hair_noise on
+wait 3
+film off-film 24
+wait 2
+freeze off
 camera -652.87 -185.7 3.9 -6 0
 wait 5
 shot off-far
