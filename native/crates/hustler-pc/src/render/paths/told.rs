@@ -1,5 +1,5 @@
 //! What the passes counted, now and then, for the log.
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -150,9 +150,17 @@ fn say(words: &[u32]) {
 
 /// Two parts of the picture, each from its left and upper edge to its right and lower one, as two words of two numbers of 16 bits: what light meets on
 /// its way to eight places in each is said with the rest. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
+/// A scene names others with `set ask_light`.
 pub(super) fn places() -> Option<[[u32; 2]; 2]> {
-    static ASKED: OnceLock<Option<[[u32; 2]; 2]>> = OnceLock::new();
-    *ASKED.get_or_init(|| parts(&std::env::var("LARP_PATH_ASK").ok()?))
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+static ASKED: LazyLock<Mutex<Option<[[u32; 2]; 2]>>> = LazyLock::new(|| Mutex::new(std::env::var("LARP_PATH_ASK").ok().and_then(|said| parts(&said))));
+
+pub(crate) fn ask(value: &str) -> Result<(), String> {
+    let asked = if value == "off" { None } else { Some(parts(value).ok_or("it is `off` or LEFT,TOP,RIGHT,BOTTOM;LEFT,TOP,RIGHT,BOTTOM in parts of the picture")?) };
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = asked;
+    Ok(())
 }
 
 fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
@@ -174,6 +182,29 @@ fn met(words: &[u32]) {
     // (OFF_MET of `shaders/paths/shared.hlsli` lies at 4096 here.)
     for row in words[1024..1024 + 16 * 16].chunks_exact(16) {
         let two = |i: usize| [half(row[i] as u16), half((row[i] >> 16) as u16)];
+        let all = row[0] >> 28 & 3;
+        if all != 0 {
+            let things = row[7..].iter().filter(|t| *t >> 30 & 1 != 0).map(|t| {
+                format!("{:.3} m: {} kind {} {}", half(*t as u16), t >> 16 & 1023, t >> 26 & 7, if t >> 29 & 1 != 0 { "front" } else { "back" })
+            });
+            let ([away, far], [before, off], [share, _]) = (two(3), two(4), two(5));
+            tracing::info!(
+                at = ?[row[1] & 0xffff, row[1] >> 16],
+                from = if all == 1 { "all around" } else { "where it mirrors" },
+                found = row[0] >> 2 & 3,
+                gives = f32::from_bits(row[2]),
+                of_the_brightest = share,
+                ways_to_the_sky = row[5] >> 16,
+                away,
+                far,
+                before,
+                off,
+                way = format_args!("{:#x}", row[6]),
+                meets = %things.collect::<Vec<_>>().join("; "),
+                "path tracing: what light bounces there"
+            );
+            continue;
+        }
         let ([away, far], [glass, solid]) = (two(3), two(4));
         let things = row[7..].chunks_exact(3).filter(|t| t[1] != 0).map(|t| {
             let side = if t[1] >> 30 & 1 != 0 { "far" } else if t[1] >> 31 != 0 { "front" } else { "back" };
