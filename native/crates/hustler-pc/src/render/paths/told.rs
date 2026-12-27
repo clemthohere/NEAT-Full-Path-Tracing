@@ -113,7 +113,8 @@ fn say(words: &[u32]) {
         looks = word(392),
         // (What mirrors met, and how much of it the last picture showed.)
         mirrored = ?[word(400), word(404)],
-        cells = ?[word(2176), word(2180)],
+        // (Lit in this frame, asked for, and with a wall through them.)
+        cells = ?[word(2176), word(2180), word(2204)],
         "path tracing: a frame"
     );
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).

@@ -428,7 +428,8 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
         // A cell alone is worth a few rays: those around know as much.
         float3 t_, k_, all_ = l.rest; float n_ = l.known ? 1.0 : 0.0;
         frame(h.normal, t_, k_);
-        [unroll] for (uint i = 0u; i < 4u; i++)
+        // (Not beside a wall: some of them are beyond it.)
+        [loop] for (uint i = 0u; i < (l.fine ? 0u : 4u); i++)
         {
             float2 u = (rnd2() - 0.5) * 3.0 * size;
             Lit q = cellLight(cellAt(h.position + gCam.position + t_ * u.x + k_ * u.y, h.normal, size, level, false));
@@ -503,6 +504,12 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (cell >= CELLS || world.Load(OFF_KEY + cell * 4u) == 0u) return;
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
+    // One that a wall goes through is only looked at now and then, whether it still does.
+    if (cellSplit(cell))
+    {
+        world.InterlockedAdd(OFF_CACHE + 16u, 1u, unused);
+        if ((hash32(cell) ^ gTick) & 15u) return;
+    }
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
     float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
     bool young = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u)) < CELL_SURE;

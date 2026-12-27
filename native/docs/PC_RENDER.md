@@ -891,6 +891,11 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
+- **Light on both sides of a wall**: a cell of the light cache is 12.5 cm wide near the camera and more farther away, and knows one light. Where a wall goes
+  through it that was the room's or the sky's, whichever was asked for last, and rooms had pale patches along their ceilings. Each cell that gets new light
+  looks around itself with four short rays now (`noWall`, `cellsSettle`): it takes nothing from cells beside it that lie behind something solid, and if a wall is that
+  near it only says so, and the light there is kept in cells a quarter as wide (`CELL_FINE`, `cache.hlsli`). Up to 40 m away. The log has how many cells
+  were lit, asked for and split (`cells`); `set split_cells off` in a scene leaves it out (`paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
