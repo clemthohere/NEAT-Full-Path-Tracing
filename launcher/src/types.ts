@@ -64,6 +64,7 @@ export interface LaunchOptions {
   steadyLight: boolean
   hairNoise: boolean
   hazeGuides: boolean
+  nearMirrors: boolean
   rrModel: string
   renderScale: string
   hdrAuto: boolean

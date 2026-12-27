@@ -105,6 +105,8 @@ pub struct LaunchOptions {
     pub hair_noise: bool,
     /// And for its guides: they say how much the haze lets through.
     pub haze_guides: bool,
+    /// Then too: what smooth things mirror from near has its light from the picture, not from the title's quick means.
+    pub near_mirrors: bool,
     /// Ray Reconstruction's model: `auto` for the newest the driver runs, or its letter.
     pub rr_model: String,
     /// How much of the picture the game draws with the upscaler off, from 0.2 to 1.
@@ -238,6 +240,7 @@ impl Default for LaunchOptions {
             steady_light: true,
             hair_noise: true,
             haze_guides: true,
+            near_mirrors: true,
             rr_model: "auto".into(),
             render_scale: "1".into(),
             hdr_auto: true,
