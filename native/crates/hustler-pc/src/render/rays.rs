@@ -557,19 +557,6 @@ impl Rays {
         }
     }
 
-    /// How much to take where the engine asks for `bytes`, or nothing: with ray tracing off a structure of geometry is as big as none ([`Rays::sizes_of`]).
-    ///
-    /// Whoever asks for a piece of the engine's stretch goes on without an address then. The heap for everything (`of_heap`) is asked by one function alone,
-    /// `+0x56ABF90`, and that one ends the game without one (a breakpoint, 0x80000003 at `+0x56ABFA5`). Its callers are the stretch, structures of instances,
-    /// which have a size either way, and the engine's own cubes and quads (`+0x5C0C3B0`), which have none. So those get the least there is. Nothing is built
-    /// in it, and it is given back as any other.
-    pub(crate) fn room_for(&self, bytes: u64, of_heap: bool) -> Option<u64> {
-        match bytes {
-            0 if !self.on => of_heap.then_some(self.least),
-            _ => Some(bytes),
-        }
-    }
-
     /// Memory for a structure: its address.
     pub(crate) fn take(&self, bytes: u64) -> Option<u64> {
         match self.structures.take(bytes) {
