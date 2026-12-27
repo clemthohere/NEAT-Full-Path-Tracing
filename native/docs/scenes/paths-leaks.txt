@@ -14,7 +14,7 @@ set path_tracing normal
 clock 12:00
 weather sunny
 camera -5371.75 3484.93 67.41 24 178 65
-set ask_light 0.25,0.36,0.53,0.44;0.6,0.335,0.7,0.395
+set ask_light 0.25,0.36,0.53,0.44;0.64,0.36,0.72,0.44
 wait 15
 ready 90
 wait 20

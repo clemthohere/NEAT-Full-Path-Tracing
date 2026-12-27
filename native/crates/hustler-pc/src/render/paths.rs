@@ -489,12 +489,15 @@ pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
 /// The one its rays to the lamps go through (0: nobody said), and the frame it was built in last. It has what is drawn within some 35 m of the
 /// camera, down to skirting boards and thresholds that the probes' near one lacks, its walls stop light from both sides, and panes are not in it.
 pub(super) static OF_LAMPS: AtomicU64 = AtomicU64::new(0);
-static OF_LAMPS_BUILT: AtomicU64 = AtomicU64::new(u64::MAX);
+/// The near structure and that one, if one call built both last, and the frame of it.
+static TOGETHER: Mutex<([u64; 2], u64)> = Mutex::new(([0; 2], 0));
 
-/// A structure of instances is built in this frame.
-pub(super) fn built(address: u64, frame: u64) {
-    if address == OF_LAMPS.load(Relaxed) {
-        OF_LAMPS_BUILT.store(frame, Relaxed);
+/// These structures of instances are built in one call in this frame.
+pub(super) fn built(all: &[u64], frame: u64) {
+    let near = SCENES.lock().unwrap_or_else(PoisonError::into_inner)[1];
+    if near != 0 && all.contains(&near) {
+        let lamps = Some(OF_LAMPS.load(Relaxed)).filter(|at| all.contains(at)).unwrap_or(0);
+        *TOGETHER.lock().unwrap_or_else(PoisonError::into_inner) = ([near, lamps], frame);
     }
 }
 
@@ -506,11 +509,13 @@ pub(super) fn completed() -> Option<[u64; 2]> {
     (running() && near != 0 && more != 0 && near != more).then_some([near, more])
 }
 
-/// The structure of the rays to the lamps, if it is built each frame: what an old one names may be gone. (The engine records a frame's builds before
-/// it says that the last one ended: they mostly have the number before this one's.)
-pub(super) fn of_lamps(frame: u64) -> Option<u64> {
+/// The structure of the rays to the lamps, if it was built along with the near one of this frame: when the engine has no use for it, it stays as it
+/// was, the things it names may be gone, and the card does not come back from a ray that meets such a one. (The engine records a frame's builds
+/// before it says that the last one ended: they mostly have the number before this one's.)
+pub(super) fn of_lamps(near: u64, frame: u64) -> Option<u64> {
     static SAID: AtomicU64 = AtomicU64::new(0);
-    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| at != 0 && frame.wrapping_sub(OF_LAMPS_BUILT.load(Relaxed)) <= 2);
+    let (both, when) = *TOGETHER.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| at != 0 && both == [near, at] && frame.wrapping_sub(when) <= 1);
     // (Each change is told, up to a few of them.)
     let (before, now) = (SAID.load(Relaxed), u64::from(at.is_some()));
     if before & 1 != now && before < 32 {
