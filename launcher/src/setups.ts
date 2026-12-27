@@ -21,6 +21,8 @@ export const OWN = [
   'perfOverlaySize',
   'panel_scale',
   'panel_side',
+  'trophyNotice',
+  'trophySound',
 ]
 
 async function through(bytes: Uint8Array<ArrayBuffer>, by: CompressionStream | DecompressionStream): Promise<Uint8Array<ArrayBuffer>> {

@@ -329,6 +329,8 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_GAME_LANGUAGE",
     "LARP_GAME_PRIORITY",
     "LARP_NO_MODS",
+    "LARP_TROPHY_NOTICE",
+    "LARP_TROPHY_SOUND",
     "LARP_PARACHUTE_GUARD",
     "LARP_MIP_BIAS",
     "LARP_TEXTURE_POLICY",
@@ -375,6 +377,8 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
         ("LARP_GAME_LANGUAGE", other(&launch.game_language, "auto")),
         ("LARP_GAME_PRIORITY", launch.high_priority.then(|| "high".to_owned())),
         ("LARP_NO_MODS", on(!launch.mods)),
+        ("LARP_TROPHY_NOTICE", off(launch.trophy_notice)),
+        ("LARP_TROPHY_SOUND", other(&launch.trophy_sound, "normal")),
         ("LARP_PARACHUTE_GUARD", on(launch.parachute_guard)),
     ]
     .into_iter()
@@ -1987,10 +1991,12 @@ mod tests {
             game_language: "fr-FR".into(),
             high_priority: true,
             mods: false,
+            trophy_notice: false,
+            trophy_sound: "high".into(),
             parachute_guard: true,
             ..Default::default()
         });
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 23);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");

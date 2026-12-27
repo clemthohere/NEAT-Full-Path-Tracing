@@ -343,6 +343,24 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'trophyNotice',
+    label: 'Trophy notices',
+    description: 'Says at the top of the picture when you get a trophy. They are kept either way.',
+    control: 'toggle',
+  },
+  {
+    key: 'trophySound',
+    label: 'Trophy sound',
+    description: 'How loud the chime of a notice is.',
+    control: 'select',
+    choices: [
+      ['off', 'Off'],
+      ['low', 'Low'],
+      ['normal', 'Normal'],
+      ['high', 'High'],
+    ],
+  },
+  {
     key: 'parachuteGuard',
     label: 'Parachute mission fix',
     description: 'Turn on only if a mission with a parachute crashes.',
@@ -629,6 +647,12 @@ export const sections: FieldSection[] = [
     title: 'Game',
     words: 'Game language intro weather rain mods mission',
     keys: ['gameLanguage', 'skipIntro', 'exit_game_menu', 'weatherFix', 'rain_fix', 'mods', 'parachuteGuard'],
+  },
+  {
+    tab: 'game',
+    title: 'Trophies',
+    words: 'Trophies trophy achievements notice sound chime',
+    keys: ['trophyNotice', 'trophySound'],
   },
   {
     tab: 'game',
@@ -1139,6 +1163,7 @@ export const icons = {
   stop: `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.2"/></svg>`,
   shaders: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 13.5 5.4v5.2L8 13.8 2.5 10.6V5.4L8 2.2Z"/><path d="M2.5 5.4 8 8.6l5.5-3.2M8 8.6v5.2"/></svg>`,
   settings: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11"/><circle cx="5.5" cy="4.2" r="1.5" fill="var(--bg-elevated)"/><circle cx="10.5" cy="8" r="1.5" fill="var(--bg-elevated)"/><circle cx="6.8" cy="11.8" r="1.5" fill="var(--bg-elevated)"/></svg>`,
+  trophies: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.8 2.6h6.4v4a3.2 3.2 0 0 1-6.4 0zM4.8 3.8H2.6v1.1a2.2 2.2 0 0 0 2.3 2.2M11.2 3.8h2.2v1.1a2.2 2.2 0 0 1-2.3 2.2M8 9.8v3.4M5.6 13.4h4.8"/></svg>`,
   mods: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 3.6a1.6 1.6 0 0 1 3.2 0V5h2.6v2.6h-1a1.6 1.6 0 0 0 0 3.2h1v2.4H3.8v-2.6h1a1.6 1.6 0 0 0 0-3.2h-1V5h2.6z"/></svg>`,
   runtimes: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 13.5 5 8 8 2.5 5 8 2Z"/><path d="M2.5 8 8 11l5.5-3"/><path d="M2.5 11 8 14l5.5-3"/></svg>`,
   console: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.8"/><path d="M4.8 6.4 7 8.4l-2.2 2M8.4 10.4h2.8"/></svg>`,

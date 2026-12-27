@@ -13,6 +13,7 @@ mod pcsetup;
 mod process;
 mod runtimes;
 mod settings;
+mod trophies;
 mod updater;
 
 use std::{
@@ -511,6 +512,7 @@ fn main() {
             mods::remove_mod,
             mods::move_mod,
             mods::make_mods_folder,
+            trophies::list_trophies,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");

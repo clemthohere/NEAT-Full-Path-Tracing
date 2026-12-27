@@ -83,6 +83,7 @@ import type {
 import { allowCouch, couchAllowed, couchHints, startCouch } from './couch'
 import { advise, differences, hoverCurve, renderJournal, renderLastSession, type JournalHost } from './journal'
 import { ModsPage } from './mods'
+import { TrophiesPage } from './trophies'
 import { drawPreview } from './preview'
 import { fromCode, OWN, toCode } from './setups'
 import { mountScene, readScene, SCENES, setScene, setSceneStill, type SceneId } from './scene'
@@ -95,6 +96,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
   { id: 'Journal', label: 'Journal', icon: icons.spark },
+  { id: 'Trophies', label: 'Trophies', icon: icons.trophies },
   { id: 'Mods', label: 'Mods', icon: icons.mods },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
   { id: 'Console', label: 'Console', icon: icons.console },
@@ -855,6 +857,8 @@ function getTopbarSubtitle(): string {
     }
     case 'Journal':
       return "How your sessions ran, from the game's own log, and what a changed setting brought."
+    case 'Trophies':
+      return 'All of the game\'s, and how far you are with each.'
     case 'Mods':
       return 'What others made for the game: add, order, turn on and off.'
     case 'Console':
@@ -3699,6 +3703,9 @@ function renderPane(): void {
     case 'Journal':
       pane.innerHTML = `<div class="journal">${renderJournal(sessions, chosenSession, journalHost())}</div>`
       break
+    case 'Trophies':
+      pane.innerHTML = trophiesPage.render()
+      break
     case 'Mods':
       pane.innerHTML = modsPage.render()
       break
@@ -3733,6 +3740,15 @@ const modsPage = new ModsPage({
   notice: setNotice,
   esc,
   formatBytes,
+  icons,
+})
+
+const trophiesPage = new TrophiesPage({
+  config: () => config,
+  visible: () => tab === 'Trophies',
+  redraw: redrawPane,
+  esc,
+  row: renderFieldByKey,
   icons,
 })
 
@@ -3854,6 +3870,7 @@ async function changePath(key: ShownPath, value: string): Promise<void> {
     await saveConfig(pathFields.find(f => f.key === key)?.label)
 
     if (key === 'dataDir') {
+      void trophiesPage.refresh()
       settingsRequest++
       values = {}
       await refreshSettings()
@@ -4418,6 +4435,7 @@ function selectTab(next: Tab, focus = false): void {
     if (tab === 'Setup') void refreshSetup()
     if (tab === 'Journal') void refreshSessions()
     if (tab === 'Mods') void modsPage.opened()
+    void trophiesPage.refresh()
   }
   if (focus) el('tab-' + next)?.focus()
 }
@@ -4940,7 +4958,7 @@ function wireEvents(): void {
         if (canvas) canvas.scrollTop = 0
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
-      } else if (await modsPage.click(button)) {
+      } else if (trophiesPage.click(button) || (await modsPage.click(button))) {
         return
       } else if (button.dataset.clearCache) {
         await clearCacheScope(button.dataset.clearCache as CacheScope)
@@ -5274,12 +5292,13 @@ function wireEvents(): void {
   window.addEventListener('focus', () => {
     void refreshSettings()
     void modsPage.focused()
+    void trophiesPage.refresh()
   })
 
   window.setInterval(() => {
-    if (!document.hidden && (tab === 'Settings' || tab === 'Play')) {
-      void refreshSettings()
-    }
+    if (document.hidden) return
+    if (tab === 'Settings' || tab === 'Play') void refreshSettings()
+    void trophiesPage.refresh()
   }, 2500)
 
   window.setInterval(() => {

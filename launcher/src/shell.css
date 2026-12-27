@@ -2254,6 +2254,21 @@ select:disabled {
   }
 }
 
+@media (max-width: 900px) {
+  .brand-name {
+    display: none;
+  }
+
+  .appnav .nav-item {
+    padding: 0 6px;
+  }
+
+  .appnav .nav-item[aria-selected="true"]::before {
+    left: 6px;
+    right: 6px;
+  }
+}
+
 @media (max-width: 860px) {
   .overview {
     flex-direction: column;

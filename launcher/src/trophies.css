@@ -1,0 +1,182 @@
+/* NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+   Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+   The Trophies page. */
+.trophies-page {
+  --gold: #ffb547;
+}
+
+.trophies-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 0 0 6px;
+}
+
+.trophies-cup,
+.trophy-cup {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--raise);
+  color: var(--fg-muted);
+}
+
+.trophies-cup {
+  width: 48px;
+  height: 48px;
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
+  color: var(--gold);
+}
+
+.trophies-cup svg {
+  width: 26px;
+  height: 26px;
+}
+
+.trophy-cup svg {
+  width: 20px;
+  height: 20px;
+}
+
+.trophies-figures {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.trophies-figures strong {
+  font-size: 22px;
+}
+
+.trophies-figures small,
+.trophy-worth small {
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.trophies-bar {
+  overflow: hidden;
+  height: 5px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: var(--raise-hi);
+}
+
+.trophies-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.trophies-head .trophies-bar i {
+  background: var(--gold);
+}
+
+.trophies-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 10px;
+}
+
+.trophy {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.trophy.is-got {
+  background: var(--raise);
+}
+
+.is-got .trophy-cup {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.is-got.is-golden .trophy-cup {
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+  color: var(--gold);
+}
+
+.trophy-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.trophy h3 {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.trophy.is-got h3 {
+  color: var(--fg);
+}
+
+.trophy p {
+  margin: 3px 0 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.trophy .trophy-when {
+  margin-top: 5px;
+  font-size: 11.5px;
+}
+
+.is-got .trophy-when {
+  color: var(--accent);
+}
+
+.is-got.is-golden .trophy-when {
+  color: var(--gold);
+}
+
+.trophy-far {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.trophy-far .trophies-bar {
+  flex: 1;
+  margin: 0;
+}
+
+.trophy-worth {
+  flex: none;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .trophies-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .trophies-head .segmented {
+    grid-column: 1 / -1;
+  }
+}
