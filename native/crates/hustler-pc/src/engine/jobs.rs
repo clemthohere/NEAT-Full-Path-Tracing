@@ -12,12 +12,16 @@
 //! of these with commas between them take turns of [`TURN`] each, so that one run tells them apart. The log says what each of them did.
 //!
 //! `LARP_PC_JOB_WORKERS=<first>x<second>` gives the two pools other numbers of workers than the engine's 8 and 5, up to [`WORKERS_MOST`] each. More
-//! than the engine's own are awake only once the world is drawn ([`hold`]): while the game loads, a worker has a file of data open, or one from within
-//! another, and the engine has room for sixteen of these in all (at +0x78F6A10, 64 KiB each). With the seventeenth it stops itself.
+//! than the engine's own are awake only once the world is drawn ([`hold`]). What the engine has room for eight workers of a pool in, or for sixteen in
+//! all, has room for as many as there are then ([`super::more_workers`]).
 use std::arch::x86_64::{_mm_pause, _rdtsc};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+
+use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, SetThreadPriority};
+use windows_sys::Win32::System::WindowsProgramming::THREAD_PRIORITY_ERROR_RETURN;
 
 /// A call in the engine's code, and the function it is to.
 struct Call {
@@ -38,8 +42,7 @@ const POOLS: usize = 0x071B_FD00;
 
 /// What the engine makes those two from: the last queue's number, how many workers, and how the system is to prefer them.
 const MADE_FROM: [(usize, [u32; 3]); 2] = [(0x0618_8D28, [6, 8, 2]), (0x0618_8D40, [6, 5, 2])];
-/// Some of the engine's jobs keep things by their worker's number in its pool, in tables of eight places that both pools share.
-const WORKERS_MOST: u32 = 8;
+const WORKERS_MOST: u32 = 16;
 
 pub(super) const WORKERS_USUAL: [u32; 2] = [MADE_FROM[0].1[1], MADE_FROM[1].1[1]];
 
@@ -60,7 +63,7 @@ type Take = unsafe extern "system" fn(*const Pool) -> usize;
 /// A pool of the engine's workers.
 #[repr(C)]
 struct Pool {
-    _workers: usize,
+    workers: *const Worker,
     queues: *const Queue,
     _number: u32,
     count: AtomicU32,
@@ -78,6 +81,14 @@ struct Pool {
     _8: usize,
 }
 const _: () = assert!(size_of::<Pool>() == 0x40);
+
+/// One of its workers.
+#[repr(C)]
+struct Worker {
+    thread: *mut std::ffi::c_void,
+    _rest: [u64; 7],
+}
+const _: () = assert!(size_of::<Worker>() == 0x40);
 
 /// One of its queues, a ring of 2,048 places.
 #[repr(C)]
@@ -356,16 +367,37 @@ static HOLDS: AtomicBool = AtomicBool::new(false);
 /// How many each was made with.
 static MADE: [AtomicU32; 2] = [const { AtomicU32::new(0) }; 2];
 
+/// The engine and the game's settings say how high their own workers stand. One that they know nothing of stands as the first of its pool does.
+fn stand_like_the_first(pool: &Pool) {
+    thread_local!(static STANDS: Cell<bool> = const { Cell::new(false) });
+    if STANDS.replace(true) {
+        return;
+    }
+    // SAFETY: the engine makes them with the pool, and they stay; a worker that asks has begun, so all of them are there.
+    unsafe {
+        let height = GetThreadPriority((*pool.workers).thread);
+        if height != THREAD_PRIORITY_ERROR_RETURN as i32 {
+            SetThreadPriority(GetCurrentThread(), height);
+        }
+    }
+}
+
 /// In place of the engine's function where a worker asks its own pool.
 unsafe extern "system" fn next(pool: *const Pool) -> usize {
-    super::turns::along();
     // SAFETY: the function this stands in for, and the pool it was called with.
     let (take, pool) = unsafe { (std::mem::transmute::<usize, Take>(TAKE.load(Relaxed)), &*pool) };
-    if HOLDS.load(Relaxed)
-        && let Some(state) = STATE.get()
-        && let Some(&usual) = WORKERS_USUAL.get((&raw const *pool as usize).wrapping_sub(state.base + POOLS) / size_of::<Pool>())
-    {
-        hold(pool, usual);
+    let usual = || {
+        let state = STATE.get()?;
+        WORKERS_USUAL.get((&raw const *pool as usize).wrapping_sub(state.base + POOLS) / size_of::<Pool>()).copied()
+    };
+    super::more_workers::asks(usual);
+    super::turns::along();
+    if HOLDS.load(Relaxed) {
+        if let Some(usual) = usual() {
+            hold(pool, usual);
+        }
+    } else if super::more_workers::beyond() {
+        stand_like_the_first(pool);
     }
     // SAFETY: as above.
     let job = unsafe { take(pool) };
@@ -480,6 +512,10 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
         }
         tracing::info!("the engine: its two pools have {made:?} workers");
     }
+    if made.iter().zip(WORKERS_USUAL).any(|(&made, usual)| made > usual) {
+        // SAFETY: by contract.
+        unsafe { super::more_workers::install(base)? };
+    }
     MADE.iter().zip(made).for_each(|(at, count)| at.store(count, Relaxed));
     HOLDS.store(made.iter().zip(WORKERS_USUAL).any(|(&made, usual)| made > usual), Relaxed);
     let _ = STATE.set(State::new(base, looks));
@@ -505,8 +541,8 @@ mod tests {
 
     #[test]
     fn how_many_workers() {
-        assert_eq!((workers("8x5"), workers(" 8 x 8 ")), (Some([8, 5]), Some([8, 8])));
-        for not in ["", "8", "9x5", "8x0", "8x5x1", "ax5"] {
+        assert_eq!((workers("8x5"), workers(" 16 x 8 ")), (Some([8, 5]), Some([16, 8])));
+        for not in ["", "8", "17x5", "8x0", "8x5x1", "ax5"] {
             assert_eq!(workers(not), None, "{not}");
         }
     }
@@ -525,7 +561,7 @@ mod tests {
     fn pools(counts: [u32; 2]) -> &'static [Pool; 2] {
         let queues = || -> &'static [Queue] { Vec::leak((0..7).map(|_| Queue { put: AtomicU32::new(0), taken: AtomicU32::new(0), _places: [const { AtomicU32::new(0) }; 0x1800] }).collect()) };
         let all: &'static mut [Pool; 2] = Box::leak(Box::new(counts.map(|count| Pool {
-            _workers: 0,
+            workers: std::ptr::null(),
             queues: queues().as_ptr(),
             _number: 0,
             count: AtomicU32::new(count),
@@ -545,7 +581,7 @@ mod tests {
 
     #[test]
     fn while_the_game_loads_no_more_are_woken_than_the_engine_has() {
-        for (made, held) in [([8, 8], [8, 5]), ([4, 6], [4, 5]), ([8, 5], [8, 5])] {
+        for (made, held) in [([13, 8], [8, 5]), ([4, 6], [4, 5]), ([8, 5], [8, 5])] {
             let pools = pools(made);
             pools.iter().zip(WORKERS_USUAL).for_each(|(pool, usual)| hold(pool, usual));
             assert_eq!(pools.each_ref().map(|pool| pool.count.load(Relaxed)), held);
@@ -564,7 +600,7 @@ mod tests {
     }
 
     fn look_for(state: &State, look: Look, pool: &Pool) -> (usize, [u64; 3]) {
-        let counted = [const { std::cell::Cell::new(0) }; 3];
+        let counted = [const { Cell::new(0) }; 3];
         let job = unsafe { look_on(state, look, pool, take, |what, n| counted[what as usize].set(counted[what as usize].get() + n)) };
         (job, counted.map(|n| n.get()))
     }
