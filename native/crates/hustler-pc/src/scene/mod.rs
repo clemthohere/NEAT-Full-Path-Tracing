@@ -88,6 +88,7 @@ const TIMECYCLE: &str = "timecycle";
 const WET: &str = "wet";
 const DOTS: &str = "dots";
 const RAW_SHADOWS: &str = "raw_shadows";
+const STEADY_LIGHT: &str = "steady_light";
 
 /// The keys a scene can press, by name.
 const KEYS: [(&str, u8); 12] = [
@@ -472,6 +473,7 @@ impl Scene {
             let _ = crate::render::mirror_leaves::try_out("default");
             let _ = crate::render::rrdecode::try_out("off");
             let _ = crate::render::raw_shadows::try_out("on");
+            let _ = crate::render::steady_light::try_out("on");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
@@ -553,6 +555,7 @@ impl Scene {
                                 WET => crate::engine::wet_ground::try_out(&value),
                                 DOTS => crate::render::rrdecode::try_out(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
+                                STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
                             if let Err(why) = tried {
@@ -1189,6 +1192,7 @@ mod tests {
                     Step::Set(key, value) if key == TIMECYCLE => (!crate::engine::timecycle::can_be(value)).then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
                     _ => None,

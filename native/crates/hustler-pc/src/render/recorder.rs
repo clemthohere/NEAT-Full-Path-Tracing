@@ -694,7 +694,7 @@ pub(crate) struct Recorder {
     /// ([`super::rrhit::word`]).
     word: Option<(u32, u32)>,
     /// More of them, for the shadows of the sun and for mirrors, whose programs want nothing of the engine's in their place
-    /// ([`super::raw_shadows::word`], [`super::mirror_leaves::words`]).
+    /// ([`super::raw_shadows::word`], [`super::mirror_leaves::words`], [`super::steady_light::words`]).
     sun: [(u32, u32); 2],
     /// The first group of the part of a dispatch that is about to run ([`parts`]).
     first_group: u32,
@@ -1542,7 +1542,7 @@ impl Recorder {
             if let Some(of) = shadow {
                 self.sun = super::raw_shadows::word(hash, of, raw, super::frames::now());
             }
-            if let Some(words) = super::mirror_leaves::words(hash) {
+            if let Some(words) = super::mirror_leaves::words(hash).or_else(|| super::steady_light::words(hash)) {
                 self.sun = words;
             }
             // (Its numbers, before anything of its own is set.)
