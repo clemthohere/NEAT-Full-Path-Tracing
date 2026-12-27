@@ -150,7 +150,7 @@ fn say(words: &[u32]) {
 }
 
 /// Two parts of the picture, each from its left and upper edge to its right and lower one, as two words of two numbers of 16 bits: what light meets on
-/// its way to eight places in each is said with the rest. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
+/// its way to eight places in each is said with the rest, every other time to the brightest of some places around each. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
 /// A scene names others with `set ask_light`.
 pub(super) fn places() -> Option<[[u32; 2]; 2]> {
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner)

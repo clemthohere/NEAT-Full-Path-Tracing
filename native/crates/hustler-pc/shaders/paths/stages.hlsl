@@ -1320,6 +1320,18 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint row = OFF_MET + id.x * 64u;
     float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
     uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
+    // Every other time the brightest of some around there: what shines where nothing should is often small.
+    if (second && (hash32(gTick) >> 2) & 1u)
+    {
+        float bright = -1.0;
+        gSeed = hash32(gTick ^ (id.x + 1u) * 0x9e3779b1u); gDimension = 0u;
+        [loop] for (uint k = 0; k < 24u; k++)
+        {
+            uint2 a = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + rnd2()) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
+            float much = lum(unpack9(world.Load(OFF_SHOWN + 96u + (a.y * gFull.x + a.x) * 8u)));
+            if (much > bright) { bright = much; at = a; }
+        }
+    }
     uint index = at.y * gFull.x + at.x, w[16];
     [unroll] for (uint c = 0; c < 16u; c++) w[c] = 0u;
     uint4 g = world.Load4(OFF_FG + index * 16u);

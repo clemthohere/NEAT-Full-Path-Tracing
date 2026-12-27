@@ -1,0 +1,44 @@
+# Light of the outdoors where things stand on the floor of a room: under the kitchen's bin and refrigerator, at the foot of a bathroom's wall, below paper
+# rolls on the floor, and on the toaster, that mirrors a bright sky. All of it near the house's outer wall. The player walks as in steps-walk.txt, whose
+# pictures showed it, and stands; then the places are asked (`set ask_light`). Some two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+#   foot-kitchen   the floor on both sides of the refrigerator
+#   foot-bath      the floor below the paper rolls, right and left of the toilet
+#   foot-toaster   the toaster, and the floor before the cupboards
+clock 12:00
+weather sunny
+go room -5366.82 3487.82 65.85 119
+set path_tracing normal
+ready 60
+wait 5
+go kitchen -5366.82 3487.82 65.85 119
+wait 4
+stick l 0 0.5
+wait 3
+shot walk-kitchen-1
+wait 1
+shot walk-kitchen-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+stick r 0 0
+set ask_light 0.445,0.7,0.48,0.77;0.525,0.69,0.55,0.73
+wait 25
+shot foot-kitchen
+go bath -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 3
+shot walk-bath-1
+wait 1
+shot walk-bath-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+stick r 0 0
+set ask_light 0.455,0.755,0.52,0.815;0.6,0.77,0.65,0.84
+wait 25
+shot foot-bath
+set ask_light 0.15,0.5,0.215,0.57;0.02,0.88,0.17,0.98
+wait 25
+shot foot-toaster
