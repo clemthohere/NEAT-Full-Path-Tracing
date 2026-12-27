@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::Sorted;
 use super::tables::Kit;
-use super::{CACHE, CELLS, CELLS_LIT, GRID, HAZE, HINTED, HINTS, RAYS, Size, World};
+use super::{CELLS, CELLS_LIT, HINTS, Size, WORDS, World};
 use crate::d3d::err;
 use crate::render::micromaps;
 use crate::render::plan::Plan;
@@ -68,15 +68,14 @@ programs! {
     // From what they found to the light of each pixel.
     Choose "choose" None,
     Look "look" None,
+    Ask "ask" None,
     Mix "mix" None,
     EvenFind "evenFind" None,
     Even "even" None,
     Skin "skin" None,
     Fog "fog" None,
     Notes "notes" None,
-    SunStarts "sunStarts" None,
-    SunTrace "sunTrace" None,
-    SunCompose "sunCompose" None,
+    SunKept "sunKept" None,
     GlassFind "glassFind" None,
     GlassTally "glassTally" None,
     GlassTrace "glassTrace" None,
@@ -257,6 +256,7 @@ pub(crate) struct Run<'a> {
     /// The shading by programs the card puts in order.
     sorted: Option<&'a Sorted>,
     world: &'a World,
+    words: [u32; WORDS],
     /// The arguments of so many groups, 12 bytes: the card's own dispatch.
     indirect: &'a ID3D12CommandSignature,
     /// Called with the name of what comes next, for the card's clock.
@@ -292,7 +292,7 @@ impl<'a> Run<'a> {
         indirect: &'a ID3D12CommandSignature,
         scenes: &Scenes,
         shifts: u64,
-        words: &[u32; 16],
+        words: &[u32; WORDS],
         picture: [u32; 2],
         unsorted: bool,
         mark: &'a mut dyn FnMut(&'static str),
@@ -310,12 +310,7 @@ impl<'a> Run<'a> {
             list.SetComputeRootShaderResourceView(7, scenes.scenes[1]);
             list.SetComputeRootUnorderedAccessView(8, scenes.places[1]);
         }
-        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, indirect, mark, full: groups(picture, 8) }
-    }
-
-    unsafe fn word(&self, at: u32, word: u32) {
-        // SAFETY: one of the root signature's sixteen.
-        unsafe { self.list.SetComputeRoot32BitConstants(0, &[word], at) };
+        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, full: groups(picture, 8) }
     }
 
     /// Runs one beside what comes next: neither reads what the other writes.
@@ -349,14 +344,13 @@ impl<'a> Run<'a> {
         counted(self.list, true);
     }
 
-    /// One with as many groups as were counted, at `at` of the numbers.
+    /// One with as many groups as were counted, at `at` of the numbers. (Beside what comes next, like [`Self::beside`].)
     unsafe fn as_counted(&self, program: Program, orders: Orders, at: u64) {
         // SAFETY: numbers a program of ours wrote ([`Self::count`]).
         unsafe {
             self.list.SetPipelineState(self.own.state(program));
             self.list.ExecuteIndirect(self.indirect, 1, &self.world.orders[orders as usize].0, at);
         }
-        done(self.list);
     }
 
     /// The colour of what the rays met, or of the heavy materials among it.
@@ -364,10 +358,7 @@ impl<'a> Run<'a> {
         // SAFETY: as in `go`; the widths were written with the numbers of groups.
         unsafe {
             match self.sorted {
-                Some(sorted) => {
-                    sorted.run(self.list, self.world, heavy);
-                    done(self.list);
-                }
+                Some(sorted) => sorted.run(self.list, self.world, heavy),
                 None if heavy => self.as_counted(Program::ShadeHeavy, Orders::Rays, 64),
                 None => self.as_counted(Program::Shade, Orders::Rays, 48),
             }
@@ -381,16 +372,17 @@ impl<'a> Run<'a> {
             (self.mark)("paths: shoot");
             self.count(Program::Tally);
             self.as_counted(Program::Shoot, Orders::Rays, 0);
+            done(self.list);
             (self.mark)("paths: shade");
             self.shade(false);
             counted(self.list, false);
             self.count(Program::TallyMore);
             self.shade(true);
             counted(self.list, false);
-            (self.mark)("paths: leaf sun");
+            // (No ray is in the lists of both.)
+            (self.mark)("paths: leaf sun, go on");
             self.count(Program::TallyMore);
             self.as_counted(Program::LeafSun, Orders::Rays, 16);
-            (self.mark)("paths: go on");
             self.as_counted(Program::GoOn, Orders::Rays, 32);
             counted(self.list, false);
         }
@@ -400,7 +392,7 @@ impl<'a> Run<'a> {
     ///
     /// # Safety
     /// The materials, the lamps, the sky and the picture of the frame were taken over ([`Kit`]).
-    pub(crate) unsafe fn light(mut self, words: &[u32; 16]) -> Run<'a> {
+    pub(crate) unsafe fn light(mut self) -> Run<'a> {
         const LIT: [u32; 3] = [64, (CELLS_LIT / 64 / 64) as u32, 1];
         // SAFETY: the caller's.
         unsafe {
@@ -408,55 +400,42 @@ impl<'a> Run<'a> {
             if let Some(sorted) = self.sorted {
                 sorted.describe(self.list, self.world);
             }
-            self.go(Program::Settings, [1; 3]);
+            self.beside(Program::Settings, [1; 3]);
             self.go(Program::Ready, [1; 3]);
             // None of these four needs another: from where light comes, the lamps near each place, the cells whose turn it is, where the
             // picture's rays start.
-            let (hinted, cells) = (words[14] & HINTED != 0, words[14] & CACHE != 0);
             (self.mark)("paths: hints, lamps, cells, starts");
-            if hinted {
-                self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
-            }
-            if words[14] & GRID != 0 {
-                self.beside(Program::Grid, GRID_GROUPS);
-            }
-            if cells {
-                self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
-            }
+            self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
+            self.beside(Program::Grid, GRID_GROUPS);
+            self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
             self.picture(Program::Starts);
             // The cells' rays and the picture's have places of their own in one row.
             (self.mark)("paths: aim");
-            if cells {
-                self.beside(Program::CellsAim, LIT);
-            }
+            self.beside(Program::CellsAim, LIT);
             self.picture(Program::Aim);
-            for part in 0..RAYS as u32 {
-                self.word(6, words[6] | part << 24);
-                self.rays();
-            }
-            self.word(6, words[6]);
+            self.rays();
             (self.mark)("paths: settle");
-            if cells {
-                self.beside(Program::CellsSettle, LIT);
-            }
+            self.beside(Program::CellsSettle, LIT);
             self.picture(Program::Settle);
             (self.mark)("paths: choose");
             self.picture(Program::Choose);
             (self.mark)("paths: look");
             self.picture(Program::Look);
+            if let Some([[a, b], [c, d]]) = super::told::places() {
+                let [_, _, picks, _, _, near, reach, tune] = self.words;
+                self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune], 0);
+                self.go(Program::Ask, [2, 1, 1]);
+                self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
+            }
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");
-            self.word(0, words[0].min(2));
-            self.word(11, HAZE.to_bits());
             self.beside(Program::Fog, [16, 9, 6]);
-            self.word(0, words[0]);
-            self.word(11, words[11]);
             self.picture(Program::Mix);
-            (self.mark)("paths: even");
+            // (Skin is people's, who are left out of the other two.)
+            (self.mark)("paths: skin, even");
+            self.beside(Program::Skin, [self.full[0], self.full[1], 1]);
             self.picture(Program::EvenFind);
             self.picture(Program::Even);
-            (self.mark)("paths: skin");
-            self.picture(Program::Skin);
         }
         self
     }
@@ -464,7 +443,7 @@ impl<'a> Run<'a> {
     /// The first bytes of the buffer, for the log ([`super::told`]).
     ///
     /// # Safety
-    /// `to` is a buffer of 8 KiB in the state for unordered access.
+    /// `to` is a buffer of [`super::told::BYTES`] in the state for unordered access.
     pub(crate) unsafe fn notes(&self, to: u64) {
         // SAFETY: the caller's.
         unsafe {
@@ -473,26 +452,15 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The sun's shadows: a ray to it where the engine found it lit, one to what is near for each pixel, and ours over the engine's. `near`: the
-    /// near things as the engine's own rays of the sun have them, and where in the pool their triangles are.
+    /// Keeps the engine's shadow of the sun.
     ///
     /// # Safety
-    /// The engine's own were made in this list, and what they read was taken over.
-    pub(crate) unsafe fn sun(self, near: Option<(u64, u64)>) {
+    /// The engine's passes over it were made in this list, and where they wrote it was taken over.
+    pub(crate) unsafe fn sun(self) {
         // SAFETY: the caller's.
         unsafe {
-            (self.mark)("paths: sun starts");
-            self.picture(Program::SunStarts);
-            // (What the first pass found is for all rays after it, which go through the probes' structures.)
-            if let Some((scene, places)) = near {
-                self.list.SetComputeRootShaderResourceView(7, scene);
-                self.list.SetComputeRootUnorderedAccessView(8, places);
-            }
-            self.word(7, u32::from(near.is_some()));
-            (self.mark)("paths: sun trace");
-            self.picture(Program::SunTrace);
-            (self.mark)("paths: sun compose");
-            self.picture(Program::SunCompose);
+            (self.mark)("paths: sun kept");
+            self.picture(Program::SunKept);
         }
     }
 
@@ -500,7 +468,7 @@ impl<'a> Run<'a> {
     ///
     /// # Safety
     /// What the engine's pass over them reads was taken over.
-    pub(crate) unsafe fn panes(self, wet: bool, words: &[u32; 16]) {
+    pub(crate) unsafe fn panes(self, wet: bool) {
         use Program::*;
         let (orders, [find, tally, trace]) = if wet { (Orders::Water, [WaterFind, WaterTally, WaterTrace]) } else { (Orders::Glass, [GlassFind, GlassTally, GlassTrace]) };
         // SAFETY: the caller's.
@@ -508,15 +476,13 @@ impl<'a> Run<'a> {
             (self.mark)(if wet { "paths: water" } else { "paths: glass" });
             self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[orders as usize].1);
             self.go(Ready, [1; 3]);
-            if words[14] & GRID != 0 {
-                self.go(Grid, GRID_GROUPS);
-            }
+            self.beside(Grid, GRID_GROUPS);
             self.picture(find);
             self.count(tally);
             self.as_counted(trace, orders, 0);
-            // (Of water not every pixel has a ray, but each is mixed.)
             if wet {
-                self.as_counted(WaterMix, orders, 16);
+                done(self.list);
+                self.as_counted(WaterMix, orders, 0);
             }
             counted(self.list, false);
         }
@@ -546,11 +512,11 @@ pub(crate) fn seen(list: &List) {
     put(list, &[D3D12_GLOBAL_BARRIER { AccessAfter: D3D12_BARRIER_ACCESS_COMMON, ..WRITES }]);
 }
 
-/// Numbers of groups were written and are read by the card's front end next (`now`), or the other way round.
+/// [`done`], and numbers of groups were written that the card's front end reads next (`now`), or were read and are written again.
 fn counted(list: &List, now: bool) {
     let read = D3D12_GLOBAL_BARRIER { SyncAfter: D3D12_BARRIER_SYNC_EXECUTE_INDIRECT, AccessAfter: D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT, ..WRITES };
     let write = D3D12_GLOBAL_BARRIER { SyncBefore: D3D12_BARRIER_SYNC_EXECUTE_INDIRECT, AccessBefore: D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT, ..WRITES };
-    if now { put(list, &[WRITES, read]) } else { put(list, &[write]) }
+    put(list, &[WRITES, if now { read } else { write }]);
 }
 
 pub(super) fn put(list: &List, all: &[D3D12_GLOBAL_BARRIER]) {

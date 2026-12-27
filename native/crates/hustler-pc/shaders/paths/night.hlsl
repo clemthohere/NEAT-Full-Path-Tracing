@@ -1,7 +1,7 @@
 // From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Runs on the root signature of shadowmask:CS_TraceShadowRays_Checkerboard
-// (559d9f0184e15fe3): the view, the depth and the normals when no sun pass of
-// this frame has named them. Same words as "sunInputs".
+// (559d9f0184e15fe3): the size and the normals when no sun pass of this frame
+// has named them. Same words as "sunInputs".
 cbuffer UserData : register(b0, space0) { uint4 ud[3]; };
 ByteAddressBuffer lists : register(t252, space1);
 ByteAddressBuffer shifts : register(t253, space1);
@@ -17,8 +17,5 @@ void nightInputs()
     float2 size = asfloat(cam.Load2(s + 68u));
     if (!all(size >= 64.0) || !all(size <= 8192.0)) return;
     world.Store3(800, uint3(uint2(size + 0.5), 2u));
-    world.Store4(816, cam.Load4(s + 8u));
-    world.Store4(832, cam.Load4(s + 24u));
-    world.Store3(848, cam.Load3(s + 40u));
-    world.Store2(864, uint2(slotOf(ud[1].x, 3520u), slotOf(ud[1].x, 4672u)));
+    world.Store(868, slotOf(ud[1].x, 4672u));
 }

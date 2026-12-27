@@ -34,6 +34,7 @@ void lampsBegin()
     world.Store4(OFF_MASK, 0);
     world.Store4(OFF_MASK + 16, 0);
     world.Store(76, 0);
+    world.Store(OFF_GRID_OF, world.Load(OFF_GRID_OF) + 1u);
     [unroll] for (uint i = 0; i < 9; i++) world.Store4(OFF_LOOK + i * 16u, 0);
 }
 

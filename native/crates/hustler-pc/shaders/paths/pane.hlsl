@@ -90,7 +90,6 @@ void waterBegin()
 {
     uint2 size = outSize();
     newFrame(size, size);
-    world.Store(G(180), 0u);
     world.Store(G(184), world.Load(0)); // whose frame it is, for rr_decode.hlsl
 }
 [numthreads(8, 8, 1)]
@@ -153,7 +152,7 @@ void newFrame(uint2 size, uint2 its)
         uint many = world.Load(G(176));
         world.Store(G(176), 0u);
 #ifdef WATER
-        world.Store(OFF_PATH + 460u, many + world.Load(G(180)));
+        world.Store(OFF_PATH + 460u, many);
         world.Store(OFF_PATH + 500u, size.x | size.y << 16 | uint(counted) << 15 | uint(lampsNow) << 31);
         MARK(14u)
 #else

@@ -3,12 +3,11 @@
 // "sunRecords", on the title's own traces of the sun: CS_RTDistantShadowTrace32_Tiled
 // (a1b20bc47e3c9597) and those of the near things, which keep the same tables:
 // where this frame's material records are. "sunInputs", on
-// CS_ShadowRenderTiledCascades (191ecaed66eea3b1): its view, depth, normals,
-// light and the two targets the sun's shadow is written to.
+// CS_ShadowRenderTiledCascades (191ecaed66eea3b1): its size, its normals and
+// where the sun's shadow is written to.
 //  776 record view, shift     784 fresh records
-//  800 size, valid            816 view (44 bytes)       864 depth, normal, mask, colour
-//  880 light direction        896 taken over by the gather
-//  912 camera, absolute      928 how wide the sun's disc is, clear and behind clouds
+//  800 size, valid            868 normals, mask        896 taken over by the gather
+//  928 how wide the sun's disc is, clear and behind clouds
 cbuffer UserData : register(b0, space0) { uint4 ud[2]; };
 ByteAddressBuffer lists : register(t252, space1);
 ByteAddressBuffer shifts : register(t253, space1);
@@ -45,19 +44,6 @@ void sunInputs()
 {
     uint e = slotOf(ud[1].y, 0x80u), s = shiftOf(e);
     ByteAddressBuffer cam = ResourceDescriptorHeap[min(e, 999999u)];
-    uint l = slotOf(ud[1].y, 0x0u), t = shiftOf(l);
-    ByteAddressBuffer light = ResourceDescriptorHeap[min(l, 999999u)];
-    float2 size = asfloat(cam.Load2(s + 68u));
-    world.Store3(800, uint3(uint2(size + 0.5), 1u));
-    world.Store4(816, cam.Load4(s + 8u));
-    world.Store4(832, cam.Load4(s + 24u));
-    world.Store3(848, cam.Load3(s + 40u));
-    world.Store4(864, uint4(min(slotOf(ud[1].x, 0x540u), 999999u), min(slotOf(ud[1].x, 0x680u), 999999u),
-                            min(slotOf(ud[1].x, 0x7e0u), 999999u), min(slotOf(ud[1].x, 0x7c0u), 999999u)));
-    world.Store3(880, light.Load3(t + 272u));
-    // A constant view: bit 31 says it lies in the heap-wide one.
-    uint c = lists.Load(((ud[1].y + 0x100u) >> 5u) << 2u);
-    bool placed = (c >> 31u) != 0u;
-    ByteAddressBuffer place = ResourceDescriptorHeap[min(placed ? 606783u : c, 999999u)];
-    world.Store3(912, asuint(-asfloat(place.Load3((placed ? c << 4u : 0u) + 192u))));
+    world.Store3(800, uint3(uint2(asfloat(cam.Load2(s + 68u)) + 0.5), 1u));
+    world.Store2(868, uint2(min(slotOf(ud[1].x, 0x680u), 999999u), min(slotOf(ud[1].x, 0x7e0u), 999999u)));
 }

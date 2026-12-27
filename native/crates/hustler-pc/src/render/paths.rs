@@ -351,10 +351,8 @@ pub(crate) enum Role {
     /// Of the materials: what they are made of, and what is said of things in series.
     Materials,
     Series,
-    /// The sun's shadows: records for far off, the first of the passes over the picture, and the last.
-    SunRecords,
-    /// (One of its traces of the near things. In which entry of the second table their structure is.)
-    SunRays(u32),
+    /// The sun's shadows: any of the traces, and the first and the last of the passes over the picture.
+    SunRays,
     SunFirst,
     SunLast,
     /// The lamps' shadows: has the view when the sun has none.
@@ -396,10 +394,18 @@ impl Role {
             0xa53a_7977_fe76_2268 => Lights,
             0x3273_8648_a576_fea0 => Materials,
             0x008f_3e09_ac72_b1e0 => Series,
-            0xa1b2_0bc4_7e3c_9597 => SunRecords,
-            // `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates, by tiles or not (`shaders/replace/<hash>.compute.views`).
-            0xfb51_5ca9_5d69_4c18 | 0x1250_dc06_56b3_c091 | 0xffd9_788b_a9fe_c033 | 0x693d_1d78_7d4a_22eb | 0x7ec1_22fc_9eed_f367 => SunRays(3),
-            0xe9c3_9e7e_fe3c_508d | 0x43ce_3255_529b_200a | 0xc2d3_fdef_fa83_9418 | 0x9ad3_5778_22ed_8af2 | 0xd50c_03da_6d93_5d87 => SunRays(2),
+            // `CS_RTDistantShadowTrace32_Tiled`, then `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates, by tiles or not.
+            0xa1b2_0bc4_7e3c_9597
+            | 0xfb51_5ca9_5d69_4c18
+            | 0x1250_dc06_56b3_c091
+            | 0xffd9_788b_a9fe_c033
+            | 0x693d_1d78_7d4a_22eb
+            | 0x7ec1_22fc_9eed_f367
+            | 0xe9c3_9e7e_fe3c_508d
+            | 0x43ce_3255_529b_200a
+            | 0xc2d3_fdef_fa83_9418
+            | 0x9ad3_5778_22ed_8af2
+            | 0xd50c_03da_6d93_5d87 => SunRays,
             0x191e_caed_66ee_a3b1 => SunFirst,
             // (The last of its eighteen kinds of tiles. Each writes tiles of its own: ours would be lost in those of a kind behind it.)
             0xabd7_a221_0689_8c66 => SunLast,
@@ -451,86 +457,29 @@ impl Role {
 /// places too and counts only from where a ray leaves what is near (`farFrom` of `shaders/paths/trace.hlsl`).
 pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
 
-/// The near things as the engine's rays of the sun went through them since ours last did, 0: they did not. (A list of its own: there they are
-/// made as finely as they are drawn, where the probes have to do with leaves without holes.)
-pub(super) static SUN_SCENE: Mutex<u64> = Mutex::new(0);
-
 /// The frame's switches (`tune` of `shaders/paths/trace.hlsl`).
-const MISTY: u32 = 8;
-pub(super) const CACHE: u32 = 0x200;
-const HALF: u32 = 0x1000;
-pub(super) const GRID: u32 = 0x2000;
-pub(super) const HINTED: u32 = 0x4000;
-const EARLY: u32 = 0x8000;
-/// How strong the light is that surfaces send into the haze.
-pub(super) const HAZE: f32 = 1.0;
+const MISTY: u32 = 1;
+const HALF: u32 = 2;
+const EARLY: u32 = 4;
 
-/// What of water in front of the picture is ours, as `samples` of `glass.hlsl` has it: a way out of every pixel; how much of what lies under it is
-/// seen by a ray of ours (63rds); how much stronger it mirrors than the engine has it, the sun's glints on it, and how dark the shadows in it (16ths).
-const WATER: u32 = 1 | 14 << 2 | 18 << 8 | 8 << 24;
-/// The sun's shadows are put into the water ([`WATER`]).
-pub(crate) const DROWNS: bool = WATER >> 24 != 0;
+/// How many words the settings are.
+const WORDS: usize = 8;
 
-/// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`). `near`: there is a second structure.
-fn set(p: &Profile, whole: u32, cut: u32, near: bool) -> [u32; 16] {
-    // For how many frames a way and a lamp are kept (2 to this), and how many pixels around share theirs.
-    const KEPT: u32 = 1;
-    const SHARED: u32 = 2;
-    // The least radius of a lamp's shadow edge, in 500ths of a metre; how much of the light that bounces outdoors counts, and how much the shade
-    // there gets, in hundredths; how much narrower than they are mirrors spread, in fiftieths; how much of the frames before counts.
-    const LEAST: u32 = 2;
-    const OUTDOOR: u32 = 100;
-    const SHADE: u32 = 75;
-    const SHARP: u32 = 50;
-    const MERGE: u32 = 50;
-    // The engine's own measure of narrow places, in hundredths: everywhere, among plants, and for what dull surfaces mirror.
-    const NARROW: u32 = 55 | 100 << 10 | 100 << 20;
-    let tune = KEPT | misty() | SHARED << 6 | CACHE | GRID | HINTED | if p.half { HALF } else { 0 };
-    [
-        p.bounces,
-        p.samples,
-        1f32.to_bits(),
-        NARROW,
-        1f32.to_bits(),
-        0f32.to_bits(),
-        whole | MERGE << 8 | cut << 16 | SHARP << 26,
-        u32::from(near),
-        20000f32.to_bits(),
-        100f32.to_bits(),
-        // How near a lamp its own housing does not shade it, and how near a plant its own leaves do not.
-        0.35f32.to_bits(),
-        0.5f32.to_bits(),
-        p.reach.to_bits(),
-        p.reach.to_bits(),
-        tune | LEAST << 16 | OUTDOOR << 24,
-        p.picks | (p.cells * 16) << 8 | SHADE << 20,
-    ]
+/// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
+/// built into the programs. `near`: there is a second structure.
+fn set(p: &Profile, cut: u32, near: bool) -> [u32; WORDS] {
+    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), misty() | if p.half { HALF } else { 0 }]
 }
 
 /// This frame's; none: the player has just switched it off.
-pub(super) fn words(near: bool) -> Option<[u32; 16]> {
-    Some(set(&profile()?, WHOLE.load(Relaxed), CUT.load(Relaxed), near))
+pub(super) fn words(near: bool) -> Option<[u32; WORDS]> {
+    Some(set(&profile()?, CUT.load(Relaxed), near))
 }
 
-/// The same for what glass mirrors, or water (`wet`): it comes before the frame's own light.
-pub(super) fn pane_words(near: bool, wet: bool) -> Option<[u32; 16]> {
+/// The same for what glass or water mirrors: it comes before the frame's own light.
+pub(super) fn pane_words(near: bool) -> Option<[u32; WORDS]> {
     let mut words = words(near)?;
-    words[14] |= EARLY;
-    if wet {
-        words[1] = WATER;
-    }
-    Some(words)
-}
-
-/// And for the sun's two passes.
-pub(super) fn sun_words(near: bool) -> Option<[u32; 16]> {
-    let p = profile()?;
-    let mut words = [0; 16];
-    // The engine's shadow counts where it lets less than all of this through; for the shade of far lumps of trees it alone does.
-    (words[0], words[1]) = (1f32.to_bits(), 1);
-    words[4] = 1f32.to_bits();
-    words[7] = u32::from(near);
-    words[13] = p.reach.to_bits();
+    words[7] |= EARLY;
     Some(words)
 }
 
@@ -579,11 +528,14 @@ mod tests {
 
     #[test]
     fn the_words_are_the_usual_ones() {
-        let w = set(&PROFILES[1], ALL, PROBES | REFLECTIONS, true);
-        assert_eq!((w[0], w[1], w[6], w[7]), (6, 1, 15 | 50 << 8 | 3 << 16 | 50 << 26, 1));
-        assert_eq!(w[14], 1 | 2 << 6 | MISTY | 0x200 | 0x2000 | 0x4000 | 2 << 16 | 100 << 24);
-        assert_eq!(w[15], 1 | 768 << 8 | 75 << 20);
-        assert_eq!(set(&PROFILES[0], ALL, 0, false)[14] & HALF, HALF);
-        assert_eq!(w[3] & 1023, 55);
+        let w = set(&PROFILES[1], PROBES | REFLECTIONS, true);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY]);
+        assert_eq!(set(&PROFILES[0], 0, false)[7] & HALF, HALF);
+        // In the order the programs have them, and as many as their root signature says.
+        let text = include_str!("../../shaders/paths/trace.hlsl");
+        let block = text.split_once("cbuffer Settings").and_then(|(_, rest)| rest.split_once("};")).unwrap().0;
+        let names: Vec<&str> = block.lines().filter_map(|line| line.split_once(';')?.0.trim().split_once(' ')).flat_map(|(_, names)| names.split(", ")).collect();
+        assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune"]);
+        assert!(text.contains(&format!("num32BitConstants={WORDS},")));
     }
 }

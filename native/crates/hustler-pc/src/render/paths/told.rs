@@ -7,9 +7,11 @@ use super::GONE;
 use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
-/// What `notes` of `shaders/paths/trace.hlsl` writes, and how often it is asked for.
-const BYTES: u64 = 8192;
-const EVERY: u64 = 600;
+/// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
+pub(super) const BYTES: u64 = 5120;
+fn every() -> u64 {
+    if places().is_some() { 120 } else { 600 }
+}
 
 struct Notes {
     written: ID3D12Resource,
@@ -30,10 +32,10 @@ pub(crate) fn due(device: &ID3D12Device, now: u64) -> Option<u64> {
         // SAFETY: a live buffer.
         let va = unsafe { written.GetGPUVirtualAddress() };
         // (The first come after a second: by then what the light remembers has filled.)
-        *notes = Some(Notes { written, va, back: sheet::buffer(device, BYTES, D3D12_HEAP_TYPE_READBACK).ok()?, asked: None, last: now.saturating_sub(EVERY - 60) });
+        *notes = Some(Notes { written, va, back: sheet::buffer(device, BYTES, D3D12_HEAP_TYPE_READBACK).ok()?, asked: None, last: now.saturating_sub(every() - 60) });
     }
     let n = notes.as_mut()?;
-    (n.asked.is_none() && now >= n.last + EVERY).then(|| {
+    (n.asked.is_none() && now >= n.last + every()).then(|| {
         (n.asked, n.last) = (Some(now), now);
         n.va
     })
@@ -88,7 +90,6 @@ fn say(words: &[u32]) {
         tick = word(0),
         near = real(8),
         picture = ?[word(16), word(20)],
-        still = word(24),
         exposure = real(28),
         level = real(124),
         records = ?[word(32), word(36), word(40), word(44)],
@@ -140,57 +141,55 @@ fn say(words: &[u32]) {
         materials_without_a_rule = ?unknown,
         "path tracing: what it found"
     );
-    ground(words);
+    met(words);
 }
 
-/// What mirrors find on the ground (`groundNote` of `shaders/paths/path.hlsl`), with `LARP_PATH_TELL=1`: to see why it looks other than it is.
-fn ground(words: &[u32]) {
-    static ASKED: OnceLock<bool> = OnceLock::new();
-    if !*ASKED.get_or_init(|| std::env::var("LARP_PATH_TELL").is_ok_and(|v| v.trim() == "1")) {
+/// Two parts of the picture, each from its left and upper edge to its right and lower one, as two words of two numbers of 16 bits: what light meets on
+/// its way to eight places in each is said with the rest. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
+pub(super) fn places() -> Option<[[u32; 2]; 2]> {
+    static ASKED: OnceLock<Option<[[u32; 2]; 2]>> = OnceLock::new();
+    *ASKED.get_or_init(|| parts(&std::env::var("LARP_PATH_ASK").ok()?))
+}
+
+fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
+    let one = |part: &str| {
+        let edges: Vec<u32> = part.split(',').map_while(|v| v.trim().parse::<f32>().ok()).map(|v| (v.clamp(0.0, 1.0) * 65535.0) as u32).collect();
+        let &[left, top, right, bottom] = edges.as_slice() else { return None };
+        Some([left | top << 16, right | bottom << 16])
+    };
+    let mut parts = said.split(';');
+    let first = one(parts.next()?)?;
+    Some([first, parts.next().map_or(Some(first), one)?])
+}
+
+/// What `ask` of `shaders/paths/stages.hlsl` found, a line for each place.
+fn met(words: &[u32]) {
+    if places().is_none() {
         return;
     }
-    // (OFF_PANES of `shaders/paths/shared.hlsli` lies at 4096 here.)
-    for row in words[1024..1024 + 32 * 16].chunks_exact(16).filter(|row| row[0] != 0) {
-        let real = |i: usize| f32::from_bits(row[i]);
-        let pair = |i: usize| [row[i] & 0xffff, row[i] >> 16];
+    // (OFF_MET of `shaders/paths/shared.hlsli` lies at 4096 here.)
+    for row in words[1024..1024 + 16 * 16].chunks_exact(16) {
+        let two = |i: usize| [half(row[i] as u16), half((row[i] >> 16) as u16)];
+        let ([away, far], [glass, solid]) = (two(3), two(4));
+        let things = row[7..].chunks_exact(3).filter(|t| t[1] != 0).map(|t| {
+            let side = if t[1] >> 30 & 1 != 0 { "far" } else if t[1] >> 31 != 0 { "front" } else { "back" };
+            format!("{:.3} m: {} of material {} kind {} ({side}, {:#x})", f32::from_bits(t[0]), t[1] & 0xff_ffff, t[2] >> 22, t[2] & 7, t[2])
+        });
         tracing::info!(
-            material = (row[0] & 0xffff) - 1,
-            away = 2 * (row[0] >> 16),
-            at = ?[real(1), real(2), real(3)],
-            colour = ?[half(row[4] as u16), half((row[4] >> 16) as u16), half(row[5] as u16)],
-            rule = row[5] >> 16 & 255,
-            shaped = row[5] >> 24 & 1,
-            wide = real(6),
-            made = real(7),
-            stretch = real(8),
-            form = format_args!("{:#x}", row[9]),
-            turns_per_metre = real(10),
-            pictures = ?[pair(11), pair(12)],
-            under = i64::from(row[13]) - 1,
-            under_by = real(14),
-            uv = format_args!("{:#x}", row[15]),
-            "path tracing: ground in a mirror"
-        );
-    }
-    // (`betweenNote` of `shaders/paths/stages.hlsl`, at OFF_CARS, 2048 bytes behind those.)
-    for row in words[1536..1536 + 16 * 16].chunks_exact(16).filter(|row| row[0] != 0) {
-        let real = |i: usize| f32::from_bits(row[i]);
-        tracing::info!(
-            material = (row[0] & 0xffff) - 1,
-            from_the_front = row[0] >> 16 & 1,
-            light_goes_through = row[0] >> 17 & 1,
-            pane_known = row[0] >> 18 & 1,
-            is_that_pane = row[0] >> 19 & 1,
-            after = real(1),
-            of = real(2),
-            instance = format_args!("{:#x}", row[3]),
-            record = format_args!("{:#x?}", [row[4], row[5], row[6], row[7]]),
-            texture = format_args!("{:#x}", row[8]),
-            list = format_args!("{:#x}", row[9]),
-            constants = format_args!("{:#x}", row[10]),
-            triangle = row[11],
-            at = ?[real(12), real(13), real(14)],
-            "path tracing: between a lamp and what is behind glass"
+            at = ?[row[1] & 0xffff, row[1] >> 16],
+            from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 0xffff == 255 => "no lamp", _ => "a lamp" },
+            lamp = row[0] >> 8,
+            lamp_type = row[0] >> 4 & 15,
+            found = row[0] >> 2 & 3,
+            would_give = f32::from_bits(row[2]),
+            away,
+            far,
+            glass,
+            first_solid = solid,
+            of = row[5],
+            way = format_args!("{:#x}", row[6]),
+            meets = %things.collect::<Vec<_>>().join("; "),
+            "path tracing: what light meets"
         );
     }
 }

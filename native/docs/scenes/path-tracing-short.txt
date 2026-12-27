@@ -1,0 +1,32 @@
+# Path tracing after a change to it: off and normal, by day and at night, in some four minutes. (path-tracing.txt has the other settings too.)
+# TO BE MEASURED: the 35 seconds before "day-off" and "day-normal", as in path-tracing.txt: the same street, clock and camera, so its older runs compare.
+#   LARP_SCENE_END=quit
+empty on
+go street -652.87 -182.82 2.39 -
+clock 12:00
+weather sunny
+camera -652.87 -185.7 3.9 -6 0
+set path_tracing off
+wait 20
+ready 60
+freeze on
+wait 10
+wait 35         # measured: off
+shot day-off
+set path_tracing normal
+ready 60
+wait 12
+wait 35         # measured: normal
+shot day-normal
+freeze off
+clock 22:00
+weather rain
+set wet 1
+wait 15
+freeze on
+ready 60
+wait 6
+shot night-normal
+set path_tracing off
+wait 8
+shot night-off

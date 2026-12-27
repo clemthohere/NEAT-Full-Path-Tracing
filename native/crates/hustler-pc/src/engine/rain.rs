@@ -204,7 +204,11 @@ fn how(base: usize) -> How {
         _ => (1.0, [1.0, 1.0]),  // thunderstorm, hurricane
     };
     // The game wants its storms darker than any other day.
-    let bright = if heavy < 1.0 { 1.0 } else { 0.8 };
+    let bright = match base {
+        10 => 0.9, // thunderstorm
+        11 => 0.8, // hurricane
+        _ => 1.0,
+    };
     How { heavy, bright, ground }
 }
 
@@ -245,15 +249,15 @@ const CLOCK: usize = 0x0AB5_CDC0 + 0x10;
 /// Of each of [`LIGHT`]: what was written last, and what the engine had there.
 static LIT: Mutex<[[f32; 2]; LIGHT.len()]> = Mutex::new([[f32::NAN; 2]; LIGHT.len()]);
 
-/// How much day it is, 0 to 1: it begins between 6 and 8 and ends between 18 and
-/// 20 o'clock.
+/// How much day it is, 0 to 1: half an hour around sunrise, at 6, and sunset, at
+/// 20 o'clock. (When it went from 18 o'clock on, 19 was darker than midnight.)
 fn day(hour: i32, minute: i32) -> f32 {
     let hours = hour as f32 + minute as f32 / 60.0;
     let from = |at: f32| {
-        let t = ((hours - at) / 2.0).clamp(0.0, 1.0);
+        let t = (hours - at + 0.5).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    from(6.0) - from(18.0)
+    from(6.0) - from(20.0)
 }
 
 /// How far the sky is closed, 1 in rain, less while the weather changes; and how
@@ -1885,7 +1889,7 @@ mod tests {
 
     #[test]
     fn the_day_begins_and_ends() {
-        assert_eq!([(0, 0), (6, 0), (7, 0), (8, 0), (17, 59), (19, 0), (20, 0), (23, 59)].map(|(h, m)| day(h, m)), [0.0, 0.0, 0.5, 1.0, 1.0, 0.5, 0.0, 0.0]);
+        assert_eq!([(0, 0), (5, 30), (6, 0), (6, 30), (19, 30), (20, 0), (20, 30), (23, 59)].map(|(h, m)| day(h, m)), [0.0, 0.0, 0.5, 1.0, 1.0, 0.5, 0.0, 0.0]);
     }
 
     #[test]

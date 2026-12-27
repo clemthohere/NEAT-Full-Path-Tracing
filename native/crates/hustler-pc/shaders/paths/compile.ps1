@@ -14,7 +14,7 @@ if (!(Test-Path (Join-Path (Split-Path $Dxc) 'dxil.dll'))) { throw "no dxil.dll 
 $all = @'
 path cellsFind cellsFind
 path skin skin
-path fog fog
+path fog fog -DHAZE
 stages tally tally
 stages tallyMore tallyMore
 stages cellsAim cellsAim
@@ -32,6 +32,7 @@ stages goOn goOn -DGOING
 stages settle settle
 stages choose choose
 stages look look
+stages ask ask
 stages mix mix
 stages evenFind evenFind
 stages even even
@@ -39,9 +40,7 @@ trace settings settings
 trace ready ready
 trace grid grid
 trace notes notes
-trace sunStarts sunStarts
-trace sunTrace sunTrace
-trace sunCompose sunCompose
+trace sunKept sunKept
 gather begin begin
 gather gbufferFull gbufferFullA
 gather gbufferFull gbufferFullB -DGATHER_B

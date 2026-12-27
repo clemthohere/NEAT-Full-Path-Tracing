@@ -522,7 +522,7 @@ pub(crate) fn record(
     (words[36], words[37]) = (layers, extra.bias.to_bits());
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
-        words[7] = u32::from(super::paths::DROWNS) | part(guides.relief) << 8 | part(guides.quick) << 16;
+        words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
     }
     let srv = |format: u32| D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT(format as i32),

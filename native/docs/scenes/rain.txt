@@ -6,16 +6,16 @@
 # - The sky is closed, without a white opening and not an even grey: clouds can be told apart. Nothing has a sharp shadow from the sun.
 # - The ground is wet everywhere under the open sky and dry under roofs, with puddles and reflections; the drizzle only darkens it.
 # - The drops can be seen as they fall, best in front of something dark, and get larger from the drizzle to the hurricane. They are no white threads.
-# Means of 255 in version 10, before there was more light (rain.rs: LIGHT), for the ground (2300-2900 x 1600-1900 of 3840 x 2160), the pale building
-# (330-420 x 250-330) and the sky (1100-1200 x 60-130): title 82 / 100 / 240, rain 37 / 67 / 103, thunderstorm 37 / 67 / 96. With it the rain should
-# have about 67 / 102 / 162, and the storms less.
+# Means of 255 for the ground (2300-2900 x 1600-1900 of 3840 x 2160), the pale building (330-420 x 250-330) and the sky (1100-1200 x 60-130): title
+# 82 / 100 / 240, rain 37 / 67 / 103 in version 10 and 66 / 101 / 160 in version 11, which is right. The storms are to have less.
 #
 # Time runs in all of these pictures: where it stands still, the engine draws the drops as dots, and the eye does not get used to another light.
 #   rain-later     half a minute after "rain": as bright, the light does not build up
 #   rain-sky       the sky above the street
 #   rain-paths     with path tracing: as light as without
-#   rain-dusk      19:00, half of the light that the day has
 #   rain-morning   9:00
+#   rain-sunset, rain-dusk    10 minutes before and after the sun goes down, at 20:00. Each has less daylight than the one before it, but none is
+#                  darker than rain-night with its lamps. (The title's clock goes 10 minutes on while a picture waits for its light.)
 empty on
 go street -652.87 -182.82 2.39 0
 camera -652.87 -185.7 3.9 -6 0
@@ -59,7 +59,10 @@ weather rain
 clock 9:00
 wait 20
 shot rain-morning
-clock 19:00
+clock 19:40
+wait 20
+shot rain-sunset
+clock 20:00
 wait 20
 shot rain-dusk
 clock 22:00

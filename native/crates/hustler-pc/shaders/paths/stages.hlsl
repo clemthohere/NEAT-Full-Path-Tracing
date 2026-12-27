@@ -8,11 +8,11 @@
 //  - shade: its colour and glow, the light the cache has there; of the materials
 //    that take long ("heavy") in a second program of its own, "shadeHeavy";
 //  - leafSun: the sun behind the leaves that were met;
-//  - goOn: the few ways that end on nothing known, the old way ("lead");
+//  - goOn: the few ways that end on nothing known, the old way ("lead"), beside it;
 //  - settle: what was found, with what was known, for each pixel.
-// "tally" says in between how much there is to do. What was met lies in this
-// frame's half of the ways and lamps kept, which "settle" and "light" write
-// later: room for PIXELS of them, so the row is done in two parts if it must.
+// "tally" says in between how much there is to do. What was met, and the lists of
+// what is left to do, lie where nothing is read any more until "settle" and "mix"
+// write it: this frame's half of the ways kept, and the light of the last one.
 #include "path.hlsl"
 #define HINT_KEEP 0.97
 #define CUT_KEEP 0.99
@@ -21,15 +21,28 @@
 #define CUT_LEAST 256.0
 #include "hints.hlsli"
 
-#define PART (((mode >> 24) & 3u) * PIXELS)
 #define KNOWN 0x10000000u
 #define OF_CELL 0x20000000u                    // not of a pixel: of a cell of the light cache, by its place in OFF_TODO
 #define CELL_RAYS 4u                           // for each cell of the light cache that gets light
-#define OFF_LEAVES OFF_GLOW                    // the lists of "shade": written
-#define OFF_GOING (OFF_GLOW + PIXELS * 4u)     // over by "settle"
-// The rays that "shade" leaves to "shadeHeavy", from the end of the same place on. No
-// ray is in both lists but one through the holes of a heavy material: there is room.
-#define OFF_HEAVY (OFF_GLOW + PIXELS * 4u - 4u)
+// What ray i of the row met: how far (0: nothing), which way it faces, the record and
+// the triangle with the stretch above them; where on the triangle and of which instance
+// lies at "foundAt" meanwhile. Once it is coloured, in place of the record and the
+// triangle: what a leaf there gets if the sun is behind it, and what is left of the way.
+uint hitAt(uint i) { return i < PIXELS ? pathAt(i, gTick & 1u) : OFF_LIGHT + (i - PIXELS) * 16u; }
+// The lists of "shade": which rays lie on a leaf before the sun, PIXELS at most; which go on
+// (GOES), and from the end of the same room those that are left to "shadeHeavy". Where nothing is
+// known yet nearly all go on: what has no room beside the heavy ones lies behind the leaves,
+// from the end on. (Should they meet there, one of two rays does without, for that frame.)
+#define GOES 0x80000000u
+uint heavies() { return min(world.Load(OFF_RAYS + 32u), RAYS); }
+uint goings() { return min(world.Load(OFF_RAYS + 20u), RAYS - heavies() + PIXELS); }
+uint leafAt(uint k) { return endAt(k, gTick & 1u); }
+uint heavyAt(uint k) { return heldAt(0u, gTick & 1u) + (RAYS - 1u - k) * 4u; }
+uint goingAt(uint k)
+{
+    uint room = RAYS - heavies();
+    return k < room ? heldAt(0u, gTick & 1u) + k * 4u : leafAt(PIXELS - 1u - min(k - room, PIXELS - 1u));
+}
 #define CELL_SHARE 0.5
 #define PACK 256u                              // how many rays "shade" puts in order
 uint rowOf(uint3 group, uint lane) { return (group.y * 256u + group.x) * 64u + lane; }
@@ -37,7 +50,7 @@ uint3 groupsFor(uint n) { uint g = (n + 63u) / 64u; return uint3(min(g, 256u), (
 uint3 packsFor(uint n) { uint g = (n + PACK - 1u) / PACK; return uint3(min(g, 256u), (g + 255u) / 256u, 1u); }
 // The cells' rays are the first in the row, then come the picture's.
 uint cellRays() { return CELL_RAYS * min(world.Load(OFF_CACHE), TODO_MAX); }
-uint inPart() { uint n = min(cellRays() + world.Load(OFF_RAYS), RAYS); return n > PART ? min(n - PART, PIXELS) : 0u; }
+uint inRow() { return min(cellRays() + world.Load(OFF_RAYS), RAYS); }
 void seedFor(uint2 ray, uint stage)
 {
     uint own = ray.x & ~KNOWN;
@@ -71,7 +84,7 @@ Start startOfRay(uint2 ray)
     o.spread = 0.12;
     if (o.kind & 1u)
     {
-        bool coat = (g.w >> 31) != 0u && (mode & 4u) && !outer.person;
+        bool coat = (g.w >> 31) != 0u && !outer.person;
         float rough = o.kind == 3u ? float((g.w >> 24) & 127u) / 127.0 : coat ? float(g.z & 127u) / 127.0 : roughnessAt(id, float(g.z & 127u) / 127.0);
         o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
     }
@@ -88,23 +101,24 @@ uint2 packFound(float3 light, float far, float3 face) { return uint2(pack9(light
 [numthreads(1, 1, 1)]
 void tally()
 {
-    dump.Store3(0, groupsFor(inPart()));
-    dump.Store3(48, packsFor(inPart()));
-    dump.Store3(SORTED_SHADE, uint3(inPart(), 1u, 1u));
+    header();
+    uint n = inRow();
+    dump.Store3(0, groupsFor(n));
+    dump.Store3(48, packsFor(n));
+    dump.Store3(SORTED_SHADE, uint3(n, 1u, 1u));
     world.Store2(OFF_RAYS + 16u, 0u);
     world.Store(OFF_RAYS + 32u, 0u);
+    gridMade();
 }
 // "leafSun" and "goOn"; and before them "shadeHeavy", that adds to their lists.
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void tallyMore()
 {
-    // (None of the lists holds more than a part of the row has.)
-    uint heavy_ = min(world.Load(OFF_RAYS + 32u), PIXELS);
     dump.Store3(16, groupsFor(min(world.Load(OFF_RAYS + 16u), PIXELS)));
-    dump.Store3(32, groupsFor(min(world.Load(OFF_RAYS + 20u), PIXELS)));
-    dump.Store3(64, packsFor(heavy_));
-    dump.Store3(SORTED_HEAVY, uint3(heavy_, 1u, 1u));
+    dump.Store3(32, groupsFor(goings()));
+    dump.Store3(64, packsFor(heavies()));
+    dump.Store3(SORTED_HEAVY, uint3(heavies(), 1u, 1u));
 }
 
 // ----------------------------------------------------------- the light cache
@@ -150,12 +164,24 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     gSeed = hash32(c.cell * 0x9e3779b1u + 0x3c6ef372u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
-    uint level, hint = USE_HINTS ? hintAt(asfloat(world.Load3(OFF_FROM + at * 16u)), c.n, length(c.p), false) : NO_HINT;
+    uint hint = hintAt(asfloat(world.Load3(OFF_FROM + at * 16u)), c.n, length(c.p), false);
     if (hint != NO_HINT && !(hintKnows(world.Load(OFF_HINT + hint * 16u + 8u)) >= HINT_LEAST)) hint = NO_HINT;
-    float worths[64], sum_ = 0.0;
-    if (hint != NO_HINT) { [loop] for (uint b = 0; b < 64u; b++) { worths[b] = asfloat(world.Load(OFF_HINT_WAY + hint * 512u + b * 8u)) * hintFaces(hintWay(b, 0.5), c.n); sum_ += worths[b]; } }
-    uint hinted = 0u;
-    if (hint != NO_HINT && sum_ > 1e-12 && isfinite(sum_)) { hinted = hint << 18 | asuint(sum_) >> 13; sum_ = hintTotal(hinted); }
+    // Which way is taken: as in "aim", the row of eight first, then the one in it.
+    float rows[8] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }, sum_ = 0.0;
+    uint table = OFF_HINT_WAY + hint * 512u, hinted = 0u;
+    if (hint != NO_HINT)
+    {
+        [unroll] for (uint r = 0; r < 8u; r++)
+        {
+            [loop] for (uint b = r * 8u; b < r * 8u + 8u; b += 2u)
+            {
+                uint4 v = world.Load4(table + b * 8u);
+                rows[r] += asfloat(v.x) * hintFaces(hintWay(b, 0.5), c.n) + asfloat(v.z) * hintFaces(hintWay(b + 1u, 0.5), c.n);
+            }
+            sum_ += rows[r];
+        }
+        if (sum_ > 1e-12 && isfinite(sum_)) { hinted = hint << 18 | asuint(sum_) >> 13; sum_ = hintTotal(hinted); }
+    }
     world.Store(OFF_WENT + at * 4u, hinted);
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
@@ -164,8 +190,9 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (hinted && rnd() < CELL_SHARE)
         {
             float left = rnd() * sum_;
-            uint b = 0u;
-            [loop] for (; b < 63u; b++) { left -= worths[b]; if (left < 0.0) break; }
+            uint b = 0u, end;
+            [unroll] for (uint r = 0; r < 7u; r++) if (b == r * 8u && left >= rows[r]) { left -= rows[r]; b += 8u; }
+            [loop] for (end = b + 7u; b < end; b++) { left -= asfloat(world.Load(table + b * 8u)) * hintFaces(hintWay(b, 0.5), c.n); if (left < 0.0) break; }
             d = hintWay(b, u);
         }
         else d = cosineSample(c.n, u);
@@ -188,10 +215,10 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float sure = c.sure, turns = float(CELL_RAYS);
     // Only what no light is gets cut: beside a lamp close to its wall rays often find a
     // thousand times what is usual, and all places that wall lights went without it.
-    float top = 8.0 * clampMax * gLevel / max(gCam.exposure, 1e-20);
-    uint first = at * CELL_RAYS, hinted = USE_HINTS ? world.Load(OFF_WENT + at * 4u) : 0u;
+    float top = 8.0 * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
+    uint first = at * CELL_RAYS, hinted = world.Load(OFF_WENT + at * 4u);
     gWorth = 0.5 * INV_PI * gCam.exposure / gLevel;
-    sun = direct<4>(c.p, c.n, c.n, CELL_RAYS, min(0.09 * c.size * c.size, 1.0), false);
+    sun = direct<4>(c.p, c.n, CELL_RAYS, min(0.09 * c.size * c.size, 1.0));
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
         float3 came = unpack9(world.Load(foundAt(first + i))) / gCam.exposure;
@@ -272,24 +299,18 @@ uint waysOf(Pixel s, uint2 at)
     return clamp(uint(float(n) * 0.92 * float(rayShare()) / float(all_) + turn), 0u, n);
 }
 #define NO_ROOM 0xff000000u // in place of where a pixel's rays are and how many
-// (The sun's pass came before the frame was counted.)
-bool beamsAsked() { return world.Load(OFF_SLOT + 1040u) + 1u == gTick && world.Load(896) == 1u && all(world.Load2(900) == gFull); }
-// How far before each surface its rays start, where the sun's pass did not ask for it
-// just now: on its own, so that no program after it has to be one that traces too.
+// How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void starts(uint3 id : SV_DispatchThreadID)
 {
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    uint index = id.y * gFull.x + id.x, kept = world.Load(OFF_SUN + index * 4u);
-    Outer o;
-    if (unpackOuter(kept, o) && beamsAsked()) return;
+    uint index = id.y * gFull.x + id.x;
     float z = asfloat(world.Load(OFF_FG + index * 16u));
-    if (!(z > 0.0 && z < farFade)) return;
+    if (!(z > 0.0 && z < FAR_FADE)) return;
     float3 p = viewRay(id.xy) * z;
-    o = outside(p, -normalize(p), z);
-    world.Store(OFF_SUN + index * 4u, (kept & 65535u) | packOuter(o));
+    world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outside(p, -normalize(p), z)));
 }
 groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];
@@ -308,7 +329,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint index = id.y * gFull.x + id.x, n = 0u, at = 0u;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
     float z = asfloat(g.x);
-    bool known = z > 0.0 && z < farFade;
+    bool known = z > 0.0 && z < FAR_FADE;
     // The hint for these 64 pixels: that of one of them, each time another, or
     // one beside it, so that no edge of a box shows. A second for those of them
     // that lie on something else; where all lie on the same, for every other
@@ -316,7 +337,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     // a square.
     uint turn = hash32(group.y * 4099u + group.x + gTick * 0x9e3779b9u);
     float3 its = known ? viewRay(id.xy) * z : 0.0, itsNormal = unpackNormal(g.y);
-    bool open_ = known && USE_HINTS != 0u;
+    bool open_ = known;
     [unroll] for (uint w = 0; w < 2u; w++)
     {
         if (open_) InterlockedMin(gsHintPick[w], ((lane + turn) & 63u) << 8 | lane);
@@ -369,8 +390,8 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             }
             if (all_ > 1e-12 && isfinite(all_)) { hinted = gsHint[which] << 18 | asuint(all_) >> 13; all_ = hintTotal(hinted); }
         }
-        if (USE_HINTS) world.Store(OFF_HINTED + index * 4u, hinted);
-        bool plants = plantsReach > 0.0 && !s.person && z < 150.0;
+        world.Store(OFF_HINTED + index * 4u, hinted);
+        bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.behind || o.coatRay ? 1u : 0u); k++)
         {
             uint kind = k == count ? (o.coatRay ? 3u : 2u) : k & 1u;
@@ -401,7 +422,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     d = hintWay(b, u);
                 }
                 float nl = dot(d, s.n);
-                go = nl > 0.0 && (kind == 0u ? dot(d, s.g) > 0.0 : (mode & 4u) && dot(d, s.g) > -0.02);
+                go = nl > 0.0 && dot(d, s.g) > (kind == 0u ? 0.0 : -0.02);
                 uint which;
                 if (go && kind == 0u && plants && among(s, s.from, d, rnd(), which))
                 {
@@ -453,59 +474,37 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     }
 }
 
-// What the title says of a pane a ray went through, for the log: which colour it
-// gives the light is not known yet.
-void paneNote(uint record)
-{
-#ifdef NOTES
-    uint constants = recordWord(record, 96), at;
-    if (!newRow(OFF_PANES, 256u, 8u, (recordWord(record, 0) ^ constants * 0x9e3779b1u) | 1u, at)) return;
-    [loop] for (uint i = 0; i < 28u; i += 4u) world.Store4(at + 8u + i * 4u, recordWord4(record, i * 4u));
-    if (gKnown && constants && constants < 0x4000000u) [loop] for (uint j = 0; j < 32u; j++) world.Store(at + 120u + j * 4u, matWord(constants + j * 4u));
-    uint list = recordWord(record, 64);
-    [loop] for (uint k = 0; k < 2u; k++)
-    {
-        uint slot = viewOf(k ? recordWord(record, 52) : (gKnown && list && list < 0x4000000u ? matWord(list) : 0u));
-        if (slot == 0u || slot >= 606782u) { world.Store(at + 248u + k * 4u, 0u); continue; }
-        Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
-        uint4 c = uint4(saturate(t.SampleLevel(wrapLinear, 0.5, 20.0)) * 255.0 + 0.5);
-        world.Store(at + 248u + k * 4u, c.r | c.g << 8 | c.b << 16 | c.a << 24);
-    }
-#endif
-}
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     header();
     uint i = rowOf(group, lane);
-    if (i >= inPart()) return;
-    uint2 ray = world.Load2(rayAt(PART + i));
+    if (i >= inRow()) return;
+    uint2 ray = world.Load2(rayAt(i));
     if (ray.x & KNOWN) return;
     Start s = startOfRay(ray);
     gSees = s.spread < 0.1 ? MIRROR_SEES : LIGHT_SEES;
     Hit h = beyond(s.from, s.way, s.begin, reach);
     gSees = LIGHT_SEES;
-    if (gPane != 0xffffffffu && ((i ^ gTick) & 63u) == 0u) paneNote(gPane);
     // Behind a surface: nothing shines inside of a wall, nor under the ground,
     // where the rays' scene has nothing at all and the sky would come in.
     if (s.kind == 2u && ((!h.kind && s.way.z < 0.0) || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
     else if (h.kind && s.spread < 0.1) h.normal = rounded(h, s.way);
-    uint side = gTick & 1u, area = f32tof16(clamp(h.stretch, 0.0, 65000.0));
-    world.Store4(pathAt(i, side), uint4(h.kind ? asuint(max(h.t, 1e-6)) : 0u, h.kind ? packNormal(h.normal) : 0u, ((h.record / 116u) & 0xffffffu) | (area << 24), (h.prim & 0xffffffu) | ((area >> 8) << 24)));
-    world.Store2(heldAt(i, side), uint2(uint(h.bary.x * 65535.0 + 0.5) | uint(h.bary.y * 65535.0 + 0.5) << 16, (h.instance & 0xffffffu) | (h.shaped ? 1u << 24 : 0u)));
+    uint area = f32tof16(clamp(h.stretch, 0.0, 65000.0));
+    world.Store4(hitAt(i), uint4(h.kind ? asuint(max(h.t, 1e-6)) : 0u, h.kind ? packNormal(h.normal) : 0u, ((h.record / 116u) & 0xffffffu) | (area << 24), (h.prim & 0xffffffu) | ((area >> 8) << 24)));
+    world.Store2(foundAt(i), uint2(uint(h.bary.x * 65535.0 + 0.5) | uint(h.bary.y * 65535.0 + 0.5) << 16, (h.instance & 0xffffffu) | (h.shaped ? 1u << 24 : 0u)));
 }
 Hit loadHit(uint i, Start s, bool whole_)
 {
     Hit h = (Hit)0;
-    uint side = gTick & 1u;
-    uint4 a = world.Load4(pathAt(i, side));
+    uint4 a = world.Load4(hitAt(i));
     h.t = asfloat(a.x);
     h.kind = a.x ? 1u : 0u;
     h.normal = unpackNormal(a.y);
     h.position = s.from + s.way * h.t;
     if (!whole_) return h;
-    uint2 b = world.Load2(heldAt(i, side));
+    uint2 b = world.Load2(foundAt(i));
     h.record = (a.z & 0xffffffu) * 116u; h.prim = a.w & 0xffffffu; h.instance = b.y & 0xffffffu;
     h.stretch = f16tof32((a.z >> 24) | ((a.w >> 24) << 8));
     h.shaped = (b.y >> 24) != 0u;
@@ -518,11 +517,11 @@ uint listed(uint counter, bool mine)
     if (n && WaveIsFirstLane()) world.InterlockedAdd(counter, n, at);
     return WaveReadLaneFirst(at) + before;
 }
-// What ray i of this part met: its colour, and what is still to do for it.
-void colour(uint i, uint side, out bool leaf, out bool goes, out bool missed)
+// What ray i met: its colour, and what is still to do for it.
+void colour(uint i, out bool leaf, out bool goes, out bool missed)
 {
     leaf = false; goes = false; missed = false;
-    uint2 ray = world.Load2(rayAt(PART + i));
+    uint2 ray = world.Load2(rayAt(i));
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, true);
     seedFor(ray, 0x5ade0000u);
@@ -538,15 +537,21 @@ void colour(uint i, uint side, out bool leaf, out bool goes, out bool missed)
         goes = !meet(h, s.way, 0u, s.spread, through, light, behind);
         leaf = any(behind > 0.0);
         far = h.t; face = h.normal;
-        if (leaf || goes) world.Store2(heldAt(i, side), uint2(pack9(behind * gCam.exposure), pack9(through)));
+        if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(pack9(behind * gCam.exposure), pack9(through)));
     }
-    world.Store2(foundAt(PART + i), packFound(light, far, face));
+    world.Store2(foundAt(i), packFound(light, far, face));
 }
 void toDo(uint i, bool leaf, bool goes, bool missed)
 {
+    // (One that goes on asks for the sun on its leaf there.)
+    leaf = leaf && !goes;
     uint a = listed(OFF_RAYS + 16u, leaf), b = listed(OFF_RAYS + 20u, goes), sky = WaveActiveCountBits(missed), unused;
-    if (leaf) world.Store(OFF_LEAVES + a * 4u, i);
-    if (goes) world.Store(OFF_GOING + b * 4u, i);
+    if (leaf && a < PIXELS) world.Store(leafAt(a), i);
+#ifdef HEAVY
+    if (goes) world.Store(goingAt(b), i | GOES);
+#else
+    if (goes) world.Store(heldAt(0u, gTick & 1u) + b * 4u, i | GOES); // (none of these is heavy: there is room)
+#endif
     if (sky && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 4u, sky, unused);
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
@@ -558,25 +563,25 @@ uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 void shadeSorted()
 {
     header();
-    uint i = DispatchRaysIndex().x, side = gTick & 1u;
+    uint i = DispatchRaysIndex().x;
 #ifdef HEAVY
-    i = world.Load(OFF_HEAVY - i * 4u);
-    if (i >= PIXELS) return;
-    dx::MaybeReorderThread(headOf(world.Load(pathAt(i, side) + 8u)) >> 22, 10u);
+    i = world.Load(heavyAt(i));
+    if (i >= RAYS) return;
+    dx::MaybeReorderThread(headOf(world.Load(hitAt(i) + 8u)) >> 22, 10u);
 #else
     // By material, the sky apart. What is heavy goes to the list of the next pass.
-    bool there = !(world.Load(rayAt(PART + i)) & KNOWN);
-    uint4 met = there ? world.Load4(pathAt(i, side)) : 0u;
+    bool there = !(world.Load(rayAt(i)) & KNOWN);
+    uint4 met = there ? world.Load4(hitAt(i)) : 0u;
     uint head = met.x ? headOf(met.z) : 0u;
     bool later = met.x && heavy(head);
     uint c = listed(OFF_RAYS + 32u, later);
-    if (later) world.Store(OFF_HEAVY - c * 4u, i);
+    if (later) world.Store(heavyAt(c), i);
     if (later || !there) return;
     dx::MaybeReorderThread(met.x ? head >> 22 : 0x400u, 11u);
 #endif
     header();
     bool leaf, goes, missed;
-    colour(i, gTick & 1u, leaf, goes, missed);
+    colour(i, leaf, goes, missed);
     toDo(i, leaf, goes, missed);
 }
 #else
@@ -613,37 +618,36 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #endif
 {
     header();
-    uint first = (group.y * 256u + group.x) * PACK, i = first + lane, side = gTick & 1u, key = NOT_HERE;
+    uint first = (group.y * 256u + group.x) * PACK, i = first + lane, key = NOT_HERE;
     // By material; those that met nothing come after them all.
 #ifdef HEAVY
-    uint many = world.Load(OFF_RAYS + 32u);
-    if (i < many) key = (headOf(world.Load(pathAt(world.Load(OFF_HEAVY - i * 4u), side) + 8u)) >> 22) % 62u;
+    if (i < heavies()) key = (headOf(world.Load(hitAt(min(world.Load(heavyAt(i)), RAYS - 1u)) + 8u)) >> 22) % 62u;
 #else
     bool later = false;
-    if (i < inPart() && !(world.Load(rayAt(PART + i)) & KNOWN))
+    if (i < inRow() && !(world.Load(rayAt(i)) & KNOWN))
     {
-        uint4 met = world.Load4(pathAt(i, side));
+        uint4 met = world.Load4(hitAt(i));
         uint head = met.x ? headOf(met.z) : 0u;
         later = met.x && heavy(head);
         key = later ? NOT_HERE : met.x ? (head >> 22) % 62u : 62u;
     }
     uint c = listed(OFF_RAYS + 32u, later);
-    if (later) world.Store(OFF_HEAVY - c * 4u, i);
+    if (later) world.Store(heavyAt(c), i);
 #endif
     inOrder(lane, key);
     i = first + (gsOrder[lane] & 0xffffu);
     bool here = !(gsOrder[lane] >> 31), leaf = false, goes = false, missed = false;
 #ifdef HEAVY
-    if (here) i = world.Load(OFF_HEAVY - i * 4u);
-    here = here && i < PIXELS;
+    if (here) i = world.Load(heavyAt(i));
+    here = here && i < RAYS;
 #endif
-    if (here) colour(i, side, leaf, goes, missed);
+    if (here) colour(i, leaf, goes, missed);
     toDo(i, leaf, goes, missed);
 }
 #endif
 void addTo(uint i, float3 light)
 {
-    uint at = foundAt(PART + i);
+    uint at = foundAt(i);
     world.Store(at, pack9(unpack9(world.Load(at)) + light));
 }
 [RootSignature(RS)]
@@ -652,30 +656,30 @@ void leafSun(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     header();
     uint k = rowOf(group, lane);
-    if (k >= world.Load(OFF_RAYS + 16u)) return;
-    uint i = world.Load(OFF_LEAVES + k * 4u);
-    if (i >= PIXELS) return;
-    Hit h = loadHit(i, startOfRay(world.Load2(rayAt(PART + i))), false);
-    if (sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) addTo(i, unpack9(world.Load(heldAt(i, gTick & 1u))));
+    if (k >= min(world.Load(OFF_RAYS + 16u), PIXELS)) return;
+    uint i = world.Load(leafAt(k));
+    if (i >= RAYS) return;
+    Hit h = loadHit(i, startOfRay(world.Load2(rayAt(i))), false);
+    if (sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) addTo(i, unpack9(world.Load(hitAt(i) + 8u)));
 }
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     header();
-    uint k = rowOf(group, lane), many = world.Load(OFF_RAYS + 20u);
+    uint k = rowOf(group, lane), many = goings();
     if (rowOf(group, 0u) >= many) return;
     loadLamps();
-    uint i = k < many ? world.Load(OFF_GOING + k * 4u) : PIXELS;
-    if (i < PIXELS)
+    uint i = k < many ? world.Load(goingAt(k)) ^ GOES : RAYS;
+    if (i < RAYS)
     {
-        uint2 ray = world.Load2(rayAt(PART + i));
+        uint2 ray = world.Load2(rayAt(i)), left = world.Load2(hitAt(i) + 8u);
         Start s = startOfRay(ray);
         Hit h = loadHit(i, s, false);
         axes(gCam);
         seedFor(ray, 0x60e50000u);
         float away; float3 face;
-        float3 more = lead(h, true, unpack9(world.Load(heldAt(i, gTick & 1u) + 4u)), h.position, s.way, 0.003, s.spread, away, face);
+        float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.003, s.spread, away, face);
         if (all(isfinite(more))) addTo(i, more * gCam.exposure);
     }
     uint rays = WaveActiveSum(gRays), unused;
@@ -694,18 +698,18 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         MARK(3u)
         world.Store(OFF_PATH + 400u, gTick);
-        if (KEEP_PATHS) world.Store(OFF_SLOT + 1032u + 4u * (gTick & 1u), gTick);
+        world.Store(OFF_SLOT + 1032u + 4u * (gTick & 1u), gTick);
         uint unused;
-        world.InterlockedAdd(OFF_CNT, min(cellRays() + world.Load(OFF_RAYS), RAYS), unused);
+        world.InterlockedAdd(OFF_CNT, inRow(), unused);
     }
     if (any(id.xy >= gFull)) return;
     uint index = id.y * gFull.x + id.x, side = gTick & 1u;
     uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
-    if (!(z > 0.0 && z < farFade)) { if (KEEP_PATHS) world.Store(pathAt(index, side) + 12u, 0u); return; }
+    if (!(z > 0.0 && z < FAR_FADE)) { world.Store(pathAt(index, side) + 12u, 0u); return; }
     Place o = place(id.xy, index, g, z);
     Pixel s = o.s, c = o.c;
-    float top = clampMax * gLevel / max(gCam.exposure, 1e-20), away = 0.0, coatAway = 0.0;
+    float top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), away = 0.0, coatAway = 0.0;
     float3 light = 0, gleam = 0, other = 0;
     axes(gCam);
     gSeed = hash32(index + 0x2f6b2c1du) ^ hash32(gTick >> 10u); gDimension = 0u;
@@ -715,17 +719,17 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     uint many = max(waysOf(s, id.xy), 1u), row = world.Load(OFF_THRU + index * 4u), first = row & 0xffffffu, count = row >> 24;
     bool rest = HALF_OF_THEM && past && ((id.x ^ id.y ^ gTick) & 1u);
     if (row == NO_ROOM) { rest = true; count = 0u; }
-    uint hinted = USE_HINTS ? world.Load(OFF_HINTED + index * 4u) : 0u;
+    uint hinted = world.Load(OFF_HINTED + index * 4u);
     // What is known of the place: each pixel asks for itself, here or right
     // beside. The hint its rays went by is that of all its tile, and would
     // show as a square ("mix" asks the same).
-    uint here = USE_HINTS ? hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u)) : NO_HINT;
-    float open_ = here != NO_HINT ? smoothstep(0.03, 0.12, openThere(here)) : 0.0, outdoors = lerp(1.0, OUTDOOR, open_), shaded = lerp(1.0, SHADE, open_ * daylight());
+    uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
+    float shaded = lerp(1.0, SHADE, (here != NO_HINT ? smoothstep(0.03, 0.12, openThere(here)) : 0.0) * daylight());
     float tried = 0.0, sentFar = 0.0;
     float3 cut = 0.0;
     float3 sentWay = s.n, sentLight = 0.0, sentFace = -s.n;
     uint taught = NO_HINT;
-    if (USE_HINTS && !rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
+    if (!rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
     {
         taught = hintAt(s.p + gCam.position, unpackNormal(g.y), z, true);
         if (taught != NO_HINT && world.Load(OFF_HINT + taught * 16u + 4u) != gTick) world.Store(OFF_HINT + taught * 16u + 4u, gTick);
@@ -748,9 +752,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         float dist = f16tof32(found.y & 65535u);
         if (taught != NO_HINT && kind < 2u) teach(taught, d, came);
         if (taught != NO_HINT && kind < 2u && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
-        // Outdoors what bounces may count for more than it is, and all that
-        // the shade gets for less.
-        if (kind == 0u) came *= dist < 5000.0 ? outdoors * shaded : shaded;
+        // Outdoors all that the shade gets counts for less than it is.
+        if (kind == 0u) came *= shaded;
         if (kind == 0u)
         {
             float lobe;
@@ -778,7 +781,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         else if (kind == 1u) { gleam += bounded(hazed(d, dist, came) * shadowing(s, d), 4.0 * top); away += dist; }
         else if (kind == 3u) { other = bounded(hazed(d, dist, came) * shadowing(c, d), 4.0 * top); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
-        else { other = bounded(came * (plantsReach > 0.0 && z < 150.0 ? lerp(1.0, saturate(dist / 0.6), saturate(plantsReach)) : 1.0), top); coatAway = dist; }
+        else { other = bounded(came * (z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
     light /= float(many); gleam /= float(many); away /= float(many);
@@ -791,8 +794,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         bool fresh = true;
         if (past)
         {
-            // Where lamps blink less is kept.
-            age = min(age, min(float(1u << KEEP_PATHS), max(0.25 * asfloat(world.Load(996)), 2.0)));
+            age = min(age, PATH_TURNS);
             float2 part = counts(s, way, o.one, lobe);
             float had_ = 0.0;
             if (stands > 0.0 && dot(way, s.g) > 0.0 && part.x > 0.0)
@@ -816,8 +818,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     }
     else
     {
-        world.Store2(looseAt(index), packHalf4(light * gCam.exposure, 0.0));
-        if (KEEP_PATHS) world.Store(pathAt(index, side) + 12u, 0u);
+        world.Store2(heldAt(index, side), packHalf4(light * gCam.exposure, 0.0));
+        world.Store(pathAt(index, side) + 12u, 0u);
     }
     world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam * gCam.exposure, o.coatRay ? coatAway : away));
     world.Store(OFF_THRU + index * 4u, pack9(other * gCam.exposure));
@@ -838,7 +840,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
 uint slots()
 {
     // As many as there is room for. (written so: other ways cost 0.3 ms)
-    uint n = clamp(picks & 255u, 2u, 4u);
+    uint n = clamp(picks, 2u, 4u);
     return (16u + 8u * n) * (gFull.x * gFull.y) > PIXELS * 32u ? (n == 4u && 40u * (gFull.x * gFull.y) <= PIXELS * 32u ? 3u : 2u) : n;
 }
 uint choiceAt(uint index) { return OFF_RAYS + 64u + index * (16u + 8u * slots()); }
@@ -853,8 +855,7 @@ float2 spotFor(uint index, uint slot)
 }
 uint lampTurns(Pixel s)
 {
-    uint turns = (mode & 2u) ? picks & 255u : 0u;
-    return s.person && s.z < 14.0 ? min(turns * 2u, 4u) : min(turns, slots());
+    return s.person && s.z < 14.0 ? min(picks * 2u, 4u) : min(picks, slots());
 }
 // The way kept for this pixel, or one of a few around it, as the light and the
 // mirror of the surface. Each stands for as much as it would be found from all
@@ -875,11 +876,11 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
     if (!(sum > 0.0) || !isfinite(sum)) sum = 0.0;
     bool sure = (end & 0x10000u) != 0u;
     int from = -1;
-    float3 at[4], n[4];
-    float many[4];
-    uint count = min(SHARED, 4u), i;
-    [unroll] for (i = 0; i < 4u; i++) { at[i] = 0.0; n[i] = 0.0; many[i] = 0.0; }
-    [loop] for (i = 0; i < count; i++)
+    float3 at[SHARED], n[SHARED];
+    float many[SHARED];
+    uint i;
+    [unroll] for (i = 0; i < SHARED; i++) { at[i] = 0.0; n[i] = 0.0; many[i] = 0.0; }
+    [loop] for (i = 0; i < SHARED; i++)
     {
         // The same step for all of a tile: they read what lies together, and none
         // of the ways beside is taken by many of them at once.
@@ -922,7 +923,7 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
     bool sky = far > 5000.0;
     float3 end_ = s.p + way * far;
     float mine = max(dot(way, s.n), 0.0), whole_ = own * mine, its = mine;
-    [loop] for (i = 0; i < count; i++)
+    [loop] for (i = 0; i < SHARED; i++)
     {
         if (!(many[i] > 0.0)) continue;
         float3 to = sky ? way : normalize(end_ - at[i]);
@@ -988,16 +989,15 @@ groupshared uint2 gsPast[4u * SEEN_N];
 groupshared uint gsLow[256]; // by its number: the least that is seen of it around
 groupshared uint gsIn[8];
 groupshared float gsNeed[256];
-// Returns how many there are (3 bits), from bit 4 on.
-uint chooseLamps(Pixel s, uint wanted, bool two, Pixel c, bool front, uint at)
+void chooseLamps(Pixel s, uint fresh, bool two, Pixel c, uint at)
 {
     float3 r = 2.0 * s.nv * s.n - s.back, rc = 2.0 * c.nv * c.n - c.back;
     float u[4], chosen[4], total = 0.0;
     uint pick[4];
-    uint many = min(gsListed, 256u), fresh = wanted;
+    uint many = min(gsListed, 256u);
     gClose = 1e-4;
     [unroll] for (uint z = 0; z < 4u; z++) { pick[z] = 0xffffffffu; chosen[z] = 0.0; u[z] = 0.0; }
-    if (many == 0u) return 0u;
+    if (many == 0u) return;
     [unroll] for (uint j = 0; j < 4u; j++) if (j < fresh) u[j] = min((float(j) + rnd()) / float(fresh), 0.99999994);
     for (uint k = 0; k < many; k++)
     {
@@ -1013,10 +1013,9 @@ uint chooseLamps(Pixel s, uint wanted, bool two, Pixel c, bool front, uint at)
             u[t] = min(u[t], 0.99999994);
         }
     }
-    if (total <= 0.0) return 0u;
+    if (total <= 0.0) return;
     [unroll] for (uint m = 0; m < 4u; m++)
         if (m < fresh) world.Store(at + m * 4u, pick[m] == 0xffffffffu ? 0u : packLamp(pick[m], total / (chosen[m] * float(fresh))));
-    return fresh << 4;
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -1032,7 +1031,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     uint index = id.y * gFull.x + id.x;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
     float z = asfloat(g.x);
-    bool known = z > 0.0 && z < farFade;
+    bool known = z > 0.0 && z < FAR_FADE;
     if (known) { InterlockedMin(gsZlo, asuint(z)); InterlockedMax(gsZhi, asuint(z)); }
     axes(gCam);
     // Lamps the eye passes close by in this tile, then whether their bulbs show.
@@ -1090,20 +1089,6 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         uint unused_, many = countbits(gsFit);
         if (many) world.InterlockedAdd(OFF_PATH + 636u, 1u, unused_);
     }
-    // For the log: the lamp nearest to what the middle of the picture shows.
-    if (all(id.xy == gFull / 2u) && known)
-    {
-        float3 p = viewRay(id.xy) * z, n = unpackNormal(g.y);
-        float best = 1e9, lean = 0.0;
-        uint sort = 0u;
-        [loop] for (uint k = 0; k < min(gCount, 256u); k++)
-        {
-            float3 to = lampNear(k, p) - p;
-            float a = length(to);
-            if (a < best) { best = a; lean = dot(to, n) / max(a, 1e-6); sort = lampC(k).y | (lampR(k).y < 0.0 ? 256u : 0u); }
-        }
-        world.Store4(OFF_MIDDLE, uint4(asuint(thinAt(index)), asuint(best), asuint(lean), sort));
-    }
     if (gsZhi != 0u)
     {
         // The lamps that reach the box this tile's surfaces are in.
@@ -1150,17 +1135,12 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     [unroll] for (uint k = 0; k < 4u; k++) if (k < n) world.Store2(at + 16u + k * 8u, 0u);
     float3 way = o.s.n, light = 0.0;
     float far = 0.0;
-    if (o.keep) what = chooseWay(id.xy, index, o, clampMax * gLevel / max(gCam.exposure, 1e-20), way, far, light);
-    uint turns = lampTurns(o.s);
-    if (turns > 0u)
+    if (o.keep) what = chooseWay(id.xy, index, o, CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), way, far, light);
+    [loop] for (uint side = 0; side < (o.behind ? 2u : 1u); side++)
     {
-        [loop] for (uint side = 0; side < (o.behind ? 2u : 1u); side++)
-        {
-            Pixel s = o.s;
-            if (side == 1u) { s.n = -s.n; s.g = -s.g; }
-            uint got = chooseLamps(s, turns, o.coat && side == 0u, o.c, side == 0u, at + 16u + side * n * 4u);
-            if (side == 0u) what |= got;
-        }
+        Pixel s = o.s;
+        if (side == 1u) { s.n = -s.n; s.g = -s.g; }
+        chooseLamps(s, lampTurns(s), o.coat && side == 0u, o.c, at + 16u + side * n * 4u);
     }
     world.Store4(at, uint4(packNormal(way), f32tof16(far), pack9(light * gCam.exposure), what));
 }
@@ -1183,46 +1163,6 @@ float3 onThisLamp(uint i, float3 p, float2 u)
     float r = min(max(f16tof32(g), LAMP_LEAST), 0.4 * d) * sqrt(type == 2u ? frac(u.x * 97.0) : u.x), phi = 6.28318530718 * u.y;
     return c + t * (r * cos(phi)) + k * (r * sin(phi));
 }
-// What stands between a lamp and what is seen through glass, from either side, for the log: a row for each
-// material ("told.rs", LARP_PATH_TELL). (Where the vehicles' notes lie, that only -DNOTES writes.)
-// "pane": what the picture is seen through there, if the rays' scene has it.
-void betweenNote(float3 o, float3 d, float far, bool free, bool known, uint4 pane)
-{
-#ifndef NOTES
-    RayDesc r = { o, min(gSkip, 0.5 * far), d, far };
-    QUERY(RAY_FLAG_NONE) q;
-    q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, r);
-    WALK(q, 48u)
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return;
-    uint record = BLOCKER(q), row;
-    uint4 head = recordWord4(record, 0);
-    if (!newRow(OFF_CARS, 64u, 16u, (1u + (head.x >> 22)) | (q.CommittedTriangleFrontFace() ? 0x10000u : 0u) | (free ? 0x20000u : 0u)
-        | (known ? 0x40000u : 0u) | (known && all(madeOf(record) == pane) ? 0x80000u : 0u), row)) return;
-    world.Store3(row + 4u, uint3(asuint(q.CommittedRayT()), asuint(far), q.CommittedInstanceID()));
-    world.Store4(row + 16u, head);
-    world.Store4(row + 32u, uint4(recordWord(record, 52), recordWord(record, 64), recordWord(record, 96), q.CommittedPrimitiveIndex()));
-    world.Store3(row + 48u, asuint(o + d * q.CommittedRayT() + gCam.position));
-#endif
-}
-// What the eye looks through at this pixel, as far as it is solid for the rays: where the title drew glass
-// (in the last frame: a little off where the camera turns), before what is seen. "way": to a depth of 1.
-bool paneOf(uint index, float3 way, float z, out uint4 pane)
-{
-    pane = 0u;
-    if (!second || any(world.Load2(OFF_GLASS + 16u) != gFull)) return false;
-    uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
-    float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
-    float g = near.x / ((near.y + 1.0) - asfloat(t.y));
-    if (!(t.x & 0xffffffu) || !(asfloat(t.y) > 0.0) || !(g > 0.0 && g < 40.0)) return false;
-    RayDesc r = { float3(0.0, 0.0, 0.0), max(g - 0.25, 0.05), way, min(g + 0.25, z - 0.05) };
-    if (!(r.TMax > r.TMin)) return false;
-    QUERY(RAY_FLAG_NONE) q;
-    q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, r);
-    WALK(q, 48u)
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
-    pane = madeOf(BLOCKER(q));
-    return (pane.x & 7u) == 0u; // (not of vehicles: theirs may be all of one piece)
-}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -1235,7 +1175,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     uint index = id.y * gFull.x + id.x;
     uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
-    if (!(z > 0.0 && z < farFade)) return;
+    if (!(z > 0.0 && z < FAR_FADE)) return;
     uint at = choiceAt(index), n = slots();
     uint4 c = world.Load4(at);
     uint a[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }, todo = (c.w & CHOICE_LOOK) ? 1u : 0u;
@@ -1254,7 +1194,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     bool leaf = false, person = outer.person;
     [unroll] for (uint l = 0; l < 9u; l++) leaf = leaf || gsLeaf[l];
     // As in "place": what lets light through is asked for its lamps behind too.
-    bool coat = (g.w >> 31) != 0u && (mode & 4u) && !person;
+    bool coat = (g.w >> 31) != 0u && !person;
     leaf = leaf && !person && !coat;
     bool two = leaf || (!person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(world.Load(stuffAt(index)) & STUFF_VELVET)) && thinEnough(thinAt(index)));
     float2 inTile = (float2(id.xy & 7u) + 0.5) / 8.0 - 0.5;
@@ -1263,10 +1203,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     float green = person ? 0.0 : lerp(lerp(gsLeaf[4], gsLeaf[uint(4 + step_.x)], inTile.x),
         lerp(gsLeaf[uint(4 + 3 * step_.y)], gsLeaf[uint(4 + 3 * step_.y + step_.x)], inTile.x), inTile.y);
     float hedged = max(0.004, HEDGE * green);
-    bool tell = second && ((index ^ gTick) & 63u) == 0u && all(world.Load2(OFF_GLASS + 16u) == gFull)
-             && (world.Load(OFF_GLASS + 256u + PIXELS * 4u + index * 8u) & 0xffffffu) != 0u;
-    uint open = 0u, rays = 0u, asked = 0u; // 1: whether there is a pane, 2: there is
-    uint4 pane = 0u;
+    uint open = 0u, rays = 0u;
     [loop] while (todo)
     {
         uint k = firstbitlow(todo);
@@ -1294,18 +1231,95 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         }
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
-        bool free = clear(o, d, far);
-        if (!free && k != 0u && gStopped != 0xffffffffu)
-        {
-            if (asked == 0u) asked = paneOf(index, viewRay(id.xy), z, pane) ? 3u : 1u;
-            if ((asked & 2u) && all(madeOf(gStopped) == pane)) { free = clearThrough(pane, o, d, far); rays++; }
-        }
-        if (free) open |= 1u << k;
-        if (tell && k != 0u) betweenNote(o, d, far, free, (asked & 2u) != 0u, pane);
+        if (clear(o, d, far)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
     if (WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 8u, sum, unused);
+}
+// For the log ("told.rs", LARP_PATH_ASK): what light has on its way to 16 places in the picture, four by two in each of
+// two parts of it. By day that from the sun, as "sunTrace" asks for it; at night that from the lamp that would light the
+// place the most if nothing were in its way.
+[RootSignature(RS)]
+[numthreads(8, 1, 1)]
+void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
+{
+    header();
+    loadLamps();
+    // (The words are others here: from where to where each part goes.)
+    uint2 part = group.x == 0u ? uint2(bounces, samples) : uint2(budget, leftOut);
+    uint row = OFF_MET + id.x * 64u;
+    float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
+    uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
+    uint index = at.y * gFull.x + at.x, w[16];
+    [unroll] for (uint c = 0; c < 16u; c++) w[c] = 0u;
+    uint4 g = world.Load4(OFF_FG + index * 16u);
+    float z = asfloat(g.x);
+    w[1] = at.x | at.y << 16;
+    if (second && z > 0.0 && z < FAR_FADE && gFull.x * gFull.y <= PIXELS)
+    {
+        float3 way = viewRay(at), p = way * z, n = unpackNormal(g.y), back = -normalize(p), s = asfloat(world.Load3(48));
+        bool sun = world.Load(60) != 0u;
+        Outer outer;
+        unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+        float3 o = startOf(outer, p, plane(int2(at), p, z, n), back, z), d = s;
+        float far = reach, skip = sun ? (outer.found && !outer.person ? 0.002 : 0.012 + 0.001 * z) : 0.004;
+        uint lamp = NO_LAMP;
+        if (!sun)
+        {
+            float most = 0.0;
+            [loop] for (uint i = 0; i < gCount; i++)
+            {
+                float3 l; float away;
+                float much = lum(lampLight(i, p, n, l, away));
+                if (much > most) { most = much; lamp = i; }
+            }
+            if (lamp != NO_LAMP)
+            {
+                float3 there = lampNear(lamp, p) - o;
+                d = normalize(there); far = max(length(there) - LAMP_GAP, 0.01);
+                w[2] = asuint(most * gCam.exposure);
+            }
+        }
+        w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8;
+        w[3] = f32tof16(z) | f32tof16(min(far, 60000.0)) << 16;
+        // The glass before it, and what the rays' scene has there.
+        uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
+        float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
+        float glass = near.x / ((near.y + 1.0) - asfloat(t.y));
+        if (all(world.Load2(OFF_GLASS + 16u) == gFull) && (t.x & 0xffffffu) && asfloat(t.y) > 0.0 && glass > 0.0) w[4] = f32tof16(min(glass, 60000.0));
+        RayDesc e = { float3(0.0, 0.0, 0.0), 0.1, way, max(z - 0.05, 0.11) };
+        QUERY(RAY_FLAG_NONE) eye;
+        eye.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, e);
+        WALKS(eye, 64u, solid(r, eye.CandidatePrimitiveIndex(), eye.CandidateTriangleBarycentrics()))
+        if (eye.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { w[4] |= f32tof16(eye.CommittedRayT()) << 16; w[5] = BLOCKER(eye) / 116u; }
+        w[6] = packNormal(d);
+        if (sun || lamp != NO_LAMP)
+        {
+            uint many = 0u;
+            float along = skip;
+            gSunRays = true;
+            if (sun)
+            {
+                float t0 = building(o, d, skip + 0.2 / max(abs(dot(n, d)), 0.1) + 8.5, far);
+                if (t0 >= 0.0) { w[7] = asuint(t0); w[8] = gBlocker / 116u | 0x40000000u; w[9] = recordWord(gBlocker, 0); many = 1u; }
+            }
+            [loop] for (; many < 3u && along < far; many++)
+            {
+                RayDesc b = { o, along, d, far };
+                QUERY(RAY_FLAG_NONE) q;
+                q.TraceRayInline(scene1, RAY_FLAG_NONE, sun ? 0xE5u : LAMP_SEES, b);
+                WALKS(q, 64u, sun ? stopsSun(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT())
+                                  : stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
+                if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+                w[7u + 3u * many] = asuint(q.CommittedRayT());
+                w[8u + 3u * many] = BLOCKER(q) / 116u | (q.CommittedTriangleFrontFace() ? 0x80000000u : 0u);
+                w[9u + 3u * many] = recordWord(BLOCKER(q), 0);
+                along = q.CommittedRayT() + 0.003;
+            }
+        }
+    }
+    [unroll] for (uint k = 0; k < 4u; k++) world.Store4(row + k * 16u, uint4(w[4u * k], w[4u * k + 1u], w[4u * k + 2u], w[4u * k + 3u]));
 }
 // What the lamps chosen give, those that are seen.
 // Where this pixel's light comes from: each part by how much it would bring to
@@ -1423,14 +1437,14 @@ groupshared float gsDeep;
 void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
 {
     header();
-    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS || REFERENCE) return;
+    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     uint2 mid = min(group.xy * 8u + 3u, gFull - 1u);
     uint side = gTick & 1u, i;
     if (lane == 0u)
     {
         uint2 g = world.Load2(OFF_FG + (mid.y * gFull.x + mid.x) * 16u);
         float z = asfloat(g.x);
-        gsDeep = z > 0.0 && z < farFade ? z : 0.0; gsAt = 0.0; gsFacing = 0.0;
+        gsDeep = z > 0.0 && z < FAR_FADE ? z : 0.0; gsAt = 0.0; gsFacing = 0.0;
         if (gsDeep > 0.0) { gsAt = viewRay(mid) * z; gsFacing = plane(int2(mid), gsAt, z, unpackNormal(g.y)); }
     }
     gsFound[lane] = 0.0; gsGiven[lane] = 0.0;
@@ -1439,7 +1453,7 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
     {
         uint index = id.y * gFull.x + id.x, own = world.Load(OFF_HINTED + index * 4u), given = world.Load(evenPart(index));
         float z = asfloat(world.Load(OFF_FG + index * 16u));
-        if (own && given && z > 0.0 && z < farFade && evenFlat(viewRay(id.xy) * z, gsAt, gsFacing))
+        if (own && given && z > 0.0 && z < FAR_FADE && evenFlat(viewRay(id.xy) * z, gsAt, gsFacing))
         {
             float3 x = unpack9(own);
             gsFound[lane] = float4(x, 1.0); gsGiven[lane] = float4(unpack9(given), lum(x) * lum(x));
@@ -1510,7 +1524,7 @@ groupshared float3 gsTurned[9];
 void even(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
 {
     header();
-    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS || REFERENCE) return;
+    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     if (lane < 9u)
     {
         int2 q = int2(group.xy) + int2(lane % 3u, lane / 3u) - 1;
@@ -1572,11 +1586,11 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint index = id.y * gFull.x + id.x, side = gTick & 1u;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
     float z = asfloat(g.x), away = 0.0;
-    bool known = z > 0.0 && z < farFade;
+    bool known = z > 0.0 && z < FAR_FADE;
     Place o = (Place)0;
     float3 lit = 0, gleam = 0, lampLit = 0, lampSpots = 0, lampBack = 0, coatSpots = 0, open = 0;
     uint bounced = 0u;
-    float shade_ = 1.0, wide = 1.0, top = clampMax * gLevel / max(gCam.exposure, 1e-20);
+    float shade_ = 1.0, wide = 1.0, top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     if (known)
     {
         o = place(id.xy, index, g, z);
@@ -1611,35 +1625,29 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         }
         else
         {
-            lit = unpackHalf4(world.Load2(looseAt(index))).rgb / gCam.exposure;
+            lit = unpackHalf4(world.Load2(heldAt(index, side))).rgb / gCam.exposure;
             cameFrom(s.n, s.n, lit);
         }
         if (!o.keep || !o.one) gleam = mirror.rgb / gCam.exposure;
         // "even": all but people and leaves, whose light is not that of a surface.
         if (!s.person && !o.leaf && all(isfinite(lit))) bounced = max(pack9(lit * gCam.exposure), 1u);
-        if (USE_HINTS)
-        {
-            // Of this place or the next, each pixel by itself, as in "settle".
-            uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
-            float3 back;
-            if (here != NO_HINT && cutKnown(here, back)) { lit += back; cameFrom(s.n, s.n, back); }
-        }
+        // Of this place or the next, each pixel by itself, as in "settle".
+        uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
+        float3 back;
+        if (here != NO_HINT && cutKnown(here, back)) { lit += back; cameFrom(s.n, s.n, back); }
         shade_ = opened(int2(id.xy), s.n, wide, open);
-        shade_ = pow(max(shade_, 0.02), lerp(float(shades & 1023u), float((shades >> 10) & 1023u), s.green) / 100.0);
-        if (lampTurns(s) > 0u)
+        shade_ = pow(max(shade_, 0.02), lerp(NARROW, 1.0, s.green));
+        float3 ahead = 0.0;
+        [loop] for (uint k = 0; k < (o.behind ? 2u : 1u); k++)
         {
-            float3 ahead = 0.0;
-            [loop] for (uint k = 0; k < (o.behind ? 2u : 1u); k++)
-            {
-                float3 lights = 0, spots = 0;
-                if (k == 1u) s.n = -s.n;
-                lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.behind ? n : min(2u * n, 4u), o.coat && k == 0u, o.c, k == 0u, lights, spots, coatSpots);
-                if (k == 0u) { lampLit = bounded(lights, 8.0 * top); lampSpots = bounded(spots, 32.0 * top); }
-                else lampBack = bounded(lights, 8.0 * top);
-                if (k == 0u) ahead = gLampsFrom;
-            }
-            gLampsFrom = ahead; // what comes from behind lights the other side
+            float3 lights = 0, spots = 0;
+            if (k == 1u) s.n = -s.n;
+            lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.behind ? n : min(2u * n, 4u), o.coat && k == 0u, o.c, k == 0u, lights, spots, coatSpots);
+            if (k == 0u) { lampLit = bounded(lights, 8.0 * top); lampSpots = bounded(spots, 32.0 * top); }
+            else lampBack = bounded(lights, 8.0 * top);
+            if (k == 0u) ahead = gLampsFrom;
         }
+        gLampsFrom = ahead; // what comes from behind lights the other side
         if (o.s.person)
         {
             InterlockedAdd(gsMirrored, uint(min(lum(gleam) * gCam.exposure / gLevel, 1000.0) * 256.0));
@@ -1661,13 +1669,13 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         if (i < gCount && (gsTally[i] & 65535u) && recordOf(i) == SEEN_N) InterlockedMax(gsNew[i & 3u], (gsTally[i] & 65535u) << 8 | i);
     }
     // How much of its light "even" may change.
-    if (all(id.xy < gFull) && !REFERENCE) world.Store2(evenPart(index), uint2(bounced, asuint(shade_ * strength)));
+    if (all(id.xy < gFull)) world.Store2(evenPart(index), uint2(bounced, asuint(shade_)));
     GroupMemoryBarrierWithGroupSync();
     if (lane < SEEN_N) seenTell(lane);
     if (lane == 0u)
     {
         weighLevel();
-        if (all(group.xy == 0u)) world.Store(OFF_RISE, asuint(world.Load(60) ? lum(asfloat(world.Load3(64))) * gCam.exposure * strength * INV_PI : 0.0));
+        if (all(group.xy == 0u)) world.Store(OFF_RISE, asuint(world.Load(60) ? lum(asfloat(world.Load3(64))) * gCam.exposure * INV_PI : 0.0));
         uint tile = OFF_RISE + 16u + (group.y * ((gFull.x + 7u) >> 3) + group.x) * 16u;
         [unroll] for (uint two = 0u; two < 2u; two++)
         {

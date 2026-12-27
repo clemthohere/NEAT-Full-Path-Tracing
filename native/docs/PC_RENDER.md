@@ -776,10 +776,17 @@ moment and 1.5 at another, with the same settings and the same picture. So compa
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 70 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
+noasden (`shaders/paths`, `compile.ps1` compiles them; 73 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
+- **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; the hints, the lamps near each
+  place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
+  colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on); the cells and the pixels take what was found;
+  of ways and lamps some are chosen, then looked at; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
+  frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
+- **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
+  compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
 - **Where they run**: beside dispatches of the engine's known by their hashes (`Role`). Before one, a program of ours runs with the tables of
   that dispatch and copies what it reads into our buffer (`tables.rs`: hand-made bindings, `paths/recorded.rs`: when). Behind the engine's last pass over
   its light, its mirrors, its glass or its water another writes ours over its picture.
@@ -788,23 +795,22 @@ came from, and a cache of light by place.
   log). The far one holds the same places too, as simply as they look from afar, a little beside the real ones: it counts only from where a ray
   leaves what is near (`farFrom`), and for the sun from some metres on. Traced along all of a ray it laid a plain sheet over the street and its kerbs in
   mirrors, and shade on what stands beside it. Mirrors meet what the engine's own rays for them meet (`MIRROR_SEES`): locks of hair and small
-  things on walls too. The rays that make the sun's shadows in the picture go through the near structure of the engine's own
-  rays of the sun instead (`Role::SunRays`), and with the lists of materials those rays read, which are taken over there too. The probes' structure has every
-  simplified tree twice, solid for light that bounces (mask 0x40) and as a card with its picture as the sun sees it (0x20): rays towards the sun from what is
-  mirrored or lit by a bounce take the cards (`SUN_SEES`).
+  things on walls too. The probes' structure has every simplified tree twice, solid for light that bounces (mask 0x40) and as a card with its picture as the
+  sun sees it (0x20): rays towards the sun from what is mirrored or lit by a bounce take the cards (`SUN_SEES`).
+- **The sun's shadows in the picture** are the engine's, in their raw versions ("Shadows for Ray Reconstruction"): their rays go through the same structures as
+  ours would, two to sixteen for a pixel. A ray of our own used to be laid over them, and they ran with the engine's filter then, without the test of near
+  leaves: a leaf of a palm threw the shadow of its whole triangles, a dark bar on the ground. `sunKept` keeps them for what grows there (`plantLight`).
 - **The sun behind clouds**: the engine makes a wider disc of it the less of its light they let through, so that thin things cast no shadow any more. Ours takes
-  the width from the constants of the engine's own rays (`sunRecords`, `sunDisc`; `sun_wide` in the log, clear and clouded, and `sun_through`). With both
-  shades that soft, the engine's shadow counts for what it lets through less than ours does in the pixels around (`sunCompose`), or it would be there twice.
+  the width from the constants of the engine's own rays (`sunRecords`, `sunDisc`; `sun_wide` in the log, clear and clouded, and `sun_through`).
 - **Rooms behind glass**: panes are single sheets that look out, and as solid as walls for the rays. A ray from the room to a street lamp or the sun does not meet
-  them from behind (`fromBehind`), as the engine's own rays to its lamps do not. The glass of doors seems to have two sides, though: for what is seen through glass
-  `paneOf` asks the rays' scene what stands where the engine drew that glass, and rays to the lamps go through all that is made of the same
-  (`clearThrough`). From outside panes stay solid. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
-  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). With
-  `LARP_PATH_TELL=1` the log has a line "between a lamp and what is behind glass" for each material that stands there, whichever way it faces, and
-  whether it is the pane that is looked through (`pane_known`, `is_that_pane`).
+  them from behind (`fromBehind`), as the engine's own rays to its lamps do not. From outside panes stay solid. The glass of doors is not in the rays' scene at
+  all where it was looked at. Many of the engine's lamps throw no shadow and shine through walls and pillars into a room; ours do not, and such a room is
+  darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
+  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). What
+  light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
+  material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
-  and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures. The sun's own
-  traces run with the engine's filter instead of raw, as ours lays a ray of its own over them.
+  and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
   engine's last pass over its haze `airKnown` (`instead.hlsl`) looks at how much light that lets through, by a way's rise and length, and keeps the
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there.
@@ -1038,7 +1044,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
 | `LARP_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
 | `LARP_PATH_HAZE=0` | what is mirrored lies in no haze |
-| `LARP_PATH_TELL=1` | the log says what windows mirror of the ground: material, place, colour, and what lies under it |
+| `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
 | `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
