@@ -1459,8 +1459,8 @@ fn write_pack(path: &Path, entries: &mut [EntryOut]) -> Result<(), String> {
         put(&mut file, &e.bindings)?;
         put(&mut file, &e.code)?;
     }
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
+    // (On the disk itself before it takes its name: after a power cut it would be there as long as it should be, with nothing in it.)
+    file.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
 }
 
