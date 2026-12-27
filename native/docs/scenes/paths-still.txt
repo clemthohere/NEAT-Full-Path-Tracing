@@ -1,0 +1,28 @@
+# Does the light in a room blink by day while nothing moves? Every film also has the lists of what rays can hit. Some two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+#   own, own-plain   from the player's own eyes, with path tracing and without
+#   set, set-plain   from a camera of the scene's, in the room of paths-curtain.txt
+# In the film of 27 December (rain-moves) 50 of 2,611 things around the camera left the lists for the lamps' rays in every second to fifth frame, and
+# daylight came past the curtain. `python tools/films.py own.png 40` says what goes and comes back; the log counts it too ("went and came back").
+clock 12:00
+weather sunny
+set path_tracing normal
+go room -5366.82 3487.82 65.85 119
+wait 25
+ready 60
+film own 40
+wait 4
+set path_tracing off
+wait 10
+film own-plain 40
+wait 4
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 10
+film set-plain 40
+wait 4
+set path_tracing normal
+wait 15
+film set 40
+wait 4
+shot end
