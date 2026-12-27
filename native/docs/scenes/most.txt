@@ -1,0 +1,21 @@
+# The street in the sun and in rain, for a run with every setting at its most and the largest picture (upscaler_mode native or quality): is the light
+# that bounces there in all of the picture, and does a program take more than 65,535 groups in a row without going in parts? (The list beside each
+# picture has "ARGS [x, y, z]" behind a dispatch whose number the card wrote.) In rain every pixel of the ground mirrors.
+#   LARP_SCENE_END=quit
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+freeze on
+ready 60
+wait 4
+shot most-noon
+freeze off
+weather rain
+set wet 1
+wait 12
+freeze on
+ready 60
+wait 4
+shot most-rain
