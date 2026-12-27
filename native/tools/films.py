@@ -4,7 +4,7 @@
 
 The picture is cut into blocks of 8 x 8 of its texels. A block flashes where its brightness leaves what it is most of the time and comes back: said are the
 worst, with their place in the window's pixels and their brightness in every frame. --out gets NAME-flash.png, the picture with those marked, and the frames
-that are asked for, cropped and twice as large. NAME.rays beside it has the instances that rays could hit: those that are not there in every frame are said too.
+that are asked for, cropped and twice as large. NAME.rays beside it has the instances that rays could hit: where one goes and comes back is said too.
 """
 import argparse, collections, pathlib, struct
 import numpy as np
@@ -45,7 +45,7 @@ def lists(path: pathlib.Path):
 
 
 def rays(path: pathlib.Path) -> None:
-    """An instance is its structure and its place to half a metre. (What moves changes its place, and is not counted.)"""
+    """What is in one frame's list and not in the next one's: said by the structure, or by a place that another structure has not taken over (within 0.5)."""
     kinds: dict[int, list] = collections.defaultdict(list)
     seen = collections.defaultdict(int)
     for frame, to, instances in lists(path):
@@ -53,20 +53,39 @@ def rays(path: pathlib.Path) -> None:
         kinds[seen[frame]].append((frame, instances)); seen[frame] += 1
     for kind, all_ in sorted(kinds.items()):
         counts = [len(i) for _, i in all_]
-        there = []
+        frames = []
         for _, i in all_:
-            place = np.round(i[:, [3, 7, 11]].copy().view(np.float32) * 2).astype(np.int64)
-            there.append({(int(a[14]) | int(a[15]) << 32, *p, int(a[12]) >> 24) for a, p in zip(i, place.tolist())})
-        often = collections.Counter(x for t in there for x in t)
-        gaps = []
-        for x, n in often.items():
-            line = [x in t for t in there]
-            changes = sum(a != b for a, b in zip(line, line[1:]))
-            if changes >= 2:
-                gaps.append((changes, n, x))
-        print(f"list {kind}: {len(all_)} frames, {min(counts)} to {max(counts)} instances; {len(gaps)} come and go more than once")
-        for changes, n, (address, x, y, z, mask) in sorted(gaps, reverse=True)[:12]:
-            print(f"   {address:#x} at {x / 2:.1f} {y / 2:.1f} {z / 2:.1f} mask {mask:#x}: there in {n} of {len(all_)}, {changes} changes")
+            at = i[:, [3, 7, 11]].copy().view(np.float32)
+            own = i[:, 14].astype(np.uint64) | i[:, 15].astype(np.uint64) << np.uint64(32)
+            of = collections.defaultdict(list)
+            for n, address in enumerate(own.tolist()):
+                of[address].append(n)
+            frames.append((at, i[:, 12] >> 24, of))
+        came = collections.defaultdict(list)
+        for f, ((a, am, ao), (b, bm, bo)) in enumerate(zip(frames, frames[1:])):
+            gone, new = [], []
+            for address in ao.keys() | bo.keys():
+                one, two = ao.get(address, []), bo.get(address, [])
+                if len(one) != len(two):
+                    # (Those of the longer list that have no partner in the shorter one, the nearest first.)
+                    short, long, x, y = (one, two, a, b) if len(one) < len(two) else (two, one, b, a)
+                    far = [min((abs(y[n] - x[m]).max() for m in short), default=np.inf) for n in long]
+                    extra = [long[n] for n in np.argsort(far)[::-1][:len(long) - len(short)]]
+                    (new if short is one else gone).extend((n, address) for n in extra)
+            for n, address in gone:
+                near = next((k for k, (m, _) in enumerate(new) if m is not None and abs(b[m] - a[n]).max() < 0.5 and bm[m] == am[n]), None)
+                if near is None:
+                    came[(*np.round(a[n]).astype(int).tolist(), int(am[n]))].append((f + 1, "gone", address))
+                else:
+                    new[near] = (None, 0)
+            for m, address in new:
+                if m is not None:
+                    came[(*np.round(b[m]).astype(int).tolist(), int(bm[m]))].append((f + 1, "there", address))
+        back = {k: v for k, v in came.items() if len({w for _, w, _ in v}) > 1}
+        if came:
+            print(f"list {kind}: {len(all_)} frames, {min(counts)} to {max(counts)} instances; at {len(came)} places one comes or goes, at {len(back)} both")
+        for (x, y, z, mask), v in sorted(back.items(), key=lambda kv: -len(kv[1]))[:12]:
+            print(f"   at {x} {y} {z} mask {mask:#x}: {len(v)} changes: " + ", ".join(f"{f} {w} {a:#x}" for f, w, a in v[:6]))
 
 
 def main() -> None:
