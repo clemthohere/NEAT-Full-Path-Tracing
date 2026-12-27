@@ -1,0 +1,32 @@
+# Places at the walls of rooms with path traced light, by day and at night. Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# The rays' walls stand a little farther into the room than those that are seen, by a finger's breadth or a hand's. Rays began in them, ran up inside
+# the wall and brought in the sky and the lamps next door ("outside", shaders/paths/trace.hlsl). What must be gone:
+#   ceiling, bath       the ceiling mottled blue and white
+#   room                bright lines round the bathroom's door (the green gleam on the ceiling before it is the garden's light through that window)
+#   window              blue blotches on the room's door at the right, a turquoise gleam at its foot
+#   night-bath          bright ledges in the dark: the tub's edge at the left, the shelf, the edge behind the tub
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 24 178 65
+wait 15
+ready 90
+wait 8
+shot ceiling
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 6
+shot bath
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 8
+shot room
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 8
+shot window
+camera -5371.75 3484.93 67.41 -9 178 65
+clock 22:00
+wait 15
+shot night-bath

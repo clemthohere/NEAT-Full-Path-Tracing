@@ -37,6 +37,7 @@
 #                               that throw the shadow of their whole triangles
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
 #   set haze_guides on|off      Ray Reconstruction is told how much of each surface the haze lets through, or only of the surface
+#   set hair_noise on|off       hair is drawn with noise without a pattern, or with the title's, which Ray Reconstruction shows as a net
 #   empty [on|off]              no new pedestrians or traffic. Those who are there stay: put it in front of the first `go`, and the place it goes to
 #                               is empty
 # Whoever sits there can take over at any time: pads, keys and the mouse always reach the title. From the first touch to

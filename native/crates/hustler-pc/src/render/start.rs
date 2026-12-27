@@ -92,6 +92,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     let device = device.clone();
     let folder = folder(places);
+    super::hlsl::keep_in(folder.is_some().then(|| places.pipelines.join("own")));
     prepare::before_play(&device, places);
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));

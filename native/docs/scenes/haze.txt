@@ -1,6 +1,6 @@
 # Dark panes on a glass tower in a hurricane (build 12's test): the guides of DLSS Ray Reconstruction knew the glass, not the haze in front of it
 # (render/clear_air.rs). Some three minutes, by day, with path traced light first and then without.
-#   LARP_RESOLUTION=3840x2160  LARP_SCENE_END=quit
+#   LARP_RESOLUTION=3840x2160  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
 # before- the guides say nothing of the haze, after- they do, as in play. The tower stands behind the truck, at 1460-1545, 450-645 of a 3840 x 2160 picture;
 # -near is that tower alone.
 # What to look for: no dark or blue panes in after-, nor their outlines; before- has them. sr is Super Resolution, which knows no guides: the haze over the

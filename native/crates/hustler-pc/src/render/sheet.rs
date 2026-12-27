@@ -38,8 +38,9 @@ static ANY: AtomicBool = AtomicBool::new(false);
 /// The sheets asked for that are not on the disk yet, nor given up.
 static UNDER_WAY: AtomicU32 = AtomicU32::new(0);
 
-/// A sheet somebody asked for, by what its files' names begin with, until it is written or given up.
-pub(super) struct Wanted(PathBuf);
+/// A sheet somebody asked for, by what its files' names begin with, until it is written or given up. And whether its pictures are wanted: they are
+/// 15 MB each.
+pub(super) struct Wanted(PathBuf, bool);
 
 impl Drop for Wanted {
     fn drop(&mut self) {
@@ -47,10 +48,10 @@ impl Drop for Wanted {
     }
 }
 
-/// Wants a contact sheet: files whose names begin with `path`.
-pub(super) fn ask(path: &Path) {
+/// Wants a contact sheet: files whose names begin with `path`. Without `pictures` only what is said of the textures and the draws.
+pub(super) fn ask(path: &Path, pictures: bool) {
     UNDER_WAY.fetch_add(1, Relaxed);
-    ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(Wanted(path.to_owned()));
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).push(Wanted(path.to_owned(), pictures));
     ANY.store(true, Relaxed);
 }
 
@@ -484,7 +485,7 @@ impl Job {
             name.push(end);
             self.path.0.with_file_name(name)
         };
-        for sheet in 0..sheets {
+        for sheet in 0..if self.path.1 { sheets } else { 0 } {
             let from = sheet * PICTURE as usize;
             let mut pixels = all[from..from + PICTURE as usize].to_vec();
             let first = sheet * (GRID[0] * GRID[1]) as usize;

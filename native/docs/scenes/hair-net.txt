@@ -1,0 +1,52 @@
+# The player's hair from behind in a living street, by day: does Ray Reconstruction show the noise the hair is drawn with as a net of small squares?
+# The world must go on: while it stands still the noise evens out over the frames, and the net with it. 2560x1440, where the net was seen (4K has
+# less of it). Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#
+#   paths-, off-     with path traced light, without
+#   -net             the title's own noise (render/even_noise.rs): the net is there
+#   -1, -2           two seconds apart: another number of the frame, so another place of the net
+#   -film            24 frames at half the size (tools/films.py): does the hair flicker with the one or the other
+#   off-far, -move   from where it was first seen; and while the camera goes round
+empty on
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+set path_tracing normal
+wait 15
+camera -652.87 -184.2 4.1 -4 0
+wait 4
+ready 90
+wait 8
+shot paths-1
+wait 2
+shot paths-2
+set hair_noise off
+wait 4
+shot paths-net-1
+wait 2
+shot paths-net-2
+set hair_noise on
+set path_tracing off
+wait 5
+ready 60
+wait 5
+shot off-1
+wait 2
+shot off-2
+film off-film 24
+wait 3
+set hair_noise off
+wait 4
+shot off-net-1
+wait 2
+shot off-net-2
+film off-net-film 24
+wait 3
+set hair_noise on
+camera -652.87 -185.7 3.9 -6 0
+wait 5
+shot off-far
+fly -651.7 -184.0 4.1 -4 45 4
+wait 1.5
+shot off-move

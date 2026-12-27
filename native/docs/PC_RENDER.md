@@ -789,6 +789,17 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+### Hair's noise for Ray Reconstruction
+
+The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating
+(interleaved gradient noise, `frac(52.98 * frac(0.0671 * x + 0.00584 * y))`, moved by the number of the frame), which its own smoothing over the frames
+evens out. Ray Reconstruction takes it for detail of the scene and enlarges it: a net of small squares over the hair, 3.7 pixels of the finished picture from
+line to line where that is twice the size of what is drawn. A frozen scene hides most of it, so `docs/scenes/hair-net.txt` lets the world go on.
+So the 14 programs that make hair (`larp-shader`'s `emit/even_noise.rs` names them; `shaders/replace/2d0cace65bc05bb2.pixel.hlsl` is one written by hand)
+have another noise beside the title's: a hash of the pixel, moved on by the golden ratio from frame to frame (`shaders/replace/rr_noise.hlsli`). They take it
+while a word of ours is not 0 (`render/even_noise.rs`), which is while Ray Reconstruction makes the picture. Thousands of other programs use the title's
+noise too, to fade things out or for single rays; no net was seen of theirs. `set hair_noise off` in a scene is the title's way, `LARP_HAIR_NOISE=0` always.
+
 ### The light from all around
 
 Light that comes from everywhere (`2dc364df5d3278b8` takes it from the title's probes, `117143a278e9a631` says how much a pixel sees of what is around it)
@@ -1045,7 +1056,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 * The scene runner's `shot` also asks for a contact sheet, once its picture is written (`sheet.rs`; it holds the game up for a second or two, and after
   more than a second DLSS begins anew: a picture of the first frames after that has every second column without samples of its own): `<shot>-targets1.bmp` and on, every texture we draw into in a tile of 320 x
   180 with its number, and `<shot>-targets.txt` with size, format, least, greatest and mean value and texels that are no numbers. The first
-  tile that is wrong names the pass to look at.
+  tile that is wrong names the pass to look at. A shot's files come to some 90 MB, 75 of them the pictures of the targets. `LARP_SCENE_SHEETS=lists` leaves those
+  out, `none` the whole sheet, and then the game is not held up either. Whoever tests all day and looks at the shots alone should say so, for the disk's sake.
 
 * Scenes (`docs/scenes/test-spot.txt`): `camera X Y Z PITCH HEADING` takes the picture from a camera of the scene's own, so that two builds or
   this renderer and the old path can be compared texel by texel; `ready S` waits until every pipeline asked for is made. The title's idle camera is
@@ -1083,6 +1095,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
+| `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `LARP_PC_RENDER_MICROMAPS=0` | the card is not told where leaves and fences have holes: rays ask the program at each |

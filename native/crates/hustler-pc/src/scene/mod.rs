@@ -17,6 +17,9 @@
 //! `LARP_SCENE_SHOTS`, else the folder of `LARP_LOG_FILE`, else a `scenes`
 //! folder beside the title's temp folder.
 //!
+//! With each shot goes a contact sheet ([`crate::render::contact_sheet`]), some 90 MB in files. Who only wants the pictures says
+//! `LARP_SCENE_SHEETS=none`, and who reads the lists of draws alone `lists`: that leaves out the pictures of the targets, nine tenths of it.
+//!
 //! `LARP_SCENE_END=quit` ends the title after the last step (as on a close);
 //! the default, `stay`, lets the run go on with the world as it was before the
 //! scene's holds.
@@ -90,6 +93,7 @@ const DOTS: &str = "dots";
 const RAW_SHADOWS: &str = "raw_shadows";
 const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
+const HAIR_NOISE: &str = "hair_noise";
 
 /// The keys a scene can press, by name.
 const KEYS: [(&str, u8); 12] = [
@@ -347,7 +351,12 @@ impl Pictures for Screen {
     }
 
     fn sheet(&mut self, path: &Path) {
-        crate::render::contact_sheet(path);
+        // (What `LARP_PC_RENDER_LOOK` asks for comes with the lists.)
+        let looks = std::env::var_os("LARP_PC_RENDER_LOOK").is_some_and(|v| !v.is_empty());
+        match larp_core::switch::word("LARP_SCENE_SHEETS", &["all", "lists", "none"]) {
+            Some("none") if !looks => {}
+            which => crate::render::contact_sheet(path, !matches!(which, Some("lists" | "none"))),
+        }
     }
 
     fn sheet_under_way(&self) -> bool {
@@ -476,6 +485,7 @@ impl Scene {
             let _ = crate::render::raw_shadows::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
             let _ = crate::render::clear_air::try_out("on");
+            let _ = crate::render::even_noise::try_out("on");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
@@ -559,6 +569,7 @@ impl Scene {
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
+                                HAIR_NOISE => crate::render::even_noise::try_out(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
                             if let Err(why) = tried {
@@ -1197,6 +1208,7 @@ mod tests {
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
                     _ => None,
