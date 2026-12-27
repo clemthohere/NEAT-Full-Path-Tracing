@@ -1,6 +1,7 @@
 // d9978c76c746d809 | 8x8 indirect tile gather and resolve.
 // SSA numbers follow the reference DXIL. Keep the candidate loop bounds,
 // LDS rendezvous, ordered comparisons and the original non-fast operations.
+// What is ours and not the title's: "nearFromFar", and which samples the near layer takes (v1444).
 // 64 root DWORDs: 12 user, 10 CBV, 14 raw SRV, 27 typed SRV, one UAV table.
 // b0[1].w is the group base. b0[2].x packs the 2-bit biases for t128..134.
 cbuffer UserData : register(b0) { uint4 b0[3]; };
@@ -93,6 +94,47 @@ float tapMask(float depth, float r, float g, float b, float center, float scale,
     precise bool farSide = (limit < center) && !(limit >= depth);
     precise bool dark = r < 0.05f && g < 0.05f && b < 0.05f;
     return (nearDepth || farSide || dark) ? 1.0f : 0.0f;
+}
+
+// Not the title's. The haze before a clear thing at "a" that none of the half-size pixels around it was marched to: each has a drop of rain before the glass,
+// and the title took the haze before the best of those drops, next to none. Around the streaks of rain a tower's panes stood dark in the haze. Here it is
+// worked out from what each of them knows, the haze up to its drop (or the eye) and up to what stands there, as if it were even between the two. Most often
+// the glass is what stands there, or close to it.
+void nearFromFar(int2 middle, float2 size, float a, float exposure, inout float r, inout float g, inout float b, inout float tr, inout float tg, inout float tb)
+{
+    float3 light = 0.0f, through = 0.0f;
+    float total = 0.0f;
+    [loop] for (uint i = 0u; i < 9u; i++)
+    {
+        int2 beside = int2(i % 3u, i / 3u) - 1;
+        int3 at = int3(middle + beside, 0);
+        if (any(at.xy < 0) || any(float2(at.xy) >= size)) continue;
+        float end = t6.Load(at).y, drop = t2.Load(at).x;
+        if (!(end > 0.0f)) continue;
+        float3 endThrough = t7.Load(at).xyz, endLight = exposure * t8.Load(at).xyz;
+        float from = 0.0f;
+        float3 fromThrough = 1.0f, fromLight = 0.0f;
+        if (drop < min(a, end)) // (never for none)
+        {
+            from = drop;
+            fromThrough = t0.Load(at).xyz;
+            fromLight = exposure * t1.Load(at).xyz;
+        }
+        float share = saturate((a - from) / max(end - from, 1e-3f));
+        float3 all_ = clamp(endThrough / max(fromThrough, 1e-4f), 1e-4f, 1.0f);
+        float3 some = pow(all_, share);
+        float3 shone = select(all_ < 0.999f, (1.0f - some) / max(1.0f - all_, 1e-4f), share.xxx);
+        float reach = 1.0f + length(float2(beside));
+        float weight = 1.0f / (reach * reach * reach * reach * (1.0f + abs(end - a) / a));
+        light += weight * (fromLight + max(endLight - fromLight, 0.0f) * shone);
+        through += weight * (fromThrough * some);
+        total += weight;
+    }
+    if (!(total > 0.0f)) return;
+    light /= total;
+    through /= total;
+    r = light.x; g = light.y; b = light.z;
+    tr = through.x; tg = through.y; tb = through.z;
 }
 
 [numthreads(8, 8, 1)]
@@ -2166,12 +2208,15 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
     }
     // Gather and resolve the surviving samples.
     precise bool v1443 = 0.0f < v1305;
-    bool v1444 = v1443 && v1076;
+    // (Not the title's: the pixel its half-size one stands for takes the best sample as it is. Where that is of a drop before the glass, the alike ones around it.)
+    float ownDepth = t2.Load(int3(v53, v54, 0u)).x;
+    bool ownAlike = 0.0f < mad(v372, abs(ownDepth - v1116) / ownDepth, 1.0f);
+    bool v1444 = v1443 && (v1076 || !(v1111 || ownAlike));
     precise float v1445 = 1.0f / v1305;
     precise float v1446 = v1303 * v1445;
     precise bool v1447 = v1303 == 0.0f;
     float v1448 = v1447 ? 0.0f : v1446;
-    float v1449 = v1444 ? v1448 : v1285;
+    float v1449 = v1444 ? v1448 : v1285; // the near layer's light, with v1453 and v1457; what is let through before it: v1461, v1465, v1469
     precise float v1450 = v1302 * v1445;
     precise bool v1451 = v1302 == 0.0f;
     float v1452 = v1451 ? 0.0f : v1450;
@@ -2192,6 +2237,10 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
     precise bool v1467 = v1298 == 0.0f;
     float v1468 = v1467 ? 0.0f : v1466;
     float v1469 = v1444 ? v1468 : v1281;
+    [branch] if (!v1111 && !v1443)
+    {
+        nearFromFar(int2(v53, v54), float2(v360, v361), v1116, exposure.x, v1449, v1453, v1457, v1461, v1465, v1469);
+    }
     float v1470 = v1073 + v83;
     float v1471 = v1074 + v82;
     precise bool v1472 = 1.0f > v1470;

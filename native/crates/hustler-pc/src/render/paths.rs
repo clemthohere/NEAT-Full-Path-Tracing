@@ -408,6 +408,8 @@ pub(crate) enum Role {
     MirrorTiles,
     /// The last pass over the lamps that shine in the haze.
     Haze,
+    /// The last of the passes that march through the haze: each fills the columns of its kind of tiles in the volume of the haze's light.
+    HazeSlices,
     /// The last pass over what glass and water mirror.
     Glass,
     Water,
@@ -453,6 +455,8 @@ impl Role {
             0xb538_852f_58c9_9307 => ProbePlaces,
             0x2cc4_c197_ee29_e291 => MirrorTiles,
             0x9c15_f00b_c280_65f6 => Haze,
+            // (Its kinds run from 31 down to this one, 0.)
+            0xc7fe_ccae_4e01_e454 => HazeSlices,
             0x3499_2f2b_65a7_89a5 => Glass,
             0x9a33_a94e_2820_9a2f => Water,
             0x39f0_e9ae_b156_a61c
