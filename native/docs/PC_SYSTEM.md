@@ -255,7 +255,10 @@ never asked for.
 Unpacking a texture takes longer than reading it. `<cache>/dstorage/data.bin` and `index.bin` keep them as they are once unpacked, by file (name, size,
 time), place and format; both files begin with a sum over the unpacking code, and another sum empties them. The layout is that of the versions
 before, so their folders are still good. Data goes first and the entry behind it, each with a sum: a run that ends in the middle costs at most what it
-was writing. At most 8 GB (`LARP_DSTORAGE_CACHE_GB`; 0 = none).
+was writing. At most 8 GB (`LARP_DSTORAGE_CACHE_GB`); with less than there is the end is cut off, and with 0 both files go.
+
+What is there stays: when it is full, nothing new is taken, for whoever goes through all of the city again and again would have it all written again and
+again. But when more than half of it is of files that have another length or time by now, whose keys nobody asks for any more, it starts anew.
 
 A file that grows by little at a time gets its room from Windows in as many small pieces, and once a month Windows tidies such files up: it writes them all once
 more. So `system/room.rs` asks for room 128 MB at a time, which writes nothing, and gives back what is over when the file is closed.

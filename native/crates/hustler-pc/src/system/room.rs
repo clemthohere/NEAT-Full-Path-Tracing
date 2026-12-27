@@ -1,13 +1,32 @@
-//! Room on the disk for a file that grows for long (docs/PC_SYSTEM.md, "Files").
+//! What files that grow from run to run have in common (docs/PC_SYSTEM.md, "Files"): how they begin, and room on the disk.
 //!
 //! Where little is added again and again, Windows gives a file its room in as many pieces, between those of the others that grow at the same time: 12
 //! for every 24 MiB of compiled pipelines. Once a month it tidies such files up, and writes all of what is in small pieces once more for that. So room is
 //! asked for ahead, a large piece at a time: that writes nothing, and what is over goes back when the file is closed.
 use std::fs::File;
-use std::os::windows::fs::MetadataExt;
+use std::io;
+use std::os::windows::fs::{FileExt, MetadataExt};
 use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Storage::FileSystem::{FILE_ALLOCATION_INFO, FILE_ATTRIBUTE_SPARSE_FILE, FileAllocationInfo, SetFileInformationByHandle};
+
+use super::Patience;
+
+/// Whether a file begins with these bytes, which say what it is of use for: with others, or where it is shorter, it starts anew. An error: it cannot be
+/// read just now, so nobody knows, and it has to stay as it is.
+pub(crate) fn begins(file: &File, with: &[u8], patience: &Patience) -> io::Result<bool> {
+    let read = || {
+        let (mut have, mut done) = (vec![0; with.len()], 0);
+        while done < have.len() {
+            match file.seek_read(&mut have[done..], done as u64)? {
+                0 => return Ok(false),
+                n => done += n,
+            }
+        }
+        Ok(have == with)
+    };
+    patience.with(read)
+}
 
 /// (Windows leaves pieces of 64 MiB and more where they are when it tidies up.)
 const PIECE: u64 = 128 << 20;
@@ -51,7 +70,7 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::windows::fs::FileExt;
+    use std::time::Duration;
     use windows_sys::Win32::Storage::FileSystem::{FILE_STANDARD_INFO, FileStandardInfo, GetFileInformationByHandleEx};
 
     /// The room it has and how long it is.
@@ -61,6 +80,20 @@ mod tests {
         let ok = unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), FileStandardInfo, (&raw mut is).cast(), size_of_val(&is) as u32) };
         assert_ne!(ok, 0);
         [is.AllocationSize as u64, is.EndOfFile as u64]
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_one_that_begins_otherwise() {
+        let path = std::env::temp_dir().join(format!("hustler_pc_begins-{}.bin", std::process::id()));
+        std::fs::write(&path, b"mark and more").unwrap();
+        let file = File::open(&path).unwrap();
+        let begins = |file: &File, with: &[u8]| begins(file, with, &Patience::of(Duration::from_millis(50)));
+        assert!(begins(&file, b"mark").unwrap() && begins(&file, b"mark and more").unwrap());
+        assert!(!begins(&file, b"other").unwrap() && !begins(&file, b"mark and more than that").unwrap());
+        // (A handle that is only for writing.)
+        assert!(begins(&File::options().write(true).open(&path).unwrap(), b"mark").is_err());
+        drop(file);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

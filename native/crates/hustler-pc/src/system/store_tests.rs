@@ -29,7 +29,7 @@ fn what_is_kept_is_there_the_next_time() {
     let folder = Folder::new("kept");
     let most = 1 << 20;
     {
-        let store = Store::open(&folder.0, most).unwrap();
+        let store = Store::open(&folder.0, most, &|_| None).unwrap();
         assert!(!there(&store, 1, 1000));
         store.write(&[new(1, 1000), new(2, 70_000), new(1, 1000)]).unwrap();
         store.write(&[new(3, 0), new(2, 70_000)]).unwrap();
@@ -38,7 +38,7 @@ fn what_is_kept_is_there_the_next_time() {
         // Another name, or too little room: not that one.
         assert_eq!(store.get(&key(2), "g:\\2.x", &mut [0; 100], &mut Vec::new()), None);
     }
-    let store = Store::open(&folder.0, most).unwrap();
+    let store = Store::open(&folder.0, most, &|_| None).unwrap();
     assert!(there(&store, 1, 1000) && there(&store, 2, 70_000) && there(&store, 3, 0));
     assert_eq!(store.get(&key(1), "g:\\other", &mut [0; 1000], &mut Vec::new()), None);
     // No more than it may have.
@@ -51,14 +51,14 @@ fn what_is_kept_is_there_the_next_time() {
 fn a_torn_end_is_cut_off() {
     let folder = Folder::new("torn");
     let sizes = |folder: &Folder| ["data.bin", "index.bin"].map(|name| std::fs::metadata(folder.0.join(name)).unwrap().len());
-    Store::open(&folder.0, 1 << 30).unwrap().write(&[new(1, 1000), new(2, 2000)]).unwrap();
+    Store::open(&folder.0, 1 << 30, &|_| None).unwrap().write(&[new(1, 1000), new(2, 2000)]).unwrap();
     let whole = sizes(&folder);
     // Bytes of a third texture without its entry, and half an entry.
     for (name, more) in [("data.bin", 777), ("index.bin", 30)] {
         use std::io::Write;
         OpenOptions::new().append(true).open(folder.0.join(name)).unwrap().write_all(&vec![9; more]).unwrap();
     }
-    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
     assert!(sizes(&folder) == whole && there(&store, 1, 1000) && there(&store, 2, 2000));
     store.write(&[new(3, 3000)]).unwrap();
     drop(store);
@@ -66,11 +66,11 @@ fn a_torn_end_is_cut_off() {
     let data = OpenOptions::new().write(true).open(folder.0.join("data.bin")).unwrap();
     data.set_len(sizes(&folder)[0] - 1).unwrap();
     drop(data);
-    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
     assert!(there(&store, 1, 1000) && there(&store, 2, 2000) && !there(&store, 3, 3000));
     store.write(&[new(3, 3000), new(4, 4000)]).unwrap();
     drop(store);
-    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
     assert!((1..=4).all(|i| there(&store, i, i as usize * 1000)));
 }
 
@@ -78,7 +78,7 @@ fn a_torn_end_is_cut_off() {
 #[test]
 fn wrong_bytes_are_found() {
     let folder = Folder::new("wrong");
-    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
     store.write(&[new(1, 1000), new(2, 2000)]).unwrap();
     let place = store.known.read().unwrap()[&key(1)];
     write_at(&lock(&store.files).data, &[!bytes(1000, 1)[500]], place.at + place.all() as u64 - 500).unwrap();
@@ -86,7 +86,7 @@ fn wrong_bytes_are_found() {
     store.write(&[new(1, 1000)]).unwrap();
     assert!(there(&store, 1, 1000));
     drop(store);
-    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
     assert!(there(&store, 1, 1000) && there(&store, 2, 2000));
 }
 
@@ -94,22 +94,91 @@ fn wrong_bytes_are_found() {
 #[test]
 fn another_beginning_starts_anew() {
     let folder = Folder::new("anew");
-    Store::open(&folder.0, 1 << 30).unwrap().write(&[new(1, 1000)]).unwrap();
+    Store::open(&folder.0, 1 << 30, &|_| None).unwrap().write(&[new(1, 1000)]).unwrap();
     let index = OpenOptions::new().write(true).open(folder.0.join("index.bin")).unwrap();
     write_at(&index, &[1], 20).unwrap();
     drop(index);
-    let store = Store::open(&folder.0, 1 << 30).unwrap();
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
     assert!(!there(&store, 1, 1000));
     assert_eq!(lock(&store.files).ends, [START as u64; 2]);
     store.write(&[new(1, 1000)]).unwrap();
     assert!(there(&store, 1, 1000));
 }
 
+/// Where there is to be less than there is, the first ones stay, and nothing is written for that.
+#[test]
+fn a_lower_limit_cuts_the_end_off() {
+    let folder = Folder::new("lower");
+    let open = |most| Store::open(&folder.0, most, &|_| None).unwrap();
+    let sizes = || ["data.bin", "index.bin"].map(|name| std::fs::metadata(folder.0.join(name)).unwrap().len());
+    open(1 << 30).write(&[new(1, 1000), new(2, 70_000), new(3, 500), new(4, 10)]).unwrap();
+    let store = open(60_000);
+    // (The third would fit, but it lies behind the second.)
+    assert!(there(&store, 1, 1000) && !there(&store, 2, 70_000) && !there(&store, 3, 500));
+    assert_eq!(sizes(), [START + HEAD + "g:\\1.x".len() + 1000, START + ENTRY].map(|n| n as u64));
+    store.write(&[new(3, 500)]).unwrap();
+    drop(store);
+    let store = open(60_000);
+    assert!(there(&store, 1, 1000) && there(&store, 3, 500));
+    drop(store);
+    // None at all: both files go, and that there is none is no matter.
+    Store::remove(&folder.0);
+    Store::remove(&folder.0);
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
+}
+
+/// What does not fit is not even copied.
+#[test]
+fn a_full_store_takes_nothing_more() {
+    let folder = Folder::new("full");
+    let store = Store::open(&folder.0, 10_000, &|_| None).unwrap();
+    let waits = || lock(&store.queue).bytes;
+    store.keep(key(1), "g:\\1.x", &[0; 10_000]);
+    assert_eq!(waits(), 0);
+    store.keep(key(1), "g:\\1.x", &[0; 9000]);
+    assert_eq!(waits(), 9000);
+    store.write(&[new(1, 9000)]).unwrap();
+    store.keep(key(2), "g:\\2.x", &[0; 900]);
+    assert_eq!(waits(), 9000);
+    store.keep(key(3), "g:\\3.x", &[0; 100]);
+    assert_eq!(waits(), 9100);
+}
+
+/// Files that were put there anew have other keys: when that is most of it, it starts anew, and not for less or where nobody can say.
+#[test]
+fn textures_of_files_that_are_others_go() {
+    let folder = Folder::new("others");
+    let of = |file: &str, time: u64, i: u32| {
+        let mut key = key(i);
+        let name = file.bytes().map(u64::from).sum::<u64>();
+        [name, 5000, time].iter().zip(key.0.chunks_exact_mut(8)).for_each(|(n, to)| to.copy_from_slice(&n.to_le_bytes()));
+        key.0[24..28].copy_from_slice(&i.to_le_bytes());
+        New { key, name: file.into(), bytes: bytes(1000, i) }
+    };
+    let (one, two) = ("g:\\one.x", "g:\\two.x");
+    let all = [of(one, 7, 1), of(one, 7, 2), of(two, 7, 3), of(two, 7, 4), of(two, 7, 5)];
+    Store::open(&folder.0, 1 << 30, &|_| None).unwrap().write(&all).unwrap();
+    let kept = |is_now: IsNow| {
+        let store = Store::open(&folder.0, 1 << 30, is_now).unwrap();
+        let known = store.known.read().unwrap().len();
+        known
+    };
+    assert_eq!(kept(&|name| Some([5000, if name == one { 8 } else { 7 }])), 5, "two of five");
+    assert_eq!(kept(&|name| (name == one).then_some([5000, 7])), 5, "one of them is not there just now");
+    assert_eq!(kept(&|name| Some([if name == two { 5001 } else { 5000 }, 7])), 0, "three of five");
+    let store = Store::open(&folder.0, 1 << 30, &|_| None).unwrap();
+    assert_eq!(lock(&store.files).ends, [START as u64; 2]);
+    // The file as it was and as it is now: the one is of use.
+    store.write(&[of(one, 7, 1), of(one, 8, 2), of(one, 8, 3)]).unwrap();
+    drop(store);
+    assert_eq!(kept(&|_| Some([5000, 8])), 3);
+}
+
 /// What the thread that writes is given it writes, and the count of what waits goes down again.
 #[test]
 fn what_is_handed_over_is_written() {
     let folder = Folder::new("handed");
-    let store: &'static Store = Box::leak(Box::new(Store::open(&folder.0, 1 << 30).unwrap()));
+    let store: &'static Store = Box::leak(Box::new(Store::open(&folder.0, 1 << 30, &|_| None).unwrap()));
     std::thread::spawn(|| store.work());
     for i in 1..50 {
         store.keep(key(i), &format!("g:\\{i}.x"), &bytes(i as usize * 100, i));

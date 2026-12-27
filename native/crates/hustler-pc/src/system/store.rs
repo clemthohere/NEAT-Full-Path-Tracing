@@ -4,7 +4,10 @@
 //! Two files. `data.bin` has them one behind the other, each with a head: a mark, the length of the file's name, what was asked for ([`Key`]),
 //! the name. `index.bin` has an entry of a fixed size for each: the key, where it begins, three lengths and sums, and a sum over the entry. It is
 //! written behind the data, so whatever the program was doing when it ended, an entry is whole or it is none. Both begin with sixteen letters and
-//! a sum over the unpacking code and its tables: with another one, they start anew.
+//! a sum over the unpacking code and its tables: with another one, they start anew. So they do when most of it is of files that are others by now.
+//!
+//! When there is as much as there may be, nothing takes the place of anything: whoever goes through all of the city again and again would have it all
+//! written again and again, and that wears a drive out. What is not there is unpacked each time.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::OpenOptions;
@@ -12,7 +15,7 @@ use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
@@ -20,7 +23,7 @@ use larp_formats::bcpack;
 use zlib_rs::crc32::crc32;
 
 use super::files::File;
-use super::{Patience, Room};
+use super::{Patience, Room, begins};
 use super::saves::roomy;
 
 const LETTERS: &[u8; 16] = b"larp dstorage\0\0\0";
@@ -51,6 +54,11 @@ impl Key {
             place.copy_from_slice(&word.to_le_bytes());
         }
         Key(key)
+    }
+
+    /// What it says of the file: its name's sum, how long it was and when it was written.
+    fn file(&self) -> [u64; 3] {
+        [0, 8, 16].map(|at| u64::from_le_bytes(self.0[at..at + 8].try_into().expect("eight bytes")))
     }
 }
 
@@ -127,6 +135,9 @@ pub(super) struct Store {
     most: u64,
     folder: PathBuf,
     new: AtomicU64,
+    /// So many bytes more, and whether it was said that this is not enough.
+    left: AtomicU64,
+    full: AtomicBool,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -161,9 +172,41 @@ fn write_at(file: &std::fs::File, mut bytes: &[u8], mut at: u64) -> io::Result<(
     Ok(())
 }
 
+/// How long a file is and when it was written, by its name; nothing: nobody can say.
+type IsNow<'a> = &'a dyn Fn(&str) -> Option<[u64; 2]>;
+
+/// How many bytes are of files that are others by now: those keys nobody asks for again.
+fn of_others(data: &std::fs::File, known: &HashMap<Key, Place>, is_now: IsNow) -> u64 {
+    // (One of each file's, for its name, and how much there is of it.)
+    let mut files: HashMap<[u64; 3], (&Key, &Place, u64)> = HashMap::new();
+    for (key, place) in known {
+        files.entry(key.file()).or_insert((key, place, 0)).2 += place.all() as u64;
+    }
+    let other = |key: &Key, place: &Place| {
+        let mut head = vec![0; HEAD + (place.name as usize).min(1 << 15)];
+        let read = matches!(data.seek_read(&mut head, place.at), Ok(n) if n == head.len());
+        let name = std::str::from_utf8(&head[HEAD..]).ok().filter(|name| read && head == place.head(key, name));
+        name.and_then(is_now).is_some_and(|now| now != key.file()[1..])
+    };
+    files.values().filter(|(key, place, _)| other(key, place)).map(|(.., bytes)| bytes).sum()
+}
+
 impl Store {
+    /// Deletes the one in this folder.
+    pub(super) fn remove(folder: &Path) {
+        for name in ["index.bin", "data.bin"] {
+            let path = folder.join(name);
+            let bytes = path.metadata().map_or(0, |m| m.len());
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!("files: no unpacked textures are to be kept: {} is deleted, {} MiB", path.display(), bytes >> 20),
+                Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+                Err(why) => tracing::warn!("files: {} cannot be deleted: {why}", path.display()),
+            }
+        }
+    }
+
     /// The one in this folder, with at most so many bytes of data.
-    pub(super) fn open(folder: &Path, most: u64) -> io::Result<Store> {
+    pub(super) fn open(folder: &Path, most: u64, is_now: IsNow) -> io::Result<Store> {
         std::fs::create_dir_all(folder)?;
         const SHARE_READ: u32 = 1;
         // (No second program writes to it. Who only looks at it is soon through.)
@@ -172,31 +215,44 @@ impl Store {
         let open = |name: &str| patience.with(|| file(name));
         let (data, index) = (open("data.bin")?, open("index.bin")?);
         let path: Vec<u16> = folder.join("data.bin").as_os_str().encode_wide().chain([0]).collect();
-        let begin = |file: &std::fs::File| {
-            let mut found = [0; START];
-            matches!(file.seek_read(&mut found, 0), Ok(START)) && found == start()
-        };
+        let start = start();
         let mut known = HashMap::new();
         let mut ends = [START as u64; 2];
-        if begin(&data) && begin(&index) {
+        let mut anew = !(begins(&data, &start, &patience)? && begins(&index, &start, &patience)?);
+        if !anew {
             let (there, entries) = (data.metadata()?.len(), std::fs::read(folder.join("index.bin"))?);
-            let whole = (entries.len() - START) / ENTRY;
-            for (key, place) in entries[START..].chunks_exact(ENTRY).filter_map(Place::of) {
-                let end = place.at.saturating_add(place.all() as u64);
-                if place.at >= START as u64 && end <= there {
-                    // (A later one of the same key was written because there was something wrong with the first.)
-                    known.insert(key, place);
-                    ends[0] = ends[0].max(end);
+            let mut whole = 0;
+            for entry in entries[START..].chunks_exact(ENTRY) {
+                if let Some((key, place)) = Place::of(entry) {
+                    let end = place.at.saturating_add(place.all() as u64);
+                    // (There may be less than in the last run: the first ones stay.)
+                    if end > most && end <= there {
+                        break;
+                    }
+                    if place.at >= START as u64 && end <= there {
+                        // (A later one of the same key was written because there was something wrong with the first.)
+                        known.insert(key, place);
+                        ends[0] = ends[0].max(end);
+                    }
                 }
+                whole += 1;
             }
             ends[1] = (START + whole * ENTRY) as u64;
-        } else {
-            for file in [&data, &index] {
-                file.set_len(0)?;
-                write_at(file, &start(), 0)?;
+            let (gone, all) = (of_others(&data, &known, is_now), known.values().map(|place| place.all() as u64).sum::<u64>());
+            if gone > all / 2 {
+                tracing::info!("files: {} of {} MiB of unpacked textures are of files that are others by now: they are kept anew", gone >> 20, all >> 20);
+                anew = true;
             }
         }
-        // (What the last run did not finish goes.)
+        if anew {
+            known.clear();
+            ends = [START as u64; 2];
+            for file in [&data, &index] {
+                file.set_len(0)?;
+                write_at(file, &start, 0)?;
+            }
+        }
+        // (What the last run did not finish goes, and what is too much.)
         for (file, end) in [(&data, ends[0]), (&index, ends[1])] {
             if file.metadata()?.len() > end {
                 file.set_len(end)?;
@@ -212,6 +268,8 @@ impl Store {
             most,
             folder: folder.to_owned(),
             new: AtomicU64::new(0),
+            left: AtomicU64::new(most.saturating_sub(ends[0])),
+            full: AtomicBool::new(false),
         })
     }
 
@@ -238,6 +296,13 @@ impl Store {
 
     /// Keeps these for the next time, if there is time to write them.
     pub(super) fn keep(&self, key: Key, name: &str, bytes: &[u8]) {
+        if (HEAD + name.len() + bytes.len()) as u64 > self.left.load(Relaxed) {
+            if !self.full.swap(true, Relaxed) {
+                let most = self.most >> 20;
+                tracing::info!("files: unpacked textures have the {most} MiB they may (LARP_DSTORAGE_CACHE_GB): what is not among them is unpacked each time");
+            }
+            return;
+        }
         {
             let mut queue = lock(&self.queue);
             if queue.bytes + bytes.len() > WAITING {
@@ -295,6 +360,7 @@ impl Store {
         }
         write_at(index, &entries, ends[1])?;
         *ends = [end, ends[1] + entries.len() as u64];
+        self.left.store(self.most.saturating_sub(end), Relaxed);
         self.new.fetch_add(places.len() as u64, Relaxed);
         self.known.write().unwrap_or_else(|e| e.into_inner()).extend(places);
         Ok(())
