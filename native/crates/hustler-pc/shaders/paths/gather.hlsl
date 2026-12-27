@@ -107,10 +107,8 @@ void gbufferFull(uint3 id : SV_DispatchThreadID)
 
 #ifdef PAINT
 // Car paint and wet things have two surfaces: the normals' picture is of what
-// lies under (its last channel: 7 bits of roughness), "layer" of the varnish or
-// the water on it. The title marks them with 8; leaves too, which its own
-// stencil tells apart (8 there: lets light through).
-Texture2D<uint4> sorts : register(t7, space2);
+// lies under (its last channel: 7 bits of roughness), "layer" of the varnish,
+// the water or the sheen of cloth on it. The title marks them with 8.
 #ifdef GATHER_B
 Texture2D<uint4> kinds : register(t20, space2);
 Texture2D<float4> layer : register(t22, space2);
@@ -123,7 +121,7 @@ void paint(uint3 id : SV_DispatchThreadID)
 {
     uint2 f = world.Load2(16);
     if (any(id.xy >= f.xy) || f.x * f.y > PIXELS) return;
-    if ((kinds.Load(int3(id.xy, 0)).y & 8u) == 0u || (sorts.Load(int3(id.xy, 0)).y & 8u)) return;
+    if ((kinds.Load(int3(id.xy, 0)).y & 8u) == 0u) return;
     float4 t = layer.Load(int3(id.xy, 0));
     uint3 n = uint3(255.0 * t.xyz + 0.5);
     uint at = OFF_FG + (id.y * f.x + id.x) * 16u + 8u;

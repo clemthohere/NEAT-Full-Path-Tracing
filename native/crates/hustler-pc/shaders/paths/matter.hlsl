@@ -3,7 +3,7 @@
 // (f0c91b4d2578f5bf), after it: which way the threads of satin and the grain of
 // brushed metal run, before the title forgets it. Its shading alone reads it
 // later, for lamps and mirrors that ours stand in for. And how much light
-// comes through from behind: lampshades, frosted glass, thin cloth.
+// comes through from behind: leaves, curtains, lampshades, frosted glass, thin cloth.
 #include "shared.hlsli"
 RWByteAddressBuffer worldBytes : register(u247, space1);
 #include "bounds.hlsli"
@@ -11,6 +11,7 @@ Texture2D<float4> sorts : register(t6, space2);
 Texture2D<float4> normals : register(t10, space2);
 Texture2D<float4> more : register(t14, space2);
 Texture2D<float4> shines : register(t11, space2);
+Texture2D<float4> whose : register(t12, space2); // the title's stencil: 3 plants
 Texture2D<float4> beside : register(t13, space2);
 
 [numthreads(8, 8, 1)]
@@ -20,15 +21,21 @@ void matter(uint3 id : SV_DispatchThreadID)
     if (world.Load(4) != MAGIC || any(id.xy >= f) || f.x * f.y > PIXELS) return;
     uint kind = uint(255.0 * sorts.Load(int3(id.xy, 0)).w) & 31u, v = 0u;
     bool woven = kind == 2u || kind == 13u || kind == 18u || kind == 19u, velvet = kind == 7u || kind == 18u || kind == 19u || kind == 20u;
-    // As the title's own gather of the light around has it (940c2635dc1312f4).
-    // Leaves are not in it, 5 and 27: theirs has a picture of its own.
+    // As the title's own gather of the light around has it (940c2635dc1312f4). 5 and 27 are leaves, but
+    // curtains too.
     float through = 0.0;
-    if ((1u << kind) & 0x1014189Cu) through = saturate((1.0 - beside.Load(int3(id.xy, 0)).y) * shines.Load(int3(id.xy, 0)).w);
+    if ((1u << kind) & 0x181418BCu)
+    {
+        float layer = shines.Load(int3(id.xy, 0)).w;
+        if (kind == 27u) layer = float(uint(255.0 * layer) >> 4) / 15.0;
+        through = saturate((1.0 - beside.Load(int3(id.xy, 0)).y) * layer);
+    }
     uint thin = uint(through * 63.0 + 0.5);
-    // Thick curtains and the like have their colour in the light that comes through ("throughCloth").
+    // Cloth whose threads show has its colour in the light that comes through ("throughCloth").
     bool cloth = kind == 19u;
     if (cloth) thin = uint(saturate(shines.Load(int3(id.xy, 0)).w) * 31.0 + 0.5) | (uint(255.0 * more.Load(int3(id.xy, 0)).w) >> 7) << 5;
     if (woven || velvet || thin) v = (velvet ? STUFF_VELVET : 0u) | ((world.Load(0) + 1u) & 7u) << 23 | 32u << 16 | thin << 26;
+    if ((kind == 5u || kind == 27u) && thin && (asuint(whose.Load(int3(id.xy, 0)).y) & 7u) == 3u) v |= STUFF_PLANT;
     if (kind == 7u)
     {
         uint3 c = uint3(saturate(more.Load(int3(id.xy, 0)).xyz) * float3(31.0, 63.0, 31.0) + 0.5);
@@ -62,7 +69,7 @@ void matter(uint3 id : SV_DispatchThreadID)
     world.Store(stuffAt(id.y * f.x + id.x), v);
     // For the log.
     uint2 sum = uint2(WaveActiveCountBits(woven), WaveActiveCountBits(velvet));
-    uint unused, thins = WaveActiveCountBits(cloth || thin > 3u);
+    uint unused, thins = WaveActiveCountBits(cloth || thin > 5u);
     if (WaveIsFirstLane())
     {
         if (thins) world.InterlockedAdd(OFF_PATH + 560u, thins, unused);
