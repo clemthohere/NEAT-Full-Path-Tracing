@@ -260,7 +260,10 @@ impl Tex {
             });
         }
         if f == 0 {
-            f = self.format;
+            // A view that names no format has the texture's as the title made it. That is not the one it has here where it is an sRGB one that
+            // shaders write (Nerr 7c50a66, GPL-3.0-or-later).
+            let titles = pc_format(self.title.format);
+            f = if self.flags & UNORDERED != 0 && SRGB.iter().any(|&(srgb, _)| srgb == titles) { titles } else { self.format };
         }
         if unordered && let Some(&(_, plain)) = SRGB.iter().find(|&&(s, _)| s == f) {
             f = plain;
@@ -1138,6 +1141,19 @@ mod tests {
         assert_eq!([&c.made, &c.again].map(|n| n.load(Relaxed)), [3, 1]);
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
+    #[test]
+    fn an_srgb_texture_shaders_write_is_read_as_one_by_a_view_without_a_format() {
+        let Some(gpu) = Gpu::get() else { return };
+        let all = Textures::new(&gpu.device).unwrap();
+        for (srgb, plain) in [(29, 28), (91, 87)] {
+            let t = all.make(Shape::of(&words(3, 32, 32, 1, 1, srgb, 1, TARGET | UNORDERED))).unwrap();
+            assert_eq!([t.view_format(0, false, 0), t.view_format(0, true, 0)], [Some(srgb), Some(plain)]);
+            assert_eq!([t.view_format(plain, false, 0), t.view_format(srgb, true, 0)], [Some(plain); 2]);
+            assert_eq!((t.view(None, false).unwrap().0[0], t.target_view(None, false).unwrap().0[0]), (srgb, srgb));
+        }
+        assert!(gpu.complaints().is_empty());
     }
 
     /// Every kind of texture the game draws into, made on the card, with views of every kind made of it: the debug layer has no word

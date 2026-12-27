@@ -141,19 +141,26 @@ impl Entry {
     }
 }
 
-/// The code of a program: a DXIL container in the mapped file.
+/// The code of a program: a DXIL container.
 #[derive(Clone)]
-pub struct Code {
-    map: Arc<Map>,
-    at: usize,
-    len: usize,
+pub struct Code(Held);
+
+#[derive(Clone)]
+enum Held {
+    /// In a mapped file.
+    File { map: Arc<Map>, at: usize, len: usize },
+    /// In this program.
+    Here(&'static [u8]),
 }
 
 impl Deref for Code {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
-        &self.map.bytes()[self.at..self.at + self.len]
+        match &self.0 {
+            Held::File { map, at, len } => &map.bytes()[*at..*at + *len],
+            Held::Here(code) => code,
+        }
     }
 }
 
@@ -203,7 +210,7 @@ impl Pack {
         let file = self.others.as_ref()?.join(format!("{hash:016x}.{}{form}.dxil", name(stage).replace(' ', "-")));
         let map = Map::of(&file).ok()?;
         tracing::warn!(file = %file.display(), "PC renderer: a program of a folder runs in the place of the pack's");
-        Some(Code { at: 0, len: map.len, map: Arc::new(map) })
+        Some(Code(Held::File { at: 0, len: map.len, map: Arc::new(map) }))
     }
 
     /// Whether it has a finished program `hash` of `stage`.
@@ -234,7 +241,16 @@ impl Pack {
         if other.is_some() {
             return Ok(Program { code: self.code(entry), bindings });
         }
-        Ok(Program { code: self.other(hash, stage, "").or_else(|| self.ours(hash, stage, WRITTEN)).unwrap_or_else(|| self.code(entry)), bindings })
+        let newer = || super::decal_tiles::of(hash, stage, &bindings).map(|code| Code(Held::Here(code)));
+        let code = self.other(hash, stage, "").or_else(|| self.ours(hash, stage, WRITTEN)).or_else(newer).unwrap_or_else(|| self.code(entry));
+        Ok(Program { code, bindings })
+    }
+
+    /// The pack's own code of a program in its usual form, whatever runs in its place.
+    #[cfg(test)]
+    pub(super) fn usual(&self, hash: u64, stage: Stage) -> Result<Program, String> {
+        let entry = self.entry((hash, stage, USUAL)).ok_or("not in the pack")?;
+        Ok(Program { code: self.code(entry), ..self.program(hash, stage)? })
     }
 
     /// Its other form, if that is the one to run.
@@ -267,7 +283,7 @@ impl Pack {
     }
 
     fn code(&self, entry: &Entry) -> Code {
-        Code { map: self.map.clone(), at: entry.at + entry.bindings, len: entry.code }
+        Code(Held::File { map: self.map.clone(), at: entry.at + entry.bindings, len: entry.code })
     }
 
     /// The keys of its joined programs of `stage`, rising.

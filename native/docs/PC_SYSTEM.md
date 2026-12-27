@@ -100,6 +100,8 @@ given one change at a time: while a former one still waits, the next one does to
 | `budget` | room for the back buffers of this output |
 | `rain_range` | the ground's fog jumped in the rain |
 | `first_person`, `view_angle`, `crowds`, `effects` | what the player's settings ask for |
+| `phone`, `save_wait` | the exposure goes on while the phone's camera comes and goes; a save waits for its memory as long as on a console at every frame rate; on unless `LARP_PHONE_EXPOSURE=0`, `LARP_BUFFER_DEADLINE=0` say otherwise |
+| `ray_pool` | room for 1,024 moving objects among what rays can hit, not 384, on a card with 10 GiB or more; off with `LARP_BVH_LARGE_POOL=0` |
 | `weather`, `rain` | the weather of the seasons, and rain in the weathers that have it by name but were left dry, under a closed sky with the light of a grey day; both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` says otherwise |
 | `wet_ground` | rain wetted the ground only where the clouds above rain, so a street could stay dry in a downpour: the timecycle's least wetness and least puddles rise with how wet the world is, four times sooner than the engine's own count. What draws the puddles gets that least too, and the map of what is wet stays when a setting has the engine make its pictures anew |
 | `timecycle` | the two places where rain changes the timecycle's numbers, right after they are worked out and right before they are copied for the frame; a scene can try out any of them (`set timecycle`) |
