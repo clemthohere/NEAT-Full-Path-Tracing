@@ -32,7 +32,7 @@ const PIECE: u64 = 4 << 20;
 const FRAMES: u32 = 8;
 /// So often in a row something is not the same before the log has it.
 const SURE: u32 = 3;
-/// Lines of the log for each kind of thing.
+/// Lines of the log for each kind of thing. (`=all`: as many as there are.)
 const TOLD: usize = 48;
 /// Bytes that differ with fewer than so many equal ones between them are one stretch.
 const GAP: usize = 64;
@@ -42,9 +42,18 @@ const STRETCHES: usize = 256;
 const PLACES: u32 = 2048;
 const LATER: u32 = 20;
 
+/// How many lines, if it is on.
+fn lines() -> Option<usize> {
+    static LINES: OnceLock<Option<usize>> = OnceLock::new();
+    *LINES.get_or_init(|| match std::env::var("LARP_PC_RENDER_CHECK").as_deref().map(str::trim) {
+        Ok("1") => Some(TOLD),
+        Ok("all") => Some(usize::MAX),
+        _ => None,
+    })
+}
+
 pub(super) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_PC_RENDER_CHECK").is_ok_and(|v| v.trim() == "1"))
+    lines().is_some()
 }
 
 /// Whose bytes a piece is of, and how programs come to them.
@@ -232,7 +241,7 @@ impl Comparer {
         };
         let lines = self.lines.entry(kind).or_default();
         *lines += 1;
-        if *lines > TOLD {
+        if *lines > self::lines().unwrap_or(TOLD) {
             return;
         }
         let n: usize = all.iter().map(|s| s.n).sum();
@@ -372,7 +381,7 @@ impl Check {
             s.0 = wrong;
             if s.1 == SURE && p.told.insert(place) {
                 p.wrong += 1;
-                if p.told.len() <= TOLD {
+                if p.told.len() <= lines().unwrap_or(TOLD) {
                     tracing::warn!("check: persistent place {place}: {}; its record is {w:x?}", s.0);
                 }
             }
