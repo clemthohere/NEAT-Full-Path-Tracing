@@ -26,8 +26,8 @@ cbuffer Constants : register(b0)
     float2 mv_scale;            // a motion vector's value to render pixels (MV.Scale)
     uint layers;                // the LAYER_ bits (rrhit.rs)
     float water_bias;           // the water's roughness bias of the frame
-    uint padding3;
-    uint padding4;
+    float dot_times;            // a single bright pixel of the ground (without_dot): so many times what is around it, 0 as it is,
+    float dot_near;             // and up to so many metres away
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
@@ -527,6 +527,50 @@ float3 drowned(uint2 pixel, float3 light)
 }
 #endif
 
+// A dot: one ray for each pixel makes what it mirrors, and on wet ground now and then one meets the
+// lit hand of a pedestrian light or a tail light. Ray Reconstruction shows such a pixel as it is. So
+// a pixel of the ground is no brighter than the second brightest of the eight around it, which leaves
+// edges, lines and whole mirror images, or than dot_times the mean of those around it, 24 less the
+// brightest of the eight, for there are dots of two.
+// (Path traced light has a bound for each ray: paths/trace.hlsl, CLAMP_MAX.)
+float peak_at(int2 q)
+{
+    float4 c = color_in.Load(int3(clamp(q, int2(0, 0), int2(int(width) - 1, int(height) - 1)), 0));
+    return min(max(valid_sample(c.x, 0.0), max(valid_sample(c.y, 0.0), valid_sample(c.z, 0.0))), 65000.0);
+}
+
+float3 without_dot(int2 at, float3 light)
+{
+    float own = max(light.x, max(light.y, light.z)), first = 0.0, second = 0.0, sum = 0.0;
+    int x, y;
+    [unroll] for (y = -1; y <= 1; ++y)
+    {
+        [unroll] for (x = -1; x <= 1; ++x)
+        {
+            if (x == 0 && y == 0)
+                continue;
+            float v = peak_at(at + int2(x, y));
+            second = max(second, min(first, v));
+            first = max(first, v);
+            sum += v;
+        }
+    }
+    float share = 1.0;
+    [branch] if (own > second)
+    {
+        [loop] for (y = -2; y <= 2; ++y)
+        {
+            [loop] for (x = -2; x <= 2; ++x)
+            {
+                if (max(abs(x), abs(y)) == 2)
+                    sum += peak_at(at + int2(x, y));
+            }
+        }
+        share = min(1.0, max(second, dot_times * (sum - first) / 23.0) / own);
+    }
+    return light * share;
+}
+
 [numthreads(8, 8, 1)]
 void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 {
@@ -608,7 +652,12 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 #ifdef PATHS
     [branch] if (ours && !layer.on)
         as_traced(id.xy, ray, alb, specular, normal, rough);
+    bool dots = dot_times > 0.0 && !ours;
+#else
+    bool dots = dot_times > 0.0;
 #endif
+    [branch] if (dots && !layer.on && normal.z > 0.7 && with_depth && linear_depth(raw_depth) < dot_near)
+        color_out[id.xy] = float4(without_dot(int2(id.xy), clean), 1.0);
     // Behind a reflecting pane the room's diffuse albedo darkened (beer), so that Ray
     // Reconstruction is less likely to rebuild the room's edges over the reflection.
     if (layer.glass)

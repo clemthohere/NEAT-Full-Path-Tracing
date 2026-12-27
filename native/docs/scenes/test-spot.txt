@@ -22,7 +22,8 @@
 #                               VALUE from now on, or with xVALUE so many times what the engine has (0xAB49F74 0, 0xAB49F74 x0.3);
 #                               `set timecycle off` ends all of them
 #   set wet 0..1                how wet the ground is and how full its puddles are, at once: rain takes minutes for it. It goes on from there
-#   set glints on|off           whether single bright pixels are kept from Ray Reconstruction's denoiser, as they are in play (render/rrmask.rs)
+#   set dots on|off|TIMES FAR   whether the ground shows the single pixels that a ray of theirs made bright; off in play, which lets one be 4 times as
+#                               bright as those around it, up to 40 metres away (shaders/rr_decode.hlsl)
 #   empty [on|off]              no new pedestrians or traffic. Those who are there stay: put it in front of the first `go`, and the place it goes to
 #                               is empty
 # Whoever sits there can take over at any time: pads, keys and the mouse always reach the title. From the first touch to

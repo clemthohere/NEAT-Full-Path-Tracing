@@ -52,6 +52,10 @@ pub(crate) const PROGRAMS: [(u64, u32, bool); 10] = [
 
 /// By 31 a count or a weight that is shifted right by it is none.
 const RAW: u32 = 31;
+/// The rays' two first passes take it for how many places, less one, the table of their directions is read from in turn, 8 frames each. By 31
+/// each pixel's rays came again after 256 frames, and with them the dots that single ones make on wet ground. The table has 128.
+const PLACES: u32 = 127;
+const FIRST_PASSES: [u64; 2] = [0x7168dd781ca7efb9, 0xfd8393c7f4e0e3da];
 
 /// The last dispatch was Ray Reconstruction's ([`took`]).
 static TAKES: AtomicBool = AtomicBool::new(false);
@@ -67,7 +71,7 @@ static DRAWN: AtomicU32 = AtomicU32::new(0);
 pub(crate) fn word(program: u64) -> Option<(u32, u32)> {
     let (_, number, always) = PROGRAMS[PROGRAMS.binary_search_by_key(&program, |p| p.0).ok()?];
     let raw = raw() && (always || OWN_RAYS.load(Relaxed));
-    Some((number, if raw { RAW } else { 0 }))
+    Some((number, if !raw { 0 } else if FIRST_PASSES.contains(&program) { PLACES } else { RAW }))
 }
 
 /// Ray Reconstruction makes the picture: it did the last one, and still is to.
@@ -413,6 +417,9 @@ mod tests {
         assert_eq!(word(RESOLVE), Some((6, 0)));
         assert_eq!(word(ULTRA_RESOLVE), Some((7, 0)));
         assert_eq!(word(1), None);
+        assert!(FIRST_PASSES.iter().all(|p| word(*p) == Some((7, 0))));
+        // Those only mask a number with it, and what they add for the last place keeps 8K below the bit where the table's texel would be another.
+        assert!(PLACES.count_ones() == 7 && 7680 + 37 * PLACES < 16384);
         assert!(notes(RESOLVE) && notes(WATER_RAYS[1]) && !notes(0x63381c3250b287fa));
         assert!(!own_rays());
         // The first word each rule reads is the one that is given.

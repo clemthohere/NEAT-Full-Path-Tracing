@@ -53,6 +53,7 @@ use std::time::{Duration, Instant};
 
 use larp_game::settings::Target;
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R16G16B16A16_FLOAT;
 use windows::core::Interface as _;
 
 use super::ngx::{self, Map};
@@ -1670,16 +1671,21 @@ fn rr_dispatches(
             let reactive = input.reactive.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
             let transparency =
                 input.transparency.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
-            match super::rrmask::record(
+            // The colour as the decode left it, for the single bright pixels it took out are not to be kept from the denoiser.
+            // (Path traced light is as noisy where it is bright as elsewhere: not past the denoiser for that.)
+            let colour = stuff.paths.is_none().then(|| turn_uav_to_srv(stuff.decoded.colour.as_raw()));
+            colour.iter().for_each(|t| turn(list, std::slice::from_ref(t)));
+            let recorded = super::rrmask::record(
                 list,
                 device,
                 reactive,
                 transparency,
-                // (Path traced light is as noisy where it is bright as elsewhere: not past the denoiser for that.)
-                input.color_tex.as_ref().filter(|_| stuff.paths.is_none() && super::rrmask::keeps_glints()).map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format }),
+                colour.as_ref().map(|_| super::rrmask::Input { resource: &stuff.decoded.colour, format: DXGI_FORMAT_R16G16B16A16_FLOAT.0 as u32 }),
                 &mask.resource,
                 input.render,
-            ) {
+            );
+            colour.iter().for_each(|t| turn(list, &[t.back()]));
+            match recorded {
                 Ok(()) => true,
                 Err(fail) => {
                     static SAID: AtomicBool = AtomicBool::new(false);
