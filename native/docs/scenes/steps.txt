@@ -13,10 +13,6 @@ freeze on
 ready 60
 wait 6
 shot a-asis
-set ray_reconstruction off
-wait 6
-shot a-no-rr
-set ray_reconstruction on
 set rt_dynamic_shadows off
 wait 6
 shot a-lamp-maps
@@ -54,11 +50,22 @@ wait 6
 freeze on
 wait 5
 shot player
-set ray_reconstruction off
-wait 6
-shot player-no-rr
-set ray_reconstruction on
 set path_tracing normal
 ready 60
 wait 8
 shot player-paths
+set path_tracing off
+wait 3
+# (Turned off and on, Ray Reconstruction has the exposure begin anew, and a world that stands still keeps it there, burnt out: so this comes last. Then time
+# runs: is the room as dark again as in a-asis?)
+set ray_reconstruction off
+wait 6
+shot player-no-rr
+set ray_reconstruction on
+freeze off
+player hide
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 5
+shot a-again-5s
+wait 25
+shot a-again-30s
