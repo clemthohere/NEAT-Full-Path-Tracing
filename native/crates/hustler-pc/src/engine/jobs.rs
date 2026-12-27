@@ -483,6 +483,10 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     MADE.iter().zip(made).for_each(|(at, count)| at.store(count, Relaxed));
     HOLDS.store(made.iter().zip(WORKERS_USUAL).any(|(&made, usual)| made > usual), Relaxed);
     let _ = STATE.set(State::new(base, looks));
+    // (Nothing of ours to do there, then: a mod may change these places itself.)
+    if asked.is_some_and(|asked| asked.trim() == "0") && !HOLDS.load(Relaxed) {
+        return Ok(());
+    }
     for (call, ours, engines) in [(&ASKS, next as *const () as usize, &TAKE), (&SLEEPS, sleep as *const () as usize, &SLEEP), (&WAKES, wake as *const () as usize, &WAKE)] {
         engines.store(base + call.to, Release);
         // SAFETY: by contract; the bytes are compared, and ours take and give what the engine's do.

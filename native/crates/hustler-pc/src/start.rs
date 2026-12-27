@@ -26,7 +26,7 @@ pub fn begin() -> usize {
         Ok(Ok(Some(entry))) => return entry,
         // (It was started to do something for the game, and that is done.)
         Ok(Ok(None)) => system::gone(0),
-        Ok(Err(why)) => why,
+        Ok(Err(why)) => mods::blamed(why),
         // (What it was stands in the panic's own message.)
         Err(_) => "something of ours failed while starting".into(),
     };
@@ -177,7 +177,7 @@ fn set_up() -> Result<Option<usize>, String> {
         return Ok(None);
     }
     // (Others' changes go into the program as it is, before ours.)
-    mods::load_mods();
+    mods::load_mods([own.info.size_of_image, own.info.entry_rva]);
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
     let base = image.base();
     settings::load(at.data.join("settings.ini"));
