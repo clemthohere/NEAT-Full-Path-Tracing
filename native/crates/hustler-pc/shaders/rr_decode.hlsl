@@ -1337,7 +1337,7 @@ float turned_to(int2 q, float z, float3 normal, float most)
 {
     if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
         return 9.0;
-    float off = length(oct24(normals_in.Load(int3(q, 0))) - normal);
+    float off = length(mirrors_at(q).xyz - normal);
     [branch] if (off < most)
         off = abs(linear_depth(depth_in.Load(int3(q, 0))) - z) < 0.02 * z ? off : 9.0;
     else
@@ -1545,7 +1545,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         shown = min(max(shown + (near.rgb - mirrored) * (near.a * share), near.rgb * (near.a * share)), 65000.0);
         mirrored = lerp(mirrored, near.rgb, near.a);
     }
-    [branch] if (rays && near_mirrors > 0.0 && dot_away > 0.0 && dot_away < RIM_FAR && all(raw * share <= 1.1 * clean + 1e-4))
+    [branch] if (rays && near_mirrors > 0.0 && dot_away > 0.0 && dot_away < RIM_FAR && all(raw * share <= (filmed ? 1.3 : 1.1) * clean + 1e-4))
     {
         float4 rim = along_a_rim(int2(id.xy), raw, dot_away, normal);
         rim.a *= 1.0 - known * saturate(1.6 - 4.0 * max(share.r, max(share.g, share.b))); // (Metal keeps most of its own when it is calmed.)
