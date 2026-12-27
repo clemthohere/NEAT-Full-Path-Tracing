@@ -1,0 +1,121 @@
+# Rain in motion, where only still views have been looked at: with path tracing, but in the pictures and films at the end, "off-". Some six minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# The films (tools/films.py) have every frame; time runs in all of them.
+#   puddles, puddles-turn   at walking speed over wet paving, then a turn of 90 degrees in 2 seconds: mirror images that lag, smear or swim, noise behind
+#                           what has just come into view, a hard edge round a puddle
+#   arcade                  where the open pavement meets the one under the roof: it is dry there, no drop falls through the roof, and the edge is soft
+#   hair                    wet hair and cloth from near: no net, no squares, no dots that stay on the screen while the player moves
+#   begins-1 to -4          rain begins on a dry street, 4 seconds apart: sky and light change without a step, no white or black sky in between
+#   ends-1, ends-2          the sun is back on wet ground: its glitter is there, and shadows are sharp again
+#   night-puddles           the lamps in wet ground at walking speed
+#   night-road              the same at the speed of a car
+#   traffic                 cars at night in rain: headlights on the road, spray, drops in their beams, tail lights without dots on the ground
+#   flash-1, flash-2        four seconds of a thunderstorm at night each: lightning lights all of the street for a moment and leaves no shadow, gleam or
+#                           block behind. If none falls into them, say so
+#   room, bath              the motel's rooms by day: no drop falls inside, the floor is dry, the panes show drops and no squares
+#   yard                    the palms and the pool side in rain
+empty on
+go street -652.87 -182.82 2.39 0
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 90
+weather rain
+wait 1
+shot begins-1
+wait 4
+shot begins-2
+wait 4
+shot begins-3
+wait 4
+shot begins-4
+set wet 1
+wait 10
+ready 60
+camera -655.5 -181 3.6 -22 0
+wait 4
+shot wet-near
+fly -655.5 -175 3.6 -22 0 4
+film puddles 60
+wait 3
+fly -655.5 -175 3.6 -22 90 2
+film puddles-turn 50
+wait 3
+camera -652.87 -181 3.9 -8 325
+wait 4
+shot arcade
+film arcade-film 40
+camera -652.87 -184.2 4.1 -4 0
+wait 4
+shot hair
+film hair-film 40
+weather sunny
+wait 8
+camera -652.87 -185.7 3.9 -6 0
+wait 8
+shot ends-1
+wait 12
+shot ends-2
+clock 22:00
+weather rain
+set wet 1
+camera -655.5 -181 3.6 -14 0
+wait 15
+ready 60
+shot night-near
+fly -655.5 -175 3.6 -14 0 4
+film night-puddles 60
+wait 3
+camera -663 -173.7 3.9 -3 0
+wait 4
+fly -663 -73.7 3.9 -3 0 5
+wait 1.5
+film night-road 60
+wait 4
+empty off
+camera -655.5 -181 3.9 -5 20
+wait 25
+shot traffic
+film traffic-film 60
+weather thunderstorm
+camera -652.87 -185.7 3.9 0 0
+wait 15
+film flash-1 120
+wait 2
+film flash-2 120
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+clock 12:00
+weather rain
+set wet 1
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 15
+ready 60
+shot room
+film room-film 40
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 8
+shot bath
+camera -5358.5 3486 69.5 -12 190 60
+wait 8
+shot yard
+film yard-film 40
+set path_tracing off
+wait 8
+shot off-yard
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 8
+shot off-room
+player show
+go away -652.87 -182.82 2.39 0
+clock 22:00
+set wet 1
+camera -655.5 -181 3.6 -14 0
+wait 15
+ready 60
+shot off-night-near
+fly -655.5 -175 3.6 -14 0 4
+film off-night-puddles 60
