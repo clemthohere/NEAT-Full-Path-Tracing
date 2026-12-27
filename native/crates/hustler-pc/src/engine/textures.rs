@@ -445,9 +445,12 @@ enum Warn {
     /// The colour ramp's texture is no loaded handle's, or has no plain
     /// image (a resource object).
     RampTexture,
+    /// A level a CPU sampler view or a readback item is to show has no plain
+    /// image: its texture is late, or could not be made or read back.
+    NoImage,
 }
 
-static WARNED: [AtomicBool; 11] = [const { AtomicBool::new(false) }; 11];
+static WARNED: [AtomicBool; 12] = [const { AtomicBool::new(false) }; 12];
 
 fn warn(kind: Warn, what: impl FnOnce() -> String) {
     if !WARNED[kind as usize].swap(true, Ordering::Relaxed) {
@@ -457,10 +460,12 @@ fn warn(kind: Warn, what: impl FnOnce() -> String) {
 
 /// A branch of the title's function that is not transcribed (each named
 /// where it stands): one its callers cannot reach, or one where the title
-/// itself stops at a breakpoint. Said, then the process stops.
+/// itself stops at a breakpoint. Said, then the game ends as it does when
+/// the title gives up: its saves still go to disk.
 fn unreached(address: u64, what: &str) -> ! {
-    tracing::error!("mips: the title's branch at {address:#x} was reached ({what}), which is not transcribed; stopping");
-    std::process::abort()
+    let why = format!("mips: the title's branch at {address:#x} was reached ({what}), which is not transcribed; stopping");
+    tracing::error!("{why}");
+    crate::system::stopped(&why)
 }
 
 /// The size each small whole handle was counted at.
@@ -2036,7 +2041,9 @@ static VIEW_IMAGES: Mutex<Vec<Box<[u8]>>> = Mutex::new(Vec::new());
 /// texels' address (+8, last). A texture whose address is a loaded handle
 /// gets a plain image of the level the title's layout names and a layout
 /// object of the layer's for it; another (the title's fallback textures)
-/// the title's layout and its memory's address.
+/// the title's layout and its memory's address. A loaded one with no image
+/// (yet) leaves the view as the title leaves it without a texture: the next
+/// call tries again.
 fn fill(index: usize) {
     use larp_game::mips::{ViewLayout, ViewTexture};
     let t = at();
@@ -2087,7 +2094,10 @@ fn fill(index: usize) {
         let title_layout = get::<usize>(t.g(t.m.globals.view_layouts) + 8 * (entry + 10 * swizzled));
         let size = u64::from(high) << 32 | u64::from(width);
         let (layout, texels) = match loaded_handle(texture) {
-            Some(handle) => loaded_view(texture, handle, title_layout, function),
+            Some(handle) => match loaded_view(texture, handle, title_layout, function) {
+                Some(view) => view,
+                None => return,
+            },
             None => (title_layout, t.call2(t.m.calls.cpu_address_of, get(texture + 0x18), get(texture + 0x20))),
         };
         put::<usize>(view + 24, layout);
@@ -2099,11 +2109,11 @@ fn fill(index: usize) {
 /// A view's layout object and texels for a loaded texture: the level the
 /// title's layout names (+20; the title makes them all for level 0), the
 /// layer's layout of the texture's own description at that level, and the
-/// level's plain image laid out by it.
+/// level's plain image laid out by it. `None`: there is no image.
 ///
 /// # Safety
 /// The title's texture and its layout object (or 0).
-unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function: u64) -> (usize, u64) {
+unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function: u64) -> Option<(usize, u64)> {
     // SAFETY: by the caller.
     unsafe {
         let level = if title_layout != 0 {
@@ -2111,6 +2121,13 @@ unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function
         } else {
             warn(Warn::ViewLayout, || format!("the view filled at {function:#x} has no layout of the title's: level 0 is read"));
             0
+        };
+        // (First: the layout object below stays for good.)
+        let Some(image) = layer::level_image(handle, level) else {
+            warn(Warn::NoImage, || {
+                format!("the view filled at {function:#x}: level {level} of loaded handle {handle:#x} has no plain image: not filled for now")
+            });
+            return None;
         };
         // The description block as `xmem_readback_item_alloc_dest_q` makes
         // one: 14 bytes of the description, the CPU kind, level, slice 0,
@@ -2133,14 +2150,11 @@ unsafe fn loaded_view(texture: usize, handle: u64, title_layout: usize, function
                 )
             });
         }
-        let Some(image) = layer::level_image(handle, level) else {
-            unreached(function, "a CPU sampler view's texture has no plain image (the layer's premise line says why)");
-        };
         let mut plain = vec![0u8; l.size as usize].into_boxed_slice();
         lay_out(&image, l.measures(), plain.as_mut_ptr(), plain.len(), "a CPU sampler view");
         let texels = plain.as_ptr() as u64;
         VIEW_IMAGES.lock().unwrap_or_else(|e| e.into_inner()).push(plain);
-        (layout, texels)
+        Some((layout, texels))
     }
 }
 
@@ -2421,6 +2435,27 @@ fn readback_item(t: &At, texture: u64, level: u32, copy_out: bool) -> usize {
     unsafe { t.call3(t.m.calls.readback_sync_level, texture, u64::from(level), u64::from(copy_out)) as usize }
 }
 
+/// A level of loaded `handle` for a readback item, laid out by `m` in the
+/// `size` bytes at `to`. The title makes an item once and reads it from then
+/// on, so a texture that is late is waited for a second time (a PC that
+/// slept wakes with the first wait over), and noughts stand in for one that
+/// does not come, or could not be made or read back.
+///
+/// # Safety
+/// `to` is writable for `size` bytes.
+unsafe fn level_or_noughts(handle: u64, level: u32, m: Measures, to: *mut u8, size: usize) {
+    // SAFETY: by the caller.
+    unsafe {
+        match layer::level_image(handle, level).or_else(|| layer::level_image(handle, level)) {
+            Some(image) => lay_out(&image, m, to, size, "a wind readback item"),
+            None => {
+                warn(Warn::NoImage, || format!("a wind readback item: level {level} of loaded handle {handle:#x} has no plain image: noughts in its place"));
+                std::ptr::write_bytes(to, 0, size);
+            }
+        }
+    }
+}
+
 /// What the title's copy out (`tex_readback_item_copy_out_q` 0x1456E1930,
 /// `tex_readback_item_copy_to_q` 0x140979D80) leaves in `item`, with the
 /// layer's plain image of the item's level (+0x40) of loaded `handle` in
@@ -2428,7 +2463,8 @@ fn readback_item(t: &At, texture: u64, level: u32, copy_out: bool) -> usize {
 /// title's allocation laid out by the item's layout object (its row and
 /// slice pitches, as `tex_cpu_detile_copy_q` writes them), +0x18 the image,
 /// +0x24 its size, +0x4A (plain image) and +0x49 (copied out: the item
-/// frees the image with itself) set. `site` names the reader.
+/// frees the image with itself) set. `site` names the reader. The item is
+/// complete without the layer's image too ([`level_or_noughts`]).
 ///
 /// # Safety
 /// `item` is a readback item the title made for the texture of `handle`.
@@ -2457,16 +2493,13 @@ unsafe fn give_image(t: &At, item: usize, handle: u64, site: u64) {
         // 0x140979D80: in place of the layout's detile (vt+40), the layer's
         // image of the level.
         let level = get::<u32>(item + 0x40);
-        let Some(image) = layer::level_image(handle, level) else {
-            unreached(site, "a wind readback's texture has no plain image (the layer's premise line says why)");
-        };
         let measures = Measures {
             row: get::<u32>(layout + 32),
             slice: get::<u32>(layout + 36),
             rows: get::<u32>(layout + 40),
             depth: get::<u32>(layout + 44),
         };
-        lay_out(&image, measures, to as *mut u8, size as usize, "a wind readback item");
+        level_or_noughts(handle, level, measures, to as *mut u8, size as usize);
         // 0x140979DB7
         t.call1(c.item_free_source, item as u64);
         put::<u64>(item + 0x18, to as u64);
@@ -2661,6 +2694,26 @@ pub(super) fn install(base: usize) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    /// (No renderer answers here: no texture has a picture.)
+    #[test]
+    fn a_level_without_a_picture_leaves_its_view_for_later_and_its_item_whole() {
+        const LEVEL: u32 = 3;
+        let mut layout = [0u32; 12];
+        layout[5] = LEVEL;
+        // SAFETY: a layout object of the test's; the texture is not looked at without a picture.
+        assert_eq!(unsafe { loaded_view(0, 0x1234, layout.as_ptr() as usize, 0) }, None);
+        let mut item = [0xCCu8; 72];
+        let m = Measures { row: 16, slice: 64, rows: 4, depth: 1 };
+        // SAFETY: the test's bytes, but for the last eight.
+        unsafe { level_or_noughts(0x1234, LEVEL, m, item.as_mut_ptr(), 64) };
+        assert_eq!((&item[..64], &item[64..]), (&[0; 64][..], &[0xCC; 8][..]));
+    }
 }
 
 #[cfg(test)]

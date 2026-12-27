@@ -182,10 +182,18 @@ extern "system" fn terminate(process: HANDLE, code: u32) -> i32 {
     unsafe { TerminateProcess(process, code) }
 }
 
+const ABORTED: u32 = 3;
+
 /// The game or a library of it cannot go on.
 extern "system" fn given_up() -> ! {
-    const ABORTED: u32 = 3;
     larp_loader::log_crash(&format!("the game gave up, at {}", from()));
+    last_things();
+    gone(ABORTED)
+}
+
+/// The same, found by what stands in for a function of the engine's.
+pub(crate) fn stopped(why: &str) -> ! {
+    larp_loader::log_crash(&format!("{why}, at {}", from()));
     last_things();
     gone(ABORTED)
 }
