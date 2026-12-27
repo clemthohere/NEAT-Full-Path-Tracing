@@ -1,0 +1,19 @@
+# One picture of wall-turn.txt on the way, for what the light is put together from (textures, whole):
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=lists
+#   LARP_PC_RENDER_LOOK=577248728544d74b+71883e40620a567a+34fb51b8a0312e82
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+freeze on
+ready 60
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-look
+wait 1

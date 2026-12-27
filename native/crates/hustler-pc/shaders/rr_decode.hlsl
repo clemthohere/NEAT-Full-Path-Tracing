@@ -640,15 +640,20 @@ bool same_surface(int2 q, float3 place, float z, float3 normal, float rough)
     return there && zq > 0.0 && abs(off) < 0.005 + 0.01 * z && rq > SPECK_ROUGH && abs(rq - rough) < 0.5 && dot(oct24(t), normal) > 0.5;
 }
 
-// 1 where the pixels set in `on` (5 x 5, a bit each, row by row) are lines or areas, 0 where they lie about: in a line
-// nearly each has its next in one of the four directions, or in two beside each other if it is a slanted one.
-float shape_of(uint on, float many)
+// 1 where the pixels set in `on` (5 x 5, a bit each, row by row) are lines or areas, 0 where they lie about. In a line, and in two that
+// cross, nearly each has its next in one of the four directions or in two of them, and it goes through all 5 rows or columns: specks that
+// happen to lie side by side don't. An area has neighbours beside and below. In y the same for less: most only touch.
+float2 shape_of(uint on, float many)
 {
-    float4 pairs = float4(countbits(on & (on >> 1) & 0x0f7bdefu), countbits(on & (on >> 6) & 0x0f7bdefu),
-                          countbits(on & (on >> 5)), countbits(on & (on >> 4) & 0x1ef7bdeu)) / many;
-    float4 both = pairs + pairs.yzwx;
-    float one = max(max(pairs.x, pairs.y), max(pairs.z, pairs.w)), two = max(max(both.x, both.y), max(both.z, both.w));
-    return max(saturate((one - 0.5) / 0.15), saturate((two - 0.7) / 0.1));
+    float4 pairs = float4(countbits(on & (on >> 1) & 0x0f7bdefu), countbits(on & (on >> 5)),
+                          countbits(on & (on >> 6) & 0x0f7bdefu), countbits(on & (on >> 4) & 0x1ef7bdeu)) / many;
+    float2 more = max(pairs.xz, pairs.yw), less = min(pairs.xz, pairs.yw);
+    float one = max(more.x, more.y), two = one + max(min(more.x, more.y), more.x > more.y ? less.x : less.y);
+    uint columns = (on | (on >> 5) | (on >> 10) | (on >> 15) | (on >> 20)) & 31u;
+    uint rows = (on | (on >> 1) | (on >> 2) | (on >> 3) | (on >> 4)) & 0x108421u;
+    float side_by_side = saturate((two - 0.7) / 0.1);
+    float through = columns == 31u || rows == 0x108421u ? max(saturate((one - 0.6) / 0.15), side_by_side) : 0.0;
+    return float2(max(through, saturate((less.x - 0.5) / 0.1)), max(saturate((one - 0.5) / 0.15), side_by_side));
 }
 
 float3 without_specks(int2 at, float3 light, float3 place, float z, float3 normal, float rough)
@@ -737,7 +742,10 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
         }
         float dense = found * 25.0 / many;
         float single = saturate((4.5 - dense) / 1.5);
-        float noise = saturate((13.0 - dense) / 3.0) * (dense > 3.01 ? 1.0 - shape_of(on, found) : 1.0);
+        // (To a pixel beside some that only touch nothing is given: they may be the corner of a light.)
+        float2 shapes = shape_of(on, max(found, 1.0));
+        float shape = stands_out ? shapes.x : shapes.y;
+        float noise = saturate((13.0 - dense) / 3.0) * (dense > 3.01 ? 1.0 - shape : 1.0);
         float held = low * own_paint * lerp(times, lerp(min(SPECK_HELD, times), times, far), single);
         float left = stands_out ? min(1.0, held / own) : 1.0;
         if (found > 0.0)

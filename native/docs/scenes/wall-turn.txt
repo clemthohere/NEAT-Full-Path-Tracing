@@ -1,0 +1,75 @@
+# White blotches on the walls of a dim bathroom right behind a turn of the camera: in what the camera sees while it turns, whose light are they? One
+# picture on the way of each part of the light made another way, the world standing still. Some two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   play as in play, specks nothing held down, game-rays the picture itself mirrored without a ray, gi-low and gi-ultra the light from all around with
+#   fewer and more rays, lost that light without its history beside things, shadows the title's own
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+freeze on
+ready 60
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-play
+wait 1
+set dots on
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-specks
+wait 1
+set dots off
+set reflection_rays game
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-game-rays
+wait 1
+set reflection_rays full
+set global_illumination_quality low
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-gi-low
+wait 1
+set global_illumination_quality high
+set global_illumination_quality ultra
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-gi-ultra
+wait 1
+set global_illumination_quality high
+set steady_light off
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-lost
+wait 1
+set steady_light on
+set raw_shadows off
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-shadows
+wait 1
+set raw_shadows on
+camera -5371.75 3484.93 67.41 -9 190 65
+wait 3
+fly -5371.75 3484.93 67.41 -9 166 1
+wait 0.45
+shot turn-play-2
+wait 1
