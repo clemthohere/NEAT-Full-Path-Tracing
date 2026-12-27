@@ -553,6 +553,8 @@ impl Views {
             v.raw(SYSTEM + n, &m.resource, 0, (m.bytes / 4) as u32);
         }
         v.null(NO_BYTES, decode::BUFFER);
+        // (The last one, that nobody writes: programs that are given a word that names no slot read it, as bytes. `viewAt` of `shaders/paths/sun.hlsl`.)
+        v.null(SLOTS - 1, decode::BUFFER);
         v.says(ARENA, Kind::Bytes, 0, 0, 0, 1);
         Ok(v)
     }

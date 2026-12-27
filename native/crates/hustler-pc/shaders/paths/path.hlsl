@@ -49,7 +49,7 @@ float3 plane(int2 id, float3 p, float z, float3 n)
 float roughnessAt(uint2 id, float bound)
 {
     uint slot = world.Load(868);
-    if (world.Load(896) != 0u && slot != 0u && (slot > NOTHING || isFlat(slot, IS_COLOUR)) && all(world.Load2(800) == gFull))
+    if (world.Load(896) != 0u && slot != 0u && (slot > NOTHING ? slot < 999999u : isFlat(slot, IS_COLOUR)) && all(world.Load2(800) == gFull))
     {
         Texture2D<float4> t = ResourceDescriptorHeap[slot];
         return saturate(1.0 - t.Load(int3(id, 0)).x);
