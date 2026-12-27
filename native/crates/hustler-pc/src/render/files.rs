@@ -600,7 +600,7 @@ fn sum(bytes: &[u8]) -> u64 {
 }
 
 /// Copies the title's memory from `address` on into `to`. `false`: there is not so much of it (any more).
-pub(super) fn copied(address: u64, to: &mut [u8]) -> bool {
+pub(crate) fn copied(address: u64, to: &mut [u8]) -> bool {
     // SAFETY: Windows reads our own process, and says so if it cannot; `to` has room for as much.
     unsafe { ReadProcessMemory(GetCurrentProcess(), address as *const _, to.as_mut_ptr().cast(), to.len(), None) }.is_ok()
 }

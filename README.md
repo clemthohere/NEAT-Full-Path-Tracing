@@ -177,6 +177,7 @@ their code, see [NOTICE.md](NOTICE.md).
   its sources.
 - **[Tequila](https://github.com/recompdev/tequila)**: several of the renderer's rules for barriers, textures and the end of a frame.
 - **larp-more-better**: the room for more moving objects among what rays can hit, how long a save waits, and the phone camera's exposure.
+- **[VISE](https://github.com/letilav0/vise)**, by letilav0 (MIT): where the title keeps its things and how they are laid out, for a test switch that lists them.
 - **Darner**, by TrustNo1 and contributors: how the picture is sharpened beside lamps, and decals without missing squares.
 - **Whiskey**, by [@frizzynero](https://x.com/frizzynero): the launcher's foundation.
 - Everybody whose work is in the older layer is named in [docs/LAYER.md](docs/LAYER.md#license-and-credits), which a packaged build has as `licenses\LAYER.md`.

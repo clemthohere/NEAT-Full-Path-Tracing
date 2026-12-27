@@ -80,12 +80,18 @@ pub(super) enum Native {
     SetCamRot,
     SetCamFov,
     SetCamActive,
+    GetInteriorAtCoords,
+    IsInteriorReady,
+    GetEntityPopulationType,
+    GetEntityScript,
 }
 
 /// Each native: its slot, its name, the id its handler registers (`mov rcx,
 /// id`), and the handler's offset in the image. The last four of the engine's
-/// own teleport were read in their handlers, which have the usual shape.
-const NATIVES: [(Native, &str, u64, usize); 33] = [
+/// own teleport were read in their handlers, which have the usual shape. The last
+/// [`FOR_THINGS`] are only for `things.rs`; what they take is from VISE's
+/// documents (docs/re-deep and docs/re-shards), and a scene runs without them.
+const NATIVES: [(Native, &str, u64, usize); 37] = [
     (Native::PlayerPedId, "PLAYER_PED_ID", 0x6471_F11F_F69D_8A77, 0x450_4480),
     (Native::GetEntityCoords, "GET_ENTITY_COORDS", 0x6C66_0BB2_5792_A0F9, 0x3c0_9d00),
     (Native::RequestCollisionAtCoord, "REQUEST_COLLISION_AT_COORD", 0x9D5F_CC36_F5C8_DF0E, 0x446_9e80),
@@ -134,7 +140,17 @@ const NATIVES: [(Native, &str, u64, usize); 33] = [
     (Native::SetCamRot, "SET_CAM_ROT", 0xF528_78E6_9C20_597E, 0x3CD_67E0),
     (Native::SetCamFov, "SET_CAM_FOV", 0x7726_2BD6_D899_91A6, 0x3CD_6640),
     (Native::SetCamActive, "SET_CAM_ACTIVE", 0x9EC7_FF37_78D6_A435, 0x3CD_64A0),
+    (Native::GetInteriorAtCoords, "GET_INTERIOR_AT_COORDS", 0xA3B9_6F8F_322C_9361, 0x3E8_5D40),
+    (Native::IsInteriorReady, "IS_INTERIOR_READY", 0x2BA2_4037_6BEA_9F2D, 0x3E8_BDF0),
+    (Native::GetEntityPopulationType, "GET_ENTITY_POPULATION_TYPE", 0x4928_47A4_521D_779D, 0x3C0_A5A0),
+    (Native::GetEntityScript, "GET_ENTITY_SCRIPT", 0x5B4D_4934_A2E4_9B9E, 0x3C0_A820),
 ];
+const FOR_THINGS: usize = 4;
+
+/// `f(thing, name, 2)` writes the two cells by which scripts know one of the
+/// title's things; zeros if no script has asked for it yet (what 2 is for).
+/// From VISE's documents, as those four.
+const NAME_OF_THING: usize = 0x2A_6520;
 
 /// The offsets `i` in `code` where `48 B9 <8-byte id>` (`mov rcx, id`) starts,
 /// in order, with the id inside `code`.
@@ -247,6 +263,23 @@ pub(super) struct Cells(pub(super) [u64; 16]);
 pub(super) struct Natives<'a>(&'a Hook);
 
 impl Natives<'_> {
+    /// Whether the title has it where it is expected. Those of a scene's steps are always there.
+    pub(super) fn has(&self, native: Native) -> bool {
+        self.0.handlers[native as usize] != 0
+    }
+
+    /// What scripts call the title's thing at `thing`, if one has asked for it.
+    pub(super) fn name_of(&self, thing: u64) -> Option<[u64; 2]> {
+        let mut name = Cells([0; 16]);
+        // SAFETY: the function of this exact build (`install`), called on the
+        // title's script thread as its natives call it, with a thing the
+        // title's store has as living in this same tick.
+        let f: extern "system" fn(u64, *mut u64, i32) = unsafe { std::mem::transmute(self.0.base + NAME_OF_THING) };
+        f(thing, name.0.as_mut_ptr(), 2);
+        let name = [name.0[0], name.0[1]];
+        (name != [0; 2]).then_some(name)
+    }
+
     /// Calls the title's handler of `native` with `argc` argument cells and
     /// `retc` result cells, and gives the results.
     pub(super) fn call(&self, native: Native, args: &mut Cells, argc: usize, retc: usize) -> Cells {
@@ -431,6 +464,12 @@ pub(super) fn install(blake3_hex: &str, base: usize, info: &larp_pe::ImageInfo) 
             Ok(at) if at == expected => handlers[native as usize] = base + at,
             Ok(at) => refused.push(format!("{name} found at +{at:#x}, 1.0.2.1 has it at +{expected:#x}")),
             Err(why) => refused.push(format!("{name}: {why}")),
+        }
+        if native as usize >= NATIVES.len() - FOR_THINGS
+            && handlers[native as usize] == 0
+            && let Some(why) = refused.pop()
+        {
+            tracing::warn!("scene: done without: {why}");
         }
     }
     if !refused.is_empty() {
