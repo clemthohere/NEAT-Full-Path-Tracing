@@ -23,6 +23,8 @@ use super::timecycle::TO_THE_COPY;
 
 /// How wet the world is and how full its puddles are, 0 to 1 each.
 const WORLD: [usize; 2] = [0x0AB4_6228, 0x0AB4_6230];
+/// What the engine counts them with, 0 to 1 as well: once a frame it makes both anew from these (+0xD74BF0), on a thread of its own choice.
+const COUNTED: [usize; 2] = [0x0AB4_6220, 0x0AB4_622C];
 /// How much rain falls where the camera is, 0 to 1.
 const RAIN_HERE: usize = 0x0AB4_6204;
 /// The timecycle's least for both, with its most right behind it.
@@ -43,7 +45,7 @@ pub(super) fn share(of: [f32; 2]) {
     }
 }
 
-/// How wet a scene wants the world to be from the next frame on (the bits of a float), and that it wants nothing.
+/// How wet a scene wants the world to be from the next frame on (the bits of a float) until the engine counts on from it, and that it wants nothing.
 static ASKED: AtomicU32 = AtomicU32::new(NOTHING);
 const NOTHING: u32 = u32::MAX;
 
@@ -68,12 +70,18 @@ fn least(own: f32, most: f32, share: f32, world: f32) -> f32 {
 /// The program is mapped at `base`, and the timecycle's numbers belong to the calling thread.
 pub(super) unsafe fn raise(base: usize) {
     if ASKED.load(Relaxed) != NOTHING {
-        let wet = f32::from_bits(ASKED.swap(NOTHING, Relaxed));
-        for world in WORLD {
-            // SAFETY: by contract.
-            unsafe { ((base + world) as *mut f32).write_volatile(wet) };
+        let wet = f32::from_bits(ASKED.load(Relaxed));
+        // SAFETY: by contract; the engine's count may be at work on the numbers just then, so the next frame looks whether it has them.
+        let counted = COUNTED.map(|at| unsafe { ((base + at) as *const f32).read_volatile() });
+        if counted.iter().all(|now| (now - wet).abs() < 0.02) {
+            ASKED.store(NOTHING, Relaxed);
+            tracing::info!(wet, "the engine: the wet ground: a scene has it so");
+        } else {
+            for at in WORLD.into_iter().chain(COUNTED) {
+                // SAFETY: as above.
+                unsafe { ((base + at) as *mut f32).write_volatile(wet) };
+            }
         }
-        tracing::info!(wet, "the engine: the wet ground: a scene has it so");
     }
     let mut leasts = [0.0; 2];
     for (((share, world), at), least_now) in SHARES.iter().zip(WORLD).zip(LEAST).zip(&mut leasts) {
@@ -204,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_frame_gets_the_leasts_until_the_world_is_dry() {
-        let first = WORLD[0];
+        let first = COUNTED[0];
         let mut numbers = vec![0f32; (LEAST[1] + 8 - first) / 4];
         let base = (numbers.as_mut_ptr() as usize).wrapping_sub(first);
         let at = |rva: usize| (rva - first) / 4;
@@ -232,16 +240,18 @@ mod tests {
         unsafe { raise(base) };
         assert_eq!(LEAST.map(|rva| numbers[at(rva)]), [0.0, 0.25]);
         assert_eq!(SHARES.each_ref().map(|s| f32::from_bits(s.load(Relaxed))), [0.0, 0.5]);
-        // A scene has the world wet, once: the engine counts on from there.
+        // A scene has the world wet until the engine has counted from there, and then no more.
         for wrong in ["", "wet", "-0.1", "1.1", "nan"] {
             assert!(try_out(wrong).is_err(), "{wrong}");
         }
         try_out("1").unwrap();
-        for next in [0.75, 0.5] {
+        let both = WORLD.into_iter().chain(COUNTED);
+        // (What the engine makes of its count after each frame: it was at work itself at first, then it counts on.)
+        for (is, next) in [(1.0, 0.0), (1.0, 0.99), (0.99, 0.5), (0.5, 0.5)] {
             // SAFETY: as above.
             unsafe { raise(base) };
-            assert_eq!(WORLD.map(|rva| numbers[at(rva)]), if next == 0.75 { [1.0; 2] } else { [0.75; 2] });
-            WORLD.iter().for_each(|&rva| numbers[at(rva)] = next);
+            assert!(both.clone().all(|rva| numbers[at(rva)] == is), "{is}");
+            both.clone().for_each(|rva| numbers[at(rva)] = next);
         }
     }
 
