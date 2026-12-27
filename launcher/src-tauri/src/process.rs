@@ -308,6 +308,22 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
     "LARP_DS_LIGHTBAR",
+    "LARP_DS_TOUCHPAD",
+    "LARP_HAPTICS_GAIN_DB",
+    "LARP_MNK",
+    "LARP_ANISO",
+    "LARP_ANISO_ALL",
+    "LARP_MIRROR_TREES",
+    "LARP_RAW_SHADOWS",
+    "LARP_SUN_LEAF_SHADOWS",
+    "LARP_DLSS_RR_PRESET",
+    "LARP_PC_SCALE",
+    "LARP_HDR_AUTO",
+    "LARP_SHADER_TOAST",
+    "LARP_GAME_LANGUAGE",
+    "LARP_GAME_PRIORITY",
+    "LARP_NO_MODS",
+    "LARP_PARACHUTE_GUARD",
     "LARP_MIP_BIAS",
     "LARP_TEXTURE_POLICY",
     "LARP_QUAD_PREWARM",
@@ -325,6 +341,34 @@ fn is_managed_larp_env(upper_name: &str) -> bool {
             .iter()
             .filter_map(|def| def.env)
             .any(|key| key.eq_ignore_ascii_case(upper_name))
+}
+
+/// What the program is told only where the player chose something else than its own default. (Unset, that default counts, also one a later version has.)
+fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
+    let off = |on: bool| (!on).then(|| "0".to_owned());
+    let on = |on: bool| on.then(|| "1".to_owned());
+    let other = |value: &str, default: &str| (value != default).then(|| value.to_owned());
+    [
+        ("LARP_ANISO", (launch.anisotropy != 16).then(|| launch.anisotropy.to_string())),
+        ("LARP_ANISO_ALL", on(launch.anisotropy_all && launch.anisotropy != 0)),
+        ("LARP_MIRROR_TREES", (launch.mirror_trees != 4).then(|| launch.mirror_trees.to_string())),
+        ("LARP_RAW_SHADOWS", other(&launch.raw_shadows, "all")),
+        ("LARP_SUN_LEAF_SHADOWS", off(launch.leaf_shadows)),
+        ("LARP_DLSS_RR_PRESET", other(&launch.rr_model, "auto")),
+        ("LARP_PC_SCALE", other(&launch.render_scale, "1")),
+        ("LARP_HDR_AUTO", off(launch.hdr_auto)),
+        ("LARP_SHADER_TOAST", off(launch.shader_toast)),
+        ("LARP_HAPTICS_GAIN_DB", launch.haptics_gain_db().map(|db| db.to_string())),
+        ("LARP_DS_TOUCHPAD", other(&launch.ds_touchpad, "on")),
+        ("LARP_MNK", off(launch.mouse_keyboard)),
+        ("LARP_GAME_LANGUAGE", other(&launch.game_language, "auto")),
+        ("LARP_GAME_PRIORITY", launch.high_priority.then(|| "high".to_owned())),
+        ("LARP_NO_MODS", on(!launch.mods)),
+        ("LARP_PARACHUTE_GUARD", on(launch.parachute_guard)),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| Some((key, value?)))
+    .collect()
 }
 
 fn prepare_args(mode: &str) -> &'static [&'static str] {
@@ -363,17 +407,23 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
 
     config::validate_path("gameDir", &paths.game_dir)?;
     config::validate_path("cacheDir", &paths.cache_dir)?;
-    config::validate_path("shaderReplace", &paths.shader_replace)?;
+    // (That folder is the compatibility layer's: the native program has its own beside it.)
+    let native = native::present(root);
+    if !native {
+        config::validate_path("shaderReplace", &paths.shader_replace)?;
+    }
 
     fs::create_dir_all(&paths.cache_dir).context("Creating the shader cache directory")?;
     child
         .env("LARP_GAME_DIR", &paths.game_dir)
         .env("LARP_CACHE_DIR", &paths.cache_dir);
     let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-    let shader_replace = if !paths.shader_replace.as_os_str().is_empty() {
+    let shader_replace = if native {
+        None
+    } else if !paths.shader_replace.as_os_str().is_empty() {
         if !paths.shader_replace.is_dir() {
             anyhow::bail!(
-                "The configured shader-replace folder does not exist: {}. Extract the full neat-win64.zip archive or fix Shader Replacements in Settings -> Advanced.",
+                "The configured shader-replace folder does not exist: {}. Extract the full neat-win64.zip archive or remove shaderReplace from launcher-config.json.",
                 paths.shader_replace.display()
             );
         }
@@ -385,7 +435,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     };
     if let Some(dir) = shader_replace {
         child.env("LARP_SHADER_REPLACE", dir);
-    } else if !native::present(root) {
+    } else if !native {
         anyhow::bail!(
             "Missing 'shader-replace' folder next to neat.exe ({}). Extract the full neat-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
             root.join("shader-replace").display()
@@ -516,7 +566,11 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         )
         .env(
             "LARP_PERF_OVERLAY",
-            if launch.perf_overlay { "1" } else { "0" },
+            match (launch.perf_overlay, launch.perf_overlay_size.as_str()) {
+                (false, _) => "0",
+                (true, "small") => "small",
+                (true, _) => "1",
+            },
         )
         .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
     if !launch.allow_tearing {
@@ -552,6 +606,9 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     }
     if launch.ds_lightbar != "dynamic" && !launch.ds_lightbar.is_empty() {
         child.env("LARP_DS_LIGHTBAR", &launch.ds_lightbar);
+    }
+    for (key, value) in told(launch) {
+        child.env(key, value);
     }
     let mip_bias = launch.mip_bias_value();
     if mip_bias != "stable" && !mip_bias.is_empty() {
@@ -1870,6 +1927,49 @@ mod tests {
         assert!(text.contains("detached-stdout-check"), "log was: {text:?}");
     }
 
+    /// What the launcher offers has to reach the native program, and nothing is said where the player left it as it is.
+    #[test]
+    fn the_program_reads_all_that_it_is_told() {
+        fn sources(dir: &Path) -> String {
+            let entries = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path());
+            entries
+                .map(|path| match path.extension() {
+                    _ if path.is_dir() => sources(&path),
+                    Some(kind) if kind == "rs" => fs::read_to_string(&path).unwrap(),
+                    _ => String::new(),
+                })
+                .collect()
+        }
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/crates");
+        let native: String = ["hustler-pc", "hustler-input", "hustler-sound"].iter().map(|name| sources(&crates.join(name).join("src"))).collect();
+
+        assert_eq!(told(&config::LaunchOptions::default()), []);
+        let all = told(&config::LaunchOptions {
+            anisotropy: 8,
+            anisotropy_all: true,
+            mirror_trees: 1,
+            raw_shadows: "sun".into(),
+            leaf_shadows: false,
+            rr_model: "E".into(),
+            render_scale: "0.67".into(),
+            hdr_auto: false,
+            shader_toast: false,
+            ds_haptics_strength: "strong".into(),
+            ds_touchpad: "split".into(),
+            mouse_keyboard: false,
+            game_language: "fr-FR".into(),
+            high_priority: true,
+            mods: false,
+            parachute_guard: true,
+            ..Default::default()
+        });
+        assert_eq!(all.len(), 16);
+        for (key, value) in all {
+            assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
+            assert!(is_managed_larp_env(key), "{key} is not managed");
+        }
+    }
+
     #[test]
     fn unmanaged_larp_overrides_pass_through() {
         for key in [
@@ -1878,7 +1978,7 @@ mod tests {
             "LARP_RT_FAST_TRACE",
             "LARP_SLFG_NO_CAMERA",
             "LARP_SHADER_OPT",
-            "LARP_NO_MODS",
+            "LARP_MODS_DIR",
         ] {
             assert!(!is_managed_larp_env(key), "{key} is a user override and must not be cleared");
         }

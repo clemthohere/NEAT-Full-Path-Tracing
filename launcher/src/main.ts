@@ -4,31 +4,27 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
-  advancedEngineFields,
   advancedGroup,
   advancedGroups,
-  advancedOverrideFields,
   autoCenterOptions,
   friendlyDescriptions,
-  gameTabLaunchFields,
-  dualsenseFields,
   gameTabPathKeys,
-  graphicsTabFields,
   icons,
   isBinarySwitchDef,
+  isSliderDef,
   keybindGroups,
   launchFields,
   pathFields,
-  postfxFields,
-  worldFields,
   promptStyleOptions,
   qualityGroupShortLabels,
   qualityPresets,
   runtimeHighlights,
+  sections,
+  sectionsOf,
   segmentedTitleControls,
   settingsTabs,
   sprintModeOptions,
-  upscalingTabFields,
+  type FieldSection,
   type LaunchFieldMeta,
   type QualityPreset,
   type QualityPresetId,
@@ -65,7 +61,6 @@ import type {
   LogLine,
   Package,
   PathCheckState,
-  Paths,
   PresetId,
   ProcessKind,
   ProcessStatus,
@@ -75,6 +70,7 @@ import type {
   SetupCheck,
   SettingsTab,
   ShaderStats,
+  ShownPath,
   SprintMode,
   StoredLogLine,
   Tab,
@@ -124,7 +120,17 @@ const TITLE_CASE: Values = {
   high: 'High',
   ultra: 'Ultra',
   full: 'Full',
+  display: 'Display',
+  game: 'Game',
+  renodrt: 'RenoDRT (reference)',
+  aces: 'ACES',
+  dice: 'DICE',
+  reinhard: 'Reinhard',
+  renodx: 'RenoDX',
+  psychov: 'PsychoV',
 }
+
+type CacheScope = 'pipelines' | 'textures' | 'old' | 'all'
 
 const MAX_LOG_LINES = 8000
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -160,13 +166,12 @@ let savingCount = 0
 let saveFlashText = ''
 let saveFlashTimer: number | undefined
 let ready = false
-let pathStates: Record<keyof Paths, PathCheckState> = {
+let pathStates: Record<ShownPath, PathCheckState> = {
   gameDir: { state: 'missing', detail: 'Checking…' },
   larpExe: { state: 'missing', detail: 'Checking…' },
   dataDir: { state: 'missing', detail: 'Checking…' },
   cacheDir: { state: 'missing', detail: 'Checking…' },
   bindings: { state: 'optional', detail: 'Optional' },
-  shaderReplace: { state: 'optional', detail: 'Bundled' },
 }
 type NoticeAction = { label: string; action: string; primary?: boolean }
 let notice: { text: string; error: boolean; actions?: NoticeAction[] } | undefined
@@ -189,12 +194,13 @@ let bindingsLoading = false
 let bindingsError: string | undefined
 let bindingsSaveTimer: number | undefined
 let capturingBind: { action: string; index: number | null } | null = null
-let lookKeysOpen = false
+/** The folded groups of settings that the player opened. */
+const openFolds = new Set<string>()
 let cacheStats: CacheStorageStats | null = null
 let cacheStatsDir = ''
 let cacheStatsLoading = false
 let cacheStatsError: string | null = null
-let cacheClearingScope: string | null = null
+let cacheClearingScope: CacheScope | null = null
 
 let telemetry: LiveTelemetry = { startedAt: null, fps: null, frameMs: null }
 let shaderStats: ShaderStats = {
@@ -318,16 +324,6 @@ const CONCRETE_TITLE_DEFAULTS: Record<string, string> = {
   frame_generator: 'dlss',
   reflex: 'on',
   texture_detail: 'full',
-  first_person: 'off',
-  depth_of_field: 'on',
-  vignette: 'on',
-  aim_vignette: 'on',
-  dark_edges: 'on',
-  heat_haze: 'on',
-  draw_scale: '100%',
-  crowd_density: '100%',
-  traffic_density: '100%',
-  panel_scale: '100%',
   taa: '1',
   motion_blur: 'on',
   motion_blur_limit: '16',
@@ -335,8 +331,16 @@ const CONCRETE_TITLE_DEFAULTS: Record<string, string> = {
   gamma: '15',
 }
 
+/** The choice that stands for the default, if one does. (The program's own defaults are written shorter than its choices: 1 for 1.00.) */
+function defaultChoice(key: string): string | undefined {
+  const def = definitions.get(key)
+  const own = CONCRETE_TITLE_DEFAULTS[key] ?? def?.defaultDetail
+  if (!own) return undefined
+  return def?.choices.find(c => c === own) ?? def?.choices.find(c => Number(c) === Number(own))
+}
+
 function effectiveTitleValue(key: string, val: string): string {
-  return val === 'default' ? (CONCRETE_TITLE_DEFAULTS[key] ?? 'default') : val
+  return val === 'default' ? (defaultChoice(key) ?? 'default') : val
 }
 
 function settingValue(key: string): string {
@@ -366,6 +370,31 @@ function isPathTraced(): boolean {
   return !['default', 'off'].includes(settingValue('path_tracing'))
 }
 
+/** What a row of the HDR grading needs from the tone mapper, where that is not chosen. */
+function hdrRowNeeds(key: string): string | undefined {
+  if (['hdr_tonemap', 'hdr_peak_nits', 'hdr_game_nits', 'hdr_paper_white'].includes(key)) return undefined
+  const mapper = effectiveTitleValue('hdr_tonemap', settingValue('hdr_tonemap'))
+  if (mapper === 'off') return 'The tone mapper is off.'
+  if (['hdr_hue_processor', 'hdr_per_channel'].includes(key)) {
+    return mapper === 'renodx' ? undefined : 'Only with the RenoDX tone mapper.'
+  }
+  const renodx = [
+    'hdr_white_clip',
+    'hdr_gamma_correction',
+    'hdr_renodx_upgrade',
+    'hdr_blowout_restoration',
+    'hdr_saturation_correction',
+    'hdr_grade_hue_correction',
+  ]
+  if (renodx.includes(key)) {
+    return ['renodx', 'psychov'].includes(mapper) ? undefined : 'Only with the RenoDX or PsychoV tone mapper.'
+  }
+  if (['hdr_hue_correction', 'hdr_grade_strength'].includes(key) && mapper === 'game') {
+    return "Not with the game's own tone mapper."
+  }
+  return undefined
+}
+
 /** Contextual dimming rules inspired by Downhill Revived (`when` + `offHint`). */
 function getFieldDimState(key: string): { disabled: boolean; offHint?: string } {
   const up = settingValue('upscaler')
@@ -375,6 +404,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
     if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
   }
+  if (key === 'renderScale' && up !== 'off') return { disabled: true, offHint: 'Only when Upscaler is Off.' }
   const noDlss = up === 'off' || up === 'xess'
   if ((key === 'ray_reconstruction' || key === 'path_tracing') && noDlss) {
     return { disabled: true, offHint: 'Only when Upscaler is set to DLSS.' }
@@ -383,21 +413,42 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'ray_reconstruction' && pathTraced) {
     return { disabled: true, offHint: 'Path tracing keeps it on.' }
   }
-  if (key === 'rr_raw' || key === 'reflection_rays') {
-    if (pathTraced) return { disabled: true, offHint: 'Path tracing makes the reflections.' }
-    if (noDlss || settingValue('ray_reconstruction') === 'off') {
+  if (['rr_raw', 'reflection_rays', 'rrModel', 'rawShadows', 'leafShadows'].includes(key)) {
+    if (pathTraced && (key === 'rr_raw' || key === 'reflection_rays')) {
+      return { disabled: true, offHint: 'Path tracing makes the reflections.' }
+    }
+    if (noDlss || (settingValue('ray_reconstruction') === 'off' && !pathTraced)) {
       return { disabled: true, offHint: 'Only with DLSS Ray Reconstruction.' }
     }
     if (key === 'reflection_rays' && settingValue('rr_raw') === 'off') {
       return { disabled: true, offHint: 'Only with raw reflections.' }
     }
+    if (key === 'leafShadows' && config.launch.rawShadows === 'off') {
+      return { disabled: true, offHint: 'Only with raw shadows.' }
+    }
   }
-  if (['hdr_tonemap', 'hdr_peak_nits', 'hdr_game_nits', 'hdr_paper_white'].includes(key) && settingValue('hdr') !== 'on') {
-    return { disabled: true, offHint: 'Turn on HDR above.' }
+  if (key === 'hdrAuto' || (key.startsWith('hdr_') && key !== 'hdr')) {
+    if (settingValue('hdr') !== 'on') return { disabled: true, offHint: 'Turn on HDR10 above.' }
+    const offHint = hdrRowNeeds(key)
+    if (offHint) return { disabled: true, offHint }
   }
-  if (key === 'frame_generator') {
-    if (fgOff) return { disabled: true, offHint: 'Turn on Frame Generation above to choose DLSS or XeSS.' }
+  if (key === 'frame_generator' && fgOff) {
+    return { disabled: true, offHint: 'Turn on Frame Generation above to choose DLSS or XeSS.' }
   }
+  if (key === 'allowTearing' && config.launch.vsync) return { disabled: true, offHint: 'VSync is on.' }
+  if (key === 'anisotropyAll' && config.launch.anisotropy === 0) {
+    return { disabled: true, offHint: 'Only with a filtering level above.' }
+  }
+  if (key.startsWith('motion_blur_') && settingValue('motion_blur') === 'off') {
+    return { disabled: true, offHint: 'Motion blur is off.' }
+  }
+  if (key === 'perfOverlaySize' && !config.launch.perfOverlay) {
+    return { disabled: true, offHint: 'Turn on the overlay above.' }
+  }
+  if (key === 'dsTriggerStrength' && !config.launch.dsTriggers) {
+    return { disabled: true, offHint: 'Adaptive triggers are off.' }
+  }
+  if (key === 'dsHapticsStrength' && !config.launch.dsHaptics) return { disabled: true, offHint: 'Haptics are off.' }
   return { disabled: false }
 }
 
@@ -569,7 +620,7 @@ function flushSettingWrites(flashLabel?: string): Promise<void> {
   pendingSettingWrites = {}
 
   if (!config.paths.dataDir) {
-    setNotice('Configure Data Directory in Settings → Game & Paths to save settings.ini.', true)
+    setNotice('Choose the Data Directory in Settings → Game & Launcher to save settings.ini.', true)
     return Promise.resolve()
   }
 
@@ -770,7 +821,7 @@ function getTopbarSubtitle(): string {
     case 'Setup':
       return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
     case 'Settings':
-      return 'Synced with settings.ini and the launcher config. Changes save automatically and apply the next time the game starts.'
+      return 'Changes save by themselves and apply the next time the game starts. In the game, F10 has those that change live.'
     case 'Runtimes': {
       const verified = packages.filter(p => p.status === 'Verified').length
       return runtimesChecked
@@ -988,9 +1039,7 @@ function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-runtime]')) {
     btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || btn.dataset.unavailable === 'true'
   }
-  for (const btn of document.querySelectorAll<HTMLButtonElement>(
-    '[data-action="install-dlss-fg"], [data-action="install-required-runtimes"]',
-  )) {
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-action="install-required-runtimes"]')) {
     btn.disabled = isBusyProcess() || runtimeBusy || updateInstalling || !config.paths.larpExe
   }
 }
@@ -1022,50 +1071,44 @@ function renderSegmentedHtml(
     .join('')}</div>`
 }
 
+/** The steps of a slider. A setting whose default is none of its choices has that in front. */
+function sliderSteps(key: string): string[] {
+  const choices = definitions.get(key)?.choices ?? []
+  return defaultChoice(key) ? choices : ['default', ...choices]
+}
+
+function sliderText(key: string, step: string): string {
+  if (step === 'default') return "Game's own"
+  const number = Number(step)
+  if (!Number.isFinite(number)) return formatChoiceLabel(step)
+  if (key === 'gamma') return `${step} · ${(number * 0.0533 + 1.6).toFixed(2)}γ`
+  if (key === 'first_person_fov') return `${step}°`
+  if (key.endsWith('_nits') || key === 'hdr_paper_white') return `${step} nits`
+  return String(number)
+}
+
 function formatSliderReadout(
   key: string,
   val: string,
-): { text: string; isDefault: boolean; index: number; min: number; max: number; pct: number } {
-  if (key === 'upscaler_sharpening') {
-    const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
-    if (val === 'default') return { text: '0.2', isDefault: true, index: 2, min: 0, max: 10, pct: 20 }
-    if (val === 'off') return { text: 'Off', isDefault: false, index: 0, min: 0, max: 10, pct: 0 }
-    const idx = Math.max(0, steps.indexOf(val))
-    const numeric = Number.parseFloat(val)
-    return {
-      text: Number.isFinite(numeric) ? numeric.toFixed(1) : val,
-      isDefault: false,
-      index: idx,
-      min: 0,
-      max: 10,
-      pct: (idx / 10) * 100,
-    }
-  }
-  if (val === 'default') {
-    return { text: '15 · 2.40γ', isDefault: true, index: 15, min: 0, max: 30, pct: 50 }
-  }
-  const num = Number.parseInt(val, 10)
-  const clamped = Number.isFinite(num) ? Math.min(30, Math.max(0, num)) : 15
-  const gammaVal = (clamped * 0.0533 + 1.6).toFixed(2)
-  return {
-    text: `${clamped} · ${gammaVal}γ`,
-    isDefault: false,
-    index: clamped,
-    min: 0,
-    max: 30,
-    pct: (clamped / 30) * 100,
-  }
+): { text: string; isDefault: boolean; index: number; max: number; pct: number } {
+  const steps = sliderSteps(key)
+  const step = effectiveTitleValue(key, val)
+  const max = steps.length - 1
+  const index = Math.max(0, steps.indexOf(step))
+  return { text: sliderText(key, step), isDefault: !isTitleModified(key), index, max, pct: (index / max) * 100 }
 }
 
 /** Without a size of the player's the game keeps the console's, whatever the screen has. */
-const consoleOutput = 'Console default (4K on Series X)'
+function consoleOutput(): string {
+  return isSeriesS() ? "Console's own" : "Console's own (4K)"
+}
 
 function renderResolutionSelectHtml(id: string): string {
   const resDef = definitions.get('resolution')
   const choices = resDef?.choices ?? ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160']
   const current = config.launch.resolution
   const opts: [string, string][] = [
-    ['default', consoleOutput],
+    ['default', consoleOutput()],
     ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
   ]
   return `
@@ -1274,7 +1317,7 @@ function renderFirstRunSetup(): string {
           ? `<div class="setup-extra-issue">
               <span class="dot warn"></span>
               <span>${esc(extraIssue)}</span>
-              <button type="button" class="link-btn" data-jump-settings="game">Fix in Game &amp; Paths</button>
+              <button type="button" class="link-btn" data-jump-settings="game">Fix in Settings</button>
             </div>`
           : ''
       }
@@ -1354,7 +1397,7 @@ function renderQuickGraphicsInner(): string {
           { value: 'series-x', label: 'Series X' },
         ]),
       )}
-      ${row('Resolution', 'Size of the finished picture. More than your screen has is smoother, but slower.', renderResolutionSelectHtml('quick-resolution'))}
+      ${row('Resolution', 'Size of the finished picture. More than your screen has is slower.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
         'Upscaler',
         'Draws at a lower resolution and upscales the picture.',
@@ -1368,7 +1411,7 @@ function renderQuickGraphicsInner(): string {
       )}
       ${row(
         'Path tracing',
-        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'All light follows real rays: the best picture, for about half more time a frame.',
+        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Real rays for all light, for about a quarter more time a frame.',
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
@@ -1400,7 +1443,7 @@ function renderFactsBarInner(): string {
   const gpuLine = vram ? `${gpuShort} · ${vram}` : gpuShort
   const gameFolder = config.paths.gameDir ? 'Game folder' : 'Game folder not set'
   const verifiedCount = packages.filter(p => p.status === 'Verified').length
-  const totalCount = packages.length || 8
+  const totalCount = packages.length || 6
   const rtOk = runtimesChecked && verifiedCount === totalCount
   const rtLabel = !runtimesChecked
     ? 'Checking runtimes…'
@@ -1549,12 +1592,12 @@ function renderTitleSettingRow(def: Definition): string {
   let controlHtml = ''
   let cellClass = 'setting-control-cell'
 
-  if (!isRes && (def.key === 'upscaler_sharpening' || def.key === 'gamma')) {
+  if (!isRes && isSliderDef(def)) {
     const sl = formatSliderReadout(def.key, current)
     controlHtml = `
       <div class="slider-control">
         <input type="range" id="${id}" class="slider-input ${sl.isDefault ? 'is-default' : ''}"
-          data-slider="${esc(def.key)}" min="${sl.min}" max="${sl.max}" step="1" value="${sl.index}"
+          data-slider="${esc(def.key)}" min="0" max="${sl.max}" step="1" value="${sl.index}" aria-valuetext="${esc(sl.text)}"
           style="--fill:${sl.pct}%" aria-label="${esc(def.label)}"${dim.disabled ? ' disabled' : ''}>
         <span class="slider-readout ${sl.isDefault ? 'is-default' : ''}" id="slider-readout-${esc(def.key)}">${esc(sl.text)}</span>
       </div>`
@@ -1562,7 +1605,7 @@ function renderTitleSettingRow(def: Definition): string {
     const segOptions = def.key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[def.key]
     controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
   } else if (!isRes && isBinarySwitchDef(def)) {
-    const effectiveDefault = def.defaultDetail ?? consoleDefaults[def.key]
+    const effectiveDefault = defaultChoice(def.key) ?? consoleDefaults[def.key]
     const offMatches = effectiveDefault === 'off' ? ['default', 'off'] : undefined
     const onMatches = effectiveDefault === 'on' ? ['default', 'on'] : undefined
     controlHtml = renderSegmentedHtml(
@@ -1577,17 +1620,8 @@ function renderTitleSettingRow(def: Definition): string {
     )
   } else {
     cellClass += ' wide'
-    const knownConcreteDefaults: Record<string, string> = {
-      upscaler_mode: 'performance',
-      draw_scale: '100%',
-      crowd_density: '100%',
-      traffic_density: '100%',
-      panel_scale: '100%',
-      motion_blur_limit: '16',
-      motion_blur_scale: '1',
-    }
     const choices = choicesFor(def.key, def.choices)
-    const concrete = !isRes ? knownConcreteDefaults[def.key] : undefined
+    const concrete = !isRes ? defaultChoice(def.key) : undefined
     const selectedVal = concrete && current === 'default' ? concrete : current
     const consoleVal = !isRes ? consoleDefaults[def.key] : undefined
     const opts: [string, string][] = concrete
@@ -1596,14 +1630,12 @@ function renderTitleSettingRow(def: Definition): string {
           [
             'default',
             isRes
-              ? consoleOutput
-              : def.defaultDetail === 'game'
-                ? 'Game default'
-                : def.defaultDetail
-                  ? formatChoiceLabel(def.defaultDetail)
-                  : consoleVal
-                    ? `Console default (${formatChoiceLabel(consoleVal)})`
-                    : 'Console default',
+              ? consoleOutput()
+              : def.defaultDetail
+                ? formatChoiceLabel(def.defaultDetail)
+                : consoleVal
+                  ? `Console default (${formatChoiceLabel(consoleVal)})`
+                  : 'Console default',
           ],
           ...choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
         ]
@@ -1703,7 +1735,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
     </div>`
 }
 
-function renderPathSettingRow(key: keyof Paths): string {
+function renderPathSettingRow(key: ShownPath): string {
   const field = pathFields.find(f => f.key === key)!
   const val = config.paths[key]
   const st = pathStates[key]
@@ -1742,6 +1774,31 @@ function renderFieldByKey(key: string): string {
   const lf = launchFields.find(f => f.key === key)
   if (lf) return renderLaunchFieldRow(lf)
   return ''
+}
+
+function renderFold(id: string, title: string, line: string, rows: string): string {
+  return `
+    <details class="card adv-disclosure" data-fold="${esc(id)}"${openFolds.has(id) ? ' open' : ''}>
+      <summary>
+        <span class="card-head-left">
+          <span class="card-title">${esc(title)}</span>
+          <span class="card-subtitle">${esc(line)}</span>
+        </span>
+        <span class="chevron">${icons.chevron}</span>
+      </summary>
+      <div class="flat-rows inset">${rows}</div>
+    </details>`
+}
+
+function renderSection(section: FieldSection): string {
+  const rows = section.keys.map(renderFieldByKey).join('')
+  const title = section.title ?? ''
+  if (section.folded) return renderFold(title, title, section.folded, rows)
+  return `
+    <div class="adv-section">
+      <h3 class="adv-section-title">${esc(title)}</h3>
+      <div class="flat-rows">${rows}</div>
+    </div>`
 }
 
 function renderUpscalingCallout(): string {
@@ -2070,7 +2127,7 @@ function renderAppearanceSection(): string {
             <div class="setting-label-row">
               <span class="setting-label">Color Theme</span>
             </div>
-            <p class="setting-desc">Applies to the NEAT launcher and all in-game overlays (F9 performance HUD, F10 menu, pipeline progress). Graphite with lens-coating emerald is the default.</p>
+            <p class="setting-desc">The launcher's colors. The panels in the game keep their own. Graphite with lens-coating emerald is the default.</p>
           </div>
           <div class="setting-control-cell">
             <div class="theme-presets-inline">${chips}</div>
@@ -2081,7 +2138,7 @@ function renderAppearanceSection(): string {
             <div class="setting-label-row">
               <span class="setting-label">Palette Studio</span>
             </div>
-            <p class="setting-desc">Fine-tune individual background, surface, text, and accent colors for both launcher and overlays.</p>
+            <p class="setting-desc">Change the background, surface, text and accent colors one by one.</p>
           </div>
           <div class="setting-control-cell">
             <button type="button" class="palette-trigger" id="palette-trigger"
@@ -2107,6 +2164,7 @@ function renderKeybindsTab(): string {
     </div>`
   }
   const b = bindingsState
+  const [dualSense, mouse] = sectionsOf('keybinds')
   const aimSliderPct = Math.max(0, Math.min(100, ((b.aimSensitivity - 0.0001) / (0.01 - 0.0001)) * 100))
   const stickSliderPct = Math.max(0, Math.min(100, ((b.sensitivity - 0.01) / (0.5 - 0.01)) * 100))
 
@@ -2158,17 +2216,12 @@ function renderKeybindsTab(): string {
         .join('')
 
       if (group.collapsible) {
-        return `
-          <details class="card adv-disclosure" id="kb-look-disclosure"${lookKeysOpen ? ' open' : ''}>
-            <summary>
-              <span class="card-head-left">
-                <span class="card-title">${esc(group.title)}</span>
-                <span class="card-subtitle">Hold Alt + mouse or use I/J/K/L for 360° minigames (hotwiring, lockpicking, fishing)</span>
-              </span>
-              <span class="chevron">${icons.chevron}</span>
-            </summary>
-            <div class="flat-rows inset">${rowsHtml}</div>
-          </details>`
+        return renderFold(
+          group.title,
+          group.title,
+          'Hold Alt + mouse or use I/J/K/L for 360° minigames (hotwiring, lockpicking, fishing)',
+          rowsHtml,
+        )
       }
 
       return `
@@ -2197,14 +2250,12 @@ function renderKeybindsTab(): string {
       </div>
     </div>
 
-    <div class="adv-section">
-      <h3 class="adv-section-title">DualSense Controller</h3>
-      <div class="flat-rows">${dualsenseFields.map(renderFieldByKey).join('')}</div>
-    </div>
+    ${renderSection(dualSense)}
 
     <div class="adv-section">
       <h3 class="adv-section-title">Mouse, Aim &amp; Sprint</h3>
       <div class="flat-rows">
+        ${mouse.keys.map(renderFieldByKey).join('')}
         <div class="setting-row">
           <div class="setting-info">
             <div class="setting-label-row"><span class="setting-label">Native 1:1 Mouse Aim</span></div>
@@ -2225,7 +2276,7 @@ function renderKeybindsTab(): string {
           </div>
           <div class="setting-control-cell">
             <div class="kb-sens-control">
-              <input type="range" class="range" data-kb-range="aimSensitivity" min="0.0001" max="0.01" step="0.0001"
+              <input type="range" class="slider-input" data-kb-range="aimSensitivity" min="0.0001" max="0.01" step="0.0001"
                 value="${Math.min(0.01, Math.max(0.0001, b.aimSensitivity))}" style="--fill:${aimSliderPct}%">
               <input type="number" class="input num" data-kb-num="aimSensitivity" min="0.00005" max="0.05" step="0.0001"
                 value="${b.aimSensitivity}">
@@ -2240,7 +2291,7 @@ function renderKeybindsTab(): string {
           </div>
           <div class="setting-control-cell">
             <div class="kb-sens-control">
-              <input type="range" class="range" data-kb-range="sensitivity" min="0.01" max="0.5" step="0.005"
+              <input type="range" class="slider-input" data-kb-range="sensitivity" min="0.01" max="0.5" step="0.005"
                 value="${Math.min(0.5, Math.max(0.01, b.sensitivity))}" style="--fill:${stickSliderPct}%">
               <input type="number" class="input num" data-kb-num="sensitivity" min="0.005" max="5" step="0.005"
                 value="${b.sensitivity}">
@@ -2372,13 +2423,13 @@ function countModifiedKeys(keys: string[]): number {
 }
 
 function settingsModifiedCounts(): Record<SettingsTab | 'total', number> {
-  const graphics = countModifiedKeys([...graphicsTabFields, ...postfxFields, ...worldFields])
-  const qualityKeys = [...definitions.values()].filter(d => d.advanced).map(d => d.key)
-  const quality = countModifiedKeys(qualityKeys)
-  const upscaling = countModifiedKeys(upscalingTabFields)
-  const keybinds = countModifiedKeys(dualsenseFields)
-  const game = countModifiedKeys(gameTabLaunchFields)
-  const advanced = countModifiedKeys([...advancedEngineFields, ...advancedOverrideFields])
+  const of = (id: SettingsTab) => countModifiedKeys(sectionsOf(id).flatMap(section => section.keys))
+  const graphics = of('graphics')
+  const quality = countModifiedKeys([...definitions.values()].filter(d => d.advanced).map(d => d.key))
+  const upscaling = of('upscaling')
+  const keybinds = of('keybinds')
+  const game = of('game')
+  const advanced = of('advanced')
   return {
     graphics,
     quality,
@@ -2441,25 +2492,20 @@ function renderFilteredSettingsView(): string {
       })
       .join('')
 
-  const groups: { title: string; tab?: SettingsTab; html: string }[] = [
-    { title: 'Graphics', tab: 'graphics', html: filterKeys(graphicsTabFields, 'graphics display resolution') },
-    { title: 'Post-Processing & Screen Effects', tab: 'graphics', html: filterKeys(postfxFields, 'post processing screen effects') },
-    { title: 'World & Performance', tab: 'graphics', html: filterKeys(worldFields, 'world crowd traffic draw distance') },
-    { title: 'Upscaling & Frame Gen', tab: 'upscaling', html: filterKeys(upscalingTabFields, 'upscaling dlss xess frame generation reflex') },
-    { title: 'DualSense Controller', tab: 'keybinds', html: filterKeys(dualsenseFields, 'dualsense controller triggers haptics lightbar') },
-    { title: 'Game & Launch', tab: 'game', html: filterKeys(gameTabLaunchFields, 'game launch intro weather rain') },
-    { title: 'Engine & Performance Tuning', tab: 'advanced', html: filterKeys(advancedEngineFields, 'engine performance tuning advanced') },
-    { title: 'Overrides & Entitlements', tab: 'advanced', html: filterKeys(advancedOverrideFields, 'overrides entitlements') },
-  ]
+  const groups = sections.map(section => ({
+    title: section.title ?? 'Graphics',
+    tab: section.tab,
+    html: filterKeys(section.keys, section.words),
+  }))
 
-  let sections = groups
+  let found = groups
     .filter(g => g.html)
     .map(
       g => `
         <div class="adv-section">
           <div class="search-section-head">
             <h3 class="adv-section-title">${esc(g.title)}</h3>
-            ${g.tab ? `<button type="button" class="link-btn quiet" data-jump-settings-tab="${g.tab}">Open tab</button>` : ''}
+            <button type="button" class="link-btn quiet" data-jump-settings-tab="${g.tab}">Open tab</button>
           </div>
           <div class="flat-rows">${g.html}</div>
         </div>`,
@@ -2474,7 +2520,7 @@ function renderFilteredSettingsView(): string {
         matches(def.key, 'quality engine graphics', group, def.key, def.label, def.description, ...def.choices),
     )
     if (!defs.length) continue
-    sections += `
+    found += `
       <div class="adv-section">
         <div class="search-section-head">
           <h3 class="adv-section-title">${esc(group)} · ${defs.length}</h3>
@@ -2484,17 +2530,18 @@ function renderFilteredSettingsView(): string {
       </div>`
   }
 
-  if (!sections) {
+  if (!found) {
     if (onlyModified && !words.length) {
       return `<div class="empty-state">All settings match NEAT defaults.</div>`
     }
     return `<div class="empty-state">No${onlyModified ? ' modified' : ''} settings match “${esc(search.trim())}”.</div>`
   }
-  return sections
+  return found
 }
 
-/** What a preset sets, with the frame generator that this card has. */
+/** What a preset sets, with the frame generator that this card has where it makes frames. */
 function presetSettings(preset: QualityPreset): Record<string, string> {
+  if (!preset.settings.frame_generation) return preset.settings
   return { frame_generator: hasDlssFrameGeneration() ? 'dlss' : 'xess', ...preset.settings }
 }
 
@@ -2514,7 +2561,7 @@ function renderPresetRow(): string {
   const active = activeQualityPreset()
   const desc = active
     ? active.summary
-    : 'Custom mix — pick Medium, High (recommended), or Ultra to apply a Series X baseline (keeps your post-FX, FOV, and FPS cap).'
+    : 'Your own mix. A preset sets the quality rows and leaves screen effects, HDR, field of view and the frame-rate cap as they are.'
   const buttons = qualityPresets
     .map(
       preset =>
@@ -2553,7 +2600,7 @@ async function applyQualityPreset(id: QualityPresetId): Promise<void> {
 
   for (const [key, target] of Object.entries(presetSettings(preset))) {
     const writeVal =
-      defaultTitleValue(key) === 'default' && target === CONCRETE_TITLE_DEFAULTS[key] ? 'default' : target
+      defaultTitleValue(key) === 'default' && target === defaultChoice(key) ? 'default' : target
     if (writeVal === 'default') delete values[key]
     else values[key] = writeVal
     pendingSettingWrites[key] = writeVal
@@ -2577,16 +2624,10 @@ function drawSettingsTabContent(): void {
   }
 
   if (settingsTab === 'graphics') {
+    const [head, ...rest] = sectionsOf('graphics')
     host.innerHTML = `
-      <div class="flat-rows">${renderPresetRow()}${graphicsTabFields.map(renderFieldByKey).join('')}</div>
-      <div class="adv-section">
-        <h3 class="adv-section-title">Post-Processing &amp; Screen Effects</h3>
-        <div class="flat-rows">${postfxFields.map(renderFieldByKey).join('')}</div>
-      </div>
-      <div class="adv-section">
-        <h3 class="adv-section-title">World &amp; Performance</h3>
-        <div class="flat-rows">${worldFields.map(renderFieldByKey).join('')}</div>
-      </div>`
+      <div class="flat-rows">${renderPresetRow()}${head.keys.map(renderFieldByKey).join('')}</div>
+      ${rest.map(renderSection).join('')}`
     return
   }
 
@@ -2636,7 +2677,7 @@ function drawSettingsTabContent(): void {
     host.innerHTML = `
       ${renderUpscalingCallout()}
       ${renderDlssRuntimeCallouts()}
-      <div class="flat-rows">${upscalingTabFields.map(renderFieldByKey).join('')}</div>`
+      ${sectionsOf('upscaling').map(renderSection).join('')}`
     return
   }
 
@@ -2653,12 +2694,10 @@ function drawSettingsTabContent(): void {
       void refreshCacheStats(false)
     }
     host.innerHTML = `
-      <div class="flat-rows">
-        ${gameTabLaunchFields.map(renderFieldByKey).join('')}
-      </div>
+      ${sectionsOf('game').map(renderSection).join('')}
       ${renderAppearanceSection()}
       <div class="adv-section">
-        <h3 class="adv-section-title">Paths &amp; Driver Profile</h3>
+        <h3 class="adv-section-title">Folders &amp; Driver Profile</h3>
         <div class="flat-rows">
           ${gameTabPathKeys.map(renderPathSettingRow).join('')}
           <div class="setting-row">
@@ -2674,71 +2713,51 @@ function drawSettingsTabContent(): void {
           </div>
         </div>
       </div>
-      ${renderCacheStorageSection()}`
+      ${renderCacheStorageSection()}
+      ${renderAbout()}`
     updateChrome()
     return
   }
 
-  // Advanced tab: Engine Tuning + Overrides
-  const engineHtml = advancedEngineFields.map(renderFieldByKey).join('')
-  const overridesHtml = advancedOverrideFields.map(renderFieldByKey).join('') + renderPathSettingRow('shaderReplace')
-
-  host.innerHTML = `
-    <div class="adv-section">
-      <h3 class="adv-section-title">Engine &amp; Performance Tuning</h3>
-      <div class="flat-rows">${engineHtml}</div>
-    </div>
-    <div class="adv-section">
-      <h3 class="adv-section-title">Overrides &amp; Entitlements</h3>
-      <div class="flat-rows">${overridesHtml}</div>
-    </div>`
+  host.innerHTML = sectionsOf('advanced').map(renderSection).join('')
 }
 
 function renderCacheStorageSection(): string {
   const busy = !!process?.active || cacheClearingScope !== null
   const dir = config.paths.cacheDir
-  const capLabel =
-    config.launch.cacheMaxGb === 0
-      ? 'Unlimited'
-      : `${config.launch.cacheMaxGb ?? 12} GiB cap`
   const stats = cacheStats && cacheStatsDir === dir ? cacheStats : null
   const fmtCount = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`
+  const stat = (label: string, bytes: number, sub: string) => `
+            <div class="cache-stat">
+              <span class="cache-stat-label">${esc(label)}</span>
+              <strong class="cache-stat-value">${esc(formatBytes(bytes))}</strong>
+              <span class="cache-stat-sub">${esc(sub)}</span>
+            </div>`
 
   const body = !dir
-    ? `<p class="setting-desc">Set a Cache Directory above to inspect and manage shader and pipeline storage.</p>`
+    ? `<p class="setting-desc">Set a Cache Directory above to see how much space the caches take.</p>`
     : cacheStatsError
       ? `<p class="setting-desc" style="color:var(--danger)">${esc(cacheStatsError)}</p>`
       : !stats
         ? `<p class="setting-desc">Scanning cache folder…</p>`
         : `
           <div class="cache-stats-grid">
-            <div class="cache-stat">
-              <span class="cache-stat-label">Translated Shaders</span>
-              <strong class="cache-stat-value">${esc(formatBytes(stats.shadersBytes))}</strong>
-              <span class="cache-stat-sub">${esc(fmtCount(stats.shadersFiles))}</span>
-            </div>
-            <div class="cache-stat">
-              <span class="cache-stat-label">Pipeline Blobs</span>
-              <strong class="cache-stat-value">${esc(formatBytes(stats.blobsBytes))}</strong>
-              <span class="cache-stat-sub">${esc(fmtCount(stats.blobsFiles))}</span>
-            </div>
-            <div class="cache-stat">
-              <span class="cache-stat-label">DirectStorage &amp; Images</span>
-              <strong class="cache-stat-value">${esc(formatBytes(stats.dstorageBytes + stats.imagesBytes))}</strong>
-              <span class="cache-stat-sub">${esc(fmtCount(stats.dstorageFiles + stats.imagesFiles))}</span>
-            </div>
-            <div class="cache-stat">
-              <span class="cache-stat-label">NEAT Total / Drive Free</span>
-              <strong class="cache-stat-value">${esc(formatBytes(stats.totalBytes))}</strong>
-              <span class="cache-stat-sub">${stats.driveFreeBytes != null ? `${esc(formatBytes(stats.driveFreeBytes))} free` : 'Drive space unavailable'} · ${esc(capLabel)}</span>
-            </div>
+            ${stat('Prepared Shaders', stats.packBytes, 'Made by Prepare Shaders')}
+            ${stat('Compiled Pipelines', stats.pipelinesBytes, 'Made by Compile Pipelines')}
+            ${stat('Unpacked Textures', stats.texturesBytes, fmtCount(stats.texturesFiles))}
+            ${stats.oldBytes > 0 ? stat('Older Versions', stats.oldBytes, 'Not used any more') : ''}
+            ${stat('Total', stats.totalBytes, stats.driveFreeBytes != null ? `${formatBytes(stats.driveFreeBytes)} free on this drive` : 'Free space unknown')}
           </div>
           ${
             stats.d3dsCacheBytes > 0 || stats.nvDxcacheBytes > 0
-              ? `<p class="cache-os-note">Windows / driver caches (read-only): <strong>D3DSCache ${esc(formatBytes(stats.d3dsCacheBytes))}</strong> · <strong>NVIDIA DXCache ${esc(formatBytes(stats.nvDxcacheBytes))}</strong>. Toggle <em>Disable Windows D3DSCache Duplication</em> in Advanced to stop duplicating NEAT blobs into D3DSCache.</p>`
+              ? `<p class="cache-os-note">Windows and the NVIDIA driver keep shaders of all games too: <strong>D3DSCache ${esc(formatBytes(stats.d3dsCacheBytes))}</strong> · <strong>DXCache ${esc(formatBytes(stats.nvDxcacheBytes))}</strong>. NEAT leaves these alone.</p>`
               : ''
           }`
 
+  const clear = (scope: CacheScope, label: string) => `
+            <button type="button" class="btn sm" data-clear-cache="${scope}"${busy || !dir ? ' disabled' : ''}>
+              <span>${cacheClearingScope === scope ? 'Clearing…' : label}</span>
+            </button>`
   return `
     <div class="adv-section" id="cache-storage-section">
       <div class="cache-head-row">
@@ -2751,19 +2770,35 @@ function renderCacheStorageSection(): string {
         ${body}
         <div class="cache-actions-row">
           <div class="cache-actions-copy">
-            <span class="setting-desc">Offline Prepare Shaders and Compile Pipelines automatically prune obsolete builds. Clearing blobs keeps the pipeline list so Compile Pipelines can rebuild immediately.</span>
+            <span class="setting-desc">What you clear is made again when the game needs it. The list of pipelines stays, so Compile Pipelines can make them all at once. Prepared shaders stay too.</span>
           </div>
           <div class="cache-actions-btns">
-            <button type="button" class="btn sm" data-action="clear-cache-shaders"${busy || !dir ? ' disabled' : ''}>
-              <span>${cacheClearingScope === 'shaders' ? 'Clearing…' : 'Clear Shaders'}</span>
-            </button>
-            <button type="button" class="btn sm" data-action="clear-cache-blobs"${busy || !dir ? ' disabled' : ''}>
-              <span>${cacheClearingScope === 'blobs' ? 'Clearing…' : 'Clear Pipeline Blobs'}</span>
-            </button>
-            <button type="button" class="btn sm" data-action="clear-cache-all"${busy || !dir ? ' disabled' : ''}>
-              <span>${cacheClearingScope === 'all' ? 'Clearing…' : 'Clear All Caches'}</span>
-            </button>
+            ${stats && stats.oldBytes > 0 ? clear('old', 'Clear Older Versions') : ''}
+            ${clear('textures', 'Clear Textures')}
+            ${clear('pipelines', 'Clear Pipelines')}
+            ${clear('all', 'Clear All')}
           </div>
+        </div>
+      </div>
+    </div>`
+}
+
+/** The legal notice of the GPL, with the credit that NOTICE.md asks for. Its lines stay in English in every language. */
+function renderAbout(): string {
+  return `
+    <div class="adv-section" id="about">
+      <h3 class="adv-section-title">About NEAT</h3>
+      <div class="about-card" lang="en">
+        <p><button type="button" class="link-btn" data-link="fork-github">NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer</button></p>
+        <p>Copyright (C) 2026 clemthohere and the authors of the projects NEAT builds on.</p>
+        <p>NEAT comes with ABSOLUTELY NO WARRANTY. It is free software: you may share and change it under the GNU General Public License, version 3 or later. The license is in the file LICENSE in NEAT's folder, the notices are in the folder licenses.</p>
+        <p>Built on: Hustler by CoinTosser, skodar and SavageCore; VODKA by skuza and contributors; larp and its contributors; VIPT by noasden; Tequila by recompdev; Whiskey by @frizzynero. Everybody else is named in licenses\\LAYER.md.</p>
+        <div class="about-actions">
+          <span class="about-version">Version ${esc(boot.appVersion)}</span>
+          <button type="button" class="btn sm" data-action="open-license">Open license</button>
+          <button type="button" class="btn sm" data-action="open-notices">${icons.folder}<span>Open notices</span></button>
+          <button type="button" class="btn sm" data-link="releases">What's new ↗</button>
+          <button type="button" class="btn sm" data-link="report">Report a problem ↗</button>
         </div>
       </div>
     </div>`
@@ -2776,10 +2811,10 @@ async function refreshCacheStats(showNotice = false): Promise<void> {
   cacheStatsError = null
   if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
   try {
-    const result = await invoke<CacheStorageStats>('cache_storage_stats', { cacheDir: dir })
+    const result = await invoke<CacheStorageStats>('cache_storage_stats', { cacheDir: dir, larpExe: config.paths.larpExe })
     cacheStats = result
     cacheStatsDir = dir
-    if (showNotice) setNotice(`Cache storage: ${formatBytes(result.totalBytes)} in NEAT cache.`)
+    if (showNotice) setNotice(`NEAT's caches take ${formatBytes(result.totalBytes)}.`)
   } catch (err) {
     cacheStatsError = String(err)
   } finally {
@@ -2788,16 +2823,16 @@ async function refreshCacheStats(showNotice = false): Promise<void> {
   }
 }
 
-async function clearCacheScope(scope: 'shaders' | 'blobs' | 'all'): Promise<void> {
+async function clearCacheScope(scope: CacheScope): Promise<void> {
   const dir = config.paths.cacheDir
   if (!dir || process?.active || cacheClearingScope !== null) return
   cacheClearingScope = scope
   if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
   try {
-    const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, scope })
+    const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, larpExe: config.paths.larpExe, scope })
     cacheStats = result.stats
     cacheStatsDir = dir
-    const label = scope === 'shaders' ? 'shader cache' : scope === 'blobs' ? 'pipeline blobs' : 'all NEAT caches'
+    const label = { pipelines: 'the compiled pipelines', textures: 'the unpacked textures', old: 'the files of older versions', all: 'the caches' }[scope]
     setNotice(
       result.removedFiles > 0
         ? `Cleared ${label}: removed ${result.removedFiles.toLocaleString()} files (${formatBytes(result.reclaimedBytes)} freed).`
@@ -2859,6 +2894,7 @@ function syncSliderInPlace(key: string): void {
   slider.value = String(sl.index)
   slider.style.setProperty('--fill', `${sl.pct}%`)
   slider.classList.toggle('is-default', sl.isDefault)
+  slider.setAttribute('aria-valuetext', sl.text)
   const readout = el('slider-readout-' + key)
   if (readout) {
     readout.textContent = sl.text
@@ -3415,8 +3451,8 @@ function wireConsoleScroll(): void {
  * ============================================================================ */
 
 async function refreshReady(): Promise<void> {
-  const allKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings', 'shaderReplace']
-  const requiredKeys: (keyof Paths)[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir']
+  const allKeys: ShownPath[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir', 'bindings']
+  const requiredKeys: ShownPath[] = ['gameDir', 'larpExe', 'dataDir', 'cacheDir']
   const snapshot = allKeys.map(k => config.paths[k])
 
   const results = await Promise.allSettled(
@@ -3432,7 +3468,7 @@ async function refreshReady(): Promise<void> {
     const res = results[i]
     if (res.status === 'fulfilled') {
       if (field.optional && !raw) {
-        pathStates[key] = { state: 'optional', detail: key === 'shaderReplace' ? 'Bundled' : 'Optional' }
+        pathStates[key] = { state: 'optional', detail: 'Optional' }
       } else {
         pathStates[key] = { state: 'ok', detail: field.optional ? 'Active' : 'Ready' }
       }
@@ -3497,7 +3533,7 @@ async function refreshSettings(report = false): Promise<void> {
   }
 }
 
-async function changePath(key: keyof Paths, value: string): Promise<void> {
+async function changePath(key: ShownPath, value: string): Promise<void> {
   const previous = config.paths[key]
   if (value === previous) return
   const input = el<HTMLInputElement>('path-' + key)
@@ -3537,7 +3573,7 @@ async function changePath(key: keyof Paths, value: string): Promise<void> {
   }
 }
 
-async function pickPath(key: keyof Paths): Promise<void> {
+async function pickPath(key: ShownPath): Promise<void> {
   const field = pathFields.find(f => f.key === key)
   const ext = field?.ext
   const current = config.paths[key]
@@ -3719,7 +3755,7 @@ async function openRuntimeFolder(pkgId: string): Promise<void> {
   }
 }
 
-async function openConfiguredPath(key: keyof Paths): Promise<void> {
+async function openConfiguredPath(key: ShownPath): Promise<void> {
   const target = config.paths[key]
   if (!target) return
   try {
@@ -3734,11 +3770,14 @@ async function openConfiguredPath(key: keyof Paths): Promise<void> {
  * ============================================================================ */
 
 function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean | number | null): void {
+  // A button or a list gives its value as text, also where it is a number.
+  if (typeof value === 'string' && typeof boot.defaultLaunch[key] === 'number') value = Number(value)
   Object.assign(config.launch, { [key]: value })
   if (key === 'console') dropNativeOnSeriesS()
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? 'Resolution' : field?.label ?? key
-  const valStr = key === 'subrenderWorkers' && value === 0 ? 'Dynamic (5 / 8)' : typeof value === 'boolean' ? (value ? 'On' : 'Off') : value == null ? 'Default' : formatChoiceLabel(String(value))
+  const choice = field?.choices?.find(([v]) => v === String(value))
+  const valStr = choice ? choice[1] : typeof value === 'boolean' ? (value ? 'On' : 'Off') : value == null ? 'Default' : formatChoiceLabel(String(value))
   void saveConfig(`${label}: ${valStr}`).catch(() => undefined)
   refreshSettingsViewPreservingFocus()
 }
@@ -3750,8 +3789,6 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
   if (target instanceof HTMLInputElement) {
     if (target.type === 'checkbox') value = target.checked
     else if (target.type === 'number') value = target.value === '' ? null : target.valueAsNumber
-  } else if (key === 'subrenderWorkers') {
-    value = Number(target.value)
   }
   if (
     typeof value === 'number' &&
@@ -3785,34 +3822,6 @@ function applyBestPreset(): void {
 }
 
 async function resetActiveSettingsTab(): Promise<void> {
-  if (settingsTab === 'keybinds') {
-    capturingBind = null
-    savingCount++
-    updateSyncPill()
-    try {
-      const payload = await invoke<BindingsPayload>('reset_bindings', {
-        bindingsPath: config.paths.bindings,
-        gameDir: config.paths.gameDir,
-      })
-      bindingsState = payload.bindings
-      bindingsPath = payload.path
-      bindingsExists = payload.exists
-      bindingsError = undefined
-      if (!config.paths.bindings && payload.path) {
-        config.paths.bindings = payload.path
-        await invoke<void>('save_config', { config })
-      }
-      drawSettingsTabContent()
-      flashSaved('Keybinds reset')
-    } catch (error) {
-      setNotice(error, true)
-    } finally {
-      savingCount = Math.max(0, savingCount - 1)
-      updateSyncPill()
-    }
-    return
-  }
-
   const resetKeys = (keys: string[]) => {
     let launchChanged = false
     for (const key of keys) {
@@ -3835,21 +3844,51 @@ async function resetActiveSettingsTab(): Promise<void> {
     return launchChanged
   }
 
+  if (settingsTab === 'keybinds') {
+    capturingBind = null
+    if (resetKeys(sectionsOf('keybinds').flatMap(section => section.keys))) await saveConfig()
+    savingCount++
+    updateSyncPill()
+    try {
+      const payload = await invoke<BindingsPayload>('reset_bindings', {
+        bindingsPath: config.paths.bindings,
+        gameDir: config.paths.gameDir,
+      })
+      bindingsState = payload.bindings
+      bindingsPath = payload.path
+      bindingsExists = payload.exists
+      bindingsError = undefined
+      if (!config.paths.bindings && payload.path) {
+        config.paths.bindings = payload.path
+        await invoke<void>('save_config', { config })
+      }
+      drawSettingsTabContent()
+      flashSaved('Controls reset')
+    } catch (error) {
+      setNotice(error, true)
+    } finally {
+      savingCount = Math.max(0, savingCount - 1)
+      updateSyncPill()
+    }
+    return
+  }
+
+  const shown = sectionsOf(settingsTab).flatMap(section => section.keys)
   let launchChanged = false
   let tabLabel = ''
   if (settingsTab === 'graphics') {
     tabLabel = 'Graphics'
-    launchChanged = resetKeys([...graphicsTabFields, ...postfxFields, ...worldFields])
+    launchChanged = resetKeys(shown)
   } else if (settingsTab === 'quality') {
     tabLabel = 'Quality'
     launchChanged = resetKeys([...definitions.values()].filter(d => d.advanced).map(d => d.key))
   } else if (settingsTab === 'upscaling') {
     tabLabel = 'Upscaling & Frame Gen'
     // the sharpener choice is no longer shown, but a reset still puts it back to its default
-    launchChanged = resetKeys([...upscalingTabFields, 'upscaler_sharpener'])
+    launchChanged = resetKeys([...shown, 'upscaler_sharpener'])
   } else if (settingsTab === 'advanced') {
     tabLabel = 'Advanced'
-    launchChanged = resetKeys([...advancedEngineFields, ...advancedOverrideFields])
+    launchChanged = resetKeys(shown)
   }
 
   drawSettingsTabContent()
@@ -4088,7 +4127,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       settingsTab = 'graphics'
       selectTab('Settings')
       break
-    case 'hero-play':
     case 'topbar-launch':
       if (process?.active) await stopProcess()
       else await launchProcess('play')
@@ -4189,15 +4227,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'refresh-cache-stats':
       await refreshCacheStats(true)
       break
-    case 'clear-cache-shaders':
-      await clearCacheScope('shaders')
-      break
-    case 'clear-cache-blobs':
-      await clearCacheScope('blobs')
-      break
-    case 'clear-cache-all':
-      await clearCacheScope('all')
-      break
     case 'copy-runtime-dir': {
       const dir = larpRootDir()
       if (!dir) break
@@ -4245,6 +4274,20 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       appendConsoleLines([], true)
       setNotice()
       break
+    case 'show-about':
+      search = ''
+      onlyModified = false
+      settingsTab = 'game'
+      if (tab === 'Settings') renderPane()
+      else selectTab('Settings')
+      el('about')?.scrollIntoView({ block: 'center' })
+      break
+    case 'open-license':
+      await invoke<void>('open_license', { larpExe: config.paths.larpExe })
+      break
+    case 'open-notices':
+      await invoke<void>('open_folder', { path: `${larpRootDir()}\\licenses` })
+      break
     case 'open-logs':
       await invoke<void>('open_logs')
       break
@@ -4288,9 +4331,6 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       }
       break
     }
-    case 'fork-github':
-      await invoke<void>('open_link', { name: 'fork-github' })
-      break
     case 'check-update':
       await checkForUpdates(true)
       break
@@ -4544,10 +4584,14 @@ function wireEvents(): void {
         if (canvas) canvas.scrollTop = 0
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
+      } else if (button.dataset.clearCache) {
+        await clearCacheScope(button.dataset.clearCache as CacheScope)
+      } else if (button.dataset.link) {
+        await invoke<void>('open_link', { name: button.dataset.link })
       } else if (button.dataset.pick) {
-        await pickPath(button.dataset.pick as keyof Paths)
+        await pickPath(button.dataset.pick as ShownPath)
       } else if (button.dataset.clearPath) {
-        await changePath(button.dataset.clearPath as keyof Paths, '')
+        await changePath(button.dataset.clearPath as ShownPath, '')
       } else if (button.dataset.process) {
         await launchProcess(button.dataset.process as ProcessKind)
       } else if (button.dataset.runtime) {
@@ -4555,7 +4599,7 @@ function wireEvents(): void {
       } else if (button.dataset.openRuntimeFolder !== undefined) {
         await openRuntimeFolder(button.dataset.openRuntimeFolder)
       } else if (button.dataset.openPath) {
-        await openConfiguredPath(button.dataset.openPath as keyof Paths)
+        await openConfiguredPath(button.dataset.openPath as ShownPath)
       } else if (button.dataset.segKind && button.dataset.segKey && button.dataset.segValue !== undefined) {
         const kind = button.dataset.segKind
         const key = button.dataset.segKey
@@ -4612,7 +4656,7 @@ function wireEvents(): void {
         setNotice('Could not save the automatic update preference.', true)
       }
     } else if (target.dataset.path) {
-      void changePath(target.dataset.path as keyof Paths, target.value.trim())
+      void changePath(target.dataset.path as ShownPath, target.value.trim())
     } else if (target.dataset.setting) {
       saveTitleSetting(target.dataset.setting, target.value)
       refreshSettingsViewPreservingFocus()
@@ -4664,15 +4708,11 @@ function wireEvents(): void {
       appendConsoleLines(logLines, true)
     } else if (target.dataset.slider) {
       const key = target.dataset.slider
-      const idx = Number.parseInt(target.value, 10)
-      if (key === 'upscaler_sharpening') {
-        const steps = ['off', '0.1', '0.2', '0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9', '1']
-        saveTitleSetting(key, steps[idx] ?? 'default', undefined, 180)
-        syncSliderInPlace(key)
-      } else if (key === 'gamma') {
-        saveTitleSetting(key, String(idx), undefined, 180)
-        syncSliderInPlace(key)
-      }
+      const step = sliderSteps(key)[Number.parseInt(target.value, 10)] ?? 'default'
+      // (Only where the program itself has the default: the game's own gamma may be another than the console's.)
+      const isDefault = !!definitions.get(key)?.defaultDetail && step === defaultChoice(key)
+      saveTitleSetting(key, isDefault ? 'default' : step, undefined, 180)
+      syncSliderInPlace(key)
     } else if (target.dataset.kbRange && bindingsState) {
       const key = target.dataset.kbRange as 'aimSensitivity' | 'sensitivity'
       const parsed = Number.parseFloat(target.value)
@@ -4707,8 +4747,9 @@ function wireEvents(): void {
       const target = event.target as HTMLElement
       if (target.id === 'palette-tokens-disclosure') {
         tokensOpen = (target as HTMLDetailsElement).open
-      } else if (target.id === 'kb-look-disclosure') {
-        lookKeysOpen = (target as HTMLDetailsElement).open
+      } else if (target instanceof HTMLDetailsElement && target.dataset.fold) {
+        if (target.open) openFolds.add(target.dataset.fold)
+        else openFolds.delete(target.dataset.fold)
       }
     },
     true,
@@ -5006,7 +5047,8 @@ function mountShell(): void {
             </span>
           </button>
           <p class="foundation-credit" title="NEAT is based on Whiskey by frizzynero; credit goes to Skuza and Vodka for the foundation">
-            <button type="button" class="creator-tag" data-action="fork-github" title="Open NEAT on GitHub">NEAT on GitHub ↗</button>
+            <button type="button" class="creator-tag" data-link="fork-github" title="Open NEAT on GitHub">NEAT on GitHub ↗</button>
+            <button type="button" class="creator-tag" data-action="show-about" title="Version, license and credits">About</button>
             <span>based on Whiskey by frizzynero; credit goes to Skuza and Vodka for the foundation</span>
           </p>
         </footer>

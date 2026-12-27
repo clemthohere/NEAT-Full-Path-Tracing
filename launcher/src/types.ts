@@ -18,6 +18,9 @@ export interface Paths {
   shaderReplace: string
 }
 
+/** The folders and files that have a row. (`shaderReplace` is the older layer's and only kept.) */
+export type ShownPath = Exclude<keyof Paths, 'shaderReplace'>
+
 export interface LaunchOptions {
   console: string
   resolution: string
@@ -49,6 +52,23 @@ export interface LaunchOptions {
   dsTriggerStrength: string
   dsLightbar: string
   dsHaptics: boolean
+  dsHapticsStrength: string
+  dsTouchpad: string
+  mouseKeyboard: boolean
+  anisotropy: number
+  anisotropyAll: boolean
+  mirrorTrees: number
+  rawShadows: string
+  leafShadows: boolean
+  rrModel: string
+  renderScale: string
+  hdrAuto: boolean
+  perfOverlaySize: string
+  shaderToast: boolean
+  gameLanguage: string
+  highPriority: boolean
+  mods: boolean
+  parachuteGuard: boolean
   dstorageCacheGb: number | null
   cacheMaxGb: number | null
   disableD3dImplicitCache: boolean
@@ -155,16 +175,13 @@ export interface RuntimeProgress {
 }
 
 export interface CacheStorageStats {
-  shadersBytes: number
-  shadersFiles: number
+  packBytes: number
   pipelinesBytes: number
   pipelinesFiles: number
-  blobsBytes: number
-  blobsFiles: number
-  dstorageBytes: number
-  dstorageFiles: number
-  imagesBytes: number
-  imagesFiles: number
+  texturesBytes: number
+  texturesFiles: number
+  oldBytes: number
+  oldFiles: number
   totalBytes: number
   driveFreeBytes: number | null
   d3dsCacheBytes: number

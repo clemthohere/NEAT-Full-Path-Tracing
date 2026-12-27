@@ -72,6 +72,11 @@ pub struct Native {
     gpu: String,
 }
 
+/// The game's shaders as Prepare Shaders made them for the release in `root`.
+pub fn pack(root: &Path) -> PathBuf {
+    root.join(FOLDER).join(PACK)
+}
+
 /// Whether the release in `root` has the native program.
 pub fn present(root: &Path) -> bool {
     let dir = root.join(FOLDER);
