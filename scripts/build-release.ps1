@@ -292,7 +292,7 @@ $backup = Join-Path $stage 'previous'
 $rootFiles = @('neat.exe', 'neat-launcher.exe', 'LICENSE', 'README.md', 'CHANGELOG.md')
 $subfolders = @{
     'scripts' = '^get-runtimes\.ps1$'
-    'licenses' = '^(D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS|opus-COPYING|libdeflate-COPYING)\.txt$'
+    'licenses' = '^((D3D12MA-(LICENSE|NOTICES)|VI-Ultrawide-CREDITS|opus-COPYING|libdeflate-COPYING)\.txt|NOTICE\.md)$'
     'shader-replace' = '^[0-9a-f]{16}\.(compute|pixel|vertex|mesh)\.(dxil|views|interface|cbvs|srvs|tsrvs|tuavs)$'
 }
 $copies = [ordered]@{
@@ -305,6 +305,7 @@ $copies = [ordered]@{
     'licenses/D3D12MA-LICENSE.txt' = 'crates\larp-gpu\d3d12ma\LICENSE.txt'
     'licenses/D3D12MA-NOTICES.txt' = 'crates\larp-gpu\d3d12ma\NOTICES.txt'
     'licenses/VI-Ultrawide-CREDITS.txt' = 'crates\larp-ultrawide\CREDITS.txt'
+    'licenses/NOTICE.md' = 'NOTICE.md'
 }
 
 # A release folder where someone installed runtimes or copied personal data is in use.
