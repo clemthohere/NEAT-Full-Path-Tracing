@@ -34,6 +34,7 @@ const COPIES: u32 = (D3D12_BARRIER_ACCESS_COPY_DEST.0 | D3D12_BARRIER_ACCESS_COP
 const NO_ACCESS: u32 = D3D12_BARRIER_ACCESS_NO_ACCESS.0 as u32;
 pub(super) const CONSTANTS: u32 = D3D12_BARRIER_ACCESS_CONSTANT_BUFFER.0 as u32;
 const DEPTH_WRITTEN: u32 = D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE.0 as u32;
+const DEPTH_READ: u32 = D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ.0 as u32;
 
 /// The stages and accesses the engine has words for.
 const STAGES: u32 = 0x1 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80 | 0x200 | 0x400 | 0x800 | 0x1000;
@@ -53,7 +54,7 @@ const DOES: [(u32, u32); 10] = [
     (PIXEL, CONSTANTS | WRITTEN | READ | 0x1_0000),
     (COMPUTE, CONSTANTS | WRITTEN | READ),
     (SHADING, 0x1 | CONSTANTS | WRITTEN | READ | 0x1_0000),
-    (0x20, DEPTH_WRITTEN | 0x40),
+    (0x20, DEPTH_WRITTEN | DEPTH_READ),
     (0x40, 0x8),
     (COPY, COPIES),
     (0x400, 0x1000 | 0x2000),
@@ -85,6 +86,10 @@ impl Wait {
 
     /// Behind a copy, for whatever comes.
     pub(crate) const COPIED: Wait = Wait { sync: [COPY, ALL], access: [COPIES, COMMON] };
+
+    /// Behind programs or a copy that wrote bytes, for a copy of ours that reads them. (The engine does not say that one does: it knows of none.)
+    pub(crate) const FETCHED: Wait =
+        Wait { sync: [SHADING | COPY, COPY], access: [WRITTEN | D3D12_BARRIER_ACCESS_COPY_DEST.0 as u32, D3D12_BARRIER_ACCESS_COPY_SOURCE.0 as u32] };
 
     /// A barrier of the engine's. `None`: it waits for nothing, or nothing waits.
     pub(crate) fn of(sync: [u32; 2], access: [u32; 2]) -> Option<Wait> {
@@ -119,9 +124,13 @@ impl Wait {
     /// Whether Direct3D takes its accesses in a barrier for all memory.
     fn goes_together(&self) -> bool {
         let [before, after] = self.access;
+        // (Behind a depth that was written comes a depth and nothing else, not even any access.)
+        if before & DEPTH_WRITTEN != 0 && (after == COMMON || after & !(DEPTH_WRITTEN | DEPTH_READ) != 0) {
+            return false;
+        }
         if before == COMMON || after == COMMON {
-            // (Any access before has any behind it. The other way round is taken, but for a depth that was written.)
-            return after == COMMON && before != NO_ACCESS && before & DEPTH_WRITTEN == 0;
+            // (Any access before has any behind it. The other way round is taken.)
+            return after == COMMON && before != NO_ACCESS;
         }
         if before == NO_ACCESS || after == NO_ACCESS {
             return false;
@@ -298,11 +307,24 @@ mod tests {
         assert_eq!(Wait::of([COMPUTE | INDIRECT, COMPUTE], [WRITTEN, READ]), Some(Wait::FULL));
         assert_eq!(Wait::of([COMPUTE | COPY, PIXEL], [WRITTEN, READ]), Some(Wait::FULL));
         assert_eq!(Wait::of([COMPUTE | PIXEL, PIXEL], [WRITTEN, READ]), Some(Wait { sync: [COMPUTE | PIXEL, PIXEL], access: [WRITTEN, READ] }));
-        for w in [Wait::DISPATCHED, Wait::NUMBERS_READ, Wait::REWRITTEN] {
+        for w in [Wait::DISPATCHED, Wait::NUMBERS_READ, Wait::REWRITTEN, Wait::COPIED, Wait::FETCHED] {
             assert!((0..2).all(|i| valid(w.sync[i], w.access[i])) && w.goes_together(), "{w:x?}");
         }
-        // And one for a depth that was written, if anything may come behind it.
-        assert_eq!(Wait::of([0x20, ALL], [DEPTH_WRITTEN, COMMON]), Some(Wait { sync: [0x20, ALL], access: [COMMON; 2] }));
+    }
+
+    #[test]
+    fn behind_a_written_depth_comes_a_depth_or_anything_is_said_on_both_sides() {
+        // Direct3D refuses a list with any other access behind one, those of buffers too.
+        let behind = |sync, access| Wait::of([0x20, sync], [DEPTH_WRITTEN, access]).unwrap();
+        for (sync, access) in [(ALL, COMMON), (PIXEL, READ), (COMPUTE, CONSTANTS), (INDEX_INPUT, 0x4), (INDIRECT, NUMBERS), (ALL, CONSTANTS | DEPTH_READ)] {
+            assert_eq!(behind(sync, access).access, [COMMON; 2], "{sync:x} {access:x}");
+        }
+        assert_eq!(behind(0x20, DEPTH_WRITTEN | DEPTH_READ).access, [DEPTH_WRITTEN, DEPTH_WRITTEN | DEPTH_READ]);
+        // Nor does one get there when two waits become one.
+        let mut both = Waits::default();
+        both.add(behind(ALL, DEPTH_READ));
+        both.add(Wait { sync: [0x20, ALL], access: [NUMBERS, CONSTANTS] });
+        assert_eq!(both.0.len(), 2);
     }
 
     #[test]
