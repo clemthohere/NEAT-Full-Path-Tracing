@@ -186,6 +186,27 @@ fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
     }
 }
 
+/// The game keeps the file `playing` in its folder of the player's to itself for as long as it runs (`system/alone.rs` of the native program). An
+/// error: it runs, whoever started it. Else it cannot begin with what is in `data_dir` until the answer is dropped.
+#[cfg(windows)]
+pub(crate) fn keep_game_out(data_dir: &Path) -> Result<Option<File>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    let file = data_dir.join("7952987A").join("playing");
+    match OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).custom_flags(DELETE_ON_CLOSE).open(file) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => anyhow::bail!("The game is running. End it first."),
+        // (No game was played there yet, or nobody can say it.)
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn keep_game_out(_data_dir: &Path) -> Result<Option<File>> {
+    Ok(None)
+}
+
 pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
     config::validate_path("larpExe", exe)?;
     Ok(exe

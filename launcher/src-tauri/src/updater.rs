@@ -468,6 +468,21 @@ fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|e| anyhow!("Replacing {}: {}", dest.display(), e.error))
 }
 
+/// Renames, and tries again for a while when somebody just looks into what is there (a virus scanner does with what is new).
+pub(crate) fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    /// Windows' answers for that: access denied, a sharing violation, a lock violation.
+    const HELD: [i32; 3] = [5, 32, 33];
+    let began = Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.raw_os_error().is_some_and(|code| HELD.contains(&code)) && began.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+
 // Keep the previous package until the new launcher actually starts.
 // Publish the rollback directory with one rename, before the first live write.
 const JOURNAL: &str = ".neat-rollback";
