@@ -539,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_that_lined_up_is_the_first_to_have_one() {
+    fn the_last_in_line_waits_until_there_is_one_more_than_those_before_it_need() {
         let pool = Pool::new();
         assert!(!pool.needs(1), "there is none yet");
         pool.has(0x100);
@@ -563,7 +563,9 @@ mod tests {
         });
         let got = got.into_inner().unwrap();
         assert_eq!(got.len(), 3);
-        assert_eq!(got[2], 2, "{got:?}: it had to wait for another's");
+        // (Of the two contexts one stays for the first, whenever it comes.)
+        let place = |n: u64| got.iter().position(|&g| g == n);
+        assert!(place(1) < place(2), "{got:?}: it had to wait for another's");
         assert_eq!(pool.left.load(Relaxed), 2);
     }
 
