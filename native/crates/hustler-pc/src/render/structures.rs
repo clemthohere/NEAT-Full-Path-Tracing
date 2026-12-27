@@ -2,7 +2,7 @@
 use super::super::micromaps::Moved;
 use super::super::micromaps_bake::RECORD;
 use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
-use super::super::{micromaps, pictures, records, tape, written};
+use super::super::{micromaps, paths, pictures, records, tape, written};
 use super::*;
 
 /// Room for builds to work in, at first. A build that needs more gets it.
@@ -244,6 +244,9 @@ impl Recorder {
                 }
             }
             self.finish(&mut batch);
+            for job in jobs.iter().filter(|j| j.of.kind == TOP) {
+                paths::built(job.to, r.rays.now());
+            }
             if jobs.iter().any(|j| j.of.kind == TOP) {
                 self.micromaps();
             }
