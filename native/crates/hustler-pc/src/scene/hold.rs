@@ -75,6 +75,10 @@ impl Hold {
         self.camera = from;
     }
 
+    pub(super) fn camera(&self) -> Option<Pose> {
+        self.camera
+    }
+
     /// While the player has the controls nothing holds the camera, the player or time.
     pub(super) fn set_theirs(&mut self, theirs: bool) {
         self.theirs = theirs;

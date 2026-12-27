@@ -1,0 +1,35 @@
+# Path traced light in storms, by day and at night, with path tracing (-paths) and without, in the street of the test route. Some four minutes.
+#   LARP_SCENE_END=quit
+# Time runs in all of them: where it stands still, drops are dots. So people and cars differ within a pair, the light should not.
+# What to look for: as light as without; no shadow or gleam of a flash of lightning that stays; the lamps in the wet ground; drops that are no threads.
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 12:00
+weather thunderstorm
+set wet 1
+wait 20
+ready 60
+wait 3
+shot storm
+set path_tracing normal
+ready 60
+wait 8
+shot storm-paths
+weather hurricane
+wait 20
+shot hurricane-paths
+set path_tracing off
+wait 8
+shot hurricane
+weather thunderstorm
+clock 22:00
+wait 20
+ready 60
+shot night-storm
+set path_tracing normal
+ready 60
+wait 8
+shot night-storm-paths
+wait 12
+shot night-storm-paths-2
