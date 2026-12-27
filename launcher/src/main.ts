@@ -2131,7 +2131,8 @@ async function writeBindings(label: string): Promise<void> {
       // (Changed again meanwhile: only that is left to save.)
       bindingsRead = after
     }
-    if (!config.paths.bindings && payload.path) {
+    // (Else no path is stored: it is the one of the game's folder, wherever that is.)
+    if (!config.paths.bindings && !config.paths.gameDir) {
       config.paths.bindings = payload.path
       await invoke<void>('save_config', { config })
     }
@@ -4249,7 +4250,7 @@ async function resetActiveSettingsTab(): Promise<void> {
         gameDir: config.paths.gameDir,
       })
       takeBindings(payload)
-      if (!config.paths.bindings && payload.path) {
+      if (!config.paths.bindings && !config.paths.gameDir) {
         config.paths.bindings = payload.path
         await invoke<void>('save_config', { config })
       }

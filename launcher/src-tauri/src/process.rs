@@ -470,7 +470,6 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         return Ok(child);
     }
 
-    config::validate_path("bindings", &paths.bindings)?;
     let data = config::data_dir(&paths.data_dir)?;
     child.env("LARP_DATA_DIR", data);
     let dlss_dir = resolve_runtime_dir(root, &paths.game_dir, "dlss", "nvngx_dlss.dll")
@@ -486,8 +485,8 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
     }
-    let bindings_file = if !paths.bindings.as_os_str().is_empty() {
-        Some(paths.bindings.clone())
+    let bindings_file = if let Some(chosen) = crate::bindings::chosen(&paths.bindings) {
+        Some(chosen.to_owned())
     } else {
         let candidate = paths.game_dir.join("bindings.ini");
         if candidate.is_file() {
@@ -967,6 +966,10 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            let bindings = &config.paths.bindings;
+            if matches!(kind, Kind::Play | Kind::Pipelines) && !bindings.as_os_str().is_empty() && crate::bindings::chosen(bindings).is_none() {
+                output.note(format!("There is no {} any more: the keys are those of the game's folder.", bindings.display()));
+            }
             if kind == Kind::Play {
                 // For the journal, not for the player.
                 let set = config::data_dir(&config.paths.data_dir).and_then(|dir| settings::load(&dir)).unwrap_or_default();
@@ -1773,6 +1776,41 @@ mod tests {
             let env: std::collections::HashMap<_, _> = child.get_envs().collect();
             assert_eq!(env[std::ffi::OsStr::new("LARP_WEATHER_FIX")], Some(std::ffi::OsStr::new(said)));
         }
+    }
+
+    #[test]
+    fn play_goes_on_without_a_bindings_file_that_is_gone() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+        let chosen = temp.path().join("old game").join("bindings.ini");
+        let config = Config {
+            paths: config::Paths {
+                game_dir: game.clone(),
+                larp_exe: root.join("neat.exe"),
+                data_dir: temp.path().join("data"),
+                cache_dir: temp.path().join("cache"),
+                bindings: chosen.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let played_with = || {
+            let child = prepare_command(&config, &root, Kind::Play).unwrap();
+            child.get_envs().find(|(key, _)| *key == "LARP_MNK_BINDINGS").and_then(|(_, file)| file.map(PathBuf::from)).unwrap()
+        };
+        let own = game.join("bindings.ini");
+        assert_eq!(played_with(), own);
+        assert_eq!(fs::read_to_string(&own).unwrap(), crate::bindings::new_file());
+        assert!(!chosen.exists());
+        // The page shows and changes that one as well.
+        assert_eq!(crate::bindings::resolve_path(&chosen, &game, temp.path()), own);
+        fs::create_dir(chosen.parent().unwrap()).unwrap();
+        fs::write(&chosen, "MoveUp = Z").unwrap();
+        assert_eq!(played_with(), chosen);
+        assert_eq!(crate::bindings::resolve_path(&chosen, &game, temp.path()), chosen);
     }
 
     #[test]

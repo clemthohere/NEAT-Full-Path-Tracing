@@ -8,7 +8,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::settings;
+use crate::{config, settings};
 
 /// The actions that have keys, by the names the game knows them by.
 pub const ACTION_KEYS: &[&str] = &[
@@ -309,9 +309,14 @@ impl Bindings {
     }
 }
 
+/// The file the player chose, if one was chosen and is still there. Without one the keys are in the game's folder.
+pub fn chosen(bindings: &Path) -> Option<&Path> {
+    Some(bindings).filter(|path| !path.as_os_str().is_empty() && config::validate_path("bindings", path).is_ok())
+}
+
 pub fn resolve_path(bindings: &Path, game_dir: &Path, base: &Path) -> PathBuf {
-    if !bindings.as_os_str().is_empty() {
-        return bindings.to_owned();
+    if let Some(chosen) = chosen(bindings) {
+        return chosen.to_owned();
     }
     if !game_dir.as_os_str().is_empty() {
         return game_dir.join("bindings.ini");

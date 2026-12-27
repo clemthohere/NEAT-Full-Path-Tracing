@@ -323,14 +323,6 @@ impl Config {
             })
             .find(|file| file.is_file())
             .unwrap_or_default();
-        let bindings = from_env("LARP_MNK_BINDINGS").unwrap_or_else(|| {
-            let file = game_dir.join("bindings.ini");
-            if file.is_absolute() && file.is_file() {
-                file
-            } else {
-                PathBuf::new()
-            }
-        });
         let data_dir = from_env("LARP_DATA_DIR").unwrap_or_else(|| {
             let packaged = game_dir.join("data");
             if packaged.is_absolute() && packaged.is_dir() {
@@ -344,7 +336,7 @@ impl Config {
                 game_dir,
                 larp_exe,
                 data_dir,
-                bindings,
+                bindings: from_env("LARP_MNK_BINDINGS").unwrap_or_default(),
                 cache_dir: from_env("LARP_CACHE_DIR").unwrap_or_else(|| base.join("cache")),
                 shader_replace: from_env("LARP_SHADER_REPLACE").unwrap_or_default(),
             },
@@ -362,6 +354,7 @@ impl Config {
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
                 let mut dirty = migrate_core_exe(&mut config.paths, beside.as_deref());
+                dirty |= forget_games_bindings(&mut config.paths);
                 dirty |= config.launch.migrate();
                 if dirty {
                     let _ = config.save(base);
@@ -670,6 +663,16 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     false
 }
 
+/// Older versions stored the path of the bindings.ini in the game's folder as if it had been chosen. Without a path it is that file anyway, of whichever
+/// folder the game is in, and there or not.
+fn forget_games_bindings(paths: &mut Paths) -> bool {
+    let own = !paths.game_dir.as_os_str().is_empty() && same_path(&paths.bindings, &paths.game_dir.join("bindings.ini"));
+    if own {
+        paths.bindings = PathBuf::new();
+    }
+    own
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
@@ -865,6 +868,19 @@ mod tests {
             };
             assert!(migrate_core_exe(&mut paths, None));
             assert_eq!(paths.larp_exe, neat);
+        }
+    }
+
+    #[test]
+    fn the_bindings_of_the_games_folder_are_no_chosen_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (game, other) = (dir.path().join("game"), dir.path().join("mine.ini"));
+        fs::create_dir(&game).unwrap();
+        // (There or not: it was deleted to begin anew.)
+        for (bindings, kept) in [(game.join("bindings.ini"), PathBuf::new()), (other.clone(), other), (PathBuf::new(), PathBuf::new())] {
+            let paths = Paths { game_dir: game.clone(), bindings, ..Default::default() };
+            Config { paths, ..Default::default() }.save(dir.path()).unwrap();
+            assert_eq!(Config::load(dir.path()).unwrap().paths.bindings, kept);
         }
     }
 
