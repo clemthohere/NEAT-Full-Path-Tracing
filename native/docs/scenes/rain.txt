@@ -1,84 +1,74 @@
-# The rainy weathers by day, from the drizzle to the hurricane, in the street of the test route, and the rain once more at night. What to look for:
-# - The sky is closed and dark, without a white opening, but not an even grey: clouds can be told apart. Nothing has a sharp shadow from the sun.
+# The rainy weathers in the street of the test route, for changes to the rain (check.txt has three of them for every version).
+#   LARP_SCENE_END=quit
+# What to look for in all of them:
+# - By day it is grey daylight and not dusk: the ground and the walls are a little darker than in "title", which has the title's own open sky. No
+#   lamp burns out. At dusk and at night nothing is lighter than the lamps make it.
+# - The sky is closed, without a white opening and not an even grey: clouds can be told apart. Nothing has a sharp shadow from the sun.
 # - The ground is wet everywhere under the open sky and dry under roofs, with puddles and reflections; the drizzle only darkens it.
 # - The drops can be seen as they fall, best in front of something dark, and get larger from the drizzle to the hurricane. They are no white threads.
+# Means of 255 in version 10, before there was more light (rain.rs: LIGHT), for the ground (2300-2900 x 1600-1900 of 3840 x 2160), the pale building
+# (330-420 x 250-330) and the sky (1100-1200 x 60-130): title 82 / 100 / 240, rain 37 / 67 / 103, thunderstorm 37 / 67 / 96. With it the rain should
+# have about 67 / 102 / 162, and the storms less.
+#
 # Time runs in all of these pictures: where it stands still, the engine draws the drops as dots, and the eye does not get used to another light.
-#
-# The least rain comes first, because the ground dries slowly. It takes 50 seconds of rain in all to get wet, the puddles 100. For as long as it
-# rains, the log says every 20 seconds how wet everything is ("the engine: the wet ground").
-#
-# In the rain there are four more, for choosing:
-#   rain-drops-own       drops as large as the game has them (rain.rs: LARGER)
-#   rain-drops-bright    larger as in "rain", and they give back more of the light around them
-#   rain-drops-quality   as in "rain", but drawn in 1440 lines, not 1088: what the upscaler takes away of them
-#   rain-sky-threshold   no more clouds for the gaps (rain.rs: LAYS_ON), only the thin ones closed
-#
-# At the end, a setting is changed at night that has the engine make its pictures anew. Its map of what is wet was one of them and began dry; now it
-# stays (engine/wet_ground.rs), and the log says so twice ("the map of what is wet stays"):
-#   rain-night           as it is
-#   rain-night-map       without our rain: the ground is only as wet as the map says, which hides nothing
-#   rain-night-changed   the same after the change, with the world still frozen: the ground must be as wet as in the one before
+#   rain-later     half a minute after "rain": as bright, the light does not build up
+#   rain-sky       the sky above the street
+#   rain-paths     with path tracing: as light as without
+#   rain-dusk      19:00, half of the light that the day has
+#   rain-morning   9:00
 empty on
 go street -652.87 -182.82 2.39 0
-clock 11:00
-weather drizzle
 camera -652.87 -185.7 3.9 -6 0
-wait 60
+clock 12:00
+weather drizzle
+set wet 0.15
+wait 20
 ready 60
 shot drizzle
 weather shower
-wait 45
+set wet 0.6
+wait 20
 ready 60
 shot shower
 weather rain
-wait 45
+set wet 1
+wait 20
 ready 60
 shot rain
-set timecycle 0xAB4A02C 1
-set timecycle 0xAB4A030 1
-wait 10
-shot rain-drops-own
-set timecycle off
-set timecycle 0xAB4A070 1
-set timecycle 0xAB4A074 1
-set timecycle 0xAB4A078 1
-set timecycle 0xAB4A07C 8
-set timecycle 0xAB4A080 8
-set timecycle 0xAB4A084 8
-wait 10
-shot rain-drops-bright
-set timecycle off
-set upscaler_mode quality
-wait 12
-ready 60
-shot rain-drops-quality
-set upscaler_mode performance   # the player's own mode here
-set timecycle 0xAB495F4 0
+wait 30
+shot rain-later
+camera -652.87 -185.7 3.9 35 0
 wait 15
+shot rain-sky
+camera -652.87 -185.7 3.9 -6 0
+set path_tracing normal
 ready 60
-shot rain-sky-threshold
-set timecycle off
+wait 15
+shot rain-paths
+set path_tracing off
+clock 12:00
 weather thunderstorm
-wait 45
+wait 20
 ready 60
 shot thunderstorm
 weather hurricane
-wait 45
+wait 20
 ready 60
 shot hurricane
 weather rain
+clock 9:00
+wait 20
+shot rain-morning
+clock 19:00
+wait 20
+shot rain-dusk
 clock 22:00
-wait 45
+wait 20
 ready 60
 shot rain-night
-freeze on
+clock 12:00
 set rain_fix off
-wait 10
-shot rain-night-map
-set path_tracing normal
-wait 10
-set path_tracing off
-wait 25
+wait 75
 ready 60
-shot rain-night-changed
+shot title
 set rain_fix on

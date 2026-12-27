@@ -12,8 +12,9 @@
 //! of rain and thunderstorm cover six tenths of the sky, and through the gaps
 //! the full sun shone on the wet street, with sharp shadows. So these types
 //! get a copy of the data with the clouds of the type that closes the sky best,
-//! and where even those are thin or have a gap, there is more of them. The drops
-//! are larger, or hardly one would be seen.
+//! and where even those are thin or have a gap, there is more of them. By day
+//! more light comes through them, or it would be dusk. The drops are larger, or
+//! hardly one would be seen.
 //!
 //! F10 publishes a choice. Only the weather thread touches title memory.
 
@@ -187,6 +188,8 @@ fn rainy_base_for(kind: u32, tag: Option<u32>) -> Option<usize> {
 struct How {
     /// How heavy it is: 0 a drizzle, 1 a downpour.
     heavy: f32,
+    /// How much of the light that the clouds took away it gets back by day.
+    bright: f32,
     /// How wet the ground gets and how full its puddles, 0 to 1 each.
     ground: [f32; 2],
 }
@@ -200,7 +203,9 @@ fn how(base: usize) -> How {
         12 => (0.5, [0.9, 0.4]), // shower
         _ => (1.0, [1.0, 1.0]),  // thunderstorm, hurricane
     };
-    How { heavy, ground }
+    // The game wants its storms darker than any other day.
+    let bright = if heavy < 1.0 { 1.0 } else { 0.8 };
+    How { heavy, bright, ground }
 }
 
 /// The timecycle's first group of clouds that lie at a place of their own, over
@@ -226,20 +231,47 @@ const DROP: usize = 0x0AB4_A02C;
 /// downpour than in a shower, either: there are never more than 16384.
 const LARGER: [f32; 2] = [1.3, 0.8];
 
+/// Under the closed sky a day was as dark as dusk: about fifty times less light
+/// than under the game's own, of which the exposure gives back two thirds. So
+/// there is so many times as much by day of the sky's light inside the clouds,
+/// and of the sky's light on everything. The pictures of version 10, 0 to
+/// 255, for the ground, a pale wall and the sky: 82, 100 and 240 with the game's
+/// open sky, 37, 67 and 103 without this, 62, 95 and 159 with the first alone,
+/// 73, 109 and 166 with twice the second. As much sun over the clouds did the
+/// same, but any gap in them would be fifty times as bright.
+const LIGHT: [(usize, f32); 2] = [(0x0AB4_95EC, 50.0), (0x0AB4_8E00, 1.4)];
+/// The game's clock: the hour, with the minute right behind it.
+const CLOCK: usize = 0x0AB5_CDC0 + 0x10;
+/// Of each of [`LIGHT`]: what was written last, and what the engine had there.
+static LIT: Mutex<[[f32; 2]; LIGHT.len()]> = Mutex::new([[f32::NAN; 2]; LIGHT.len()]);
+
+/// How much day it is, 0 to 1: it begins between 6 and 8 and ends between 18 and
+/// 20 o'clock.
+fn day(hour: i32, minute: i32) -> f32 {
+    let hours = hour as f32 + minute as f32 / 60.0;
+    let from = |at: f32| {
+        let t = ((hours - at) / 2.0).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    from(6.0) - from(18.0)
+}
+
 /// How far the sky is closed, 1 in rain, less while the weather changes; and how
 /// heavy the rain is (the bits of floats).
 static CLOSED: AtomicU32 = AtomicU32::new(0);
 static HEAVY: AtomicU32 = AtomicU32::new(0);
+/// How much of [`LIGHT`] the rain gets by day (the bits of a float).
+static BRIGHT: AtomicU32 = AtomicU32::new(0);
 /// What the engine has for [`THIN`], while it rains.
 static OWN: Mutex<Option<[f32; 2]>> = Mutex::new(None);
 
-/// What the rain does to the sky and the drops of a frame.
+/// What the rain does to the sky, its light and the drops of a frame.
 ///
 /// # Safety
 /// The program is mapped at `base`, and its timecycle's numbers belong to the
 /// calling thread.
 pub(super) unsafe fn rains(base: usize) {
-    let [closed, heavy] = [&CLOSED, &HEAVY].map(|n| f32::from_bits(n.load(Ordering::Relaxed)));
+    let [closed, heavy, bright] = [&CLOSED, &HEAVY, &BRIGHT].map(|n| f32::from_bits(n.load(Ordering::Relaxed)));
     let thin = THIN.map(|(at, _)| (base + at) as *mut f32);
     let mut own = OWN.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: by contract. The clouds' numbers are each written at once, for the
@@ -256,6 +288,18 @@ pub(super) unsafe fn rains(base: usize) {
             thin[i].write_volatile(own[i] + (THIN[i].1 - own[i]).max(0.0) * closed);
             let size = ((base + DROP) as *mut f32).add(i);
             size.write_volatile(size.read_volatile().max(1.0 + (LARGER[i] + heavy - 1.0) * closed));
+        }
+        let [hour, minute] = ((base + CLOCK) as *const [i32; 2]).read_volatile();
+        // (A sky that is half closed lets nearly all of its own light through.)
+        let lit = closed.powi(3) * bright * day(hour, minute);
+        let mut last = LIT.lock().unwrap_or_else(|e| e.into_inner());
+        for ((at, times), last) in LIGHT.into_iter().zip(last.iter_mut()) {
+            let at = (base + at) as *mut f32;
+            let is = at.read_volatile();
+            // (Where the engine has not worked its own out anew, ours is still there.)
+            let own = if is.to_bits() == last[0].to_bits() { last[1] } else { is };
+            *last = [own * times.powf(lit), own];
+            at.write_volatile(last[0]);
         }
         // A weather that has a group of clouds there keeps it.
         let group = (base + CLOUD_GROUP) as *mut [f32; 2];
@@ -276,6 +320,7 @@ fn blend_how(prev: (f32, Option<How>), next: (f32, Option<How>), interp: f32) ->
     let mix = |a: f32, b: f32| a + (b - a) * part;
     Some(How {
         heavy: mix(a.heavy, b.heavy),
+        bright: mix(a.bright, b.bright),
         ground: [mix(a.ground[0], b.ground[0]), mix(a.ground[1], b.ground[1])],
     })
 }
@@ -1093,6 +1138,7 @@ pub(crate) unsafe fn tick() {
         super::wet_ground::share([0.0; 2]);
     } else if let Some(how) = state.how {
         HEAVY.store(how.heavy.to_bits(), Ordering::Relaxed);
+        BRIGHT.store(how.bright.to_bits(), Ordering::Relaxed);
         super::wet_ground::share(how.ground);
         if super::weather::of_a_scene() {
             // SAFETY: as above.
@@ -1802,26 +1848,44 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_gets_the_sky_and_the_drops_of_the_rain_and_then_its_own() {
+    fn a_frame_gets_what_the_rain_makes_of_it_and_then_its_own() {
         let first = THIN[0].0;
-        let mut numbers = vec![0f32; (DROP + 8 - first) / 4];
+        let mut numbers = vec![0f32; (CLOCK + 8 - first) / 4];
         let base = (numbers.as_mut_ptr() as usize).wrapping_sub(first);
         let places = [THIN[0].0, THIN[1].0, CLOUD_GROUP, CLOUD_GROUP + 4, DROP, DROP + 4].map(|rva| (rva - first) / 4);
         (numbers[places[0]], numbers[places[1]]) = (-0.5, -0.3);
         // The timecycle works its own out every frame, the other two stay.
-        let mut frame = |closed: f32, group: f32| {
+        let mut frame = |closed: f32, group: f32, hour: i32, light: Option<f32>| {
             places[2..].iter().zip([group, 1.0, 1.0, 1.0]).for_each(|(at, own)| numbers[*at] = own);
+            numbers[(CLOCK - first) / 4] = f32::from_bits(hour as u32);
+            if let Some(own) = light {
+                LIGHT.iter().for_each(|(at, _)| numbers[(at - first) / 4] = own);
+            }
             CLOSED.store(closed.to_bits(), Ordering::Relaxed);
             HEAVY.store(0.5f32.to_bits(), Ordering::Relaxed);
+            BRIGHT.store(1f32.to_bits(), Ordering::Relaxed);
             // SAFETY: the numbers above stand in for the program's.
             unsafe { rains(base) };
-            places.map(|at| numbers[at])
+            (places.map(|at| numbers[at]), LIGHT.map(|(at, times)| numbers[(at - first) / 4] / times))
         };
         let near = |is: [f32; 6], wanted: [f32; 6]| assert!(is.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{is:?}, not {wanted:?}");
-        near(frame(0.0, -1.0), [-0.5, -0.3, -1.0, 1.0, 1.0, 1.0]);
-        near(frame(0.5, -1.0), [-0.3, -0.1, TAKES_AWAY, LAYS_ON / 2.0, 1.4, 1.15]);
-        near(frame(1.0, 2.0), [-0.1, 0.1, 2.0, 1.0, 1.8, 1.3]);
-        near(frame(0.0, -1.0), [-0.5, -0.3, -1.0, 1.0, 1.0, 1.0]);
+        near(frame(0.0, -1.0, 12, None).0, [-0.5, -0.3, -1.0, 1.0, 1.0, 1.0]);
+        near(frame(0.5, -1.0, 12, None).0, [-0.3, -0.1, TAKES_AWAY, LAYS_ON / 2.0, 1.4, 1.15]);
+        near(frame(1.0, 2.0, 12, None).0, [-0.1, 0.1, 2.0, 1.0, 1.8, 1.3]);
+        near(frame(0.0, -1.0, 12, None).0, [-0.5, -0.3, -1.0, 1.0, 1.0, 1.0]);
+        // The light is so many times the engine's by day, once and not again in each frame, and the engine's own at night.
+        let all = |is: [f32; LIGHT.len()], wanted: [f32; LIGHT.len()]| assert!(is.iter().zip(wanted).all(|(a, b)| (a / b - 1.0).abs() < 1e-5), "{is:?}, not {wanted:?}");
+        for light in [Some(1.5), None, Some(1.5)] {
+            all(frame(1.0, -1.0, 12, light).1, [1.5; LIGHT.len()]);
+        }
+        all(frame(1.0, -1.0, 22, Some(1.5)).1, LIGHT.map(|(_, times)| 1.5 / times));
+        // It comes when the sky is nearly closed.
+        all(frame(0.5, -1.0, 12, Some(1.5)).1, LIGHT.map(|(_, times)| 1.5 * times.powf(0.125) / times));
+    }
+
+    #[test]
+    fn the_day_begins_and_ends() {
+        assert_eq!([(0, 0), (6, 0), (7, 0), (8, 0), (17, 59), (19, 0), (20, 0), (23, 59)].map(|(h, m)| day(h, m)), [0.0, 0.0, 0.5, 1.0, 1.0, 0.5, 0.0, 0.0]);
     }
 
     #[test]
