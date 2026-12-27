@@ -93,8 +93,9 @@ fn parse_reg_value(text: &str, name: &str) -> Option<String> {
         let line = line.trim();
         let rest = line.strip_prefix(name)?;
         let rest = rest.trim_start();
-        let (_kind, data) = rest.split_once(char::is_whitespace)?;
-        Some(data.trim().to_owned())
+        // (Behind the kind of an empty value there is nothing.)
+        let data = rest.split_once(char::is_whitespace).map_or("", |(_kind, data)| data);
+        rest.starts_with("REG_").then(|| data.trim().to_owned())
     })
 }
 
@@ -887,6 +888,14 @@ mod tests {
         assert_eq!(dword("0x2"), Some(2));
         let text = "    F:\\Games\\whiskey.exe    REG_SZ    GpuPreference=2;\r\n";
         assert_eq!(parse_reg_value(text, "F:\\Games\\whiskey.exe").as_deref(), Some("GpuPreference=2;"));
+    }
+
+    #[test]
+    fn a_pagefile_that_is_turned_off_is_told_from_one_nobody_can_read() {
+        let text = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\\Memory Management\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
+        let value = parse_reg_value(text, "PagingFiles");
+        assert_eq!(value.as_deref().map(parse_pagefile), Some(Pagefile::None));
+        assert_eq!(parse_reg_value("ERROR: The system was unable to find the specified registry key or value.\r\n", "PagingFiles"), None);
     }
 
     #[test]
