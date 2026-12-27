@@ -1021,6 +1021,61 @@ float4 with_near_light(int2 at, float3 raw)
     return float4(light, part * saturate(2.0 - 2.0 * away / near_mirrors));
 }
 
+// Rims. An edge that is rounded over less than a pixel or two sends each pixel's one ray another way: the edges of a chrome tap and the frame of a
+// door were rows of dots, bright where a ray happened to meet the window. What such a pixel shows is all that the edge mirrors within it, and the pixels
+// along the edge have looked at that too. So where the normal turns fast to both sides (RIM_TURN, as the distance of two unit vectors; a flat face right
+// beside an edge turns to one side only) it has the mean of the rays within RIM_REACH pixels whose normals are no farther off than it turns from pixel to pixel.
+#define RIM_TURN float2(0.12, 0.3)
+#define RIM_REACH 5
+#define RIM_FAR 40.0 // metres
+
+// How far the normal of pixel q is off, or 9 if q shows something else or it is farther off than `most`.
+float turned_to(int2 q, float z, float3 normal, float most)
+{
+    if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
+        return 9.0;
+    float off = length(oct24(normals_in.Load(int3(q, 0))) - normal);
+    [branch] if (off < most)
+        off = abs(linear_depth(depth_in.Load(int3(q, 0))) - z) < 0.02 * z ? off : 9.0;
+    else
+        off = 9.0;
+    return off;
+}
+
+// By how much it turns between the two sides: nothing if it is that of one of them, for there the surface goes on flat.
+float turns_by(float one, float other)
+{
+    return one < 8.0 && other < 8.0 ? sqrt(one * other) : one < 8.0 ? one : other < 8.0 ? other : 0.0;
+}
+
+// What a pixel on a rim mirrors, and in w how much of that counts.
+float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
+{
+    float turn = max(turns_by(turned_to(at - int2(1, 0), z, normal, 8.0), turned_to(at + int2(1, 0), z, normal, 8.0)),
+                     turns_by(turned_to(at - int2(0, 1), z, normal, 8.0), turned_to(at + int2(0, 1), z, normal, 8.0)));
+    if (!(turn > RIM_TURN.x))
+        return float4(raw, 0.0);
+    float wide = min(0.5 * turn, 0.5), weights = 1.0;
+    float3 sum = raw;
+    [loop] for (int y = -RIM_REACH; y <= RIM_REACH; ++y)
+        [loop] for (int x = -RIM_REACH; x <= RIM_REACH; ++x)
+        {
+            int2 q = at + int2(x, y);
+            float away = float(x * x + y * y) / float(RIM_REACH * RIM_REACH);
+            [branch] if (away > 0.0 && away <= 1.0)
+            {
+                float off = turned_to(q, z, normal, 3.0 * wide) / wide;
+                [branch] if (off < 3.0)
+                {
+                    float weight = exp(-0.5 * off * off - away);
+                    sum += weight * brought(q);
+                    weights += weight;
+                }
+            }
+        }
+    return float4(sum / weights, smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(weights - 1.5));
+}
+
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:
 // between the eight cells around the place. (The slices' rule is from noasden's VIPT, fogLight in
 // paths/instead.hlsl, GPL-3.0-or-later.)
@@ -1170,6 +1225,13 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         // (Never less than what is put there: where the picture had less of the ray than its light, taking all of that away would leave a black or
         // coloured dot.)
         shown = min(max(shown + (near.rgb - mirrored) * (near.a * share), near.rgb * (near.a * share)), 65000.0);
+        mirrored = lerp(mirrored, near.rgb, near.a);
+    }
+    [branch] if (rays && near_mirrors > 0.0 && dot_away > 0.0 && dot_away < RIM_FAR && all(raw * share <= 1.1 * clean + 1e-4))
+    {
+        float4 rim = along_a_rim(int2(id.xy), raw, dot_away, normal);
+        rim.a *= 1.0 - known * saturate(1.6 - 4.0 * max(share.r, max(share.g, share.b))); // (Metal keeps most of its own when it is calmed.)
+        shown = min(max(shown + (rim.rgb - mirrored) * (rim.a * share), rim.rgb * (rim.a * share)), 65000.0);
     }
 #ifdef PATHS
     [branch] if (!ours)
