@@ -335,6 +335,20 @@ The engine plays on the output Windows names, if that has spatial sound (`endpoi
 are tried, each also in plain stereo. The engine looks again only when Windows reports another output, so somebody here tells it to, every two seconds
 while there is no sound at all, and when the right output can be had again.
 
+## Trophies
+
+`trophies.rs`. The engine counts how far the player is with each of the game's 54 and would send that to the console's own service. The function that puts a
+new count into its table (`+0x220C530`; its first bytes are compared) is looked at on its way in, and a thread of ours keeps number and percentage in
+`trophies.txt` in the player's folder, beside `settings.ini`: a line each, with the time when it was got. A percentage never goes back.
+
+What the engine tells first is what the save had already. So with no file yet nothing is news for a minute from the first report on, and only then the file
+is written: it means that the list counts. From there on a trophy that is got is told of at the top of the picture (`panels/trophy.rs`) with a chime that is
+worked out here (`trophies/chime.rs`), one after the other, not while the menu is open; the menu (F10) has a page with all of them.
+
+`LARP_TROPHIES=0`: none are kept. `LARP_TROPHY_NOTICE=0`: nothing is said. `LARP_TROPHY_SOUND=off`, `low`, `normal`, `high`.
+
+The list (`trophies/list.txt`) and the reader of the file (`trophies/kept.rs`) are the launcher's too, which compiles that file as it is.
+
 ## What nobody has
 
 `system/absent.rs`. A few functions the program names and never needs, or only for tools and reports: the console's library for requests over the
@@ -377,7 +391,7 @@ have to stay as they are. Everything else in the log says it in its own.
 | | |
 |---|---|
 | Render tests on the card | `HUSTLER_D3D12=<the program's folder D3D12>`, `cargo test -p hustler-pc --lib render:: -- --test-threads=1`: side by side the devices take each other's low addresses. Without the folder's full name the tests run on the Direct3D Windows has, which may refuse what the program's own takes. For the debug layer (`HUSTLER_D3D_DEBUG=1`) `d3d12SDKLayers.dll` of the same version has to lie in the folder too |
-| Unit tests | `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p hustler-input -p hustler-sound` |
+| Unit tests | `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`, `mods::`, `trophies::`, `panels::`; `cargo test -p hustler-input -p hustler-sound` |
 | Input's places against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `cargo test -p hustler-input program_tests -- --ignored` |
 | The table against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `--ignored the_table_is_the_programs` |
 | The program made from the exe | the same, `--ignored the_games_exe_becomes` |

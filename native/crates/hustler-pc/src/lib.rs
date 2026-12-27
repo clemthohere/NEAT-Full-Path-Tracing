@@ -11,7 +11,7 @@
 //! * [`engine`]: what is changed in the engine itself: mistakes of its own, sizes, and what the settings ask of it. [`settings`]: the player's file.
 //!   [`scale`]: the size it draws in.
 //! * [`panels`]: figures and the settings' menu over the picture.
-//! * [`scene`]: scripted scenes for tests. [`mods`]: libraries of others beside the program.
+//! * [`scene`]: scripted scenes for tests. [`mods`]: libraries of others beside the program. [`trophies`]: the game's own, kept on this PC.
 //!
 //! [`title`] names the build all addresses are of; [`d3d`] is what every caller of Direct3D shares.
 pub mod d3d;
@@ -26,3 +26,4 @@ pub mod settings;
 pub mod start;
 pub mod system;
 pub mod title;
+mod trophies;
