@@ -15,6 +15,7 @@ import {
   keybindGroups,
   launchFields,
   pathFields,
+  programKeys,
   promptStyleOptions,
   qualityGroupShortLabels,
   qualityPresets,
@@ -2145,6 +2146,10 @@ function scheduleBindingsSave(label = 'Saved', delay = 180): void {
 
 function commitCapturedKey(token: string): void {
   if (!capturingBind || !bindingsState) return
+  if (programKeys[token]) {
+    setNotice(`${token} ${programKeys[token]} in the game, so no action can have it. Press another key.`, true)
+    return
+  }
   const { action, index } = capturingBind
   capturingBind = null
   const current = [...(bindingsState.keys[action] ?? [])]

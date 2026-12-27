@@ -14,6 +14,7 @@ use crate::{
 
 const NATIVE_PRESETS: &str = include_str!("../../../native/crates/hustler-pc/src/settings/mod.rs");
 const NATIVE_KEYS: &str = include_str!("../../../native/crates/hustler-input/src/mnk.rs");
+const NATIVE_KEYBOARD: &str = include_str!("../../../native/crates/hustler-input/src/keys.rs");
 
 /// Launch options that have no row on purpose: `resolution` is a setting's row, `rainFix` was one; the rest is the compatibility layer's and does nothing in
 /// the native program, or holds what was typed into the file by hand.
@@ -244,6 +245,19 @@ fn every_action_of_the_game_has_a_row_with_the_room_it_has() {
     assert_eq!(rows.len(), ACTION_KEYS.len());
     assert_eq!(rows.iter().filter_map(action).collect::<BTreeSet<_>>(), theirs);
     assert_eq!(rows.iter().filter(|row| row.lines().next().unwrap().contains("oneKey: true")).filter_map(action).collect::<BTreeSet<_>>(), one_key);
+}
+
+/// The page offers none of the keys that the game never gets. (Shift, Ctrl and Alt without a side are taken for both sides.)
+#[test]
+fn the_programs_own_keys_are_refused() {
+    let native = NATIVE_KEYBOARD.replace("\r\n", "\n");
+    let never = part(&native, "const GAME_KEYS: Keys = {", "};");
+    let never = part(never, "if !matches!(vk, 0x10..=0x12 | ", ")").split(" | ").map(|code| bindings::normalize_key(code).unwrap());
+    let never: BTreeSet<u8> = never.map(|code| u8::from_str_radix(&code[2..], 16).unwrap()).collect();
+    let text = controls();
+    let ours = part(&text, "export const programKeys: Record<string, string> = {", "\n}\n");
+    let ours = pairs(ours).into_keys().map(|name| KEY_NAMES.iter().find(|(_, names)| names[0] == name).unwrap().0);
+    assert_eq!(never, ours.collect());
 }
 
 fn controls_of_keys() -> String {

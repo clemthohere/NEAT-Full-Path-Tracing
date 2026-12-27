@@ -461,6 +461,13 @@ export const autoCenterOptions: SegmentedOption[] = [
   { value: 'on', label: 'Stock' },
 ]
 
+/** Keys that the game never gets, and what they do instead. */
+export const programKeys: Record<string, string> = {
+  F7: 'changes the view',
+  F9: 'shows the performance overlay',
+  F10: 'opens the settings',
+}
+
 export const keybindGroups: KeybindGroupMeta[] = [
   {
     title: 'Native PC Actions',
