@@ -190,6 +190,17 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'lampShadows',
+    label: 'Lamp shadows',
+    description: 'Every lamp throws shadows, so none shines through walls and pillars. Off: only the lamps that the game picks.',
+    control: 'segmented',
+    choices: [
+      ['off', 'Off'],
+      ['on', 'On'],
+      ['cars', 'On, cars too'],
+    ],
+  },
+  {
     key: 'dsTriggers',
     label: 'DualSense adaptive triggers',
     description: 'Sends the game\'s own PS5 trigger effects to L2/R2 (gun resistance, the throttle notch in cars), with the PS5 rumble curve and the light bar. USB and Bluetooth; turns on by itself when a DualSense is connected.',
@@ -528,9 +539,9 @@ export const sections: FieldSection[] = [
   },
   {
     tab: 'graphics',
-    title: 'Textures & Reflections',
-    words: 'Textures anisotropic filtering mip af sharp reflections mirrors',
-    keys: ['texture_detail', 'anisotropy', 'anisotropyAll', 'mipBias', 'mirrorTrees'],
+    title: 'Textures, Reflections & Lamps',
+    words: 'Textures anisotropic filtering mip af sharp reflections mirrors lamps shadows lights walls',
+    keys: ['texture_detail', 'anisotropy', 'anisotropyAll', 'mipBias', 'mirrorTrees', 'lampShadows'],
   },
   {
     tab: 'graphics',

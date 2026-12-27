@@ -316,6 +316,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_MIRROR_TREES",
     "LARP_RAW_SHADOWS",
     "LARP_SUN_LEAF_SHADOWS",
+    "LARP_LAMP_SHADOWS",
     "LARP_DLSS_RR_PRESET",
     "LARP_PC_SCALE",
     "LARP_HDR_AUTO",
@@ -354,6 +355,7 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
         ("LARP_MIRROR_TREES", (launch.mirror_trees != 4).then(|| launch.mirror_trees.to_string())),
         ("LARP_RAW_SHADOWS", other(&launch.raw_shadows, "all")),
         ("LARP_SUN_LEAF_SHADOWS", off(launch.leaf_shadows)),
+        ("LARP_LAMP_SHADOWS", other(&launch.lamp_shadows, "on")),
         ("LARP_DLSS_RR_PRESET", other(&launch.rr_model, "auto")),
         ("LARP_PC_SCALE", other(&launch.render_scale, "1")),
         ("LARP_HDR_AUTO", off(launch.hdr_auto)),
@@ -1950,6 +1952,7 @@ mod tests {
             mirror_trees: 1,
             raw_shadows: "sun".into(),
             leaf_shadows: false,
+            lamp_shadows: "cars".into(),
             rr_model: "E".into(),
             render_scale: "0.67".into(),
             hdr_auto: false,
@@ -1963,7 +1966,7 @@ mod tests {
             parachute_guard: true,
             ..Default::default()
         });
-        assert_eq!(all.len(), 16);
+        assert_eq!(all.len(), 17);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");

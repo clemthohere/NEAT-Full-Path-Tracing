@@ -60,6 +60,7 @@ export interface LaunchOptions {
   mirrorTrees: number
   rawShadows: string
   leafShadows: boolean
+  lampShadows: string
   rrModel: string
   renderScale: string
   hdrAuto: boolean

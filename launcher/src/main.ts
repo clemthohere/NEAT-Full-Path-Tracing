@@ -427,6 +427,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
       return { disabled: true, offHint: 'Only with raw shadows.' }
     }
   }
+  if (key === 'lampShadows' && settingValue('rt_dynamic_shadows') === 'off') {
+    return { disabled: true, offHint: 'Only with Ray-traced moving shadows, under Quality.' }
+  }
   if (key === 'hdrAuto' || (key.startsWith('hdr_') && key !== 'hdr')) {
     if (settingValue('hdr') !== 'on') return { disabled: true, offHint: 'Turn on HDR10 above.' }
     const offHint = hdrRowNeeds(key)
