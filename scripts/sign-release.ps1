@@ -2,13 +2,14 @@
 # Publisher tool. The private key stays outside the repository and release.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Assets,
-      [string]$KeyFile = "$env:LOCALAPPDATA\Whiskey\Publisher\Whiskey-01.dpapi")
+      [string]$KeyFile = "$env:LOCALAPPDATA\NEAT\Publisher\NEAT-01.dpapi")
 $ErrorActionPreference='Stop'
 $repo = Split-Path $PSScriptRoot
 $version = (Get-Content "$repo/launcher/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable x.y.z version' }
 $assetsPath = (Resolve-Path -LiteralPath $Assets).ProviderPath
-$names = 'neat-win64.zip','neat-source.zip'
+# (GitHub adds the source to a release by itself; a ZIP of our own is signed where there is one.)
+$names = @('neat-win64.zip') + @('neat-source.zip' | Where-Object { Test-Path -LiteralPath (Join-Path $assetsPath $_) })
 $lines = foreach ($name in $names) {
     $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $assetsPath $name)).Hash.ToLowerInvariant()
     "$digest  $name"
@@ -24,7 +25,8 @@ try {
         throw 'Incorrect publisher key'
     }
     $sig = $rsa.SignData($bytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
-    $text = $manifest + '# RSA-SHA256 ' + [Convert]::ToHexString($sig) + [char]10
+    # (Not '# RSA-SHA256 ': launchers up to 0.2.0 check that against Whiskey's key and would refuse the release.)
+    $text = $manifest + '# NEAT-RSA-SHA256 ' + [Convert]::ToHexString($sig) + [char]10
     [IO.File]::WriteAllText((Join-Path $assetsPath 'SHA256SUMS.txt'),$text,[Text.UTF8Encoding]::new($false))
 } finally {
     if ($der) { [Array]::Clear($der,0,$der.Length) }
