@@ -9,6 +9,7 @@
 
 use super::camera::{self, Pose};
 use super::natives::{Cells, Native, Natives};
+use super::things::Held;
 
 /// A ped as the natives name it: two cells.
 pub(super) type Ped = [u64; 2];
@@ -86,6 +87,14 @@ pub(super) trait World {
         Ok(())
     }
     fn title_cameras(&self) {}
+    /// The title's room at a place, and whether it calls it ready.
+    fn room(&self, _at: [f32; 3]) -> Option<(i32, bool)> {
+        None
+    }
+    /// Who holds the title's thing at this address; `None`: no script has asked for it.
+    fn held(&self, _thing: u64) -> Option<Held> {
+        None
+    }
 }
 
 /// How far the picture's camera is from the player, in metres.
@@ -221,6 +230,18 @@ impl World for Natives<'_> {
     }
     fn title_cameras(&self) {
         camera::end();
+    }
+    fn room(&self, at: [f32; 3]) -> Option<(i32, bool)> {
+        if !self.has(Native::GetInteriorAtCoords) || !self.has(Native::IsInteriorReady) {
+            return None;
+        }
+        let room = self.call(Native::GetInteriorAtCoords, &mut cells(&vector(at)), 2, 1).0[0] as i32;
+        Some((room, room > 0 && self.call(Native::IsInteriorReady, &mut cells(&[room as u64]), 1, 1).0[0] & 0xFF != 0))
+    }
+    fn held(&self, thing: u64) -> Option<Held> {
+        let name = self.name_of(thing)?;
+        let of = |native| if self.has(native) { self.call(native, &mut cells(&name), 2, 1).0[0] as u32 } else { 0 };
+        Some(Held { population: of(Native::GetEntityPopulationType), script: of(Native::GetEntityScript) })
     }
 }
 

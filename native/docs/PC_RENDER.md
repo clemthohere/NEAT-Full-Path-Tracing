@@ -840,6 +840,9 @@ half from frame to frame beside the shower's pole. In the shade nothing else lig
 a word of ours (`steady_light.rs`) has the program ask the occlusion's smoothed cells of 8 x 8 pixels instead, and look around for a surface it does not find
 where it was. `set steady_light off` in a scene is the title's way, `LARP_STEADY_LIGHT=0` always.
 
+Right behind a cut of the camera Ray Reconstruction knows nothing of the place and shows single rays as glints. `set first_frames 8` in a scene lets the title's own
+smoothing work for the eight frames after the first one. Off in play: `docs/scenes/first-moments.txt` has yet to tell which is better.
+
 ### Single bright pixels
 
 Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
@@ -1010,15 +1013,17 @@ came from, and a cache of light by place.
   lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). Where
   the structures have the wall some centimetres farther into the room than the picture, even that began inside of it. So the picture has a say first: a ray that
   goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). To a lamp
-  behind something thin the ray leaves 10 cm behind it, as the engine's do, for a curtain's own folds stand in the way right there, unless a wall is on that
-  stretch (`behindThin`).
-  Carpets and some cloth have a material like that of leaves: light comes through. They were taken for plants, whose rays begin farther out because of
-  the grass around, and that was behind the wall: the thin line along its foot stayed lit. What the rays' scene knows as solid and without holes is such a
-  sheet and no plant (`Outer.solid`, `gsSheet`): it has light from behind, and its rays begin as those of a wall. Thick curtains are cloth of a kind of its own in
-  the engine (19), and let light through by how thick they are, in a colour of their own: `cloth` (`gather.hlsl`) notes that rule from the engine's gather, and
-  `throughCloth` goes by it. Before, no light came through them. What
+  behind something thin the ray leaves 10 cm behind it, as the engine's do, for a curtain's own folds stand in the way right there; where a wall or a window
+  stands on that stretch it leaves right before that (`behindThin`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
+- **Two layers, and light from behind**: varnish, car paint, water, satin and velvet have a second layer that mirrors, which the engine marks with 8 for each
+  pixel (`paint`, `gather.hlsl`): what is on top goes where it has its first mirror, what lies under goes to the second. In rooms the programs taken over held
+  every such thing for a leaf, because of another 8, in the engine's stencil, which says "in a room": a quilt, a carpet or a varnished table there lost its sheen and
+  showed the light of its underside in its place. What lets light through is told by the material's kind and a thickness (`matter.hlsl`): leaves and curtains (5, 27),
+  lampshades, thin cloth, frosted glass. The light from behind belongs to the surface's own light, by the engine's formula (`throughOf`), and is asked for by a ray
+  of its own and at the lamps on the other side. Leaves and curtains had none before. Cloth of kind 19 goes by a rule with a colour of its own: `cloth`
+  (`gather.hlsl`) notes it from the engine's gather, `throughCloth` goes by it.
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
@@ -1030,6 +1035,12 @@ came from, and a cache of light by place.
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,
   but only where the sky shines into that air: not in rooms, where a glossy door was blue with it.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
+- **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
+  than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
+  darkens the sky for the paths by it, never the other way: at night the haze is lit by the lamps around, not everywhere. Near by, mirrored haze is as light as
+  the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the
+  last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is that light (0:
+  nothing dense enough was seen), `sky_low` and `sky_high` the sky without and with the haze before it. `docs/scenes/fog.txt` shows fog by day, at dawn and at night.
 - **What mirrors show** is mostly in the picture too, and that knows best how it looks: lamps whose glass their own bulb lights, windows of rooms far away, every
   material whose glow is not known to `colour.hlsli`. On a wet road at night these are nearly all there is to see, and they were missing. The decode for Ray
   Reconstruction keeps what the denoiser is given (`remember`); a mirror's ray says what it met and how far that is, and `shownThen` (`path.hlsl`) takes the light

@@ -9,7 +9,7 @@
 //! The pieces: `natives.rs` (the title's script natives and the tick they run
 //! on), `world.rs` (what a scene asks of the world), `hold.rs` (the world held
 //! still), `go.rs` (one `go`), `camera.rs` (a camera that stands where the
-//! scene says).
+//! scene says), `things.rs` (what the title makes there, and when).
 //!
 //! A shot is asked for here on the script tick and taken from a frame the window shows a little later
 //! ([`crate::render::pictures`]), at full size; the scene waits for the file before its next step, so a
@@ -24,6 +24,11 @@
 //! the default, `stay`, lets the run go on with the world as it was before the
 //! scene's holds.
 //!
+//! `LARP_SCENE_THINGS=<metres>` also writes to the log what the title makes and gives up within so many metres of the scene's place (`things.rs`).
+//!
+//! `LARP_SCENE_PACE=<frames a second>` lets the title have no more frames than that, from its start on: what it gives up after so many frames, and
+//! not after so much time, it gives up as late as on a console with 30.
+//!
 //! **Whoever sits there can take over at any time.** Pads, keys and mouse reach
 //! the title while a scene runs as they always do. From the first touch to ten
 //! seconds after the last one the scene lets go of the camera, of time and of
@@ -35,6 +40,7 @@ mod camera;
 mod go;
 mod hold;
 mod natives;
+mod things;
 mod world;
 
 use std::path::{Path, PathBuf};
@@ -45,6 +51,7 @@ use std::time::Duration;
 use camera::Pose;
 use go::{CAMERA_M, Go, Height, Stop};
 use hold::Hold;
+use things::{Process, Things};
 use world::{World, camera_away};
 
 /// A shot not written in this long loses the run: the presenter stopped
@@ -111,6 +118,7 @@ const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
 const LEAF_RECORDS: &str = "leaf_records";
 const HAIR_NOISE: &str = "hair_noise";
+const FIRST_FRAMES: &str = "first_frames";
 const MIRRORS_ASK: &str = "mirrors_ask_picture";
 const ASK_LIGHT: &str = "ask_light";
 
@@ -498,12 +506,14 @@ struct Scene {
     touched: fn() -> Option<Duration>,
     /// They have them.
     theirs: bool,
+    /// A shot has just been asked for: the things there are listed ([`things`]).
+    list: Option<String>,
 }
 
 impl Scene {
     fn new(steps: Vec<Step>, shots: &Path, pictures: Box<dyn Pictures>, ms: fn() -> u128, touched: fn() -> Option<Duration>) -> Self {
         let shots = shots.to_path_buf();
-        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, sticks: [false; 2], triggers: [false; 2], buttons: false, went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
+        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, sticks: [false; 2], triggers: [false; 2], buttons: false, went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false, list: None }
     }
 
     /// The scene is over, and nobody plays.
@@ -562,6 +572,7 @@ impl Scene {
             let _ = crate::render::clear_air::try_out("on");
             let _ = crate::render::micromaps::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
+            let _ = crate::render::rrhit::try_out("off");
             let _ = crate::render::paths::try_out("on");
             let _ = crate::render::paths::ask("off");
             let at = world.coords(world.player());
@@ -696,6 +707,7 @@ impl Scene {
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 LEAF_RECORDS => crate::render::micromaps::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
+                                FIRST_FRAMES => crate::render::rrhit::try_out(&value),
                                 MIRRORS_ASK => crate::render::paths::try_out(&value),
                                 ASK_LIGHT => crate::render::paths::ask(&value),
                                 _ => crate::settings::try_out(&key, &value),
@@ -752,6 +764,7 @@ impl Scene {
                             let path = self.shots.join(format!("{name}.png"));
                             tracing::info!("scene: shot {name} asked for {}, {}", path.display(), stamp(frame));
                             self.pictures.ask(&path);
+                            self.list = Some(name.clone());
                             self.doing = Doing::Shot { name, path, since_ms: now };
                         }
                     }
@@ -830,8 +843,53 @@ static SCENE: Mutex<Option<Scene>> = Mutex::new(None);
 /// `LARP_SCENE_END=quit`: the title ends after the scene does.
 static QUIT: AtomicBool = AtomicBool::new(false);
 
+/// What `LARP_SCENE_THINGS` asks for: the image's base, the parts of it the title writes to, and how many metres.
+static WATCH: std::sync::OnceLock<(usize, Vec<(usize, usize)>, f32)> = std::sync::OnceLock::new();
+static THINGS: Mutex<Option<Things<Process>>> = Mutex::new(None);
+
+/// One frame of the watch on the title's things ([`things`]).
+fn watch(frame: u32, scene: &mut Scene, world: &dyn World) {
+    let Some((base, data, metres)) = WATCH.get() else { return };
+    let Ok(mut things) = THINGS.try_lock() else { return };
+    let things = things.get_or_insert_with(|| Things::new(Process, *base, data.clone(), *metres));
+    let player = world.coords(world.player());
+    let at = scene.place.as_ref().map_or(player, |to| [to.x, to.y, if let Height::Feet(z) = to.z { z } else { player[2] }]);
+    let tell = |lines: Vec<String>| lines.iter().for_each(|line| tracing::info!("things: {line}, {}", stamp(frame)));
+    tell(things.tick(frame, at, world.room(at)));
+    if let Some(shot) = scene.list.take() {
+        tracing::info!("things: shot {shot}, within {metres} m of {at:.2?}, {}", stamp(frame));
+        tell(things.all(at, &|thing| world.held(thing)));
+    }
+}
+
+/// The parts of the image the title writes to: from where, and how many bytes.
+fn written(info: &larp_pe::ImageInfo) -> Vec<(usize, usize)> {
+    const WRITTEN: u32 = 0x8000_0000;
+    info.sections.iter().filter(|s| s.characteristics & WRITTEN != 0).map(|s| (s.rva as usize, s.virtual_size as usize)).collect()
+}
+
+/// How long a frame is at least (`LARP_SCENE_PACE`).
+static PACE: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+
+/// Waits on the title's update thread until the frame has been as long as it has to be.
+fn pace() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let (Some(&frame), Ok(mut last)) = (PACE.get(), LAST.lock()) else { return };
+    if let Some(left) = last.and_then(|last| frame.checked_sub(last.elapsed())) {
+        std::thread::sleep(left);
+    }
+    *last = Some(std::time::Instant::now());
+}
+
+/// What `LARP_SCENE_PACE` says, as the time of a frame.
+fn frame_time(text: &str) -> Option<Duration> {
+    let frames = text.trim().parse::<f64>().ok().filter(|n| (1.0..=1000.0).contains(n))?;
+    Some(Duration::from_secs_f64(1.0 / frames))
+}
+
 /// One tick on the title's script thread (`natives.rs`).
 fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
+    pace();
     let may_end = {
         let Ok(mut scene) = SCENE.try_lock() else { return };
         let Some(scene) = scene.as_mut() else { return };
@@ -839,6 +897,9 @@ fn tick(frame: u32, ped_exists: bool, world: &dyn World) {
             Some(End::Done) => tracing::info!("scene: finished"),
             Some(End::Lost(why)) => tracing::error!("scene: lost: {why}"),
             None => {}
+        }
+        if ped_exists {
+            watch(frame, scene, world);
         }
         scene.may_end()
     };
@@ -903,6 +964,14 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
     }
     let end = larp_core::switch::word("LARP_SCENE_END", &["quit", "stay"]);
     QUIT.store(quits(end), Ordering::Relaxed);
+    if let Some(metres) = std::env::var("LARP_SCENE_THINGS").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|&m| m > 0.0) {
+        let _ = WATCH.set((base, written(info), metres));
+        tracing::info!("scene: what the title makes within {metres} m of each place is told (LARP_SCENE_THINGS)");
+    }
+    if let Some(frame) = std::env::var("LARP_SCENE_PACE").ok().as_deref().and_then(frame_time) {
+        let _ = PACE.set(frame);
+        tracing::info!("scene: a frame takes {frame:?} at least (LARP_SCENE_PACE)");
+    }
     process_ms();
     tracing::info!(
         "scene: {} step(s) from {}, shots to {}, then {}",
@@ -1001,6 +1070,12 @@ mod tests {
             }
         }
         panic!("the scene never ended");
+    }
+
+    #[test]
+    fn the_pace_is_a_number_of_frames_a_second() {
+        assert_eq!(frame_time(" 30 "), Some(Duration::from_nanos(33_333_333)));
+        assert!(["", "0", "-5", "fast", "NaN"].iter().all(|text| frame_time(text).is_none()));
     }
 
     #[test]
@@ -1378,6 +1453,7 @@ mod tests {
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LEAF_RECORDS => crate::render::micromaps::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == FIRST_FRAMES => crate::render::rrhit::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == MIRRORS_ASK => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),

@@ -118,6 +118,8 @@ pub(super) const SOMETIME: usize = 2;
 struct Lanes {
     waiting: [VecDeque<Underway>; 3],
     paid: [u64; 3],
+    /// `LARP_PC_READ_DEBTS=1`, to compare: what was paid is never forgotten.
+    keeps: bool,
 }
 
 impl Lanes {
@@ -126,7 +128,7 @@ impl Lanes {
     fn add(&mut self, lane: usize, reads: impl Iterator<Item = Underway>) {
         // (What was paid counts only among those that waited then. A game's worth of loading later, whoever had taken more of it would wait
         // for as much of the others' as that was: urgent ones behind half a gigabyte of the rest.)
-        if self.waiting.iter().all(VecDeque::is_empty) {
+        if !self.keeps && self.waiting.iter().all(VecDeque::is_empty) {
             self.paid = [0; 3];
         }
         // (One that had nothing to do cannot save up for later.)
@@ -256,7 +258,7 @@ impl Reads {
     fn new(store: Option<Store>) -> Reads {
         let tables = Tables::builtin().inspect_err(|why| tracing::error!("files: no packed texture can be read: {why:?}")).ok();
         Reads {
-            lanes: Mutex::default(),
+            lanes: Mutex::new(Lanes { keeps: larp_core::switch::on("LARP_PC_READ_DEBTS"), ..Lanes::default() }),
             more: Condvar::new(),
             places: Mutex::default(),
             numbers: AtomicU64::new(1),

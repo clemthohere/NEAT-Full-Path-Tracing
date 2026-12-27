@@ -1,0 +1,33 @@
+# Who makes the things of a room, and when: in some three of ten starts the motel's two nightstands never come to life at the first visit, and are there at
+# the second one (there-27 to -34, 27 December). Some two minutes.
+#   LARP_SCENE_THINGS=14  LARP_RESOLUTION=1920x1080  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The first `go` has to be the motel, as soon as the world is up: elsewhere first, and it was always there. Play it until one start lacks the nightstand
+# in things-first (a bad one) and one has it (a good one). `python tools/things.py LOG LOG` says what things-first lacks, when that came or did not, and which
+# stores ran full; no picture need be looked at. In the logs (src/scene/things.rs):
+#   comes / goes     a thing with its model, its place and the title frame it was made in; the model in the good list alone is the nightstand's
+#   there            all of them at a shot, with who holds them and their bytes
+#   room             the title's number for the room, and since when it is ready
+#   the store ... is full, store:   how full the title's stores are, and were at most
+# LARP_SCENE_PACE=30 beside it tells whether it comes from the number of frames: twelve starts of things-first.txt with it and none bad say yes.
+empty on
+clock 12:00
+weather sunny
+set path_tracing off
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot things-first
+player show
+camera off
+go street -652.87 -182.82 2.39 0
+wait 8
+go motel -5362.524 3485.619 66.743 -
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 3
+ready 30
+wait 3
+shot things-again
