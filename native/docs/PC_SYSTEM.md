@@ -277,6 +277,9 @@ is in front.
 which gets a second), saves on their way go to disk (eight seconds at the most), gamepads stop shaking. Then the process goes at once, with all threads as they
 are. Nothing is taken down, for everything runs until the last moment. A game that begins anew starts the same program with the new arguments.
 
+Stop in the launcher closes the game's window, so it is the same end; only a game that is still there after twelve seconds is ended from outside. The
+launcher itself may be closed at any time: the game goes on and writes into the log as before.
+
 If the card stops answering, what is known of it is written down and the game ends (`render/crash.rs`). The game's own reporter of crashes would send
 them away; it is kept and never called.
 
