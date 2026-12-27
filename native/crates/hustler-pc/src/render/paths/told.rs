@@ -8,7 +8,7 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and how often it is asked for.
-const BYTES: u64 = 8192;
+pub(super) const BYTES: u64 = 5120;
 const EVERY: u64 = 600;
 
 struct Notes {
@@ -88,7 +88,6 @@ fn say(words: &[u32]) {
         tick = word(0),
         near = real(8),
         picture = ?[word(16), word(20)],
-        still = word(24),
         exposure = real(28),
         level = real(124),
         records = ?[word(32), word(36), word(40), word(44)],
@@ -140,40 +139,18 @@ fn say(words: &[u32]) {
         materials_without_a_rule = ?unknown,
         "path tracing: what it found"
     );
-    ground(words);
+    between(words);
 }
 
-/// What mirrors find on the ground (`groundNote` of `shaders/paths/path.hlsl`), with `LARP_PATH_TELL=1`: to see why it looks other than it is.
-fn ground(words: &[u32]) {
+/// What stands between a lamp and what is seen through glass (`betweenNote` of `shaders/paths/stages.hlsl`), with `LARP_PATH_TELL=1`: to see why it
+/// is darker there than it should be.
+fn between(words: &[u32]) {
     static ASKED: OnceLock<bool> = OnceLock::new();
     if !*ASKED.get_or_init(|| std::env::var("LARP_PATH_TELL").is_ok_and(|v| v.trim() == "1")) {
         return;
     }
-    // (OFF_PANES of `shaders/paths/shared.hlsli` lies at 4096 here.)
-    for row in words[1024..1024 + 32 * 16].chunks_exact(16).filter(|row| row[0] != 0) {
-        let real = |i: usize| f32::from_bits(row[i]);
-        let pair = |i: usize| [row[i] & 0xffff, row[i] >> 16];
-        tracing::info!(
-            material = (row[0] & 0xffff) - 1,
-            away = 2 * (row[0] >> 16),
-            at = ?[real(1), real(2), real(3)],
-            colour = ?[half(row[4] as u16), half((row[4] >> 16) as u16), half(row[5] as u16)],
-            rule = row[5] >> 16 & 255,
-            shaped = row[5] >> 24 & 1,
-            wide = real(6),
-            made = real(7),
-            stretch = real(8),
-            form = format_args!("{:#x}", row[9]),
-            turns_per_metre = real(10),
-            pictures = ?[pair(11), pair(12)],
-            under = i64::from(row[13]) - 1,
-            under_by = real(14),
-            uv = format_args!("{:#x}", row[15]),
-            "path tracing: ground in a mirror"
-        );
-    }
-    // (`betweenNote` of `shaders/paths/stages.hlsl`, at OFF_CARS, 2048 bytes behind those.)
-    for row in words[1536..1536 + 16 * 16].chunks_exact(16).filter(|row| row[0] != 0) {
+    // (OFF_BETWEEN of `shaders/paths/shared.hlsli` lies at 4096 here.)
+    for row in words[1024..1024 + 16 * 16].chunks_exact(16).filter(|row| row[0] != 0) {
         let real = |i: usize| f32::from_bits(row[i]);
         tracing::info!(
             material = (row[0] & 0xffff) - 1,

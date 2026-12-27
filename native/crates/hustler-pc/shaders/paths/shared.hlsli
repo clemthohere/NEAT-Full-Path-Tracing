@@ -1,17 +1,17 @@
 // From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Shared layout of the private "world" buffer of the path tracer.
 //    0 tick            4 magic          8 how far the near structure goes   16 full w,h
-//   24 still frames   28 exposure      32 record view,shift,tick,-
+//   28 exposure      32 record view,shift,tick,-
 //   48 sun dir, ok    64 sun rgb, lamp count
 //   80 lamp camera (absolute), lamp tick
-//   96 sky tick       104 strength     108 split       112 mode
+//   96 sky tick       112 what of the title's own is left out      124 how bright the picture is
 //  128 two cameras of 96 bytes (parity of tick)
 //  384 counters (32 dwords)
 //  512 lamp mask (8 dwords)
 //  320 cloud shadow: three rows, 368 two constants, valid; 380 at the camera
 //  912 the sun pass's camera (absolute); 928 how wide the sun's disc is, clear
-//  and behind clouds (squares of sines); 984.. how much the light changes, 996
-//  for how many frames it may be remembered; 1008 the title's own constants
+//  and behind clouds (squares of sines); 984.. how much the light changes;
+//  1008 the title's own constants
 // 1024 sky, 32x32 octahedral, rgb half
 // 16384 lamps, 256 x 96 bytes
 // 65536 pixels
@@ -39,7 +39,7 @@
 // (8 bits each), then the second layer's roughness (7) and whether there is one
 // (car paint under its varnish).
 #define OFF_FG 65536u
-// 8 bytes: the light on the pixel, 1 on people; read again in the next frame.
+// 8 bytes: the light on the pixel, 1 on people; read again in the next frame, by "aim".
 #define OFF_LIGHT (OFF_FG + PIXELS * 16u)
 // 8 bytes: what it mirrors, how far that is.
 #define OFF_GLOW (OFF_LIGHT + PIXELS * 8u)
@@ -114,9 +114,6 @@ uint endAt(uint index, uint side) { return OFF_ENDS + (side * PIXELS + index) * 
 // there (8); depth (half), normal (2 x 5 bits), how many frames that took (6).
 #define OFF_HELD (OFF_ENDS + PIXELS * 8u)
 uint heldAt(uint index, uint side) { return OFF_HELD + (side * PIXELS + index) * 8u; }
-// While the camera rests and the reference is asked for: sums of the light, of
-// what is mirrored and of what comes through, 36 bytes, over the two above.
-#define OFF_SUMS OFF_PATHS
 // The light cache: what falls on the surfaces of the world, in cells that grow
 // with their distance (cache.hlsli). A header of 256 bytes, then for each cell
 // its key, the tick it was last asked for, a place in it with its normal (16
@@ -137,7 +134,8 @@ uint heldAt(uint index, uint side) { return OFF_HELD + (side * PIXELS + index) *
 // for with every way they should have, the same of the last frame), then 8 bytes each: pixel (23
 // bits), kind (2), which of its kind (3), 1 << 28 if its light is known; the
 // way (2 x 16). Then as many times 8 bytes, what they found: light, exposed;
-// how far (half), which way it faces (2 x 8 bits).
+// how far (half), which way it faces (2 x 8 bits). (Until their colour is known, where
+// on a triangle they ended and of which instance; the rest of it: "hitAt", stages.hlsl.)
 #define OFF_RAYS (OFF_TODO + TODO_MAX * 4u)
 #define RAYS (PIXELS * 2u)
 uint rayAt(uint i) { return OFF_RAYS + 64u + i * 8u; }
@@ -177,9 +175,11 @@ uint seenAt(uint2 tile, uint width, uint side) { return OFF_SEEN + 256u + ((tile
 #define OFF_EVEN (OFF_SEEN + 256u + PIXELS / 4u * SEEN_N + 16384u * SEEN_N)
 uint evenAt(uint2 tile, uint width, uint part) { return OFF_EVEN + ((tile.y * ((width + 7u) >> 3) + tile.x) * 3u + part) * 16u; }
 // The lamps, close together for whoever looks through them ("ready"): 64 bytes
-// each, then how many, how many bounce, whether the title keeps any, and those
-// that bounce.
+// each, then how many, how many bounce, and those that bounce. At OFF_GRID_OF how
+// often the lamps were copied, and 16 bytes behind it for which copy and which place
+// of the camera OFF_GRID was made.
 #define OFF_READY (OFF_EVEN + PIXELS / 4u * 3u + 49152u)
+#define OFF_GRID_OF (OFF_READY + 17424u)
 // Where water lies around the camera, whatever the picture shows of it now: 128 x 128
 // places a metre wide, 8 bytes each (which stretch of the world, the frame it was
 // last seen in, how much sun gets there, how often seen, a byte each; how high it
@@ -210,8 +210,7 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 // sun is, as OFF_LIGHT has it.
 #define OFF_RISE (OFF_NAME + 4096u)
 // Water in front of the picture (pane.hlsl, glass.hlsl with -DWATER): 256 bytes as
-// for the glass (176 how many pixels get a ray, 180 how many do not in this frame),
-// then twice 8 bytes a pixel that are kept.
+// for the glass, then twice 8 bytes a pixel that are kept.
 // This frame's half holds the title's surface until "waterMix" is done with it.
 #define OFF_WATER (OFF_RISE + 16u + PIXELS / 4u + 16384u)
 // For each cell that gets light in this frame: the place its rays start from (what
@@ -248,19 +247,13 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // own (8); coats of paint (8); marks (8). Nothing else may be kept here: when
 // a counter shared the place of the coats, cars came out in any colour.
 #define OFF_WORN 10368u
-// For the log: 8 sorts of panes that rays went through (key, instance, 28 words
-// of the record, 32 of the constants, the mean of two pictures: 256 bytes each),
-// then 12 vehicles met, whatever their colour (96 bytes each), and 8 materials
-// no rule is known for (32 bytes each). Without -DNOTES: what mirrors find on the
-// ground ("groundNote"), and what stands before the lamps ("betweenNote").
-#define OFF_PANES 10432u
-#define OFF_CARS 12480u
-#define OFF_STRANGE 13632u
-#define OFF_MIDDLE 13888u // 16 bytes: the lamp nearest to the middle of the picture, for the log
+// For the log: what stands between a lamp and what is seen through glass ("betweenNote"), 16 x 64 bytes.
+#define OFF_BETWEEN 12480u
 // How pictures move over their surfaces: the matrices (8), the things that stand in
 // series (8, "series"), the seconds (4).
 #define OFF_MOVES 13904u
 #define SKY_N 32u
+#define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;
 static const float INV_PI = 0.318309886;
 

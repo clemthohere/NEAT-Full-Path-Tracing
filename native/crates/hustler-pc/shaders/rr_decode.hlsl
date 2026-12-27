@@ -10,7 +10,7 @@ cbuffer Constants : register(b0)
     float far_plane;
     uint hit_width;
     uint hit_height;
-    uint paths_say;             // with PATHS: the PATHS_ bits, 255ths of the relief from bit 8 on, of the quickness from bit 16 on
+    uint paths_say;             // with PATHS: 255ths of the relief from bit 8 on, of the quickness from bit 16 on
     float3 camera_right;
     float projection_x;
     float3 camera_up;
@@ -68,7 +68,6 @@ RWTexture2D<float4> color_out : register(u5);
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
 // mirrors goes to the guides. From noasden's VIPT (rr/convert.rs), GPL-3.0-or-later. Where things
 // lie in its buffer the lines in front of this file say (render/rrdecode.rs).
-#define PATHS_DROWN 1u // the sun's shadows go into the water
 RWTexture2D<float> quick_out : register(u6);
 RWByteAddressBuffer paths : register(u7);
 #define RAISE paths
@@ -481,8 +480,7 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
         }
     }
     // As rough as the rays' own mirrors are there (paths/path.hlsl, mirrorSpread).
-    float sharp = float(paths.Load(112) >> 26) * 0.02;
-    rough = sqrt(rough * rough * lerp(1.0, lerp(rough, 1.0, smoothstep(0.12, 0.3, rough)), sharp));
+    rough *= sqrt(lerp(rough, 1.0, smoothstep(0.12, 0.3, rough)));
     // What is known of the relief is none of the noise.
     alb *= raise;
 }
@@ -537,12 +535,13 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     // The picture itself goes through here too, sanitised: without the numbers that would stay in the
     // denoiser's memory for good (no non-finite, no negative, nothing past 65000).
     float4 picture = color_in[id.xy];
-    color_out[id.xy] = float4(min(float3(valid_sample(picture.x, 0.0), valid_sample(picture.y, 0.0), valid_sample(picture.z, 0.0)), 65000.0), 1.0);
+    float3 clean = min(float3(valid_sample(picture.x, 0.0), valid_sample(picture.y, 0.0), valid_sample(picture.z, 0.0)), 65000.0);
+    color_out[id.xy] = float4(clean, 1.0);
 #ifdef PATHS
     bool ours = traced();
     quick_out[id.xy] = float((paths_say >> 16) & 255u) / 255.0;
-    [branch] if (ours && (paths_say & PATHS_DROWN) != 0u)
-        color_out[id.xy] = float4(drowned(id.xy, min(float3(valid_sample(picture.x, 0.0), valid_sample(picture.y, 0.0), valid_sample(picture.z, 0.0)), 65000.0)), 1.0);
+    [branch] if (ours)
+        color_out[id.xy] = float4(drowned(id.xy, clean), 1.0);
 #endif
     bool smv = (flags & 32u) != 0u;
     bool mirror = (flags & 64u) != 0u;

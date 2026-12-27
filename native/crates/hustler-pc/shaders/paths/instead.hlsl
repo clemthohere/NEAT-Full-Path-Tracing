@@ -34,21 +34,16 @@ float3 unpack9e5(uint v)
     return float3(v & 511u, (v >> 9) & 511u, (v >> 18) & 511u) * s;
 }
 // Whether this pixel takes ours: by how much, 0 where the title's stays.
-uint edgeOf(uint width) { return uint(asfloat(world.Load(108)) * float(width)) & ~7u; }
-float share(uint2 id, uint2 full, out bool seam)
+float share(uint2 id, uint2 full)
 {
-    seam = false;
     uint2 f = world.Load2(16);
-    float amount = asfloat(world.Load(104)), farFade = asfloat(world.Load(116));
-    if (world.Load(4) != MAGIC || amount <= 0.0 || world.Load(OFF_PATH + 392u) == 0u || any(full != f.xy) || any(id >= f.xy) || f.x * f.y > PIXELS) return 0.0;
-    uint edge = edgeOf(f.x);
-    if (id.x < edge) { seam = id.x + 2u > edge; return 0.0; }
+    if (world.Load(4) != MAGIC || world.Load(OFF_PATH + 392u) == 0u || any(full != f.xy) || any(id >= f.xy) || f.x * f.y > PIXELS) return 0.0;
     float z = asfloat(world.Load(OFF_FG + (id.y * f.x + id.x) * 16u));
-    return z > 0.0 ? saturate((farFade - z) / (0.2 * farFade)) : 0.0;
+    return z > 0.0 ? saturate((FAR_FADE - z) / (0.2 * FAR_FADE)) : 0.0;
 }
 
 // What of the title's own work was left out: its places hold nothing then.
-uint cut() { return world.Load(112) >> 16; }
+uint cut() { return world.Load(112); }
 bool bare(uint2 id, uint2 full)
 {
     uint2 f = world.Load2(16);
@@ -68,9 +63,8 @@ void putLight(uint3 id : SV_DispatchThreadID)
 {
     uint2 full = uint2(asfloat(cbMain_d[1].xy) + 0.5);
     if (all(id.xy == 0u)) { MARK(4u) world.Store2(OFF_PATH + 404u, full); }
-    bool line_; float part = share(id.xy, full, line_);
+    float part = share(id.xy, full);
     bool packed = cbMain_d[2].w != 0u;
-    if (line_) { if (packed) lightPacked[id.xy] = asfloat(pack9e5(8.0)).xxxx; else lightFloat[id.xy] = 8.0; }
     bool tight = cbTone_d[42].x != 0u, empty = (cut() & 4u) != 0u;
     if (empty && bare(id.xy, full))
     {
@@ -244,7 +238,7 @@ void putGleam(uint3 id : SV_DispatchThreadID)
     if (slot == 0u || slot >= 999999u) return;
     RWTexture2D<float4> gleamFloat = ResourceDescriptorHeap[slot], gleamPacked = ResourceDescriptorHeap[slot];
 #endif
-    bool line_; float part = share(id.xy, full, line_);
+    float part = share(id.xy, full);
     if ((cut() & 2u) && bare(id.xy, full)) { if (packed) gleamPacked[id.xy] = asfloat(pack9e5(0.0)).xxxx; else gleamFloat[id.xy] = 0.0; }
     if (part <= 0.0) return;
     float3 was = packed ? unpack9e5(asuint(gleamPacked[id.xy].x)) : gleamFloat[id.xy].rgb;
@@ -282,7 +276,7 @@ void wideCone(uint3 id : SV_DispatchThreadID)
         uint3 c = uint3(saturate(v.xyz) * 255.0 + 0.5);
         world.Store(OFF_FG + (id.y * f.x + id.x) * 16u + 12u, c.x | c.y << 8 | c.z << 16);
     }
-    bool line_; float part = share(id.xy, full, line_);
+    float part = share(id.xy, full);
     if (part <= 0.0) return;
     float3 way = v.xyz * 2.0 - 1.0;
     float size = length(way);
@@ -349,10 +343,10 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
 void lampsTaken(uint3 id : SV_DispatchThreadID)
 {
     uint slot = lists.Load(((ud[1].y >> 5) << 2) + 4u) & 0xfffffffu;
-    if (slot == 0u || slot >= 999999u || (world.Load(OFF_PATH + 392u) & 2u) == 0u || asfloat(world.Load(104)) <= 0.0) return;
+    if (slot == 0u || slot >= 999999u || (world.Load(OFF_PATH + 392u) & 2u) == 0u) return;
     RWTexture3D<float4> tiles = ResourceDescriptorHeap[slot];
     uint3 size; tiles.GetDimensions(size.x, size.y, size.z);
-    if (any(id.xy >= size.xy) || id.x * 8u < edgeOf(world.Load(16))) return;
+    if (any(id.xy >= size.xy)) return;
     uint range = asuint(tiles[uint3(id.xy, 0u)].x);
     if (range == 0xffffffffu) return;
     uint last = min(range >> 16, 31u);
@@ -438,12 +432,11 @@ void fogLight(uint3 id : SV_DispatchThreadID)
 {
     uint2 made = world.Load2(OFF_FOG), size;
     uint tick = max(made.x, made.y), side = made.y > made.x ? 1u : 0u;
-    float amount = asfloat(world.Load(OFF_FOG + 8u)) * asfloat(world.Load(104));
     if (all(id.xy == 0u)) { MARK(12u) }
     airAll.GetDimensions(size.x, size.y);
-    if (any(id.xy >= size) || world.Load(4) != MAGIC || tick == 0u || tick + 3u < world.Load(0) || !(amount > 0.0)) return;
+    if (any(id.xy >= size) || world.Load(4) != MAGIC || tick == 0u || tick + 3u < world.Load(0)) return;
     float2 uv = (float2(id.xy) + 0.5) * 2.0 * asfloat(cbMain_d[27].xy);
-    if (any(uv >= 1.0) || uint(uv.x * float(world.Load(16))) < edgeOf(world.Load(16))) return;
+    if (any(uv >= 1.0)) return;
     uint shift = (ud[2].x & 3u) << 2;
     float2 rule = asfloat(farBuf.Load2(592u + shift));
     float reach = asfloat(farBuf.Load(576u + shift)), end = min(ends.Load(int3(id.xy, 0)).y, FOG_FAR), close = nearEnds.Load(int3(id.xy, 0)).x;
@@ -473,7 +466,7 @@ void fogLight(uint3 id : SV_DispatchThreadID)
         before = t;
         if (z >= end) break;
     }
-    amount *= 0.9;
+    const float amount = 0.9;
     if (all((id.xy & 7u) == 3u))
     {
         world.InterlockedAdd(OFF_PATH + 516u, uint(min(lum(airAll[id.xy].rgb) * 4096.0, 65535.0)));

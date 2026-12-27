@@ -8,56 +8,31 @@
 //  glassTally  how many groups those are
 //  glassTrace  what each mirrors
 // With -DWATER the same for the sea, rivers and pools (waterFind and so on), and
-//  waterMix    that with the last few frames', for the title's picture:
-// the low two bits of "samples" are then 1 for a way out of every pixel in every
-// frame, 2 for one out of every other, in turn; the next six say how much of what
-// lies under it is ours (in 63rds), the eight after them how much stronger it mirrors
-// than the title has it, then eight how strong the sun's glints are, and the last
-// eight how dark the shadows in it (these three in sixteenths).
+//  waterMix    that with the last few frames', for the title's picture.
 #include "path.hlsl"
 #ifdef WATER
 #define G(at) (OFF_WATER + (at))
 #define glassFind waterFind
 #define glassTally waterTally
 #define glassTrace waterTrace
-#ifndef WATER_MORE
-#define WATER_MORE (float((samples >> 8) & 255u) / 16.0)
-#endif
-#ifndef WATER_SHADE
+// How much stronger it mirrors than the title has it, and how dark it is where a
+// wave stands before another.
+#define WATER_MORE 1.125
 #define WATER_SHADE 0.75
-#endif
 // How much of what lies under the water is ours; how much a metre of it takes of
 // red, green and blue, and how much its murk takes of all.
-#ifndef WATER_SEE
-#define WATER_SEE (float((samples >> 2) & 63u) / 63.0)
-#endif
-#ifndef WATER_TAKES
+#define WATER_SEE (14.0 / 63.0)
 #define WATER_TAKES float3(0.50, 0.07, 0.08)
-#endif
+#define WATER_MURK 0.40
 // (as wide a ray as takes the light it finds there from the cells: cheaper, and
 // a shadow on the ground is soft through water)
-#ifndef WATER_CONE
 #define WATER_CONE 0.1
-#endif
-#ifndef WATER_MURK
-#define WATER_MURK 0.40
-#endif
-#ifndef WATER_RIPPLE
 #define WATER_RIPPLE 4.5
-#endif
 // How dark a wave's far side gets at most, and how strongly the near one glows.
-#ifndef WATER_FLOOR
 #define WATER_FLOOR 0.2
-#endif
-#ifndef WATER_CREST
 #define WATER_CREST 0.8
-#endif
-#ifndef WATER_GLINTS
-#define WATER_GLINTS (float((samples >> 16) & 255u) / 16.0)
-#endif
-#ifndef WATER_DARK
-#define WATER_DARK (float((samples >> 24) & 255u) / 16.0)
-#endif
+// How dark the shadows in it are ("drowned", rr_decode.hlsl).
+#define WATER_DARK 0.5
 #else
 #define G(at) (OFF_GLASS + (at))
 #endif
@@ -107,7 +82,7 @@ bool pane(uint2 p, out float z, out float3 n, out float rough)
 #else
     rough = float((v >> 24) & 31u) / 31.0;
 #endif
-    return z > 0.0 && z < farFade && isfinite(z);
+    return z > 0.0 && z < FAR_FADE && isfinite(z);
 }
 
 [RootSignature(RS)]
@@ -118,23 +93,13 @@ void glassFind(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= gOut)) return;
     uint index = id.y * gOut.x + id.x;
     float z, rough; float3 n;
-    // (the picture's other half, if the title is to be seen beside ours)
-    bool here = float(id.x) >= split * float(gOut.x) && pane(id.xy, z, n, rough);
-#ifdef WATER
-    // Those without a ray in this frame are listed from the end.
-    bool waits = here && (samples & 3u) > 1u && ((id.x ^ id.y ^ gTurn) & 1u);
-    here = here && !waits;
-    uint rest = WaveActiveCountBits(waits), beforeRest = WavePrefixCountBits(waits), last = 0u;
-    if (rest && WaveIsFirstLane()) world.InterlockedAdd(G(180), rest, last);
-    last = WaveReadLaneFirst(last) + beforeRest;
-#endif
+    bool here = pane(id.xy, z, n, rough);
     uint many = WaveActiveCountBits(here), before_ = WavePrefixCountBits(here), first = 0u;
     if (many && WaveIsFirstLane()) world.InterlockedAdd(G(176), many, first);
     first = WaveReadLaneFirst(first) + before_;
     world.Store(rawAt(index), NO_GLASS);
 #ifdef WATER
-    if (waits) world.Store(G_LIST + (PIXELS - 1u - last) * 4u, index);
-    if (!here && !waits) world.Store(oldAt(index, gTurn & 1u) + 4u, 0u);
+    if (!here) world.Store(oldAt(index, gTurn & 1u) + 4u, 0u);
 #endif
     if (here) world.Store(G_LIST + first * 4u, index);
 }
@@ -142,39 +107,19 @@ void glassFind(uint3 id : SV_DispatchThreadID)
 [numthreads(1, 1, 1)]
 void glassTally()
 {
+    header();
     uint g = (min(world.Load(G(176)), PIXELS) + 63u) / 64u;
     dump.Store3(0, uint3(min(g, 256u), (g + 255u) / 256u, 1u));
-#ifdef WATER
-    g = (min(world.Load(G(176)) + world.Load(G(180)), PIXELS) + 63u) / 64u;
-    dump.Store3(16, uint3(min(g, 256u), (g + 255u) / 256u, 1u));
-#endif
+    gridMade();
 }
 
 #ifdef WATER
 float fresnel(float c) { float k = 1.0 - saturate(c), q = k * k; return 0.02 + 0.98 * q * q * k; }
 // What the water sends on, for the title to take its own share of (fresnel(nv)):
-// more of what it mirrors, never more than all of it; and the sun, off each wave
-// that is turned the right way, if nothing stands between.
+// more of what it mirrors, never more than all of it.
 float3 watery(Pixel s, float3 light)
 {
-    float own = fresnel(s.nv), top = clampMax * gLevel / max(gCam.exposure, 1e-20);
-    light = bounded(light, top) * min(max(WATER_MORE, 0.0), 1.0 / own);
-    float3 l = asfloat(world.Load3(48));
-    float nl = dot(s.n, l);
-    if (WATER_GLINTS > 0.0 && world.Load(60) && nl > 0.0 && l.z > 0.0)
-    {
-        float3 h = normalize(l + s.back);
-        float a = max(s.rough * s.rough, 0.008), a2 = a * a, nh = saturate(dot(s.n, h)), k = nh * nh * (a2 - 1.0) + 1.0;
-        float lobe = a2 / (PI * k * k) * 0.25 / max(s.nv, 0.05) * fresnel(dot(s.back, h)) / own;
-        float3 sun = asfloat(world.Load3(64)) * (lobe * WATER_GLINTS);
-        if (lum(sun) > 0.02 * lum(light) && lum(sun) > 1e-4 * top)
-        {
-            gRays++;
-            if (sunny(s.p + s.n * (0.01 + 0.001 * s.z), l))
-                light += bounded(sun * cloudAt(s.p + gCam.position - asfloat(world.Load3(80))), 4.0 * top);
-        }
-    }
-    return light;
+    return bounded(light, CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20)) * min(WATER_MORE, 1.0 / fresnel(s.nv));
 }
 // What lies under the water: a ray of its own goes there, and the water takes the
 // more of it the longer the way is, red first. "part" is how much of the title's
@@ -185,7 +130,7 @@ float3 under(Pixel s, uint index, out float part)
     // (the picture knows how far the ground is: too deep is not worth a ray)
     float ground = asfloat(world.Load(OFF_FG + index * 16u)), long_ = length(s.p) / s.z;
     float deep_ = (ground - s.z) * long_;
-    if (!(ground > s.z) || deep_ > 4.0 || s.z > 60.0 || WATER_SEE <= 0.0) return 0.0;
+    if (!(ground > s.z) || deep_ > 4.0 || s.z > 60.0) return 0.0;
     // As good as straight on, as the title has it: legs would be seen twice else.
     float3 d = normalize(-s.back - float3(s.n.xy, 0.0) * 0.15), face;
     float away;
@@ -197,7 +142,7 @@ float3 under(Pixel s, uint index, out float part)
     float3 l = asfloat(world.Load3(48));
     if (world.Load(60) && l.z > 0.01) left *= clamp(1.0 + 0.6 * WATER_RIPPLE * (dot(s.n, l) / max(l.z, 0.25) - 1.0), 0.55, 1.35);
     part = fade * lum(left);
-    return bounded(light, clampMax * gLevel / max(gCam.exposure, 1e-20)) * left * fade;
+    return bounded(light, CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20)) * left * fade;
 }
 // Foam is no water: it is white, dull and lies on top. Waves neither light it from
 // inside nor shade it by how steep they are.
@@ -232,7 +177,7 @@ void tides(Pixel s, float open_)
 float3 crest(Pixel s)
 {
     float3 l = asfloat(world.Load3(48));
-    if (WATER_CREST <= 0.0 || !world.Load(60) || l.z < 0.01 || s.z > 300.0) return 0.0;
+    if (!world.Load(60) || l.z < 0.01 || s.z > 300.0) return 0.0;
     float lean = saturate(dot(s.n, l) / max(l.z, 0.25) - 1.0);
     return asfloat(world.Load3(64)) * cloudAt(s.p + gCam.position - asfloat(world.Load3(80)))
         * float3(0.05, 0.16, 0.13) * (l.z / PI * WATER_CREST * (1.0 - foamy(s)) * min(3.0 * lean, 1.0) * (1.0 - smoothstep(150.0, 300.0, s.z)));
@@ -292,23 +237,20 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             d = normalize(float3(d.xy, max(abs(d.z), 0.002)));
 #endif
             float away, spread = min(MIRROR_PIXEL + 0.5 * mirrorSpread(s.rough), 0.09);
-#ifndef WATER
-            gTell = (gTick & 31u) == 0u && ((id.x | id.y) & 3u) == 0u;
-#endif
             float3 light = follow(s.p + s.n * (0.004 + 0.0006 * s.z), d, 0.0, spread, away, face);
             light = hazed(d, away, light);
 #ifdef WATER
             light = watery(s, light * (1.0 - WATER_SHADE * hollow * (1.0 - foamy(s))));
 #else
-            light = bounded(light, clampMax * gLevel / max(gCam.exposure, 1e-20));
+            light = bounded(light, CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20));
 #endif
 #ifdef WATER
-            // (one pixel of two in turn: its neighbours know the rest)
+            // (its shadow for one pixel of two in turn: its neighbours know the rest)
             uint dark = 0u;
             float part;
             float3 more = under(s, index, part);
             float open_ = 1.0;
-            if (WATER_DARK > 0.0 && ((samples & 3u) > 1u || ((id.x ^ id.y ^ gTurn) & 1u)))
+            if ((id.x ^ id.y ^ gTurn) & 1u)
             {
                 dark = 256u | uint(round(saturate(drowned(s, open_) * (1.0 - part)) * 255.0));
                 tides(s, open_);
@@ -334,16 +276,13 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     glassHeader();
     uint k = (group.y * 256u + group.x) * 64u + lane;
-    uint firsts = min(world.Load(G(176)), PIXELS);
-    if (k >= min(firsts + world.Load(G(180)), PIXELS)) return;
-    uint index = world.Load(G_LIST + (k < firsts ? k : PIXELS - 1u - (k - firsts)) * 4u), side = gTurn & 1u;
+    if (k >= min(world.Load(G(176)), PIXELS)) return;
+    uint index = world.Load(G_LIST + k * 4u), side = gTurn & 1u;
     int2 id = int2(index % gOut.x, index / gOut.x);
     uint2 raw = world.Load2(rawAt(index));
     float z, rough; float3 n;
     if (!pane(uint2(id), z, n, rough)) return;
-    bool own = raw.x != NO_GLASS;
-    if (!own) raw.y = 0x7bffu;
-    float3 now = own ? even_(unpack9(raw.x)) : 0.0, sum = 0.0, squares = 0.0;
+    float3 now = even_(unpack9(raw.x)), sum = 0.0, squares = 0.0;
     float many = 0.0;
     [loop] for (int y = -1; y <= 1; y++) [loop] for (int x = -1; x <= 1; x++)
     {
@@ -353,11 +292,7 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (v.x == NO_GLASS) continue;
         float3 c = even_(unpack9(v.x));
         sum += c; squares += c * c; many += 1.0;
-        if (!own) raw.y = f32tof16(min(awayOf(raw.y), awayOf(v.y)));
     }
-    // No ray of its own, nor beside it: it waits for the next frame.
-    if (many < 1.0) { world.Store2(oldAt(index, side), 0u); return; }
-    if (!own) now = sum / many;
     float3 mean = sum / many, wide = sqrt(max(squares / many - mean * mean, 0.0)) * 1.5 + 0.01 * mean;
     // What water mirrors lies as far behind it as it is before it: there the
     // last frame saw it as well.
@@ -381,11 +316,10 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             float3 m = unpackNormal(((had.y >> 16) & 31u) << 11 | 1024u | ((had.y >> 21) & 31u) << 27 | 0x4000000u);
             if (few > 0u && abs(dot(there - p, n)) < 0.02 + 0.01 * z && abs(dot(m, n)) > 0.9)
             {
-                turns = min(float(few), WATER_TURNS);
                 // Waves never stay: with the last frames' in it, ripples run into one
                 // another. Only what spreads so far that its rays differ needs them.
-                if (own) turns *= smoothstep(0.2, 0.45, rough);
-                light = lerp(clamp(even_(unpack9(had.x)), mean - wide, mean + wide), now, (own ? 1.0 : 0.35) / (turns + 1.0));
+                turns = min(float(few), WATER_TURNS) * smoothstep(0.2, 0.45, rough);
+                light = lerp(clamp(even_(unpack9(had.x)), mean - wide, mean + wide), now, 1.0 / (turns + 1.0));
             }
         }
     }

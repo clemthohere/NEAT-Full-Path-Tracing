@@ -176,10 +176,8 @@ impl Recorder {
     unsafe fn traced(&mut self, list: &List, world: &World, own: &Own, scenes: &Scenes, picture: [u32; 2], what: Frame) {
         let r = self.shared();
         let words = match what {
-            Frame::Sun => paths::sun_words(scenes.near),
-            Frame::Light => paths::words(scenes.near),
-            Frame::Glass => paths::pane_words(scenes.near, false),
-            Frame::Water => paths::pane_words(scenes.near, true),
+            Frame::Light | Frame::Sun => paths::words(scenes.near),
+            Frame::Glass | Frame::Water => paths::pane_words(scenes.near),
         };
         let Some(words) = words else { return };
         let sun = match what {
@@ -198,15 +196,15 @@ impl Recorder {
             let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.shifts_at(), &words, picture, unsorted, &mut mark);
             match what {
                 Frame::Light => {
-                    let run = run.light(&words);
+                    let run = run.light();
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);
                         told::fetch(list);
                     }
                 }
                 Frame::Sun => run.sun(sun),
-                Frame::Glass => run.panes(false, &words),
-                Frame::Water => run.panes(true, &words),
+                Frame::Glass => run.panes(false),
+                Frame::Water => run.panes(true),
             }
         }
         rays::barrier(list);

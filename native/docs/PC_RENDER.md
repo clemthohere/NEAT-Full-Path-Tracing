@@ -774,10 +774,17 @@ moment and 1.5 at another, with the same settings and the same picture. So compa
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 70 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
+noasden (`shaders/paths`, `compile.ps1` compiles them; 73 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
+- **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; the hints, the lamps near each
+  place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
+  colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on); the cells and the pixels take what was found;
+  of ways and lamps some are chosen, then looked at; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
+  frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
+- **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
+  compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
 - **Where they run**: beside dispatches of the engine's known by their hashes (`Role`). Before one, a program of ours runs with the tables of
   that dispatch and copies what it reads into our buffer (`tables.rs`: hand-made bindings, `paths/recorded.rs`: when). Behind the engine's last pass over
   its light, its mirrors, its glass or its water another writes ours over its picture.
@@ -1036,7 +1043,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_D3D12_DEBUG=1` | the debug layer of Direct3D (very slow) |
 | `LARP_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
 | `LARP_PATH_HAZE=0` | what is mirrored lies in no haze |
-| `LARP_PATH_TELL=1` | the log says what windows mirror of the ground: material, place, colour, and what lies under it |
+| `LARP_PATH_TELL=1` | the log says what stands between the lamps and what is seen through glass: material, side, place, and whether it is the pane itself |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
 | `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |

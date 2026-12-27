@@ -234,28 +234,6 @@ void unruled(uint number)
     uint old_;
     if (!((world.Load(OFF_UNKNOWN + (number >> 5) * 4u) >> (number & 31u)) & 1u)) world.InterlockedOr(OFF_UNKNOWN + (number >> 5) * 4u, 1u << (number & 31u), old_);
 }
-// For the log: a row of its own for each key, as long as there are any left.
-bool newRow(uint first, uint size, uint many, uint key, out uint at)
-{
-    at = first;
-    [loop] for (uint i = 0; i < many; i++, at += size)
-    {
-        uint was = world.Load(at);
-        if (!was) world.InterlockedCompareExchange(at, 0u, key, was);
-        if (!was) return true;
-        if (was == key) return false;
-    }
-    return false;
-}
-// What a vehicle's colour was made of, for the log, and panes likewise: with -DNOTES
-// only (shaders.ps1 -Notes). To write it down for every ray that met a car took
-// longer than to find its colour.
-#ifdef NOTES
-static uint gCar[23];
-#define NOTE(at, value) gCar[at] = value;
-#else
-#define NOTE(at, value)
-#endif
 static bool gVarnish = false; // it is painted: see "varnish"
 static float2 gFinish;        // how much of a metal it is, and how rough
 // Stripes, signs and names over the paint, each in a frame of its own. The
@@ -305,7 +283,6 @@ bool heavy(uint head)
 }
 bool painted(uint number, uint family, uint record, uint instance, out float3 colour)
 {
-    [unroll] for (uint i = 0; i < 23u; i++) { NOTE(i, 0u) }
     colour = 0.05;
     if (number == 16u || number == 147u) return true;                  // tyres
     bool rim = number == 156u || number == 40u || number == 186u, far = number == 10u;
@@ -318,7 +295,6 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     uint over = (number == 156u || number == 40u) ? 196u : (number == 204u ? 224u : ((!ours || number == 191u) ? 255u : 208u));
     uint2 coats = world.Load2(OFF_WORN + 32u), said = world.Load2(OFF_PATH + 568u);
     uint paints = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 48u) & 0x7ffffffu;
-    NOTE(14, paints)
     // As the title does: a vehicle without paints of its own wears the plain ones.
     if (paints == 0u) paints = world.Load(OFF_WORN + 24u) & 0x7ffffffu;
     if (coats.x == 0u || paints == 0u || paints >= 606782u) return true;
@@ -326,7 +302,6 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     ByteAddressBuffer p = ResourceDescriptorHeap[NonUniformResourceIndex(paints)];
     uint shift = shiftOf(paints), part = vb.Load(vertexAt(4u).x) >> 24;
     uint paint = p.Load(part * 4u + shift), first = p.Load(1024u + shift);
-    NOTE(1, part) NOTE(8, first) NOTE(9, paint) NOTE(17, shift) NOTE(21, vb.Load(vertexAt(4u).x))
     // An empty list is no paint: the first of all coats made every car alike.
     if (first == 0u) return true;
     if (paint >= 256u) paint = 0u;
@@ -334,9 +309,6 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     float4 own = tap(matWord(list), either(matReal(constants + 20u) == 1.0, coordinates(12u), coordinates(16u)), 0.5);
     float along = saturate(own.y);
     uint coat = (first + paint) * 228u, rgb = rawWord(coats, coat + 16u) & 0xffffffu;
-    NOTE(3, rgb) NOTE(4, rawWord(coats, coat + 20u)) NOTE(5, over == 255u ? 0u : matWord(constants + over)) NOTE(6, rawWord(coats, coat + 24u))
-    NOTE(7, uint(own.r * 255.0) | uint(own.g * 255.0) << 8 | uint(own.b * 255.0) << 16) NOTE(10, rawWord(coats, coat)) NOTE(20, rawWord(coats, coat + 4u))
-    NOTE(18, said.x ? rawWord(said, (first + paint) * 100u + 48u) : 0u)
     if (rgb != 0u)
     {
         colour = bytes4(rgb).rgb / 255.0;
@@ -374,25 +346,10 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         {
             ByteAddressBuffer m = ResourceDescriptorHeap[NonUniformResourceIndex(marks)];
             uint2 which = uint2(m.Load(part * 16u + 8u + shiftOf(marks)), m.Load(part * 16u + shiftOf(marks))) & 65535u;
-            NOTE(15, which.x) NOTE(16, which.y)
             if (which.x) marked(rows, which.x, colour);
             if (which.y) marked(rows, which.y, colour);
         }
     }
-    return true;
-}
-bool vehicle(uint number, uint family, uint record, uint instance, out float3 colour)
-{
-    if (!painted(number, family, record, instance, colour)) return false;
-#ifdef NOTES
-    uint row;
-    if (number != 16u && number != 147u && newRow(OFF_CARS, 96u, 12u, 1u + number + (instance << 10), row))
-    {
-        gCar[0] = instance; gCar[2] = record; gCar[19] = recordWord(record, 0);
-        gCar[11] = asuint(colour.r); gCar[12] = asuint(colour.g); gCar[13] = asuint(colour.b);
-        [loop] for (uint i = 0; i < 23u; i++) world.Store(row + 4u + i * 4u, gCar[i]);
-    }
-#endif
     return true;
 }
 // People. What they wear is a mask and up to three rows of a palette, which of
@@ -472,7 +429,7 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
     uint number = head.x >> 22;
     if (!gKnown || number >= 512u) return false;
 #ifndef LIGHT_ONES
-    if (vehicle(number, head.x & 7u, record, instance, colour)) return true;
+    if (painted(number, head.x & 7u, record, instance, colour)) return true;
 #endif
     uint rule = ruleOf(number), kind = rule & 7u;
     if (kind == 0u)
@@ -485,12 +442,6 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
             return true;
         }
         unruled(number);
-        uint strange;
-        if (newRow(OFF_STRANGE, 32u, 8u, 1u + number, strange))
-        {
-            world.Store3(strange + 4u, uint3(head.x, head.y, instance));
-            world.Store4(strange + 16u, uint4(recordWord(record, 52), recordWord(record, 60), recordWord(record, 64), recordWord(record, 96)));
-        }
         return false;
     }
     uint list = recordWord(record, 64), constants = recordWord(record, kind == 3u ? 56 : 96);
