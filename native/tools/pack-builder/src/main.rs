@@ -61,8 +61,9 @@
 //!    container - the hash above.
 //! 2. Probes the host card the way the layer does before translating
 //!    (`larp-gpu`'s `host.rs`/`descriptor/host.rs`): vendor, wave lane max and
-//!    native fp16, because they change translations. `--no-probe` keeps the
-//!    translator's defaults instead. `LARP_HOST_MAX_WAVE` and
+//!    native fp16, because they change translations. It is the card the game
+//!    will draw with (`render/card.rs`), and without one nothing is written.
+//!    `--no-probe` keeps the translator's defaults instead. `LARP_HOST_MAX_WAVE` and
 //!    `LARP_HOST_NVIDIA` override the probe, as in `apps/larp translate`.
 //!    It also tells the translator the PC renderer's view-heap layout
 //!    (`render/views.rs`: 1,000,000 slots, the title's 606,782, the null slot
@@ -1439,32 +1440,51 @@ fn write_pack(path: &Path, entries: &mut [EntryOut]) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
 }
 
+/// The card the game draws with, and a device of it: the first of those Windows wants for a game that makes one (`render/card.rs`). Asked for none in
+/// particular, a laptop with two gives the one the screen hangs on.
+#[cfg(windows)]
+fn card_of_the_game()
+-> Result<(windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1, windows::Win32::Graphics::Direct3D12::ID3D12Device), String> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::*;
+    let mut refused = Vec::new();
+    // SAFETY: plain D3D12/DXGI calls with valid out pointers.
+    unsafe {
+        let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(|e| e.to_string())?;
+        let all = (0..).map_while(|i| factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE).ok());
+        for (card, desc) in all.filter_map(|card| card.GetDesc1().ok().map(|desc| (card, desc))) {
+            // (One that draws on the processor.)
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
+                continue;
+            }
+            let mut device: Option<ID3D12Device> = None;
+            match (D3D12CreateDevice(&card, D3D_FEATURE_LEVEL_12_0, &mut device), device) {
+                (Ok(()), Some(device)) => return Ok((desc, device)),
+                (went, _) => refused.push(format!(
+                    "{}: {}",
+                    String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').trim(),
+                    went.map_or_else(|e| e.to_string(), |()| "no device".into())
+                )),
+            }
+        }
+    }
+    Err(if refused.is_empty() { "there is none".into() } else { refused.join("; ") })
+}
+
 /// The host card's translation settings, set on the translator before any
-/// worker runs. Returns a line to print.
-fn setup_host(no_probe: bool, no_view_limits: bool) -> String {
+/// worker runs. Returns a line to print. An error: there is no card that can
+/// be asked (`--no-probe` asks none).
+fn setup_host(no_probe: bool, no_view_limits: bool) -> Result<String, String> {
     let mut line = String::from("host         ");
     if !no_probe {
         #[cfg(windows)]
         {
-            use windows::Win32::Graphics::Direct3D::*;
             use windows::Win32::Graphics::Direct3D12::*;
-            use windows::Win32::Graphics::Dxgi::*;
             let probed = (|| -> Result<String, String> {
                 // SAFETY: plain D3D12/DXGI calls with valid out pointers.
                 unsafe {
-                    let mut device: Option<ID3D12Device> = None;
-                    D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)
-                        .map_err(|e| e.to_string())?;
-                    let device = device.ok_or("no device")?;
-                    let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))
-                        .map_err(|e| e.to_string())?;
-                    let adapter: IDXGIAdapter1 = factory
-                        .EnumAdapterByLuid(device.GetAdapterLuid())
-                        .map_err(|e| e.to_string())?;
-                    let desc = adapter.GetDesc1().map_err(|e| e.to_string())?;
-                    if desc.Flags & 2 != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
-                        return Err("the default device is the software adapter".into());
-                    }
+                    let (desc, device) = card_of_the_game()?;
                     let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
                     let _ = device.CheckFeatureSupport(
                         D3D12_FEATURE_D3D12_OPTIONS1,
@@ -1503,7 +1523,8 @@ fn setup_host(no_probe: bool, no_view_limits: bool) -> String {
             })();
             match probed {
                 Ok(text) => line.push_str(&format!("probed: {text}")),
-                Err(why) => line.push_str(&format!("probe failed ({why}); translator defaults")),
+                // (The translator's defaults are no card's: a pack of those would lack passes on the one there is, and count as made for it.)
+                Err(why) => return Err(format!("the graphics card cannot be asked what it can do: {why}")),
             }
         }
         #[cfg(not(windows))]
@@ -1541,7 +1562,7 @@ fn setup_host(no_probe: bool, no_view_limits: bool) -> String {
     if !set_switches.is_empty() {
         line.push_str(&format!("; LARP switches set: {}", set_switches.join(" ")));
     }
-    line
+    Ok(line)
 }
 
 fn run() -> Result<(), String> {
@@ -1613,7 +1634,7 @@ fn run() -> Result<(), String> {
     if args.out.is_none() && args.only_hash.is_empty() {
         usage();
     }
-    println!("{}", setup_host(args.no_probe, args.no_view_limits));
+    println!("{}", setup_host(args.no_probe, args.no_view_limits)?);
 
     let jobs = args
         .jobs
