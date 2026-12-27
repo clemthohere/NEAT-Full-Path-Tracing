@@ -804,8 +804,11 @@ where it was. `set steady_light off` in a scene is the title's way, `LARP_STEADY
 Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
 window from a dim room's wall, it shows that pixel as it is: dots and specks that come and go. So the pass that makes its inputs (`rr_decode.hlsl`) holds such pixels
 down first, up to 40 m away. On the ground one is no brighter than the second brightest beside it or four times the mean around it (`without_dot`). On every other
-surface that is not smooth, up to three pixels of 5 x 5 that stand out are held to four times what the darker ones have, and what they had more goes to all 25
-(`without_specks`): it is light the wall does mirror, and without it walls near a window would be darker. Five and more are the edge of a real light and stay.
+surface that is not smooth, what stands out in 5 x 5 pixels is noise unless its shape is a line or an edge or it is half of them (`without_specks`). Up to 8 m away twice
+the darker ones stands out, from 16 m on four times. Up to three such pixels are held to what is beside them and the rest of their light is lost: shared out it drew
+squares of 5 x 5, for a lamp or a raindrop is hundreds of times as bright as a dark wall. More of them, the sheen of a window that some of the rays find, are held to
+the limit and give some to those around, so that the sheen does not end where its rays get few. What is drawn in front of a wall is not known here: of rain the
+streaks stay, being lines, and single drops go.
 The mask that keeps single bright pixels from the denoiser is made from the held colour. `set dots` in a scene turns it off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 

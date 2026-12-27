@@ -30,8 +30,8 @@
 #   set wet 0..1                how wet the ground is and how full its puddles are, at once: rain takes minutes for it. It goes on from there
 #   set dots on|off|TIMES FAR [SHARE]
 #                               whether the ground and walls show the single pixels that a ray of theirs made bright; off in play, which lets one be
-#                               4 times as bright as those around it, up to 40 metres away, and on walls gives all it had more (SHARE, 0 to 1) to
-#                               those around it (shaders/rr_decode.hlsl)
+#                               4 times as bright as those around it, up to 40 metres away; on walls nearer than 8 metres a third as far above them, twice.
+#                               SHARE, 0 to 1: how much of what clusters of them had more those around may get (shaders/rr_decode.hlsl)
 #   set raw_shadows on|sun|off|leaves-whole
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
 #                               that throw the shadow of their whole triangles
