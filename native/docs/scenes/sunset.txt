@@ -1,0 +1,90 @@
+# Rain at sunset is as dark as the middle of the night: which of the engine's numbers carries the light of that hour? The sun is some four degrees high
+# in all of these pictures (the clock is set back twice for each, because it goes 10 minutes on in 20 seconds), and the exposure is at rest.
+#   LARP_SCENE_END=quit      needs no build of its own
+#   clear, overcast        the title's own evenings: how light it can be at this hour, and under clouds
+#   title                  the title's own rain, its sky open
+#   now                    as it is (rain.rs: LIGHT, day)
+#   clouds-30, -1000       so many times the light inside the clouds that "now" has (0xAB495EC)
+#   haze                   a fifth of the haze, through which the low sun shines on the sky (0xAB49428)
+#   haze-clouds-30         both
+#   sun-30                 so many times the sun over the clouds; what falls on the ground stays (0xAB493F0, 0xAB48D4C)
+#   ground-10              so many times the sky's light on everything (0xAB48E00)
+#   exposure               two stops more: is there something to be seen at all (0xAB499AC)
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 19:40
+weather sunny
+wait 12
+clock 19:40
+ready 60
+wait 8
+shot clear
+weather overcast
+wait 20
+clock 19:40
+wait 8
+shot overcast
+set rain_fix off
+weather rain
+set wet 1
+wait 30
+clock 19:40
+wait 20
+clock 19:40
+wait 8
+shot title
+set rain_fix on
+wait 15
+clock 19:40
+wait 20
+clock 19:40
+wait 8
+shot now
+set timecycle 0xAB495EC x30
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot clouds-30
+set timecycle 0xAB495EC x1000
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot clouds-1000
+set timecycle off
+set timecycle 0xAB49428 x0.2
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot haze
+set timecycle 0xAB495EC x30
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot haze-clouds-30
+set timecycle off
+set timecycle 0xAB493F0 x30
+set timecycle 0xAB48D4C x0.033
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot sun-30
+set timecycle off
+set timecycle 0xAB48E00 x10
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot ground-10
+set timecycle off
+set timecycle 0xAB499AC 2
+clock 19:40
+wait 8
+clock 19:40
+wait 8
+shot exposure
