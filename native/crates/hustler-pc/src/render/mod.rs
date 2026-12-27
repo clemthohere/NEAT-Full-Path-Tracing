@@ -126,7 +126,7 @@ mod turns;
 mod written;
 pub(crate) mod views;
 mod waits;
-mod whole;
+pub(crate) mod whole;
 #[cfg(test)]
 pub(crate) mod testgpu;
 #[cfg(test)]

@@ -102,6 +102,7 @@ const BRIGHT_MASK: &str = "bright_mask";
 const CALM_MIRRORS: &str = "calm_mirrors";
 const RAW_SHADOWS: &str = "raw_shadows";
 const LAMP_RAYS: &str = "lamp_rays";
+const CHECK: &str = "check";
 const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
 const LEAF_RECORDS: &str = "leaf_records";
@@ -637,6 +638,7 @@ impl Scene {
                                 CALM_MIRRORS => crate::render::rrdecode::try_calm_mirrors(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 LAMP_RAYS => crate::render::views::structures::try_out(&value),
+                                CHECK => crate::render::whole::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 LEAF_RECORDS => crate::render::micromaps::try_out(&value),
@@ -1307,6 +1309,7 @@ mod tests {
                     Step::Set(key, value) if key == TIMECYCLE => (!crate::engine::timecycle::can_be(value)).then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == CHECK => crate::render::whole::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LAMP_RAYS => crate::render::views::structures::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
