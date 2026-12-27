@@ -4376,10 +4376,15 @@ async function applySetupFix(id: string): Promise<boolean> {
 async function applyAllSetupFixes(): Promise<void> {
   // The driver link is not a fix: leave it to its button.
   const fixable = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver')
-  for (const check of fixable) await applySetupFix(check.id)
+  const made: SetupCheck[] = []
+  for (const check of fixable) if (await applySetupFix(check.id)) made.push(check)
   await refreshSetup()
-  const reboot = fixable.some(c => c.reboot)
-  setNotice(reboot ? 'Recommended fixes applied. Restart Windows so the pagefile / GPU scheduling changes take effect.' : 'Recommended fixes applied.')
+  const failed = fixable.filter(c => !made.includes(c))
+  const reboot = made.some(c => c.reboot) ? ' Restart Windows so the pagefile / GPU scheduling changes take effect.' : ''
+  if (failed.length) {
+    const others = made.length ? ' The others are.' : ''
+    setNotice(`Not applied: ${failed.map(c => c.title).join(', ')}. PC Setup says why.${others}${reboot}`, true)
+  } else setNotice(`Recommended fixes applied.${reboot}`)
 }
 
 function renderSetupRow(check: SetupCheck): string {
