@@ -14,8 +14,7 @@
 #   rain-sky       the sky above the street
 #   rain-paths     with path tracing: as light as without
 #   rain-morning   9:00
-#   rain-sunset, rain-dusk    10 minutes before and after the sun goes down, at 20:00. Each has less daylight than the one before it, but none is
-#                  darker than rain-night with its lamps. (The title's clock goes 10 minutes on while a picture waits for its light.)
+#   (Evening and dawn: sunset.txt.)
 empty on
 go street -652.87 -182.82 2.39 0
 camera -652.87 -185.7 3.9 -6 0
@@ -59,12 +58,6 @@ weather rain
 clock 9:00
 wait 20
 shot rain-morning
-clock 19:40
-wait 20
-shot rain-sunset
-clock 20:00
-wait 20
-shot rain-dusk
 clock 22:00
 wait 20
 ready 60
