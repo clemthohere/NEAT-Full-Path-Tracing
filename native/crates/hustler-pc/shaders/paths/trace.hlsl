@@ -1048,6 +1048,7 @@ bool stopsSun(uint record, uint prim, float2 bary, bool front, uint instance, fl
 }
 // Distance to the first thing on the way, or a negative number.
 static uint gBlocker; // its material record
+static bool gBlockerFront; // whether it was met from its front
 float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc r = { o, tmin, d, tmax };
@@ -1068,6 +1069,7 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
     gBlocker = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;
+    gBlockerFront = q.CommittedTriangleFrontFace();
     return q.CommittedRayT();
 }
 bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
@@ -1076,17 +1078,25 @@ bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
 // be outside, whether it belongs to somebody, and whether the rays' scene has
 // this surface at all: they start right on it then, and what touches the
 // ground is dark where it does.
-struct Outer { float before; bool person, found; };
-Outer outside(float3 p, float3 back, float z)
+struct Outer { float before; bool person, found, under; };
+#define UNDER 0.08
+Outer outside(float3 p, float3 n, float3 back, float z)
 {
     Outer o = (Outer)0;
     if (!second || z > 40.0) return o;
     float r = 0.1 + 0.001 * z, t = block(1u, LIGHT_SEES, p + back * r, -back, 0.0, 2.0 * r);
-    if (t < 0.0) return o;
-    o.person = isPerson();
-    float before = r - t;
-    o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
-    if (o.found) o.before = max(before, 0.0);
+    if (t >= 0.0)
+    {
+        o.person = isPerson();
+        float before = r - t;
+        o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
+        if (o.found) { o.before = max(before, 0.0); return o; }
+    }
+    // Seen at a flat angle, what lies a finger's breadth before the picture's surface is far off along the view. From
+    // behind it a ray leaves the room above its walls: a ceiling was mottled with sky, where its plaster is hollow. So
+    // it is looked for straight out too ("under"), and the rays start that much farther out.
+    t = block(1u, LIGHT_SEES & 0x7Fu, p, n, 0.0, UNDER + 0.001 * z);
+    if (t >= 0.0 && fromBehind(gBlockerFront, gBlocker)) { o.before = t; o.found = o.under = true; }
     return o;
 }
 // Whether a way that starts right behind a surface lies inside of something
@@ -1120,9 +1130,10 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
 }
 float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {
+    p += (o.under ? n : back) * o.before;
     // (Normal maps lean: a little more than the way straight out.)
-    return o.found && !o.person ? p + n * (0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
-                                : p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
+    return o.found && !o.person ? p + n * (0.003 + 0.0006 * z) + back * (0.002 + 0.0004 * z)
+                                : p + n * (0.008 + 0.0014 * z) + back * (0.006 + 0.0012 * z);
 }
 // Whether a building is in the way: any will do.
 float building(float3 o, float3 d, float tmin, float tmax)
@@ -1147,11 +1158,11 @@ float building(float3 o, float3 d, float tmin, float tmax)
 // What "outside" found is kept beside the sun, for the passes after it.
 uint packOuter(Outer o)
 {
-    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(o.before * 16384.0), 8191u) << 16;
+    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | (o.under ? 0x100u : 0u) | min(uint(o.before * 16384.0), 8191u) << 16;
 }
 bool unpackOuter(uint v, out Outer o)
 {
-    o.before = float((v >> 16) & 8191u) / 16384.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
+    o.before = float((v >> 16) & 8191u) / 16384.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u; o.under = (v & 0x100u) != 0u;
     return (v & 0x80000000u) != 0u;
 }
 // How much of the sun each place has, by the title's own shadow of it with the clouds in: kept for what grows there

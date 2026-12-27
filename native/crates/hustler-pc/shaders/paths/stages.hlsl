@@ -307,10 +307,11 @@ void starts(uint3 id : SV_DispatchThreadID)
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
     uint index = id.y * gFull.x + id.x;
-    float z = asfloat(world.Load(OFF_FG + index * 16u));
+    uint2 g = world.Load2(OFF_FG + index * 16u);
+    float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
-    float3 p = viewRay(id.xy) * z;
-    world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outside(p, -normalize(p), z)));
+    float3 p = viewRay(id.xy) * z, n = plane(int2(id.xy), p, z, unpackNormal(g.y));
+    world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outside(p, n, -normalize(p), z)));
 }
 groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];

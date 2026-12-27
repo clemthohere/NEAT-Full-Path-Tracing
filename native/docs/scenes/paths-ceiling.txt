@@ -1,0 +1,24 @@
+# The bathroom's sloping ceiling with path traced light, by day. Not two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# It was mottled blue and white: where its plaster is hollow, the rays' scene has it a little before the picture's, and rays left the room above its walls.
+# ("under", shaders/paths/trace.hlsl.) A ceiling in one even shade, and no blue in the corners of the walls.
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 24 178 65
+wait 15
+ready 90
+wait 8
+shot ceiling
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 6
+shot bath
+camera -5369.47 3480.82 67.41 15 40 65
+wait 8
+shot ceiling2
+camera -5366.32 3487.71 67.51 10 161 65
+wait 8
+shot room
