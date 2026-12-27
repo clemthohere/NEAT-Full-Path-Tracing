@@ -178,15 +178,22 @@ float3 skyFrom(float3 d)
     float3 v = skyCube.SampleLevel(linearClamp, d, 0.0).rgb * (asfloat(expBuf.Load(8 + expBias())) * FRAMEF(1832));
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }
-// For the log: what the other picture has overhead where the camera is.
-float skyHere()
+// The sky as it is seen from below, through all the haze before it. The title's pictures of it have none: in the haze of a hurricane theirs was several times as
+// light as the sky that is seen, and with it the street, and puddles far more. What of the haze is known is how much it takes and how light it is itself
+// ("airKnown", instead.hlsl), and of that only what makes it darker is taken: at night the haze is lit by the lamps around, not everywhere. Thin haze is left out.
+#define HAZE_DENSE float2(0.3, 0.7)
+float3 behindHaze(float3 v, float3 d)
 {
-    uint tiles = cbSky[173].w, res = cbSky[177].x;
-    float reach = asfloat(cbSky[174].x);
-    if (tiles == 0u || res == 0u || !(reach > 0.0)) return 0.0;
-    int2 cell = int2(floor(float(tiles) * (-asfloat(cbView[12].xy) / reach + 1.0)));
-    cell -= int2(floor(float2(cell) / float(tiles))) * int(tiles);
-    return lum(skyAtlas.SampleLevel(linearClamp, (float2(cell) + 0.5) / float(tiles), 0.0).rgb) * asfloat(expBuf.Load(8 + expBias())) * FRAMEF(1832);
+    float glow = asfloat(world.Load(OFF_AIR + 4u)), at = clamp((d.z + 0.15) * 10.0, 0.0, float(AIR_UP - 1u));
+    uint low = min(uint(at), AIR_UP - 2u);
+    uint2 a = world.Load2(airAt(low, AIR_FAR - 1u)), b = world.Load2(airAt(low + 1u, AIR_FAR - 1u));
+    if (!(glow > 0.0) || world.Load(0) - world.Load(OFF_AIR) > 8u || world.Load(0) - world.Load(OFF_AIR + 8u) > AIR_KEPT || !(a.y >> 16) || !(b.y >> 16)) return v;
+    float takes = lerp(lum(float3(f16tof32(a.x), f16tof32(a.x >> 16), f16tof32(a.y))), lum(float3(f16tof32(b.x), f16tof32(b.x >> 16), f16tof32(b.y))), at - float(low));
+    // (It lies low: on a steep way there is less of it than on the last one that is known.)
+    float far = AIR_NEAR * exp2(0.5 * float(AIR_FAR - 1u)) * min(1.0, (0.1 * float(AIR_UP - 1u) - 0.15) / max(d.z, 1e-3));
+    float hides = 1.0 - exp(-takes * far * 0.001);
+    float part = isfinite(hides) ? hides * smoothstep(HAZE_DENSE.x, HAZE_DENSE.y, hides) : 0.0;
+    return v * lerp(1.0, min(1.0, glow / max(lum(v), 1e-20)), part);
 }
 
 // Fine enough for a mirror.
@@ -195,19 +202,22 @@ void skyFine(uint3 id : SV_DispatchThreadID)
 {
     float3 d = octDecode((float2(id.xy) + 0.5) / float(FINE_N));
     if (d.z < -0.05) return;
-    world.Store2(OFF_FINE + (id.y * FINE_N + id.x) * 8u, packHalf4(skyFrom(normalize(float3(d.xy, max(d.z, 0.004)))), 0.0));
+    d = normalize(float3(d.xy, max(d.z, 0.004)));
+    world.Store2(OFF_FINE + (id.y * FINE_N + id.x) * 8u, packHalf4(behindHaze(skyFrom(d), d), 0.0));
 }
 
 [numthreads(8, 8, 1)]
 void sky(uint3 id : SV_DispatchThreadID)
 {
     float3 d = octDecode((float2(id.xy) + 0.5) / float(SKY_N));
-    float3 v = skyFrom(normalize(float3(d.xy, max(d.z, 0.01))));
+    d = normalize(float3(d.xy, max(d.z, 0.01)));
+    float3 v = behindHaze(skyFrom(d), d);
     world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(v, 0.0));
     if (any(id.xy != 0u)) return;
     world.Store(96, world.Load(0));
-    world.Store4(OFF_PATH + 620u, uint4(min(cbSky[173].w, 65535u) | min(cbSky[177].x, 65535u) << 16, cbSky[174].x,
-        f32tof16(lum(skyFrom(float3(0.0, 0.0, 1.0)))) | f32tof16(skyHere()) << 16, f32tof16(FRAMEF(1820)) | f32tof16(FRAMEF(1824) * 0.01) << 16));
+    // For the log: the sky just over the horizon and overhead, as the title's picture has them and through the haze.
+    float3 low = skyFrom(normalize(float3(1.0, 0.0, 0.05))), high = skyFrom(float3(0.0, 0.0, 1.0));
+    world.Store4(OFF_PATH + 620u, asuint(float4(lum(low), lum(behindHaze(low, normalize(float3(1.0, 0.0, 0.05)))), lum(high), lum(behindHaze(high, float3(0.0, 0.0, 1.0))))));
 }
 
 // The shadow the clouds throw, as the title's own light passes sample it.

@@ -36,12 +36,13 @@ void matter(uint3 id : SV_DispatchThreadID)
     if (cloth) thin = uint(saturate(shines.Load(int3(id.xy, 0)).w) * 31.0 + 0.5) | (uint(255.0 * more.Load(int3(id.xy, 0)).w) >> 7) << 5;
     if (woven || velvet || thin) v = (velvet ? STUFF_VELVET : 0u) | ((world.Load(0) + 1u) & 7u) << 23 | 32u << 16 | thin << 26;
     if ((kind == 5u || kind == 27u) && thin && (asuint(whose.Load(int3(id.xy, 0)).y) & 7u) == 3u) v |= STUFF_PLANT;
-    if (kind == 7u)
+    if (velvet && !woven)
     {
-        uint3 c = uint3(saturate(more.Load(int3(id.xy, 0)).xyz) * float3(31.0, 63.0, 31.0) + 0.5);
+        // The colour of its sheen: its own, or the cloth's.
+        float4 own = more.Load(int3(id.xy, 0));
+        uint3 c = uint3(saturate(kind == 7u ? own.xyz : sqrt(sorts.Load(int3(id.xy, 0)).xyz) * own.w) * float3(31.0, 63.0, 31.0) + 0.5);
         v |= c.x | c.y << 5 | c.z << 11;
     }
-    else if (velvet && !woven) v |= 3u | 6u << 5 | 3u << 11; // (a tenth: its own is not known)
     if (woven)
     {
         uint3 q = uint3(255.0 * normals.Load(int3(id.xy, 0)).yzw);

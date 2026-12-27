@@ -197,10 +197,11 @@ struct How {
 /// By the base type whose rain it is. The game's own numbers for the drops are
 /// lower but for the hurricane's: of those hardly one was to be seen.
 fn how(base: usize) -> How {
+    // (The low places of a street fill last: at six tenths its paving shows no puddle at all.)
     let (heavy, ground) = match base {
         7 => (0.2, [0.6, 0.1]),  // drizzle
-        8 => (0.7, [1.0, 0.6]),  // rain
-        12 => (0.5, [0.9, 0.4]), // shower
+        8 => (0.7, [1.0, 1.0]),  // rain
+        12 => (0.5, [0.9, 0.7]), // shower
         _ => (1.0, [1.0, 1.0]),  // thunderstorm, hurricane
     };
     // The game wants its storms darker than any other day.
@@ -1903,6 +1904,9 @@ mod tests {
         let both = blend_how((1.0, rain), (0.5, drizzle), 0.5).unwrap();
         assert!((both.heavy - 1.6 / 3.0).abs() < 1e-6);
         assert!((both.ground[0] - 2.6 / 3.0).abs() < 1e-6);
+        assert!((both.ground[1] - 2.1 / 3.0).abs() < 1e-6);
+        // Steady rain fills the puddles as a storm does, a shower most of the way.
+        assert_eq!([8, 10, 11, 12].map(|base| how(base).ground[1]), [1.0, 1.0, 1.0, 0.7]);
         // The dry one before or after has no say.
         assert_eq!(blend_how((1.0, rain), (0.0, None), 0.9), rain);
         assert_eq!(blend_how((0.0, None), (1.0, rain), 0.1), rain);
