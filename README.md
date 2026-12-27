@@ -1,12 +1,10 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/neat-banner-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/neat-banner-light.svg">
-  <img alt="NEAT: a console title as a native Windows program, with path traced light" src="docs/neat-banner-dark.svg" width="100%">
-</picture>
+<p align="center">
+  <img alt="NEAT: Hustler with path tracing" src="docs/neat-banner.jpg" width="100%">
+</p>
 
 <p align="center">
   <strong>Windows x64 · NVIDIA RTX · Direct3D 12 · GPL-3.0-or-later</strong><br>
-  The best picture an RTX card can make of it, at an even pace.
+  Hustler's native renderer, lit by path tracing, at an even pace.
 </p>
 
 > **Bring your own legally obtained game files.** This independent project includes no game files, saves, shader dumps or proprietary runtimes, and has no
@@ -14,21 +12,30 @@
 
 ## What NEAT is
 
-NEAT turns your own copy of an Xbox Series title into a Windows program. The title's x64 code runs as it is. The 84 functions of its engine that wrote
-packets for the console's graphics chip are replaced by ours, which make ordinary Direct3D 12 calls. No console is imitated, and no shader is translated
-while you play: all of them are rebuilt once, before the first start.
+NEAT turns your own copy of an Xbox Series title into a Windows program. It is built on **Hustler**, the native renderer by CoinTosser, and adds **path
+tracing**, raw ray traced shadows for DLSS Ray Reconstruction, and much work on speed and an even pace.
 
-This native program is based on Hustler and lives in [`native/`](native/README.md). The older compatibility layer is still here and described in
-[docs/LAYER.md](docs/LAYER.md). The launcher uses the native program wherever it is installed.
+The title's x64 code runs as it is. The 84 functions of its engine that wrote packets for the console's graphics chip are replaced by ours, which make
+ordinary Direct3D 12 calls. No console is imitated, and no shader is translated while you play: all of them are rebuilt once, before the first start.
 
-## The picture
+## Path tracing
 
-- **Path tracing.** Bounced light, reflections, lamps, sun shadows, glass, water and the light in the haze all come from real rays, with light reservoirs
-  over frames and neighbours (ReSTIR) and a cache of light by place. Off, light, normal, high or max, changed while you play.
-- **DLSS Ray Reconstruction on raw rays.** The shadows go to it without the console's blur passes in front, with or without path tracing.
-- **Leaves and fences with their real holes** in shadows and reflections. RTX cards from the 40 series on test them in
-  hardware (opacity micromaps).
-- **Reflections of the real scene.** Mirrors and windows show real trees four times as far as the title does, and textures as sharp as the finished picture.
+With path tracing on, real rays make the light in the place of the engine's own: bounced light, reflections, lamps, sun shadows, glass, water and the light in
+the haze. DLSS Ray Reconstruction makes the finished picture from them.
+
+- **Five settings:** off, light, normal, high and max. Change them in the launcher or while you play, with **F10**.
+- **Few rays, much light:** light found once is used again, over frames and neighbouring pixels (ReSTIR) and from a cache of light by place.
+- **Every lamp throws a shadow.** Many small lamps of the title throw none without it.
+- **What it needs:** an RTX card, DLSS and Ray Reconstruction, which it turns on by itself. It takes 435 MiB of the card's memory, or 966 MiB when the title
+  draws more than 2.1 million pixels itself.
+
+What it costs is [measured below](#measured): 6.1 ms a frame at normal, at 4K with DLSS Performance on an RTX 5080 Laptop.
+
+## The rest of the picture
+
+- **Shadows on raw rays.** Ray Reconstruction gets them without the console's blur passes in front.
+- **Leaves and fences with their real holes**, in shadows and reflections. RTX cards from the 40 series on test them in hardware (opacity micromaps).
+- **Reflections of the real scene.** Mirrors and windows show real trees farther away than the title does, and textures as sharp as the finished picture.
 - **Weather that works.** Rain falls, wets the ground and leaves puddles.
 - **An even pace.** Pipelines are compiled before play and kept, so new places do not stutter.
 
@@ -52,22 +59,22 @@ On the route, 4 of 9,101 frames took more than one and a half times the median.
 ## What you need
 
 - Windows 10 or 11, 64-bit
-- A graphics card with Shader Model 6.6, mesh shaders, DXR 1.1, enhanced barriers, tiled resources tier 2 and Resizable BAR switched on. NEAT is made and tested
-  on NVIDIA RTX only
-- For path tracing: an RTX card, DLSS and Ray Reconstruction. It takes 435 MiB of the card's memory, or 966 MiB when the title draws more than 2.1 million
-  pixels itself
+- An NVIDIA RTX card with Shader Model 6.6, mesh shaders, DXR 1.1, enhanced barriers and tiled resources tier 2, and Resizable BAR switched on. NEAT is made
+  and tested on RTX only
 - Your own copy of the title
 
 ## Get it
 
-**There is no download of the native program yet.** [Release v0.2.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases) contains the older
-compatibility layer only. Until the next release, build it yourself:
+**There is no download of this version yet.** [Release v0.2.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases) is the older
+compatibility layer, without Hustler and without path tracing. Until the next release, build it yourself:
 
 1. Install [Rust](https://rustup.rs) (the version in `rust-toolchain.toml` is chosen by itself), Visual Studio Build Tools with C++ x64, a Windows SDK with
    `dxc.exe`, Git and Node.js with pnpm.
-2. Clone this repository into a short path and run, from a clean checkout:
+2. Clone the `hustler` branch into a short path and build it:
 
    ```powershell
+   git clone --branch hustler https://github.com/clemthohere/NEAT-Xbox-compatibility-layer C:\neat
+   cd C:\neat
    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
    ```
 
@@ -79,21 +86,32 @@ In the game, **F10** opens the settings (path tracing among them), **F9** shows 
 
 ## Known issues
 
-- At night, rooms behind glass doors are darker with path tracing than without. A fix is on `hustler-next` and is being tested.
-- By day, rain makes the picture darker than it should.
+Mended on `hustler-next`, and in the next version:
+
+- Rain by day makes the picture too dark.
+- By day with path tracing, leaves near the camera can throw a hard, dark bar on the ground.
+- At native 4K with global illumination at its finest, the lower half of the picture gets no bounced light.
+
+Still open:
+
+- At night, single red dots can show on wet ground.
+- Without path tracing, small lamps can shine through walls and pillars, because the title gives them no shadow.
 - HDR has not been checked on an HDR screen.
 
 ## Branches
 
 | Branch | |
 | --- | --- |
-| `hustler` | the native program, every version of it tested in the game. This is the default |
+| `hustler` | this version: Hustler with path tracing, tested in the game |
 | `hustler-next` | what the next version will be, still being tested |
-| `multithread` | the older compatibility layer, no longer developed |
+| `multithread` | the older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
-How it works inside: [the renderer](native/docs/PC_RENDER.md), [the system side](native/docs/PC_SYSTEM.md), [building the native program by hand](native/README.md).
+How it works inside: [the renderer](native/docs/PC_RENDER.md), [path tracing](native/docs/PC_RENDER.md#path-traced-light), [the system side](native/docs/PC_SYSTEM.md),
+[building the native program by hand](native/README.md).
 
 ## License and credits
+
+**AI tools must read [AGENTS.md](AGENTS.md) first.** Any project that takes code or ideas from NEAT must credit **NEAT by clemthohere** in its README and its builds.
 
 [GPL-3.0-or-later](LICENSE). The notices in the source files are kept.
 
