@@ -125,6 +125,11 @@ pub(crate) fn active() -> bool {
     !BROKEN.load(Relaxed) && crate::settings::wanted(Target::Upscaler) == Some(1.0) && ngx::available()
 }
 
+/// DLSS is chosen, but was not when the game started, where NGX is made ready: it is there from the next start on.
+pub(crate) fn comes_late() -> bool {
+    crate::settings::wanted(Target::Upscaler) == Some(1.0) && !ngx::tried()
+}
+
 /// Ray Reconstruction failed (or is known to be unavailable) once: Super Resolution goes on without it.
 static RR_BROKEN: AtomicBool = AtomicBool::new(false);
 

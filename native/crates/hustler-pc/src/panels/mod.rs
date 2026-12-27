@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use hustler_input::{mnk, pad};
+use larp_game::settings::{Setting, Target, When};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP};
 
@@ -286,8 +287,19 @@ fn leaves() -> Vec<Leaf> {
     leaves
 }
 
+/// What there is to say of when a change of an option counts. `late`: what is chosen has to be there before the game begins, and it was not.
+fn when(def: &Setting, late: bool) -> Option<&'static str> {
+    match def.when {
+        When::Start(_) => Some(NEXT_START),
+        _ if late => Some(NEXT_START),
+        When::Reset => Some("The engine makes its pictures anew for it, which takes a moment."),
+        When::Now => None,
+    }
+}
+
+const NEXT_START: &str = "It counts from the next start on.";
+
 fn item(o: &settings::Shown) -> Item {
-    use larp_game::settings::When;
     let is = match &o.fixed {
         Some((value, by)) => Is::Fixed { value: value.clone(), by },
         None => {
@@ -296,15 +308,15 @@ fn item(o: &settings::Shown) -> Item {
             Is::One { of, at: o.pick.map_or(0, |pick| pick + 1) }
         }
     };
-    let when = match o.def.when {
-        When::Now => None,
-        When::Reset => Some("The engine makes its pictures anew for it, which takes a moment."),
-        When::Start(_) => Some("It counts from the next start on."),
+    let late = match o.def.target {
+        // (Beer RR chooses DLSS too.)
+        Target::Upscaler | Target::BeerRr => render::dlss::comes_late(),
+        _ => false,
     };
     // (What is chosen but cannot be yet says why.)
     let why = if o.def.key == "path_tracing" { crate::render::paths::hindered() } else { None };
     let about = why.map_or_else(|| o.def.about.into(), |why| format!("Not on yet: {why}. {}", o.def.about).into());
-    Item { key: o.def.key, label: o.def.label, about, when, is }
+    Item { key: o.def.key, label: o.def.label, about, when: when(o.def, late), is }
 }
 
 /// What the thread has.
@@ -543,6 +555,15 @@ mod tests {
         assert_eq!([which(0x10, 0x2a << 16), which(0x10, 0x36 << 16)], [0xa0, 0xa1]);
         // Without the thread nobody would close it again.
         assert!(!message(WM_KEYDOWN, 0x79, 0) && !open());
+    }
+
+    #[test]
+    fn the_menu_says_when_a_change_counts() {
+        let of = |key: &str, late| when(larp_game::settings::SETTINGS.iter().find(|s| s.key == key).unwrap(), late);
+        assert_eq!((of("upscaler_sharpening", false), of("reflection_quality", false)), (None, Some(NEXT_START)));
+        // (The engine makes its pictures anew for DLSS, but not if that was not there when the game began.)
+        assert!(of("upscaler", false).is_some_and(|said| said != NEXT_START));
+        assert_eq!(of("upscaler", true), Some(NEXT_START));
     }
 
     #[test]

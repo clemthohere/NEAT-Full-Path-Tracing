@@ -290,6 +290,8 @@ fn unready() -> Option<&'static str> {
         Some(why)
     } else if SHORT.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
         Some("not enough video memory: turn it off and on to try again")
+    } else if super::dlss::comes_late() {
+        Some("needs DLSS, which counts from the next start on")
     } else if !super::dlss::active() {
         Some("needs DLSS")
     } else if super::dlss::rr_broken() {
