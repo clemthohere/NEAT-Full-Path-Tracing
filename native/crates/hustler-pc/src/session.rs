@@ -1,6 +1,7 @@
 //! What the launcher reads of a session. When the game has ended, it looks through the log for which version ran, with which console's settings, how fast
 //! it was and what stopped it, and shows that. It knows the words of the programs it was first made for: the lines here have them, and must keep them.
 //! (What else there is to know the log says in its own words.)
+use std::io::Write as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -13,9 +14,10 @@ const NAME: &str = "larp_gpu::host";
 /// By these words it knows that the card was lost.
 pub(crate) const LOST: &str = "host GPU device removed";
 
-/// A line of the log's head: what it is about, and what there is to know. (Lines without a time are the head's.)
+/// A line of the log's head: what it is about, and what there is to know. (Lines without a time are the head's.) Nobody can have it when the log's disk
+/// is full, and the game starts all the same.
 fn head(about: &str, text: &str) {
-    eprintln!("{}", line(about, text));
+    let _ = writeln!(std::io::stderr(), "{}", line(about, text));
 }
 
 fn line(about: &str, text: &str) -> String {
@@ -125,6 +127,22 @@ mod tests {
         assert!(text.starts_with(&*name.file_name().unwrap().to_string_lossy()) && sum.len() == 64, "{text}");
         let known = super::sum(b"abc").unwrap();
         assert_eq!(known[..4], [0xba, 0x78, 0x16, 0xbf]);
+    }
+
+    /// (In a process of its own, for whose log there is no room: nothing can be written to a file that was opened for reading.)
+    #[test]
+    fn the_game_starts_without_room_for_its_log() {
+        const ALONE: &str = "HUSTLER_TEST_NO_LOG";
+        if std::env::var_os(ALONE).is_some() {
+            assert!(std::io::stderr().write(b"anything").is_err(), "it can be written to: the test shows nothing");
+            return head("console", "a line nobody gets");
+        }
+        let program = std::env::current_exe().unwrap();
+        let log = std::fs::File::open(&program).unwrap();
+        let mut child = std::process::Command::new(&program);
+        child.args(["--exact", "session::tests::the_game_starts_without_room_for_its_log", "--nocapture"]).env(ALONE, "1").stderr(log);
+        let child = child.output().unwrap();
+        assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed;"), "{child:?}");
     }
 
     #[test]
