@@ -1909,6 +1909,8 @@ fn whole_buffer(bytes: u64, unordered: bool) -> [u32; 10] {
     w
 }
 
+mod whole;
+
 #[cfg(test)]
 mod tests {
     use super::*;

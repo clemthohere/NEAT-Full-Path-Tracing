@@ -211,6 +211,24 @@ impl Buffers {
         held.filter(|_| unsafe { self.seen(object) }.coherent())
     }
 
+    /// The bytes held for an object, if any are: their address and number.
+    pub(crate) fn held(&self, object: usize) -> Option<(u64, u64)> {
+        self.books().by_object.get(&object).copied()
+    }
+
+    /// Every buffer with memory of the card's: its object, and its bytes.
+    pub(crate) fn every(&self) -> Vec<(usize, u64, u64)> {
+        self.books().by_object.iter().map(|(&object, &(address, len))| (object, address, len)).collect()
+    }
+
+    /// Whether all of these bytes are those of one of them.
+    pub(crate) fn within(&self, address: u64, len: u64) -> bool {
+        /// So many buffers over the same bytes, or inside them, are looked at.
+        const NEAR: usize = 32;
+        let books = self.books();
+        books.by_address.range(..=(address, usize::MAX)).rev().take(NEAR).any(|(&(from, _), &of)| address + len <= from + of)
+    }
+
     fn took(&self, began: Instant) {
         self.counts.microseconds.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         slow::spent(On::Buffers, began.elapsed());
