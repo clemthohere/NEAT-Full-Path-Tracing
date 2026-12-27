@@ -190,13 +190,14 @@ void sun_block_of(SunView v, uint group, uint lane)
     // Half- and quarter-rate tiles (SUN_PARTS < 4) probe 2 opposite Sobol points on Turn 0
     // and run Turn 1. Static constant eighth-rate tiles stay 1 probe ray; movable/character
     // tiles trace 8 stratified Sobol rays (16 on disagreeing skin penumbrae) and moving-caster
-    // tiles probe 4 stratified Sobol rays.
+    // tiles and rooms probe 4 stratified Sobol rays.
     uint probe_rays = (SUN_PARTS < 4) ? 2u : 1u;
     uint extra_rays = probe_rays - 1u;
     bool wave_hit_moved = false;
     bool wave_movable = false;
     bool wave_glossy = false;
     bool wave_skin = false;
+    bool wave_indoors = false;
 
     [loop] for (uint turn = 0u; turn < 2u; turn++)
     {
@@ -212,19 +213,22 @@ void sun_block_of(SunView v, uint group, uint lane)
             bool movable = false;
             bool glossy = false;
             bool skin = false;
+            bool indoors = false;
             if (mine)
             {
                 // The second pixel takes the first one's layer, as the game's program does.
-                away = sun_surface_fast(v, px, dp, flags, layer, s, movable, glossy, skin);
+                away = sun_surface_fast(v, px, dp, flags, layer, s, movable, glossy, skin, indoors);
             }
             // Non-short-circuiting bitwise uint ops: DXC -HV 2021 -O3 sinks @dx.op.waveAnyTrue
             // into &&/|| short-circuit arms, miscompiling wave votes over divergent lanes.
             bool turn_movable = WaveActiveAnyTrue((uint(mine) & uint(movable)) != 0u);
             bool turn_glossy = WaveActiveAnyTrue((uint(mine) & uint(glossy)) != 0u);
             bool turn_skin = WaveActiveAnyTrue((uint(mine) & uint(skin)) != 0u);
+            bool turn_indoors = WaveActiveAnyTrue((uint(mine) & uint(indoors)) != 0u);
             wave_movable = (uint(wave_movable) | uint(turn_movable)) != 0u;
             wave_glossy = (uint(wave_glossy) | uint(turn_glossy)) != 0u;
             wave_skin = (uint(wave_skin) | uint(turn_skin)) != 0u;
+            wave_indoors = (uint(wave_indoors) | uint(turn_indoors)) != 0u;
             if (turn == 0u)
             {
                 if (wave_movable)
@@ -234,10 +238,11 @@ void sun_block_of(SunView v, uint group, uint lane)
                     probe_rays = 8u;
                     extra_rays = 7u;
                 }
-                else if (tile_moving)
+                else if (tile_moving || wave_indoors)
                 {
                     // Static receivers under moving casters (wind-swayed foliage): 4 probe
-                    // rays cut Turn-0 false agreement ~14x and keep Turn 1 >= 4 spp.
+                    // rays cut Turn-0 false agreement ~14x and keep Turn 1 >= 4 spp. Rooms get them, too: the
+                    // sun comes in through small openings, whose soft and faint edges one ray often misses.
                     probe_rays = 4u;
                     extra_rays = 3u;
                 }
@@ -305,7 +310,7 @@ void sun_block_of(SunView v, uint group, uint lane)
                             extra_rays = 15u;
                             ray_count = 16u;
                         }
-                        else if (tile_moving || wave_hit_moved || wave_movable || wave_glossy)
+                        else if (tile_moving || wave_hit_moved || wave_movable || wave_glossy || wave_indoors)
                         {
                             extra_rays = 7u;
                             ray_count = 8u;
@@ -333,7 +338,7 @@ void sun_block_of(SunView v, uint group, uint lane)
                         {
                             ray_count = 16u;
                         }
-                        else if (tile_moving || wave_hit_moved || wave_movable || wave_glossy)
+                        else if (tile_moving || wave_hit_moved || wave_movable || wave_glossy || wave_indoors)
                         {
                             ray_count = 8u;
                         }

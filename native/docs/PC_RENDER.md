@@ -807,6 +807,13 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+Bit 3 of the stencil says that a pixel is indoors, not that it can move. Taken for the second it gave every pixel of a room 8 rays from every lamp near it,
+some 16 million a frame at night, and 3 ms. Now the lamps' traces (`raw/lamp_trace.hlsli`, `lamp_tile()`) ask as the picture needs it: nothing for a pixel the
+lamp cannot light (`raw/lamp_reach.hlsli`: its range, cone, sides and planes, with a little to spare; or the surface faces away), one or two in every second
+pixel where a block of 8 x 8 and the eight around it had one light last frame, four in rooms beside a shadow's edge, and 8 in every pixel of a block that lies
+on one or did last frame. A block with no pixel the lamp can light has the word 0, and the pass behind takes the lamp out of it. Of the sun, a room's blocks get
+4 rays a pixel, and 8 on an edge.
+
 ### Hair's noise for Ray Reconstruction
 
 The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating
