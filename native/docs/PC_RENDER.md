@@ -883,6 +883,10 @@ some of the pixels around it that mirror the same place are black: the same quic
 of sun has no black in it. The picture gets the difference, times what the surface mirrors, on surfaces up to a roughness of 0.2 to 0.3, metal up to 0.45 to 0.6. Path traced light needs none of this. `set near_mirrors off` in a scene is the
 title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows both.
 
+An edge that is rounded over less than a pixel or two (a tap's, a shower rail's, a door frame's) sends each pixel's one ray another way, and was a row of bright
+dots. `along_a_rim` gives such a pixel the mean of the rays within five pixels whose normals are no farther off than the normal turns there from pixel to pixel,
+which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. The same two switches turn it off.
+
 ### Haze in front of a surface
 
 In a hurricane a kilometre of haze takes a surface's light down by the factor e 12 times over (in a thunderstorm 0.7 times), so of a glass tower at the end of a
