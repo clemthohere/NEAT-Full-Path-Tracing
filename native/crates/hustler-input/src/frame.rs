@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
 use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
-use crate::script::{Scripted, sticks_over};
+use crate::script::{Scripted, played_over};
 use crate::{menumouse, mnk, playstation, rumble, xinput};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
@@ -29,8 +29,15 @@ pub(crate) struct Shown {
 }
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown { pad: PadState::REST, before: 0 });
-/// Where a scene holds the left and the right stick ([`crate::hold_stick`]).
-static STICKS: Mutex<[Option<(f32, f32)>; 2]> = Mutex::new([None; 2]);
+/// What a scene holds of the first pad: the left and the right stick ([`crate::hold_stick`]), the triggers ([`crate::hold_trigger`]), and buttons,
+/// each until its moment ([`crate::press_button`]).
+struct Played {
+    sticks: [Option<(f32, f32)>; 2],
+    triggers: [Option<f32>; 2],
+    buttons: Vec<(Instant, u32)>,
+}
+
+static PLAYED: Mutex<Played> = Mutex::new(Played { sticks: [None; 2], triggers: [None; 2], buttons: Vec::new() });
 /// What all pads together read, also while something of ours has the input.
 static PADS_NOW: Mutex<PadState> = Mutex::new(PadState::REST);
 
@@ -65,7 +72,19 @@ pub(crate) fn untouched_for() -> Option<Duration> {
 }
 
 pub(crate) fn hold_stick(right: bool, at: Option<(f32, f32)>) {
-    lock(&STICKS)[usize::from(right)] = at;
+    lock(&PLAYED).sticks[usize::from(right)] = at;
+}
+
+pub(crate) fn hold_trigger(right: bool, at: Option<f32>) {
+    lock(&PLAYED).triggers[usize::from(right)] = at;
+}
+
+pub(crate) fn press_button(bit: u32, held: Duration) {
+    lock(&PLAYED).buttons.push((Instant::now() + held, bit));
+}
+
+pub(crate) fn release_buttons() {
+    lock(&PLAYED).buttons.clear();
 }
 
 pub(crate) fn shown() -> Shown {
@@ -146,11 +165,16 @@ impl Reader {
         if let Some(script) = &self.script {
             pads[0] = Some(script.over(pads[0].unwrap_or_default()));
         }
-        // (No player's hand either: a scene's walk.)
-        let sticks = *lock(&STICKS);
-        if sticks != [None; 2] {
-            pads[0] = Some(sticks_over(sticks, pads[0].unwrap_or_default()));
+        // (No player's hand either: a scene's walk or drive.)
+        let mut played = lock(&PLAYED);
+        let buttons = played.buttons.iter().fold(0, |all, &(_, bit)| all | bit);
+        if (played.sticks, played.triggers, buttons) != ([None; 2], [None; 2], 0) {
+            pads[0] = Some(played_over(played.sticks, played.triggers, buttons, pads[0].unwrap_or_default()));
         }
+        // (Behind the frame, so that the shortest press is seen in one.)
+        let moment = Instant::now();
+        played.buttons.retain(|&(until, _)| until > moment);
+        drop(played);
         let hid = self.reports.first().map(|&(_, pad)| pad);
         let used = select_host_pads(mode, &mut pads, active, hid);
         Pads { all: joined_input(mode, &pads, hid), used }
@@ -287,6 +311,17 @@ mod tests {
         assert_eq!(hand, PRESSED, "their hand is on it");
         reader.pads[0] = None;
         assert_eq!(frame(&mut reader, true, 33_333, &[]), PadState::REST);
+        // And its triggers and buttons, these for as long as it said, but for one frame at the least.
+        hold_trigger(true, Some(0.75));
+        press_button(crate::pad::Y, Duration::ZERO);
+        press_button(crate::pad::A, Duration::from_secs(600));
+        let drives = frame(&mut reader, true, 50_000, &[]);
+        assert_eq!((drives.right_trigger, drives.buttons), (0.75, crate::pad::Y | crate::pad::A));
+        let later = frame(&mut reader, true, 66_667, &[]);
+        assert_eq!((later.right_trigger, later.buttons), (0.75, crate::pad::A));
+        hold_trigger(true, None);
+        release_buttons();
+        assert_eq!(frame(&mut reader, true, 83_333, &[]), PadState::REST);
     }
 
     #[test]

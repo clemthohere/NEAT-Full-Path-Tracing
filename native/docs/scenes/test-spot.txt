@@ -17,6 +17,10 @@
 #                               the same, so many metres east, north and up of where the camera is
 #   stick l|r X Y               the pad's left stick (the player walks) or right stick (the camera turns) is held there, -1 to 1, up positive, until the
 #                               next `stick` of that side, `stick l 0 0`, the next `go` or the end. With the title's own camera it is how a player sees it
+#   trigger l|r HOW             the pad's left or right trigger is held as far as that, 0 to 1, for as long as a stick is: in a car the player drives
+#   button NAME [SECONDS]       a button of the pad (A, B, X, Y, MENU, UP, DOWN, LEFT, RIGHT, LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_STICK, RIGHT_STICK)
+#                               is held for so long (0.15), while the scene goes on: Y beside a car gets the player into it. Not VIEW: the title
+#                               keeps the view it changes
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long

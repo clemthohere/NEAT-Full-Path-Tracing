@@ -64,6 +64,10 @@ pub(super) trait World {
     fn press(&self, _control: u32, _value: f32) {}
     /// Holds a stick of the pad there until it is let go (`None`), as a player's hand would.
     fn stick(&self, _right: bool, _at: Option<(f32, f32)>) {}
+    /// The same with a trigger; and a button is down for that long, or all of them come up.
+    fn trigger(&self, _right: bool, _at: Option<f32>) {}
+    fn button(&self, _name: &str, _held: std::time::Duration) {}
+    fn buttons_up(&self) {}
     /// Puts the player's camera straight behind the player, level.
     fn camera_behind(&self) {}
     /// The title shows the player from cameras of its own choice, as it does once nobody has touched the controls for half a minute.
@@ -149,6 +153,16 @@ impl World for Natives<'_> {
     }
     fn stick(&self, right: bool, at: Option<(f32, f32)>) {
         hustler_input::hold_stick(right, at);
+    }
+    fn trigger(&self, right: bool, at: Option<f32>) {
+        hustler_input::hold_trigger(right, at);
+    }
+    fn button(&self, name: &str, held: std::time::Duration) {
+        // (The scene has looked at the name.)
+        let _ = hustler_input::press_button(name, held);
+    }
+    fn buttons_up(&self) {
+        hustler_input::release_buttons();
     }
     fn set_weather(&self, name: u32) {
         self.call(Native::SetWeatherType, &mut cells(&[u64::from(name), 1, 1, 0, 0, 0, 0]), 7, 0);
@@ -283,6 +297,15 @@ impl World for Fake {
     }
     fn stick(&self, right: bool, at: Option<(f32, f32)>) {
         self.did.borrow_mut().push(format!("stick {right} {at:?}"));
+    }
+    fn trigger(&self, right: bool, at: Option<f32>) {
+        self.did.borrow_mut().push(format!("trigger {right} {at:?}"));
+    }
+    fn button(&self, name: &str, held: std::time::Duration) {
+        self.did.borrow_mut().push(format!("button {name} {held:?}"));
+    }
+    fn buttons_up(&self) {
+        self.did.borrow_mut().push("buttons up".into());
     }
     fn set_weather(&self, name: u32) {
         self.did.borrow_mut().push(format!("weather {name:#x}"));

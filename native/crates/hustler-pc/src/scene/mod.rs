@@ -85,6 +85,10 @@ enum Step {
     Fly { to: Pose, ms: u128, by: bool },
     /// The pad's left or (true) right stick is held there until the next one of these, the next `go` or the end: the player walks, or looks round.
     Stick(bool, Option<(f32, f32)>),
+    /// The pad's left or (true) right trigger is held there as long as a stick is: the player drives.
+    Trigger(bool, Option<f32>),
+    /// A button of the pad is held for so many milliseconds, while the scene goes on.
+    Button(String, u128),
     /// A key is pressed so many times, as if the player did (for our panels, which keep it from the title once they are open).
     Key(u8, u32),
     /// One of the player's settings gets another value; their file does not hear of it.
@@ -295,6 +299,35 @@ fn step(words: &[&str]) -> Result<Step, String> {
             }
             _ => Err("`stick` takes l or r, X and Y".into()),
         },
+        "trigger" => match rest {
+            [side @ ("l" | "r"), v] => {
+                let v = number(v, "how far")?;
+                if !(0.0..=1.0).contains(&v) {
+                    return Err(format!("trigger {side} {v}: want 0 to 1"));
+                }
+                Ok(Step::Trigger(*side == "r", (v != 0.0).then_some(v)))
+            }
+            _ => Err("`trigger` takes l or r, and how far".into()),
+        },
+        "button" => {
+            let (&name, held) = rest.split_first().ok_or("`button` takes NAME [SECONDS]")?;
+            if name.eq_ignore_ascii_case("view") {
+                // (It turns the view from behind the player into theirs, and that is saved: whoever plays next has it too.)
+                return Err("`button view` changes the player's own view: no scene does that".into());
+            }
+            if !hustler_input::is_button(name) {
+                return Err(format!("no button is called `{name}` here"));
+            }
+            let seconds = match held {
+                [] => 0.15,
+                [s] => number(s, "seconds")?,
+                _ => return Err("`button` takes NAME [SECONDS]".into()),
+            };
+            if !(0.05..=60.0).contains(&seconds) {
+                return Err(format!("button {name} {seconds}: want 0.05 to 60 seconds"));
+            }
+            Ok(Step::Button(name.to_string(), (f64::from(seconds) * 1000.0).round() as u128))
+        }
         "empty" => match rest {
             [] | ["on"] => Ok(Step::Empty(true)),
             ["off"] => Ok(Step::Empty(false)),
@@ -450,6 +483,9 @@ struct Scene {
     flight: Option<Flight>,
     /// The scene holds the left stick, and the right one.
     sticks: [bool; 2],
+    /// The same of the triggers; and it has pressed buttons.
+    triggers: [bool; 2],
+    buttons: bool,
     /// A `go` of this scene has put the player somewhere.
     went: bool,
     /// Where the scene is, by its last `go`, and what time it is there.
@@ -467,7 +503,7 @@ struct Scene {
 impl Scene {
     fn new(steps: Vec<Step>, shots: &Path, pictures: Box<dyn Pictures>, ms: fn() -> u128, touched: fn() -> Option<Duration>) -> Self {
         let shots = shots.to_path_buf();
-        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, sticks: [false; 2], went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
+        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, sticks: [false; 2], triggers: [false; 2], buttons: false, went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
     }
 
     /// The scene is over, and nobody plays.
@@ -535,12 +571,20 @@ impl Scene {
         end
     }
 
-    /// The sticks the scene holds are let go.
+    /// What the scene holds of the pad is let go.
     fn let_go(&mut self, world: &dyn World) {
         for (right, held) in [false, true].into_iter().zip(std::mem::take(&mut self.sticks)) {
             if held {
                 world.stick(right, None);
             }
+        }
+        for (right, held) in [false, true].into_iter().zip(std::mem::take(&mut self.triggers)) {
+            if held {
+                world.trigger(right, None);
+            }
+        }
+        if std::mem::take(&mut self.buttons) {
+            world.buttons_up();
         }
     }
 
@@ -623,6 +667,15 @@ impl Scene {
                         Step::Stick(right, at) => {
                             self.sticks[usize::from(right)] = at.is_some();
                             world.stick(right, at);
+                        }
+                        Step::Trigger(right, at) => {
+                            self.triggers[usize::from(right)] = at.is_some();
+                            world.trigger(right, at);
+                        }
+                        Step::Button(name, ms) => {
+                            tracing::info!("scene: button {name} for {ms} ms, {}", stamp(frame));
+                            self.buttons = true;
+                            world.button(&name, Duration::from_millis(ms as u64));
                         }
                         Step::Key(vk, times) => (0..times).for_each(|_| crate::system::window::press(vk)),
                         Step::Set(key, value) => {
@@ -967,6 +1020,16 @@ mod tests {
         let walk = |what: &str| format!("stick {what}");
         assert_eq!(did, ["go 10 20".into(), walk("false Some((0.0, 0.5))"), walk("true Some((1.0, 0.0))"), walk("true None"), walk("false None"), "go 40 50".into(), walk("false Some((0.0, -1.0))"), walk("false None")]);
         for wrong in ["stick l 0", "stick x 0 1", "stick l 0 1.5", "stick r a 0"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_drive_is_a_button_and_a_trigger_and_never_changes_the_view() {
+        let (end, did, _) = run("go dock 10 20 3\nbutton y 0.4\ntrigger r 0.6\nwait 1\ntrigger r 0\ntrigger l 1\nwait 1", 1, false);
+        assert_eq!(end, End::Done);
+        assert_eq!(did, ["go 10 20", "button y 400ms", "trigger true Some(0.6)", "trigger true None", "trigger false Some(1.0)", "trigger false None", "buttons up"]);
+        for wrong in ["trigger r", "trigger x 1", "trigger r -1", "button", "button q", "button y 0", "button VIEW", "button view 1"] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }
     }

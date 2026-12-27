@@ -123,6 +123,27 @@ pub fn hold_stick(right: bool, at: Option<(f32, f32)>) {
     frame::hold_stick(right, at);
 }
 
+/// The same with the left or the right trigger, from 0 to 1.
+pub fn hold_trigger(right: bool, at: Option<f32>) {
+    frame::hold_trigger(right, at);
+}
+
+/// Presses a button of the first pad for that long, by its name in [`script`]'s list. It is nobody's hand either.
+pub fn press_button(name: &str, held: std::time::Duration) -> Result<(), String> {
+    frame::press_button(script::button(name)?, held);
+    Ok(())
+}
+
+/// Whatever [`press_button`] still holds is let go.
+pub fn release_buttons() {
+    frame::release_buttons();
+}
+
+/// Whether [`press_button`] knows a button by that name.
+pub fn is_button(name: &str) -> bool {
+    script::button(name).is_ok()
+}
+
 /// How long ago the player last did something in the game's window with a pad, a key or the mouse, in a panel of ours too; `None`: nothing yet. What a script of inputs or a scene presses is nobody's hand.
 pub fn untouched_for() -> Option<std::time::Duration> {
     frame::untouched_for()
