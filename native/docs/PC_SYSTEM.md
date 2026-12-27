@@ -174,7 +174,8 @@ would want one. **Their number must stay 0009000000000001: the saves are filed u
   backup looks into every file that is a moment old, and Windows renames no folder as long as anybody has a file of it open.
 - **A slot Windows keeps from being read**, all of it or a part, is an error at first and not an empty slot, or the next automatic save would go over it.
   But the game asks for the list of slots before all it does with saves, and reads a part of each; so only the first time: from then on the slot is left
-  out until all of it can be read, the others can be played, and nothing is written to one whose names cannot be read.
+  out until all of it can be read, the others can be played, and nothing is written to one whose names cannot be read. The list of a slot's parts
+  is such an error too. (Of a slot none of whose versions is whole it is empty: the next save into it loses nothing.)
 - A file that leads elsewhere is no save's. One that OneDrive looks after is marked as well, but it is itself.
 - Everybody who touches the saves waits for those who asked before, updates under way included.
 - 256 MiB in all, 16 MiB in one update.
