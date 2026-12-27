@@ -148,7 +148,6 @@ impl Kit {
                         view(3, (0, 86), PLANE),
                         view(5, (0, 94), PLANE),
                         view(6, (1, 5), PLANE),
-                        view(7, (0, 58), PLANE),
                         view(11, (0, 100), PLANE),
                         view(14, (1, 8), PLANE),
                         view(16, (1, 10), PLANE),
@@ -158,7 +157,6 @@ impl Kit {
                         raw(2, (0, 51), 13),
                         view(4, (0, 86), PLANE),
                         view(6, (0, 94), PLANE),
-                        view(7, (0, 58), PLANE),
                         view(12, (1, 5), PLANE),
                         view(16, (0, 100), PLANE),
                         view(20, (1, 8), PLANE),
@@ -187,12 +185,19 @@ impl Kit {
             Kit::Light => Reads {
                 count: 12,
                 constants: &[(128, (1, 28)), (129, (0, 123)), (131, (0, 120))],
-                views: vec![view(5, (0, 58), PLANE), view(12, (1, 8), PLANE)],
+                views: vec![view(12, (1, 8), PLANE)],
                 writes: vec![view(4, (1, 20), PLANE), view(5, (1, 21), PLANE), view(6, (1, 22), PLANE), view(7, (1, 23), PLANE), view(10, (1, 26), PLANE)],
                 ..none()
             },
             Kit::Matter => Reads {
-                views: vec![view(6, (0, 73), PLANE), view(10, (0, 146), PLANE), view(11, (0, 94), PLANE), view(13, (0, 125), PLANE), view(14, (0, 158), PLANE)],
+                views: vec![
+                    view(6, (0, 73), PLANE),
+                    view(10, (0, 146), PLANE),
+                    view(11, (0, 94), PLANE),
+                    view(12, (0, 54), PLANE),
+                    view(13, (0, 125), PLANE),
+                    view(14, (0, 158), PLANE),
+                ],
                 ..none()
             },
             // (The last pass over what is mirrored and the last over the water: both name what they write by its number.)
