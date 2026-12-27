@@ -121,6 +121,7 @@ programs! {
     LampsTaken "lampsTaken" Some(Kit::LampTiles),
     FogLight "fogLight" Some(Kit::Haze),
     AirKnown "airKnown" Some(Kit::Haze),
+    FogSlices "fogSlices" Some(Kit::HazeSlices),
     GlassPut "glassPut" Some(Kit::GlassPut),
     WaterPut "waterPut" Some(Kit::Gleam),
 }
@@ -421,16 +422,16 @@ impl<'a> Run<'a> {
             self.picture(Program::Choose);
             (self.mark)("paths: look");
             self.picture(Program::Look);
+            // The haze has nothing to do with the picture: it runs beside the next one.
+            (self.mark)("paths: haze and mix");
+            self.beside(Program::Fog, [16, 9, 6]);
+            self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places() {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;
                 self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune], 0);
                 self.go(Program::Ask, [2, 1, 1]);
                 self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
             }
-            // The haze has nothing to do with the picture: it runs beside the next one.
-            (self.mark)("paths: haze and mix");
-            self.beside(Program::Fog, [16, 9, 6]);
-            self.picture(Program::Mix);
             // (Skin is people's, who are left out of the other two.)
             (self.mark)("paths: skin, even");
             self.beside(Program::Skin, [self.full[0], self.full[1], 1]);

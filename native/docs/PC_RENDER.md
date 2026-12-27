@@ -855,14 +855,25 @@ title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows bot
 
 ### Haze in front of a surface
 
-The picture Ray Reconstruction is given has the title's haze in it, its guides come from the surfaces alone. In a hurricane a kilometre of haze takes a surface's
-light down by the factor e 12 times over (in a thunderstorm 0.7 times), so of a glass tower at the end of a street next to nothing is left. The guides said "black
-glass, and a mirror" there, and where a raindrop had taken the history away the haze was light on that glass: whole panes came out half as bright as the haze around
-them, more of them with path traced light. NVIDIA's guide to Ray Reconstruction has the guides turn to what covers a surface (3.4.1). So `rr_decode.hlsl` reads how
-much the haze lets through (`let_through`), from the volume the title keeps it in. `clear_air.rs` notes that at the last pass over the haze (`9c15f00bc28065f6`);
-where it lies there and its rule for distances are from noasden's VIPT. By that much the albedos stay what they are; the rest is what the sky has. Normals and
-roughness stay until the haze is half of what is seen, and then turn to the eye. `set haze_guides off` in a scene leaves the haze out, `LARP_RR_HAZE=0` always;
-`docs/scenes/haze.txt` shows both.
+In a hurricane a kilometre of haze takes a surface's light down by the factor e 12 times over (in a thunderstorm 0.7 times), so of a glass tower at the end of a
+street next to nothing is left but the haze before it. Around every streak of rain its panes stood dark in that haze, in steps of some 8 drawn pixels. The engine
+keeps the haze of two distances for each pixel: that of what stands there, and that of the nearest clear thing within some four pixels, which next to a streak is a
+drop. A clear thing at another distance takes its haze from a volume of 120 x 68 columns with 68 slices each. Three things were wrong there, two of them ours:
+
+* Path traced light put its part of the haze's light into the pictures of the two distances only (`fogLight`), not into the volume, so what takes its haze from there
+  had none of it: the dark steps. `fogSlices` (`shaders/paths/instead.hlsl`) adds it behind the last pass that fills the volume (`c7feccae4e01e454`), before the
+  engine's blur of it.
+* Between two streaks the nearest clear thing is the pane itself, but the haze is marched at half the size, and around such a pixel only to drops. The engine then took
+  the haze before the best of those drops, next to none: thin dark outlines and whole panes, without path traced light and with Super Resolution too, so the title has
+  them on the console. The program that puts the haze together (`d9978c76c746d809`, written by hand) now works it out from the haze up to the drop and up to what
+  stands behind it (`nearFromFar`).
+* The guides of Ray Reconstruction come from the surfaces alone and said "black glass, and a mirror" there. NVIDIA's guide to it has the guides turn to what covers
+  a surface (3.4.1). So `rr_decode.hlsl` reads how much the haze lets through (`let_through`), from the volume the title keeps it in. `clear_air.rs` notes that at
+  the last pass over the haze (`9c15f00bc28065f6`); where it lies there and its rule for distances are from noasden's VIPT. By that much the albedos stay what they
+  are; the rest is what the sky has. Normals and roughness stay until the haze is half of what is seen, and then turn to the eye. `set haze_guides off` in a scene
+  leaves the haze out, `LARP_RR_HAZE=0` always. This alone does not take the dark panes away: they were in the picture itself.
+
+`docs/scenes/haze.txt` shows the tower with and without path traced light, and with Super Resolution.
 
 ### Lamps behind walls
 
@@ -923,7 +934,8 @@ came from, and a cache of light by place.
   and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
   engine's last pass over its haze `airKnown` (`instead.hlsl`) looks at how much light that lets through, by a way's rise and length, and keeps the
-  mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there.
+  mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,
+  but only where the sky shines into that air: not in rooms, where a glossy door was blue with it.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
 - **What mirrors show** is mostly in the picture too, and that knows best how it looks: lamps whose glass their own bulb lights, windows of rooms far away, every
   material whose glow is not known to `colour.hlsli`. On a wet road at night these are nearly all there is to see, and they were missing. The decode for Ray
@@ -931,6 +943,11 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
+- **Light on both sides of a wall**: a cell of the light cache is 12.5 cm wide near the camera and more farther away, and knows one light. Where a wall goes
+  through it that was the room's or the sky's, whichever was asked for last, and rooms had pale patches along their ceilings. Each cell that gets new light
+  looks around itself with four short rays now (`noWall`, `cellsSettle`): it takes nothing from cells beside it that lie behind something solid, and if a wall is that
+  near it only says so, and the light there is kept in cells a quarter as wide (`CELL_FINE`, `cache.hlsli`). Up to 40 m away. The log has how many cells
+  were lit, asked for and split (`cells`); `set split_cells off` in a scene leaves it out (`paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).

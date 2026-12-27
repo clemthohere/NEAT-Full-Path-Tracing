@@ -188,16 +188,24 @@ bool airLeft(float3 d, float away, out float3 left)
     left = exp(-takes * (away * 0.001));
     return all(isfinite(left));
 }
-// The sky low down over there: what the air sends on of its own.
-float3 airLight(float3 d) { return skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4)); }
+// What the air on a way sends on of its own: the sky low down over there, if the sky shines into it. In a room it
+// does not, and there the thousandth part of the sky outdoors is more than all the light there is: by day a glossy
+// door was blue with it. What lies at the end of the way tells: outdoors hardly anything is so dark. "open": that the
+// way begins outdoors. (No room is so long as the ways that need no telling.)
+float3 airLight(float3 d, float away, float3 left, float3 light, float open)
+{
+    float3 sky = skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4));
+    float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20));
+    return sky * (1.0 - left) * max(max(lit * lit, open), smoothstep(40.0, 120.0, away));
+}
 // What comes along a way, behind the air on it: that takes some and sends on what the sky
 // has low down over there, which is nothing but such air for many kilometres. The title has
 // its haze between the eye and a mirror, but none behind that: a skyline stood pale over
 // the water and dark in it.
-float3 hazed(float3 d, float away, float3 light)
+float3 hazed(float3 d, float away, float3 light, float open = 0.0)
 {
     float3 left;
-    return airLeft(d, away, left) ? light * left + airLight(d) * (1.0 - left) : light;
+    return airLeft(d, away, left) ? light * left + airLight(d, away, left, light, open) : light;
 }
 // ------------------------------------------------- what the last picture shows
 // What a mirror shows is mostly in the picture too, or was in the last one, and that knows best how
@@ -236,7 +244,7 @@ bool shownThen(float3 place, float3 n, out float3 light)
     if (!(sum > 0.2)) return false;
     light /= sum * max(c.exposure, 1e-20);
     float3 left;
-    if (airLeft(p / long_, long_, left)) light = max(light - airLight(p / long_) * (1.0 - left), 0.0) / max(left, 0.2);
+    if (airLeft(p / long_, long_, left)) light = max(light - airLight(p / long_, long_, left, light, 0.0), 0.0) / max(left, 0.2);
     return all(isfinite(light));
 }
 static uint gRays, gMissed;
@@ -420,7 +428,8 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
         // A cell alone is worth a few rays: those around know as much.
         float3 t_, k_, all_ = l.rest; float n_ = l.known ? 1.0 : 0.0;
         frame(h.normal, t_, k_);
-        [unroll] for (uint i = 0u; i < 4u; i++)
+        // (Not beside a wall: some of them are beyond it.)
+        [loop] for (uint i = 0u; i < (l.fine ? 0u : 4u); i++)
         {
             float2 u = (rnd2() - 0.5) * 3.0 * size;
             Lit q = cellLight(cellAt(h.position + gCam.position + t_ * u.x + k_ * u.y, h.normal, size, level, false));
@@ -495,6 +504,12 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (cell >= CELLS || world.Load(OFF_KEY + cell * 4u) == 0u) return;
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
+    // One that a wall goes through is only looked at now and then, whether it still does.
+    if (cellSplit(cell))
+    {
+        world.InterlockedAdd(OFF_CACHE + 16u, 1u, unused);
+        if ((hash32(cell) ^ gTick) & 15u) return;
+    }
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
     float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
     bool young = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u)) < CELL_SURE;

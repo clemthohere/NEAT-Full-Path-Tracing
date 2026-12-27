@@ -1,10 +1,12 @@
-# By which ways light comes into rooms that should not: the places where path traced light shows some, asked one after the other. Some three minutes.
+# By which ways light comes into rooms that should not: the places where path traced light shows some, asked one after the other. Some four minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
 # The log says it: "what light bounces there", for eight places in each of the two parts of the picture that `set ask_light` names.
 #   ceiling      along both edges of the bathroom's ceiling, where it meets the walls
+#   ceiling-one  the same without cells of light being taken apart where a wall goes through them ("split_cells")
 #   window       the room's door, and the plate at its foot
 #   night-bath   the ledge behind the tub, and its image in the tiles at the left
 #   night-door   the room's door at night
+#   night-strip  the carpet along the front wall, that a lamp outside lights as if the wall ended above it
 empty on
 go motel -5362.524 3485.619 66.743 -
 player hide
@@ -17,6 +19,10 @@ wait 15
 ready 90
 wait 20
 shot ceiling
+set split_cells off
+wait 15
+shot ceiling-one
+set split_cells on
 camera -5367.92 3482.14 67.41 -5 328 65
 set ask_light 0.92,0.33,1,0.7;0.92,0.74,1,0.775
 wait 20
@@ -24,6 +30,9 @@ shot window
 clock 22:00
 wait 25
 shot night-door
+set ask_light 0.835,0.77,0.88,0.79;0.92,0.775,0.99,0.8
+wait 25
+shot night-strip
 camera -5371.75 3484.93 67.41 -9 178 65
 set ask_light 0.2,0.785,0.26,0.805;0.06,0.84,0.17,0.9
 wait 25
