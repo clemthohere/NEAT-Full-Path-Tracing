@@ -274,13 +274,6 @@ counts! {
     changes,
     entered,
     handed,
-    /// Dispatches that went ahead of the barriers that waited, and those that did not ([`super::spared::Why`]).
-    ahead,
-    held_all,
-    held_others,
-    held_layout,
-    held_meets,
-    held_unsaid,
     draws,
     dispatches,
     indirect,
@@ -539,20 +532,7 @@ impl Renderer {
             n(&c.entered),
             n(&c.handed),
             tape::line()
-        ) + &if waits::ahead() {
-            format!(
-                "; {} dispatches went ahead of barriers that were not theirs, and in front of others these stayed: {} times because everything waited, {} for draws or copies, {} for a \
-                 layout, {} because something before touched the same, {} because nobody knows what they touch",
-                n(&c.ahead),
-                n(&c.held_all),
-                n(&c.held_others),
-                n(&c.held_layout),
-                n(&c.held_meets),
-                n(&c.held_unsaid),
-            )
-        } else {
-            String::new()
-        }
+        )
     }
 }
 
@@ -706,8 +686,6 @@ pub(crate) struct Recorder {
     program: Option<(usize, Arc<Program>)>,
     /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
     runs: Map<(usize, [u64; 4]), (u32, u32)>,
-    /// What programs are given by their tables, by plan and the tables' stamps, for this list ([`accesses`]). `None`: nobody knows.
-    touches: Map<(usize, [u64; 4]), Option<Arc<super::spared::Access>>>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
     copies: Map<Box<[u32]>, u32>,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
@@ -755,8 +733,6 @@ use transfer::{Asking, Queries, Uploads};
 mod structures;
 #[path = "micromaps_lists.rs"]
 mod micromaps_lists;
-#[path = "accesses.rs"]
-mod accesses;
 #[path = "paths/recorded.rs"]
 mod recorded;
 
@@ -811,7 +787,7 @@ impl Recorder {
             calls: 0,
             inbox,
             worked: false,
-            tracker: Tracker::new(!compute_queue && waits::ahead()),
+            tracker: Tracker::default(),
             tally: Tally::default(),
             sets: Default::default(),
             tables: Default::default(),
@@ -830,7 +806,6 @@ impl Recorder {
             world: 0,
             program: None,
             runs: Map::default(),
-            touches: Map::default(),
             copies: Map::default(),
             went: 0,
             frame: 0,
@@ -886,11 +861,6 @@ impl Recorder {
         self.tally.changes += c.textures;
         self.tally.entered += c.entered;
         self.tally.handed += c.handed;
-        self.tally.ahead += c.ahead;
-        let t = &mut self.tally;
-        for (all, held) in [&mut t.held_all, &mut t.held_others, &mut t.held_layout, &mut t.held_meets, &mut t.held_unsaid].into_iter().zip(c.held) {
-            *all += held;
-        }
         self.r.counts.take(&mut self.tally);
     }
 
@@ -966,7 +936,6 @@ impl Recorder {
         self.state = 0;
         self.targets_of = None;
         self.runs.clear();
-        self.touches.clear();
         self.beside.clear();
         self.narrow = None;
         // What is left of a piece or a block goes with its frame: some frames on it is another recorder's. (Each of the engine's: a copy shows what a
@@ -1572,17 +1541,10 @@ impl Recorder {
             if hash == COUNTS_BRIGHTNESS {
                 self.wait(Wait::REWRITTEN);
             }
+            self.tracker.emit_for(&list, true);
             // (The window culling's ordering barriers, #437: behind the
             // barriers above, in front of its dispatch, and behind it below.)
             let window_cull = hash == WINDOW_CULL;
-            if self.tracker.spares() {
-                let what = if skipped { None } else { self.accesses(pipe, &made.plan) };
-                // (Those we do something for ourselves stay where they are.)
-                let may = role.is_none() && in_parts.is_none() && !window_cull && hash != COUNTS_BRIGHTNESS && layouts::known(hash).is_none();
-                self.tracker.emit_or_not(&list, what.as_deref(), indirect.map(|address| self.numbers_at(address)), may);
-            } else {
-                self.tracker.emit_for(&list, true);
-            }
             if window_cull {
                 window_cull_barrier(&list, true);
             }

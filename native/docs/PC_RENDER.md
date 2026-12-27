@@ -401,23 +401,8 @@ still between small dispatches that have nothing to do with each other (`LARP_PC
 The programs of the engine that read numbers of groups or indices as shaders do are in it (`Wait::of`). The rules and most of the code are Tequila's
 (github.com/recompdev/tequila, 7d5d33a6 and its fixes, GPL-3.0).
 
-**Going ahead** (`spared.rs`, `accesses.rs`; `LARP_PC_RENDER_GO_AHEAD=1`, not measured yet). What the engine said goes in front of the next command, whatever
-that is, so a dispatch that has nothing to do with a wait stands behind it all the same, and the small programs of a frame run one after the other. With the switch
-a dispatch on the engine's own queue goes ahead of the barriers that wait if
-
-* its program takes nothing but what is bound for it (`Plan::named`, "What a program can touch"), so that all it touches is known: the views of its tables, by the
-  title's addresses or the textures' numbers, its root views, its numbers of groups;
-* no texture among it is about to change its layout;
-* nothing dispatched since dispatches last waited for dispatches wrote what it touches, or read what it writes;
-* none of the waits is for draws or copies (where the list had any), for everything, or for numbers of groups while it has some of the card's.
-
-Then the barriers stand behind it, in front of the first command that needs them. None is ever left out or made smaller: one that comes later covers more. Where
-dispatches wait for dispatches in what goes into the list, it is for all that a dispatch does, so that what they touched need not be remembered further.
-(Direct3D wants an access for each stage a barrier names, or it refuses the whole list at its end. So whoever writes numbers of groups the card has read waits for that
-in a barrier of its own.) Programs that
-we do something for ourselves (paths, parts, the exposure's count, depth textures with twins) stay where they are. The recorder's line in the log says how many went
-ahead and what kept the others back. The rules' test has an engine that says every wait that is needed, in 3,000 lists of anything in any order, and looks whether
-each is still between the two it is for.
+(Until 2026-12-27 `LARP_PC_RENDER_GO_AHEAD=1` had a dispatch go ahead of the barriers that were not about it, by what its program can touch. It saved nothing:
+at 3840x2160 in a street at noon a frame took 28.03 ms with it and 28.07 without, at 2560x1440 half of them came within 20.3 ms either way.)
 
 ## The recorder
 
@@ -1077,13 +1062,12 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_BESIDE_SHARED=1` | with more than five recording threads: they share contexts for the compute queues, so that passes are computed beside the drawing there too (`engine/beside_shared.rs`) |
 | `LARP_PC_JOB_WORKERS=8x8` | how many workers the engine's two pools have, 8 and 5 of its own (`engine/jobs.rs`) |
 | `LARP_PC_CHIPS=any` | on a processor of two chips the threads go wherever Windows has room, as before; else the update thread and the workers have the second chip once the world is drawn, and all others the first. `one`, `two` (the other way round) and `swapped` (the default where each chip has 16 threads) name a place (`engine/turns.rs`) |
-| `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=8x8`, `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `ahead`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` and `LARP_PC_RENDER_GO_AHEAD` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
+| `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=8x8`, `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
 | `LARP_PC_JOB_TRACE=<file>[,<seconds>[,<frames>]]` | every job, wait and wake of the engine's threads for so many frames (40), so long (90) after the world was first drawn, in a file (`engine/job_trace.rs`; about 0.5 MB a frame) |
 | `LARP_PC_RENDER_TAPE=0`, `=2` | whoever records a job makes the driver's calls (and asks it for the size of each update of a structure); every list goes over a tape, for tests |
 | `LARP_PC_RENDER_TIMES=1`, `=2` | the card's clock |
 | `LARP_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
 | `LARP_PC_RENDER_EXACT_WAITS=0` | every wait the engine asks for is one for everything |
-| `LARP_PC_RENDER_GO_AHEAD=1` | dispatches go ahead of barriers that have nothing to do with them ("Barriers") |
 | `LARP_PC_RENDER_HAND_ALL=1` | a depth texture shaders write is copied to its twins whole each time, also in front of programs that write all of it ("Barriers") |
 | `LARP_PC_RENDER_ROWS_ALL=1` | whatever the card writes into plain rows goes to the title's memory at the frame's end, whether anybody there can read it or not ("What the processor reads") |
 | `LARP_PC_RENDER_RINGS=0` | the bounds of the particles stay in the title's memory, across the bus |

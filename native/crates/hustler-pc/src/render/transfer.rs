@@ -246,7 +246,7 @@ impl Recorder {
                 return;
             }
             self.mark(clock::CLEARS, || "clears".into());
-            self.tracker.emit_to_clear(&list);
+            self.tracker.emit_said(&list);
             let value = |view: usize| {
                 let texture = get::<usize>(view + 8);
                 let tracker = get::<usize>(get::<usize>(r.engine.trackers) + 8 * usize::from(get::<u16>(texture + 0x12)) - 8);
