@@ -1277,9 +1277,10 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     if (WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 8u, sum, unused);
 }
 // For the log ("told.rs", LARP_PATH_ASK): what light has on its way to 16 places in the picture, four by two in each of
-// two parts of it. By day that from the sun, as "sunTrace" asks for it; at night that from the lamp that would light the
-// place the most if nothing were in its way. In two frames of three the light that bounces instead, all around or
-// where the place mirrors: the brightest of its ways, and all the faces on that, from behind too.
+// two parts of it. By day that from the sun, as "sunTrace" asks for it; that from the lamp that lights the place the most,
+// or would if nothing were in its way; and the light that bounces, all around or where the place mirrors: the brightest
+// of its ways, and all the faces on that, from behind too. One of these in each frame. With them how much light ours
+// is there, how much it mirrors, and what the last picture had there.
 [RootSignature(RS)]
 [numthreads(8, 1, 1)]
 void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -1304,7 +1305,9 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
         float3 o = startOf(outer, p, plane(int2(at), p, z, n), back, z), d = s;
         float far = reach, skip = sun ? (outer.found && !outer.person ? 0.002 : 0.012 + 0.001 * z) : 0.004;
-        uint lamp = NO_LAMP, all_ = hash32(gTick) % 3u;
+        uint lamp = NO_LAMP, turn = hash32(gTick) & 3u, all_ = turn == 3u ? 0u : turn;
+        bool shines = false;
+        if (turn == 3u) sun = false;
         if (all_)
         {
             float3 around = plane(int2(at), p, z, n);
@@ -1322,10 +1325,36 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 if (much > most) { most = much; d = to; far = away; }
             }
             w[2] = asuint(sum / float(ways));
-            w[4] = f32tof16(outer.before) | f32tof16(outer.off) << 16;
             w[5] = f32tof16(max(most, 0.0) / max(sum, 1e-20)) | none << 16;
+            gSees = LIGHT_SEES;
+        }
+        else if (!sun)
+        {
+            float most = 0.0, best = 0.0;
+            uint first = NO_LAMP;
+            [loop] for (uint i = 0; i < gCount; i++)
+            {
+                float3 l; float away;
+                float much = lum(lampLight(i, p, n, l, away));
+                if (much > best) { best = much; first = i; }
+                if (!(much > most)) continue;
+                float3 there = lampNear(i, p) - o;
+                float span = max(length(there), 1e-4);
+                if (clear(o, there / span, max(span - LAMP_GAP, 0.01))) { most = much; lamp = i; }
+            }
+            shines = lamp != NO_LAMP;
+            if (!shines) { most = best; lamp = first; }
+            if (lamp != NO_LAMP)
+            {
+                float3 there = lampNear(lamp, p) - o;
+                d = normalize(there); far = max(length(there) - LAMP_GAP, 0.01);
+                w[2] = asuint(most * gCam.exposure);
+            }
+        }
+        if (all_ || shines)
+        {
             float along = 0.0;
-            [loop] for (uint i = 7u; i < 16u && along < far; i++)
+            [loop] for (uint i = 7u; i < 13u && along < far; i++)
             {
                 RayDesc b = { o, along, d, min(far + 0.01, reach) };
                 QUERY(RAY_FLAG_NONE) q;
@@ -1345,29 +1374,17 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 }
                 along += 0.002;
             }
-            gSees = LIGHT_SEES;
+            w[4] = f32tof16(outer.before) | f32tof16(outer.off) << 16;
+            // What there is of it: light, what is mirrored, the last picture.
+            w[13] = pack9(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb);
+            w[14] = pack9(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb);
+            w[15] = world.Load(OFF_SHOWN + 96u + index * 8u);
         }
-        else if (!sun)
-        {
-            float most = 0.0;
-            [loop] for (uint i = 0; i < gCount; i++)
-            {
-                float3 l; float away;
-                float much = lum(lampLight(i, p, n, l, away));
-                if (much > most) { most = much; lamp = i; }
-            }
-            if (lamp != NO_LAMP)
-            {
-                float3 there = lampNear(lamp, p) - o;
-                d = normalize(there); far = max(length(there) - LAMP_GAP, 0.01);
-                w[2] = asuint(most * gCam.exposure);
-            }
-        }
-        w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8 | all_ << 28;
+        w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8 | (shines ? 3u : all_) << 28;
         w[3] = f32tof16(z) | f32tof16(min(far, 60000.0)) << 16;
         w[6] = packNormal(d);
         // The glass before it, and what the rays' scene has there.
-        if (!all_)
+        if (!all_ && !shines)
         {
         uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
         float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
@@ -1379,7 +1396,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         WALKS(eye, 64u, solid(r, eye.CandidatePrimitiveIndex(), eye.CandidateTriangleBarycentrics()))
         if (eye.CommittedStatus() == COMMITTED_TRIANGLE_HIT) { w[4] |= f32tof16(eye.CommittedRayT()) << 16; w[5] = BLOCKER(eye) / 116u; }
         }
-        if (!all_ && (sun || lamp != NO_LAMP))
+        if (!all_ && !shines && (sun || lamp != NO_LAMP))
         {
             uint many = 0u;
             float along = skip;

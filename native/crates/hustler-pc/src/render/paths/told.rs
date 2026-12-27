@@ -184,7 +184,7 @@ fn met(words: &[u32]) {
         let two = |i: usize| [half(row[i] as u16), half((row[i] >> 16) as u16)];
         let all = row[0] >> 28 & 3;
         if all != 0 {
-            let things = row[7..].iter().filter(|t| *t >> 30 & 1 != 0).map(|t| {
+            let things = row[7..13].iter().filter(|t| *t >> 30 & 1 != 0).map(|t| {
                 let sees = |bit: u32, whom| if t >> bit & 1 != 0 { whom } else { "" };
                 let side = if t >> 29 & 1 != 0 { "front" } else { "back" };
                 format!("{:.3} m: {} {side} for{}{}{}", half(*t as u16), t >> 16 & 1023, sees(26, " mirrors"), sees(27, " light"), sees(28, " lamps"))
@@ -192,7 +192,9 @@ fn met(words: &[u32]) {
             let ([away, far], [before, off], [share, _]) = (two(3), two(4), two(5));
             tracing::info!(
                 at = ?[row[1] & 0xffff, row[1] >> 16],
-                from = if all == 1 { "all around" } else { "where it mirrors" },
+                from = ["all around", "where it mirrors", "a lamp"][all as usize - 1],
+                lamp = row[0] >> 8 & 255,
+                lamp_type = row[0] >> 4 & 15,
                 found = row[0] >> 2 & 3,
                 gives = f32::from_bits(row[2]),
                 of_the_brightest = share,
@@ -202,6 +204,9 @@ fn met(words: &[u32]) {
                 before,
                 off,
                 way = format_args!("{:#x}", row[6]),
+                light = ?colour(row[13]),
+                mirrored = ?colour(row[14]),
+                picture = ?colour(row[15]),
                 meets = %things.collect::<Vec<_>>().join("; "),
                 "path tracing: what light bounces there"
             );
@@ -214,8 +219,8 @@ fn met(words: &[u32]) {
         });
         tracing::info!(
             at = ?[row[1] & 0xffff, row[1] >> 16],
-            from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 0xffff == 255 => "no lamp", _ => "a lamp" },
-            lamp = row[0] >> 8,
+            from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 255 == 255 => "no lamp", _ => "a lamp" },
+            lamp = row[0] >> 8 & 0xff_ffff,
             lamp_type = row[0] >> 4 & 15,
             found = row[0] >> 2 & 3,
             would_give = f32::from_bits(row[2]),
@@ -229,6 +234,12 @@ fn met(words: &[u32]) {
             "path tracing: what light meets"
         );
     }
+}
+
+/// A colour as `pack9` of `shaders/paths/path.hlsl` packs it.
+fn colour(v: u32) -> [f32; 3] {
+    let scale = 2f32.powi((v >> 27) as i32 - 24);
+    [0, 9, 18].map(|by| (v >> by & 511) as f32 * scale)
 }
 
 /// A number of 16 bits as the programs pack it, none below nothing.
