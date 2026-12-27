@@ -91,7 +91,7 @@ impl Scene {
         let code = compiled("cs_6_6", program)?;
         let data = Data {
             stage: COMPUTE,
-            roots: [vec![], vec![248], vec![ROOT_UAV, 248, 254]],
+            roots: [vec![], vec![248, 253], vec![ROOT_UAV, 248, 254]],
             raw_srvs: vec![[248, u32::from(TABLE_A), 1, 1]],
             ..Data::default()
         };
