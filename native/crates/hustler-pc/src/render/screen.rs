@@ -9,7 +9,7 @@
 //! Over both lie the panels of ours that are open ([`crate::panels`]): the draw reads their texels from ordinary memory, as they were painted.
 //!
 //! The window is the engine's own ([`crate::system`] makes it); [`frames`] counts what it shows, and [`pictures`] of it are for whoever asks.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::mem::ManuallyDrop;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -62,7 +62,21 @@ const BRIGHT: u32 = 12;
 /// Somebody who wants to have what the window shows.
 pub(crate) trait Shots: Send {
     fn wants(&self, frame: u64) -> bool;
+    /// Whether it may come some frames later, while the card goes on.
+    fn has_time(&self, _frame: u64) -> bool {
+        false
+    }
     fn take(&self, frame: u64, shot: Shot);
+}
+
+/// A frame on its way back from the card, to whoever has time: there once the queue has come to `until`.
+struct Coming {
+    frame: u64,
+    until: u64,
+    by: By,
+    bytes: ID3D12Resource,
+    /// All but its rows.
+    shot: Shot,
 }
 
 /// What the window showed.
@@ -86,6 +100,7 @@ struct State {
     presents: Option<ID3D12CommandQueue>,
     textures: Arc<Textures>,
     shots: Box<dyn Shots>,
+    coming: VecDeque<Coming>,
     /// The window for pictures of a size, once there is one.
     window: fn([u32; 2]) -> Option<usize>,
     /// What of ours lies over a picture of a size.
@@ -118,6 +133,7 @@ impl Screen {
             presents: None,
             textures,
             shots,
+            coming: VecDeque::new(),
             window,
             over,
             sheets: Vec::new(),
@@ -441,9 +457,15 @@ impl State {
             super::skodar::present(frame, skodar_frame.as_ref(), size, BUFFERS, skodar_count, super::skodar::auto_wanted());
         }
         if let Some((bytes, footprint)) = read {
-            self.settle()?;
-            let shot = Shot { size, format, pitch: footprint.RowPitch as usize, rows: mapped(&bytes)?, white };
-            self.shots.take(frame, shot);
+            let shot = Shot { size, format, pitch: footprint.RowPitch as usize, rows: Vec::new(), white };
+            self.coming.push_back(Coming { frame, until: self.air.n, by: self.windows(), bytes, shot });
+            if !self.shots.has_time(frame) {
+                self.settle()?;
+            }
+        }
+        while self.coming.front().is_some_and(|c| c.until <= self.air.done(c.by)) {
+            let Some(Coming { frame, bytes, shot, .. }) = self.coming.pop_front() else { break };
+            self.shots.take(frame, Shot { rows: mapped(&bytes)?, ..shot });
         }
         self.chain.as_mut().ok_or("there is no window")?.present()?;
         super::tickpace::presented();
@@ -1150,15 +1172,20 @@ impl Shots for Asked {
         pictures::wanted(frame)
     }
 
+    fn has_time(&self, frame: u64) -> bool {
+        pictures::only_films(frame)
+    }
+
     fn take(&self, frame: u64, shot: Shot) {
-        let [width, height] = shot.size.map(|n| n as usize);
-        let order = if shot.format == DXGI_FORMAT_B8G8R8A8_UNORM { [2, 1, 0] } else { [0, 1, 2] };
-        let texels = plain(&shot).map(|rows| {
-            let rows = rows.chunks(shot.pitch).take(height).flat_map(|row| row[..4 * width].chunks_exact(4));
-            rows.flat_map(|t| order.map(|c| t[c])).collect()
+        pictures::give(frame, move || {
+            let [width, height] = shot.size.map(|n| n as usize);
+            let order = if shot.format == DXGI_FORMAT_B8G8R8A8_UNORM { [2, 1, 0] } else { [0, 1, 2] };
+            let texels = plain(&shot).map(|rows| {
+                let rows = rows.chunks(shot.pitch).take(height).flat_map(|row| row[..4 * width].chunks_exact(4));
+                rows.flat_map(|t| order.map(|c| t[c])).collect()
+            });
+            texels.map(|texels| (shot.size, texels)).ok_or_else(|| format!("a picture of format {} is not written down", shot.format.0))
         });
-        let why = || format!("a picture of format {} is not written down", shot.format.0);
-        pictures::give(frame, texels.map(|texels| (shot.size, texels)).ok_or_else(why));
     }
 }
 
