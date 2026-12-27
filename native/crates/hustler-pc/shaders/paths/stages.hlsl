@@ -1307,7 +1307,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         }
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
-        if (clear(o, d, far)) open |= 1u << k;
+        if (clear(o, d, far, LAMP_SEES, k > 0u)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
@@ -1394,7 +1394,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 {
                     float3 there = (k ? onThisLamp(i, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0) : lampNear(i, p)) - o;
                     float span = max(length(there), 1e-4);
-                    if (clear(o, there / span, max(span - LAMP_GAP, 0.01))) { most = much; lamp = i; spot = there; break; }
+                    if (clear(o, there / span, max(span - LAMP_GAP, 0.01), LAMP_SEES, true)) { most = much; lamp = i; spot = there; break; }
                 }
             }
             shines = lamp != NO_LAMP;
