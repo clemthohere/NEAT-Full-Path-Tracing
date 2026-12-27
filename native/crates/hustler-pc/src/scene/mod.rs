@@ -82,6 +82,7 @@ const MIRRORS: &str = "mirror_levels";
 const MIRROR_TREES: &str = "mirror_trees";
 const TIMECYCLE: &str = "timecycle";
 const WET: &str = "wet";
+const GLINTS: &str = "glints";
 
 /// The keys a scene can press, by name.
 const KEYS: [(&str, u8); 12] = [
@@ -391,6 +392,7 @@ impl Scene {
             let _ = crate::engine::timecycle::try_out("off");
             let _ = crate::engine::mirror_trees::try_out("default");
             let _ = crate::render::mirror_leaves::try_out("default");
+            let _ = crate::render::rrmask::try_out("on");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
@@ -455,6 +457,7 @@ impl Scene {
                                 MIRROR_TREES => crate::engine::mirror_trees::try_out(&value),
                                 TIMECYCLE => crate::engine::timecycle::try_out(&value),
                                 WET => crate::engine::wet_ground::try_out(&value),
+                                GLINTS => crate::render::rrmask::try_out(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
                             if let Err(why) = tried {
@@ -1047,6 +1050,7 @@ mod tests {
                     Step::Set(key, value) if key == MIRROR_TREES => crate::engine::mirror_trees::times(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == TIMECYCLE => (!crate::engine::timecycle::can_be(value)).then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if key == GLINTS => crate::render::rrmask::glints(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
                     _ => None,
                 })),
