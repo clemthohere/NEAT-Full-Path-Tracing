@@ -782,6 +782,24 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+### Lamps behind walls
+
+Without path traced light many lamps shone through walls and pillars. The engine saves shadows for a console, and `engine/lamp_shadows.rs` closes all of its ways:
+
+| The engine | Seen in | Here |
+|---|---|---|
+| never asks for a lamp the map marks for no shadows, or whose shadows have faded with the distance | `+0x3282600`, `+0x1f01a0` | it gets one |
+| drops a marked lamp near which it counted nothing of the marked kind in its list (`cmp [count], 0; je` at `+0x3283241`): one for moving things alone has none beside a wall | `+0x3282720`, `+0x3283150` | it gets one |
+| sends the rays of a lamp with one mark through a structure of that kind alone: without walls for moving things (cars' lamps too) | `+0x4eab820` | they go through everything |
+| takes less away the further the lamp | byte 99 of its record | all of it |
+
+The lamps' own rays, tiles and filter do the rest, raw with Ray Reconstruction. Things nearer to a lamp than 0.35 m are its housing where the engine left out what stands
+still, as in our own light. Shadows lie beside each other in one picture 48 screens wide, each as wide as what the lamp lights, and
+`CS_ComputeShadowMaskVTableOffsets` does not look whether they fit: past the end a lamp would go dark. So the widths are worked out before and the nearest lamps
+come first. The line `lamp shadows:` of the log says how many lamps the engine left out and why, how many get theirs from us, how many found no room and how full the
+picture is. Cars' lamps get none of their own (`LARP_LAMP_SHADOWS=cars` gives them some), and the haze keeps the engine's shadow maps. `docs/scenes/night.txt` shows
+it; `LARP_LAMP_SHADOWS=0` is the engine as it was.
+
 ### Path traced light
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
@@ -814,8 +832,8 @@ came from, and a cache of light by place.
   the width from the constants of the engine's own rays (`sunRecords`, `sunDisc`; `sun_wide` in the log, clear and clouded, and `sun_through`).
 - **Rooms behind glass**: panes are single sheets that look out, and as solid as walls for the rays. A ray from the room to a street lamp or the sun does not meet
   them from behind (`fromBehind`), as the engine's own rays to its lamps do not. From outside panes stay solid. The glass of doors is not in the rays' scene at
-  all where it was looked at. Many of the engine's lamps throw no shadow and shine through walls and pillars into a room; ours do not, and such a room is
-  darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
+  all where it was looked at. Left to itself the engine lets many lamps shine through walls and pillars into a room ("Lamps behind walls"); ours do not, and
+  such a room is darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
   rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
@@ -1020,6 +1038,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_SECONDARY_MIP_BIAS=0` | what the engine asks for while the picture is enlarged is not looked at (textures a level or two too soft) |
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
+| `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |
 | `LARP_PC_RENDER_MICROMAPS=0` | the card is not told where leaves and fences have holes: rays ask the program at each |
