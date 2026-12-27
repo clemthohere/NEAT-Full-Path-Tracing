@@ -432,15 +432,15 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'ray_reconstruction' && pathTraced) {
     return { disabled: true, offHint: 'Path tracing keeps it on.' }
   }
-  if (['rr_raw', 'reflection_rays', 'rrModel', 'rawShadows', 'leafShadows', 'steadyLight', 'hairNoise', 'hazeGuides'].includes(key)) {
-    if (pathTraced && (key === 'rr_raw' || key === 'reflection_rays')) {
+  if (['rr_raw', 'reflection_rays', 'nearMirrors', 'rrModel', 'rawShadows', 'leafShadows', 'steadyLight', 'hairNoise', 'hazeGuides'].includes(key)) {
+    if (pathTraced && ['rr_raw', 'reflection_rays', 'nearMirrors'].includes(key)) {
       return { disabled: true, offHint: 'Path tracing makes the reflections.' }
     }
     if (pathTraced && key === 'steadyLight') return { disabled: true, offHint: 'Path tracing makes this light.' }
     if (noDlss || (settingValue('ray_reconstruction') === 'off' && !pathTraced)) {
       return { disabled: true, offHint: 'Only with DLSS Ray Reconstruction.' }
     }
-    if (key === 'reflection_rays' && settingValue('rr_raw') === 'off') {
+    if (['reflection_rays', 'nearMirrors'].includes(key) && settingValue('rr_raw') === 'off') {
       return { disabled: true, offHint: 'Only with raw reflections.' }
     }
     if (key === 'leafShadows' && config.launch.rawShadows === 'off') {

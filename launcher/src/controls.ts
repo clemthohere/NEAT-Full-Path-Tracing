@@ -208,6 +208,12 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'nearMirrors',
+    label: 'Clean chrome',
+    description: 'Taps and other smooth things mirror what is close to them in its real light. Off: with small black and white squares.',
+    control: 'toggle',
+  },
+  {
     key: 'lampShadows',
     label: 'Lamp shadows',
     description: 'Every lamp throws shadows, so none shines through walls and pillars. Off: only the lamps that the game picks.',
@@ -597,8 +603,8 @@ export const sections: FieldSection[] = [
   {
     tab: 'upscaling',
     title: 'Ray Reconstruction',
-    words: 'Ray reconstruction denoiser dlss rr shadows reflections flicker flashing light hair noise squares haze fog glass',
-    keys: ['ray_reconstruction', 'rrModel', 'rr_raw', 'reflection_rays', 'rawShadows', 'leafShadows', 'steadyLight', 'hairNoise', 'hazeGuides'],
+    words: 'Ray reconstruction denoiser dlss rr shadows reflections flicker flashing light hair noise squares haze fog glass chrome tap mirror',
+    keys: ['ray_reconstruction', 'rrModel', 'rr_raw', 'reflection_rays', 'nearMirrors', 'rawShadows', 'leafShadows', 'steadyLight', 'hairNoise', 'hazeGuides'],
   },
   {
     tab: 'upscaling',
