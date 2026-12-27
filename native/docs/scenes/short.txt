@@ -1,0 +1,77 @@
+# A new version in one start of the title, in four minutes with the start: for the last look at a build whose changes were all played before, or nearly.
+# Every place once without path tracing and once with it, as it is played: time runs, people and cars are there, no setting is changed in a still world.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   wet, wet-paths          the street at night in rain. No single red pixels on the ground (dots.txt says how they are counted), the lamps' mirror images
+#                           whole; the lamps' shadows with path tracing: the log has no "no room"
+#   ride, ride-paths        on the way at the speed of a car, 100 m in 5 s; the frames' times of the two flights are in the log
+#   curtain, -plain         the motel's front room at night: the street's lamps come through the curtain, no thin bright line at the wall's foot
+#   sofa, -plain            the carpet between the bathroom's door and the sofa: no line there, no steps in the lamps' shadows
+#   bath-plain, bath        noon: no specks on the walls, the tap whole, no black squares
+#   noon, noon-plain        the same front room by day, the sun behind the curtain
+#   sun-plain, sun          the player from near, in the street: hair without a net, a shadow at the feet, trees
+clock 22:00
+weather rain
+set wet 1
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 12
+ready 60
+shot wet
+camera -663 -173.7 3.9 -3 0
+wait 2
+fly -663 -73.7 3.9 -3 0 5
+wait 3
+shot ride
+wait 2
+set path_tracing normal
+camera -663 -173.7 3.9 -3 0
+ready 90
+wait 2
+fly -663 -73.7 3.9 -3 0 5
+wait 3
+shot ride-paths
+wait 2
+camera -652.87 -185.7 3.9 -6 0
+wait 7
+shot wet-paths
+weather sunny
+set wet 0
+go room -5366.82 3487.82 65.85 119
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+ready 60
+wait 10
+shot curtain
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 7
+shot sofa
+set path_tracing off
+wait 7
+shot sofa-plain
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 6
+shot curtain-plain
+clock 12:00
+wait 12
+shot noon-plain
+camera -5371.75 3484.93 67.41 -9 178 65
+ready 60
+wait 6
+shot bath-plain
+set path_tracing normal
+ready 60
+wait 7
+shot bath
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 7
+shot noon
+player show
+go street -652.87 -182.82 2.39 0
+camera -652.87 -184.2 4.1 -4 0
+ready 60
+wait 8
+shot sun
+set path_tracing off
+wait 6
+shot sun-plain
