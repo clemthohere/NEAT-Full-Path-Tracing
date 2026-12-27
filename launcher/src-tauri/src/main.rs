@@ -36,6 +36,8 @@ struct Launcher {
     base: PathBuf,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
+    /// What went wrong when the older launcher's folder was taken over.
+    takeover: Option<String>,
     /// The config that is there could be neither read nor copied.
     config_unkept: Arc<AtomicBool>,
     runner: process::Runner,
@@ -64,6 +66,7 @@ struct Bootstrap {
 fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
     let config::Opened { config, notice, unkept } = Config::open(&state.base);
     state.config_unkept.store(unkept, Relaxed);
+    let notice = [state.takeover.clone(), notice].into_iter().flatten().reduce(|all, one| format!("{all}\n{one}"));
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         updates_enabled: !updater::REPO.is_empty(),
@@ -466,13 +469,14 @@ fn main() {
                 let legacy = dir.parent().map(|p| p.join("app.whiskey.launcher"));
                 (dir, legacy)
             };
-            let _ = config::migrate_legacy_base(&base, legacy_base.as_deref());
+            let takeover = config::migrate_legacy_base(&base, legacy_base.as_deref()).err().map(|error| format!("{error:#}"));
             let webview_data = base.join("webview");
             fs::create_dir_all(&webview_data)?;
             app.manage(Launcher {
                 base,
                 operations: Arc::default(),
                 settings_io: Arc::default(),
+                takeover,
                 config_unkept: Arc::default(),
                 runner: process::Runner::default(),
             });

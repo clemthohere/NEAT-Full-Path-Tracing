@@ -750,7 +750,12 @@ fn copy_tree_missing(src: &Path, dst: &Path) -> Result<()> {
         if ty.is_dir() {
             copy_tree_missing(&from, &to)?;
         } else if ty.is_file() && !to.exists() {
-            fs::copy(&from, &to)
+            // (Under another name until it is whole: a part of a save would count as one that is there.)
+            let mut part = entry.file_name();
+            part.push(".part");
+            let part = dst.join(part);
+            fs::copy(&from, &part)
+                .and_then(|_| fs::rename(&part, &to))
                 .with_context(|| format!("Copying {} to {}", from.display(), to.display()))?;
         }
     }
@@ -761,6 +766,7 @@ fn copy_tree_missing(src: &Path, dst: &Path) -> Result<()> {
 /// `whiskey-launcher`) config directory into `new_base` (`app.neat.launcher`).
 /// Never modifies or deletes anything in `legacy_base`, and keeps existing
 /// multi-GB shader/pipeline cache folders in place to avoid slow duplication.
+/// Saves that cannot be copied stay in use where they are: the error says so.
 pub fn migrate_legacy_base(new_base: &Path, legacy_base: Option<&Path>) -> Result<bool> {
     if new_base.join("launcher-config.json").is_file() {
         return Ok(false);
@@ -777,12 +783,21 @@ pub fn migrate_legacy_base(new_base: &Path, legacy_base: Option<&Path>) -> Resul
     };
 
     let old_data = old_base.join("data");
-    if same_path(&config.paths.data_dir, old_base) {
-        let _ = copy_tree_missing(&old_base.join("7952987A"), &new_base.join("7952987A"));
-        config.paths.data_dir = new_base.to_path_buf();
+    let new_data = if same_path(&config.paths.data_dir, old_base) {
+        Some(new_base.to_path_buf())
     } else if same_path(&config.paths.data_dir, &old_data) {
-        let _ = copy_tree_missing(&old_data.join("7952987A"), &new_base.join("data").join("7952987A"));
-        config.paths.data_dir = new_base.join("data");
+        Some(new_base.join("data"))
+    } else {
+        None
+    };
+    let mut saves = Ok(());
+    if let Some(new_data) = new_data {
+        let old_data = &config.paths.data_dir;
+        saves = copy_tree_missing(&old_data.join("7952987A"), &new_data.join("7952987A"))
+            .with_context(|| format!("The saves of the older launcher could not be copied. The game goes on using them in {}", old_data.display()));
+        if saves.is_ok() {
+            config.paths.data_dir = new_data;
+        }
     }
 
     let old_cache = old_base.join("cache");
@@ -793,7 +808,7 @@ pub fn migrate_legacy_base(new_base: &Path, legacy_base: Option<&Path>) -> Resul
     let mut bytes = serde_json::to_vec_pretty(&config)?;
     bytes.push(b'\n');
     settings::atomic_write(&new_base.join("launcher-config.json"), &bytes)?;
-    Ok(true)
+    saves.map(|()| true)
 }
 
 #[cfg(test)]
@@ -968,6 +983,32 @@ mod tests {
             fs::read(old_title.join("saves").join("slot1.bin")).unwrap(),
             b"save-data"
         );
+    }
+
+    #[test]
+    fn saves_that_cannot_be_copied_stay_in_use_where_they_are() {
+        for inner in ["", "data"] {
+            let root = tempfile::tempdir().unwrap();
+            let old_base = root.path().join("app.whiskey.launcher");
+            let new_base = root.path().join("app.neat.launcher");
+            let old_data = if inner.is_empty() { old_base.clone() } else { old_base.join(inner) };
+            let saves = old_data.join("7952987A").join("saves");
+            fs::create_dir_all(&saves).unwrap();
+            fs::write(saves.join("slot1.bin"), b"save-data").unwrap();
+            let mut old = Config::default();
+            old.paths.data_dir = old_data.clone();
+            old.save(&old_base).unwrap();
+            // (A file where the folder has to be is as good as a full disk.)
+            fs::create_dir_all(&new_base).unwrap();
+            let new_data = if inner.is_empty() { new_base.clone() } else { new_base.join(inner) };
+            fs::create_dir_all(&new_data).unwrap();
+            fs::write(new_data.join("7952987A"), b"").unwrap();
+
+            let told = format!("{:#}", migrate_legacy_base(&new_base, Some(&old_base)).unwrap_err());
+            assert!(told.contains(old_data.to_str().unwrap()), "{told}");
+            assert_eq!(Config::load(&new_base).unwrap().paths.data_dir, old_data);
+            assert!(!migrate_legacy_base(&new_base, Some(&old_base)).unwrap());
+        }
     }
 
     #[test]
