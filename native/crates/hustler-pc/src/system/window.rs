@@ -385,6 +385,7 @@ const HELD: usize = 0x850;
 fn wish(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Wish> {
     const ALT: isize = 1 << 29;
     const ENTER: usize = 13;
+    const F4: usize = 0x73;
     const SC_SCREENSAVE: u32 = 0xF140;
     /// (Windows' own name for what a click on the taskbar asks for.)
     const WM_POPUPSYSTEMMENU: u32 = 0x0313;
@@ -400,6 +401,8 @@ fn wish(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Wish> {
         // (Two clicks on the icon close a window; one opens that menu.)
         WM_NCLBUTTONDOWN if wparam as u32 == HTSYSMENU => Some(Wish::Nothing),
         WM_NCRBUTTONDOWN | WM_NCRBUTTONUP | WM_POPUPSYSTEMMENU => Some(Wish::Nothing),
+        // (Windows would make a wish to close of it, but an open menu takes every key before.)
+        WM_SYSKEYDOWN if wparam == F4 && lparam & ALT != 0 => Some(Wish::End),
         WM_SYSKEYDOWN if wparam == ENTER && lparam & (ALT | STILL_DOWN) == ALT => Some(Wish::Change),
         WM_SYSKEYDOWN | WM_SYSCHAR if wparam == ENTER && lparam & ALT != 0 => Some(Wish::Nothing),
         _ => None,
@@ -570,6 +573,7 @@ mod tests {
         assert_eq!(of(WM_SYSKEYDOWN, 13, ALT | 1 << 30), Some(Wish::Nothing));
         assert_eq!(of(WM_SYSCHAR, 13, ALT), Some(Wish::Nothing));
         assert_eq!(of(WM_SYSKEYDOWN, 13, 0), None);
+        assert_eq!((of(WM_SYSKEYDOWN, 0x73, ALT), of(WM_SYSKEYDOWN, 0x73, 0), of(WM_KEYDOWN, 0x73, 0)), (Some(Wish::End), None, None));
         assert_eq!(of(WM_KEYDOWN, 13, ALT), None);
     }
 }
