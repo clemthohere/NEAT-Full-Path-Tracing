@@ -145,11 +145,12 @@ fn save_bindings(
     state: State<'_, Launcher>,
     bindings_path: PathBuf,
     game_dir: PathBuf,
-    bindings: bindings::Bindings,
+    before: bindings::Bindings,
+    after: bindings::Bindings,
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = state.settings_io.lock().unwrap();
     let target = bindings::resolve_path(&bindings_path, &game_dir, &state.base);
-    reply(bindings::save(&target, bindings))
+    reply(bindings::save(&target, &before, &after))
 }
 
 #[tauri::command]
@@ -160,7 +161,7 @@ fn reset_bindings(
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = state.settings_io.lock().unwrap();
     let target = bindings::resolve_path(&bindings_path, &game_dir, &state.base);
-    reply(bindings::save(&target, bindings::Bindings::default()))
+    reply(bindings::reset(&target))
 }
 
 #[tauri::command]

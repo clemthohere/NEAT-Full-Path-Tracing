@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -224,6 +224,29 @@ pub fn read_optional(path: &Path) -> Result<String> {
     Ok(read_text(path)?.unwrap_or_default())
 }
 
+/// Keeps a file as it is beside itself, with `ending` behind its name and a number if something else is kept there already. None: there is no file.
+pub fn keep_copy(path: &Path, ending: &str) -> Result<Option<PathBuf>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("Reading {}", path.display())),
+    };
+    for number in 1..100 {
+        let mut name = path.file_name().context("A file has a name")?.to_owned();
+        name.push(format!(".{ending}{}", if number == 1 { String::new() } else { number.to_string() }));
+        let copy = path.with_file_name(name);
+        match fs::read(&copy) {
+            Ok(there) if there == bytes => return Ok(Some(copy)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                atomic_write(&copy, &bytes)?;
+                return Ok(Some(copy));
+            }
+            _ => {}
+        }
+    }
+    anyhow::bail!("Too many copies of {} are kept already", path.display())
+}
+
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     persist_staged(stage_write(path, data)?, path, || Ok(()))
 }
@@ -273,7 +296,7 @@ pub fn stage_write(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile> 
     Ok(file)
 }
 
-pub fn path(data_dir: &Path) -> std::path::PathBuf {
+pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("7952987A").join("settings.ini")
 }
 

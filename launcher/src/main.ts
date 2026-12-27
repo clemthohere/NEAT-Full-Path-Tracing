@@ -202,11 +202,16 @@ let tokensOpen = false
 let colorSaveTimer: number | undefined
 let copyFeedbackTimer: number | undefined
 let bindingsState: Bindings | undefined
+/** What bindings.ini said when it was last read or written here: what differs from it is not saved yet. */
+let bindingsRead: Bindings | undefined
+let bindingsWrong: string[] = []
 let bindingsPath = ''
 let bindingsExists = false
 let bindingsLoading = false
+let bindingsRequest = 0
 let bindingsError: string | undefined
 let bindingsSaveTimer: number | undefined
+let bindingsQueue: Promise<void> = Promise.resolve()
 let capturingBind: { action: string; index: number | null } | null = null
 /** The folded groups of settings that the player opened. */
 const openFolds = new Set<string>()
@@ -1939,6 +1944,17 @@ function formatKeyLabel(token: string): string {
     Up: '↑',
     Right: '→',
     Down: '↓',
+    Semicolon: ';',
+    Equals: '=',
+    Comma: ',',
+    Minus: '-',
+    Period: '.',
+    Slash: '/',
+    Grave: '`',
+    LBracket: '[',
+    Backslash: '\\',
+    RBracket: ']',
+    Quote: "'",
   }
   if (map[token]) return map[token]
   if (/^0x[0-9a-f]{2}$/i.test(token)) {
@@ -2049,41 +2065,72 @@ function mouseButtonToToken(button: number): string | null {
   }
 }
 
-async function refreshBindings(notify = false): Promise<void> {
-  bindingsLoading = true
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function takeBindings(payload: BindingsPayload): void {
+  bindingsState = payload.bindings
+  bindingsRead = structuredClone(payload.bindings)
+  bindingsWrong = payload.wrong
+  bindingsPath = payload.path
+  bindingsExists = payload.exists
   bindingsError = undefined
+}
+
+/** The game writes bindings.ini as well (F10, and [ and ]): the page shows what it says now. */
+async function refreshBindings(notify = false): Promise<void> {
+  // (Not while something here is still to be saved, or a key is being asked for.)
+  const waits = () => !notify && !!bindingsState && (savingCount > 0 || capturingBind !== null || !same(bindingsState, bindingsRead))
+  if (waits()) return
+  const request = ++bindingsRequest
+  const shown = () => JSON.stringify([bindingsState, bindingsWrong, bindingsPath, bindingsExists, bindingsError])
+  const before = shown()
+  bindingsLoading = true
   try {
     const payload = await invoke<BindingsPayload>('load_bindings', {
       bindingsPath: config.paths.bindings,
       gameDir: config.paths.gameDir,
     })
-    bindingsState = payload.bindings
-    bindingsPath = payload.path
-    bindingsExists = payload.exists
+    if (request !== bindingsRequest || waits()) return
+    takeBindings(payload)
     if (notify) setNotice('Reloaded bindings.ini from disk.')
   } catch (error) {
+    if (request !== bindingsRequest) return
     bindingsError = error instanceof Error ? error.message : String(error)
     if (notify) setNotice(error, true)
   } finally {
     bindingsLoading = false
-    if (tab === 'Settings' && settingsTab === 'keybinds') drawSettingsTabContent()
+    if (tab === 'Settings' && settingsTab === 'keybinds' && (notify || shown() !== before)) drawSettingsTabContent()
   }
 }
 
-async function persistBindings(label = 'Saved'): Promise<void> {
-  if (!bindingsState) return
+/** Saves what the player changed since bindings.ini was read, one save after the other. */
+function persistBindings(label = 'Saved'): Promise<void> {
+  bindingsQueue = bindingsQueue.then(() => writeBindings(label))
+  return bindingsQueue
+}
+
+async function writeBindings(label: string): Promise<void> {
+  if (!bindingsState || same(bindingsState, bindingsRead)) return
+  const after = structuredClone(bindingsState)
+  bindingsRequest++
   savingCount++
   updateSyncPill()
   try {
     const payload = await invoke<BindingsPayload>('save_bindings', {
       bindingsPath: config.paths.bindings,
       gameDir: config.paths.gameDir,
-      bindings: bindingsState,
+      before: bindingsRead,
+      after,
     })
-    bindingsState = payload.bindings
-    bindingsPath = payload.path
-    bindingsExists = payload.exists
-    bindingsError = undefined
+    if (same(bindingsState, after)) {
+      takeBindings(payload)
+      if (tab === 'Settings' && settingsTab === 'keybinds' && !same(payload.bindings, after)) drawSettingsTabContent()
+    } else {
+      // (Changed again meanwhile: only that is left to save.)
+      bindingsRead = after
+    }
     if (!config.paths.bindings && payload.path) {
       config.paths.bindings = payload.path
       await invoke<void>('save_config', { config })
@@ -2227,16 +2274,16 @@ function renderAppearanceSection(): string {
 }
 
 function renderKeybindsTab(): string {
-  if (bindingsLoading && !bindingsState) {
-    return `<div class="empty-state">Loading bindings.ini…</div>`
-  }
+  const [dualSense, mouse] = sectionsOf('keybinds')
   if (!bindingsState) {
-    return `<div class="empty-state">${esc(bindingsError || 'Could not load bindings.ini.')}
+    // (What is no key, the controller above all, is there without the file.)
+    const others = [dualSense, mouse].map(renderSection).join('')
+    if (!bindingsError) return `<div class="empty-state">Loading bindings.ini…</div>${others}`
+    return `<div class="empty-state">${esc(bindingsError)}
       <div style="margin-top:10px"><button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>Retry</span></button></div>
-    </div>`
+    </div>${others}`
   }
   const b = bindingsState
-  const [dualSense, mouse] = sectionsOf('keybinds')
   const aimSliderPct = Math.max(0, Math.min(100, ((b.aimSensitivity - 0.0001) / (0.01 - 0.0001)) * 100))
   const stickSliderPct = Math.max(0, Math.min(100, ((b.sensitivity - 0.01) / (0.5 - 0.01)) * 100))
 
@@ -2269,7 +2316,9 @@ function renderKeybindsTab(): string {
                   <button type="button" class="btn sm ghost" data-kb-bind-esc="1" title="Bind Escape key">Esc</button>
                   <button type="button" class="btn sm ghost" data-kb-cancel="1">Cancel</button>
                 </span>`
-              : `<button type="button" class="kb-add-btn" data-kb-capture="${esc(action.key)}">${bound.length ? '+ Add' : '+ Bind'}</button>`
+              : action.oneKey && bound.length
+                ? ''
+                : `<button type="button" class="kb-add-btn" data-kb-capture="${esc(action.key)}">${bound.length ? '+ Add' : '+ Bind'}</button>`
 
           return `
             <div class="setting-row">
@@ -2314,6 +2363,13 @@ function renderKeybindsTab(): string {
         ${icons.refresh}<span>Reload</span>
       </button>
     </div>
+
+    ${bindingsWrong.length ? `<div class="callout">
+      <div class="callout-body">
+        <span class="callout-icon">${icons.info}</span>
+        <span class="callout-text"><strong>Not understood in bindings.ini, and left out:</strong> ${bindingsWrong.map(esc).join('; ')}</span>
+      </div>
+    </div>` : ''}
 
     <div class="callout">
       <div class="callout-body">
@@ -3888,7 +3944,7 @@ async function changePath(key: ShownPath, value: string): Promise<void> {
       }
     }
     if (key === 'bindings' || key === 'gameDir') {
-      bindingsState = undefined
+      bindingsState = bindingsRead = undefined
       await refreshBindings()
     }
     if (key === 'larpExe') {
@@ -4182,6 +4238,9 @@ async function resetActiveSettingsTab(): Promise<void> {
   if (settingsTab === 'keybinds') {
     capturingBind = null
     if (resetKeys(sectionsOf('keybinds').flatMap(section => section.keys))) await saveConfig()
+    window.clearTimeout(bindingsSaveTimer)
+    await bindingsQueue
+    bindingsRequest++
     savingCount++
     updateSyncPill()
     try {
@@ -4189,16 +4248,14 @@ async function resetActiveSettingsTab(): Promise<void> {
         bindingsPath: config.paths.bindings,
         gameDir: config.paths.gameDir,
       })
-      bindingsState = payload.bindings
-      bindingsPath = payload.path
-      bindingsExists = payload.exists
-      bindingsError = undefined
+      takeBindings(payload)
       if (!config.paths.bindings && payload.path) {
         config.paths.bindings = payload.path
         await invoke<void>('save_config', { config })
       }
       drawSettingsTabContent()
       flashSaved('Controls reset')
+      if (payload.kept) setNotice(`Controls reset. The keys as they were are kept in ${payload.kept}.`)
     } catch (error) {
       setNotice(error, true)
     } finally {
@@ -5300,6 +5357,7 @@ function wireEvents(): void {
 
   window.addEventListener('focus', () => {
     void refreshSettings()
+    void refreshBindings()
     void modsPage.focused()
     void trophiesPage.refresh()
   })
@@ -5307,6 +5365,7 @@ function wireEvents(): void {
   window.setInterval(() => {
     if (document.hidden) return
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
+    if (tab === 'Settings' && settingsTab === 'keybinds') void refreshBindings()
     void trophiesPage.refresh()
   }, 2500)
 
@@ -5532,6 +5591,7 @@ async function main(): Promise<void> {
         }
         if (process.kind === 'play') {
           void refreshSettings()
+          void refreshBindings()
           void refreshSessions()
         }
         if (process.kind === 'shaders' || process.kind === 'pipelines') {
