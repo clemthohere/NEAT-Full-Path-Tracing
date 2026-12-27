@@ -1034,7 +1034,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 * The scene runner's `shot` also asks for a contact sheet, once its picture is written (`sheet.rs`; it holds the game up for a second or two, and after
   more than a second DLSS begins anew: a picture of the first frames after that has every second column without samples of its own): `<shot>-targets1.bmp` and on, every texture we draw into in a tile of 320 x
   180 with its number, and `<shot>-targets.txt` with size, format, least, greatest and mean value and texels that are no numbers. The first
-  tile that is wrong names the pass to look at.
+  tile that is wrong names the pass to look at. A shot's files come to some 90 MB, 75 of them the pictures of the targets. `LARP_SCENE_SHEETS=lists` leaves those
+  out, `none` the whole sheet, and then the game is not held up either. Whoever tests all day and looks at the shots alone should say so, for the disk's sake.
 
 * Scenes (`docs/scenes/test-spot.txt`): `camera X Y Z PITCH HEADING` takes the picture from a camera of the scene's own, so that two builds or
   this renderer and the old path can be compared texel by texel; `ready S` waits until every pipeline asked for is made. The title's idle camera is

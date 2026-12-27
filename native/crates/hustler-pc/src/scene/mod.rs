@@ -17,6 +17,9 @@
 //! `LARP_SCENE_SHOTS`, else the folder of `LARP_LOG_FILE`, else a `scenes`
 //! folder beside the title's temp folder.
 //!
+//! With each shot goes a contact sheet ([`crate::render::contact_sheet`]), some 90 MB in files. Who only wants the pictures says
+//! `LARP_SCENE_SHEETS=none`, and who reads the lists of draws alone `lists`: that leaves out the pictures of the targets, nine tenths of it.
+//!
 //! `LARP_SCENE_END=quit` ends the title after the last step (as on a close);
 //! the default, `stay`, lets the run go on with the world as it was before the
 //! scene's holds.
@@ -346,7 +349,12 @@ impl Pictures for Screen {
     }
 
     fn sheet(&mut self, path: &Path) {
-        crate::render::contact_sheet(path);
+        // (What `LARP_PC_RENDER_LOOK` asks for comes with the lists.)
+        let looks = std::env::var_os("LARP_PC_RENDER_LOOK").is_some_and(|v| !v.is_empty());
+        match larp_core::switch::word("LARP_SCENE_SHEETS", &["all", "lists", "none"]) {
+            Some("none") if !looks => {}
+            which => crate::render::contact_sheet(path, !matches!(which, Some("lists" | "none"))),
+        }
     }
 
     fn sheet_under_way(&self) -> bool {

@@ -141,9 +141,10 @@ pub fn card() -> Result<(), String> {
     card::make().map_err(|e| format!("PC renderer: {e}"))
 }
 
-/// Wants pictures of everything this renderer draws into, at the end of the next frame: files whose names begin with `path`.
-pub fn contact_sheet(path: &std::path::Path) {
-    sheet::ask(path);
+/// Wants a list of everything this renderer draws and draws into, at the end of the next frame, and the pictures of the latter if `pictures`: files whose
+/// names begin with `path`.
+pub fn contact_sheet(path: &std::path::Path, pictures: bool) {
+    sheet::ask(path, pictures);
 }
 
 /// Whether a contact sheet that was asked for is not written yet.

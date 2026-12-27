@@ -80,7 +80,7 @@ fn a_contact_sheet_shows_what_is_in_the_textures() {
 
     let folder = std::env::temp_dir().join(format!("hustler-sheet-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
-    ask(&folder.join("s1"));
+    ask(&folder.join("s1"), true);
     let mut sheets = Sheets::default();
     // SAFETY: as above.
     unsafe { sheets.frame(&mut d.rec) };
@@ -113,6 +113,17 @@ fn a_contact_sheet_shows_what_is_in_the_textures() {
     }
     d.quiet();
     let bytes = std::fs::read(&picture).expect("the picture");
+    // Without its pictures: all else is there.
+    ask(&folder.join("s2"), false);
+    // SAFETY: as above.
+    (0..12).for_each(|_| unsafe { sheets.frame(&mut d.rec) });
+    let second = folder.join("s2-targets.txt");
+    while !std::fs::read_to_string(&second).is_ok_and(|t| t.ends_with('\n')) && began.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    d.quiet();
+    assert_eq!(std::fs::read_to_string(&second).unwrap_or_default().lines().count(), these.len());
+    assert!(folder.join("s2-list.txt").exists() && !folder.join("s2-targets1.bmp").exists());
     assert!(std::fs::read_to_string(folder.join("s1-list.txt")).is_ok_and(|t| t == "RAN \n"), "nothing was drawn in the frame");
     let whole = |n: usize| std::fs::read(folder.join(format!("s1-tex{}.bin", textures[n].id)));
     let (bright, deep, plain) = (whole(0).expect("a whole texture"), whole(2).expect("a whole depth"), whole(1));
