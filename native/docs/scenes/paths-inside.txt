@@ -1,7 +1,8 @@
 # Path traced light in rooms: number 06 of the motel and the two bathrooms behind it, and the yard in front, by day and at night. Some five minutes.
-#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_ASK=0.1,0.02,0.9,0.4;0.1,0.5,0.9,0.95  LARP_SCENE_END=quit
 # The building is turned by 29 degrees, its floor lies at z 65.81. With path tracing everywhere but in the pictures at the end, "off-".
 #   bath, tap       the shower, the window and its shelf, a smooth wall; the chrome tap from near
+#   ceiling         that of the bathroom, which slopes: it was mottled blue and white where the rays' scene has it a little lower than the picture
 #   bath2           the other bathroom: basin and mirror
 #   bed, window     the room to the back and to the window, against the light
 #   yard            the palms' shadows
@@ -19,6 +20,9 @@ ready 90
 wait 8
 shot bath
 film bath-film 60
+camera -5371.75 3484.93 67.41 24 178 65
+wait 8
+shot ceiling
 camera -5371.20 3484.10 66.95 -33 214 50
 wait 6
 shot tap
