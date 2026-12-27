@@ -2,7 +2,7 @@
 use super::super::micromaps::Moved;
 use super::super::micromaps_bake::RECORD;
 use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
-use super::super::{pictures, records, tape};
+use super::super::{micromaps, pictures, records, tape, written};
 use super::*;
 
 /// Room for builds to work in, at first. A build that needs more gets it.
@@ -257,6 +257,10 @@ impl Recorder {
                 }
             }
             if pictures::filming() {
+                let of = |r: Option<(u64, u64)>| r.map_or([0; 2], |(address, count)| [address, count]);
+                let ([shown, shown_count], [rows, count]) = (of(r.views.shown_records()), of(written::rows()));
+                let on_card = |a: u64| if a == 0 { 0 } else { r.space.va(r.space.title_address(a)) };
+                pictures::film_note(pictures::Note::Records, &[r.rays.now(), on_card(shown), shown_count, on_card(rows), count]);
                 for job in jobs.iter().filter(|j| j.of.kind == TOP) {
                     let mut instances = vec![0u8; 64 * job.of.count as usize];
                     if r.space.read(r.space.title_address(job.of.at), instances.as_mut_ptr(), instances.len() as u64) {
@@ -478,7 +482,8 @@ impl Recorder {
             let (table, [low, high, entries]) = all.places();
             let (from, at) = split(instances);
             // (For the leaves: where the records of the materials are.)
-            let (address, bytes) = r.views.records().map_or((0, 0), |(address, count)| (address, RECORD * count));
+            let known = r.views.records().filter(|_| !micromaps::blind(r.rays.now()));
+            let (address, bytes) = known.map_or((0, 0), |(address, count)| (address, RECORD * count));
             let (records, records_at) = split(if address != 0 && all.micromaps().is_some() { self.on_card(address, bytes) } else { 0 });
             let bytes = if records != 0 { bytes.min(r.space.room(r.space.title_address(address))) as u32 } else { 0 };
             let leaves = all.micromaps().map_or(0, |m| m.list().1);

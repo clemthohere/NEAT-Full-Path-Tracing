@@ -301,6 +301,9 @@ impl Buffers {
         let began = Instant::now();
         // SAFETY: the caller's.
         let s = unsafe { self.seen(object) };
+        if let Some(said) = said.filter(|s| s.rows) {
+            written::rows_are(s.address, said.bytes.min(s.len));
+        }
         if self.space.in_arena(s.address) {
             self.space.in_place(s.address, s.len);
             return;
@@ -322,7 +325,7 @@ impl Buffers {
         let [begin, end] = unsafe { get::<[u64; 2]>(lock + 0x20) };
         let inside = s.flags & INSIDE != 0;
         let (at, len) = match said {
-            Some(bytes) => (0, bytes.min(s.len)),
+            Some(said) => (0, said.bytes.min(s.len)),
             None if !inside && begin < end && end <= s.len => (begin, end - begin),
             None => (0, s.len),
         };

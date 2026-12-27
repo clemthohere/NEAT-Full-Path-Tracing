@@ -12,7 +12,7 @@
 //!
 //! `LARP_PC_RENDER_WRITTEN=0`: these buffers are copied whole.
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
 
 use crate::title::get;
 
@@ -37,7 +37,7 @@ const CALLS: [(usize, Count, u64); 9] = [
     // How what moves in a file's structure is turned.
     (0x016F_039B, Count::Dword(0x840_DCAC), 8),
     // The rows about geometry: the engine writes them into the buffer itself, one behind the other, while it goes through the scenes.
-    (0x016F_0421, Count::Word(0x840_D918), 0x74),
+    (ROWS, Count::Word(0x840_D918), ROW),
     // Four tables the engine copies out of its own memory.
     (0x016F_053F, Count::Si, 0x44),
     (0x016F_0663, Count::Dword(0x840_644C), 0x30),
@@ -45,18 +45,47 @@ const CALLS: [(usize, Count, u64); 9] = [
     (0x016F_0800, Count::Dword(0x840_6484), 0x14),
     (0x016F_1E54, Count::Dword(0x840_C804), 0xB0),
 ];
+/// The unlock of the rows about geometry, which rays look their materials up in, and the bytes of a row.
+const ROWS: usize = 0x016F_0421;
+const ROW: u64 = 0x74;
 /// What all of them call.
 const UNLOCK: usize = 0x04E8_ABD0;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
-thread_local! {
-    /// So many bytes from the first on, for the unlock this thread is in.
-    static SAID: Cell<Option<u64>> = const { Cell::new(None) };
+/// The rows about geometry the engine wrote last: where, and above 48 bits how many (0: none yet).
+static LAST_ROWS: AtomicU64 = AtomicU64::new(0);
+
+/// What the engine wrote: so many bytes from the first on, and whether they are its rows about geometry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) struct Said {
+    pub(super) bytes: u64,
+    pub(super) rows: bool,
 }
 
-/// How many bytes the engine wrote from the first on, if it is known of the unlock this thread is in. (Asked once: the next unlock is another's.)
-pub(super) fn said() -> Option<u64> {
+thread_local! {
+    /// For the unlock this thread is in.
+    static SAID: Cell<Option<Said>> = const { Cell::new(None) };
+}
+
+/// What the engine wrote, if it is known of the unlock this thread is in. (Asked once: the next unlock is another's.)
+pub(super) fn said() -> Option<Said> {
     SAID.take()
+}
+
+/// These bytes at `address` are the rows about geometry from now on. The lists of instances of a frame are built behind that, and speak of these
+/// rows: a view of them may only be written later.
+pub(super) fn rows_are(address: u64, bytes: u64) {
+    LAST_ROWS.store(packed(address, bytes), Release);
+}
+
+fn packed(address: u64, bytes: u64) -> u64 {
+    address & ((1 << 48) - 1) | (bytes / ROW).min(0xffff) << 48
+}
+
+/// The rows about geometry: the title's address, and how many.
+pub(super) fn rows() -> Option<(u64, u64)> {
+    let r = LAST_ROWS.load(Acquire);
+    (r != 0).then_some((r & ((1 << 48) - 1), r >> 48))
 }
 
 /// The bytes of a call. (Of none, those of one entry: nothing at all would mean that nobody knows.)
@@ -84,8 +113,9 @@ unsafe extern "system" fn unlocks() {
 
 unsafe extern "system" fn unlock(lock: usize, ebx: u32, esi: u32, back: usize) -> u64 {
     let base = BASE.load(Relaxed);
+    let call = back - base - 5;
     // SAFETY: the engine's own call, five bytes long.
-    SAID.set(unsafe { bytes(back - base - 5, base, ebx, esi) });
+    SAID.set(unsafe { bytes(call, base, ebx, esi) }.map(|bytes| Said { bytes, rows: call == ROWS }));
     // SAFETY: the function this stands in for, with its argument.
     let answer = unsafe { std::mem::transmute::<usize, unsafe extern "system" fn(usize) -> u64>(base + UNLOCK)(lock) };
     SAID.set(None);
@@ -121,7 +151,7 @@ pub(super) fn places() -> Vec<(usize, &'static [u8])> {
 /// For tests of what copies: this thread's next unlock is of so many bytes.
 #[cfg(test)]
 pub(super) fn say(bytes: u64) {
-    SAID.set(Some(bytes));
+    SAID.set(Some(Said { bytes, rows: false }));
 }
 
 #[cfg(test)]
@@ -148,6 +178,14 @@ mod tests {
             assert_eq!(bytes(0x016F_0421, base(0x840_D918 - 4), 1, 1), Some(3 * 0x74), "16 bits of it");
             assert_eq!(bytes(0x1234, 0, 1, 1), None);
         }
+    }
+
+    #[test]
+    fn rows_are_an_address_and_how_many() {
+        let r = packed(0x1234_5678_9a00, 4000 * ROW + 5);
+        assert_eq!((r & ((1 << 48) - 1), r >> 48), (0x1234_5678_9a00, 4000));
+        assert_eq!(packed(0x100, u64::MAX) >> 48, 0xffff);
+        assert!(CALLS.iter().any(|c| c.0 == ROWS && c.2 == ROW));
     }
 
     /// The registers arrive, and the place it was called from.

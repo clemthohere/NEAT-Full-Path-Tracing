@@ -1,0 +1,24 @@
+# The palms' shadows on the motel's yard, which were gone for a single frame now and then where the engine had renumbered its materials (render/written.rs).
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit      then tools/films.py yard-1.png 120, yard-2.png 120, yard-blind.png 48
+# The things of the scene come and go behind a flight, and the numbers of the palms' materials with them: so two films begin there. For the last one, leaves do
+# not find the records of their materials in every 16th frame: rays have to hit the same without their micromaps, and nothing may flash there either.
+go motel -5362.524 3485.619 66.743 -
+clock 12:00
+weather sunny
+camera -5358.5 3486 69.5 -12 190 60
+wait 12
+ready 60
+wait 5
+shot motel
+fly -5358.5 3481 69.5 -14 205 3
+wait 2
+film yard-1 120
+fly -5358.5 3486 69.5 -12 190 3
+fly -5358.5 3481 69.5 -14 205 3
+wait 2
+film yard-2 120
+set leaf_records 16
+wait 2
+film yard-blind 48
+set leaf_records on
+camera off

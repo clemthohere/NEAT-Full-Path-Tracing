@@ -130,6 +130,13 @@ pub(crate) fn of(hash: u64) -> Option<Of> {
     Some(Of { group, part })
 }
 
+impl Of {
+    /// It is one of the sun's.
+    pub(crate) fn of_sun(self) -> bool {
+        self.group == Group::Sun
+    }
+}
+
 /// The words of ours that program `hash` reads, by their numbers among those the engine hands it (it reads nothing of the engine's there).
 /// `raw`: it runs in its raw version.
 #[inline]
