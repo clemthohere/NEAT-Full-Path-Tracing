@@ -497,6 +497,7 @@ impl Renderer {
         crash::tell_of_those_that_went(super::frames::now(), &|id| self.views.slots_of(id));
         self.views.frame();
         self.rays.frame();
+        self.views.structures_frame(|at| self.rays.at(at).is_some_and(|(_, built)| built.is_some()));
         paths::frame(&self.device, self.rays.on());
     }
 

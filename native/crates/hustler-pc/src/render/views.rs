@@ -21,7 +21,7 @@
 //! ([`Views::born`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -368,6 +368,8 @@ pub(crate) struct Counts {
     copied: AtomicU64,
     copied_bytes: AtomicU64,
     changed: AtomicU64,
+    /// How often a place began to show a structure for rays.
+    structures: AtomicU64,
 }
 
 /// What a slot shows, for programs of ours that ask before they read it (`kindOf` of `shaders/paths/trace.hlsl`): in the description of a picture the
@@ -465,6 +467,8 @@ pub(crate) struct Views {
     any_bare: AtomicBool,
     /// Views of the title's own memory where that may be another soon ([`Space::may_go`]): the bytes, the slot, its turn, and what the record says.
     loose: Mutex<Vec<([u64; 2], u32, u32, Says)>>,
+    /// The places that name a structure for rays.
+    structures: Mutex<structures::Structures>,
     pub(crate) counts: Counts,
     nulls: Mutex<HashMap<String, u64>>,
 }
@@ -530,6 +534,7 @@ impl Views {
             bare: Mutex::new(Vec::new()),
             any_bare: AtomicBool::new(false),
             loose: Mutex::new(Vec::new()),
+            structures: Mutex::default(),
             counts: Counts::default(),
             nulls: Mutex::new(HashMap::new()),
         });
@@ -1050,7 +1055,9 @@ impl Views {
         self.counts.entries.fetch_add(1, Relaxed);
         // SAFETY: the caller's.
         let w = unsafe { get::<Words>(record as usize) };
+        // (Lamps name structures for rays by the place's own number.)
         if place < TITLE
+            && records::structure_of(&w).is_none()
             && let Some(lender) = records::origin(&w)
         {
             let making = self.places.making(place);
@@ -1072,7 +1079,11 @@ impl Views {
                             vacant.retain(|&(_, other)| other != place);
                             vacant.push_back((self.frame.load(Relaxed), place));
                         } else {
+                            let structure = self.shows_structure(place);
                             self.turn(place, None);
+                            if structure {
+                                self.null(place, 4);
+                            }
                         }
                     }
                 }
@@ -1249,6 +1260,8 @@ impl Views {
                 self.turn(slot, None);
                 self.constants(slot, self.space.title_address(*address), *size, r, last);
             }
+            Says::Shader { desc: Some(desc), .. } if desc[1] == records::STRUCTURE => self.structure(slot, u64::from(desc[4]) | u64::from(desc[5]) << 32),
+            Says::Placed { unordered: false, desc, .. } if desc[1] == records::STRUCTURE => self.structure(slot, u64::from(desc[4]) | u64::from(desc[5]) << 32),
             Says::Shader { resource, desc } | Says::Unordered { resource, desc } => {
                 let unordered = matches!(r, Says::Unordered { .. });
                 match resource.what() {
@@ -1820,12 +1833,13 @@ impl Views {
 
     pub(crate) fn line(&self) -> String {
         let c = &self.counts;
+        let rays = self.structures_line();
         let mut n: Vec<(String, u64)> = self.nulls.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| (k.clone(), *v)).collect();
         n.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
         n.truncate(12);
         let (unborn, its, written) = self.unborn().values().fold((0, 0, 0), |(n, all, uav), v| (n + 1, all + v.len(), uav + usize::from(v.iter().any(|v| v.unordered))));
         format!(
-            "views: {} own slots of borrowers emptied, {} slots found with a texture they did not keep; {} textures ({} MiB) ended with a place that was given back; {unborn} textures nothing was done with yet have {its} ({written} have some for shaders to write); {} records written (highest number {}, {} past the title's slots; {} by the emulation, for want of room; {} kinds of placed textures), {} places of ready tables ({} of them another record's, {} given views of their own when that one changed): {} of buffers, {} of constants ({} off 256 bytes; {} copied, {} KiB, {} of some looked at again had changed), {} of our textures, {} of file textures without memory, {} of others ({} shown; {} waited for by the work that reads them, {} of them in vain, {:.1} ms in all, the longest {:.1}), {} samplers, {} for one draw, {} of memory without a buffer, {} constants without a short address; ring: at most {} of {} blocks in a frame, {} too many; showing nothing: {n:?}",
+            "views: {} own slots of borrowers emptied, {} slots found with a texture they did not keep; {} textures ({} MiB) ended with a place that was given back; {unborn} textures nothing was done with yet have {its} ({written} have some for shaders to write); {} records written (highest number {}, {} past the title's slots; {} by the emulation, for want of room; {} kinds of placed textures), {} places of ready tables ({} of them another record's, {} given views of their own when that one changed): {} of buffers, {} of constants ({} off 256 bytes; {} copied, {} KiB, {} of some looked at again had changed), {} of our textures, {} of file textures without memory, {} of others ({} shown; {} waited for by the work that reads them, {} of them in vain, {:.1} ms in all, the longest {:.1}), {} samplers, {} for one draw, {} of memory without a buffer, {} constants without a short address; {rays}; ring: at most {} of {} blocks in a frame, {} too many; showing nothing: {n:?}",
             c.vacated.load(Relaxed),
             c.stale.load(Relaxed),
             c.ended.load(Relaxed),
@@ -2035,6 +2049,7 @@ fn whole_buffer(bytes: u64, unordered: bool) -> [u32; 10] {
     w
 }
 
+pub(crate) mod structures;
 mod whole;
 
 #[cfg(test)]

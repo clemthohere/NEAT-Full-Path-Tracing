@@ -912,6 +912,13 @@ come first. The line `lamp shadows:` of the log says how many lamps the engine l
 picture is. Cars' lamps get none of their own (`LARP_LAMP_SHADOWS=cars` gives them some), and the haze keeps the engine's shadow maps. `docs/scenes/night.txt` shows
 it; `LARP_LAMP_SHADOWS=0` is the engine as it was.
 
+Many lamps' rays do not go through the structure of the whole world but through one of their own: of the room they are in, of what moves, or of one character. The
+light's record names it by the number of a persistent place, and the programs trace such a place only if the list of the raw views' shifts has a mark for it, because
+anything else read as a structure hangs the card. `views/structures.rs` shows the structure in the place's own slot and writes the mark, from the first time it is
+built until its memory is given back. Without that every ray of such a lamp misses. Its light then goes through all the room, ends only where the engine leaves
+squares of 32 pixels out of what a lamp lights, and has stairs for edges: under tables, along sofas, round the player. The line `views:` of the log says how many
+places name structures and how many show them. `docs/scenes/steps-rays.txt` has both side by side; `LARP_LAMP_RAYS=0`, or `set lamp_rays off` in a scene, is as it was.
+
 ### Path traced light
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
@@ -1176,6 +1183,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
+| `LARP_LAMP_RAYS=0` | rays of lamps that have a structure of their own (of a room, of what moves, of a character) hit nothing: stairs at the edge of their light |
 | `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
 | `LARP_PC_RENDER_RAYS=0` | no structures for rays are built: all are empty |

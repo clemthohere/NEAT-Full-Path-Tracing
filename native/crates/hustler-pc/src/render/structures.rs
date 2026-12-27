@@ -177,6 +177,7 @@ impl Recorder {
                 r.rays.made_small(from, to);
                 r.rays.counts.made_small.fetch_add(1, Relaxed);
             }
+            r.views.structures_built(to.iter().map(|&to| (to, false)));
             rays::barrier(&list);
             self.tracker.memory();
             self.worked = true;
@@ -257,6 +258,8 @@ impl Recorder {
                 }
             }
             self.finish(&mut batch);
+            let there = jobs.iter().filter(|j| r.rays.at(j.to).is_some_and(|(_, built)| built.is_some()));
+            r.views.structures_built(there.map(|j| (j.to, tops.contains(&j.to))));
             paths::built(&tops, r.rays.now());
             if jobs.iter().any(|j| j.of.kind == TOP) {
                 self.micromaps();

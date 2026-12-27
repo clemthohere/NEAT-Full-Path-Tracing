@@ -50,6 +50,7 @@
 #   set raw_shadows on|sun|off|leaves-whole
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
 #                               that throw the shadow of their whole triangles
+#   set lamp_rays on|off        lamps' rays go through the structure of their room, of what moves or of a character, or hit nothing there
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
 #   set haze_guides on|off      Ray Reconstruction is told how much of each surface the haze lets through, or only of the surface
 #   set hair_noise on|off       hair is drawn with noise without a pattern, or with the title's, which Ray Reconstruction shows as a net
