@@ -28,6 +28,9 @@ cbuffer Constants : register(b0)
     float water_bias;           // the water's roughness bias of the frame
     float dot_times;            // a single bright pixel (without_dot, without_specks): so many times what is around it, 0 as it is,
     float dot_near;             // and up to so many metres away
+    float2 haze_slices;         // where in haze_in a distance lies (let_through),
+    float haze_reach;           // up to so many metres away; 0: it is not bound
+    float haze_unused;
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
@@ -57,6 +60,8 @@ Texture2D<float2> glass_hit_in : register(t11);
 Texture2D<uint> glass_rays_in : register(t12);
 // The picture, as the upscaler is given it.
 Texture2D<float4> color_in : register(t13);
+// How much the title's haze lets through (clear_air.rs), as wide and high as the picture and by distance.
+Texture3D<float4> haze_in : register(t14);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
 RWTexture2D<float4> specular_out : register(u2);
@@ -718,6 +723,30 @@ float3 without_specks(int2 at, float3 light, float3 place, float z, float3 norma
     return result;
 }
 
+// How much of the light of what is seen `z` metres away along the view the title's haze lets through:
+// between the eight cells around the place. (The slices' rule is from noasden's VIPT, fogLight in
+// paths/instead.hlsl, GPL-3.0-or-later.)
+float3 let_through(uint2 pixel, float z)
+{
+    if (!(haze_reach > 0.0) || !(z > 0.0))
+        return 1.0;
+    uint3 cells;
+    haze_in.GetDimensions(cells.x, cells.y, cells.z);
+    float slice = saturate(haze_slices.x * log2(saturate(z / haze_reach) * haze_slices.y + 1.0));
+    float3 at = float3((float2(pixel) + 0.5) / float2(width, height), slice) * float3(cells) - 0.5;
+    int3 low = int3(floor(at));
+    float3 beyond = at - floor(at);
+    float3 sum = 0.0;
+    [unroll] for (uint i = 0u; i < 8u; ++i)
+    {
+        int3 corner = int3(i & 1u, (i >> 1u) & 1u, i >> 2u);
+        float3 part = lerp(1.0 - beyond, beyond, float3(corner));
+        float3 cell = haze_in.Load(int4(clamp(low + corner, int3(0, 0, 0), int3(cells) - 1), 0)).rgb;
+        sum += float3(valid_sample(cell.x, 1.0), valid_sample(cell.y, 1.0), valid_sample(cell.z, 1.0)) * (part.x * part.y * part.z);
+    }
+    return saturate(sum);
+}
+
 [numthreads(8, 8, 1)]
 void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 {
@@ -818,9 +847,17 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         float fresnel = saturate(max(specular.r, max(specular.g, specular.b)));
         alb *= saturate(1.0 - saturate(fresnel * 2.5 + 0.35 * (1.0 - rough)));
     }
-    albedo_out[id.xy] = float4(alb, marked);
-    normal_roughness_out[id.xy] = float4(normal, rough);
-    specular_out[id.xy] = float4(specular, 1.0);
+    // The picture has the title's haze in it. What that takes of a surface's light goes from the guides
+    // too, and they turn to what the sky has: told of black glass where there is next to nothing but
+    // haze, Ray Reconstruction took the haze for light on that glass and painted dark panes over it.
+    // The relief stays until the haze is more than half of what is seen; then it turns to the eye.
+    float3 through = let_through(id.xy, layer.on ? view_distance(layer.rz) : with_depth ? linear_depth(raw_depth) : 0.0);
+    float relief = saturate(2.0 * dot(through, 1.0 / 3.0));
+    float3 facing = lerp(-ray, normal, relief);
+    facing = dot(facing, facing) > 1e-4 ? normalize(facing) : normal;
+    albedo_out[id.xy] = float4(lerp((float3)0.5, alb, through), marked);
+    normal_roughness_out[id.xy] = float4(relief < 1.0 ? facing : normal, lerp(1.0, rough, relief));
+    specular_out[id.xy] = float4(specular * through, 1.0);
 
     // The hit distance (after rickestrickster/larp's `DLSSD.SpecularHitDistance` fill, GPL-3.0) and,
     // with it, the mean the specular motion vectors take unfaded. A layer takes its own rays' distance,

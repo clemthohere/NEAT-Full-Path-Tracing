@@ -823,6 +823,17 @@ streaks stay, being lines, and single drops go.
 The mask that keeps single bright pixels from the denoiser is made from the held colour. `set dots` in a scene turns it off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 
+### Haze in front of a surface
+
+The picture Ray Reconstruction is given has the title's haze in it, its guides come from the surfaces alone. In a hurricane a kilometre of haze takes a surface's
+light down by the factor e 12 times over (in a thunderstorm 0.7 times), so of a glass tower at the end of a street next to nothing is left. The guides said "black
+glass, and a mirror" there, and where a raindrop had taken the history away the haze was light on that glass: whole panes came out half as bright as the haze around
+them, more of them with path traced light. NVIDIA's guide to Ray Reconstruction has the guides turn to what covers a surface (3.4.1). So `rr_decode.hlsl` reads how
+much the haze lets through (`let_through`), from the volume the title keeps it in. `clear_air.rs` notes that at the last pass over the haze (`9c15f00bc28065f6`);
+where it lies there and its rule for distances are from noasden's VIPT. By that much the albedos stay what they are; the rest is what the sky has. Normals and
+roughness stay until the haze is half of what is seen, and then turn to the eye. `set haze_guides off` in a scene leaves the haze out, `LARP_RR_HAZE=0` always;
+`docs/scenes/haze.txt` shows both.
+
 ### Lamps behind walls
 
 Without path traced light many lamps shone through walls and pillars. The engine saves shadows for a console, and `engine/lamp_shadows.rs` closes all of its ways:
@@ -1082,6 +1093,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
+| `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
 | `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |

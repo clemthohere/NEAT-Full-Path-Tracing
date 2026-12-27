@@ -33,6 +33,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface as _;
 
+use super::clear_air::Rule;
 use super::hlsl;
 use super::paths::{Guides, Size};
 use crate::d3d::err;
@@ -42,10 +43,13 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it (the old renderer's heap ring).
 const HEAPS: usize = 16;
-/// Views in a heap: the fourteen inputs (the three guides, the hit snapshot, the depth, the motion
-/// vectors, the water and glass layers with their rays, and the picture), then the six outputs, and a
+/// Views in a heap: the fifteen inputs (the three guides, the hit snapshot, the depth, the motion
+/// vectors, the water and glass layers with their rays, the picture and what the haze lets through), then the six outputs, and a
 /// seventh while the light is path traced.
-const VIEWS: u32 = 21;
+const VIEWS: u32 = 22;
+/// The inputs among them, and the words of the shader's constants.
+const INPUTS: usize = 15;
+const WORDS: usize = 44;
 /// Sets of outputs kept, per render size: the current size and the one
 /// before it (a size change drops the older; lists in flight hold their
 /// own references to what they recorded).
@@ -242,14 +246,14 @@ impl RecordError {
 }
 
 /// The root signature ([`ROOT`] in the old renderer, widened as
-/// LarpSandwich Native's `guides.hlsl` widens it): forty root constants
-/// at `b0`, one table of SRV `t0..t13` and UAV `u0..u5`. `paths`: `u6` too, and at `u7` the buffer of the
+/// LarpSandwich Native's `guides.hlsl` widens it, and by four words and a view for the haze): [`WORDS`] root constants
+/// at `b0`, one table of SRV `t0..t14` and UAV `u0..u5`. `paths`: `u6` too, and at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
     let ranges = [
         D3D12_DESCRIPTOR_RANGE1 {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
-            NumDescriptors: 14,
+            NumDescriptors: INPUTS as u32,
             BaseShaderRegister: 0,
             RegisterSpace: 0,
             Flags: D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
@@ -268,7 +272,7 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
         D3D12_ROOT_PARAMETER1 {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
             Anonymous: D3D12_ROOT_PARAMETER1_0 {
-                Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: 40 },
+                Constants: D3D12_ROOT_CONSTANTS { ShaderRegister: 0, RegisterSpace: 0, Num32BitValues: WORDS as u32 },
             },
             ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         },
@@ -492,6 +496,8 @@ pub(crate) struct Extra<'a> {
     pub glass: Option<(Input<'a>, Input<'a>)>,
     pub glass_rays: Option<Input<'a>>,
     pub bias: f32,
+    /// How much the haze lets through, and where in it a distance lies.
+    pub haze: Option<(Input<'a>, Rule)>,
 }
 
 /// Records the decode dispatch on `list`: the three guides bound, `depth`
@@ -549,7 +555,7 @@ pub(crate) fn record(
         0
     };
     let hit_size = if hit_bound { extra.hit_size } else { [0; 2] };
-    let mut words = [0u32; 40];
+    let mut words = [0u32; WORDS];
     words[..7].copy_from_slice(&[size[0], size[1], flags, planes[0].to_bits(), planes[1].to_bits(), hit_size[0], hit_size[1]]);
     words[8..20].copy_from_slice(&camera_constants(camera));
     if let Some(spec_mv) = spec_mv {
@@ -557,22 +563,31 @@ pub(crate) fn record(
     }
     (words[36], words[37]) = (layers, extra.bias.to_bits());
     (words[38], words[39], words[19]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed), TRIED[2].load(Relaxed));
+    if let Some((_, rule)) = &extra.haze {
+        words[40..43].copy_from_slice(&[rule.slices[0], rule.slices[1], rule.reach].map(f32::to_bits));
+    }
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
         words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
     }
-    let srv = |format: u32| D3D12_SHADER_RESOURCE_VIEW_DESC {
-        Format: DXGI_FORMAT(format as i32),
-        ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-        Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-        Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-            Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() },
-        },
+    // (The last one is a volume.)
+    let srv = |i: usize, format: u32| {
+        let (dimension, whole) = if i == INPUTS - 1 {
+            (D3D12_SRV_DIMENSION_TEXTURE3D, D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture3D: D3D12_TEX3D_SRV { MipLevels: 1, ..Default::default() } })
+        } else {
+            (D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } })
+        };
+        D3D12_SHADER_RESOURCE_VIEW_DESC {
+            Format: DXGI_FORMAT(format as i32),
+            ViewDimension: dimension,
+            Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            Anonymous: whole,
+        }
     };
     // (What is not there reads as nought, in a format of the kind the program declares.)
-    const NONE: [u32; 14] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10];
+    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10];
     let depth_input = depth.map(|(resource, format)| Input { resource, format });
-    let slots: [Option<Input<'_>>; 14] = [
+    let slots: [Option<Input<'_>>; INPUTS] = [
         Some(inputs[0]),
         Some(inputs[1]),
         Some(inputs[2]),
@@ -587,6 +602,7 @@ pub(crate) fn record(
         extra.glass.map(|g| g.1),
         extra.glass_rays,
         Some(colour),
+        extra.haze.map(|h| h.0),
     ];
     // SAFETY: an open list of ours; views of live textures in a heap no
     // frame in flight reads (taken in turn); the inputs are in shader
@@ -597,8 +613,8 @@ pub(crate) fn record(
         let at = |i: usize| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: cpu.ptr + i * step };
         for (i, slot) in slots.iter().enumerate() {
             match slot {
-                Some(input) => device.CreateShaderResourceView(Some(input.resource), Some(&srv(input.format)), at(i)),
-                None => device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&srv(NONE[i])), at(i)),
+                Some(input) => device.CreateShaderResourceView(Some(input.resource), Some(&srv(i, input.format)), at(i)),
+                None => device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&srv(i, NONE[i])), at(i)),
             }
         }
         let quick = paths.as_ref().map(|p| (p.2, DXGI_FORMAT_R8_UNORM));
@@ -618,7 +634,7 @@ pub(crate) fn record(
                     Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 },
                 },
             };
-            device.CreateUnorderedAccessView(Some(*out), None::<&ID3D12Resource>, Some(&desc), at(14 + i));
+            device.CreateUnorderedAccessView(Some(*out), None::<&ID3D12Resource>, Some(&desc), at(INPUTS + i));
         }
         list.SetDescriptorHeaps(&[Some(heap.clone())]);
         list.SetComputeRootSignature(&pass.root);

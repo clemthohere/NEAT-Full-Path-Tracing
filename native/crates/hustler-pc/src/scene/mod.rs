@@ -95,6 +95,7 @@ const WET: &str = "wet";
 const DOTS: &str = "dots";
 const RAW_SHADOWS: &str = "raw_shadows";
 const STEADY_LIGHT: &str = "steady_light";
+const HAZE_GUIDES: &str = "haze_guides";
 const HAIR_NOISE: &str = "hair_noise";
 
 /// The keys a scene can press, by name.
@@ -492,6 +493,7 @@ impl Scene {
             let _ = crate::render::rrdecode::try_out("off");
             let _ = crate::render::raw_shadows::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
+            let _ = crate::render::clear_air::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
@@ -585,6 +587,7 @@ impl Scene {
                                 DOTS => crate::render::rrdecode::try_out(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
+                                HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
@@ -1237,6 +1240,7 @@ mod tests {
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
