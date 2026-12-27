@@ -224,7 +224,15 @@ pub(crate) fn window() -> Option<HWND> {
 /// What is down now, for the game.
 pub(crate) fn down() -> Keys {
     // SAFETY: a plain query.
-    asked().down(|vk| unsafe { GetAsyncKeyState(vk.into()) } < 0)
+    let swapped = unsafe { wm::GetSystemMetrics(wm::SM_SWAPBUTTON) } != 0;
+    // SAFETY: a plain query.
+    asked().down(|vk| unsafe { GetAsyncKeyState(button_by_place(vk, swapped).into()) } < 0)
+}
+
+/// Whoever holds the mouse in the left hand may have its first two buttons swapped in Windows. The window's messages follow that, but this question
+/// goes by the button's place on the mouse.
+fn button_by_place(vk: u8, swapped: bool) -> u8 {
+    if swapped && matches!(vk, 1 | 2) { 3 - vk } else { vk }
 }
 
 /// What this frame is given, `down` being down: the presses since the frame before are in it.
@@ -491,6 +499,16 @@ mod tests {
         for button in MOUSE.iter() {
             assert_eq!(asked.down(|key| key == button), keys(&[button]));
         }
+    }
+
+    #[test]
+    fn swapped_mouse_buttons_are_asked_about_by_their_place() {
+        let mut asked = Asked::NEW;
+        // The right one is down, the first for a left-handed player: the window hears of a click with button 1.
+        for (swapped, button) in [(false, 2), (true, 1)] {
+            assert_eq!(asked.down(|vk| button_by_place(vk, swapped) == 2), keys(&[button]));
+        }
+        assert!((3..=255).all(|vk| button_by_place(vk, true) == vk));
     }
 
     #[test]
