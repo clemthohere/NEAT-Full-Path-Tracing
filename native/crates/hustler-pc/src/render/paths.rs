@@ -506,10 +506,11 @@ pub(super) fn completed() -> Option<[u64; 2]> {
     (running() && near != 0 && more != 0 && near != more).then_some([near, more])
 }
 
-/// The structure of the rays to the lamps, if it was built in this frame: what an older one names may be gone.
+/// The structure of the rays to the lamps, if it is built each frame: what an old one names may be gone. (The engine records a frame's builds before
+/// it says that the last one ended: they mostly have the number before this one's.)
 pub(super) fn of_lamps(frame: u64) -> Option<u64> {
     static SAID: AtomicU64 = AtomicU64::new(0);
-    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| at != 0 && OF_LAMPS_BUILT.load(Relaxed) == frame);
+    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| at != 0 && frame.wrapping_sub(OF_LAMPS_BUILT.load(Relaxed)) <= 2);
     // (Each change is told, up to a few of them.)
     let (before, now) = (SAID.load(Relaxed), u64::from(at.is_some()));
     if before & 1 != now && before < 32 {
