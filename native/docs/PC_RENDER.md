@@ -991,6 +991,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_MIRROR_TREES=<times>` | how many times as far as in the title rays meet real trees, not simplified ones (4; 1 is the title's own, 16 the most) |
 | `LARP_PC_RENDER_COPIES=0` | whoever unlocks a big buffer copies it to the card |
 | `LARP_PC_RENDER_WRITTEN=0` | the buffers of the rays' scene are copied whole, not only what the engine wrote of them (`written.rs`) |
+| `LARP_PC_DECAL_TILES=0` | the translation of the program that sorts tiles for decals, which takes a tile of two objects for one on a card with waves of 32 (`render/decal_tiles.rs`) |
 | `LARP_PC_RAY_SCENE_AHEAD=0`, `=turns` | the engine's step that goes through what rays can hit waits for each thing's memory (`engine/ray_scene.rs`); in every second frame only, and the log tells both apart |
 | `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`); only with `LARP_SUBRENDER_WORKERS=5` or `LARP_PC_BESIDE_SHARED=1` (`engine/beside.rs`) |
 | `LARP_PC_BESIDE_SHARED=1` | with more than five recording threads: they share contexts for the compute queues, so that passes are computed beside the drawing there too (`engine/beside_shared.rs`) |
