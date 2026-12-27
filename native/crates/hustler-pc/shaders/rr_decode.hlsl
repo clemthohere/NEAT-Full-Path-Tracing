@@ -1098,8 +1098,11 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     bool calmed = rays && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= 1.1 * clean + 1e-4);
     [branch] if (calmed)
     {
-        mirrored = calm_mirrored(int2(id.xy), raw, share, max(clean - raw * share, 0.0), dot_away * view_ray, dot_away, normal, rough);
-        shown = max(clean + (mirrored - raw) * share, 0.0);
+        // (The share is right to some hundredths. Of a ray a hundred times as bright as the wall they would still be a speck.)
+        float3 own = raw * share, rest = max(clean - own, 0.0);
+        rest = max(rest - 0.04 * max(own - 4.0 * rest, 0.0), 0.1 * rest);
+        mirrored = calm_mirrored(int2(id.xy), raw, share, rest, dot_away * view_ray, dot_away, normal, rough);
+        shown = rest + mirrored * share;
     }
     [branch] if (dots && !layer.on && dot_away < dot_near)
     {
