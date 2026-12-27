@@ -68,29 +68,6 @@ unsafe impl Send for Pass {}
 // SAFETY: as above.
 unsafe impl Sync for Pass {}
 
-/// Whether single bright pixels are kept from the denoiser, as they are but for a scene's `set glints`.
-static GLINTS: AtomicBool = AtomicBool::new(true);
-
-/// Whether the pass gets the colour, by which it finds them.
-pub(super) fn keeps_glints() -> bool {
-    GLINTS.load(Relaxed)
-}
-
-/// What a scene's `set glints` says.
-pub(crate) fn glints(value: &str) -> Option<bool> {
-    match value {
-        "on" => Some(true),
-        "off" => Some(false),
-        _ => None,
-    }
-}
-
-pub(crate) fn try_out(value: &str) -> Result<(), String> {
-    GLINTS.store(glints(value).ok_or("it is on or off")?, Relaxed);
-    tracing::info!("DLSS Ray Reconstruction: single bright pixels are kept from its denoiser: {value}");
-    Ok(())
-}
-
 static MADE: OnceLock<Option<Pass>> = OnceLock::new();
 static STARTED: AtomicBool = AtomicBool::new(false);
 

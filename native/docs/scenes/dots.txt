@@ -1,0 +1,66 @@
+# Red dots on the wet ground at night: single rays of the reflections that meet a red light, which Ray Reconstruction shows as they are. In play they
+# are held down before it (shaders/rr_decode.hlsl, without_dot). Every cause there could be has its picture here.
+#   LARP_PC_RENDER_LOOK=scene  LARP_SCENE_END=quit
+#   sun-dots, sun-none      the sun on wet ground, whose glitter is to stay
+#   dots-1, dots-2          a still night with the dots, as before, seconds apart: a mirror image or a lamp's own light stays, a stray ray does not
+#   none-1, none-2          the same as in play now
+#   tight                   a pixel may be 2.5 times as bright as those around it, not 4
+#   far                     as in play, but up to 200 metres away: are lamps, lit windows or cat's eyes missing on the road?
+#   no-rr                   the dots left in and no Ray Reconstruction: the engine smooths its reflections itself
+#   paths                   path tracing's own reflections, whose rays have a limit each
+#   none-moving             as in play, and time runs
+# Count, on the ground from row 1000 on: red 40 above green and blue, and under 15 three pixels away. None are to be left in none-1, none-2 and
+# none-moving. To stay within 3 of 100 from dots-1 to none-1: the mean of the ground, and that of each lamp's mirror image and the glow around it.
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+set path_tracing off
+clock 12:00
+weather sunny
+set wet 1
+wait 15
+freeze on
+ready 60
+set dots on
+wait 4
+shot sun-dots
+set dots off
+wait 4
+shot sun-none
+freeze off
+clock 22:00
+weather rain
+set wet 1
+wait 20
+freeze on
+ready 60
+set dots on
+wait 4
+shot dots-1
+wait 4
+shot dots-2
+set dots off
+wait 4
+shot none-1
+wait 4
+shot none-2
+set dots 2.5 40
+wait 4
+shot tight
+set dots 4 200
+wait 4
+shot far
+set dots on
+set ray_reconstruction off
+wait 4
+shot no-rr
+set dots off
+set ray_reconstruction on
+set path_tracing normal
+ready 90
+wait 4
+shot paths
+set path_tracing off
+freeze off
+wait 6
+shot none-moving

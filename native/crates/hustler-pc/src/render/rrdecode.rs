@@ -25,7 +25,7 @@
 //! the old renderer's own no-hit path, which still evaluates. Theirs also
 //! computes the reflected thing's own motion from the trace's hit words;
 //! here as there those words are not bound, so that term is none.
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -90,6 +90,32 @@ fn hit_filter() -> HitFilter {
         2 => HitFilter::Legacy,
         _ => HitFilter::Bilateral3,
     }
+}
+
+/// So many times as bright as those around it a single pixel of the ground may be, and up to so many metres away (`without_dot` in the
+/// shader). Farther away a thing of its own can be one pixel.
+const DOTS: [f32; 2] = [4.0, 40.0];
+/// The same as a scene's `set dots` has it, in bits.
+static TRIED: [AtomicU32; 2] = [AtomicU32::new(DOTS[0].to_bits()), AtomicU32::new(DOTS[1].to_bits())];
+
+/// What `set dots` says: `off` as in play, `on` to leave them all, or two numbers of its own.
+pub(crate) fn dots(value: &str) -> Option<[f32; 2]> {
+    match value {
+        "off" => Some(DOTS),
+        "on" => Some([0.0; 2]),
+        _ => {
+            let (times, away) = value.split_once(' ')?;
+            let numbers = [times.trim().parse().ok()?, away.trim().parse().ok()?];
+            numbers.iter().all(|n: &f32| n.is_finite() && *n >= 1.0).then_some(numbers)
+        }
+    }
+}
+
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    let said = dots(value).ok_or("it is on, off, or how many times as bright and how many metres away, 1 or more each")?;
+    TRIED.iter().zip(said).for_each(|(to, n)| to.store(n.to_bits(), Relaxed));
+    tracing::info!("DLSS Ray Reconstruction: single bright pixels on the ground: {value}");
+    Ok(())
 }
 
 /// The compiled pass: its root signature and pipeline state, made once on a
@@ -520,6 +546,7 @@ pub(crate) fn record(
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
     }
     (words[36], words[37]) = (layers, extra.bias.to_bits());
+    (words[38], words[39]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed));
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
         words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
@@ -626,6 +653,12 @@ mod tests {
         assert_eq!(view_format(28, true, &[]), 28);
         assert_eq!(view_format(28, false, &[29]), 28);
         assert_eq!(view_format(10, false, &[]), 10);
+    }
+
+    #[test]
+    fn a_scene_says_which_dots_stay() {
+        assert_eq!([dots("off"), dots("on"), dots("2.5 80")], [Some(DOTS), Some([0.0; 2]), Some([2.5, 80.0])]);
+        assert!(["", "4", "0 40", "4 x", "nan 40"].iter().all(|v| dots(v).is_none()));
     }
 
     #[test]
