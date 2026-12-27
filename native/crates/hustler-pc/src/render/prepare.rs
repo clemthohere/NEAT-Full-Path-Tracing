@@ -9,8 +9,8 @@
 //! more, from the same place: half of what is compiled Windows keeps for the program's path alone ([`driver`]), and says nowhere for what, so that is written
 //! down here ([`Finished`]). The two processes share a [`Sheet`].
 //!
-//! What was compiled in one process is not yet what a game is given back in 2 ms: the driver has Windows keep it under another name than the one it looks
-//! under when it gets our half. So a second process makes each once more from that ([`Came::halves`]), which takes a fifth of the time.
+//! Not all that was compiled in one process is there for a game afterwards: of 17 pairs of programs 4 were not, although Windows had their code, under
+//! another name. So a second process makes everything once more from our half, as a game does ([`Came::halves`]), which takes a fifth of the time at most.
 //!
 //! Whether something is missing takes two seconds to find out. So once nothing is, that is written down with all it depends on ([`Ready`]).
 use std::cell::Cell;

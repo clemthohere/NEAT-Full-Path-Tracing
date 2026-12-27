@@ -1107,8 +1107,8 @@ impl Recipe {
 
     /// Has the driver do what is missing. `Ok(false)`: nothing was.
     ///
-    /// It is finished only when it was made of the half we keep. The driver gives Windows the card's code of one compiled from nothing, too, but under
-    /// another name than the one it looks under when it gets that half: a game that drew with it had the same code compiled once more.
+    /// It is finished only when it was made of the half we keep. The driver gives Windows the card's code of those compiled from nothing, too, but for some
+    /// not under the name it looks under when it gets that half: a game that drew with one of these had the same code compiled once more.
     fn keep(&self, device: &ID3D12Device2, pack: &Pack, compiled: &Compiled, finished: Option<&Finished>) -> Result<bool, String> {
         let keep = || {
             let (first, pixel) = self.programs.code(pack)?;

@@ -550,9 +550,11 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
   * **What was compiled from nothing is made once more, from the half we keep, by a second process of the same kind** (`Came::halves`). Until 2026-12-27 it
-    counted as finished at once, but 14 ms for each in the motel room said otherwise, and Windows' file why: of the 20 larger pieces of code the driver put in
-    there during those frames, 17 were in it already, byte for byte, from the process that had compiled them, under another key. When the driver gets our half
-    it looks under a key of its own, finds nothing and compiles the second half again. `LARP_PC_RENDER_FINISH=0`: they count as finished, as they did.
+    counted as finished at once, but 14 ms for each in the motel room said otherwise. A trial of 300 that nobody had drawn with (`_PART=40000-40300`, 17 pairs of
+    programs) found 13 pairs there, in 0.3 ms for the middle one, and 4 not: 33 to 116 ms. Windows' file already had the code of those, byte for byte, from the
+    process that had compiled them, but under other keys; so it was with 17 of the 20 larger pieces the driver put in there during the frames in that room.
+    (Why only some: perhaps those the driver had in memory from another pair just then, and gave Windows under that one's key alone. That is a guess.)
+    `LARP_PC_RENDER_FINISH=0`: they count as finished, as they did.
   * With less than a minute of one thread's work missing there is no window, unless it takes longer than six seconds. What this PC's own list has (below)
     is compiled beside the game, a few after each run.
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
