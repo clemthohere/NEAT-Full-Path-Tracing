@@ -1159,7 +1159,8 @@ cannot be made, DLSS writes where the engine wants it.
 
 ### Panels
 
-`src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), and the player's settings (F10). Nothing of a panel is
+`src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), the player's settings (F10), and for some seconds each
+trophy that is got (PC_SYSTEM.md, "Trophies"). Nothing of a panel is
 drawn by the card but the panel itself: a thread of ours works out what it says (`page.rs`), Windows' own drawing makes a picture of it in ordinary
 memory (`paint.rs`), and the present lays that over the frame, texel for texel, from memory the card reads directly. A panel is painted anew when
 something on it changes, the figures four times a second. While none is open, that is a look at one number a frame, and the thread sleeps.

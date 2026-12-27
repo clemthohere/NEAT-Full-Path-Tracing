@@ -175,9 +175,11 @@ their code, see [NOTICE.md](NOTICE.md).
   **VODKA** 0.7.0 by skuza and contributors, itself a fork of **larp**.
 - **[VIPT](https://github.com/noasden/VIPT)** 0.3.4, by noasden, is where the path traced light comes from. Only that part of it is used, read through and compiled from
   its sources.
-- **[Tequila](https://github.com/recompdev/tequila)**: several of the renderer's rules for barriers, textures and the end of a frame.
-- **larp-more-better**: the room for more moving objects among what rays can hit, how long a save waits, and the phone camera's exposure.
+- **[Tequila](https://github.com/recompdev/tequila)**: several of the renderer's rules for barriers, textures and the end of a frame, the order and the errors
+  of mods (what a mod sees of the program's header is after Ememas07's), the launcher's Mods page, and how trophies are kept.
+- **larp-more-better**: the room for more moving objects among what rays can hit, how long a save waits, the phone camera's exposure, and parts of the Mods page.
 - **[VISE](https://github.com/letilav0/vise)**, by letilav0 (MIT): where the title keeps its things and how they are laid out, for a test switch that lists them.
-- **Darner**, by TrustNo1 and contributors: how the picture is sharpened beside lamps, and decals without missing squares.
+- **Darner**, by TrustNo1 and contributors: how the picture is sharpened beside lamps, decals without missing squares, and the list of trophies with
+  the place where the engine counts them.
 - **Whiskey**, by [@frizzynero](https://x.com/frizzynero): the launcher's foundation.
 - Everybody whose work is in the older layer is named in [docs/LAYER.md](docs/LAYER.md#license-and-credits), which a packaged build has as `licenses\LAYER.md`.

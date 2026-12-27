@@ -120,6 +120,9 @@ pub struct LaunchOptions {
     pub game_language: String,
     pub high_priority: bool,
     pub mods: bool,
+    /// The game says when a trophy is got, and how loud: `off`, `low`, `normal` or `high`.
+    pub trophy_notice: bool,
+    pub trophy_sound: String,
     pub parachute_guard: bool,
     pub dstorage_cache_gb: Option<u64>,
     pub cache_max_gb: Option<u64>,
@@ -249,6 +252,8 @@ impl Default for LaunchOptions {
             game_language: "auto".into(),
             high_priority: false,
             mods: true,
+            trophy_notice: true,
+            trophy_sound: "normal".into(),
             parachute_guard: false,
             dstorage_cache_gb: None,
             cache_max_gb: None,
@@ -462,6 +467,10 @@ impl Config {
         ensure!(
             matches!(options.ds_touchpad.as_str(), "on" | "split" | "off"),
             "Choose what the touchpad does"
+        );
+        ensure!(
+            matches!(options.trophy_sound.as_str(), "off" | "low" | "normal" | "high"),
+            "Choose how loud the sound of a trophy is"
         );
         ensure!(
             options.game_language == "auto" || GAME_LANGUAGES.contains(&options.game_language.as_str()),

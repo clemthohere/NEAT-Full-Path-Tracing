@@ -1,0 +1,58 @@
+/* The Mods page. Its rows, header and callouts are those of the other pages; here is what only it has.
+   From Tequila 0.7.2 (launcher/src/mods/mods.css, GPL-3.0-or-later). */
+.mods-page {
+  position: relative;
+}
+
+.mods-problem {
+  margin: 4px 0 0;
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.mods-notes {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.mods-up svg {
+  transform: rotate(180deg);
+}
+
+.mods-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 44px 24px;
+}
+
+.mods-empty strong {
+  color: var(--fg);
+}
+
+.mods-empty svg {
+  width: 24px;
+  height: 24px;
+  opacity: 0.7;
+}
+
+/* While files are dragged over the window. The drop itself is the window's: the pointer goes through. */
+.mods-drop {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  min-height: 160px;
+  border: 2px dashed var(--accent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--fg);
+  font-size: 17px;
+  font-weight: 600;
+  pointer-events: none;
+}

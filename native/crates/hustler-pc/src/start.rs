@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
 use crate::system::{self, Game};
-use crate::{engine, mods, panels, render, scale, scene, session, settings, title};
+use crate::{engine, mods, panels, render, scale, scene, session, settings, title, trophies};
 
 /// Everything of ours is in place when this comes back: with where the thread goes on, at the engine's own entry point. If the game cannot start, the
 /// process ends here and says why.
@@ -26,7 +26,7 @@ pub fn begin() -> usize {
         Ok(Ok(Some(entry))) => return entry,
         // (It was started to do something for the game, and that is done.)
         Ok(Ok(None)) => system::gone(0),
-        Ok(Err(why)) => why,
+        Ok(Err(why)) => mods::blamed(why),
         // (What it was stands in the panic's own message.)
         Err(_) => "something of ours failed while starting".into(),
     };
@@ -177,7 +177,7 @@ fn set_up() -> Result<Option<usize>, String> {
         return Ok(None);
     }
     // (Others' changes go into the program as it is, before ours.)
-    mods::load_mods();
+    mods::load_mods([own.info.size_of_image, own.info.entry_rva]);
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
     let base = image.base();
     settings::load(at.data.join("settings.ini"));
@@ -198,6 +198,7 @@ fn set_up() -> Result<Option<usize>, String> {
         settings::install(base)?;
         render::install(base, &places)?;
         panels::install();
+        trophies::install(base, &at.data);
         // (Only with `LARP_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);
         system::install(title::BUILD, base, game)?;

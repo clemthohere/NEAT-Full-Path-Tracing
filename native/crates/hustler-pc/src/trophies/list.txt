@@ -1,0 +1,57 @@
+# The game's trophies by number from 1 on: what each is worth in G, its name, what to do for it. With a * the game does not say what that is until it is got.
+# The list, the names and the texts are Darner's own (TrustNo1 and contributors), as Tequila 0.7.2 has them. GPL-3.0-or-later.
+# The game and the launcher both read this file (kept.rs).
+5 | Like paradise | Complete the mission “Big Catch”.
+20 | Paradise lost | Finish Chapter 1.
+20 | Sex, parties and drug money | Finish Chapter 2.
+20 | Vice City, baby! | Finish Chapter 3.
+20 | Top of the world, Mom | Finish Chapter 4.
+50 | Know when to quit | Finish the last story mission.
+10 | Do you trust me? | Complete the mission “Morning Exercise”.
+25 | Break the bank | Complete the mission “Cartel Heist”.
+15 | Family matters | Complete the mission “Adult Games”.
+15 | Change the record | Complete the mission “Main Attraction”.
+25 | Preflight preparation | Complete the airport showdown mission.
+25 | Snowstorm | Complete the mission “Operation Animal Fury”.
+100 | The long road | Reach 100% completion.
+40 | Stunt enthusiasts | Pull off 250 stunts.
+20 | Wide interests | Try every kind of activity at least once.
+40 | Marksman | Get gold in every shooting range challenge.
+15 | Top Fun | Win every Top Fun race.
+20 | Money, not fame | Win 20 different races.
+10 | Hooked | Beat Cal in the fishing contest.
+10 | Skilled hands | Finish a game on an arcade machine.
+15 | Road to rehabilitation | Complete Andy's last mission.
+15 | We need a bigger boat | Complete Kenton's last mission.
+15 | Lone rider | Complete Billy's last mission.
+30 | Strangers and eccentrics | Complete 8 mission chains for local residents.
+20 | Supply and demand | Complete Randy's last mission.
+15 | Round and round | Complete Tyrone's last mission.
+10 | More positivity | Meditate at every meditation spot.
+15 | Fair game | Hunt a unique animal for Bret.
+30 | Hands off the deck | Collect 3 full sets of trading cards.
+30 | Probing | Use the WAiNK app in 100 places.
+5 | Last but not least | Complete 50 challenges.
+20 | Hot couple | Lose a four-star wanted level together with your partner.
+20 | Retail therapy | Rob 3 stores in a row with your partner without losing your wanted level.
+20 | Sharp eye | Discover 100 vehicles.
+10 | Quick draw | Take out 5 enemies in a single use of combat focus.
+10 | Catch me if you can | Take off from the airport without permission.
+10 | Tank expert | Things get hot inside a Rhino.
+10 | Invisible | Rob a jewelry store without being spotted.
+40 | Maximum withdrawal | Rob 5 bank vaults and get away.
+10 | Classic blitz | Rob an armored truck and get away.
+20 | State of good vibes | Visit every part of the state.
+20 | Pest control | Rob a hideout of every gang.
+5 | In the beginning… | Have a cocktail with a view of Ocean Beach.
+5 | Major renovation | Leave a car dealership through its window.
+5 | Let's go bowling | Clear out the Colts' bowling alley.
+5* | Personal best | A round for two.
+5* | Judge by actions | Choices made, good and bad.
+5* | Just unlucky | The second attempt.
+5* | The truth is out there | What was that?
+5 | Bowling pins | Knock down pedestrians while driving past.
+20 | Every penny counts | Launder $250,000 of marked bills through contacts.
+15 | Big spender | Spend $100,000 in stores.
+15 | Little boxes | Buy every garage for sale.
+15 | I'll be there soon | Register 10 vehicles with the Scooter Bros app.
