@@ -29,32 +29,40 @@ the haze. DLSS Ray Reconstruction makes the finished picture from them.
 - **What it needs:** an RTX card, DLSS and Ray Reconstruction, which it turns on by itself. It takes 435 MiB of the card's memory, or 966 MiB when the title
   draws more than 2.1 million pixels itself.
 
-What it costs is [measured below](#measured): 6.1 ms a frame at normal, at 4K with DLSS Performance on an RTX 5080 Laptop.
+What it costs is [measured below](#measured): 6.0 ms a frame at normal, at 4K with DLSS Performance on an RTX 5080 Laptop.
 
 ## The rest of the picture
 
-- **Shadows on raw rays.** Ray Reconstruction gets them without the console's blur passes in front.
+- **Shadows on raw rays.** Ray Reconstruction gets them without the console's blur passes in front, with or without path tracing.
 - **Leaves and fences with their real holes**, in shadows and reflections. RTX cards from the 40 series on test them in hardware (opacity micromaps).
-- **Reflections of the real scene.** Mirrors and windows show real trees farther away than the title does, and textures as sharp as the finished picture.
+- **Reflections of the real scene.** Mirrors and windows show real trees four times as far away as the title does, and textures as sharp as the finished picture.
 - **Weather that works.** Rain falls, wets the ground and leaves puddles.
-- **An even pace.** Pipelines are compiled before play and kept, so new places do not stutter.
+- **An even pace.** Pipelines are compiled before play and kept, so new places seldom stutter.
 
 DLSS, XeSS and FSR upscaling, NVIDIA Reflex, HDR, mouse and keyboard, and pads are there as well. Frame generation is optional, and none of the numbers below
 use it.
 
 ## Measured
 
-RTX 5080 Laptop 16 GB, no frame generation, version `8ac9081` (26 December 2026). Medians and 99th percentiles are frame times.
+RTX 5080 Laptop 16 GB, no frame generation. This version is `190e900` (27 December 2026). Medians and 99th percentiles are frame times.
 
-| Scene | Path tracing | fps | Median | p99 |
-| --- | --- | ---: | ---: | ---: |
-| Busy street at noon, 4K output, DLSS Performance | off | 35.3 | 28.3 ms | 33.2 ms |
-| | light | 30.2 | 33.1 ms | 36.0 ms |
-| | normal | 29.1 | 34.4 ms | 37.2 ms |
-| | high | 27.2 | 36.7 ms | 39.9 ms |
-| Route through the city, 2560 x 1440 output | off | 53.4 | 18.6 ms | 23.3 ms |
+| Path tracing off | fps | Median | p99 | Version |
+| --- | ---: | ---: | ---: | --- |
+| Busy street at noon, 4K output, DLSS Performance | 35.6 | 27.3 ms | 33.8 ms | `190e900` |
+| Route through the city, 2560 x 1440 output | 52.3 | 19.0 ms | 24.2 ms | `190e900` |
 
-On the route, 4 of 9,101 frames took more than one and a half times the median.
+On the route, 7 of 8,913 frames took more than one and a half times the median, the longest 62 ms.
+
+What path tracing costs, in the same street at 4K with DLSS Performance, with the world stopped. Not every setting was measured again after the last changes,
+so each cost is against "off" of the same version: `e931eaa` is a test build shortly before this version, `8ac9081` the version before.
+
+| Path tracing | fps | Median | Cost | Version |
+| --- | ---: | ---: | ---: | --- |
+| off | 36.0 | 27.7 ms | | `e931eaa` |
+| normal | 29.7 | 33.7 ms | 6.0 ms | `e931eaa` |
+| off | 35.3 | 28.3 ms | | `8ac9081` |
+| light | 30.2 | 33.1 ms | 4.8 ms | `8ac9081` |
+| high | 27.2 | 36.7 ms | 8.4 ms | `8ac9081` |
 
 ## What you need
 
@@ -86,16 +94,17 @@ In the game, **F10** opens the settings (path tracing among them), **F9** shows 
 
 ## Known issues
 
-Mended on `hustler-next`, and in the next version:
-
-- Rain by day makes the picture too dark.
-- By day with path tracing, leaves near the camera can throw a hard, dark bar on the ground.
-- At native 4K with global illumination at its finest, the lower half of the picture gets no bounced light.
-
-Still open:
+With path tracing off:
 
 - At night, single red dots can show on wet ground.
-- Without path tracing, small lamps can shine through walls and pillars, because the title gives them no shadow.
+- Small lamps can shine through walls and pillars, because the title gives them no shadow.
+- Smooth walls indoors can show white specks for some seconds.
+
+Fixes for these three are on `hustler-next`, and not yet tested in the game.
+
+With and without path tracing:
+
+- A room that is entered for the first time can stop the picture once, for up to 0.3 seconds, while a pipeline is compiled that was not on the list.
 - HDR has not been checked on an HDR screen.
 
 ## Branches
