@@ -9,8 +9,9 @@
 //  384 counters (32 dwords)
 //  512 lamp mask (8 dwords)
 //  320 cloud shadow: three rows, 368 two constants, valid; 380 at the camera
-//  912 the sun pass's camera (absolute); 928 how wide the sun's disc is, clear
-//  and behind clouds (squares of sines); 984.. how much the light changes;
+//  800 the size of the picture of the title's shadows, 868 its normals, 872 its
+//  shadow of the sun; 928 how wide the sun's disc is, clear and behind clouds
+//  (squares of sines); 984.. how much the light changes;
 //  1008 the title's own constants
 // 1024 sky, 32x32 octahedral, rgb half
 // 16384 lamps, 256 x 96 bytes
@@ -46,7 +47,7 @@
 // Light on the far side of what lets it through (leaves), 4 bytes packed,
 // 0xffffffff where the title's stays; the tick each 8 x 8 tile last had some.
 #define OFF_THRU (OFF_GLOW + PIXELS * 8u)
-// The sun: how much of it gets there, what hides it (8 bits each); above, how
+// The sun: how much of it gets there, as the title keeps it (the root, 8 bits); above, how
 // far before the pixel its rays start to be outside of the simpler bodies of
 // the rays' scene (13 bits, 1/16384 m), 0x2000 if that scene
 // has the surface, 0x4000 on somebody, 0x8000 known.
@@ -96,8 +97,7 @@ uint gridAt(float3 p)
     return OFF_GRID + uint((c.z * GRID_N.y + c.y) * GRID_N.x + c.x) * 32u;
 }
 // By a lamp's number in the title's list, which of ours it is in this frame;
-// from 1024 the two ticks OFF_HELD was written at, from 1032 those of OFF_PATHS,
-// at 1040 that of the sun's pass.
+// from 1024 the two ticks OFF_HELD was written at, from 1032 those of OFF_PATHS.
 #define OFF_SLOT (OFF_GRID + 884736u)
 // The way each pixel found light along (a ReSTIR reservoir), this frame's and
 // the last's, 16 bytes each: the way; what light comes from there, exposed; how

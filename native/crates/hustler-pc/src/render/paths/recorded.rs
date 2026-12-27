@@ -14,7 +14,7 @@ pub(super) struct Done {
     gathered: bool,
     /// What the engine's own rays of the sun read of the materials was taken over.
     noted: bool,
-    /// What the engine's shadows of the sun, its glass and its water read was: ours is laid over theirs.
+    /// Where the engine's shadow of the sun is was taken over, and what its glass and its water read: ours is laid over these two.
     sunlit: bool,
     glass: bool,
     water: bool,
@@ -54,13 +54,7 @@ impl Recorder {
                 // (Each time: the tables may move from frame to frame.)
                 Role::Materials => _ = self.beside_theirs(list, pipe, &world, own, &[(Materials, ONCE)]),
                 Role::Series => _ = self.beside_theirs(list, pipe, &world, own, &[(Series, ONCE)]),
-                Role::SunRecords => _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]),
-                Role::SunRays(entry) => {
-                    self.note_sun_scene(pipe, entry);
-                    if !std::mem::replace(&mut self.done.noted, true) {
-                        self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]);
-                    }
-                }
+                Role::SunRays if !std::mem::replace(&mut self.done.noted, true) => _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]),
                 Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)]),
                 Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)]),
                 Role::GatherA | Role::GatherB if !std::mem::replace(&mut self.done.gathered, true) => {
@@ -180,11 +174,6 @@ impl Recorder {
             Frame::Glass | Frame::Water => paths::pane_words(scenes.near),
         };
         let Some(words) = words else { return };
-        let sun = match what {
-            Frame::Sun => std::mem::take(&mut *paths::SUN_SCENE.lock().unwrap_or_else(PoisonError::into_inner)),
-            _ => 0,
-        };
-        let sun = self.scene_at(sun);
         self.tracker.emit(list);
         rays::barrier(list);
         // SAFETY: the caller's; the buffers of a frame outlive it ([`paths::frame`]), and what the programs read was taken over just before.
@@ -202,7 +191,7 @@ impl Recorder {
                         told::fetch(list);
                     }
                 }
-                Frame::Sun => run.sun(sun),
+                Frame::Sun => run.sun(),
                 Frame::Glass => run.panes(false),
                 Frame::Water => run.panes(true),
             }
@@ -224,17 +213,6 @@ impl Recorder {
             [1, 3].map(|entry| self.structure_named(1, i, entry).unwrap_or(0))
         };
         *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner) = at;
-    }
-
-    /// And the near things for its sun.
-    unsafe fn note_sun_scene(&mut self, pipe: Pipe, entry: u32) {
-        // SAFETY: the caller's.
-        let at = unsafe {
-            let Some(roots) = self.tables_now(pipe) else { return };
-            let Some(i) = roots.table_at(1) else { return };
-            self.structure_named(1, i, entry).unwrap_or(0)
-        };
-        *paths::SUN_SCENE.lock().unwrap_or_else(PoisonError::into_inner) = at;
     }
 
     /// A structure of instances and where in the pool their triangles are, if it is built.

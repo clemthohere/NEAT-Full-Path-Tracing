@@ -225,7 +225,11 @@ float3 plantLight(uint at, bool green)
 {
     float3 e = max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20);
     uint4 sun = world.Load4(48);
-    if (sun.w) e += asfloat(world.Load3(64)) * (0.5 * INV_PI * unpackSun(world.Load(OFF_SUN + at * 4u)).x);
+    if (sun.w)
+    {
+        float had = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0;
+        e += asfloat(world.Load3(64)) * (0.5 * INV_PI * had * had);
+    }
     return all(isfinite(e)) ? e * (green ? float3(0.09, 0.12, 0.04) : float3(0.14, 0.14, 0.14)) : 0.0;
 }
 // How much of the light all around gets to a pixel between blades and leaves,
@@ -620,7 +624,7 @@ float throughOf(float thin)
     return thin > 0.0 ? 0.75 * e * (e * e + 3.0) : 0.0;
 }
 float frontOf(float thin) { return 1.0 - 0.6 * saturate(thin + thin); }
-// (How far before the surface its rays start is known: "sunStarts" or "starts" asked.)
+// (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {
     Place o;

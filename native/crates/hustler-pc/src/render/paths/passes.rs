@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::Sorted;
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, HINTS, NEAR, Size, WORDS, World};
+use super::{CELLS, CELLS_LIT, HINTS, Size, WORDS, World};
 use crate::d3d::err;
 use crate::render::micromaps;
 use crate::render::plan::Plan;
@@ -75,9 +75,7 @@ programs! {
     Skin "skin" None,
     Fog "fog" None,
     Notes "notes" None,
-    SunStarts "sunStarts" None,
-    SunTrace "sunTrace" None,
-    SunCompose "sunCompose" None,
+    SunKept "sunKept" None,
     GlassFind "glassFind" None,
     GlassTally "glassTally" None,
     GlassTrace "glassTrace" None,
@@ -454,26 +452,15 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The sun's shadows: a ray to it where the engine found it lit, one to what is near for each pixel, and ours over the engine's. `near`: the
-    /// near things as the engine's own rays of the sun have them, and where in the pool their triangles are.
+    /// Keeps the engine's shadow of the sun.
     ///
     /// # Safety
-    /// The engine's own were made in this list, and what they read was taken over.
-    pub(crate) unsafe fn sun(self, near: Option<(u64, u64)>) {
+    /// The engine's passes over it were made in this list, and where they wrote it was taken over.
+    pub(crate) unsafe fn sun(self) {
         // SAFETY: the caller's.
         unsafe {
-            (self.mark)("paths: sun starts");
-            self.picture(Program::SunStarts);
-            // (What the first pass found is for all rays after it, which go through the probes' structures.)
-            if let Some((scene, places)) = near {
-                self.list.SetComputeRootShaderResourceView(7, scene);
-                self.list.SetComputeRootUnorderedAccessView(8, places);
-            }
-            self.list.SetComputeRoot32BitConstants(0, &[u32::from(near.is_some())], NEAR);
-            (self.mark)("paths: sun trace");
-            self.picture(Program::SunTrace);
-            (self.mark)("paths: sun compose");
-            self.picture(Program::SunCompose);
+            (self.mark)("paths: sun kept");
+            self.picture(Program::SunKept);
         }
     }
 

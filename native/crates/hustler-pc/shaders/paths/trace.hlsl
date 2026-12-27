@@ -441,7 +441,6 @@ bool stops(uint record, uint prim, float2 bary, uint instance, float3 p)
 }
 #define WALK_CLEAR(q) WALKS(q, 48u, stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
 #define BLOCKER(q) (((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u)
-static uint gStopped; // the material record of what was in the way near by, 0xffffffff for none ("clear")
 bool clear1(uint which, uint sees, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc w = { o, tmin, d, tmax };
@@ -455,34 +454,15 @@ bool clear1(uint which, uint sees, float3 o, float3 d, float tmin, float tmax)
     // Plain things do not count from behind, however far: a pane is one sheet that looks out, and rooms got
     // none of the street lamps' light through their doors. (The title's own rays to the lamps, and ours for
     // light that bounces, meet nothing from behind; what has two sides is marked so in the scene.)
-    if (!which) return false;
-    gStopped = BLOCKER(q);
-    if (!fromBehind(q.CommittedTriangleFrontFace(), gStopped)) return false;
+    if (!which || !fromBehind(q.CommittedTriangleFrontFace(), BLOCKER(q))) return false;
     q.TraceRayInline(scene1, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, sees, w);
     WALK_CLEAR(q)
-    if (q.CommittedStatus() == COMMITTED_NOTHING) return true;
-    gStopped = BLOCKER(q);
-    return false;
+    return q.CommittedStatus() == COMMITTED_NOTHING;
 }
 bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
 {
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
-    gStopped = 0xffffffffu;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
-}
-// What a thing is made of: its program, picture, list of pictures and settings.
-uint4 madeOf(uint record) { return uint4(recordWord(record, 0), recordWord(record, 52), recordWord(record, 64), recordWord(record, 96)); }
-// The panes of doors have two sides: solid for the rays from within, too. What the eye looks through at a
-// pixel is glass all the same, whatever the rays' scene says ("paneOf"), and so is all that is made of the same.
-bool clearThrough(uint4 pane, float3 o, float3 d, float tmax)
-{
-    float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
-    RayDesc w = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
-    q.TraceRayInline(scene1, RAY_FLAG_FORCE_NON_OPAQUE | RAY_FLAG_CULL_BACK_FACING_TRIANGLES, LAMP_SEES, w);
-    WALKS(q, 64u, any(madeOf(r) != pane) && stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
-    if (q.CommittedStatus() != COMMITTED_NOTHING) { gStopped = BLOCKER(q); return false; }
-    return from >= tmax || clear1(0u, LAMP_SEES, o, d, from, tmax);
 }
 // Whether the sun shines there. (Where the trees' pictures are not known their solid ones cast the shade.)
 bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? SUN_SEES : LAMP_SEES); }
@@ -1011,37 +991,7 @@ void settings()
     world.Store4(OFF_RAYS + 16u, uint4(0u, 0u, 0u, other ? 0u : world.Load(OFF_RAYS + 24u)));
 }
 
-// ----------------------------------------------------------- the sun's shadow
-static uint2 gSize;
-static float4 gView8, gView24;
-static float3 gView40;
-static uint4 gSlots;
-// Before the gather, which counts the frame: the tick is the last one's.
-void sunHeader()
-{
-    gTick = world.Load(0);
-    gSize = world.Load2(800);
-    gView8 = asfloat(world.Load4(816)); gView24 = asfloat(world.Load4(832)); gView40 = asfloat(world.Load3(848));
-    gSlots = world.Load4(864);
-}
-float3 sunRay(uint2 p)
-{
-    float2 ndc = float2(2.0 * (float(p.x) + 0.5) / float(gSize.x) - 1.0, 1.0 - 2.0 * (float(p.y) + 0.5) / float(gSize.y));
-    return float3(gView8.z * ndc.x + gView8.w * ndc.y + gView24.x, gView24.y * ndc.x + gView24.z * ndc.y + gView24.w,
-                  gView40.x * ndc.x + gView40.y * ndc.y + gView40.z);
-}
-float sunDepth(uint2 p)
-{
-    Texture2D<float4> t = ResourceDescriptorHeap[gSlots.x];
-    float d = abs(t.Load(int3(p, 0)).x);
-    return d > 0.0 ? gView8.x / ((gView8.y + 1.0) - d) : 0.0;
-}
-float3 sunNormal(uint2 p)
-{
-    Texture2D<float4> t = ResourceDescriptorHeap[gSlots.y];
-    uint3 q = uint3(255.0 * t.Load(int3(p, 0)).yzw);
-    return oct24(q.x | (q.y << 8) | (q.z << 16));
-}
+// --------------------------------------------------------------- what is in the way
 // How much of a simplified tree is in the way at a place: the title holds its
 // picture as the sun sees it. Below 0: not known.
 float silhouette(uint instance, float3 p)
@@ -1098,12 +1048,11 @@ bool stopsSun(uint record, uint prim, float2 bary, bool front, uint instance, fl
 }
 // Distance to the first thing on the way, or a negative number.
 static uint gBlocker; // its material record
-static bool gInside;  // whether that is the inside of a shell around where the way starts
-float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax, uint flags = RAY_FLAG_NONE)
+float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc r = { o, tmin, d, tmax };
     QUERY(RAY_FLAG_NONE) q;
-    if (which) q.TraceRayInline(scene1, flags, mask, r);
+    if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, mask, r);
     else q.TraceRayInline(scene, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, r);
     uint n = 0;
     while (q.Proceed())
@@ -1119,31 +1068,20 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax, u
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
     gBlocker = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;
-    gInside = which && inShell(q.CommittedTriangleFrontFace(), q.CommittedRayT(), gBlocker);
     return q.CommittedRayT();
 }
 bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
-// What is known of a shadow by what casts it: 1 all, 0.8 leaves and fences, 0.6 a tree so
-// far off that the rays' scene has it as a solid lump without holes.
-float castBy()
-{
-    uint4 head = recordWord4(gBlocker, 0);
-    if (head.y & 32u) return 0.8;
-    if ((head.x & 7u) != 3u) return cutOut(head.x, gBlocker) ? 0.8 : 1.0;
-    return viewOf(recordWord(gBlocker, 52)) == 0u ? 0.6 : 0.8;
-}
 // Things in the rays' scene are simpler than in the picture: they stand a
 // little before or behind it. How far before the pixel its rays must start to
 // be outside, whether it belongs to somebody, and whether the rays' scene has
 // this surface at all: they start right on it then, and what touches the
 // ground is dark where it does.
 struct Outer { float before; bool person, found; };
-// "things": what counts.
-Outer outside(float3 p, float3 back, float z, uint things = LIGHT_SEES)
+Outer outside(float3 p, float3 back, float z)
 {
     Outer o = (Outer)0;
     if (!second || z > 40.0) return o;
-    float r = 0.1 + 0.001 * z, t = block(1u, things, p + back * r, -back, 0.0, 2.0 * r);
+    float r = 0.1 + 0.001 * z, t = block(1u, LIGHT_SEES, p + back * r, -back, 0.0, 2.0 * r);
     if (t < 0.0) return o;
     o.person = isPerson();
     float before = r - t;
@@ -1216,171 +1154,17 @@ bool unpackOuter(uint v, out Outer o)
     o.before = float((v >> 16) & 8191u) / 16384.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
     return (v & 0x80000000u) != 0u;
 }
-// Bit 0 the sun, 1 to 3 what is in its way ("castBy"), 8 to 15 the title's own
-// mask before ours lay over it.
-uint packSun(float sun, float cast) { return uint(sun > 0.5) | uint(round(saturate(cast) * 7.0)) << 1; }
-float2 unpackSun(uint v) { return float2(v & 1u, float((v >> 1) & 7u) / 7.0); }
-
-// Whether the title's own mask lets light through somewhere around: under a
-// tree the sun's disc reaches a little into what a sharp shadow has all dark.
-bool lightBeside(RWTexture2D<float4> mask, int2 id)
-{
-    static const int2 around[12] = { int2(6, 2), int2(-2, 6), int2(-6, -2), int2(2, -6), int2(14, -9), int2(9, 14), int2(-14, 9), int2(-9, -14), int2(30, 8), int2(-8, 30), int2(-30, -8), int2(8, -30) };
-    [loop] for (uint k = 0; k < 12u; k++)
-    {
-        int2 q = id + around[k];
-        if (all(q >= 0) && all(q < int2(gSize)) && mask[uint2(q)].x > 0.1) return true;
-    }
-    return false;
-}
-
-// How far before each surface its rays start, for the sun's and all that follow.
+// How much of the sun each place has, by the title's own shadow of it with the clouds in: kept for what grows there
+// ("plantLight"). (The shadow is the title's alone: its rays go through the same things as ours, and are more to a pixel.)
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void sunStarts(uint3 id : SV_DispatchThreadID)
+void sunKept(uint3 id : SV_DispatchThreadID)
 {
-    sunHeader();
-    if (any(id.xy >= gSize) || gSize.x * gSize.y > PIXELS) return;
-    float z = sunDepth(id.xy);
-    if (!(z > 0.0) || z > reach) return;
-    sunsRecords();
-    float3 p = sunRay(id.xy) * z;
-    world.Store(OFF_SUN + (id.y * gSize.x + id.x) * 4u, packOuter(outside(p, -normalize(p), z)));
-}
-[RootSignature(RS)]
-[numthreads(8, 8, 1)]
-void sunTrace(uint3 id : SV_DispatchThreadID)
-{
-    sunHeader();
-    if (any(id.xy >= gSize) || gSize.x * gSize.y > PIXELS) return;
-    if (all(id.xy == 0u)) world.Store(OFF_SLOT + 1040u, gTick);
-    uint index = id.y * gSize.x + id.x;
-    float z = sunDepth(id.xy);
-    RWTexture2D<float4> mask = ResourceDescriptorHeap[gSlots.z];
-    float had = mask[id.xy].x;
-    uint aside = uint(round(saturate(had) * 255.0)) << 8;
-    if (!(z > 0.0) || z > reach) { world.Store(OFF_SUN + index * 4u, packSun(1.0, 1.0) | aside); return; }
-    sunsRecords();
-    float3 n = sunNormal(id.xy), p = sunRay(id.xy) * z, back = -normalize(p);
-    float3 s = -normalize(asfloat(world.Load3(880)));
-    float sun = 1.0, cast = 1.0;
-    Outer place;
-    uint found = world.Load(OFF_SUN + index * 4u) & 0xffff0000u;
-    unpackOuter(found, place);
-    bool asked = false;
-    // Where the title's own passes found shade there is nothing to add, but
-    // under leaves: theirs are ours ("sunCompose").
-    if (had < 0.02 && !lightBeside(mask, int2(id.xy))) sun = 0.0;
-    else
-    {
-        asked = true;
-        // The second structure is another one here than for "sunStarts": the title's own for the sun,
-        // where things near are as finely made as they are drawn. (It holds none: the title's sun has
-        // no rays, and what it drew instead says all of near things.)
-        gSunRays = true;
-        if (second) place = outside(p, back, z, 0xE5u);
-        float3 o = startOf(place, p, n, back, z);
-        float2 u = evenly(id.xy, gTick, uint2(0x9e3779b9u, 0x7f4a7c15u));
-        float3 side = normalize(cross(abs(s.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0), s)), up = cross(s, side);
-        float r = sunDisc(cloudAt(p)) * sqrt(u.x), a = 6.2831853 * u.y;
-        float3 d = normalize(s + side * (r * cos(a)) + up * (r * sin(a)));
-        // Hair and skin are finer in the picture than in the scene of the rays.
-        float skip = place.found && !place.person ? 0.002 : 0.012 + 0.001 * z;
-        // What is far, and made simply, shades nothing close by: as the title has it, it counts
-        // from some metres on, fewer for places far off.
-        float off = saturate((z - 140.0) / 60.0);
-        float t = building(o, d, skip + 0.2 / max(abs(dot(n, s)), 0.1) + 8.5 - 5.0 * off * off * (3.0 - 2.0 * off), reach);
-        if (t < 0.0 && second)
-        {
-            t = block(1u, 0xE5u, o, d, place.person ? 0.03 : skip, reach);
-            if (t >= 0.0 && gInside && !place.person) t = block(1u, 0xE5u, o, d, skip, reach, RAY_FLAG_CULL_BACK_FACING_TRIANGLES);
-            // Somebody's own folds and arms: the title's shadow has them as
-            // they are drawn, the rays' scene only roughly.
-            if (t >= 0.0 && t < 0.8 && place.person && isPerson()) t = block(1u, 0xE5u, o, d, 0.8, reach);
-        }
-        if (t >= 0.0) { sun = 0.0; cast = castBy(); }
-    }
-    // Of trees somebody has the title's shade, not both one upon the other: a
-    // quarter says so.
-    bool leafy = asked && sun == 0.0 && ((cast > 0.5 && cast < 0.7) || (cast > 0.7 && cast < 0.9));
-    if (place.person && leafy) sun = 1.0;
-    world.Store(OFF_SUN + index * 4u, packSun(sun, asked && place.person ? (leafy ? 0.25 : 0.0) : cast) | aside | found);
-}
-
-// Ours in place of the title's, as far as it is known.
-float maskAt(uint2 q) { float v = float((world.Load(OFF_SUN + (q.y * gSize.x + q.x) * 4u) >> 8) & 255u) / 255.0; return v * v; }
-// Real leaves, which our own rays go through as they are.
-bool leavesAt(int2 q)
-{
-    if (any(q < 0) || any(q >= int2(gSize))) return false;
-    float y = unpackSun(world.Load(OFF_SUN + (uint(q.y) * gSize.x + uint(q.x)) * 4u)).y;
-    return y > 0.7 && y < 0.9;
-}
-static const int2 beside[8] = { int2(5, 2), int2(-2, 5), int2(-5, -2), int2(2, -5), int2(11, -8), int2(8, 11), int2(-11, 8), int2(-8, -11) };
-bool leafyAt(int2 q)
-{
-    if (any(q < 0) || any(q >= int2(gSize))) return false;
-    float y = unpackSun(world.Load(OFF_SUN + (uint(q.y) * gSize.x + uint(q.x)) * 4u)).y;
-    return (y > 0.1 && y < 0.4) || (y > 0.5 && y < 0.9);
-}
-// The title draws the soft edge of its shadows as a fine raster, another one
-// each frame. Under a tree that is most of the shade, and it moves: a denoiser
-// makes smears of it. So the raster is taken out first, over the pixels around
-// that lie on the same surface. "here": the title's shade at the pixel and ours.
-float2 smooth(uint2 id, float z, float2 here, bool always)
-{
-    bool asked = always || leafyAt(int2(id));
-    [loop] for (uint k = 0; k < 8u && !asked; k++) asked = leafyAt(int2(id) + beside[k]);
-    if (!asked) return here;
-    float3 n = sunNormal(id), p = sunRay(id) * z;
-    float2 sum = here;
-    float total = 1.0, room = 0.004 + 0.0015 * z;
-    [loop] for (int y = -2; y <= 2; y++) [loop] for (int x = -2; x <= 2; x++)
-    {
-        int2 q = int2(id) + int2(x, y);
-        if ((x == 0 && y == 0) || any(q < 0) || any(q >= int2(gSize))) continue;
-        float far = sunDepth(uint2(q));
-        if (!(far > 0.0) || abs(dot(sunRay(uint2(q)) * far - p, n)) > room) continue;
-        float w = (3.0 - abs(float(x))) * (3.0 - abs(float(y))) / 9.0;
-        sum += float2(maskAt(uint2(q)), unpackSun(world.Load(OFF_SUN + (uint(q.y) * gSize.x + uint(q.x)) * 4u)).x) * w; total += w;
-    }
-    return sum / total;
-}
-[RootSignature(RS)]
-[numthreads(8, 8, 1)]
-void sunCompose(uint3 id : SV_DispatchThreadID)
-{
-    sunHeader();
-    if (any(id.xy >= gSize) || gSize.x * gSize.y > PIXELS) return;
-    float z = sunDepth(id.xy);
+    uint2 size = world.Load2(800);
+    if (any(id.xy >= size) || size.x * size.y > PIXELS) return;
     if (all(id.xy == 0u)) MARK(2u)
-    if (!(z > 0.0)) return;
-    RWTexture2D<float4> shade = ResourceDescriptorHeap[gSlots.z];
-    float2 kept = unpackSun(world.Load(OFF_SUN + (id.y * gSize.x + id.x) * 4u));
-    float cloud = cloudAt(sunRay(id.xy) * z), was = shade[id.xy].x;
-    // The rays' scene has no strands of hair, folds only roughly, and not
-    // the smallest things. Somebody's shade on themselves is the title's,
-    // drawn with all of it; elsewhere it counts as far as it is darker.
-    bool wide = sunDisc(cloud) > 0.02;
-    float2 soft = smooth(id.xy, z, float2(saturate(was * was), kept.x), wide && kept.x > 0.0);
-    float theirs = saturate(soft.x / max(cloud, 0.02));
-    // Of trees the title's has every leaf as drawn, near the eye: a lump
-    // in the rays' scene leaves the shade to it.
-    bool lump = kept.y > 0.5 && kept.y < 0.7, leaves = kept.y > 0.7 && kept.y < 0.9;
-    // Behind clouds both are soft all over, and the lesser of the two in each pixel would count one shadow twice:
-    // the title's counts for what it lets through less than ours does around there.
-    if (wide && (kept.y < 0.1 || kept.y > 0.9)) theirs = saturate(theirs / max(soft.y, 0.04));
-    float ours = lump ? theirs : min(kept.x, theirs);
-    // Under leaves the rays alone say it, with the soft edge that the sun's disc
-    // gives: the title's is as sharp as a knife or, softened, one dark patch.
-    if (kept.y > 0.7)
-    {
-        bool under = leaves;
-        [loop] for (uint k = 0; k < 8u && !under; k++) under = leavesAt(int2(id.xy) + beside[k]);
-        if (under) ours = kept.x;
-    }
-    ours = sqrt(ours * cloud);
-    shade[id.xy] = lerp(ours, was, saturate((z - 0.8 * reach) / (0.2 * reach))).xxxx;
+    RWTexture2D<float4> shade = ResourceDescriptorHeap[world.Load(872)];
+    world.Store(OFF_SUN + (id.y * size.x + id.x) * 4u, uint(round(saturate(shade[id.xy].x) * 255.0)));
 }
 
 // ------------------------------------------------------------ for the log

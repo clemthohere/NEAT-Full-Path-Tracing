@@ -40,9 +40,7 @@ trace settings settings
 trace ready ready
 trace grid grid
 trace notes notes
-trace sunStarts sunStarts
-trace sunTrace sunTrace
-trace sunCompose sunCompose
+trace sunKept sunKept
 gather begin begin
 gather gbufferFull gbufferFullA
 gather gbufferFull gbufferFullB -DGATHER_B

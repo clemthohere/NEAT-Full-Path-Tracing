@@ -299,24 +299,18 @@ uint waysOf(Pixel s, uint2 at)
     return clamp(uint(float(n) * 0.92 * float(rayShare()) / float(all_) + turn), 0u, n);
 }
 #define NO_ROOM 0xff000000u // in place of where a pixel's rays are and how many
-// (The sun's pass came before the frame was counted.)
-bool beamsAsked() { return world.Load(OFF_SLOT + 1040u) + 1u == gTick && world.Load(896) == 1u && all(world.Load2(900) == gFull); }
-// How far before each surface its rays start, where the sun's pass did not ask for it
-// just now: on its own, so that no program after it has to be one that traces too.
+// How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void starts(uint3 id : SV_DispatchThreadID)
 {
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    uint index = id.y * gFull.x + id.x, kept = world.Load(OFF_SUN + index * 4u);
-    Outer o;
-    if (unpackOuter(kept, o) && beamsAsked()) return;
+    uint index = id.y * gFull.x + id.x;
     float z = asfloat(world.Load(OFF_FG + index * 16u));
     if (!(z > 0.0 && z < FAR_FADE)) return;
     float3 p = viewRay(id.xy) * z;
-    o = outside(p, -normalize(p), z);
-    world.Store(OFF_SUN + index * 4u, (kept & 65535u) | packOuter(o));
+    world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outside(p, -normalize(p), z)));
 }
 groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];
@@ -1169,25 +1163,6 @@ float3 onThisLamp(uint i, float3 p, float2 u)
     float r = min(max(f16tof32(g), LAMP_LEAST), 0.4 * d) * sqrt(type == 2u ? frac(u.x * 97.0) : u.x), phi = 6.28318530718 * u.y;
     return c + t * (r * cos(phi)) + k * (r * sin(phi));
 }
-// What the eye looks through at this pixel, as far as it is solid for the rays: where the title drew glass
-// (in the last frame: a little off where the camera turns), before what is seen. "way": to a depth of 1.
-bool paneOf(uint index, float3 way, float z, out uint4 pane)
-{
-    pane = 0u;
-    if (!second || any(world.Load2(OFF_GLASS + 16u) != gFull)) return false;
-    uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
-    float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
-    float g = near.x / ((near.y + 1.0) - asfloat(t.y));
-    if (!(t.x & 0xffffffu) || !(asfloat(t.y) > 0.0) || !(g > 0.0 && g < 40.0)) return false;
-    RayDesc r = { float3(0.0, 0.0, 0.0), max(g - 0.25, 0.05), way, min(g + 0.25, z - 0.05) };
-    if (!(r.TMax > r.TMin)) return false;
-    QUERY(RAY_FLAG_NONE) q;
-    q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, r);
-    WALK(q, 48u)
-    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
-    pane = madeOf(BLOCKER(q));
-    return (pane.x & 7u) == 0u; // (not of vehicles: theirs may be all of one piece)
-}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -1228,8 +1203,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     float green = person ? 0.0 : lerp(lerp(gsLeaf[4], gsLeaf[uint(4 + step_.x)], inTile.x),
         lerp(gsLeaf[uint(4 + 3 * step_.y)], gsLeaf[uint(4 + 3 * step_.y + step_.x)], inTile.x), inTile.y);
     float hedged = max(0.004, HEDGE * green);
-    uint open = 0u, rays = 0u, asked = 0u; // 1: whether there is a pane, 2: there is
-    uint4 pane = 0u;
+    uint open = 0u, rays = 0u;
     [loop] while (todo)
     {
         uint k = firstbitlow(todo);
@@ -1257,13 +1231,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
         }
         rays++;
         if (!(dot(d, gn) > 0.0)) continue;
-        bool free = clear(o, d, far);
-        if (!free && k != 0u && gStopped != 0xffffffffu)
-        {
-            if (asked == 0u) asked = paneOf(index, viewRay(id.xy), z, pane) ? 3u : 1u;
-            if ((asked & 2u) && all(madeOf(gStopped) == pane)) { free = clearThrough(pane, o, d, far); rays++; }
-        }
-        if (free) open |= 1u << k;
+        if (clear(o, d, far)) open |= 1u << k;
     }
     world.Store(at + 12u, c.w | open << CHOICE_OPEN);
     uint sum = WaveActiveSum(rays), unused;
