@@ -189,6 +189,11 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Where in the picture the log says what light meets.
+pub(crate) fn ask(value: &str) -> Result<(), String> {
+    told::ask(value)
+}
+
 pub(crate) fn asks(value: &str) -> Option<bool> {
     ["off", "on"].iter().position(|v| *v == value).map(|v| v == 1)
 }
