@@ -544,6 +544,23 @@ mod tests {
         }
     }
 
+    /// What the card asks for before it takes a program, without a card: one register that no place in [`Kit::bindings`] names, and all of the light is refused.
+    #[test]
+    fn every_register_of_a_program_is_named_where_it_runs() {
+        let signatures: Vec<_> = Kit::ALL.iter().map(|kit| rootsig::build(&[(crate::render::desc::Stage::Compute, &kit.bindings())], false).unwrap().bytes).collect();
+        let mut missing = Vec::new();
+        for size in [Size::Usual, Size::Large] {
+            // (The rays' programs bring theirs.)
+            for (&program, kit) in Program::ALL.iter().filter_map(|p| Some((p, p.kit()?))) {
+                let of = rootsig::tests::unserved(program.code(size), &signatures[kit as usize]);
+                if !of.is_empty() {
+                    missing.push(format!("{size:?} {} at {kit:?}: {of:?}", program.name()));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "kind, space, first and last register: {}", missing.join("\n"));
+    }
+
     /// The whole of it, made by the card the tests draw with.
     #[test]
     #[ignore = "takes the driver half a minute the first time"]

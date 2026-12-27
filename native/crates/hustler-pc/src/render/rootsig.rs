@@ -614,6 +614,13 @@ pub(crate) mod tests {
             }
     }
 
+    /// What a program declares that a signature, by its bytes, does not serve.
+    pub(crate) fn unserved(code: &[u8], signature: &[u8]) -> Vec<(u32, u32, u32, u32)> {
+        let (params, samplers, _) = read_back(signature);
+        let fixed = |d: &(u32, u32, u32, u32)| d.0 == 1 && d.1 == 0 && (d.2..=d.3).all(|r| samplers.iter().any(|s| s.1 == r));
+        declared(code).into_iter().filter(|d| !fixed(d) && !params.iter().any(|p| serves(p, *d))).collect()
+    }
+
     /// The binding data of every program names every register the program declares, so that D3D12 takes the signature for it: what the
     /// making of a pipeline checks, for all of them and without a driver. Also says how much a signature has that its program does not declare.
     #[test]
