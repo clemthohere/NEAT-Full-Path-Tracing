@@ -28,7 +28,7 @@ This native program is based on Hustler and lives in [`native/`](native/README.m
 - **DLSS Ray Reconstruction on raw rays.** The shadows go to it without the console's blur passes in front, with or without path tracing.
 - **Leaves and fences with their real holes** in shadows and reflections. RTX cards from the 40 series on test them in
   hardware (opacity micromaps).
-- **Reflections of the real scene.** Mirrors and windows show real trees twice as far as the title does, and textures as sharp as the finished picture.
+- **Reflections of the real scene.** Mirrors and windows show real trees four times as far as the title does, and textures as sharp as the finished picture.
 - **Weather that works.** Rain falls, wets the ground and leaves puddles.
 - **An even pace.** Pipelines are compiled before play and kept, so new places do not stutter.
 
