@@ -761,7 +761,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     // beside. The hint its rays went by is that of all its tile, and would
     // show as a square ("mix" asks the same).
     uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
-    float shaded = lerp(1.0, SHADE, (here != NO_HINT ? smoothstep(0.03, 0.12, openThere(here)) : 0.0) * daylight());
+    float sky_ = here != NO_HINT ? openThere(here) : 0.0, outdoors = smoothstep(0.15, 0.4, sky_);
+    float shaded = lerp(1.0, SHADE, smoothstep(0.03, 0.12, sky_) * daylight());
     float tried = 0.0, sentFar = 0.0;
     float3 cut = 0.0;
     float3 sentWay = s.n, sentLight = 0.0, sentFace = -s.n;
@@ -817,8 +818,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
                 }
             }
         }
-        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came) * shadowing(s, d), 4.0 * top); away += dist; }
-        else if (kind == 3u) { other = bounded(hazed(d, dist, came) * shadowing(c, d), 4.0 * top); coatAway = dist; }
+        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(s, d), 4.0 * top); away += dist; }
+        else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * top); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
     }
@@ -1319,7 +1320,8 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 gSeed = hash32(index * 0x9e3779b1u + k) ^ hash32(gTick >> 10u); gDimension = 0u;
                 float3 to = all_ == 1u ? cosineSample(around, rnd2()) : normalize(reflect(way, n) + 0.05 * (float3(rnd2(), rnd()) - 0.5)), face;
                 if (!(dot(to, around) > 0.0)) continue;
-                float much = lum(follow(o, to, 0.0, all_ == 1u ? 0.12 : 0.0, away, face)) * gCam.exposure;
+                float3 came = follow(o, to, 0.0, all_ == 1u ? 0.12 : 0.0, away, face);
+                float much = lum(all_ == 1u ? came : hazed(to, away, came)) * gCam.exposure;
                 gSees = all_ == 1u ? LIGHT_SEES : MIRROR_SEES;
                 sum += much; none += away > 5000.0 ? 1u : 0u;
                 if (much > most) { most = much; d = to; far = away; }
