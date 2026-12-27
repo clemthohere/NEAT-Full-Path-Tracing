@@ -237,9 +237,9 @@ LookLeft = J
 LookRight = L
 ";
 
-/// What the launcher writes there: the prompts are keys, and the camera behind a car goes back only if the player asks for it.
+/// What the launcher writes there: the camera behind a car goes back only if the player asks for it.
 pub fn new_file() -> String {
-    DEFAULT_INI.replace("Prompts = auto", "Prompts = keys").replace("VehicleAutoCenter = auto", "VehicleAutoCenter = off")
+    DEFAULT_INI.replace("VehicleAutoCenter = auto", "VehicleAutoCenter = off")
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -659,7 +659,8 @@ mod tests {
     fn default_bindings_roundtrip_and_preserve_rockstar_pc_defaults() {
         let def = Bindings::default();
         let text = new_file();
-        assert!(text.contains("Prompts = keys"));
+        // (By the device used last: keys always would be wrong for a player with a pad.)
+        assert!(text.contains("Prompts = auto"));
         assert!(text.contains("KeyboardDriving = 1"));
         assert!(text.contains("VehicleAutoCenter = off"));
         assert!(text.contains("NativeActions = 1"));
