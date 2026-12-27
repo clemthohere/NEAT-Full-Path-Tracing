@@ -442,8 +442,14 @@ program of ours (`shaders/parts.hlsl`) makes four records of the one, and those 
 is, and no records are made (`can_be_over`). More than four parts (a picture of 7680 x 4320 without DLSS) are not made either: such a number goes as 65,535.
 
 The rays of the light that bounces were not among those programs at first. With the settings at their most there is a probe for every 8 x 8 pixels instead of
-every 16 x 16. At 3840 x 2160 their rays take 200,820 groups then, and the lower half of the picture had no light that bounces. (The word is for programs that read their
-group's number in x alone. `b48d48f8304e5bd3` reads y as well, where the card always writes one row, and has it too: `one_dimensional` in `lower.rs`.)
+every 16 x 16 or more, 129,600 at 3840 x 2160, and their rays take 200,820 groups then. (The word is for programs that read their group's number in x alone.
+`b48d48f8304e5bd3` reads y as well, where the card always writes one row, and has it too: `one_dimensional` in `lower.rs`.)
+
+That was not all: the title writes a ray as `number << 16 | probe`, so only 65,536 probes have a number. Those behind them got no light, and the lower half of the
+picture had none that bounces. No console has that quality. Where the picture that is drawn is so large that there would be more, they stand 16 pixels apart
+instead of 8 (`engine/small.rs`, `step_that_fits`): at 3840 x 2160 or 3440 x 1440 without DLSS, never up to 2560 x 1440. The ray's half of the word
+has nine free bits that could hold the rest of the probe's number, but both programs that write the list, those that trace it and some hundred that shade
+what was hit would have to know it.
 
 ### Tapes
 
