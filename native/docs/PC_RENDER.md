@@ -851,8 +851,9 @@ missing: of 254 pixels on the underside of a chrome tap that mirror one edge of 
 by which of the title's programs had shaded them. The title's smoothing hides it; Ray Reconstruction showed small black and white squares. The rays
 themselves are right. So while each pixel has a ray of its own, `rr_decode.hlsl` (`with_near_light`) looks for the mirrored place in the picture: what a ray
 met up to 1.5 m away (fading out from half of that) and is itself seen has its light from there. What is hidden behind something stays as it is unless it is
-nearly black against what is seen within 25 cm of it: then it has that light, from the same plane if there is one. The picture gets the difference, times what
-the surface mirrors, on surfaces up to a roughness of 0.2 to 0.3. Path traced light needs none of this. `set near_mirrors off` in a scene is the
+nearly black against what is seen within 25 cm of it: then it has that light, from the same plane if there is one. So has one that is much brighter than that, if
+some of the pixels around it that mirror the same place are black: the same quick means light some of a tub's rim twenty times too bright, but a lamp or a patch
+of sun has no black in it. The picture gets the difference, times what the surface mirrors, on surfaces up to a roughness of 0.2 to 0.3, metal up to 0.45 to 0.6. Path traced light needs none of this. `set near_mirrors off` in a scene is the
 title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows both.
 
 ### Haze in front of a surface
