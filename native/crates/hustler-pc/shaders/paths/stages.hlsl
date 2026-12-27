@@ -1766,7 +1766,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         float3 back;
         if (here != NO_HINT && cutKnown(here, back)) { lit += back; cameFrom(s.n, s.n, back); }
         shade_ = opened(int2(id.xy), s.n, wide, open);
-        shade_ = pow(max(shade_, 0.02), NARROW);
+        shade_ = pow(max(shade_, 0.02), s.person ? NARROW_SKIN : NARROW);
         float3 ahead = 0.0;
         [loop] for (uint k = 0; k < (o.thin > 0.0 ? 2u : 1u); k++)
         {

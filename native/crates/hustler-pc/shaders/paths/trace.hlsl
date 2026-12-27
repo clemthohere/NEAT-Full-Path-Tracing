@@ -24,12 +24,19 @@ cbuffer Settings : register(b0)
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
 #define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 #define AGED (tune & 32u)        // this light rested for a while just before: ticks do not say how old something is
+// What a scene can switch off, to compare ("PARTS" of render/paths.rs):
+#define SIGNS (tune & 64u)            // what glows is asked for directly, not only met by chance
+#define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
+#define SHADE (float((tune >> 8) & 255u) / 255.0)   // how much bounced light the shade outdoors gets, 1 as it is
+#define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but among plants and on persons
+#define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
+#define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
+#define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define SHADE 0.75            // how much light the shade outdoors gets, 1 as it is
-#define NARROW 0.55           // how much the title's own measure of narrow places counts, but among plants
+#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge

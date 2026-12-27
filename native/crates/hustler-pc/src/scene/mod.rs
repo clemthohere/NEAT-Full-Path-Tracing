@@ -710,7 +710,7 @@ impl Scene {
                                 FIRST_FRAMES => crate::render::rrhit::try_out(&value),
                                 MIRRORS_ASK => crate::render::paths::try_out(&value),
                                 ASK_LIGHT => crate::render::paths::ask(&value),
-                                _ => crate::settings::try_out(&key, &value),
+                                _ => crate::render::paths::try_part(&key, &value).unwrap_or_else(|| crate::settings::try_out(&key, &value)),
                             };
                             if let Err(why) = tried {
                                 return Some(End::Lost(format!("set {key} {value}: {why}")));
@@ -1455,6 +1455,9 @@ mod tests {
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == FIRST_FRAMES => crate::render::rrhit::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == MIRRORS_ASK => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if crate::render::paths::part(key, value).is_some() => {
+                        crate::render::paths::part(key, value).and_then(Result::err).map(|why| format!("{}: {key}: {why}", file.display()))
+                    }
                     Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == CALM_MIRRORS => crate::render::rrdecode::calm_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),

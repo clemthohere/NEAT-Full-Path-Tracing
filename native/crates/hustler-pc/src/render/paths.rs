@@ -191,6 +191,48 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
+/// are a share (0 to 1) and not on or off, and what they are for the player.
+const PARTS: [(&str, u32, bool, u32); 7] = [
+    ("path_signs", 1 << 6, false, 1),
+    ("path_glossy", 1 << 7, false, 1),
+    ("path_shade", 0xff << 8, true, 255),
+    ("path_narrow", 0xff << 16, true, 64),
+    ("path_through", 1 << 24, false, 1),
+    ("path_fine", 1 << 25, false, 1),
+    ("path_tinted", 1 << 26, false, 1),
+];
+
+const fn usual_parts() -> u32 {
+    let (mut all, mut i) = (0, 0);
+    while i < PARTS.len() {
+        all |= PARTS[i].3 << PARTS[i].1.trailing_zeros();
+        i += 1;
+    }
+    all
+}
+
+static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
+
+/// The bits of one of [`PARTS`] and what they become; none: there is no such part.
+pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>> {
+    let &(_, bits, share, usual) = PARTS.iter().find(|p| p.0 == key)?;
+    let n = match value {
+        "usual" => Some(usual),
+        _ if share => value.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v)).map(|v| (v * 255.0).round() as u32),
+        _ => asks(value).map(u32::from),
+    };
+    Some(n.map(|n| (bits, n << bits.trailing_zeros())).ok_or_else(|| format!("it is {} or usual", if share { "0 to 1" } else { "on, off" })))
+}
+
+pub(crate) fn try_part(key: &str, value: &str) -> Option<Result<(), String>> {
+    Some(part(key, value)?.map(|(bits, to)| {
+        // (Only the scene's thread sets them.)
+        TRIED.store(TRIED.load(Relaxed) & !bits | to, Relaxed);
+        tracing::info!("path tracing: {key} {value}");
+    }))
+}
+
 /// Where in the picture the log says what light meets.
 pub(crate) fn ask(value: &str) -> Result<(), String> {
     told::ask(value)
@@ -607,7 +649,7 @@ const WORDS: usize = 8;
 /// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them.
 fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
-    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED);
+    let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED);
     [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
 }
 
@@ -692,7 +734,17 @@ mod tests {
         let mut w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
         // (By which frame it is.)
         w[7] &= !AGED;
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN]);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN | usual_parts()]);
+        // The parts lie where the programs have them, and none over another or over the frame's own bits.
+        let mut all = MISTY | HALF | EARLY | SHOWN | OWN | AGED;
+        for (key, bits, share, _) in PARTS {
+            assert_eq!(all & bits, 0, "{key}");
+            all |= bits;
+            assert_eq!(bits.count_ones(), if share { 8 } else { 1 }, "{key}");
+        }
+        assert_eq!(part("path_shade", "0.75").unwrap().unwrap(), (0xff00, 191 << 8));
+        assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
+        assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
         assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");
