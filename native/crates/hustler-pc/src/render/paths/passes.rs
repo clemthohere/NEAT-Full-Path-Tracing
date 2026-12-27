@@ -239,14 +239,15 @@ fn state(device: &ID3D12Device, root: &ID3D12RootSignature, program: Program, si
     unsafe { device.CreateComputePipelineState(&desc) }.map_err(|e| format!("{}: {e}", program.name()))
 }
 
-/// What the rays go through, as addresses: the structures of what is far and near, and where in the pool their instances' triangles are. `near`: there
-/// is one of what is near.
+/// What the rays go through, as addresses: the structures of what is far and near and the one for rays to lamps, and where in the pool the triangles of
+/// the first two's instances are. `near`, `lamps`: there is one of what is near, and one for the lamps.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Scenes {
-    pub(crate) scenes: [u64; 2],
+    pub(crate) scenes: [u64; 3],
     pub(crate) places: [u64; 2],
     pub(crate) pool: u64,
     pub(crate) near: bool,
+    pub(crate) lamps: bool,
 }
 
 /// A list in which programs of ours run on their own root signature.
@@ -309,6 +310,7 @@ impl<'a> Run<'a> {
             list.SetComputeRootShaderResourceView(6, shifts);
             list.SetComputeRootShaderResourceView(7, scenes.scenes[1]);
             list.SetComputeRootUnorderedAccessView(8, scenes.places[1]);
+            list.SetComputeRootShaderResourceView(9, scenes.scenes[2]);
         }
         Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, full: groups(picture, 8) }
     }

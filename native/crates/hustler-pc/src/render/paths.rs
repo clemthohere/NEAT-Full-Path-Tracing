@@ -389,6 +389,8 @@ pub(crate) enum Role {
     SunLast,
     /// The lamps' shadows: has the view when the sun has none.
     LampShadows,
+    /// The rays of those: have the structure of what is near the camera in full.
+    LampRays,
     /// The last gather of the light, in its two kinds: before the first of them ours is made.
     GatherA,
     GatherB,
@@ -442,6 +444,7 @@ impl Role {
             // (The last of its eighteen kinds of tiles. Each writes tiles of its own: ours would be lost in those of a kind behind it.)
             0xabd7_a221_0689_8c66 => SunLast,
             0x559d_9f01_84e1_5fe3 => LampShadows,
+            0x96cc_b14e_f981_fd85 | 0x0e64_f14f_ae06_0d04 | 0xdbdb_f362_9872_7135 => LampRays,
             0x2dc3_64df_5d32_78b8 => GatherA,
             0x940c_2635_dc13_12f4 => GatherB,
             0x34fb_51b8_a031_2e82 => Light,
@@ -488,6 +491,30 @@ impl Role {
 /// The structures the engine's probes were traced through: what is far, made simply, then all that is near (0: none). The far one holds the near
 /// places too and counts only from where a ray leaves what is near (`farFrom` of `shaders/paths/trace.hlsl`).
 pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
+/// The one its rays to the lamps go through (0: nobody said), and the frame it was built in last. It has what is drawn within some 35 m of the
+/// camera, down to skirting boards and thresholds that the probes' near one lacks, its walls stop light from both sides, and panes are not in it.
+pub(super) static OF_LAMPS: AtomicU64 = AtomicU64::new(0);
+static OF_LAMPS_BUILT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// A structure of instances is built in this frame.
+pub(super) fn built(address: u64, frame: u64) {
+    if address == OF_LAMPS.load(Relaxed) {
+        OF_LAMPS_BUILT.store(frame, Relaxed);
+    }
+}
+
+/// The structure of the rays to the lamps, if it was built in this frame: what an older one names may be gone.
+pub(super) fn of_lamps(frame: u64) -> Option<u64> {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| at != 0 && OF_LAMPS_BUILT.load(Relaxed) == frame);
+    // (Each change is told, up to a few of them.)
+    let (before, now) = (SAID.load(Relaxed), u64::from(at.is_some()));
+    if before & 1 != now && before < 32 {
+        SAID.store((before & !1) + 2 + now, Relaxed);
+        tracing::info!("path tracing: rays to lamps go through the engine's own structure for them: {}", at.is_some());
+    }
+    at
+}
 
 /// The frame's switches (`tune` of `shaders/paths/trace.hlsl`).
 const MISTY: u32 = 1;
@@ -495,26 +522,27 @@ const HALF: u32 = 2;
 const EARLY: u32 = 4;
 const SHOWN: u32 = 8;
 const SPLITS: u32 = 16;
+const OWN: u32 = 32;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
 
 /// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
-/// built into the programs. `near`: there is a second structure.
-fn set(p: &Profile, cut: u32, near: bool) -> [u32; WORDS] {
+/// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them.
+fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
-    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(SPLIT.load(Relaxed), SPLITS);
+    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(SPLIT.load(Relaxed), SPLITS) | if_(lamps, OWN);
     [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.
-pub(super) fn words(near: bool) -> Option<[u32; WORDS]> {
-    Some(set(&profile()?, CUT.load(Relaxed), near))
+pub(super) fn words(scenes: &passes::Scenes) -> Option<[u32; WORDS]> {
+    Some(set(&profile()?, CUT.load(Relaxed), scenes.near, scenes.lamps))
 }
 
 /// The same for what glass or water mirrors: it comes before the frame's own light.
-pub(super) fn pane_words(near: bool) -> Option<[u32; WORDS]> {
-    let mut words = words(near)?;
+pub(super) fn pane_words(scenes: &passes::Scenes) -> Option<[u32; WORDS]> {
+    let mut words = words(scenes)?;
     words[7] |= EARLY;
     Some(words)
 }
@@ -565,9 +593,9 @@ mod tests {
 
     #[test]
     fn the_words_are_the_usual_ones() {
-        let w = set(&PROFILES[1], PROBES | REFLECTIONS, true);
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | SPLITS]);
-        assert_eq!(set(&PROFILES[0], 0, false)[7] & HALF, HALF);
+        let w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | SPLITS | OWN]);
+        assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");
         let block = text.split_once("cbuffer Settings").and_then(|(_, rest)| rest.split_once("};")).unwrap().0;

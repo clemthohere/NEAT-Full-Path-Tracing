@@ -903,7 +903,9 @@ came from, and a cache of light by place.
   them from behind (`fromBehind`), as the engine's own rays to its lamps do not. From outside panes stay solid. The glass of doors is not in the rays' scene at
   all where it was looked at. Left to itself the engine lets many lamps shine through walls and pillars into a room ("Lamps behind walls"); ours do not, and
   such a room is darker. The probes' structure also has blocks in windows and doors (mask 0x08), which keep what bounces out of
-  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). What
+  rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). Rays to lamps
+  go through the engine's own structure for them as well, within 30 m (`clearOfOwn`, `paths::of_lamps`): it has skirting boards, thresholds and the like that
+  the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
