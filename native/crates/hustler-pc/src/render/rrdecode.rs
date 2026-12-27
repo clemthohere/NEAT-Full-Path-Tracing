@@ -157,6 +157,33 @@ fn near_now() -> u32 {
     if wanted { NEAR.load(Relaxed) } else { 0 }
 }
 
+/// What rough walls mirror is what the rays of the pixels around brought, not one's own alone (`calm_mirrored` in the shader): the bits of its flags.
+const CALM_WALLS: u32 = 1 << 8;
+const CALM_GROUND: u32 = 1 << 9;
+static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS);
+
+/// What `set calm_mirrors` says: `on` as in play, on walls and ceilings; `all` on the ground too; `off` for the rays as they are.
+pub(crate) fn calm_mirrors(value: &str) -> Option<u32> {
+    match value {
+        "on" => Some(CALM_WALLS),
+        "all" => Some(CALM_WALLS | CALM_GROUND),
+        "off" => Some(0),
+        _ => None,
+    }
+}
+
+pub(crate) fn try_calm_mirrors(value: &str) -> Result<(), String> {
+    CALM.store(calm_mirrors(value).ok_or("it is on, all or off")?, Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: what rough walls mirror comes from the pixels around too: {value}");
+    Ok(())
+}
+
+fn calm_now() -> u32 {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    let wanted = *WANTED.get_or_init(|| std::env::var("LARP_CALM_MIRRORS").map_or(true, |v| v.trim() != "0"));
+    if wanted { CALM.load(Relaxed) } else { 0 }
+}
+
 /// The compiled pass: its root signature and pipeline state, made once on a
 /// thread of its own (the old renderer's way), so a first dispatch is not
 /// held by a compile. Until it is made the caller falls back to Super
@@ -612,7 +639,8 @@ pub(crate) fn record(
         | ((hit_filter() as u32) << 3)
         | (u32::from(spec_mv.is_some()) << 5)
         | (u32::from(extra.mirror && hit_bound) << 6)
-        | (u32::from(extra.light.is_some()) << 7);
+        | (u32::from(extra.light.is_some()) << 7)
+        | calm_now();
     // (A layer is given whole or not at all, and only against a depth: as [`super::rrhit::find`] left it.)
     let layers = if depth.is_some() {
         (u32::from(extra.water.is_some()))
@@ -769,6 +797,7 @@ mod tests {
     fn a_scene_says_how_near_a_mirrored_place_is() {
         assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
+        assert_eq!(["on", "all", "off", "1"].map(calm_mirrors), [Some(0x100), Some(0x300), Some(0), None]);
     }
 
     #[test]

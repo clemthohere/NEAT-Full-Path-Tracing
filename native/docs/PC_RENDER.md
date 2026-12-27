@@ -829,6 +829,19 @@ which never had that part of the mask, none did. So it has only the title's own 
 `docs/scenes/sparks-walk.txt` shows both). `set dots` in a scene turns the holding off or tries other numbers;
 `docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
 
+Without path traced light all of that is for the ground, and for walls only where what the rays brought is not at hand; otherwise the next one does it.
+
+### What rough walls mirror
+
+The picture has of a reflection's ray its light times what the surface mirrors: taken out of it (`tap-look`, a bathroom's wall, curtain and tiles), no speck is left
+and nothing else is missing. So `rr_decode.hlsl` (`calm_mirrored`) takes just that part and makes it anew from the rays of 48 pixels around, on walls and ceilings
+at any distance. Pixels beside each other mirror the same as long as they are closer together than the cone is wide into which the roughness spreads the light: they
+are looked for within 0.7 of that, at most a fortieth of the picture's height away, on the same plane and the less the more the normal is turned. Where all their
+light is from a few rays (fewer than eight of the same strength) it is held back, down to a grain nobody sees: spread out, one lone ray would draw a disc. Paint,
+lamps, signs and shadows are not touched. Of that bathroom's picture 1 in 68 specks is left on the wall, the cloth of the curtain has none, the window's sheen on the tiles is
+a gleam instead of a scatter of dots, and the picture is 1.5 % darker, most of it on metal rods beside the window. `set calm_mirrors off` in a scene leaves the
+rays as they are, `all` takes the ground in too, `LARP_CALM_MIRRORS=0` is off always; `docs/scenes/sparks-walk.txt` shows all of it.
+
 ### What smooth things mirror from near
 
 What a ray of the reflections meets is lit by quick means of the title's own. In a corner, a bathtub or behind a toilet's lid that light is often
