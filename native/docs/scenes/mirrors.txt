@@ -1,0 +1,33 @@
+# Small black and white squares on the chrome tap of a bathtub (Clem's picture of 27 December, the motel): what its rays meet close by is lit by quick means
+# of the title's own, which leave most of it black. In play what smooth things mirror from near has its light from the picture (shaders/rr_decode.hlsl,
+# with_near_light). As Clem played:
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   theirs, play             the title's light and ours in a still world. The tap at the lower left: its lower face mirrors the green edge of the tub evenly,
+#                            its upper face and its spout are not black; behind the toilet's lid the tiles mirror the lid, not a hole
+#   moving                   time runs
+#   paths                    path traced light: what all of it is to look like
+# To stay as they are from theirs to play: the walls, the curtain, the glints on the metal, the dark where things touch.
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+ready 60
+wait 3
+shot moving
+freeze on
+ready 60
+set near_mirrors off
+wait 4
+shot theirs
+set near_mirrors on
+wait 4
+shot play
+set path_tracing on
+ready 60
+wait 6
+shot paths
+set path_tracing off
