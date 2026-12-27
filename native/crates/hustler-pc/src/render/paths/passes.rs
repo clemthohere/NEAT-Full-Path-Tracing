@@ -547,6 +547,20 @@ mod tests {
         }
     }
 
+    /// A program that reads what its place does not name is refused, and all of the path traced light with it.
+    #[test]
+    fn every_program_finds_what_it_reads() {
+        let mut missing = Vec::new();
+        for size in [Size::Usual, Size::Large] {
+            for &program in Program::ALL {
+                let Some(kit) = program.kit() else { continue };
+                let unserved = rootsig::tests::unserved(crate::render::desc::Stage::Compute, &kit.bindings(), program.code(size));
+                missing.extend(unserved.iter().map(|d| format!("{} for {size:?} in {kit:?}: {d:?}", program.name())));
+            }
+        }
+        assert!(missing.is_empty(), "(kind, space, first, last) {}", missing.join("\n"));
+    }
+
     /// The whole of it, made by the card the tests draw with.
     #[test]
     #[ignore = "takes the driver half a minute the first time"]
