@@ -249,15 +249,13 @@ const CLOCK: usize = 0x0AB5_CDC0 + 0x10;
 /// Of each of [`LIGHT`]: what was written last, and what the engine had there.
 static LIT: Mutex<[[f32; 2]; LIGHT.len()]> = Mutex::new([[f32::NAN; 2]; LIGHT.len()]);
 
-/// How much day it is, 0 to 1: half an hour around sunrise, at 6, and sunset, at
-/// 20 o'clock. (When it went from 18 o'clock on, 19 was darker than midnight.)
+/// How much of [`LIGHT`] there is at that hour, 0 to 1. The sun is up from 6 to
+/// 18 o'clock. A clear sky is dark by 19:40, and there it is to end: later, rain
+/// would be lighter than a clear evening, and sooner, 19 was as dark as midnight.
 fn day(hour: i32, minute: i32) -> f32 {
-    let hours = hour as f32 + minute as f32 / 60.0;
-    let from = |at: f32| {
-        let t = (hours - at + 0.5).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    from(6.0) - from(20.0)
+    let from_noon = (hour as f32 + minute as f32 / 60.0 - 12.0).abs();
+    let t = ((8.0 - from_noon) / (4.0 / 3.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// How far the sky is closed, 1 in rain, less while the weather changes; and how
@@ -1893,7 +1891,10 @@ mod tests {
 
     #[test]
     fn the_day_begins_and_ends() {
-        assert_eq!([(0, 0), (5, 30), (6, 0), (6, 30), (19, 30), (20, 0), (20, 30), (23, 59)].map(|(h, m)| day(h, m)), [0.0, 0.0, 0.5, 1.0, 1.0, 0.5, 0.0, 0.0]);
+        let near = |h: i32, m: i32, wanted: f32| assert!((day(h, m) - wanted).abs() < 1e-3, "{h}:{m:02}: {}, not {wanted}", day(h, m));
+        for (h, m, wanted) in [(0, 0, 0.0), (4, 0, 0.0), (4, 40, 0.5), (5, 20, 1.0), (12, 0, 1.0), (18, 40, 1.0), (19, 0, 0.844), (19, 20, 0.5), (20, 0, 0.0), (23, 59, 0.0)] {
+            near(h, m, wanted);
+        }
     }
 
     #[test]
