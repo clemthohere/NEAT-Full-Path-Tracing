@@ -15,13 +15,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 /// The mouse's buttons, as virtual keys.
 pub(crate) const MOUSE: Keys = Keys([1 << 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 6, 0, 0, 0]);
-/// The keys the game may be given: of Shift, Ctrl and Alt the side, never the key without one. F7, F9 and F10 are not among them, which are the
-/// program's own (first person, the figures' panel, the settings).
+/// F7, F9 and F10 are the program's own (first person, the figures' panel, the settings).
+pub(crate) const fn is_ours(vk: u8) -> bool {
+    matches!(vk, 0x76 | 0x78 | 0x79)
+}
+
+/// The keys the game may be given: of Shift, Ctrl and Alt the side, never the key without one, and none of ours.
 const GAME_KEYS: Keys = {
     let mut keys = MOUSE;
     let mut vk = 0x08;
     while vk < 0xFF {
-        if !matches!(vk, 0x10..=0x12 | 0x76 | 0x78 | 0x79) {
+        if !matches!(vk, 0x10..=0x12) && !is_ours(vk) {
             keys.insert(vk);
         }
         vk += 1;

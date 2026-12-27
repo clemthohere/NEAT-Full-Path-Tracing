@@ -1847,6 +1847,9 @@ pub fn set_binding(control_key: &str, vk: Option<u8>) -> Result<PathBuf, String>
         .find(|m| m.key.eq_ignore_ascii_case(control_key))
         .map_or(&[][..], |m| m.aliases);
     let val = vk.map_or_else(|| "none".to_owned(), vk_name);
+    if vk.is_some_and(keys::is_ours) {
+        return Err(format!("{val} is a key of this program's own, which the game never gets"));
+    }
     mutate_key(control_key, aliases, &val)
 }
 
@@ -3006,6 +3009,13 @@ mod tests {
             assert!(!parse(&custom).unwrap().auto_pad_layout, "{custom}");
             assert!(!parse(&format!("{custom}\nAutoPadLayout = 0")).unwrap().auto_pad_layout);
             assert!(parse(&format!("{custom}\nauto_pad_layout = 1")).unwrap().auto_pad_layout);
+        }
+    }
+
+    #[test]
+    fn a_key_of_our_own_cannot_be_given_to_the_game() {
+        for (vk, name) in [(0x76, "F7 "), (0x78, "F9 "), (0x79, "F10 ")] {
+            assert!(set_binding("X", Some(vk)).unwrap_err().starts_with(name));
         }
     }
 
