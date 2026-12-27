@@ -45,8 +45,10 @@ const GROUP: u32 = 8;
 const HEAPS: usize = 16;
 /// Views in a heap: the sixteen inputs (the three guides, the hit snapshot, the depth, the motion
 /// vectors, the water and glass layers with their rays, the picture, what the haze lets through and what the reflections' rays brought),
-/// then the six outputs, and a seventh while the light is path traced.
-const VIEWS: u32 = 23;
+/// then the six outputs, a seventh while the light is path traced, and last the two textures of [`Outputs::blocks`].
+const VIEWS: u32 = 25;
+const BLOCKS: usize = 23;
+const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_UINT];
 /// The inputs among them, and the words of the shader's constants.
 const INPUTS: usize = 16;
 /// Which of them is a volume.
@@ -62,6 +64,8 @@ const KEPT_SIZES: usize = 2;
 const SOURCE: &str = include_str!("../../shaders/rr_decode.hlsl");
 /// Its entry point and target, as the old renderer compiles it.
 const ENTRY: &str = "larp_rr_decode";
+/// What goes before it where the reflections' light is calmed ([`calm_now`]): the light of blocks of pixels.
+const BLOCKS_ENTRY: &str = "larp_rr_blocks";
 const TARGET: &str = "cs_5_1";
 
 /// Hit-distance filter mode (`LARP_RR_HIT_FILTER=bilateral3|nearest|legacy`),
@@ -191,6 +195,8 @@ fn calm_now() -> u32 {
 struct Pass {
     root: ID3D12RootSignature,
     pso: ID3D12PipelineState,
+    /// [`BLOCKS_ENTRY`], under the same signature.
+    blocks: ID3D12PipelineState,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -305,7 +311,7 @@ impl RecordError {
 
 /// The root signature ([`ROOT`] in the old renderer, widened as
 /// LarpSandwich Native's `guides.hlsl` widens it, and by four words and a view for the haze): [`WORDS`] root constants
-/// at `b0`, one table of SRV `t0..t15` and UAV `u0..u5`. `paths`: `u6` too, and at `u7` the buffer of the
+/// at `b0`, one table of SRV `t0..t15`, UAV `u0..u5` and at [`BLOCKS`] `u8..u9`. `paths`: `u6` too, and at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
     let ranges = [
@@ -325,6 +331,14 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
             Flags: D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
             OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
         },
+        D3D12_DESCRIPTOR_RANGE1 {
+            RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+            NumDescriptors: VIEWS - BLOCKS as u32,
+            BaseShaderRegister: 8,
+            RegisterSpace: 0,
+            Flags: D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
+            OffsetInDescriptorsFromTableStart: BLOCKS as u32,
+        },
     ];
     let parameters = [
         D3D12_ROOT_PARAMETER1 {
@@ -337,7 +351,7 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
         D3D12_ROOT_PARAMETER1 {
             ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
             Anonymous: D3D12_ROOT_PARAMETER1_0 {
-                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 { NumDescriptorRanges: 2, pDescriptorRanges: ranges.as_ptr() },
+                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE1 { NumDescriptorRanges: ranges.len() as u32, pDescriptorRanges: ranges.as_ptr() },
             },
             ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
         },
@@ -373,15 +387,14 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
 
 fn make(source: &str, entry: &'static str, paths: bool) -> Option<Pass> {
     let device = super::card::get()?.device.clone();
-    let code = match hlsl::compile(source, entry, TARGET) {
-        Ok(code) => code,
+    let codes = match hlsl::compile(source, entry, TARGET).and_then(|code| Ok([code, hlsl::compile(SOURCE, BLOCKS_ENTRY, TARGET)?])) {
+        Ok(codes) => codes,
         Err(why) => {
             tracing::warn!(why, "DLSS Ray Reconstruction: the guide decode shader did not compile");
             return None;
         }
     };
-    let made = (|| -> Result<Pass, String> {
-        let root = root_signature(&device, paths)?;
+    let program = |root: &ID3D12RootSignature, code: &[u8]| -> Result<ID3D12PipelineState, String> {
         let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::ManuallyDrop::new(Some(root.clone())),
             CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
@@ -391,8 +404,9 @@ fn make(source: &str, entry: &'static str, paths: bool) -> Option<Pass> {
         let pso = unsafe { device.CreateComputePipelineState(&desc) }.map_err(err("the guide decode program"))?;
         // SAFETY: the pipeline took its own reference; ours is given back.
         unsafe { std::mem::ManuallyDrop::drop(&mut desc.pRootSignature) };
-        Ok(Pass { root, pso })
-    })();
+        Ok(pso)
+    };
+    let made = root_signature(&device, paths).and_then(|root| Ok(Pass { pso: program(&root, &codes[0])?, blocks: program(&root, &codes[1])?, root }));
     match made {
         Ok(pass) => {
             tracing::info!(entry, "DLSS Ray Reconstruction: the guide decode pass is made");
@@ -418,6 +432,9 @@ pub(crate) struct Outputs {
     pub(crate) colour: ID3D12Resource,
     /// While the light is path traced: how quickly the denoiser is to follow it (R8).
     pub(crate) quick: Option<ID3D12Resource>,
+    /// What the reflections' rays brought to blocks of 4 x 4 and of 8 x 8 pixels side by side, and where those are (`keep_block` in the shader). Only
+    /// this pass writes and reads them: they stay in unordered access for good.
+    blocks: [ID3D12Resource; 2],
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -428,6 +445,10 @@ unsafe impl Sync for Outputs {}
 static OUTPUTS: Mutex<Vec<([u32; 2], Arc<Outputs>)>> = Mutex::new(Vec::new());
 
 fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, RecordError> {
+    texture(device, size, format, D3D12_BARRIER_LAYOUT_COMMON)
+}
+
+fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size[0]),
@@ -442,14 +463,14 @@ fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<
     };
     let device10 = device.cast::<ID3D12Device10>().map_err(|_| RecordError::Transient("the device is no ID3D12Device10"))?;
     let mut made: Option<ID3D12Resource> = None;
-    // SAFETY: a plain creation into our own out value; COMMON at home, as
-    // the caller's turns expect.
+    // SAFETY: a plain creation into our own out value; outputs are COMMON at
+    // home, as the caller's turns expect.
     let result = unsafe {
         device10.CreateCommittedResource3(
             &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
             D3D12_HEAP_FLAG_NONE,
             &desc,
-            D3D12_BARRIER_LAYOUT_COMMON,
+            home,
             None,
             None,
             None,
@@ -471,6 +492,8 @@ pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) ->
             return Ok(outs.clone());
         }
     }
+    // (Blocks of 4 x 4 pixels, an even number of them each way, and right of them half as many of 8 x 8.)
+    let blocks = [3 * size[0].div_ceil(8), 2 * size[1].div_ceil(8)];
     let outs = Arc::new(Outputs {
         albedo: output(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
         normal_roughness: output(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
@@ -479,6 +502,10 @@ pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) ->
         specular_mv: output(device, size, DXGI_FORMAT_R16G16_FLOAT)?,
         colour: output(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
         quick: if paths { Some(output(device, size, DXGI_FORMAT_R8_UNORM)?) } else { None },
+        blocks: [
+            texture(device, blocks, BLOCKS_FORMATS[0], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
+            texture(device, blocks, BLOCKS_FORMATS[1], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
+        ],
     });
     let mut kept = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, already)) = kept.iter().find(serves) {
@@ -594,6 +621,22 @@ pub(crate) struct Extra<'a> {
     pub haze: Option<(Input<'a>, Rule)>,
 }
 
+/// What programs of ours wrote so far is there for the next one, and it writes only once they have read.
+///
+/// # Safety
+/// `list` is open and ours.
+unsafe fn wait_for_blocks(list: &ID3D12GraphicsCommandList7) {
+    let wait = D3D12_GLOBAL_BARRIER {
+        SyncBefore: D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+        SyncAfter: D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+        AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+        AccessAfter: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+    };
+    let group = D3D12_BARRIER_GROUP { Type: D3D12_BARRIER_TYPE_GLOBAL, NumBarriers: 1, Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: &wait } };
+    // SAFETY: the caller's; the barrier lives for the call.
+    unsafe { list.Barrier(&[group]) };
+}
+
 /// Records the decode dispatch on `list`: the three guides bound, `depth`
 /// (where the shader reads it as a float) bound or a null view, and what
 /// [`extra`] has of the reflections (see the module's), with `colour` the
@@ -640,7 +683,10 @@ pub(crate) fn record(
         | (u32::from(spec_mv.is_some()) << 5)
         | (u32::from(extra.mirror && hit_bound) << 6)
         | (u32::from(extra.light.is_some()) << 7)
-        | calm_now();
+        // (Path traced light has a way of its own.)
+        | if paths.is_none() { calm_now() } else { 0 };
+    // What the shader asks for before it calms anything: distances, a depth and the light. The blocks are for that alone.
+    let calms = flags & (CALM_WALLS | CALM_GROUND) != 0 && flags & 0xc4 == 0xc4;
     // (A layer is given whole or not at all, and only against a depth: as [`super::rrhit::find`] left it.)
     let layers = if depth.is_some() {
         (u32::from(extra.water.is_some()))
@@ -725,24 +771,32 @@ pub(crate) fn record(
             (&outputs.specular_mv, DXGI_FORMAT_R16G16_FLOAT),
             (&outputs.colour, DXGI_FORMAT_R16G16B16A16_FLOAT),
         ];
-        for (i, (out, format)) in outs.iter().chain(&quick).enumerate() {
+        let blocks = outputs.blocks.iter().zip(BLOCKS_FORMATS);
+        for (i, (out, format)) in outs.iter().chain(&quick).copied().enumerate().chain(blocks.enumerate().map(|(i, b)| (BLOCKS - INPUTS + i, b))) {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
-                Format: *format,
+                Format: format,
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                 Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
                     Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 },
                 },
             };
-            device.CreateUnorderedAccessView(Some(*out), None::<&ID3D12Resource>, Some(&desc), at(INPUTS + i));
+            device.CreateUnorderedAccessView(Some(out), None::<&ID3D12Resource>, Some(&desc), at(INPUTS + i));
         }
         list.SetDescriptorHeaps(&[Some(heap.clone())]);
         list.SetComputeRootSignature(&pass.root);
-        list.SetPipelineState(&pass.pso);
         list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
         list.SetComputeRootDescriptorTable(1, heap.GetGPUDescriptorHandleForHeapStart());
         if let Some((guides, ..)) = &paths {
             list.SetComputeRootUnorderedAccessView(2, guides.world.va);
         }
+        if calms {
+            // (The last picture may still read them.)
+            wait_for_blocks(list);
+            list.SetPipelineState(&pass.blocks);
+            list.Dispatch(size[0].div_ceil(8 * GROUP), size[1].div_ceil(8 * GROUP), 1);
+            wait_for_blocks(list);
+        }
+        list.SetPipelineState(&pass.pso);
         list.Dispatch(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
     }
     Ok(())
@@ -813,7 +867,7 @@ mod tests {
         #[cfg(windows)]
         {
             let of_paths = [Size::Usual, Size::Large].map(|s| (paths_source(s), PATHS_ENTRIES[s as usize]));
-            for (source, entry) in [(SOURCE, ENTRY)].into_iter().chain(of_paths.iter().map(|(s, e)| (&**s, *e))) {
+            for (source, entry) in [(SOURCE, ENTRY), (SOURCE, BLOCKS_ENTRY)].into_iter().chain(of_paths.iter().map(|(s, e)| (&**s, *e))) {
                 if let Err(why) = hlsl::compile(source, entry, TARGET) {
                     assert!(why.contains("d3dcompiler_47"), "{entry} failed for another reason: {why}");
                 }
