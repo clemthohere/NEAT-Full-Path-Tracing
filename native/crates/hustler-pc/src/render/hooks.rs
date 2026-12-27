@@ -41,6 +41,7 @@ use super::submit::Submission;
 use super::tokens::{Kept, Left};
 use super::turns::{Card, Turns};
 use super::views::TITLE;
+use crate::system::window;
 use crate::title::get;
 
 /// What we keep for a context of the engine's, for good.
@@ -222,13 +223,16 @@ fn park_ends(waiting: u64, frontend: bool, unchanged_for: Duration) -> bool {
 /// under a parked tick, and nothing new is asked for meanwhile, because nothing draws. The frontend
 /// byte is re-read each time round, as is the count; a count that does not change for [`PARK_STUCK`]
 /// gives the hold up instead of holding the title for ever.
-fn park_while_holding(first: u64) {
+///
+/// `goes_on` ([`window::goes_on`]) is called each time round: the engine ends the game when its first thread
+/// has not said for half a minute that it goes on, and thousands of pipelines may take longer than that.
+fn park_while_holding(first: u64, look: &dyn Fn() -> (u64, bool), goes_on: &dyn Fn()) {
     let (mut waiting, mut unchanged_since) = (first, Instant::now());
     loop {
         std::thread::sleep(PARK_POLL);
+        goes_on();
         let now = Instant::now();
-        let frontend = frontend_active();
-        let waiting_now = pipelines_waiting();
+        let (waiting_now, frontend) = look();
         if waiting_now != waiting {
             (waiting, unchanged_since) = (waiting_now, now);
         }
@@ -1380,7 +1384,7 @@ extern "system" fn ingame_tick(state: usize) -> usize {
         let _ = catch_unwind(AssertUnwindSafe(|| {
             let waiting = pipelines_waiting();
             if observe_hold(waiting, frontend_active(), Instant::now()) {
-                park_while_holding(waiting);
+                park_while_holding(waiting, &|| (pipelines_waiting(), frontend_active()), &window::goes_on);
             }
         }));
     }
@@ -1692,6 +1696,17 @@ mod tests {
         assert!(park_ends(0, true, Duration::ZERO), "drained");
         assert!(park_ends(3, false, Duration::ZERO), "off the frontend");
         assert!(park_ends(3, true, PARK_STUCK), "no progress for long enough");
+    }
+
+    #[test]
+    fn a_parked_tick_says_each_time_round_that_the_game_goes_on() {
+        let (rounds, said) = (Cell::new(0), Cell::new(0));
+        let look = || {
+            rounds.set(rounds.get() + 1);
+            (5 - rounds.get(), true)
+        };
+        park_while_holding(5, &look, &|| said.set(said.get() + 1));
+        assert_eq!((rounds.get(), said.get()), (5, 5));
     }
 
     #[test]

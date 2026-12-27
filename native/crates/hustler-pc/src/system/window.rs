@@ -68,6 +68,11 @@ pub(super) unsafe fn watched(base: usize) {
     let _ = GOES_ON.set(unsafe { std::mem::transmute::<usize, extern "C" fn()>(base + SAYS_SO) });
 }
 
+/// Says for the first thread that it goes on, where that one is held for a good reason. (It only notes the time.)
+pub(crate) fn goes_on() {
+    GOES_ON.get().inspect(|says| says());
+}
+
 fn ours() -> Option<HWND> {
     let window = WINDOW.load(Acquire);
     (window != 0).then_some(window as HWND)
@@ -464,7 +469,7 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
         // SAFETY: as above.
         WM_EXITSIZEMOVE => _ = unsafe { KillTimer(window, HELD) },
         WM_TIMER if wparam == HELD => {
-            GOES_ON.get().inspect(|says| says());
+            goes_on();
             return Some(0);
         }
         _ => {}

@@ -274,7 +274,7 @@ the rest of the screen; the two lie over the taskbar as long as the game is in f
 
 Another thread of the engine's ends the game when the first one has not come by for half a minute. Windows holds that thread for as long as a menu of the
 window is open or somebody holds its title or an edge. So none of the ways to such a menu opens one, and while the window is moved a timer says for the
-thread that it goes on.
+thread that it goes on. The renderer holds it too, in front of the title's first screens until the pipelines that wait are made, and says the same meanwhile.
 
 Before the game's window there may be a small one, while graphics programs are compiled (PC_RENDER.md, "Pipelines before play"). It stays until the game's
 is in front.
