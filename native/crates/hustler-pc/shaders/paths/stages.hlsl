@@ -829,7 +829,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(s, d), 4.0 * top); away += dist; }
         else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * top); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
-        else { other = bounded(came * (z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
+        else { other = bounded(came * (z < 150.0 && !o.cloth && !o.sheet ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
     light /= float(many); gleam /= float(many); away /= float(many);
@@ -1241,12 +1241,12 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     float3 from = startOf(outer, p, facing_, back, z);
     float under = 0.02 + 0.0014 * z, deep = -1.0;
-    bool leaf = false, person = outer.person;
-    [unroll] for (uint l = 0; l < 9u; l++) leaf = leaf || gsLeaf[l];
+    bool leaf = false, sheet = false, person = outer.person;
+    [unroll] for (uint l = 0; l < 9u; l++) { leaf = leaf || gsLeaf[l]; sheet = sheet || gsSheet[l]; }
     // As in "place": what lets light through is asked for its lamps behind too.
     bool coat = (g.w >> 31) != 0u && !person;
     leaf = leaf && !person && !coat;
-    bool two = leaf || (!person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(world.Load(stuffAt(index)) & STUFF_VELVET)) && thinEnough(thinAt(index)));
+    bool two = leaf || (sheet && !person && !coat) || (!person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(world.Load(stuffAt(index)) & STUFF_VELVET)) && thinEnough(thinAt(index)));
     float2 inTile = (float2(id.xy & 7u) + 0.5) / 8.0 - 0.5;
     int2 step_ = int2(inTile.x < 0.0 ? -1 : 1, inTile.y < 0.0 ? -1 : 1);
     inTile = abs(inTile);
@@ -1367,7 +1367,8 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             // (What is thin has those behind it as well.)
             float back_ = 0.02 + 0.0014 * z, deep = back_;
             float3 front = o;
-            uint sides = !outer.person && thinEnough(thinAt(index)) ? 2u : 1u;
+            uint had = world.Load(OFF_LEAF + ((at.y >> 3) * ((gFull.x + 7u) >> 3) + (at.x >> 3)) * 4u);
+            uint sides = !outer.person && (thinEnough(thinAt(index)) || (had && !(had & 1u) && gTick - (had >> 1) < 4u)) ? 2u : 1u;
             if (sides > 1u) deep = behindThin(p, around, back_);
             [loop] for (uint i = 0; i < gCount * sides; i++)
             {

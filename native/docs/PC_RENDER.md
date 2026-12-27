@@ -861,6 +861,11 @@ with `without_dot` alone, a window's 0.75 instead of 0.55, a red light's at 10 m
 that few rays find for dots. `docs/scenes/wet-walk.txt` is for the real one. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground
 to `without_dot`, `LARP_CALM_MIRRORS=0` is off always.
 
+On that street by night it also brought some 20 red dots back (`dots.txt`: 1 and 0 before, 23 and 24 with it): each pixel near a stray ray gets a part of it, and two such
+rays were enough to be let through. So `without_dot` has the last word on all ground now, at any distance, and holds what is calmed to three times the mean around it
+without the two brightest pixels. On made-up streets of four roughnesses near by that leaves 20 to 96 bright dots where the calming alone had 465 to 860 and
+`without_dot` alone 194 to 1420, with streaks as bright as with `without_dot` alone or brighter. The light a surface has without its rays is never held there.
+
 ### What smooth things mirror from near
 
 What a ray of the reflections meets is lit by quick means of the title's own. In a corner, a bathtub or behind a toilet's lid that light is often
@@ -962,7 +967,12 @@ came from, and a cache of light by place.
   the structures have the wall some centimetres farther into the room than the picture, even that began inside of it. So the picture has a say first: a ray that
   goes into a surface that is seen within its first 8 cm is stopped, and costs no other ray (`intoSeen`). To a lamp
   behind something thin the ray leaves 10 cm behind it, as the engine's do, for a curtain's own folds stand in the way right there, unless a wall is on that
-  stretch (`behindThin`). What
+  stretch (`behindThin`).
+  Carpets and some cloth have a material like that of leaves: light comes through. They were taken for plants, whose rays begin farther out because of
+  the grass around, and that was behind the wall: the thin line along its foot stayed lit. What the rays' scene knows as solid and without holes is such a
+  sheet and no plant (`Outer.solid`, `gsSheet`): it has light from behind, and its rays begin as those of a wall. Thick curtains are cloth of a kind of its own in
+  the engine (19), and let light through by how thick they are, in a colour of their own: `cloth` (`gather.hlsl`) notes that rule from the engine's gather, and
+  `throughCloth` goes by it. Before, no light came through them. What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
