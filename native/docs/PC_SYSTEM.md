@@ -67,8 +67,8 @@ Whoever has it open just then is waited for, up to three seconds; if it cannot b
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
 about to make current, the first one included; one that only counts from the next start on goes in as the first had it. Some are ours: `frame_rate`
 also sets how long a frame takes (`render/frames.rs`), `display_mode` the window, `texture_detail`, `first_person` (F7), the people and cars in the
-streets, and the four effects of the screen that the engine has no setting for. The rest belong to things this program does not have yet: reflex,
-upscalers, frame generation, the high range. The log names those that are set.
+streets, and the four effects of the screen that the engine has no setting for. The rest belong to things this program does not have: Frame
+Warp, neural rendering, and two switches of the old one's Ray Reconstruction. The menu leaves them out, and the log names those that are set.
 
 One of the engine's is better than its own where the player says nothing, if the card has 16 GB: `imposter_quality` is `ultra`, so trees far off have finer
 leaves and twigs (465 MB on the card, no time that could be measured).

@@ -636,7 +636,8 @@ pub(crate) fn shown() -> Vec<Shown> {
 /// This program has nothing for it to change (yet).
 fn idle(of: &Setting) -> bool {
     use Target::*;
-    let later = [FrameWarp, NeuralRendering, NeuralRenderingScale];
+    // (Of the last two Ray Reconstruction only writes in the log how they stand: see `render::dlss::create`.)
+    let later = [FrameWarp, NeuralRendering, NeuralRenderingScale, RrRtBlend, RtUltra];
     // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
     // (`ray_reconstruction` and Beer RR do something now: with DLSS wanted, the guide decode, the title's camera
     // and the masks are handed to NGX Ray Reconstruction at a dispatch, in `render::dlss`, falling back to Super
@@ -1411,11 +1412,10 @@ mod tests {
     #[test]
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
-        let nothing = ["neural_rendering", "sync_interval"];
+        let nothing = ["neural_rendering", "sync_interval", "rr_rt_blend", "rt_ultra"];
         assert!(nothing.iter().all(|key| hidden.contains(key)) && !hidden.contains(&"dark_edges") && !hidden.contains(&"hdr") && !hidden.contains(&"hdr_tonemap") && !hidden.contains(&"hdr_paper_white"), "{hidden:?}");
-        // (Ray Reconstruction and the Beer RR keys do something now, with RR.
-        // No RR parameter at creation is theirs: see `render::dlss`.)
-        assert!(!hidden.contains(&"ray_reconstruction") && !hidden.contains(&"reflection_rays") && !hidden.contains(&"beer_rr") && !hidden.contains(&"rr_raw") && !hidden.contains(&"rr_rt_blend") && !hidden.contains(&"rt_ultra"), "{hidden:?}");
+        // (Ray Reconstruction, Beer RR and the raw reflections do something now.)
+        assert!(!hidden.contains(&"ray_reconstruction") && !hidden.contains(&"reflection_rays") && !hidden.contains(&"beer_rr") && !hidden.contains(&"rr_raw"), "{hidden:?}");
         // (Reflex does something now, live: see `render::reflex`.)
         assert!(!hidden.contains(&"reflex"), "{hidden:?}");
         // (Frame generation does something now, with Skodar: see `idle`.)
