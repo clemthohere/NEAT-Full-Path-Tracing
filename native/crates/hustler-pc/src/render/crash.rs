@@ -49,7 +49,9 @@ pub(super) fn mark(open: &mut Open, name: String) {
 
 /// The list is about to run.
 pub(super) fn sent(open: &mut Open) {
-    if on() {
+    // (With a card that is lost every fence says it is through. Then lists are begun anew that it stopped in, and their names have to stay.)
+    // SAFETY: a plain query.
+    if on() && super::card::get().is_none_or(|card| unsafe { card.device.GetDeviceRemovedReason() }.is_ok()) {
         lists().insert(open.list.as_raw() as usize, std::mem::take(&mut open.crumbs));
     }
 }
@@ -158,7 +160,12 @@ fn lists_of(device: &ID3D12Device) -> String {
             let history = std::slice::from_raw_parts(n.pCommandHistory, n.BreadcrumbCount as usize);
             let queue = n.pCommandQueue.as_ref().map_or(0, |q| q.as_raw() as usize);
             let _ = write!(text, "; on queue {queue:#x} ");
-            match n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize))).filter(|names| !names.is_empty()) {
+            let names = n.pCommandList.as_ref().and_then(|l| lists.get(&(l.as_raw() as usize))).filter(|names| !names.is_empty());
+            let marks = history.iter().filter(|op| **op == D3D12_AUTO_BREADCRUMB_OP_SETMARKER).count();
+            if let Some(names) = names.filter(|names| names.len() != marks) {
+                let _ = write!(text, "({} names for {marks} markers) ", names.len());
+            }
+            match names {
                 Some(names) if done != 0 => {
                     let _ = write!(text, "a list of the PC renderer stopped at command {done} of {}: {}", history.len(), at(history, names, done));
                 }
