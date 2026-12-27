@@ -1,0 +1,43 @@
+# What comes, goes or jumps while the picture moves: a drive down the street of the test route by day and at night, a turn on the spot, a walk with the
+# title's own camera, and a crowd seen from one place. One frame of several is kept, so each film lasts for the whole way (some 600 MB in all: delete them).
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+# Then tools/pops.py: drive.rays and night.rays with --view=-3,0,50, crowd.rays with --view=-6,0,50, turn.rays and walk.rays without. It says which of the
+# things that rays can hit came near the camera, went there, or made room for another one: there a shadow or a mirror image jumps.
+# To look at: shadows and trees that jump ahead of the camera, people and cars without a shadow, lamps that go on or off as they come nearer.
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+camera -663 -173.7 3.9 -3 0
+wait 15
+ready 60
+wait 3
+shot drive-start
+fly -663 -73.7 3.9 -3 0 6
+film drive 100 5
+wait 1
+camera -663 -120 3.9 -3 0
+wait 4
+fly -663 -120 3.9 -3 180 1.5
+film turn 60 2
+set crowd_density 150%
+set traffic_density 150%
+camera -652.87 -185.7 3.9 -6 0
+wait 40
+ready 60
+shot crowd
+film crowd 90 4
+camera off
+wait 3
+stick l 0 1
+wait 1
+film walk 80 5
+stick l 0 0
+go street -652.87 -182.82 2.39 0
+clock 22:00
+camera -663 -173.7 3.9 -3 0
+wait 20
+ready 60
+shot night-start
+fly -663 -73.7 3.9 -3 0 6
+film night 100 5
+camera off
