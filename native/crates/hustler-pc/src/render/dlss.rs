@@ -894,7 +894,11 @@ const MAX_TILES: i32 = 256;
 /// performance 1/3 (`larp-game`'s choices, whose values are the scales). None set: the title's own two thirds, as DLSS had it
 /// before the modes were wired.
 fn wanted_scale() -> f64 {
-    match crate::settings::wanted(Target::UpscalerScale) {
+    scale_of(crate::settings::wanted(Target::UpscalerScale))
+}
+
+fn scale_of(said: Option<f64>) -> f64 {
+    match said {
         Some(scale) if scale.is_finite() && (0.2..=1.0).contains(&scale) => scale,
         _ => 2.0 / 3.0,
     }
@@ -2018,6 +2022,13 @@ mod tests {
                 assert!([(rw - 1) / GRID, (rh - 1) / GRID].iter().all(|&t| t < MAX_TILES), "{w}x{h} at {scale}: {rw}x{rh}");
             }
         }
+    }
+
+    #[test]
+    fn the_mode_the_menu_names_where_none_is_chosen_is_the_one_that_is_drawn() {
+        let mode = larp_game::settings::SETTINGS.iter().find(|s| s.target == Target::UpscalerScale).unwrap();
+        let named = mode.choices.iter().find(|c| Some(c.text) == mode.target.layer_default()).unwrap();
+        assert_eq!((named.value, scale_of(Some(0.5)), scale_of(Some(7.0))), (scale_of(None), 0.5, scale_of(None)));
     }
 
     #[test]

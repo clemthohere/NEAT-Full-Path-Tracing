@@ -338,7 +338,7 @@ const CONCRETE_TITLE_DEFAULTS: Record<string, string> = {
   frame_rate: '30',
   path_tracing: 'off',
   upscaler: 'dlss',
-  upscaler_mode: 'performance',
+  upscaler_mode: 'quality',
   upscaler_sharpening: '0.2',
   ray_reconstruction: 'on',
   rr_raw: 'on',
@@ -1174,8 +1174,8 @@ function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const def = definitions.get('upscaler_mode')
   const choices = choicesFor('upscaler_mode', def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'])
   const raw = settingValue('upscaler_mode')
-  // Unset/'default' is the engine's own scale: Quality (2/3) on Series X and Series S (dlss.rs default_scale).
-  const current = raw === 'default' ? 'performance' : raw
+  // Unset/'default' is the engine's own scale: Quality (2/3) on Series X and Series S (dlss.rs scale_of).
+  const current = raw === 'default' ? 'quality' : raw
   const opts: [string, string][] = choices.map(c => [c, formatChoiceLabel(c)] as [string, string])
   return `
     <div class="select-wrap">
