@@ -8,7 +8,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{
-    AtomicU8, AtomicU32, AtomicU64,
+    AtomicBool, AtomicU8, AtomicU32, AtomicU64,
     Ordering::{AcqRel, Acquire, Relaxed, SeqCst},
 };
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -31,6 +31,12 @@ pub(crate) const UNORDERED: u32 = 4;
 const PC_FLAGS: u32 = 0xf;
 /// Frames after which no list uses a texture that was let go.
 const FRAMES: u64 = 6;
+
+/// The same as `LARP_PC_RENDER_KEEP=<frames>` has it: whether a card that is lost was reading a picture that went is seen by keeping them longer.
+fn frames() -> u64 {
+    static ASKED: OnceLock<u64> = OnceLock::new();
+    *ASKED.get_or_init(|| std::env::var("LARP_PC_RENDER_KEEP").ok().and_then(|v| v.trim().parse().ok()).map_or(FRAMES, |n: u64| n.max(FRAMES)))
+}
 /// Of so many MiB made or given up in one frame the log hears.
 const MANY: u64 = 64;
 /// When so many bytes wait for their frames to pass, they go before the engine makes others ([`Textures::make_room`]).
@@ -199,6 +205,35 @@ pub(crate) struct Tex {
     pub(crate) in_place: Option<InPlace>,
     /// How the title lays it out in its memory (`D3D12_TEXTURE_LAYOUT`, its own numbers and all).
     pub(crate) laid: u32,
+}
+
+/// What textures of ours were made of that nobody keeps any more. The views that lists were given for one draw keep nothing and are not written over
+/// when it is done: until none of them shows it, it stays here ([`super::views::Views::frame`]). (A card that is told to read what is gone is lost.)
+static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
+/// Somebody looks after that. (Without views nothing shows a texture.)
+static LOOKED_AFTER: AtomicBool = AtomicBool::new(false);
+
+/// See [`LEFT`].
+pub(super) struct Left {
+    /// The texture's number.
+    pub(super) id: u32,
+    _resources: [Option<ID3D12Resource>; 3],
+}
+
+/// What there is of it by now, of the textures with these numbers.
+pub(super) fn left(which: impl Fn(u32) -> bool) -> Vec<Left> {
+    LOOKED_AFTER.store(true, Relaxed);
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |l| which(l.id)).collect()
+}
+
+impl Drop for Tex {
+    fn drop(&mut self) {
+        if LOOKED_AFTER.load(Relaxed) {
+            let [one, other] = &mut self.twins;
+            let left = Left { id: self.id, _resources: [Some(self.resource.clone()), one.take(), other.take()] };
+            LEFT.lock().unwrap_or_else(|e| e.into_inner()).push(left);
+        }
+    }
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -967,8 +1002,9 @@ impl Textures {
             }
         }
         let (count, bytes) = (went.len(), went.iter().map(|t| t.bytes).sum::<u64>());
-        // (Released outside the lock.)
+        // (Released outside the lock. Nothing shows them: whoever made room saw to that.)
         drop(went);
+        drop(left(|id| these.contains(&id)));
         tracing::info!(
             "PC renderer: pictures anew: {count} given up went before others are made, {} MiB (and {} are held), after {after:.1} + {:.1} ms",
             bytes >> 20,
@@ -1001,9 +1037,17 @@ impl Textures {
         let mut done = Vec::new();
         {
             let mut gone = self.gone.lock().unwrap_or_else(|e| e.into_inner());
-            while gone.front().is_some_and(|g| g.frame + FRAMES <= now) {
+            while gone.front().is_some_and(|g| g.frame + frames() <= now) {
                 done.extend(gone.pop_front());
             }
+        }
+        for Gone { frame, tex, .. } in &done {
+            super::crash::goes(tex.id, tex.bytes, || {
+                format!(
+                    "{}x{}x{} format {}, given up in frame {frame}, {} others keep it",
+                    tex.title.width, tex.title.height, tex.title.depth, tex.format, Arc::strong_count(tex) - 1
+                )
+            });
         }
         self.waiting.fetch_sub(done.iter().filter(|g| !g.held).map(|g| g.tex.bytes).sum(), Relaxed);
         self.tell_of_many(done.iter().map(|g| g.tex.bytes).sum());

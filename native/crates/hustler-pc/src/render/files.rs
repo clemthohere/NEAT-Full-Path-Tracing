@@ -431,6 +431,20 @@ struct Books {
     store: Store,
     /// Slots of handles that were given up, and in which frame.
     leaving: VecDeque<(u64, Vec<(u32, u32)>)>,
+    /// What was given up last, for the log: who asks for a view of it still.
+    gone: VecDeque<Gone>,
+}
+
+/// So many of those are remembered.
+const GONE: usize = 4096;
+
+struct Gone {
+    handle: u64,
+    frame: u64,
+    key: Key,
+    name: Option<Name>,
+    loaded: bool,
+    slots: usize,
 }
 
 fn record(all: &mut [(u16, Option<Box<Record>>)], handle: u64) -> Option<&mut Record> {
@@ -477,6 +491,10 @@ impl Books {
         if let (Some(name), Some(tex)) = (r.name, &r.latest) {
             self.store.leave(name, tex);
         }
+        if self.gone.len() == GONE {
+            self.gone.pop_front();
+        }
+        self.gone.push_back(Gone { handle, frame, key: r.key, name: r.name, loaded: r.loaded.is_some(), slots: r.slots.len() });
         if !r.slots.is_empty() {
             self.leaving.push_back((frame, r.slots.iter().map(|(&slot, &(turn, _))| (slot, turn)).collect()));
         }
@@ -559,6 +577,9 @@ pub(crate) struct Files {
     odd: Mutex<BTreeMap<&'static str, u64>>,
 }
 
+/// So many of a kind are said.
+const SAID: u64 = 8;
+
 /// A sum of bytes, to see whether they changed.
 fn sum(bytes: &[u8]) -> u64 {
     const ODD: u64 = 0x9e37_79b9_7f4a_7c15;
@@ -627,7 +648,7 @@ impl Files {
     pub(crate) fn new(device: &ID3D12Device) -> Result<Arc<Files>, String> {
         Ok(Arc::new(Files {
             card: Card::new(device)?,
-            books: Mutex::new(Books { all: Vec::new(), free: VecDeque::new(), plain: BTreeMap::new(), store: Store::default(), leaving: VecDeque::new() }),
+            books: Mutex::new(Books { all: Vec::new(), free: VecDeque::new(), plain: BTreeMap::new(), store: Store::default(), leaving: VecDeque::new(), gone: VecDeque::new() }),
             buffers: RwLock::default(),
             reading: AtomicUsize::new(0),
             blocks: Arc::default(),
@@ -652,7 +673,7 @@ impl Files {
         lock(&self.books)
     }
 
-    /// Counts something that should not be, and says the first of its kind whole.
+    /// Counts something that should not be, and says the first few of its kind whole.
     fn odd(&self, what: &'static str, whole: impl FnOnce() -> String) {
         let n = {
             let mut all = lock(&self.odd);
@@ -660,7 +681,7 @@ impl Files {
             *n += 1;
             *n
         };
-        if n <= 3 {
+        if n <= SAID {
             tracing::info!(what, "PC renderer: a file's texture: {}", whole());
         }
     }
@@ -1197,8 +1218,14 @@ impl Files {
         {
             let mut books = self.books();
             let Some(r) = books.get(handle) else {
+                let now = self.frame.load(Relaxed);
+                let was = books.gone.iter().rev().find(|g| g.handle == handle).map(|g| {
+                    let (what, name) = (&g.key[2..10], g.name.map(|n| (n.path, n.index, n.first)));
+                    format!("{what:?} of {name:?} (loaded whole: {}), given up {} frames ago by {} slots", g.loaded, now.wrapping_sub(g.frame), g.slots)
+                });
                 drop(books);
-                self.stale("a view", handle);
+                self.counts.stale.fetch_add(1, Relaxed);
+                self.odd("a view", || format!("slot {slot} is to show {handle:#x}, which there is not any more: {}", was.unwrap_or_else(|| "nobody remembers it".into())));
                 return Seen::Nothing;
             };
             if r.slots.len() >= r.look_at {

@@ -4,6 +4,7 @@
 //   dxc -T cs_6_6 -E corners -Fo rays_corners.dxil rays.hlsl
 //   dxc -T cs_6_6 -E positions -Fo rays_positions.dxil rays.hlsl
 //   dxc -T cs_6_6 -E instances -Fo rays_instances.dxil rays.hlsl
+//   dxc -T cs_6_6 -E more -Fo rays_more.dxil rays.hlsl
 //
 // `triangles`: packed triangles become the numbers of their corners, 16 bits each, three a triangle. A packed buffer begins with three words
 // (how many blocks, in bits 0 to 16; how many triangles are described; one more), then come four words a block, a word a triangle, and the
@@ -31,7 +32,11 @@
 // the number made of their records, and the double's address. What was found goes to `seen`: whose entry it is, and the record of the instance's first
 // geometry and one more, with bit 31 where the double was taken. A structure that moves has 3, or 4 when its micromaps are not right any more:
 // then only the double moves along, so every instance gets that, and those the micromaps are not for have them switched off.
-#define ROOT "RootConstants(num32BitConstants = 25, b0), SRV(t0), SRV(t1), UAV(u0), UAV(u1), SRV(t2), SRV(t3), UAV(u2)"
+//
+// `more`: what a second list of instances has and the first (`known`) has not goes behind that one, into the same structure. A thing is there
+// already if one stands at the same place, to the last bit: the two lists differ in how finely it is made. Things that belong to a lamp and do
+// not count for its light (the engine marks them in the numbers of their records) stay out of it: here they would count.
+#define ROOT "RootConstants(num32BitConstants = 25, b0), SRV(t0), SRV(t1), UAV(u0), UAV(u1), SRV(t2), SRV(t3), UAV(u2), SRV(t4)"
 
 ByteAddressBuffer from : register(t0);
 ByteAddressBuffer others : register(t1);
@@ -40,6 +45,7 @@ RWByteAddressBuffer beside : register(u1);
 ByteAddressBuffer leaves : register(t2);
 ByteAddressBuffer records : register(t3);
 RWByteAddressBuffer seen : register(u2);
+ByteAddressBuffer known : register(t4);
 
 cbuffer Unpacking : register(b0) {
     // Triangles, or corners.
@@ -193,6 +199,8 @@ cbuffer Finding : register(b0) {
     uint low, high, entries;
     // How many entries `leaves` has (0: there are no micromaps), and where the materials' records begin and end in `records`.
     uint leaves_all, records_at, records_end;
+    // `more`: how many instances the first list has, and where they begin in `known`.
+    uint before, known_at;
 };
 
 static const uint RECORD = 116;
@@ -235,15 +243,13 @@ uint4 double_of(uint n, uint place, uint4 words) {
     return words;
 }
 
-[RootSignature(ROOT)]
-[numthreads(64, 1, 1)]
-void instances(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= many) return;
+// An instance's description for the builder, and where its triangles are, behind the first list's. `out_`: it stays out of the structure.
+void put(uint which, bool out_) {
     // (Three rows of a matrix, two words of numbers and flags, the address of its structure.)
     uint4 d[4];
-    bool finite = true;
+    bool finite = !out_;
     for (uint i = 0; i < 4; ++i) {
-        d[i] = from.Load4(descriptions + 64 * id.x + 16 * i);
+        d[i] = from.Load4(descriptions + 64 * which + 16 * i);
         if (i < 3) finite = finite && all((d[i] & 0x7f800000) != 0x7f800000);
     }
     uint2 a = d[3].zw;
@@ -254,6 +260,58 @@ void instances(uint3 id : SV_DispatchThreadID) {
     if (leafy) place &= ~1u;
     if (place == NOBODY || !finite) d[3].zw = 0;
     else if (leafy) d[3] = double_of(n, place, d[3]);
-    for (uint j = 0; j < 4; ++j) beside.Store4(64 * id.x + 16 * j, d[j]);
-    if (answers != NOBODY) to.Store(answers + 4 * id.x, place == UNKEPT ? NOBODY : place);
+    for (uint j = 0; j < 4; ++j) beside.Store4(64 * (before + which) + 16 * j, d[j]);
+    if (answers != NOBODY) to.Store(answers + 4 * (before + which), place == UNKEPT ? NOBODY : place);
+}
+
+[RootSignature(ROOT)]
+[numthreads(64, 1, 1)]
+void instances(uint3 id : SV_DispatchThreadID) {
+    if (id.x < many) put(id.x, false);
+}
+
+// The most instances a second list may have (src/render/rays.rs, `MORE`), a third more places to find them by, and one group for all.
+#define MORE 3072
+#define PLACES 4096
+#define LANES 1024
+// By where they stand: an instance's number and one more (0: nobody). And a bit for each that the first list has.
+groupshared uint stand[PLACES], there[MORE / 32];
+
+uint3 stands_at(ByteAddressBuffer list, uint a) { return uint3(list.Load(a + 12), list.Load(a + 28), list.Load(a + 44)); }
+uint first_place(uint3 p) { return (p.x * 0x9e3779b1 ^ p.y * 0x85ebca77 ^ p.z * 0xc2b2ae3d) >> 20; }
+
+[RootSignature(ROOT)]
+[numthreads(LANES, 1, 1)]
+void more(uint lane : SV_GroupIndex) {
+    uint i, at;
+    for (i = lane; i < PLACES; i += LANES) stand[i] = 0;
+    if (lane < MORE / 32) there[lane] = 0;
+    GroupMemoryBarrierWithGroupSync();
+    uint count_ = min(many, MORE);
+    for (i = lane; i < count_; i += LANES) {
+        at = first_place(stands_at(from, descriptions + 64 * i));
+        for (uint n = 0; n < PLACES; ++n) {
+            uint was;
+            InterlockedCompareExchange(stand[at], 0, i + 1, was);
+            if (was == 0) break;
+            at = (at + 1) % PLACES;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (i = lane; i < before; i += LANES) {
+        uint3 p = stands_at(known, known_at + 64 * i);
+        at = first_place(p);
+        for (uint n = 0; n < PLACES; ++n) {
+            uint e = stand[at];
+            if (e == 0) break;
+            if (all(stands_at(from, descriptions + 64 * (e - 1)) == p)) InterlockedOr(there[(e - 1) / 32], 1u << ((e - 1) % 32));
+            at = (at + 1) % PLACES;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (i = lane; i < many; i += LANES) {
+        // (The record's number has 14 bits. Above it stands whose it is.)
+        bool own = (from.Load(descriptions + 64 * i + 52) & 0xffc000) != 0;
+        put(i, own || i >= MORE || (there[i / 32] >> (i % 32) & 1) != 0);
+    }
 }

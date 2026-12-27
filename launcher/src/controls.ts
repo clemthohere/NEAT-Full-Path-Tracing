@@ -190,6 +190,30 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'steadyLight',
+    label: 'Steady light in the shade',
+    description: "Light beside poles, window frames and curtains keeps still. Off: the game's own way, which flickers there.",
+    control: 'toggle',
+  },
+  {
+    key: 'hairNoise',
+    label: 'Clean hair',
+    description: "Hair without a net of small squares over it. Off: the game's own noise, which Ray Reconstruction enlarges.",
+    control: 'toggle',
+  },
+  {
+    key: 'hazeGuides',
+    label: 'Clean glass in haze',
+    description: 'Glass towers stay free of dark panes in dense haze. Off: Ray Reconstruction is not told of the haze.',
+    control: 'toggle',
+  },
+  {
+    key: 'nearMirrors',
+    label: 'Clean chrome',
+    description: 'Taps and other smooth things mirror what is close to them in its real light. Off: with small black and white squares.',
+    control: 'toggle',
+  },
+  {
     key: 'lampShadows',
     label: 'Lamp shadows',
     description: 'Every lamp throws shadows, so none shines through walls and pillars. Off: only the lamps that the game picks.',
@@ -579,8 +603,8 @@ export const sections: FieldSection[] = [
   {
     tab: 'upscaling',
     title: 'Ray Reconstruction',
-    words: 'Ray reconstruction denoiser dlss rr shadows reflections',
-    keys: ['ray_reconstruction', 'rrModel', 'rr_raw', 'reflection_rays', 'rawShadows', 'leafShadows'],
+    words: 'Ray reconstruction denoiser dlss rr shadows reflections flicker flashing light hair noise squares haze fog glass chrome tap mirror',
+    keys: ['ray_reconstruction', 'rrModel', 'rr_raw', 'reflection_rays', 'nearMirrors', 'rawShadows', 'leafShadows', 'steadyLight', 'hairNoise', 'hazeGuides'],
   },
   {
     tab: 'upscaling',

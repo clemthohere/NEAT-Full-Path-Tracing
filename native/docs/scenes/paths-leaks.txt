@@ -1,0 +1,46 @@
+# By which ways light comes into rooms that should not: the places where path traced light shows some, asked one after the other. Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+# The log says it: "what light bounces there", for eight places in each of the two parts of the picture that `set ask_light` names.
+#   ceiling      along both edges of the bathroom's ceiling, where it meets the walls
+#   window       the room's door, and the plate at its foot
+#   night-bath   the ledge behind the tub, and its image in the tiles at the left
+#   night-door   the room's door at night
+#   night-bed    the side of the bed beside the lamp, that had long dark spots where the light comes in flat
+#   night-strip  the carpet along the front wall, that a lamp outside lights as if the wall ended above it
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 24 178 65
+set ask_light 0.25,0.36,0.53,0.44;0.64,0.36,0.72,0.44
+wait 15
+ready 90
+wait 20
+shot ceiling
+camera -5367.92 3482.14 67.41 -5 328 65
+set ask_light 0.92,0.33,1,0.7;0.92,0.74,1,0.775
+wait 20
+shot window
+clock 22:00
+wait 25
+shot night-door
+set ask_light 0.49,0.8,0.53,0.83;0.41,0.775,0.44,0.8
+wait 15
+shot night-bed
+set ask_light 0.835,0.77,0.88,0.79;0.92,0.775,0.99,0.8
+wait 25
+shot night-strip
+camera -5371.75 3484.93 67.41 -9 178 65
+set ask_light 0.2,0.785,0.26,0.805;0.06,0.84,0.17,0.9
+wait 25
+shot night-bath
+set path_tracing off
+camera -5367.92 3482.14 67.41 -5 328 65
+clock 12:00
+wait 15
+shot off-window
+camera -5371.75 3484.93 67.41 24 178 65
+wait 10
+shot off-ceiling

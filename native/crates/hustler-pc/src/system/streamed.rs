@@ -6,6 +6,9 @@
 //!
 //! A chunk of up to 61,441 bytes takes slots of 4 KiB in a page it shares with others of its kind. A larger one takes whole pages, from an address
 //! that is a multiple of the next power of two: that makes it easy to find room and to join what comes back, and wastes nothing but addresses.
+//!
+//! What comes back while something is still being read into it, pages or slots, is nobody's until that has landed: else those bytes would lie over what
+//! the next one has there.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -256,6 +259,8 @@ impl Block {
 struct Shared {
     side: Side,
     used: u16,
+    /// Those of them that came back while something is still being read into them: nobody's, and nobody gets them yet.
+    late: u16,
 }
 
 struct Pool {
@@ -269,6 +274,8 @@ struct Pool {
     room: [[BTreeSet<u32>; SLOTS as usize + 1]; 2],
     /// Blocks that came back while something is still being read into them.
     landing: Vec<(u32, usize, u32)>,
+    /// The same of slots in shared pages: the page, and which.
+    late: Vec<(u32, u16)>,
     figures: Figures,
     /// Whether something is being read into these bytes.
     awaited: fn(usize, usize) -> bool,
@@ -297,6 +304,7 @@ impl Pool {
             shared: BTreeMap::new(),
             room: std::array::from_fn(|_| std::array::from_fn(|_| BTreeSet::new())),
             landing: Vec::new(),
+            late: Vec::new(),
             figures,
             awaited,
             refused_in_a_row: 0,
@@ -366,8 +374,25 @@ impl Pool {
         self.free.give(page, order);
     }
 
+    /// Whether something is being read into slots that lie in a row in a page.
+    fn is_late(&self, page: u32, slots: u16) -> bool {
+        slots != 0 && (self.awaited)(self.address(page) + slots.trailing_zeros() as usize * SLOT, slots.count_ones() as usize * SLOT)
+    }
+
     /// Those into which nothing is read any more.
     fn land(&mut self) {
+        let mut i = 0;
+        while i < self.late.len() {
+            let (page, slots) = self.late[i];
+            if self.is_late(page, slots) {
+                i += 1;
+                continue;
+            }
+            self.late.swap_remove(i);
+            if let Some(&Shared { side, used, late }) = self.shared.get(&page) {
+                self.share(page, Shared { side, used: used & !slots, late: late & !slots });
+            }
+        }
         let mut i = 0;
         while i < self.landing.len() {
             let (page, order, pages) = self.landing[i];
@@ -389,8 +414,9 @@ impl Pool {
     }
 
     /// Writes down which slots of a shared page are in use; none: the page goes back.
-    fn share(&mut self, page: u32, side: Side, used: u16) {
-        let room = &mut self.room[side as usize];
+    fn share(&mut self, page: u32, now: Shared) {
+        let used = now.used;
+        let room = &mut self.room[now.side as usize];
         if let Some(before) = self.shared.get(&page) {
             room[longest_run(before.used) as usize].remove(&page);
         }
@@ -399,21 +425,24 @@ impl Pool {
             self.give(page, 0, 1);
         } else {
             room[longest_run(used) as usize].insert(page);
-            self.shared.insert(page, Shared { side, used });
+            self.shared.insert(page, now);
         }
     }
 
     /// (`promised` bytes of the budget are for chunks still to come.)
     fn slots(&mut self, n: u32, side: Side, promised: u64) -> Option<usize> {
+        if !self.late.is_empty() {
+            self.land();
+        }
         // The lowest page with room for them.
         let page = (n..=SLOTS).filter_map(|run| self.room[side as usize][run as usize].first().copied()).min();
-        let (page, used) = match page {
-            Some(page) => (page, self.shared[&page].used),
+        let (page, before) = match page {
+            Some(page) => (page, self.shared[&page]),
             None if !self.allowed(PAGE as u64 + promised) => return None,
-            None => (self.take(0, 1)?, 0),
+            None => (self.take(0, 1)?, Shared { side, used: 0, late: 0 }),
         };
-        let slot = first_run(used, n)?;
-        self.share(page, side, used | mask(slot, n));
+        let slot = first_run(before.used, n)?;
+        self.share(page, Shared { used: before.used | mask(slot, n), ..before });
         Some(self.address(page) + slot as usize * SLOT)
     }
 
@@ -444,10 +473,10 @@ impl Pool {
         true
     }
 
-    /// Whether all of these slots of a page are in use.
+    /// Whether all of these slots of a page are somebody's.
     fn has(&self, page: u32, slots: u16) -> bool {
         let used = match self.shared.get(&page) {
-            Some(shared) => shared.used,
+            Some(shared) => shared.used & !shared.late,
             None => self.blocks.range(..=page).next_back().map_or(0, |(first, block)| block.slots_in(page - first)),
         };
         used & slots == slots
@@ -477,8 +506,15 @@ impl Pool {
             if !self.shared.contains_key(&page) {
                 self.split(page);
             }
-            if let Some(&Shared { side, used }) = self.shared.get(&page) {
-                self.share(page, side, used & !slots);
+            let late = self.is_late(page, slots);
+            if let Some(&before) = self.shared.get(&page) {
+                if late {
+                    self.counts.landed_late += 1;
+                    self.late.push((page, slots));
+                    self.shared.insert(page, Shared { late: before.late | slots, ..before });
+                } else {
+                    self.share(page, Shared { used: before.used & !slots, ..before });
+                }
             }
         }
     }
@@ -489,7 +525,11 @@ impl Pool {
         self.blocks.remove(&first);
         for i in 0..1 << block.order {
             // (Those at the end have no memory, and count for nothing.)
-            if i < block.pages() { self.share(first + i, block.side, block.slots_in(i)) } else { self.free.give(first + i, 0) }
+            if i < block.pages() {
+                self.share(first + i, Shared { side: block.side, used: block.slots_in(i), late: 0 });
+            } else {
+                self.free.give(first + i, 0);
+            }
         }
     }
 

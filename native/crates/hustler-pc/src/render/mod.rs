@@ -75,7 +75,7 @@ pub(crate) mod libraries;
 pub(crate) mod mapper;
 pub mod meshtrim;
 mod met;
-mod micromaps;
+pub(crate) mod micromaps;
 mod micromaps_bake;
 mod micromaps_work;
 pub(crate) mod mirror_leaves;
@@ -127,6 +127,7 @@ mod turns;
 mod written;
 pub(crate) mod views;
 mod waits;
+pub(crate) mod whole;
 #[cfg(test)]
 pub(crate) mod testgpu;
 #[cfg(test)]

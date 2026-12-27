@@ -36,12 +36,38 @@ def flashes(light: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return back.sum(0), back.max(0)
 
 
-def lists(path: pathlib.Path):
+def lists(path: pathlib.Path, notes: bool = False):
     data, at = path.read_bytes(), 0
     while at + 24 <= len(data):
         frame, to, size = struct.unpack_from("<QQQ", data, at)
-        yield frame, to, np.frombuffer(data, np.uint32, size // 4, at + 24).reshape(-1, 16)
+        # (An address this low is a note's kind: `Note` of pictures.rs.)
+        if (to < 16) == notes:
+            yield frame, to, np.frombuffer(data, np.uint64, 8, at + 24) if notes else np.frombuffer(data, np.uint32, size // 4, at + 24).reshape(-1, 16)
         at += 24 + size
+
+
+def told(path: pathlib.Path) -> None:
+    """The notes between the lists: where the materials' records were for the lists of instances and for the sun's rays, and which leaves had others."""
+    all_ = [(frame, kind, note.tolist()) for frame, kind, note in lists(path, True)]
+    if not all_:
+        return
+    # (Its first frame, counted as the lists are: they were recorded while the one before was shown. Older films do not say it.)
+    first = next((n[0] - 1 for _, kind, n in all_ if kind == 4), all_[0][0] + 1)
+    at = {n[0]: frame - first for frame, kind, n in all_ if kind == 1}
+    late = [frame - first for frame, kind, n in all_ if kind == 1 and n[1] != n[3]]
+    print(f"records of the materials: {len(at)} frames, in {len(set(late))} the last view was of others when the lists were recorded" + (f": {sorted(set(late))[:20]}" if late else ""))
+    rows, slots, wrong = {n[0]: n[3] for _, kind, n in all_ if kind == 1}, collections.defaultdict(set), set()
+    for frame, kind, n in all_:
+        if kind == 3:
+            slots[n[2]].add(n[1])
+            if rows.get(n[0], n[1]) != n[1]:
+                wrong.add(frame - first)
+    print(f"the sun's rays look in {', '.join(f'slot {s} ({len(a)} addresses)' for s, a in slots.items()) or 'nothing'}; elsewhere than the lists were made of: {sorted(wrong)[:20]}")
+    others = collections.defaultdict(list)
+    for _, kind, n in all_:
+        if kind == 2:
+            others[at.get(n[3], -1)].append(n)
+    print(f"moving leaves with other records than their micromaps' in {len(others)} frames" + "".join(f"; {f}: {len(v)}" for f, v in sorted(others.items())[:20]))
 
 
 def rays(path: pathlib.Path) -> None:
@@ -116,6 +142,7 @@ def main() -> None:
     beside = a.film.with_suffix(".rays")
     if beside.exists():
         rays(beside)
+        told(beside)
 
 
 if __name__ == "__main__":

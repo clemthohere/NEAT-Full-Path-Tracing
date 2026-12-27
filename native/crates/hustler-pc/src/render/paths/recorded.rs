@@ -55,6 +55,7 @@ impl Recorder {
                 Role::Materials => _ = self.beside_theirs(list, pipe, &world, own, &[(Materials, ONCE)]),
                 Role::Series => _ = self.beside_theirs(list, pipe, &world, own, &[(Series, ONCE)]),
                 Role::SunRays if !std::mem::replace(&mut self.done.noted, true) => _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]),
+                Role::LampRays => self.note_lamps(pipe),
                 Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)]),
                 Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)]),
                 Role::GatherA | Role::GatherB if !std::mem::replace(&mut self.done.gathered, true) => {
@@ -125,6 +126,8 @@ impl Recorder {
                 return;
             }
             Role::Haze => &[(FogLight, full), (AirKnown, ONCE)],
+            // (The volume is 120 x 68 for a picture of 1920 x 1088; past its edges the program returns at once.)
+            Role::HazeSlices => &[(FogSlices, [32, 18, 1])],
             Role::Light => &[(PutLight, full), (PutWaves, every(groups(picture, 16)))],
             Role::Matter => &[(Matter, full)],
             Role::Gleam => &[(PutGleam, full)],
@@ -170,8 +173,8 @@ impl Recorder {
     unsafe fn traced(&mut self, list: &List, world: &World, own: &Own, scenes: &Scenes, picture: [u32; 2], what: Frame) {
         let r = self.shared();
         let words = match what {
-            Frame::Light | Frame::Sun => paths::words(scenes.near),
-            Frame::Glass | Frame::Water => paths::pane_words(scenes.near),
+            Frame::Light | Frame::Sun => paths::words(scenes),
+            Frame::Glass | Frame::Water => paths::pane_words(scenes),
         };
         let Some(words) = words else { return };
         self.tracker.emit(list);
@@ -182,9 +185,10 @@ impl Recorder {
             let mut mark = |name: &'static str| {
                 self.mark(kind_of(name) | u64::from(unsorted) << 61, || if unsorted { format!("{name} (unsorted)") } else { name.to_owned() });
             };
-            let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.shifts_at(), &words, picture, unsorted, &mut mark);
+            let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.kinds_at(), &words, picture, unsorted, &mut mark);
             match what {
                 Frame::Light => {
+                    paths::made(crate::render::frames::now());
                     let run = run.light();
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);
@@ -215,6 +219,15 @@ impl Recorder {
         *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner) = at;
     }
 
+    /// The engine's rays to its lamps are traced next: through the structure at entry 3 of the second table.
+    unsafe fn note_lamps(&mut self, pipe: Pipe) {
+        // SAFETY: the caller's.
+        let at = unsafe { self.tables_now(pipe).and_then(|roots| roots.table_at(1)).and_then(|i| self.structure_named(1, i, 3)) };
+        if let Some(at) = at {
+            paths::OF_LAMPS.store(at, Relaxed);
+        }
+    }
+
     /// A structure of instances and where in the pool their triangles are, if it is built.
     fn scene_at(&self, at: u64) -> Option<(u64, u64)> {
         let r = self.shared();
@@ -228,7 +241,8 @@ impl Recorder {
         let far = self.scene_at(first)?;
         let near = self.scene_at(second);
         let other = near.unwrap_or(far);
-        Some(Scenes { scenes: [far.0, other.0], places: [far.1, other.1], pool: r.rays.pool(), near: near.is_some() })
+        let lamps = near.and_then(|(at, _)| paths::of_lamps(at, r.rays.now())).and_then(|at| self.scene_at(at)).map(|l| l.0);
+        Some(Scenes { scenes: [far.0, other.0, lamps.unwrap_or(other.0)], places: [far.1, other.1], pool: r.rays.pool(), near: near.is_some(), lamps: lamps.is_some() })
     }
 }
 

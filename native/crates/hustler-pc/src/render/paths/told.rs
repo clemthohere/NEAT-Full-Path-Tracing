@@ -1,5 +1,5 @@
 //! What the passes counted, now and then, for the log.
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -111,13 +111,37 @@ fn say(words: &[u32]) {
         rays = word(384),
         sky = word(388),
         looks = word(392),
+        // (What mirrors met, and how much of it the last picture showed.)
+        mirrored = ?[word(400), word(404)],
         cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
+    // The numbers of the engine's views it goes by, and since which tick (0: that is not said). Those from 606788 on were made for one draw and are
+    // anybody's some frames later (`stands` of `shaders/paths/trace.hlsl`).
+    tracing::info!(
+        tick = word(0),
+        records = ?[word(32), word(40)],
+        records_of_the_sun = ?[word(776), word(1024 + 592)],
+        materials = ?[word(976), word(944), word(952), word(960), word(968), word(1024 + 484), word(1024 + 568), word(2224)],
+        worn = ?[word(2240), word(2244), word(2248), word(2252), word(2256), word(2260)],
+        series = ?[word(2228), word(2232)],
+        trees = ?[word(2264), word(2268), word(2236)],
+        of_the_sun_and_lamps = ?[word(868), word(872)],
+        "path tracing: views of the engine's"
+    );
+    // (OFF_WRONG, by what each was to be: "looked" of `shaders/paths/trace.hlsl`; the kinds are those of `render/views.rs`.)
+    let wrong = ["records", "corners", "vertices", "normals", "cut", "colour", "row", "lamp", "list"].iter().enumerate().map(|(i, what)| (what, word(2368 + 8 * i), word(2372 + 8 * i)));
+    let wrong: Vec<String> = wrong.filter(|w| w.1 != 0).map(|(what, times, last)| format!("{times} as {what}, the last {} of kind {}", last & 0xff_ffff, last >> 24)).collect();
+    if !wrong.is_empty() {
+        tracing::info!(tick = word(0), wrong = ?wrong, "path tracing: views of another kind than they are read as");
+    }
+    if word(2368 + 72) != 0 {
+        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing without a list of corners");
+    }
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
-    let unknown: Vec<usize> = (0..512).filter(|n| word(PATH + 1088 + n / 32 * 4) >> (n % 32) & 1 != 0).collect();
+    let numbers = |at: usize| (0..512).filter(|n| word(at + n / 32 * 4) >> (n % 32) & 1 != 0).collect::<Vec<usize>>();
     // Of a kilometre of air, red, green and blue ("airKnown").
     let air = |at: usize| [word(at) as u16, (word(at) >> 16) as u16, word(at + 4) as u16].map(half);
     let taken: u32 = (0..32).map(|i| word(PATH + 4 * i).count_ones()).sum();
@@ -138,17 +162,27 @@ fn say(words: &[u32]) {
         water = ?[word(PATH + 460), word(PATH + 500)],
         air_near = ?air(2196),
         air_far = ?air(2208),
-        materials_without_a_rule = ?unknown,
+        materials_without_a_rule = ?numbers(PATH + 1088),
+        // (OFF_SHINES: in the last picture, where a mirror asked it.)
+        materials_that_shone = ?numbers(2304),
         "path tracing: what it found"
     );
     met(words);
 }
 
 /// Two parts of the picture, each from its left and upper edge to its right and lower one, as two words of two numbers of 16 bits: what light meets on
-/// its way to eight places in each is said with the rest. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
+/// its way to eight places in each is said with the rest, every other time to the brightest of some places around each. `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97`, in parts of the picture's width and height.
+/// A scene names others with `set ask_light`.
 pub(super) fn places() -> Option<[[u32; 2]; 2]> {
-    static ASKED: OnceLock<Option<[[u32; 2]; 2]>> = OnceLock::new();
-    *ASKED.get_or_init(|| parts(&std::env::var("LARP_PATH_ASK").ok()?))
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+static ASKED: LazyLock<Mutex<Option<[[u32; 2]; 2]>>> = LazyLock::new(|| Mutex::new(std::env::var("LARP_PATH_ASK").ok().and_then(|said| parts(&said))));
+
+pub(crate) fn ask(value: &str) -> Result<(), String> {
+    let asked = if value == "off" { None } else { Some(parts(value).ok_or("it is `off` or LEFT,TOP,RIGHT,BOTTOM;LEFT,TOP,RIGHT,BOTTOM in parts of the picture")?) };
+    *ASKED.lock().unwrap_or_else(PoisonError::into_inner) = asked;
+    Ok(())
 }
 
 fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
@@ -170,6 +204,40 @@ fn met(words: &[u32]) {
     // (OFF_MET of `shaders/paths/shared.hlsli` lies at 4096 here.)
     for row in words[1024..1024 + 16 * 16].chunks_exact(16) {
         let two = |i: usize| [half(row[i] as u16), half((row[i] >> 16) as u16)];
+        let all = row[0] >> 28 & 3;
+        if all != 0 {
+            let things = row[7..13].iter().filter(|t| *t >> 30 & 1 != 0).map(|t| {
+                let sees = |bit: u32, whom| if t >> bit & 1 != 0 { whom } else { "" };
+                let side = if t >> 29 & 1 != 0 { "front" } else { "back" };
+                format!("{:.3} m: {} {side} for{}{}{}", half(*t as u16), t >> 16 & 1023, sees(26, " mirrors"), sees(27, " light"), sees(28, " lamps"))
+            });
+            let ([away, far], [before, off], [share, _]) = (two(3), two(4), two(5));
+            tracing::info!(
+                at = ?[row[1] & 0xffff, row[1] >> 16],
+                from = ["all around", "where it mirrors", "a lamp"][all as usize - 1],
+                lamp = row[0] >> 8 & 255,
+                lamp_type = row[0] >> 4 & 15,
+                behind = row[0] >> 16 & 1,
+                found = row[0] >> 2 & 3,
+                gives = f32::from_bits(row[2]),
+                of_the_brightest = ?(all != 3).then_some(share),
+                ways_to_the_sky = ?(all != 3).then_some(row[5] >> 16),
+                // (Which lamp would give the most if nothing were in its way, and how much; 256 more: one behind something thin.)
+                brightest = ?(all == 3).then_some((row[5] >> 16, share)),
+                away,
+                far,
+                before,
+                off,
+                way = format_args!("{:#x}", row[6]),
+                light = ?colour(row[13]),
+                mirrored = ?(all == 2).then(|| colour(row[14])),
+                bounced = ?(all != 2).then(|| colour(row[14])),
+                picture = ?colour(row[15]),
+                meets = %things.collect::<Vec<_>>().join("; "),
+                "path tracing: what light bounces there"
+            );
+            continue;
+        }
         let ([away, far], [glass, solid]) = (two(3), two(4));
         let things = row[7..].chunks_exact(3).filter(|t| t[1] != 0).map(|t| {
             let side = if t[1] >> 30 & 1 != 0 { "far" } else if t[1] >> 31 != 0 { "front" } else { "back" };
@@ -177,8 +245,8 @@ fn met(words: &[u32]) {
         });
         tracing::info!(
             at = ?[row[1] & 0xffff, row[1] >> 16],
-            from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 0xffff == 255 => "no lamp", _ => "a lamp" },
-            lamp = row[0] >> 8,
+            from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 255 == 255 => "no lamp", _ => "a lamp" },
+            lamp = row[0] >> 8 & 0xff_ffff,
             lamp_type = row[0] >> 4 & 15,
             found = row[0] >> 2 & 3,
             would_give = f32::from_bits(row[2]),
@@ -192,6 +260,12 @@ fn met(words: &[u32]) {
             "path tracing: what light meets"
         );
     }
+}
+
+/// A colour as `pack9` of `shaders/paths/path.hlsl` packs it.
+fn colour(v: u32) -> [f32; 3] {
+    let scale = 2f32.powi((v >> 27) as i32 - 24);
+    [0, 9, 18].map(|by| (v >> by & 511) as f32 * scale)
 }
 
 /// A number of 16 bits as the programs pack it, none below nothing.

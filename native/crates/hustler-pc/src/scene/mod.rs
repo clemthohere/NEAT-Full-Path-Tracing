@@ -50,6 +50,8 @@ use world::{World, camera_away};
 /// A shot not written in this long loses the run: the presenter stopped
 /// presenting, or the picture was never read back.
 const SHOT_MOST_MS: u128 = 30_000;
+/// A film has one frame of so many at the least: with 120 frames it is over in time then, at 30 a second too.
+const FILM_EVERY: u32 = 6;
 /// No pipeline may be asked for in this long before the PC renderer counts as ready.
 const STILL_MS: u128 = 3_000;
 /// Ticks the player ped must be there, and then ticks of the world after
@@ -69,8 +71,8 @@ enum Step {
     Wait(u128),
     Ready(u128),
     Shot(String),
-    /// Every frame of a stretch, so many, none left out ([`crate::render::pictures`]).
-    Film(String, u32),
+    /// So many frames of a stretch, none left out, or one of so many of them ([`crate::render::pictures`]).
+    Film(String, u32, u32),
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
@@ -95,10 +97,18 @@ const MIRROR_TREES: &str = "mirror_trees";
 const TIMECYCLE: &str = "timecycle";
 const WET: &str = "wet";
 const DOTS: &str = "dots";
+const NEAR_MIRRORS: &str = "near_mirrors";
+const BRIGHT_MASK: &str = "bright_mask";
+const CALM_MIRRORS: &str = "calm_mirrors";
 const RAW_SHADOWS: &str = "raw_shadows";
+const LAMP_RAYS: &str = "lamp_rays";
+const CHECK: &str = "check";
 const STEADY_LIGHT: &str = "steady_light";
 const HAZE_GUIDES: &str = "haze_guides";
+const LEAF_RECORDS: &str = "leaf_records";
 const HAIR_NOISE: &str = "hair_noise";
+const MIRRORS_ASK: &str = "mirrors_ask_picture";
+const ASK_LIGHT: &str = "ask_light";
 
 /// The keys a scene can press, by name.
 const KEYS: [(&str, u8); 12] = [
@@ -232,12 +242,13 @@ fn step(words: &[&str]) -> Result<Step, String> {
             Ok(Step::Shot(name.into()))
         }
         "film" => match rest {
-            [name, frames] if word_name(name) => {
+            [name, frames, every @ ..] if word_name(name) && every.len() < 2 => {
                 let most = crate::render::pictures::FILM_MOST;
                 let frames = frames.parse().ok().filter(|n| (2..=most).contains(n)).ok_or_else(|| format!("film {name}: want 2 to {most} frames, not `{frames}`"))?;
-                Ok(Step::Film((*name).into(), frames))
+                let every = every.first().map_or(Some(1), |n| n.parse().ok()).filter(|n| (1..=FILM_EVERY).contains(n)).ok_or_else(|| format!("film {name}: want each frame or one of up to {FILM_EVERY}"))?;
+                Ok(Step::Film((*name).into(), frames, every))
             }
-            _ => Err("`film` takes NAME FRAMES".into()),
+            _ => Err("`film` takes NAME FRAMES [EVERY]".into()),
         },
         "freeze" => match rest {
             [] | ["on"] => Ok(Step::Freeze(true)),
@@ -320,7 +331,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
         }
         let at = |e: String| format!("line {}: {e}", n + 1);
         let step = step(&words).map_err(at)?;
-        if let Step::Shot(name) | Step::Film(name, _) = &step
+        if let Step::Shot(name) | Step::Film(name, ..) = &step
             && !names.insert(name.clone())
         {
             return Err(at(format!("a second shot named `{name}`")));
@@ -345,7 +356,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
 trait Pictures: Send {
     fn ask(&mut self, path: &Path);
     /// The same for a film of so many frames.
-    fn film(&mut self, path: &Path, frames: u32);
+    fn film(&mut self, path: &Path, frames: u32, every: u32);
     /// `None` while the picture is not written; then how it went, once.
     fn answer(&mut self, path: &Path) -> Option<Result<(), String>>;
     /// Wants the contact sheet that goes with a picture: files whose names begin with `path`.
@@ -362,8 +373,8 @@ impl Pictures for Screen {
         tracing::info!("scene: the picture will be of frame {frame}");
     }
 
-    fn film(&mut self, path: &Path, frames: u32) {
-        let first = crate::render::pictures::film(path, frames);
+    fn film(&mut self, path: &Path, frames: u32, every: u32) {
+        let first = crate::render::pictures::film(path, frames, every);
         tracing::info!("scene: the film will be of {frames} frames from {first} on");
     }
 
@@ -506,10 +517,17 @@ impl Scene {
             let _ = crate::engine::mirror_trees::try_out("default");
             let _ = crate::render::mirror_leaves::try_out("default");
             let _ = crate::render::rrdecode::try_out("off");
+            let _ = crate::render::rrdecode::try_near_mirrors("on");
+            let _ = crate::render::rrmask::try_out("off");
+            let _ = crate::render::rrdecode::try_calm_mirrors("on");
             let _ = crate::render::raw_shadows::try_out("on");
+            let _ = crate::render::views::structures::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
             let _ = crate::render::clear_air::try_out("on");
+            let _ = crate::render::micromaps::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
+            let _ = crate::render::paths::try_out("on");
+            let _ = crate::render::paths::ask("off");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
@@ -615,10 +633,18 @@ impl Scene {
                                 TIMECYCLE => crate::engine::timecycle::try_out(&value),
                                 WET => crate::engine::wet_ground::try_out(&value),
                                 DOTS => crate::render::rrdecode::try_out(&value),
+                                NEAR_MIRRORS => crate::render::rrdecode::try_near_mirrors(&value),
+                                BRIGHT_MASK => crate::render::rrmask::try_out(&value),
+                                CALM_MIRRORS => crate::render::rrdecode::try_calm_mirrors(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
+                                LAMP_RAYS => crate::render::views::structures::try_out(&value),
+                                CHECK => crate::render::whole::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
+                                LEAF_RECORDS => crate::render::micromaps::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
+                                MIRRORS_ASK => crate::render::paths::try_out(&value),
+                                ASK_LIGHT => crate::render::paths::ask(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
                             if let Err(why) = tried {
@@ -655,10 +681,10 @@ impl Scene {
                             self.hold.set_empty(on);
                             tracing::info!("scene: empty streets {on}, {}", stamp(frame));
                         }
-                        Step::Film(name, frames) => {
+                        Step::Film(name, frames, every) => {
                             let path = self.shots.join(format!("{name}.png"));
                             tracing::info!("scene: film {name} asked for, {}", stamp(frame));
-                            self.pictures.film(&path, frames);
+                            self.pictures.film(&path, frames, every);
                             self.doing = Doing::Film { name, path, since_ms: now };
                         }
                         Step::Shot(name) => {
@@ -876,7 +902,7 @@ mod tests {
             self.waited = 0;
         }
 
-        fn film(&mut self, path: &Path, _: u32) {
+        fn film(&mut self, path: &Path, _: u32, _: u32) {
             self.ask(path);
         }
 
@@ -1242,6 +1268,9 @@ mod tests {
             ("shot a\nfilm a 60", 2),
             ("film a", 1),
             ("film a 1000", 1),
+            ("film a 10 0", 1),
+            ("film a 10 7", 1),
+            ("film a 10 2 2", 1),
             ("jump 3", 1),
             ("freeze now", 1),
             ("empty yes", 1),
@@ -1280,9 +1309,17 @@ mod tests {
                     Step::Set(key, value) if key == TIMECYCLE => (!crate::engine::timecycle::can_be(value)).then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == CHECK => crate::render::whole::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == LAMP_RAYS => crate::render::views::structures::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == LEAF_RECORDS => crate::render::micromaps::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == MIRRORS_ASK => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == CALM_MIRRORS => crate::render::rrdecode::calm_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if key == NEAR_MIRRORS => crate::render::rrdecode::near_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),
                     _ => None,

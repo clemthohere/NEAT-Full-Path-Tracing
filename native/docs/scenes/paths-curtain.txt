@@ -1,0 +1,26 @@
+# A motel room's curtain with the street's lamps behind it, at night and at noon, with path tracing and without. Some two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+#   night        path traced; what lights the curtain's two halves is asked (`behind=1`: a lamp on its other side)
+#   night-plain  the same without path tracing
+#   noon, noon-plain
+clock 22:00
+weather sunny
+go room -5366.82 3487.82 65.85 119
+player hide
+camera -5367.92 3482.14 67.41 -5 328 65
+set path_tracing normal
+set ask_light 0.635,0.32,0.68,0.6;0.705,0.32,0.765,0.6
+ready 60
+wait 25
+shot night
+set path_tracing off
+wait 10
+shot night-plain
+clock 12:00
+ready 60
+wait 12
+shot noon-plain
+set path_tracing normal
+ready 60
+wait 15
+shot noon

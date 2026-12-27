@@ -1,0 +1,45 @@
+# The square steps where the lamps' light ends (steps-walk.txt has them in off-night-lamp-end): which part of the light makes them. The player walks to where they
+# are plain under the title's own camera (-walked), then a camera of the scene's own stands there and one thing after the other goes off, about a minute and a half.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# Runs beside the plain one: LARP_LAMP_SHADOWS=0 (the engine's choice of lamps), LARP_PC_RENDER_TITLES=1 (the translations), and
+# LARP_SCENE_SHEETS=lists with LARP_PC_RENDER_LOOK=<the lamps' passes> for what each pass left.
+# (Writing a picture holds the title up for a second or more, after which Ray Reconstruction begins anew: so there are seconds between any two of them.)
+clock 22:00
+weather sunny
+go lamp -5364.28 3483.23 65.85 119
+ready 60
+wait 6
+stick l 0 0.5
+wait 4
+stick l 0 0
+stick r 0.6 0
+wait 1
+stick r 0 0
+wait 5
+shot walked
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 4
+shot plain
+player hide
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 4
+shot alone
+set raw_shadows off
+wait 4
+shot raw-off
+set raw_shadows on
+set ray_reconstruction off
+wait 6
+shot rr-off
+set ray_reconstruction on
+wait 6
+set rt_dynamic_shadows off
+wait 5
+shot maps
+set rt_dynamic_shadows on
+wait 5
+shot again
+set path_tracing normal
+ready 60
+wait 6
+shot paths

@@ -60,7 +60,8 @@ impl Size {
         let glass = seen + 256 + n / 4 * 16 + 16384 * 16 + n / 4 * 3 + 49152 + 17664 + 133120;
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, end: sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8 }
+        let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 }
     }
 }
 
@@ -81,10 +82,14 @@ pub(crate) struct Areas {
     pub(crate) rise: u64,
     /// Water in front of the picture.
     pub(crate) sea: u64,
+    /// What the last picture showed, for mirrors.
+    pub(crate) shown: u64,
     pub(crate) end: u64,
 }
 
 const FACE: u64 = 65536;
+/// The cameras of this frame and the last one.
+pub(super) const CAMERAS: u64 = 128;
 /// The cells of the light cache, and how many of them get new light in a frame at most.
 const CELLS: u64 = 1 << 19;
 const CELLS_LIT: u64 = 1 << 17;
@@ -173,6 +178,24 @@ fn leaves_out() -> u32 {
 fn misty() -> u32 {
     static GIVEN: OnceLock<u32> = OnceLock::new();
     *GIVEN.get_or_init(|| if std::env::var("LARP_PATH_HAZE").is_ok_and(|v| v.trim() == "0") { 0 } else { MISTY })
+}
+
+/// Mirrors ask the last picture first, but where a scene says otherwise, to compare.
+static ASKED: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    ASKED.store(asks(value).ok_or("it is on or off")?, Relaxed);
+    tracing::info!("path tracing: mirrors ask the last picture: {value}");
+    Ok(())
+}
+
+/// Where in the picture the log says what light meets.
+pub(crate) fn ask(value: &str) -> Result<(), String> {
+    told::ask(value)
+}
+
+pub(crate) fn asks(value: &str) -> Option<bool> {
+    ["off", "on"].iter().position(|v| *v == value).map(|v| v == 1)
 }
 
 /// Whether the player wants it. Nothing here is asked for while they do not.
@@ -357,6 +380,8 @@ pub(crate) enum Role {
     SunLast,
     /// The lamps' shadows: has the view when the sun has none.
     LampShadows,
+    /// The rays of those: have the structure of what is near the camera in full.
+    LampRays,
     /// The last gather of the light, in its two kinds: before the first of them ours is made.
     GatherA,
     GatherB,
@@ -376,6 +401,8 @@ pub(crate) enum Role {
     MirrorTiles,
     /// The last pass over the lamps that shine in the haze.
     Haze,
+    /// The last of the passes that march through the haze: each fills the columns of its kind of tiles in the volume of the haze's light.
+    HazeSlices,
     /// The last pass over what glass and water mirror.
     Glass,
     Water,
@@ -410,6 +437,7 @@ impl Role {
             // (The last of its eighteen kinds of tiles. Each writes tiles of its own: ours would be lost in those of a kind behind it.)
             0xabd7_a221_0689_8c66 => SunLast,
             0x559d_9f01_84e1_5fe3 => LampShadows,
+            0x96cc_b14e_f981_fd85 | 0x0e64_f14f_ae06_0d04 | 0xdbdb_f362_9872_7135 => LampRays,
             0x2dc3_64df_5d32_78b8 => GatherA,
             0x940c_2635_dc13_12f4 => GatherB,
             0x34fb_51b8_a031_2e82 => Light,
@@ -421,6 +449,8 @@ impl Role {
             0xb538_852f_58c9_9307 => ProbePlaces,
             0x2cc4_c197_ee29_e291 => MirrorTiles,
             0x9c15_f00b_c280_65f6 => Haze,
+            // (Its kinds run from 31 down to this one, 0.)
+            0xc7fe_ccae_4e01_e454 => HazeSlices,
             0x3499_2f2b_65a7_89a5 => Glass,
             0x9a33_a94e_2820_9a2f => Water,
             0x39f0_e9ae_b156_a61c
@@ -456,29 +486,98 @@ impl Role {
 /// The structures the engine's probes were traced through: what is far, made simply, then all that is near (0: none). The far one holds the near
 /// places too and counts only from where a ray leaves what is near (`farFrom` of `shaders/paths/trace.hlsl`).
 pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
+/// The one its rays to the lamps go through (0: nobody said), and the frame it was built in last. It has what is drawn within some 35 m of the
+/// camera, down to skirting boards and thresholds that the probes' near one lacks, its walls stop light from both sides, and panes are not in it.
+pub(super) static OF_LAMPS: AtomicU64 = AtomicU64::new(0);
+/// The near structure and that one, if one call built both last, and the frame of it.
+static TOGETHER: Mutex<([u64; 2], u64)> = Mutex::new(([0; 2], 0));
+
+/// These structures of instances are built in one call in this frame.
+pub(super) fn built(all: &[u64], frame: u64) {
+    let near = SCENES.lock().unwrap_or_else(PoisonError::into_inner)[1];
+    if near != 0 && all.contains(&near) {
+        let lamps = Some(OF_LAMPS.load(Relaxed)).filter(|at| all.contains(at)).unwrap_or(0);
+        *TOGETHER.lock().unwrap_or_else(PoisonError::into_inner) = ([near, lamps], frame);
+    }
+}
+
+/// Whether a part of the light is left on: with `<switch>=0` it is off, to find what a fault comes from.
+fn is_on(known: &OnceLock<bool>, switch: &str) -> bool {
+    *known.get_or_init(|| !std::env::var(switch).is_ok_and(|v| v.trim() == "0"))
+}
+
+/// The near structure our rays go through, and that of the rays to the lamps, whose things they are to meet besides: mirrors and light that bounces
+/// miss skirting boards, thresholds and the like without them (`more` of `shaders/rays.hlsl`).
+pub(super) fn completed() -> Option<[u64; 2]> {
+    let near = SCENES.lock().unwrap_or_else(PoisonError::into_inner)[1];
+    let more = OF_LAMPS.load(Relaxed);
+    static ON: OnceLock<bool> = OnceLock::new();
+    (is_on(&ON, "LARP_PATH_MORE") && running() && near != 0 && more != 0 && near != more).then_some([near, more])
+}
+
+/// The structure of the rays to the lamps, if it was built along with the near one of this frame: when the engine has no use for it, it stays as it
+/// was, the things it names may be gone, and the card does not come back from a ray that meets such a one. (The engine records a frame's builds
+/// before it says that the last one ended: they mostly have the number before this one's.)
+pub(super) fn of_lamps(near: u64, frame: u64) -> Option<u64> {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    let (both, when) = *TOGETHER.lock().unwrap_or_else(PoisonError::into_inner);
+    static ON: OnceLock<bool> = OnceLock::new();
+    let at = Some(OF_LAMPS.load(Relaxed)).filter(|&at| is_on(&ON, "LARP_PATH_LAMPS") && at != 0 && both == [near, at] && frame.wrapping_sub(when) <= 1);
+    // (Each change is told, up to a few of them.)
+    let (before, now) = (SAID.load(Relaxed), u64::from(at.is_some()));
+    if before & 1 != now && before < 32 {
+        SAID.store((before & !1) + 2 + now, Relaxed);
+        tracing::info!("path tracing: rays to lamps go through the engine's own structure for them: {}", at.is_some());
+    }
+    at
+}
+
+/// The frame in which the light was made last, and the last one in which that was the first time after a while.
+static MADE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// For so many frames a number of a view of the engine's is good that it made for one draw (`stands` of `shaders/paths/trace.hlsl`; the ring of
+/// [`super::views`] goes round in more).
+const GOOD: u64 = 2;
+
+/// The programs count frames in their own ticks, which rest when the light does: for the first frames behind that they are told so.
+fn aged(now: u64) -> bool {
+    let [last, first] = [&MADE[0], &MADE[1]].map(|f| f.load(Relaxed));
+    now > last + GOOD || now <= first + GOOD
+}
+
+/// The light of this frame is made.
+pub(super) fn made(now: u64) {
+    if now > MADE[0].swap(now, Relaxed) + GOOD {
+        MADE[1].store(now, Relaxed);
+    }
+}
 
 /// The frame's switches (`tune` of `shaders/paths/trace.hlsl`).
 const MISTY: u32 = 1;
 const HALF: u32 = 2;
 const EARLY: u32 = 4;
+const SHOWN: u32 = 8;
+const OWN: u32 = 16;
+const AGED: u32 = 32;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
 
 /// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
-/// built into the programs. `near`: there is a second structure.
-fn set(p: &Profile, cut: u32, near: bool) -> [u32; WORDS] {
-    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), misty() | if p.half { HALF } else { 0 }]
+/// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them.
+fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
+    let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
+    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED);
+    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.
-pub(super) fn words(near: bool) -> Option<[u32; WORDS]> {
-    Some(set(&profile()?, CUT.load(Relaxed), near))
+pub(super) fn words(scenes: &passes::Scenes) -> Option<[u32; WORDS]> {
+    Some(set(&profile()?, CUT.load(Relaxed), scenes.near, scenes.lamps))
 }
 
 /// The same for what glass or water mirrors: it comes before the frame's own light.
-pub(super) fn pane_words(near: bool) -> Option<[u32; WORDS]> {
-    let mut words = words(near)?;
+pub(super) fn pane_words(scenes: &passes::Scenes) -> Option<[u32; WORDS]> {
+    let mut words = words(scenes)?;
     words[7] |= EARLY;
     Some(words)
 }
@@ -513,7 +612,8 @@ mod tests {
             let water = rise + 16 + n / 4 + 16384;
             let a = size.areas();
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
-            assert_eq!([a.glass, a.rise, a.sea, a.end], [glass, rise, water, water + 256 + n * 16 + 131072 * 20 + 1040]);
+            let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.end], [glass, rise, water, shown, shown + 96 + n * 8]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }
@@ -528,9 +628,11 @@ mod tests {
 
     #[test]
     fn the_words_are_the_usual_ones() {
-        let w = set(&PROFILES[1], PROBES | REFLECTIONS, true);
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY]);
-        assert_eq!(set(&PROFILES[0], 0, false)[7] & HALF, HALF);
+        let mut w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
+        // (By which frame it is.)
+        w[7] &= !AGED;
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN]);
+        assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");
         let block = text.split_once("cbuffer Settings").and_then(|(_, rest)| rest.split_once("};")).unwrap().0;

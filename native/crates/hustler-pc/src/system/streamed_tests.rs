@@ -49,7 +49,7 @@ fn used(pool: &Pool) -> usize {
 
 /// Nothing is in use, and all room is one again.
 fn is_empty(pool: &Pool) -> bool {
-    used(pool) == 0 && pool.blocks.is_empty() && pool.shared.is_empty() && pool.landing.is_empty() && pool.free.0 == Free::new(pool.pages).0
+    used(pool) == 0 && pool.blocks.is_empty() && pool.shared.is_empty() && pool.landing.is_empty() && pool.late.is_empty() && pool.free.0 == Free::new(pool.pages).0
         && pool.room.iter().flatten().all(BTreeSet::is_empty)
 }
 
@@ -193,6 +193,46 @@ fn nobody_gets_memory_something_is_still_read_into() {
     assert!(p.hand_out(c.list()) && c.at(0) == a.at(0));
     p.give_back(b.list());
     p.give_back(c.list());
+    assert!(is_empty(&p) && WRONG.get() == 0);
+}
+
+#[test]
+fn nobody_gets_slots_something_is_still_read_into() {
+    let mut p = pool(MB, MB);
+    // Two small chunks in one page, and the first comes back while its bytes are on their way.
+    let (mut a, mut b) = (Asks::new(&[], &[3 * SLOT]), Asks::new(&[], &[2 * SLOT]));
+    assert!(p.hand_out(a.list()) && p.hand_out(b.list()) && b.at(0) == a.at(0) + 3 * SLOT);
+    AWAITED.set(std::iter::once(a.at(0) + SLOT..a.at(0) + SLOT + 1).collect());
+    p.give_back(a.list());
+    assert_eq!((used(&p), p.late.len(), p.counts.landed_late), (PAGE, 1, 1));
+    // The next one gets other slots, and what came back does not come back twice.
+    let mut c = Asks::new(&[], &[3 * SLOT]);
+    assert!(p.hand_out(c.list()) && c.at(0) == b.at(0) + 2 * SLOT);
+    p.give_back(a.list());
+    assert_eq!((WRONG.replace(0), p.late.len()), (1, 1));
+    // The page stays when nothing else is in it, and goes with the last read.
+    p.give_back(b.list());
+    p.give_back(c.list());
+    assert_eq!(used(&p), PAGE);
+    AWAITED.take();
+    let mut d = Asks::new(&[], &[3 * SLOT]);
+    assert!(p.hand_out(d.list()) && d.at(0) == a.at(0));
+    p.give_back(d.list());
+    assert!(is_empty(&p) && WRONG.get() == 0);
+    // A piece of a chunk with pages of its own: the same.
+    let mut e = Asks::new(&[2 * PAGE], &[]);
+    assert!(p.hand_out(e.list()));
+    AWAITED.set(std::iter::once(e.at(0) + PAGE + 15 * SLOT..e.at(0) + 2 * PAGE).collect());
+    e.stays(20);
+    p.give_back(e.list());
+    let mut f = Asks::new(&[12 * SLOT], &[]);
+    assert!(p.hand_out(f.list()) && f.at(0) / PAGE != e.at(0) / PAGE + 1 && used(&p) == 3 * PAGE);
+    AWAITED.take();
+    let mut g = Asks::new(&[12 * SLOT], &[]);
+    assert!(p.hand_out(g.list()) && g.at(0) == e.at(0) + 20 * SLOT);
+    let mut rest = Asks::new(&[20 * SLOT], &[]);
+    rest.0[3] = e.at(0) as u64;
+    [rest.list(), f.list(), g.list()].into_iter().for_each(|list| p.give_back(list));
     assert!(is_empty(&p) && WRONG.get() == 0);
 }
 

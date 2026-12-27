@@ -23,7 +23,7 @@
 //! then on it is brought up to date in the first one's place, and the card has no more to do than before. The first one stands still then, so every
 //! instance gets the double; one with other records has its micromaps switched off.
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -35,6 +35,7 @@ use windows::core::{Interface, s, w};
 
 use super::field::{ALIGN, FRAMES, Field};
 use super::mapper::Mapper;
+use super::pictures;
 use super::micromaps_bake::{self as bake, Baked, MASK_WORDS, Mask, Material, RECORD};
 use super::micromaps_work::{Done, Work, Works};
 use super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, BOTTOM, FAST_BUILD, FAST_TRACE, Geometry, Inputs};
@@ -105,6 +106,25 @@ pub(super) fn usable(device: &ID3D12Device) -> bool {
         }
         knows
     })
+}
+
+/// For a scene: in one frame of so many the lists of instances do not know the materials' records (0: they always do).
+static BLIND: AtomicU32 = AtomicU32::new(0);
+
+/// `on` (as in play), or in one frame of how many a leaf's records are other ones than its micromaps are of: rays have to hit the same then.
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    let every = match value {
+        "on" => 0,
+        n => n.parse().ok().filter(|n| (2..=600).contains(n)).ok_or("it is on, or 2 to 600 frames")?,
+    };
+    BLIND.store(every, Relaxed);
+    Ok(())
+}
+
+/// Whether frame `now` is such a one.
+pub(super) fn blind(now: u64) -> bool {
+    let every = BLIND.load(Relaxed);
+    every != 0 && now.is_multiple_of(every.into())
 }
 
 /// The version of the Direct3D this process runs with, as Microsoft counts its releases for programs (620: Agility SDK 1.620). Windows has one of its
@@ -1178,6 +1198,9 @@ impl Micromaps {
                 }
                 Step::Moves { link } => {
                     leaf.counts(came.map(|_| seen[1] >> 31 != 0), &mut got, &mut others);
+                    if let Some(record) = came.filter(|_| seen[1] >> 31 == 0 && pictures::filming()) {
+                        pictures::film_note(pictures::Note::Others, &[entry.into(), leaf.number.into(), record.into(), now - (FRAMES + 1).min(now), leaf.strange.into()]);
+                    }
                     if !(turn && !leaf.same(views)) && (leaf.strange < STRANGE || leaf.again >= AGAIN) {
                         leaf.step = Step::Moves { link };
                     } else {

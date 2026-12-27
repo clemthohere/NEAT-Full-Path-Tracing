@@ -99,6 +99,14 @@ pub struct LaunchOptions {
     pub leaf_shadows: bool,
     /// Which lamps throw shadows that the game leaves out: `on` for all but those of vehicles, `cars` for these too, `off` for none.
     pub lamp_shadows: String,
+    /// While Ray Reconstruction makes the picture: the light from all around keeps its history beside things.
+    pub steady_light: bool,
+    /// The same for strand hair: noise without a pattern in the place of the title's.
+    pub hair_noise: bool,
+    /// And for its guides: they say how much the haze lets through.
+    pub haze_guides: bool,
+    /// Then too: what smooth things mirror from near has its light from the picture, not from the title's quick means.
+    pub near_mirrors: bool,
     /// Ray Reconstruction's model: `auto` for the newest the driver runs, or its letter.
     pub rr_model: String,
     /// How much of the picture the game draws with the upscaler off, from 0.2 to 1.
@@ -229,6 +237,10 @@ impl Default for LaunchOptions {
             raw_shadows: "all".into(),
             leaf_shadows: true,
             lamp_shadows: "on".into(),
+            steady_light: true,
+            hair_noise: true,
+            haze_guides: true,
+            near_mirrors: true,
             rr_model: "auto".into(),
             render_scale: "1".into(),
             hdr_auto: true,

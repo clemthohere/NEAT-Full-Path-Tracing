@@ -493,8 +493,11 @@ impl Renderer {
         self.uploads.frame();
         self.space.frame();
         self.textures.frame();
+        // (Before the views are emptied.)
+        crash::tell_of_those_that_went(super::frames::now(), &|id| self.views.slots_of(id));
         self.views.frame();
         self.rays.frame();
+        self.views.structures_frame(|at| self.rays.at(at).is_some_and(|(_, built)| built.is_some()));
         paths::frame(&self.device, self.rays.on());
     }
 
@@ -1191,6 +1194,9 @@ impl Recorder {
         if let Some(clock) = clock::running() {
             clock.mark(&mut open, &list, clock::ASIDE, || "lists of our own".into());
         }
+        if crash::on() {
+            crash::mark(&mut open, if compute { "beside the next frame: Ray Reconstruction" } else { "what the card's clock says" }.into());
+        }
         f(&api);
         if let Some(clock) = clock::running() {
             clock.close(&mut open, &list);
@@ -1569,6 +1575,9 @@ impl Recorder {
                 && let Some(roots) = pipe.roots(self.ctx)
             {
                 super::rrhit::noted(hash, &mut Look { recorder: self, roots }, super::frames::now());
+            }
+            if raw && super::pictures::filming() && shadow.is_some_and(super::raw_shadows::Of::of_sun) {
+                self.film_records(pipe);
             }
             if !skipped {
                 self.writes_depth(pipe, groups, indirect.is_none(), hash);
@@ -2376,6 +2385,22 @@ impl Recorder {
         let c = unsafe { self.look_up(c.record) };
         self.tables[n][i].cells[entry as usize] = c;
         c
+    }
+
+    /// Tells a film where the sun's rays look for the materials' records.
+    ///
+    /// # Safety
+    /// The tables of the dispatch this thread has just set up.
+    unsafe fn film_records(&mut self, pipe: Pipe) {
+        /// The title's own table, and the entry in it (`sun_view` of `shaders/replace/raw/sun_surface.hlsli`).
+        const RECORDS: (u8, u32) = (0, 8);
+        // SAFETY: the caller's.
+        unsafe {
+            if let Some(i) = pipe.roots(self.ctx).and_then(|roots| roots.table_at(RECORDS.0)) {
+                let cell = self.cell(1, i, RECORDS.1);
+                super::pictures::film_note(super::pictures::Note::Sun, &[self.r.rays.now(), cell.va, u64::from(cell.slot)]);
+            }
+        }
     }
 
     unsafe fn look_up(&mut self, record: u64) -> Cell {

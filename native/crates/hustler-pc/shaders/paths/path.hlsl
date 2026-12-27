@@ -49,7 +49,7 @@ float3 plane(int2 id, float3 p, float z, float3 n)
 float roughnessAt(uint2 id, float bound)
 {
     uint slot = world.Load(868);
-    if (world.Load(896) != 0u && slot != 0u && all(world.Load2(800) == gFull))
+    if (world.Load(896) != 0u && slot != 0u && (slot > NOTHING ? slot < 999999u : isFlat(slot, IS_COLOUR)) && all(world.Load2(800) == gFull))
     {
         Texture2D<float4> t = ResourceDescriptorHeap[slot];
         return saturate(1.0 - t.Load(int3(id, 0)).x);
@@ -170,13 +170,11 @@ float3 skyFine(float3 d)
     }
     return d.z >= 0.0 ? v : v * 0.35;
 }
-// What comes along a way, behind the air on it: that takes some and sends on what the sky
-// has low down over there, which is nothing but such air for many kilometres. The title has
-// its haze between the eye and a mirror, but none behind that: a skyline stood pale over
-// the water and dark in it.
-float3 hazed(float3 d, float away, float3 light)
+// How much of what comes along a way the air on it leaves; false: it takes nothing, or that is not known.
+bool airLeft(float3 d, float away, out float3 left)
 {
-    if (!MISTY || !(away > AIR_NEAR) || away > 4900.0 || gTick - world.Load(OFF_AIR) > 8u) return light;
+    left = 1.0;
+    if (!MISTY || !(away > AIR_NEAR) || away > 4900.0 || gTick - world.Load(OFF_AIR) > 8u) return false;
     float2 at = float2(clamp((d.z + 0.15) * 10.0, 0.0, float(AIR_UP - 1u)), clamp(2.0 * log2(away / AIR_NEAR), 0.0, float(AIR_FAR - 1u)));
     uint2 low = min(uint2(at), uint2(AIR_UP, AIR_FAR) - 2u);
     float2 f = at - float2(low);
@@ -184,11 +182,70 @@ float3 hazed(float3 d, float away, float3 light)
     [unroll] for (uint i = 0u; i < 4u; i++)
     {
         uint2 v = world.Load2(airAt(low.x + (i & 1u), low.y + (i >> 1)));
-        if (!(v.y >> 16)) return light;
+        if (!(v.y >> 16)) return false;
         takes += float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y)) * (((i & 1u) ? f.x : 1.0 - f.x) * ((i >> 1) ? f.y : 1.0 - f.y));
     }
-    float3 left = exp(-takes * (away * 0.001));
-    return all(isfinite(left)) ? light * left + skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4)) * (1.0 - left) : light;
+    left = exp(-takes * (away * 0.001));
+    return all(isfinite(left));
+}
+// What the air on a way sends on of its own: the sky low down over there, if the sky shines into it. In a room it
+// does not, and there the thousandth part of the sky outdoors is more than all the light there is: by day a glossy
+// door was blue with it. What lies at the end of the way tells: outdoors hardly anything is so dark. "open": that the
+// way begins outdoors. (No room is so long as the ways that need no telling.)
+float3 airLight(float3 d, float away, float3 left, float3 light, float open)
+{
+    float3 sky = skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4));
+    float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20));
+    return sky * (1.0 - left) * max(max(lit * lit, open), smoothstep(40.0, 120.0, away));
+}
+// What comes along a way, behind the air on it: that takes some and sends on what the sky
+// has low down over there, which is nothing but such air for many kilometres. The title has
+// its haze between the eye and a mirror, but none behind that: a skyline stood pale over
+// the water and dark in it.
+float3 hazed(float3 d, float away, float3 light, float open = 0.0)
+{
+    float3 left;
+    return airLeft(d, away, left) ? light * left + airLight(d, away, left, light, open) : light;
+}
+// ------------------------------------------------- what the last picture shows
+// What a mirror shows is mostly in the picture too, or was in the last one, and that knows best how
+// it looks: with the glass of lamps that their own bulb lights, windows of rooms far away, and all
+// materials whose rule is not known here. On a wet road at night these are nearly all there is to see. The rays
+// say what is there and how far it is, the picture what comes from it: if it saw the place, not
+// something before it, and the side that the mirror sees. Glass is in the rays' scene but not in the
+// picture's depth: what lies a little behind the place counts as well. (The haze between the
+// eye and the place is taken off again: the mirror has another.)
+bool shownThen(float3 place, float3 n, out float3 light)
+{
+    light = 0.0;
+    uint3 of = world.Load3(OFF_SHOWN + 80u);
+    if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u) return false;
+    Camera c = seenFrom(OFF_SHOWN);
+    float3 p = place + (gCam.position - c.position);
+    float3 yz = cross(c.y, c.z), zx = cross(c.z, c.x), xy = cross(c.x, c.y);
+    float det = 1.0 / dot(c.x, yz), z = dot(p, xy) * det, long_ = length(p);
+    if (!(z > 0.05) || !(dot(n, p) < -0.02 * long_)) return false;
+    float2 uv = float2(dot(p, yz), -dot(p, zx)) * (det / z) * 0.5 + 0.5, rim = min(uv, 1.0 - uv);
+    // (Near its edges only some of the rays ask it: there would be a line else.)
+    if (!(min(rim.x, rim.y) > 0.05 * rnd())) return false;
+    float2 at = uv * float2(gFull) - 0.5, f = frac(at);
+    int2 base = int2(floor(at));
+    float sum = 0.0, before = 0.03 + 0.004 * z, behind = 4.0 + 0.15 * z;
+    [unroll] for (uint i = 0u; i < 4u; i++)
+    {
+        int2 q = clamp(base + int2(i & 1u, i >> 1), 0, int2(gFull) - 1);
+        uint2 had = world.Load2(OFF_SHOWN + 96u + (uint(q.y) * gFull.x + uint(q.x)) * 8u);
+        float2 to = (float2(q) + 0.5) / float2(gFull) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+        float far = asfloat(had.y);
+        if (!(far > 0.0) || far > z + behind || dot(n, (c.x * to.x + c.y * to.y + c.z) * far - p) > before) continue;
+        float w = ((i & 1u) ? f.x : 1.0 - f.x) * ((i >> 1) ? f.y : 1.0 - f.y);
+        light += unpack9(had.x) * w; sum += w;
+    }
+    if (!(sum > 0.2)) return false;
+    light /= sum * max(c.exposure, 1e-20);
+    float3 left;
+    if (airLeft(p / long_, long_, left)) light = max(light - airLight(p / long_, long_, left, light, 0.0), 0.0) / max(left, 0.2);
+    return all(isfinite(light));
 }
 static uint gRays, gMissed;
 static bool gDark = false; // the first way out of the scene counts for nothing
@@ -217,6 +274,29 @@ bool among(Pixel s, float3 o, float3 d, float u, out uint at)
         uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u);
         float gap = c - depthAt(int2(q));
         if (gap > 0.006 + 0.0025 * s.z && gap < 0.12 + 0.25 * t + 0.004 * s.z) { at = q.y * gFull.x + q.x; return depthAt(int2(q)) > 0.0; }
+    }
+    return false;
+}
+// Whether a ray from a place that is seen goes into a surface that is seen as well, within the first few centimetres. Things
+// in the rays' scenes lie a little beside those of the picture: next to a wall that stands farther into the room there, a ray
+// began inside of it, and a line of the carpet along its foot had the light of the lamps behind. The picture knows
+// better: it has the wall in front of where the ray gets to, and the place it comes from before the wall. ("axes" of this frame.)
+#define SEEN_REACH 0.08
+bool intoSeen(float3 p, float3 d, float3 n, float most)
+{
+    float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ), far = min(SEEN_REACH + 1.5 * pixel, most), least = 0.003 + 0.6 * pixel;
+    [loop] for (uint i = 1u; i < 5u; i++)
+    {
+        float3 to = p + d * (far * 0.25 * float(i));
+        float c = dot(to, gZ);
+        if (c <= 0.05) return false;
+        float2 uv = float2(dot(to, gX), -dot(to, gY)) / c * 0.5 + 0.5;
+        if (any(uv < 0.0) || any(uv >= 1.0)) return false;
+        uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u), g = world.Load2(OFF_FG + (q.y * gFull.x + q.x) * 16u);
+        float z = asfloat(g.x);
+        float3 it = viewRay(q) * z, face = unpackNormal(g.y);
+        // (What lies as the place itself does is the same surface.)
+        if (z > 0.0 && c > z && dot(face, n) < SAME_FACE && dot(it - to, face) > least && dot(it - p, face) < least) return true;
     }
     return false;
 }
@@ -409,7 +489,16 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
                 if (FIRST(b)) gMissed++;
                 break;
             }
-            if (FIRST(b)) { away = h.t; face = h.normal; if (spread < 0.1) h.normal = rounded(h, d); }
+            if (FIRST(b))
+            {
+                away = h.t; face = h.normal;
+                if (spread < 0.1)
+                {
+                    float3 seen;
+                    h.normal = rounded(h, d);
+                    if (shownThen(h.position, h.normal, seen)) { light += through * seen; break; }
+                }
+            }
             ends = meet(h, d, b, spread, through, light, behind);
         }
         if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind;
@@ -471,7 +560,8 @@ float3 inside(uint i, Pixel s, float3 r, float3 l, out float3 soft)
     uint4 w = world.Load4(OFF_CLIP + i * 256u + 192u);
     soft = 1.0;
     if (w.x == 0u) return 1.0;
-    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, 606782u);
+    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, NOTHING);
+    if (!(type == 0u || type == 2u ? isRound(slot, IS_LAMP) : isFlat(slot, IS_LAMP))) return 1.0;
     float3 axis = lampB(i).xyz, side = asfloat(world.Load3(a + 80u)), across = cross(axis, side);
     float size = max(lampR(i).x, 1e-3), sizes = float((w.y >> 8) & 15u), more = float((lampMore(i) >> 16) & 255u) / 255.0;
     float3 v = lampA(i).xyz - s.p, off = dot(v, r) * r - v, t, u;

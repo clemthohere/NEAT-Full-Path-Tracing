@@ -43,12 +43,14 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it (the old renderer's heap ring).
 const HEAPS: usize = 16;
-/// Views in a heap: the fifteen inputs (the three guides, the hit snapshot, the depth, the motion
-/// vectors, the water and glass layers with their rays, the picture and what the haze lets through), then the six outputs, and a
-/// seventh while the light is path traced.
-const VIEWS: u32 = 22;
+/// Views in a heap: the sixteen inputs (the three guides, the hit snapshot, the depth, the motion
+/// vectors, the water and glass layers with their rays, the picture, what the haze lets through and what the reflections' rays brought),
+/// then the six outputs, and a seventh while the light is path traced.
+const VIEWS: u32 = 23;
 /// The inputs among them, and the words of the shader's constants.
-const INPUTS: usize = 15;
+const INPUTS: usize = 16;
+/// Which of them is a volume.
+const HAZE: usize = 14;
 const WORDS: usize = 44;
 /// Sets of outputs kept, per render size: the current size and the one
 /// before it (a size change drops the older; lists in flight hold their
@@ -128,6 +130,60 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What smooth things mirror from up to so many metres away gets its light from the picture (`with_near_light` in the shader).
+const NEAR_MIRRORS: f32 = 1.5;
+/// The same as a scene's `set near_mirrors` has it, in bits.
+static NEAR: AtomicU32 = AtomicU32::new(NEAR_MIRRORS.to_bits());
+
+/// What `set near_mirrors` says: `on` as in play, `off` for the title's own light, or metres.
+pub(crate) fn near_mirrors(value: &str) -> Option<f32> {
+    match value {
+        "on" => Some(NEAR_MIRRORS),
+        "off" => Some(0.0),
+        _ => value.parse().ok().filter(|m| (0.1..=100.0).contains(m)),
+    }
+}
+
+pub(crate) fn try_near_mirrors(value: &str) -> Result<(), String> {
+    let metres = near_mirrors(value).ok_or("it is on, off, or up to how many metres away, from 0.1 to 100")?;
+    NEAR.store(metres.to_bits(), Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: what is mirrored from near has the picture's light: {value}");
+    Ok(())
+}
+
+fn near_now() -> u32 {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    let wanted = *WANTED.get_or_init(|| std::env::var("LARP_NEAR_MIRRORS").map_or(true, |v| v.trim() != "0"));
+    if wanted { NEAR.load(Relaxed) } else { 0 }
+}
+
+/// What rough things mirror is what the rays of the pixels around brought, not one's own alone (`calm_mirrored` in the shader): the bits of its flags.
+const CALM_WALLS: u32 = 1 << 8;
+const CALM_GROUND: u32 = 1 << 9;
+static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS | CALM_GROUND);
+
+/// What `set calm_mirrors` says: `on` as in play; `walls` on walls and ceilings, but not on the ground; `off` for the rays as they are.
+pub(crate) fn calm_mirrors(value: &str) -> Option<u32> {
+    match value {
+        "on" => Some(CALM_WALLS | CALM_GROUND),
+        "walls" => Some(CALM_WALLS),
+        "off" => Some(0),
+        _ => None,
+    }
+}
+
+pub(crate) fn try_calm_mirrors(value: &str) -> Result<(), String> {
+    CALM.store(calm_mirrors(value).ok_or("it is on, walls or off")?, Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: what rough things mirror comes from the pixels around too: {value}");
+    Ok(())
+}
+
+fn calm_now() -> u32 {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    let wanted = *WANTED.get_or_init(|| std::env::var("LARP_CALM_MIRRORS").map_or(true, |v| v.trim() != "0"));
+    if wanted { CALM.load(Relaxed) } else { 0 }
+}
+
 /// The compiled pass: its root signature and pipeline state, made once on a
 /// thread of its own (the old renderer's way), so a first dispatch is not
 /// held by a compile. Until it is made the caller falls back to Super
@@ -183,6 +239,8 @@ fn paths_source(size: Size) -> String {
         ("RAISE_FROM", at.rise),
         ("SEA_AT", at.sea),
         ("SEA_PIXELS", size.pixels()),
+        ("CAMERAS_AT", super::paths::CAMERAS),
+        ("SHOWN_AT", at.shown),
         ("PANES_AT", at.glass),
         ("PANE_PIXELS", size.pixels()),
     ];
@@ -247,7 +305,7 @@ impl RecordError {
 
 /// The root signature ([`ROOT`] in the old renderer, widened as
 /// LarpSandwich Native's `guides.hlsl` widens it, and by four words and a view for the haze): [`WORDS`] root constants
-/// at `b0`, one table of SRV `t0..t14` and UAV `u0..u5`. `paths`: `u6` too, and at `u7` the buffer of the
+/// at `b0`, one table of SRV `t0..t15` and UAV `u0..u5`. `paths`: `u6` too, and at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
     let ranges = [
@@ -461,6 +519,40 @@ pub(crate) fn view_format(format: u32, srgb: bool, casts: &[u32]) -> u32 {
     if format == want || casts.contains(&want) { want } else { format }
 }
 
+/// The near plane, then the far one, as the shader takes them. (Where its depth is inverted the title names the far one first. Taken as it says
+/// them, everything was 0.15 m away: no reflection had its distance, and nothing here that goes by distance did what it was made for.)
+fn near_then_far(said: [f32; 2]) -> [f32; 2] {
+    super::rrhit::planes(said).unwrap_or(said)
+}
+
+/// What the pass goes by in a frame, for the log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Has {
+    flags: u32,
+    layers: u32,
+    /// As the title says them.
+    planes: [f32; 2],
+    near_mirrors: f32,
+    /// The reflections' distances or mirror depths: their format and size.
+    hit: Option<(u32, [u32; 2])>,
+    /// What the reflections' rays brought: its format.
+    light: Option<u32>,
+}
+
+/// Says it when it changes, so many times at the most.
+fn say_what_it_has(has: Has) {
+    const TIMES: u32 = 40;
+    static SAID: Mutex<(Option<Has>, u32)> = Mutex::new((None, 0));
+    let mut said = SAID.lock().unwrap_or_else(PoisonError::into_inner);
+    // (Bit 5, the specular motion vectors, goes and comes with every cut of the camera.)
+    let same = |h: Has| Has { flags: h.flags & !32, layers: 0, ..h };
+    if said.1 < TIMES && said.0.map(same) != Some(same(has)) {
+        *said = (Some(has), said.1 + 1);
+        let Has { flags, layers, planes, near_mirrors, hit, light } = has;
+        tracing::info!(flags = format_args!("{flags:#x}"), layers, ?planes, near_mirrors, ?hit, ?light, "DLSS Ray Reconstruction: what its guides are made from");
+    }
+}
+
 /// The rotation of the row-vector world-to-view matrix is orthonormal; its
 /// columns are the camera's right, up and forward vectors in world space
 /// (the old renderer's `camera_constants`).
@@ -490,6 +582,8 @@ pub(crate) struct Extra<'a> {
     pub hit: Option<Input<'a>>,
     pub hit_size: [u32; 2],
     pub mirror: bool,
+    /// What the reflections' rays brought, a pixel each.
+    pub light: Option<Input<'a>>,
     pub vectors: Option<Input<'a>>,
     pub water: Option<(Input<'a>, Input<'a>, Input<'a>)>,
     pub water_rays: Option<Input<'a>>,
@@ -544,7 +638,9 @@ pub(crate) fn record(
         | (u32::from(depth.is_some()) << 2)
         | ((hit_filter() as u32) << 3)
         | (u32::from(spec_mv.is_some()) << 5)
-        | (u32::from(extra.mirror && hit_bound) << 6);
+        | (u32::from(extra.mirror && hit_bound) << 6)
+        | (u32::from(extra.light.is_some()) << 7)
+        | calm_now();
     // (A layer is given whole or not at all, and only against a depth: as [`super::rrhit::find`] left it.)
     let layers = if depth.is_some() {
         (u32::from(extra.water.is_some()))
@@ -556,7 +652,8 @@ pub(crate) fn record(
     };
     let hit_size = if hit_bound { extra.hit_size } else { [0; 2] };
     let mut words = [0u32; WORDS];
-    words[..7].copy_from_slice(&[size[0], size[1], flags, planes[0].to_bits(), planes[1].to_bits(), hit_size[0], hit_size[1]]);
+    let [near, far] = near_then_far(planes);
+    words[..7].copy_from_slice(&[size[0], size[1], flags, near.to_bits(), far.to_bits(), hit_size[0], hit_size[1]]);
     words[8..20].copy_from_slice(&camera_constants(camera));
     if let Some(spec_mv) = spec_mv {
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
@@ -566,13 +663,14 @@ pub(crate) fn record(
     if let Some((_, rule)) = &extra.haze {
         words[40..43].copy_from_slice(&[rule.slices[0], rule.slices[1], rule.reach].map(f32::to_bits));
     }
+    words[43] = near_now();
+    say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
         words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
     }
-    // (The last one is a volume.)
     let srv = |i: usize, format: u32| {
-        let (dimension, whole) = if i == INPUTS - 1 {
+        let (dimension, whole) = if i == HAZE {
             (D3D12_SRV_DIMENSION_TEXTURE3D, D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture3D: D3D12_TEX3D_SRV { MipLevels: 1, ..Default::default() } })
         } else {
             (D3D12_SRV_DIMENSION_TEXTURE2D, D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } })
@@ -585,7 +683,7 @@ pub(crate) fn record(
         }
     };
     // (What is not there reads as nought, in a format of the kind the program declares.)
-    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10];
+    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26];
     let depth_input = depth.map(|(resource, format)| Input { resource, format });
     let slots: [Option<Input<'_>>; INPUTS] = [
         Some(inputs[0]),
@@ -603,6 +701,7 @@ pub(crate) fn record(
         extra.glass_rays,
         Some(colour),
         extra.haze.map(|h| h.0),
+        extra.light,
     ];
     // SAFETY: an open list of ours; views of live textures in a heap no
     // frame in flight reads (taken in turn); the inputs are in shader
@@ -671,6 +770,13 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_is_told_the_near_plane_first() {
+        // (The title's own order with inverted depth, the other one, and an endless far plane.)
+        assert_eq!([[10000.0, 0.15], [0.15, 10000.0]].map(near_then_far), [[0.15, 10000.0]; 2]);
+        assert_eq!(near_then_far([f32::INFINITY, 0.15]), [0.15, f32::INFINITY]);
+    }
+
+    #[test]
     fn a_guide_format_is_viewed_as_it_was_bound() {
         // sRGB albedo is decoded from sRGB; plain formats pass through; a
         // format the texture cannot show is not asked for.
@@ -685,6 +791,13 @@ mod tests {
     fn a_scene_says_which_dots_stay() {
         assert_eq!([dots("off"), dots("on"), dots("2.5 80"), dots("4 40 0")], [Some(DOTS), Some([0.0; 3]), Some([2.5, 80.0, 1.0]), Some([4.0, 40.0, 0.0])]);
         assert!(["", "4", "0 40", "4 x", "nan 40", "4 40 2", "4 40 1 1"].iter().all(|v| dots(v).is_none()));
+    }
+
+    #[test]
+    fn a_scene_says_how_near_a_mirrored_place_is() {
+        assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
+        assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
+        assert_eq!(["on", "walls", "off", "1"].map(calm_mirrors), [Some(0x300), Some(0x100), Some(0), None]);
     }
 
     #[test]

@@ -121,6 +121,7 @@ programs! {
     LampsTaken "lampsTaken" Some(Kit::LampTiles),
     FogLight "fogLight" Some(Kit::Haze),
     AirKnown "airKnown" Some(Kit::Haze),
+    FogSlices "fogSlices" Some(Kit::HazeSlices),
     GlassPut "glassPut" Some(Kit::GlassPut),
     WaterPut "waterPut" Some(Kit::Gleam),
 }
@@ -239,14 +240,15 @@ fn state(device: &ID3D12Device, root: &ID3D12RootSignature, program: Program, si
     unsafe { device.CreateComputePipelineState(&desc) }.map_err(|e| format!("{}: {e}", program.name()))
 }
 
-/// What the rays go through, as addresses: the structures of what is far and near, and where in the pool their instances' triangles are. `near`: there
-/// is one of what is near.
+/// What the rays go through, as addresses: the structures of what is far and near and the one for rays to lamps, and where in the pool the triangles of
+/// the first two's instances are. `near`, `lamps`: there is one of what is near, and one for the lamps.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Scenes {
-    pub(crate) scenes: [u64; 2],
+    pub(crate) scenes: [u64; 3],
     pub(crate) places: [u64; 2],
     pub(crate) pool: u64,
     pub(crate) near: bool,
+    pub(crate) lamps: bool,
 }
 
 /// A list in which programs of ours run on their own root signature.
@@ -309,6 +311,7 @@ impl<'a> Run<'a> {
             list.SetComputeRootShaderResourceView(6, shifts);
             list.SetComputeRootShaderResourceView(7, scenes.scenes[1]);
             list.SetComputeRootUnorderedAccessView(8, scenes.places[1]);
+            list.SetComputeRootShaderResourceView(9, scenes.scenes[2]);
         }
         Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, full: groups(picture, 8) }
     }
@@ -421,16 +424,16 @@ impl<'a> Run<'a> {
             self.picture(Program::Choose);
             (self.mark)("paths: look");
             self.picture(Program::Look);
+            // The haze has nothing to do with the picture: it runs beside the next one.
+            (self.mark)("paths: haze and mix");
+            self.beside(Program::Fog, [16, 9, 6]);
+            self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places() {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;
                 self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune], 0);
                 self.go(Program::Ask, [2, 1, 1]);
                 self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
             }
-            // The haze has nothing to do with the picture: it runs beside the next one.
-            (self.mark)("paths: haze and mix");
-            self.beside(Program::Fog, [16, 9, 6]);
-            self.picture(Program::Mix);
             // (Skin is people's, who are left out of the other two.)
             (self.mark)("paths: skin, even");
             self.beside(Program::Skin, [self.full[0], self.full[1], 1]);

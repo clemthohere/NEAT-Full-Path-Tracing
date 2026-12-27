@@ -126,6 +126,8 @@ struct Hit {
     size: [u32; 2],
     /// It has the depth of the mirror image, not the distance.
     mirror: bool,
+    /// What the rays brought, where there is one for each pixel.
+    light: Option<Weak<Tex>>,
 }
 
 struct Water {
@@ -177,12 +179,12 @@ pub(crate) fn noted(program: u64, given: &mut dyn Given, frame: u64) {
                 return;
             }
             OWN_RAYS.store(4 * said[0] >= 3 * DRAWN.load(Relaxed).max(1), Relaxed);
-            notes_of().hit = Some(Noted { frame, of: Hit { tex: weak(tex), size: said, mirror: false } });
+            notes_of().hit = Some(Noted { frame, of: Hit { tex: weak(tex), size: said, mirror: false, light: None } });
         }
         ULTRA_RESOLVE => {
             OWN_RAYS.store(true, Relaxed);
             let Some(tex) = given.texture(1, 5) else { return };
-            let of = Hit { size: size(&tex), tex: weak(tex), mirror: true };
+            let of = Hit { size: size(&tex), tex: weak(tex), mirror: true, light: given.texture(1, 6).map(weak) };
             notes_of().hit = Some(Noted { frame, of });
         }
         super::clear_air::PROGRAM => super::clear_air::noted(given, frame),
@@ -293,6 +295,8 @@ pub(crate) struct Found {
     pub(crate) hit_size: [u32; 2],
     /// The snapshot holds a mirror image's depth, not the distance.
     pub(crate) mirror: bool,
+    /// What the rays brought, a pixel each, with a snapshot of the same size.
+    pub(crate) light: Option<Read>,
     pub(crate) vectors: Option<Read>,
     pub(crate) water: Option<(Read, Read, Read)>,
     pub(crate) water_rays: Option<Read>,
@@ -307,7 +311,7 @@ impl Found {
     /// The textures to be made readable for the decode, besides the upscaler's own.
     pub(crate) fn textures(&self) -> Vec<Arc<Tex>> {
         let mut all: Vec<Arc<Tex>> = Vec::new();
-        for r in [&self.hit, &self.vectors, &self.water_rays, &self.glass_rays] {
+        for r in [&self.hit, &self.light, &self.vectors, &self.water_rays, &self.glass_rays] {
             if let Some(r) = r {
                 all.push(r.tex.clone());
             }
@@ -323,18 +327,31 @@ impl Found {
     }
 }
 
+/// Why the decode has not got what the reflections' rays brought, said once.
+fn say_no_light(noted: Option<&Weak<Tex>>, hit: bool, hit_size: [u32; 2], render: [u32; 2]) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Relaxed) {
+        let light = noted.map(|t| t.upgrade().map(|t| (t.format, size(&t))));
+        tracing::info!(hit, ?hit_size, ?render, ?light, "DLSS Ray Reconstruction: what the reflections' rays brought is not there for its guides (noted, then its format and size)");
+    }
+}
+
 /// What there is of a frame's reflections for a picture of `render` whose motion vectors are `motion`:
 /// the fresh notes, each whole or not at all, as [`super::rrdecode`] takes them. Never a reason to
 /// fall back: a missing piece is left unbound there.
 pub(crate) fn find(render: [u32; 2], motion: &Arc<Tex>, now: u64) -> Found {
     DRAWN.store(render[0], Relaxed);
     let notes = notes_of();
-    let (mut hit, mut hit_size, mut mirror, mut bias) = (None, [0; 2], false, 0.0);
+    let (mut hit, mut hit_size, mut mirror, mut light, mut bias) = (None, [0; 2], false, None, 0.0);
     if let Some(h) = notes.hit.as_ref().filter(|h| fresh(h, now)) {
         hit = Read::of(&h.of.tex, Reads::Floats).filter(|_| h.of.size.iter().zip(render).all(|(&s, r)| s > 0 && s <= r + 16));
         (hit_size, mirror) = (h.of.size, h.of.mirror);
         if mirror {
             hit_size = [hit_size[0].min(render[0]), hit_size[1].min(render[1])];
+            light = h.of.light.as_ref().filter(|_| hit.is_some() && hit_size == render).and_then(|t| Read::of(t, Reads::Floats)).filter(|r| r.covers(render));
+            if light.is_none() {
+                say_no_light(h.of.light.as_ref(), hit.is_some(), hit_size, render);
+            }
         }
     }
     let mut water = None;
@@ -365,7 +382,7 @@ pub(crate) fn find(render: [u32; 2], motion: &Arc<Tex>, now: u64) -> Found {
         glass = Some((layer, distance));
     }
     let vectors = Read::of(&Arc::downgrade(motion), Reads::Floats).filter(|r| r.covers(render));
-    Found { hit, hit_size, mirror, vectors, water: w_surface, water_rays: w_rays, glass, glass_rays: g_rays, bias, haze: super::clear_air::find(now) }
+    Found { hit, hit_size, mirror, light, vectors, water: w_surface, water_rays: w_rays, glass, glass_rays: g_rays, bias, haze: super::clear_air::find(now) }
 }
 
 // ---- The specular motion vectors' camera -----------------------------------------------------------------------------------------------

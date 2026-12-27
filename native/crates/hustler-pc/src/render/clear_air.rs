@@ -1,7 +1,8 @@
 //! How much of each surface the haze lets through, for the guides of DLSS Ray Reconstruction (`let_through` in `shaders/rr_decode.hlsl`).
 //!
 //! The picture Ray Reconstruction is given has the title's haze in it, its guides came from the surfaces alone. In a hurricane next to nothing of a
-//! glass tower comes through, but the guides said "black glass" there: it took the haze for light on that glass and painted dark panes over it.
+//! glass tower comes through, but the guides said "black glass" there. (The dark panes such a tower had were in the picture itself: `docs/PC_RENDER.md`, "Haze in
+//! front of a surface".)
 //! The title keeps what its haze lets through in a volume as wide and high as the picture, with slices that lie closer together near the eye. The last
 //! pass over its haze reads it, together with the rule that says in which slice a distance lies: both are noted there ([`noted`]) for the decode.
 //!

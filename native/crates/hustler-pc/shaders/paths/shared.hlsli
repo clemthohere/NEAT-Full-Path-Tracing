@@ -226,7 +226,11 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 #define AIR_FAR 16u
 #define AIR_NEAR 8.0
 uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u; }
-#define OFF_END (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
+// What the last picture showed, as the denoiser was given it ("remember", rr_decode.hlsl): 96 bytes (its
+// camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
+// bytes: the light, exposed; how far away its surface is, 0 the sky.
+#define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
+#define OFF_END (OFF_SHOWN + 96u + PIXELS * 8u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the
@@ -249,9 +253,15 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 #define OFF_WORN 10368u
 // For the log: what light meets on its way to 16 places ("ask"), 16 x 64 bytes.
 #define OFF_MET 12480u
+// One bit for each number of a material that shone in the last picture where a mirror asked it (16 x 32), for
+// the log: one that "GLOWS" (colour.hlsli) lacks is dark in a mirror where the picture does not have it.
+#define OFF_SHINES 13504u
 // How pictures move over their surfaces: the matrices (8), the things that stand in
-// series (8, "series"), the seconds (4).
+// series (8, "series"), the seconds (4), the tick of the series (4).
 #define OFF_MOVES 13904u
+// For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes),
+// then the head and the triangle of a thing without a list of corners.
+#define OFF_WRONG 13952u
 #define SKY_N 32u
 #define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;
