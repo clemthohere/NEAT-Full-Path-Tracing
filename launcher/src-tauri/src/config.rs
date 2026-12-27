@@ -97,6 +97,8 @@ pub struct LaunchOptions {
     /// Which shadows Ray Reconstruction gets unsmoothed: `all`, `sun` or `off`.
     pub raw_shadows: String,
     pub leaf_shadows: bool,
+    /// Which lamps throw shadows that the game leaves out: `on` for all but those of vehicles, `cars` for these too, `off` for none.
+    pub lamp_shadows: String,
     /// Ray Reconstruction's model: `auto` for the newest the driver runs, or its letter.
     pub rr_model: String,
     /// How much of the picture the game draws with the upscaler off, from 0.2 to 1.
@@ -226,6 +228,7 @@ impl Default for LaunchOptions {
             mirror_trees: 4,
             raw_shadows: "all".into(),
             leaf_shadows: true,
+            lamp_shadows: "on".into(),
             rr_model: "auto".into(),
             render_scale: "1".into(),
             hdr_auto: true,
@@ -420,6 +423,10 @@ impl Config {
         ensure!(
             matches!(options.raw_shadows.as_str(), "all" | "sun" | "off"),
             "Choose which shadows Ray Reconstruction cleans up"
+        );
+        ensure!(
+            matches!(options.lamp_shadows.as_str(), "on" | "cars" | "off"),
+            "Choose which lamps throw shadows"
         );
         ensure!(
             matches!(options.rr_model.as_str(), "auto" | "D" | "E" | "F"),

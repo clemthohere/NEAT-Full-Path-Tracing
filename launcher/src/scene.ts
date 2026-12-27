@@ -6,18 +6,24 @@
  * light and dark palettes alike get a native version.
  *
  *   rays       optical ray fan refracting across a glass arc into a clean
- *              focal convergence (the default)
+ *              focal convergence
  *   wavefront  sparse stochastic samples on the left resolving across a
  *              diagonal wavefront into noise-free optical contours
+ *   coast      a bay with a skyline under the sky of this very hour: sun and
+ *              moon stand where the clock says, and windows light up at dusk
+ *              (the default)
  *   off        the plain page colour
+ *
+ * (The coast's sky has colours of its own, laid over the theme's.)
  *
  * Motion stops while the game runs, while the window is hidden, and when the
  * system asks for reduced motion, so the launcher costs nothing next to play.
  * ============================================================================ */
 
-export type SceneId = 'rays' | 'wavefront' | 'off'
+export type SceneId = 'coast' | 'rays' | 'wavefront' | 'off'
 
 export const SCENES: { id: SceneId; label: string }[] = [
+  { id: 'coast', label: 'Coast' },
   { id: 'rays', label: 'Rays' },
   { id: 'wavefront', label: 'Wavefront' },
   { id: 'off', label: 'Off' },
@@ -29,7 +35,7 @@ const W = 1600
 const H = 1000
 
 let host: HTMLElement | null = null
-let current: SceneId = 'rays'
+let current: SceneId = 'coast'
 let pointerFrame = 0
 
 /** Seeded PRNG so procedural geometry stays identical on every launch. */
@@ -215,15 +221,148 @@ function wavefrontSvg(): string {
   return wavefrontCache
 }
 
+type Rgb = [number, number, number]
+
+/** The sky over a day: the hour, its colour overhead and at the horizon. */
+const SKY: [number, Rgb, Rgb][] = [
+  [0, [10, 15, 38], [28, 36, 74]],
+  [5, [22, 26, 64], [92, 66, 112]],
+  [6.4, [58, 74, 134], [246, 150, 108]],
+  [8.5, [48, 112, 172], [166, 210, 226]],
+  [13, [40, 118, 184], [172, 220, 232]],
+  [16.5, [58, 100, 166], [246, 196, 128]],
+  [18.2, [66, 44, 112], [255, 116, 92]],
+  [19.4, [30, 26, 74], [150, 66, 128]],
+  [21, [12, 17, 44], [40, 44, 92]],
+  [24, [10, 15, 38], [28, 36, 74]],
+]
+const [RISES, SETS] = [6, 18.6]
+const SEA = 318
+
+function skyAt(hour: number): { high: Rgb; low: Rgb } {
+  const next = Math.max(1, SKY.findIndex(([at]) => at >= hour))
+  const [[from, ...a], [to, ...b]] = [SKY[next - 1], SKY[next]]
+  const part = (hour - from) / (to - from)
+  const mix = (x: Rgb, y: Rgb) => x.map((v, i) => Math.round(v + (y[i] - v) * part)) as Rgb
+  return { high: mix(a[0], b[0]), low: mix(a[1], b[1]) }
+}
+
+/** The bay at an hour of the day (0 to 24). */
+export function coastSvg(hour: number): string {
+  const { high, low } = skyAt(hour)
+  const rgb = (c: Rgb) => `rgb(${c.join(' ')})`
+  const day = hour > RISES && hour < SETS
+  // How dark it is, from 0 by day to 1 at night, which is when windows and stars are seen.
+  const dark = Math.min(1, Math.max(0, day ? 1 - Math.min(hour - RISES, SETS - hour) / 0.9 : 0.55 + Math.min(Math.abs(hour - SETS), Math.abs(hour - RISES)) / 1.6))
+  const along = day ? (hour - RISES) / (SETS - RISES) : ((hour - SETS + 24) % 24) / (24 - SETS + RISES)
+  const sunX = 1500 - along * 640
+  const sunY = SEA + 14 - Math.sin(along * Math.PI) * (day ? 262 : 230)
+  const r = rng(41)
+
+  const stars = Array.from({ length: 110 }, () => {
+    const [x, y, size] = [r() * W, r() * (SEA - 60), 0.5 + r() * 0.9]
+    return `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(size)}" opacity="${(0.25 + r() * 0.7).toFixed(2)}"/>`
+  }).join('')
+
+  // Two rows of houses, the far one paler, with windows in the near one.
+  const row = (least: number, most: number, width: number) => {
+    const houses: { x: number; w: number; top: number }[] = []
+    for (let x = 520; x < W + 20; ) {
+      const w = width * (0.6 + r() * 0.9)
+      // (Highest around the middle of the bay.)
+      const near = Math.exp(-(((x - 1290) / 260) ** 2))
+      const shore = Math.min(1, (x - 500) / 420)
+      houses.push({ x, w, top: SEA - shore * (least + r() * (most - least) * (0.25 + near)) - 2 })
+      x += w + (r() < 0.3 ? 5 + r() * 16 : 1)
+    }
+    return houses
+  }
+  const far = row(16, 118, 34).map(({ x, w, top }) => `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(w)}" height="${f1(SEA - top)}"/>`).join('')
+  const near = row(10, 164, 27)
+  const windows: string[] = []
+  const houses = near.map(({ x, w, top }) => {
+    for (let y = top + 6; y < SEA - 7; y += 6.5) {
+      for (let at = x + 4; at < x + w - 5; at += 5.5) {
+        if (r() < 0.34) windows.push(`<rect x="${f1(at)}" y="${f1(y)}" width="2.4" height="3" opacity="${(0.35 + r() * 0.65).toFixed(2)}"/>`)
+      }
+    }
+    const mast = r() < 0.18 ? `<path d="M${f1(x + w / 2)},${f1(top)}v${f1(-9 - r() * 15)}" class="coast-mast"/>` : ''
+    return `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(w)}" height="${f1(SEA - top + 1)}"/>${mast}`
+  }).join('')
+
+  // What the water throws back: short strokes, wider the nearer they are.
+  const glints = Array.from({ length: 46 }, (_, i) => {
+    const down = (i / 46) ** 1.5
+    const y = SEA + 5 + down * 420
+    const w = (12 + down * 150) * (0.4 + r())
+    return `<path d="M${f1(sunX - w / 2 + (r() - 0.5) * (18 + down * 130))},${f1(y)}h${f1(w)}" opacity="${((1 - down) * (0.35 + r() * 0.5)).toFixed(2)}" style="animation-delay:${f1(-r() * 6)}s"/>`
+  }).join('')
+  const waves = Array.from({ length: 60 }, () => {
+    const down = r()
+    return `<path d="M${f1(r() * W)},${f1(SEA + 8 + down * down * 640)}h${f1(20 + down * 130)}" opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`
+  }).join('')
+
+  // Palms in front, each leaf a curve from the crown.
+  const palm = (x: number, ground: number, tall: number, lean: number) => {
+    const [tx, ty] = [x + lean, ground - tall]
+    const leaves = Array.from({ length: 11 }, (_, i) => {
+      const angle = Math.PI * (1.12 - (i / 10) * 1.24)
+      const long = tall * (0.3 + r() * 0.09)
+      const [ex, ey] = [tx + Math.cos(angle) * long, ty - Math.sin(angle) * long * 0.62 + long * 0.42]
+      const [cx, cy] = [tx + Math.cos(angle) * long * 0.62, ty - Math.sin(angle) * long * 0.75 - long * 0.16]
+      return `<path d="M${f1(tx)},${f1(ty)}Q${f1(cx)},${f1(cy)} ${f1(ex)},${f1(ey)}Q${f1(cx)},${f1(cy + long * 0.17)} ${f1(tx)},${f1(ty + 2)}Z"/>`
+    }).join('')
+    const trunk = `M${f1(x - 5)},${ground}Q${f1(x + lean * 0.35)},${f1(ground - tall * 0.55)} ${f1(tx - 2)},${f1(ty)}h4Q${f1(x + lean * 0.35 + 7)},${f1(ground - tall * 0.55)} ${f1(x + 6)},${ground}Z`
+    return `<g class="coast-palm" style="transform-origin:${f1(x)}px ${ground}px"><path d="${trunk}"/>${leaves}</g>`
+  }
+
+  return `
+    <svg class="scene-svg coast" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMin slice" aria-hidden="true"
+      style="--high:${rgb(high)};--low:${rgb(low)};--dark:${dark.toFixed(2)}">
+      <defs>
+        <linearGradient id="coast-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="coast-high"/><stop offset="1" class="coast-low"/></linearGradient>
+        <linearGradient id="coast-sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="coast-low"/><stop offset="0.5" class="coast-high"/></linearGradient>
+        <radialGradient id="coast-glow"><stop offset="0" class="coast-glow-in"/><stop offset="1" class="coast-glow-out"/></radialGradient>
+        <clipPath id="coast-above"><rect width="${W}" height="${SEA}"/></clipPath>
+      </defs>
+      <g class="optic-layer" style="--depth:0.4">
+        <rect x="-40" y="-40" width="${W + 80}" height="${SEA + 41}" fill="url(#coast-sky)"/>
+        <g class="coast-stars">${stars}</g>
+        <g clip-path="url(#coast-above)">
+          <circle cx="${f1(sunX)}" cy="${f1(sunY)}" r="${day ? 330 : 190}" fill="url(#coast-glow)"/>
+          <circle cx="${f1(sunX)}" cy="${f1(sunY)}" r="${day ? 34 : 19}" class="${day ? 'coast-sun' : 'coast-moon'}"/>
+        </g>
+      </g>
+      <g class="optic-layer" style="--depth:1">
+        <g class="coast-far">${far}</g>
+      </g>
+      <g class="optic-layer" style="--depth:1.6">
+        <g class="coast-near">${houses}</g>
+        <g class="coast-windows">${windows.join('')}</g>
+      </g>
+      <rect x="-40" y="${SEA}" width="${W + 80}" height="${H - SEA + 40}" fill="url(#coast-sea)"/>
+      <g class="coast-waves">${waves}</g>
+      <g class="coast-glints">${glints}</g>
+      <g class="optic-layer coast-front" style="--depth:4">
+        ${palm(884, 420, 292, 26)}${palm(934, 430, 214, -20)}${palm(1572, 440, 372, -40)}
+      </g>
+    </svg>`
+}
+
+function hourNow(): number {
+  const now = new Date()
+  return now.getHours() + now.getMinutes() / 60
+}
+
 export function readScene(): SceneId {
   try {
     const value = localStorage.getItem(SCENE_KEY)
     if (value && SCENES.some(s => s.id === value)) return value as SceneId
     const legacy = localStorage.getItem(LEGACY_SCENE_KEY)
     if (legacy === 'off') return 'off'
-    return 'rays'
+    return 'coast'
   } catch {
-    return 'rays'
+    return 'coast'
   }
 }
 
@@ -240,7 +379,7 @@ export function setScene(id: SceneId): void {
 function draw(): void {
   if (!host) return
   host.dataset.scene = current
-  host.innerHTML = current === 'rays' ? raysSvg() : current === 'wavefront' ? wavefrontSvg() : ''
+  host.innerHTML = current === 'coast' ? coastSvg(hourNow()) : current === 'rays' ? raysSvg() : current === 'wavefront' ? wavefrontSvg() : ''
 }
 
 /** Shifts optical layers subtly with the pointer, at most once a frame. */
@@ -260,7 +399,14 @@ export function mountScene(target: HTMLElement): void {
   current = readScene()
   draw()
   window.addEventListener('pointermove', onPointer, { passive: true })
-  document.addEventListener('visibilitychange', () => host?.classList.toggle('is-hidden', document.hidden))
+  document.addEventListener('visibilitychange', () => {
+    host?.classList.toggle('is-hidden', document.hidden)
+    if (!document.hidden && current === 'coast') draw()
+  })
+  // The sun moves on.
+  window.setInterval(() => {
+    if (current === 'coast' && !document.hidden && !host?.classList.contains('is-still')) draw()
+  }, 5 * 60_000)
 }
 
 /** Stops every animation (the game is running, or the scene sits behind a page). */

@@ -190,6 +190,17 @@ export const launchFields: LaunchFieldMeta[] = [
     control: 'toggle',
   },
   {
+    key: 'lampShadows',
+    label: 'Lamp shadows',
+    description: 'Every lamp throws shadows, so none shines through walls and pillars. Off: only the lamps that the game picks.',
+    control: 'segmented',
+    choices: [
+      ['off', 'Off'],
+      ['on', 'On'],
+      ['cars', 'On, cars too'],
+    ],
+  },
+  {
     key: 'dsTriggers',
     label: 'DualSense adaptive triggers',
     description: 'Sends the game\'s own PS5 trigger effects to L2/R2 (gun resistance, the throttle notch in cars), with the PS5 rumble curve and the light bar. USB and Bluetooth; turns on by itself when a DualSense is connected.',
@@ -528,9 +539,9 @@ export const sections: FieldSection[] = [
   },
   {
     tab: 'graphics',
-    title: 'Textures & Reflections',
-    words: 'Textures anisotropic filtering mip af sharp reflections mirrors',
-    keys: ['texture_detail', 'anisotropy', 'anisotropyAll', 'mipBias', 'mirrorTrees'],
+    title: 'Textures, Reflections & Lamps',
+    words: 'Textures anisotropic filtering mip af sharp reflections mirrors lamps shadows lights walls',
+    keys: ['texture_detail', 'anisotropy', 'anisotropyAll', 'mipBias', 'mirrorTrees', 'lampShadows'],
   },
   {
     tab: 'graphics',
@@ -1110,6 +1121,7 @@ export const icons = {
   search: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.5"/><path d="m10.8 10.8 2.8 2.8"/></svg>`,
   revert: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5H10a3.5 3.5 0 1 1 0 7H6.5"/><path d="M6.2 3.2 3.8 5.5l2.4 2.3"/></svg>`,
   folder: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3l1.3 1.5h5.3A1.2 1.2 0 0 1 14 5.7v6.1a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.8V4.2Z"/></svg>`,
+  alert: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.6 14.2 13H1.8L8 2.6ZM8 6.6v3M8 11.3v.1"/></svg>`,
   copy: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.2"/><path d="M10.5 5.5V3.7A1.2 1.2 0 0 0 9.3 2.5H3.7a1.2 1.2 0 0 0-1.2 1.2v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"/></svg>`,
   check: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.4 3 3 6-6.4"/></svg>`,
   shieldCheck: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2 13 4v4c0 3.1-2.1 5.1-5 6-2.9-.9-5-2.9-5-6V4l5-2Z"/><path d="m5.8 8.1 1.5 1.5 3.1-3.3"/></svg>`,

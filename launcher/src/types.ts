@@ -1,5 +1,5 @@
 export type Values = Record<string, string>
-export type Tab = 'Play' | 'Setup' | 'Settings' | 'Runtimes' | 'Console'
+export type Tab = 'Play' | 'Setup' | 'Settings' | 'Journal' | 'Runtimes' | 'Console'
 export type ProcessKind = 'play' | 'shaders' | 'pipelines' | 'profile'
 export type SettingsTab = 'graphics' | 'quality' | 'upscaling' | 'keybinds' | 'game' | 'advanced'
 export type SprintMode = 'click' | 'hold' | 'tap' | 'holda'
@@ -60,6 +60,7 @@ export interface LaunchOptions {
   mirrorTrees: number
   rawShadows: string
   leafShadows: boolean
+  lampShadows: string
   rrModel: string
   renderScale: string
   hdrAuto: boolean
@@ -106,6 +107,34 @@ export interface Bootstrap {
   defaultSettings: Values
   definitions: Definition[]
   notice: string | null
+}
+
+/** One session of play, as `journal.rs` reads it from the log. */
+export interface Session {
+  /** In milliseconds since 1970: also what a session is known by. */
+  began: number
+  seconds: number
+  /** How much of it was in the world (seconds). */
+  played: number
+  fps: number
+  low: number
+  longest: number
+  longFrames: number
+  /** The part of the time in which the card had work. */
+  card: number | null
+  /** The most in use, how much there is, the most beside it in the PC's memory (MB). */
+  memory: [number, number, number] | null
+  curve: number[]
+  end: 'ended' | 'card' | 'crash'
+  settings: Values
+  /** Unknown in the logs of older versions. */
+  launch: Record<string, unknown> | null
+}
+
+export interface Setup {
+  name: string
+  launch: Record<string, string | number | boolean | null>
+  settings: Values
 }
 
 export interface UpdateInfo {

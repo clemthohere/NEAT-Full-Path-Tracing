@@ -67,6 +67,8 @@ import type {
   PromptStyle,
   RuntimeProgress,
   SaveSource,
+  Session,
+  Setup,
   SetupCheck,
   SettingsTab,
   ShaderStats,
@@ -78,6 +80,10 @@ import type {
   UpdateProgress,
   Values,
 } from './types'
+import { allowCouch, couchAllowed, couchHints, startCouch } from './couch'
+import { advise, differences, hoverCurve, renderJournal, renderLastSession, type JournalHost } from './journal'
+import { drawPreview } from './preview'
+import { fromCode, OWN, toCode } from './setups'
 import { mountScene, readScene, SCENES, setScene, setSceneStill, type SceneId } from './scene'
 import './theme.css'
 import './style.css'
@@ -87,6 +93,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'Play', label: 'Home', icon: icons.home },
   { id: 'Setup', label: 'PC Setup', icon: icons.setup },
   { id: 'Settings', label: 'Settings', icon: icons.settings },
+  { id: 'Journal', label: 'Journal', icon: icons.spark },
   { id: 'Runtimes', label: 'Runtimes', icon: icons.runtimes },
   { id: 'Console', label: 'Console', icon: icons.console },
 ]
@@ -212,6 +219,18 @@ let shaderStats: ShaderStats = {
   pipelineTotal: null,
 }
 let shaderPipelineSum = 0
+
+let sessions: Session[] = []
+/** The session that the journal shows, by when it began (none: the last). */
+let chosenSession: number | null = null
+let setups: Setup[] = []
+/** What is open under the setups: a name to give, a code to paste, or nothing. */
+let setupForm: 'save' | 'code' | null = null
+let pastedSetup: { setup: Setup; left: number } | undefined
+/** What was set before a setup or a suggestion, for Undo. */
+let beforeApply: Setup | undefined
+let deletedSetup: Setup | undefined
+let previewSplit = 0.5
 
 /* ============================================================================
  * Utilities
@@ -426,6 +445,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (key === 'leafShadows' && config.launch.rawShadows === 'off') {
       return { disabled: true, offHint: 'Only with raw shadows.' }
     }
+  }
+  if (key === 'lampShadows' && settingValue('rt_dynamic_shadows') === 'off') {
+    return { disabled: true, offHint: 'Only with Ray-traced moving shadows, under Quality.' }
   }
   if (key === 'hdrAuto' || (key.startsWith('hdr_') && key !== 'hdr')) {
     if (settingValue('hdr') !== 'on') return { disabled: true, offHint: 'Turn on HDR10 above.' }
@@ -828,6 +850,8 @@ function getTopbarSubtitle(): string {
         ? `${verified} / ${packages.length} verified · SHA-256`
         : 'Signed runtimes from their makers'
     }
+    case 'Journal':
+      return "How your sessions ran, from the game's own log, and what a changed setting brought."
     case 'Console':
       return `${logLines.length.toLocaleString()} lines captured`
   }
@@ -1432,6 +1456,7 @@ function renderQuickGraphicsInner(): string {
 }
 
 function updateQuickGraphics(): void {
+  updateLastSession()
   const host = el('quick-graphics-body')
   if (host) host.innerHTML = renderQuickGraphicsInner()
   updateChrome()
@@ -1560,6 +1585,7 @@ function renderPlay(): string {
           <div class="shader-counter"><dt>Elapsed</dt><dd id="shader-c-elapsed">00:00</dd></div>
         </dl>
       </div>
+      <div id="last-session">${renderLastSession(sessions.at(-1), journalHost())}</div>
       <section class="loadout glass" aria-label="Launch settings">
         <div class="loadout-head">
           <h2 class="section-title">Launch settings</h2>
@@ -1790,6 +1816,25 @@ function renderFold(id: string, title: string, line: string, rows: string): stri
     </details>`
 }
 
+/** Shows what texture filtering and sharpness do, above their rows. */
+const PREVIEW_HTML = `
+  <div class="af-preview" id="af-preview" role="img" aria-label="A street filtered as on the console, beside one filtered as chosen">
+    <span class="af-tag">Console</span><span class="af-tag is-yours">Yours</span>
+  </div>
+  <p class="af-words">Your filtering and sharpness, live, on a street that the launcher draws itself. Move over it to compare.</p>`
+
+function updatePreview(split = previewSplit): void {
+  const host = el('af-preview')
+  if (!host) return
+  previewSplit = split
+  const bias = { 'auto-soft': 0.5 }[config.launch.mipBias] ?? (Number(config.launch.mipBias) || 0)
+  const chosen = { anisotropy: Number(config.launch.anisotropy) || 1, bias }
+  if (!drawPreview(host, chosen, split)) {
+    host.nextElementSibling?.remove()
+    host.remove()
+  }
+}
+
 function renderSection(section: FieldSection): string {
   const rows = section.keys.map(renderFieldByKey).join('')
   const title = section.title ?? ''
@@ -1797,6 +1842,7 @@ function renderSection(section: FieldSection): string {
   return `
     <div class="adv-section">
       <h3 class="adv-section-title">${esc(title)}</h3>
+      ${section.keys.includes('anisotropy') ? PREVIEW_HTML : ''}
       <div class="flat-rows">${rows}</div>
     </div>`
 }
@@ -2118,9 +2164,23 @@ function renderAppearanceSection(): string {
             <div class="setting-label-row">
               <span class="setting-label">Backdrop</span>
             </div>
-            <p class="setting-desc">The art behind Home, drawn by the launcher in your theme's colors. It holds still while the game runs.</p>
+            <p class="setting-desc">The art behind Home, drawn by the launcher. Coast has the sky of this very hour. It holds still while the game runs.</p>
           </div>
           <div class="setting-control-cell">${renderSceneControl()}</div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <div class="setting-label-row">
+              <label for="couch-mode" class="setting-label">Controller in the launcher</label>
+            </div>
+            <p class="setting-desc">Use the launcher from the couch: press any button of your controller, and hold Options or Menu to play.</p>
+          </div>
+          <div class="setting-control-cell">
+            <label class="switch">
+              <input id="couch-mode" type="checkbox"${couchAllowed() ? ' checked' : ''}>
+              <span class="switch-track"></span>
+            </label>
+          </div>
         </div>
         <div class="setting-row">
           <div class="setting-info">
@@ -2588,6 +2648,221 @@ function renderPresetRow(): string {
     </div>`
 }
 
+/* ============================================================================
+ * Setups & Journal
+ * ============================================================================ */
+
+/** What a setup holds: all that the picture and its speed depend on. */
+function setupKeys(): { launch: (keyof LaunchOptions)[]; settings: string[] } {
+  const keys = [...sectionsOf('graphics'), ...sectionsOf('upscaling')].flatMap(section => section.keys)
+  const inGame = (key: string) => definitions.has(key) && !definitions.get(key)!.launchOnly
+  const quality = [...definitions.values()].filter(def => def.advanced && !def.launchOnly).map(def => def.key)
+  return {
+    launch: keys.filter(key => !inGame(key) && key in boot.defaultLaunch) as (keyof LaunchOptions)[],
+    settings: [...new Set([...keys.filter(inGame), ...quality])],
+  }
+}
+
+/** All of that as it is now. */
+function presentSetup(name = ''): Setup {
+  const keys = setupKeys()
+  return {
+    name,
+    launch: Object.fromEntries(keys.launch.map(key => [key, config.launch[key]])),
+    settings: Object.fromEntries(keys.settings.map(key => [key, settingValue(key)]).filter(([, value]) => value !== 'default')),
+  }
+}
+
+function setupChanges(setup: Setup): ReturnType<typeof differences> {
+  const now = presentSetup()
+  return differences(now, { settings: setup.settings, launch: { ...now.launch, ...setup.launch } }, journalHost())
+}
+
+/** Sets all that a setup says; what it leaves out of the game's settings becomes the default. `only`: what a code may not touch stays. */
+async function applySetup(setup: Setup, said: string, keep: string[] = []): Promise<void> {
+  beforeApply = presentSetup()
+  Object.assign(config.launch, setup.launch)
+  for (const key of setupKeys().settings) {
+    const value = setup.settings[key] ?? 'default'
+    if (keep.includes(key) || settingValue(key) === value) continue
+    if (value === 'default') delete values[key]
+    else values[key] = value
+    pendingSettingWrites[key] = value
+  }
+  await saveAfterApply(said)
+}
+
+/** A setup may come from another card: one that cannot make frames with DLSS, or only one between two. */
+function fitFrameGeneration(): void {
+  const set = (key: string, value: string) => {
+    values[key] = value
+    pendingSettingWrites[key] = value
+  }
+  if (['off', 'default'].includes(settingValue('frame_generation'))) return
+  if (!hasDlssFrameGeneration() && effectiveTitleValue('frame_generator', settingValue('frame_generator')) === 'dlss') set('frame_generator', 'xess')
+  if (frameGenerationOptions().find(opt => opt.value === settingValue('frame_generation'))?.disabled) set('frame_generation', '2x')
+}
+
+async function saveAfterApply(said: string, undo = true): Promise<void> {
+  dropNativeOnSeriesS()
+  fitFrameGeneration()
+  await saveConfig()
+  await flushSettingWrites(said)
+  renderPane()
+  setNotice(said, false, undo ? [{ label: 'Undo', action: 'undo-apply' }] : undefined)
+}
+
+async function storeSetups(next: Setup[]): Promise<void> {
+  await invoke<void>('save_setups', { setups: next })
+  setups = next
+  if (tab === 'Settings') drawSettingsTabContent()
+}
+
+function renderSetupsRow(): string {
+  const chips = setups
+    .map(
+      (setup, n) => `
+      <span class="setup-chip${setupChanges(setup).length ? '' : ' is-active'}">
+        <button type="button" class="setup-name" data-setup="${n}" title="Switch to this setup">${esc(setup.name)}</button>
+        <button type="button" data-setup-copy="${n}" title="Copy as a code to share" aria-label="Copy ${esc(setup.name)} as a code">${icons.copy}</button>
+        <button type="button" data-setup-delete="${n}" title="Delete" aria-label="Delete ${esc(setup.name)}">${icons.close}</button>
+      </span>`,
+    )
+    .join('')
+  const form =
+    setupForm === 'save'
+      ? `<div class="setup-form">
+          <input type="text" class="input" id="setup-name" maxlength="40" placeholder="Name, such as Night drive" autocomplete="off" aria-label="Name of the setup">
+          <button type="button" class="btn sm primary" data-action="setup-save"><span>Save</span></button>
+          <button type="button" class="btn sm ghost" data-action="setup-close"><span>Cancel</span></button>
+        </div>`
+      : setupForm === 'code'
+        ? `<div class="setup-form">
+            <input type="text" class="input" id="setup-code" placeholder="Paste a code that begins with NEAT1." autocomplete="off" spellcheck="false" aria-label="Code of a setup">
+            <button type="button" class="btn sm primary" data-action="setup-apply-code"${pastedSetup ? '' : ' disabled'}><span>Apply</span></button>
+            <button type="button" class="btn sm ghost" data-action="setup-close"><span>Cancel</span></button>
+            <p class="setup-said" id="setup-said">${renderPastedSetup()}</p>
+          </div>`
+        : ''
+  return `
+    <div class="setting-row setups-row">
+      <div class="setting-info">
+        <div class="setting-label-row"><span class="setting-label">Your setups</span></div>
+        <p class="setting-desc">Keeps all of Graphics, Quality and Upscaling under a name. A code shares it; your screen, HDR and overlay stay your own.</p>
+      </div>
+      <div class="setting-control-cell setups-cell">
+        ${chips}
+        <button type="button" class="btn sm" data-action="setup-name"><span>Save this one</span></button>
+        <button type="button" class="btn sm ghost" data-action="setup-code"><span>Paste a code</span></button>
+      </div>
+      ${form}
+    </div>`
+}
+
+function renderPastedSetup(): string {
+  if (!pastedSetup) return ''
+  const { setup, left } = pastedSetup
+  const changes = codeChanges(setup)
+  const names = changes.slice(0, 4).map(one => `${settingLabel(one.key)} ${one.to}`).join(', ')
+  const more = changes.length > 4 ? ` and ${changes.length - 4} more` : ''
+  const lost = left ? ` ${left} ${left === 1 ? 'option is' : 'options are'} not in this version and left out.` : ''
+  return esc((changes.length ? `${setup.name ? `“${setup.name}” changes` : 'Changes'} ${changes.length}: ${names}${more}.` : 'You have all of that already.') + lost)
+}
+
+/** What a code would change: what belongs to this screen is not its business. */
+function codeChanges(setup: Setup): ReturnType<typeof differences> {
+  return setupChanges({ ...setup, settings: { ...ownSettings(), ...setup.settings } })
+}
+
+function ownSettings(): Values {
+  return Object.fromEntries(OWN.map(key => [key, settingValue(key)]).filter(([, value]) => value !== 'default'))
+}
+
+async function readPastedCode(code: string): Promise<void> {
+  pastedSetup = undefined
+  let said = ''
+  if (code.trim()) {
+    try {
+      const keys = setupKeys()
+      pastedSetup = await fromCode(code, {
+        launch: (key, value) => {
+          const field = launchFields.find(field => field.key === key)
+          if (!keys.launch.includes(key as keyof LaunchOptions)) return false
+          if (key === 'console') return value === 'series-x' || value === 'series-s'
+          if (!field) return false
+          return field.control === 'toggle' ? typeof value === 'boolean' : field.choices?.some(([choice]) => choice === String(value)) === true && typeof value === typeof boot.defaultLaunch[key as keyof LaunchOptions]
+        },
+        setting: (key, value) => keys.settings.includes(key) && definitions.get(key)!.choices.includes(value),
+      })
+      said = renderPastedSetup()
+    } catch (error) {
+      said = esc(error instanceof Error ? error.message : error)
+    }
+  }
+  const line = el('setup-said')
+  if (line) line.innerHTML = said
+  const button = document.querySelector<HTMLButtonElement>('[data-action="setup-apply-code"]')
+  if (button) button.disabled = !pastedSetup || !codeChanges(pastedSetup.setup).length
+}
+
+function settingLabel(key: string): string {
+  if (key === 'console') return 'Console'
+  if (key === 'resolution') return 'Resolution'
+  return launchFields.find(field => field.key === key)?.label ?? definitions.get(key)?.label ?? key
+}
+
+function journalHost(): JournalHost {
+  return {
+    esc,
+    icons,
+    label: settingLabel,
+    choice: (key, value) => {
+      const text = String(value ?? 'default')
+      const field = launchFields.find(field => field.key === key)
+      const choice = field?.choices?.find(([v]) => v === text)
+      if (choice) return choice[1]
+      if (typeof value === 'boolean') return value ? 'On' : 'Off'
+      if (key === 'console') return text === 'series-s' ? 'Series S' : 'Series X'
+      return formatChoiceLabel(text)
+    },
+    value: key => effectiveTitleValue(key, settingValue(key)),
+    effective: effectiveTitleValue,
+    choices: key => definitions.get(key)?.choices ?? [],
+    now: () => ({ settings: values, launch: config.launch as unknown as Record<string, unknown> }),
+    defaultLaunch: key => boot.defaultLaunch[key as keyof LaunchOptions],
+    dlssFrames: hasDlssFrameGeneration(),
+  }
+}
+
+async function refreshSessions(): Promise<void> {
+  try {
+    const next = await invoke<Session[]>('sessions')
+    if (JSON.stringify(next) === JSON.stringify(sessions)) return
+    sessions = next
+    if (tab === 'Journal') renderPane()
+    else updateLastSession()
+  } catch (error) {
+    if (tab === 'Journal') setNotice(error, true)
+  }
+}
+
+function updateLastSession(): void {
+  const host = el('last-session')
+  if (host) host.innerHTML = renderLastSession(sessions.at(-1), journalHost())
+}
+
+async function applyAdvice(n: number): Promise<void> {
+  const last = sessions.at(-1)
+  const advice = last && advise(last, journalHost())[n]
+  if (!advice?.set) return
+  beforeApply = presentSetup()
+  for (const [key, value] of Object.entries(advice.set)) {
+    values[key] = value
+    pendingSettingWrites[key] = value
+  }
+  await saveAfterApply(advice.title)
+}
+
 async function applyQualityPreset(id: QualityPresetId): Promise<void> {
   const preset = qualityPresets.find(entry => entry.id === id)
   if (!preset) return
@@ -2626,8 +2901,9 @@ function drawSettingsTabContent(): void {
   if (settingsTab === 'graphics') {
     const [head, ...rest] = sectionsOf('graphics')
     host.innerHTML = `
-      <div class="flat-rows">${renderPresetRow()}${head.keys.map(renderFieldByKey).join('')}</div>
+      <div class="flat-rows">${renderPresetRow()}${renderSetupsRow()}${head.keys.map(renderFieldByKey).join('')}</div>
       ${rest.map(renderSection).join('')}`
+    updatePreview()
     return
   }
 
@@ -3415,6 +3691,9 @@ function renderPane(): void {
       pane.innerHTML = renderSettings()
       drawSettingsTabContent()
       break
+    case 'Journal':
+      pane.innerHTML = `<div class="journal">${renderJournal(sessions, chosenSession, journalHost())}</div>`
+      break
     case 'Runtimes':
       pane.innerHTML = renderRuntimes()
       drawRuntimeProgress()
@@ -3526,6 +3805,7 @@ async function refreshSettings(report = false): Promise<void> {
     if (changed) {
       if (tab === 'Play') updateQuickGraphics()
       else if (tab === 'Settings') refreshSettingsViewPreservingFocus()
+      else if (tab === 'Journal') renderPane()
     }
     if (report) setNotice('Reloaded settings.ini from disk.')
   } catch (error) {
@@ -4107,6 +4387,7 @@ function selectTab(next: Tab, focus = false): void {
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Runtimes' && !runtimeBusy) void refreshRuntimes()
     if (tab === 'Setup') void refreshSetup()
+    if (tab === 'Journal') void refreshSessions()
   }
   if (focus) el('tab-' + next)?.focus()
 }
@@ -4119,6 +4400,49 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
   switch (name) {
     case 'dismiss-notice':
       setNotice()
+      break
+    case 'undo-apply':
+      if (beforeApply) {
+        const before = beforeApply
+        await applySetup(before, 'As it was before')
+        beforeApply = undefined
+        setNotice('As it was before.')
+      }
+      break
+    case 'undo-delete':
+      if (deletedSetup) await storeSetups([...setups, deletedSetup])
+      deletedSetup = undefined
+      setNotice()
+      break
+    case 'setup-name':
+    case 'setup-code':
+      setupForm = name === 'setup-name' ? 'save' : 'code'
+      pastedSetup = undefined
+      drawSettingsTabContent()
+      el(setupForm === 'save' ? 'setup-name' : 'setup-code')?.focus()
+      break
+    case 'setup-close':
+      setupForm = null
+      drawSettingsTabContent()
+      break
+    case 'setup-save': {
+      const given = el<HTMLInputElement>('setup-name')?.value.trim() ?? ''
+      if (!given) {
+        el('setup-name')?.focus()
+        break
+      }
+      setupForm = null
+      await storeSetups([...setups.filter(setup => setup.name !== given), presentSetup(given)])
+      flashSaved(`Saved · ${given}`)
+      break
+    }
+    case 'setup-apply-code':
+      if (pastedSetup) {
+        const { setup } = pastedSetup
+        setupForm = null
+        pastedSetup = undefined
+        await applySetup(setup, `Applied ${setup.name || 'the code'}.`, OWN)
+      }
       break
     case 'notice-open-setup':
       selectTab('Setup')
@@ -4620,6 +4944,24 @@ function wireEvents(): void {
           const defVal = boot.defaultLaunch[key as keyof LaunchOptions]
           setLaunchOptionValue(key as keyof LaunchOptions, defVal)
         }
+      } else if (button.dataset.session) {
+        chosenSession = Number(button.dataset.session)
+        renderPane()
+        el('canvas')?.scrollTo({ top: 0 })
+      } else if (button.dataset.advice) {
+        await applyAdvice(Number(button.dataset.advice))
+      } else if (button.dataset.setup) {
+        const setup = setups[Number(button.dataset.setup)]
+        const count = setupChanges(setup).length
+        if (count) await applySetup(setup, `${setup.name}: ${count} ${count === 1 ? 'setting' : 'settings'} changed.`)
+      } else if (button.dataset.setupCopy) {
+        const setup = setups[Number(button.dataset.setupCopy)]
+        await navigator.clipboard.writeText(await toCode(setup))
+        setNotice(`Copied ${setup.name} as a code. Whoever has NEAT can paste it under Your setups.`)
+      } else if (button.dataset.setupDelete) {
+        deletedSetup = setups[Number(button.dataset.setupDelete)]
+        await storeSetups(setups.filter(setup => setup !== deletedSetup))
+        setNotice(`Deleted ${deletedSetup.name}.`, false, [{ label: 'Undo', action: 'undo-delete' }])
       } else if (button.dataset.qualityPreset) {
         await applyQualityPreset(button.dataset.qualityPreset as QualityPresetId)
       } else if (button.dataset.qualityGroup) {
@@ -4655,6 +4997,8 @@ function wireEvents(): void {
         target.checked = autoUpdateEnabled()
         setNotice('Could not save the automatic update preference.', true)
       }
+    } else if (target instanceof HTMLInputElement && target.id === 'couch-mode') {
+      allowCouch(target.checked)
     } else if (target.dataset.path) {
       void changePath(target.dataset.path as ShownPath, target.value.trim())
     } else if (target.dataset.setting) {
@@ -4698,7 +5042,9 @@ function wireEvents(): void {
   app.addEventListener('input', event => {
     const target = event.target as HTMLInputElement
 
-    if (target.id === 'setting-search') {
+    if (target.id === 'setup-code') {
+      void readPastedCode(target.value)
+    } else if (target.id === 'setting-search') {
       search = target.value
       drawSettingsTabContent()
     } else if (target.id === 'console-search') {
@@ -4739,6 +5085,27 @@ function wireEvents(): void {
         target.setAttribute('aria-invalid', 'true')
       }
     }
+  })
+
+  app.addEventListener(
+    'pointermove',
+    event => {
+      const target = event.target as HTMLElement
+      const curve = target.closest<HTMLElement>('.journal-curve')
+      const shown = curve && sessions.find(one => String(one.began) === curve.dataset.curve)
+      if (curve && shown) hoverCurve(curve, shown, event.clientX)
+      const street = target.closest<HTMLElement>('.af-preview')
+      if (street) {
+        const box = street.getBoundingClientRect()
+        updatePreview(Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)))
+      }
+    },
+    { passive: true },
+  )
+  app.addEventListener('pointerout', event => {
+    const curve = (event.target as HTMLElement).closest<HTMLElement>('.journal-curve')
+    const shown = curve && sessions.find(one => String(one.began) === curve.dataset.curve)
+    if (curve && shown && !curve.contains(event.relatedTarget as Node | null)) hoverCurve(curve, shown, null)
   })
 
   app.addEventListener(
@@ -4793,6 +5160,12 @@ function wireEvents(): void {
           return
         }
       }
+
+    if (event.key === 'Enter' && document.activeElement?.id === 'setup-name') {
+      event.preventDefault()
+      void runAction('setup-save').catch(error => setNotice(error, true))
+      return
+    }
 
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault()
@@ -5051,6 +5424,7 @@ function mountShell(): void {
             <button type="button" class="creator-tag" data-action="show-about" title="Version, license and credits">About</button>
             <span>based on Whiskey by frizzynero; credit goes to Skuza and Vodka for the foundation</span>
           </p>
+          ${couchHints()}
         </footer>
       </div>
     </div>
@@ -5091,7 +5465,10 @@ async function main(): Promise<void> {
         } else {
           setNotice(process.message, process.failed)
         }
-        if (process.kind === 'play') void refreshSettings()
+        if (process.kind === 'play') {
+          void refreshSettings()
+          void refreshSessions()
+        }
         if (process.kind === 'shaders' || process.kind === 'pipelines') {
           cacheStats = null
           if (tab === 'Settings' && settingsTab === 'game') void refreshCacheStats(false)
@@ -5140,6 +5517,32 @@ async function main(): Promise<void> {
   window.addEventListener('resize', () => {
     void syncWindowMaxState()
     void applyUiScale()
+    updatePreview()
+  })
+  startCouch({
+    page: by => {
+      const ids = TABS.map(t => t.id)
+      selectTab(ids[(ids.indexOf(tab) + by + ids.length) % ids.length])
+    },
+    section: by => {
+      if (tab !== 'Settings') return
+      const ids = settingsTabs.map(t => t.id)
+      search = ''
+      onlyModified = false
+      settingsTab = ids[(ids.indexOf(settingsTab) + by + ids.length) % ids.length]
+      renderPane()
+      el('canvas')?.scrollTo({ top: 0 })
+    },
+    play: () => {
+      if (!isBusyProcess() && ready) void launchProcess('play')
+    },
+    back: () => {
+      if (paletteOpen) setPaletteOpen(false)
+      else if (setupForm) void runAction('setup-close')
+      else if (tab !== 'Play') selectTab('Play')
+    },
+    layer: () => (paletteOpen ? el('palette-drawer')! : app),
+    busy: () => capturingBind !== null || starting || (!!process?.active && process.kind === 'play'),
   })
 
   if (boot.notice) {
@@ -5148,6 +5551,10 @@ async function main(): Promise<void> {
 
   void refreshReady()
   void refreshSettings()
+  void refreshSessions()
+  void invoke<Setup[]>('load_setups').then(all => {
+    setups = all ?? []
+  }).catch(error => setNotice(error, true))
   void refreshBindings()
   if (config.paths.larpExe) {
     void refreshRuntimes(false)
