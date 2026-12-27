@@ -7,6 +7,7 @@
 //  putGleam    71883e40620a567a, its filter of the reflections
 //  putGleamB   dce085c07b9414b6, the blur after that (-DBLUR)
 //  lampsKnown, lampsTaken  307e048e4cdd99d4, its lamps of each tile
+//  lampsKnown, lampsTold   before 96ccb14ef981fd85, its first rays to those lamps
 //  wideCone    117143a278e9a631, what it takes to hide a pixel's mirror
 //  fogLight, airKnown  9c15f00bc28065f6, the last over the lamps in its haze
 //  fogSlices   c7feccae4e01e454, the last that fills the volume of its haze
@@ -289,6 +290,13 @@ void wideCone(uint3 id : SV_DispatchThreadID)
 
 #ifdef LAMPS
 ByteAddressBuffer lampBuf : register(t0, space2);
+ByteAddressBuffer shifts : register(t253, space1);
+// What the title's rays to its lamps are told of them (`taken_lamps.hlsli` of its shaders): the frame it is said for and how many tiles a row has, the
+// name each lamp of its list has among ours, and what "fitAt" has for each tile.
+#define TOLD_OPEN 606789u
+#define TOLD_NAMES 16u
+#define TOLD_LAMPS 512u
+#define TOLD_FIT 4096u
 uint lampWord(uint at) { return lampBuf.Load(at + ((ud[1].w >> 28) & 12u)); }
 [numthreads(32, 1, 1)]
 void lampsNone(uint3 id : SV_DispatchThreadID)
@@ -302,6 +310,8 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
 {
     uint size, i = id.x, at = i << 9;
     lampBuf.GetDimensions(size);
+    RWByteAddressBuffer told = ResourceDescriptorHeap[TOLD_OPEN];
+    if (i < TOLD_LAMPS) told.Store(TOLD_NAMES + i * 4u, 0xffffffffu);
     if (i >= 1024u || at + 512u > size || (world.Load(OFF_PATH + 392u) & 2u) == 0u) return;
     float3 place = asfloat(uint3(lampWord(at), lampWord(at + 4u), lampWord(at + 8u)));
     if (all(place == 0.0) || !all(isfinite(place))) return;
@@ -338,12 +348,36 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     // Its place in the world, for the next frame's light to shine with it. The
     // title stops only once ours did: neither both nor none, or it flickers.
     world.Store4(OFF_GONE + slot * 16u, uint4(asuint(place + asfloat(world.Load3(80))), mark & ~3u));
-    if ((mark & 2u) == 0u) world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
+    if ((mark & 2u) == 0u)
+    {
+        world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
+        if (i < TOLD_LAMPS) told.Store(TOLD_NAMES + i * 4u, which);
+    }
+}
+// Said before the title's first rays to its lamps: those that "lampsTaken" takes out of its tiles need none. By the number of the title's frame, so that
+// what was said once does not count for another one.
+[numthreads(8, 8, 1)]
+void lampsTold(uint3 id : SV_DispatchThreadID)
+{
+    RWByteAddressBuffer told = ResourceDescriptorHeap[TOLD_OPEN];
+    uint width = world.Load(16), wide = (width + 7u) >> 3;
+    if (all(id.xy == 0u))
+    {
+        uint slot = min(lists.Load(((ud[1].x + 768u) >> 5) << 2), 999999u);
+        ByteAddressBuffer scene = ResourceDescriptorHeap[slot];
+        told.Store2(0u, uint2((world.Load(OFF_PATH + 392u) & 2u) ? scene.Load((1808u + shifts.Load(slot << 2)) & ~3u) : 0u, wide));
+    }
+    if (id.x < wide) told.Store2(TOLD_FIT + (id.y * wide + id.x) * 8u, world.Load2(fitAt(id.xy, width)));
 }
 // Takes them out of every tile's lamps: ours light the pixel already.
 [numthreads(8, 8, 1)]
 void lampsTaken(uint3 id : SV_DispatchThreadID)
 {
+    if (all(id.xy == 0u))
+    {
+        RWByteAddressBuffer told = ResourceDescriptorHeap[TOLD_OPEN];
+        told.Store(0u, 0u);
+    }
     uint slot = lists.Load(((ud[1].y >> 5) << 2) + 4u) & 0xfffffffu;
     if (slot == 0u || slot >= 999999u || (world.Load(OFF_PATH + 392u) & 2u) == 0u) return;
     RWTexture3D<float4> tiles = ResourceDescriptorHeap[slot];

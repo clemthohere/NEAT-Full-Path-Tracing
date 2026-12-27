@@ -619,6 +619,18 @@ mod tests {
     }
 
     #[test]
+    fn the_rays_to_the_lamps_are_told_where_they_look() {
+        use crate::render::views::{TOLD, TOLD_BYTES, TOLD_OPEN};
+        let (theirs, ours) = (include_str!("../../../../shaders/replace/raw/taken_lamps.hlsli"), include_str!("../../shaders/paths/instead.hlsl"));
+        assert!(theirs.contains(&format!("#define TOLD_SLOT {TOLD}u")) && ours.contains(&format!("#define TOLD_OPEN {TOLD_OPEN}u")));
+        for place in ["#define TOLD_NAMES 16u", "#define TOLD_FIT 4096u"] {
+            assert!(theirs.contains(place) && ours.contains(place), "{place}");
+        }
+        // Eight bytes for each tile of 8 x 8, and some rows more, as the light's own buffer has them.
+        assert!(4096 + Size::Large.pixels() / 8 + 8192 <= u64::from(TOLD_BYTES));
+    }
+
+    #[test]
     fn a_picture_gets_the_least_buffer_it_fits_in() {
         assert_eq!(Size::for_picture([1920, 1080]), Some(Size::Usual));
         assert_eq!(Size::for_picture([2560, 1440]), Some(Size::Large));

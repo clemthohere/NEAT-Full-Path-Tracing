@@ -56,7 +56,12 @@ pub(crate) const ARENA: u32 = 606_783;
 pub(crate) const SYSTEM: u32 = 606_784;
 /// Among them a buffer of nothing: [`NULL`] is a picture's, and the card finds an address in whatever is read as a buffer's bytes.
 const NO_BYTES: u32 = SYSTEM + 2;
-const RING: u32 = SYSTEM + 4;
+/// What path traced light tells the engine's rays to its lamps (`shaders/replace/raw/taken_lamps.hlsli`), raw; behind it the same for writing. The
+/// buffer is there from the start, and full of nothing as long as the light is the engine's.
+pub(super) const TOLD: u32 = SYSTEM + 4;
+pub(super) const TOLD_OPEN: u32 = TOLD + 1;
+pub(super) const TOLD_BYTES: u32 = 1 << 20;
+const RING: u32 = SYSTEM + 6;
 pub(crate) const SLOTS: u32 = 1_000_000;
 /// Views a recorder takes at a time.
 pub(crate) const BLOCK: u32 = 256;
@@ -474,6 +479,8 @@ pub(crate) struct Views {
     structures: Mutex<structures::Structures>,
     pub(crate) counts: Counts,
     nulls: Mutex<HashMap<String, u64>>,
+    /// [`TOLD`].
+    told_lamps: ID3D12Resource,
 }
 
 const SHARDS: usize = 64;
@@ -540,6 +547,7 @@ impl Views {
             structures: Mutex::default(),
             counts: Counts::default(),
             nulls: Mutex::new(HashMap::new()),
+            told_lamps: super::rays::own_buffer(device, u64::from(TOLD_BYTES))?,
         });
         let me: Weak<Self> = Arc::downgrade(&v);
         v.files.shown_by(me);
@@ -556,6 +564,8 @@ impl Views {
             v.raw(SYSTEM + n, &m.resource, 0, (m.bytes / 4) as u32);
         }
         v.null(NO_BYTES, decode::BUFFER);
+        v.raw(TOLD, &v.told_lamps, 0, TOLD_BYTES / 4);
+        v.raw_open(TOLD_OPEN, &v.told_lamps, TOLD_BYTES / 4);
         // (The last one, that nobody writes: programs that are given a word that names no slot read it, as bytes. `viewAt` of `shaders/paths/sun.hlsl`.)
         v.null(SLOTS - 1, decode::BUFFER);
         v.says(ARENA, Kind::Bytes, 0, 0, 0, 1);
@@ -654,6 +664,21 @@ impl Views {
         for h in [&self.plain, &self.seen] {
             // SAFETY: a view of a live buffer in our own heap.
             unsafe { self.device.CreateShaderResourceView(buffer, Some(&desc), h.at(slot)) };
+        }
+    }
+
+    /// The whole of a buffer for programs that write it.
+    fn raw_open(&self, slot: u32, buffer: &ID3D12Resource, dwords: u32) {
+        let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R32_TYPELESS,
+            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                Buffer: D3D12_BUFFER_UAV { FirstElement: 0, NumElements: dwords, StructureByteStride: 0, CounterOffsetInBytes: 0, Flags: D3D12_BUFFER_UAV_FLAG_RAW },
+            },
+        };
+        for h in [&self.plain, &self.seen] {
+            // SAFETY: a view of a live buffer in our own heap.
+            unsafe { self.device.CreateUnorderedAccessView(buffer, None, Some(&desc), h.at(slot)) };
         }
     }
 

@@ -18,6 +18,8 @@ pub(super) struct Done {
     sunlit: bool,
     glass: bool,
     water: bool,
+    /// Which of the engine's lamps are ours is known, and told to its own rays to them.
+    told: bool,
 }
 
 /// A program of ours, and its groups.
@@ -55,7 +57,13 @@ impl Recorder {
                 Role::Materials => _ = self.beside_theirs(list, pipe, &world, own, &[(Materials, ONCE)]),
                 Role::Series => _ = self.beside_theirs(list, pipe, &world, own, &[(Series, ONCE)]),
                 Role::SunRays if !std::mem::replace(&mut self.done.noted, true) => _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]),
-                Role::LampRays => self.note_lamps(pipe),
+                Role::LampRays => {
+                    self.note_lamps(pipe);
+                    if paths::running() && !self.done.told {
+                        let steps = [(LampsNoneYet, ONCE), (LampsKnownYet, [16, 1, 1]), (LampsTold, every(groups(picture, 64)))];
+                        self.done.told = self.beside_theirs(list, pipe, &world, own, &steps);
+                    }
+                }
                 Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)]),
                 Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)]),
                 Role::GatherA | Role::GatherB if !std::mem::replace(&mut self.done.gathered, true) => {
@@ -108,6 +116,7 @@ impl Recorder {
             Role::SunLast => self.done.sunlit = false,
             Role::Glass => self.done.glass = false,
             Role::Water => self.done.water = false,
+            Role::LampTiles => self.done.told = false,
             _ => {}
         }
         if !paths::running() {
@@ -137,6 +146,7 @@ impl Recorder {
             Role::MirrorTiles if Role::OfMirrors.skipped() => &[(NoTiles, ONCE)],
             Role::Glass if done.glass => &[(GlassPut, full)],
             Role::Water if done.water => &[(WaterPut, full)],
+            Role::LampTiles if done.told => &[(LampsTaken, every(groups(picture, 64)))],
             Role::LampTiles => &[(LampsNone, ONCE), (LampsKnown, [16, 1, 1]), (LampsTaken, every(groups(picture, 64)))],
             _ => return,
         };

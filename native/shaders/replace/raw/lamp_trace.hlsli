@@ -14,6 +14,7 @@
 // - Uniform hoisting: all descriptor slots, view shifts, view/world/lamp CBV constants, and per-light record fields
 //   are loaded once per workgroup into scalar registers (SGPRs) via WaveReadLaneFirst.
 // - Fast !casts light-level short-circuit: writes 255u to vtable_out for all LAMP_TILES with zero surface loads or rays.
+//   The same for lamps that path traced light shines for itself (taken_lamps.hlsli).
 // - Per-tile 2-pass adaptive checkerboard (32 lanes x 2 pixels = 64 pixels per 8x8 tile):
 //     Pass 0 traces 32 checkerboard pixels; if all 32 agree and all 32 second pixels pass 4-neighbor depth continuity,
 //     Pass 1 is skipped (50% ray savings on uniform tiles) and the tile is encoded as constant via lamp_constant.
@@ -45,6 +46,7 @@ SamplerState smp_alpha : register(s0, space0);
 #define LAMP_RAW 1
 #endif
 #include "../raw_lamps.hlsli"
+#include "taken_lamps.hlsli"
 
 // Wave-uniform descriptor slot and view-shift helpers (hoisted into SGPRs).
 uint lamp_slot_u(uint table, uint entry)
@@ -1140,8 +1142,18 @@ void main(uint3 gid : SV_GroupID)
 
     LampLight light = lamp_load_light(v, T0, T1, light_idx);
 
-    // Fast light-level short-circuit: non-shadow-casting lights write 255u with zero surface loads or rays.
-    if (!light.casts)
+    // Fast short-circuit: non-shadow-casting lights, and those that path traced light shines for itself, write 255u with zero surface loads or rays.
+    uint traced = light.casts ? (1u << LAMP_TILES) - 1u : 0u;
+    uint name = light.casts ? WaveReadLaneFirst(taken_lamp(light_idx, v.world_frame_id)) : NOT_TAKEN;
+    if (name != NOT_TAKEN)
+    {
+        traced = 0u;
+        [unroll] for (uint k = 0u; k < LAMP_TILES; k++)
+        {
+            traced |= WaveReadLaneFirst(uint(shows_its_bulb(name, base_tile + uint2(k & 1u, k >> 1u)))) << k;
+        }
+    }
+    if (traced != (1u << LAMP_TILES) - 1u)
     {
         if (WaveIsFirstLane())
         {
@@ -1150,6 +1162,10 @@ void main(uint3 gid : SV_GroupID)
             RWTexture2D<float4> class_table_out = ResourceDescriptorHeap[v.class_table_out_slot];
             [unroll] for (uint t = 0u; t < LAMP_TILES; t++)
             {
+                if (((traced >> t) & 1u) != 0u)
+                {
+                    continue;
+                }
                 uint2 tile = base_tile + uint2(t & 1u, t >> 1u);
                 uint2 vt_coord = uint2(light.vtable_base + int2(tile));
                 tile_flags[vt_coord] = asfloat(0u).xxxx;
@@ -1157,11 +1173,18 @@ void main(uint3 gid : SV_GroupID)
                 class_table_out[vt_coord] = asfloat(0u).xxxx;
             }
         }
-        return;
+        if (traced == 0u)
+        {
+            return;
+        }
     }
 
     [loop] for (uint t = 0u; t < LAMP_TILES; t++)
     {
+        if (((traced >> t) & 1u) == 0u)
+        {
+            continue;
+        }
         uint2 tile = base_tile + uint2(t & 1u, t >> 1u);
         lamp_tile(v, light, tile, lane);
     }

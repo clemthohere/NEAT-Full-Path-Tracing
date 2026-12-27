@@ -68,6 +68,7 @@ instead noTiles noTiles -DTILES
 instead lampsSame lampsSame -DSAME
 instead lampsNone lampsNone -DLAMPS -DTABLES
 instead lampsKnown lampsKnown -DLAMPS -DTABLES
+instead lampsTold lampsTold -DLAMPS -DTABLES
 instead lampsTaken lampsTaken -DLAMPS -DTABLES
 instead fogLight fogLight -DFOG
 instead airKnown airKnown -DFOG
