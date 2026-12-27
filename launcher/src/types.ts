@@ -61,6 +61,9 @@ export interface LaunchOptions {
   rawShadows: string
   leafShadows: boolean
   lampShadows: string
+  steadyLight: boolean
+  hairNoise: boolean
+  hazeGuides: boolean
   rrModel: string
   renderScale: string
   hdrAuto: boolean
