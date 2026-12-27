@@ -1,0 +1,153 @@
+# Fog and mist by day, at dawn and at night, with path tracing off and on, still and in motion. No other scene has any: haze.txt and rain.txt look at a hurricane's
+# haze alone. Some five minutes with the start.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# First of all: is there fog? "fog" and "misty" are names nobody has tried here. If a picture is as clear as clear, the title does not know that name, and only
+# the other one's pictures count. (The log's air_near and air_far, from path tracing, say what a kilometre takes: 0.1 or so on a clear day.)
+# (No setting is changed in a still world: the exposure starts anew behind one and does not move there. So people and cars have moved between a pair's two.)
+#   fog-day, misty-day      the street: it fades step by step into one even grey, the far towers last of all and the sky no darker than they are. No squares nor
+#                           bands in the grey, no dark or light rim around people, cars, poles and leaves, no dark panes in the towers, no lines from the sky down
+#   fog-tower               the same towers from near by their picture: the glass as light as the wall beside it
+#   fog-dawn                as fog-day; the sun may stand as a soft disc or not at all, and no hard shadow lies on the ground
+#   fog-night               each lamp has a soft round glow, the same in "-paths"; no steps nor squares in it, no dark hole around a lamp, no red or white dots.
+#                           With path tracing the fog between the lamps is neither black nor glowing by itself, nor lighter than without by more than a little
+#   fog-night-wet           wet ground: what it mirrors fades with the distance as the street above it does. No bright patches in the mirrored street and no
+#                           black ones
+#   fog-window              what the motel's window mirrors is as pale as the trees themselves are at that distance
+#   fog-room                noon, the motel's front room: the fog stays outdoors. No veil over the room's far wall, no blue or grey shine on doors and floor
+# Films, in tools/films.py: in fog-night-film nothing flashes nor crawls but what moves; in fog-ride-film (at the speed of a car) no trail of clear air behind the
+# poles and cars, and the glow of the lamps stays with the lamps.
+clock 12:00
+weather fog
+set wet 0
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+freeze on
+ready 60
+wait 3
+shot fog-day
+freeze off
+set path_tracing normal
+ready 90
+wait 7
+freeze on
+wait 1
+shot fog-day-paths
+camera -652.87 -185.7 3.9 6.8 10.05 12
+wait 5
+shot fog-tower-paths
+freeze off
+set path_tracing off
+wait 5
+freeze on
+wait 1
+shot fog-tower
+camera -652.87 -185.7 3.9 -6 0
+freeze off
+weather misty
+wait 12
+freeze on
+wait 3
+shot misty-day
+freeze off
+set path_tracing normal
+wait 7
+freeze on
+wait 1
+shot misty-day-paths
+freeze off
+weather fog
+clock 6:30
+wait 14
+freeze on
+wait 4
+shot fog-dawn-paths
+freeze off
+set path_tracing off
+wait 5
+freeze on
+wait 1
+shot fog-dawn
+freeze off
+clock 22:00
+wait 15
+film fog-night-film 30
+camera -663 -173.7 3.9 -3 0
+wait 3
+fly -663 -73.7 3.9 -3 0 5
+wait 6
+fly -663 -173.7 3.9 -3 0 5
+wait 1
+film fog-ride-film 30 2
+wait 0.5
+shot fog-ride
+wait 4
+camera -652.87 -185.7 3.9 -6 0
+wait 5
+freeze on
+wait 3
+shot fog-night
+freeze off
+set path_tracing normal
+wait 7
+freeze on
+wait 1
+shot fog-night-paths
+freeze off
+film fog-night-paths-film 30
+camera -663 -173.7 3.9 -3 0
+wait 3
+fly -663 -73.7 3.9 -3 0 5
+wait 6
+fly -663 -173.7 3.9 -3 0 5
+wait 1
+film fog-ride-paths-film 30 2
+wait 0.5
+shot fog-ride-paths
+wait 4
+camera -652.87 -185.7 3.9 -6 0
+set wet 1
+wait 10
+freeze on
+wait 4
+shot fog-night-wet-paths
+freeze off
+set path_tracing off
+wait 5
+freeze on
+wait 1
+shot fog-night-wet
+freeze off
+set wet 0
+clock 12:00
+player hide
+go room -5366.82 3487.82 65.85 119
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 13
+freeze on
+ready 60
+wait 3
+shot fog-room
+freeze off
+set path_tracing normal
+ready 60
+wait 7
+freeze on
+wait 1
+shot fog-room-paths
+freeze off
+player show
+go motel -5362.524 3485.619 66.743 -
+wait 6
+freeze on
+ready 60
+wait 6
+shot fog-window-paths
+freeze off
+set path_tracing off
+wait 5
+freeze on
+wait 1
+shot fog-window
+freeze off
