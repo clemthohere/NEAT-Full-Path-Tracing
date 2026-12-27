@@ -174,6 +174,15 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&beside, path)
 }
 
+/// Writes a record at a file's end, whole or not at all: behind half of one (the disk is full) nobody could read those that come later.
+pub(super) fn whole_or_not(file: &mut File, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let end = file.stream_position()?;
+    write(file).inspect_err(|_| {
+        let _ = file.seek(SeekFrom::Start(end));
+        let _ = file.set_len(end);
+    })
+}
+
 impl Drawn {
     /// The list of a folder, and what stands in it: first what this run is likely to draw with.
     pub(crate) fn open(folder: &Path) -> Result<(Drawn, Vec<Wanted>), String> {
@@ -210,15 +219,18 @@ impl Drawn {
         if !known.insert(name) {
             return;
         }
-        // (Not written: the next run meets it anew.)
-        let _ = file.write_all(&record(words, u32::from(quad)));
+        // (Not written: it is not known, then, and may be noted again.)
+        if whole_or_not(file, |file| file.write_all(&record(words, u32::from(quad)))).is_err() {
+            known.remove(&name);
+        }
     }
 
     /// These were drawn with in the last minutes, the latest first: the next start makes them before others.
     pub(crate) fn lately(&self, names: &[Name]) {
         if !names.is_empty() {
             let words: Vec<u8> = NAMES.into_iter().chain(names.iter().flat_map(|n| n.to_le_bytes())).collect();
-            let _ = self.known.lock().unwrap_or_else(PoisonError::into_inner).0.write_all(&record(&words, USED));
+            let mut k = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = whole_or_not(&mut k.0, |file| file.write_all(&record(&words, USED)));
         }
     }
 
@@ -462,6 +474,33 @@ mod tests {
         std::fs::write(&path, b"something else").unwrap();
         assert!(Drawn::open(&at).expect("a list").1.is_empty());
         assert_eq!(std::fs::read(&path).unwrap(), TAG);
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// The disk is full for a while: what comes when there is room again is read the next time.
+    #[test]
+    fn half_a_record_does_not_stay_in_front_of_the_next_ones() {
+        let at = folder("half");
+        let path = at.join(FILE);
+        let (drawn, _) = Drawn::open(&at).expect("a list");
+        let note = |hash: u64| drawn.note(&of(&compute(hash)), false, &compute(hash));
+        note(1);
+        let half = record(&compute(2), 0);
+        let written = whole_or_not(&mut drawn.known.lock().unwrap().0, |file| {
+            file.write_all(&half[..half.len() / 2])?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        });
+        assert!(written.is_err());
+        // One that could not be written is not known.
+        let ours = std::mem::replace(&mut drawn.known.lock().unwrap().0, File::open(&path).unwrap());
+        note(3);
+        drawn.lately(&[name_of(&of(&compute(1)), false)]);
+        assert_eq!(drawn.len(), 1);
+        drawn.known.lock().unwrap().0 = ours;
+        note(3);
+        note(4);
+        drop(drawn);
+        assert_eq!(hashes(&Drawn::open(&at).expect("a list").1), [(1, 0, false), (3, 0, false), (4, 0, false)]);
         let _ = std::fs::remove_dir_all(&at);
     }
 
