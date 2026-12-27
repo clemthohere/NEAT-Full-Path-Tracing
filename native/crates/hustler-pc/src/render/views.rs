@@ -1319,20 +1319,37 @@ impl Views {
     /// As [`Self::record`].
     pub(crate) unsafe fn bytes_shown(&self, record: u64) -> Option<(u64, u64)> {
         // SAFETY: the caller's.
+        unsafe { self.shown_from(record) }.map(|(address, bytes, _)| (address, bytes))
+    }
+
+    /// The same from the byte on that the title's view begins with: a card's raw view begins on 16 bytes.
+    ///
+    /// # Safety
+    /// As [`Self::record`].
+    pub(crate) unsafe fn bytes_meant(&self, record: u64) -> Option<(u64, u64)> {
+        // SAFETY: the caller's.
+        unsafe { self.shown_from(record) }.map(|(address, bytes, shift)| (address + shift, bytes.saturating_sub(shift)))
+    }
+
+    /// Address, bytes, and how many of those lie in front of the title's.
+    ///
+    /// # Safety
+    /// As [`Self::record`].
+    unsafe fn shown_from(&self, record: u64) -> Option<(u64, u64, u64)> {
+        let of = |v: decode::BufferView| (v.address, v.own_bytes(), u64::from(v.shift));
+        // SAFETY: the caller's.
         let (words, memory, unordered) = match unsafe { self.read(record) }? {
-            Says::Constant { address, size } => return Some((self.space.title_address(address), size.into())),
+            Says::Constant { address, size } => return Some((self.space.title_address(address), size.into(), 0)),
             Says::Shader { resource, desc } => (desc, resource, false),
             Says::Unordered { resource, desc } => (desc, resource, true),
             Says::Placed { unordered, resource, desc } if resource[0] == D3D12_RESOURCE_DIMENSION_BUFFER.0 as u32 => {
                 let memory = self.space.title_address(u64::from(desc[10]) | u64::from(desc[11]) << 32);
-                let v = decode::buffer(&desc[..10].try_into().expect("ten"), unordered, memory).ok()?;
-                return Some((v.address, v.own_bytes()));
+                return decode::buffer(&desc[..10].try_into().expect("ten"), unordered, memory).ok().map(of);
             }
             _ => return None,
         };
         let What::Buffer { address, bytes } = memory.what()? else { return None };
-        let v = decode::buffer(&words.unwrap_or_else(|| whole_buffer(bytes, unordered)), unordered, self.space.title_address(address)).ok()?;
-        Some((v.address, v.own_bytes()))
+        decode::buffer(&words.unwrap_or_else(|| whole_buffer(bytes, unordered)), unordered, self.space.title_address(address)).ok().map(of)
     }
 
     /// The texture a slot's view really shows, for people. (A slot of the ring does not say.)

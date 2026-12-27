@@ -1628,8 +1628,9 @@ fn rr_dispatches(
             glass: found.glass.as_ref().map(|(a, b)| (read_input(a), read_input(b))),
             glass_rays: found.glass_rays.as_ref().map(read_input),
             bias: found.bias,
+            haze: found.haze.as_ref().map(|(volume, rule)| (read_input(volume), *rule)),
         },
-        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0 },
+        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
     };
     let hit_bound = extra.hit.is_some() || stuff.paths.is_some();
     let colour_tex = input.color_tex.as_ref().expect("hooks resolves the dispatch's colour");

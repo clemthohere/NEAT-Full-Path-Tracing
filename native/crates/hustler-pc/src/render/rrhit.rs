@@ -100,13 +100,13 @@ fn own_rays() -> bool {
 /// What is noted of a program: views of its tables, by the root parameter and the 32-byte record in it.
 #[inline]
 pub(crate) fn notes(program: u64) -> bool {
-    matches!(program, RESOLVE | ULTRA_RESOLVE | WATER_RESOLVE | GLASS_RESOLVE) || WATER_RAYS.contains(&program)
+    matches!(program, RESOLVE | ULTRA_RESOLVE | WATER_RESOLVE | GLASS_RESOLVE | super::clear_air::PROGRAM) || WATER_RAYS.contains(&program)
 }
 
 /// How [`noted`] looks at what a program is given.
 pub(crate) trait Given {
     fn texture(&mut self, table: u8, record: u32) -> Option<Arc<Tex>>;
-    /// Words of the constants there, from a byte on.
+    /// Words of the constants or the plain bytes there, from a byte on.
     fn constants(&mut self, table: u8, record: u32, from: u32) -> Option<[f32; 2]>;
 }
 
@@ -151,7 +151,7 @@ struct Notes {
 const NOTHING: Notes = Notes { hit: None, water: None, water_rays: None, glass: None };
 static NOTES: Mutex<Notes> = Mutex::new(NOTHING);
 /// How many frames a noted pass stays good for.
-const FRESH: u64 = 2;
+pub(super) const FRESH: u64 = 2;
 
 fn notes_of() -> std::sync::MutexGuard<'static, Notes> {
     NOTES.lock().unwrap_or_else(PoisonError::into_inner)
@@ -185,6 +185,7 @@ pub(crate) fn noted(program: u64, given: &mut dyn Given, frame: u64) {
             let of = Hit { size: size(&tex), tex: weak(tex), mirror: true };
             notes_of().hit = Some(Noted { frame, of });
         }
+        super::clear_air::PROGRAM => super::clear_air::noted(given, frame),
         WATER_RESOLVE => {
             let rays = given.texture(1, 5).map(|t| Noted { frame, of: weak(t) });
             notes_of().water_rays = rays;
@@ -214,6 +215,8 @@ enum Reads {
     Pair,
     Word,
     Words,
+    /// Three numbers from 0 to 1.
+    Shares,
 }
 
 /// The format a texture of `format` (with the casts it may be shown in besides) is read in, where it can
@@ -226,9 +229,11 @@ fn view_format(format: u32, casts: &[u32], reads: Reads) -> Option<u32> {
         (Reads::Depth, 39..=41) => 41,
         (Reads::Depth, 44 | 45) => 46,
         (Reads::Depth, 53 | 55 | 56) => 56,
-        (Reads::Floats, 1 | 2) => 2,
-        (Reads::Floats, 9 | 10) => 10,
-        (Reads::Floats, 26) => 26,
+        (Reads::Floats | Reads::Shares, 1 | 2) => 2,
+        (Reads::Floats | Reads::Shares, 9 | 10) => 10,
+        (Reads::Shares, 23 | 24) => 24,
+        (Reads::Floats | Reads::Shares, 26) => 26,
+        (Reads::Shares, 27 | 28) => 28,
         (Reads::Floats | Reads::Pair, 15 | 16) => 16,
         (Reads::Floats | Reads::Pair, 33 | 34) => 34,
         (Reads::Floats, 39 | 41) => 41,
@@ -263,6 +268,11 @@ impl Read {
         Some(Read { tex, format })
     }
 
+    /// One of shares: how much is let through.
+    pub(super) fn shares(tex: &Weak<Tex>) -> Option<Read> {
+        Read::of(tex, Reads::Shares)
+    }
+
     fn covers(&self, render: [u32; 2]) -> bool {
         let s = size(&self.tex);
         s[0] >= render[0] && s[1] >= render[1]
@@ -289,6 +299,8 @@ pub(crate) struct Found {
     pub(crate) glass: Option<(Read, Read)>,
     pub(crate) glass_rays: Option<Read>,
     pub(crate) bias: f32,
+    /// How much the haze lets through ([`super::clear_air`]).
+    pub(crate) haze: Option<(Read, super::clear_air::Rule)>,
 }
 
 impl Found {
@@ -306,6 +318,7 @@ impl Found {
         if let Some((a, b)) = &self.glass {
             all.extend([a.tex.clone(), b.tex.clone()]);
         }
+        all.extend(self.haze.iter().map(|(volume, _)| volume.tex.clone()));
         all
     }
 }
@@ -352,7 +365,7 @@ pub(crate) fn find(render: [u32; 2], motion: &Arc<Tex>, now: u64) -> Found {
         glass = Some((layer, distance));
     }
     let vectors = Read::of(&Arc::downgrade(motion), Reads::Floats).filter(|r| r.covers(render));
-    Found { hit, hit_size, mirror, vectors, water: w_surface, water_rays: w_rays, glass, glass_rays: g_rays, bias }
+    Found { hit, hit_size, mirror, vectors, water: w_surface, water_rays: w_rays, glass, glass_rays: g_rays, bias, haze: super::clear_air::find(now) }
 }
 
 // ---- The specular motion vectors' camera -----------------------------------------------------------------------------------------------
@@ -420,7 +433,7 @@ mod tests {
         assert!(FIRST_PASSES.iter().all(|p| word(*p) == Some((7, 0))));
         // Those only mask a number with it, and what they add for the last place keeps 8K below the bit where the table's texel would be another.
         assert!(PLACES.count_ones() == 7 && 7680 + 37 * PLACES < 16384);
-        assert!(notes(RESOLVE) && notes(WATER_RAYS[1]) && !notes(0x63381c3250b287fa));
+        assert!(notes(RESOLVE) && notes(WATER_RAYS[1]) && notes(super::super::clear_air::PROGRAM) && !notes(0x63381c3250b287fa));
         assert!(!own_rays());
         // The first word each rule reads is the one that is given.
         let rules = include_str!("../../../larp-shader/src/emit/by_hash/raw_reflections.rs");
@@ -459,5 +472,7 @@ mod tests {
         // (A 2-byte texture is never read as a 4-byte word.)
         assert_eq!(view_format(39, &[], Reads::Word), None);
         assert_eq!(view_format(17, &[], Reads::Words), Some(17));
+        // (What the haze lets through is in 10 bits a colour.)
+        assert_eq!([view_format(24, &[], Reads::Shares), view_format(23, &[24], Reads::Shares), view_format(24, &[], Reads::Floats)], [Some(24), Some(24), None]);
     }
 }
