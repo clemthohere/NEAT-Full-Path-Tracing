@@ -1329,12 +1329,20 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             {
                 RayDesc b = { o, along, d, min(far + 0.01, reach) };
                 QUERY(RAY_FLAG_NONE) q;
-                q.TraceRayInline(scene1, RAY_FLAG_NONE, gSees, b);
+                q.TraceRayInline(scene1, RAY_FLAG_NONE, 0xFFu, b);
                 WALKS(q, 64u, solid(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
                 if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
                 along = q.CommittedRayT();
-                uint head = recordWord(BLOCKER(q), 0);
-                w[i] = f32tof16(along) | (head >> 22) << 16 | (head & 7u) << 26 | (q.CommittedTriangleFrontFace() ? 1u << 29 : 0u) | 1u << 30;
+                w[i] = f32tof16(along) | (recordWord(BLOCKER(q), 0) >> 22) << 16 | (q.CommittedTriangleFrontFace() ? 1u << 29 : 0u) | 1u << 30;
+                // For whom it is there: mirrors, light that bounces, and lamps.
+                b.TMin = max(along - 0.0015, 0.0); b.TMax = along + 0.0015;
+                [unroll] for (uint m = 0; m < 3u; m++)
+                {
+                    QUERY(RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) of;
+                    of.TraceRayInline(scene1, RAY_FLAG_NONE, m == 0u ? MIRROR_SEES : m == 1u ? LIGHT_SEES : LAMP_SEES, b);
+                    of.Proceed();
+                    if (of.CommittedStatus() == COMMITTED_TRIANGLE_HIT) w[i] |= 1u << (26u + m);
+                }
                 along += 0.002;
             }
             gSees = LIGHT_SEES;

@@ -185,7 +185,9 @@ fn met(words: &[u32]) {
         let all = row[0] >> 28 & 3;
         if all != 0 {
             let things = row[7..].iter().filter(|t| *t >> 30 & 1 != 0).map(|t| {
-                format!("{:.3} m: {} kind {} {}", half(*t as u16), t >> 16 & 1023, t >> 26 & 7, if t >> 29 & 1 != 0 { "front" } else { "back" })
+                let sees = |bit: u32, whom| if t >> bit & 1 != 0 { whom } else { "" };
+                let side = if t >> 29 & 1 != 0 { "front" } else { "back" };
+                format!("{:.3} m: {} {side} for{}{}{}", half(*t as u16), t >> 16 & 1023, sees(26, " mirrors"), sees(27, " light"), sees(28, " lamps"))
             });
             let ([away, far], [before, off], [share, _]) = (two(3), two(4), two(5));
             tracing::info!(
