@@ -198,12 +198,30 @@ fn parse(text: &str) -> Values {
     values
 }
 
-pub fn read_optional(path: &Path) -> Result<String> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+/// A text whichever way an editor wrote it down: UTF-8, UTF-16 with its mark, or one byte for each letter. (The game reads the same way: larp-core's text.rs.)
+pub fn text_of(bytes: Vec<u8>) -> String {
+    let wide = |of: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|two| of([two[0], two[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes[..] {
+        [0xFF, 0xFE, ..] => wide(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()),
+    }
+}
+
+/// What stands in a file a player writes in; nothing, if there is none.
+pub fn read_text(path: &Path) -> Result<Option<String>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(text_of(bytes))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("Reading {}", path.display())),
     }
+}
+
+pub fn read_optional(path: &Path) -> Result<String> {
+    Ok(read_text(path)?.unwrap_or_default())
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
@@ -599,6 +617,29 @@ mod tests {
         assert!(!updated.contains("resolution ="));
         assert!(!updated.contains(" = default"));
         assert_eq!(rewrite(&updated, &edits).unwrap(), updated);
+    }
+
+    #[test]
+    fn a_file_is_read_whichever_way_an_editor_saved_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = path(temp.path());
+        let text = "; größer\r\n[picture]\r\nframe_rate = 30\r\n";
+        let wide: Vec<u16> = std::iter::once(0xFEFF).chain(text.encode_utf16()).collect();
+        for bytes in [
+            text.as_bytes().to_vec(),
+            [b"\xEF\xBB\xBF", text.as_bytes()].concat(),
+            text.chars().map(|c| c as u8).collect(),
+            wide.iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+            wide.iter().flat_map(|unit| unit.to_be_bytes()).collect(),
+        ] {
+            atomic_write(&file, &bytes).unwrap();
+            assert_eq!(load(temp.path()).unwrap(), Values::from([("frame_rate".into(), "30".into())]), "{bytes:02X?}");
+            // What is changed here is saved as well, and the comment is still one.
+            save(temp.path(), &Values::from([("frame_rate".into(), "60".into())])).unwrap();
+            let saved = fs::read_to_string(&file).unwrap();
+            assert!(saved.contains("; größer") && saved.contains("frame_rate = 60"), "{saved}");
+        }
+        assert_eq!(read_text(&temp.path().join("none.ini")).unwrap(), None);
     }
 
     #[test]

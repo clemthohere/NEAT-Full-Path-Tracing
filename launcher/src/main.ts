@@ -165,6 +165,9 @@ let packages: Package[] = []
 let runtimesChecked = false
 let runtimeRequest = 0
 let settingsRequest = 0
+/** Whether settings.ini could be read, and why not the last time that it could not. */
+let settingsRead = false
+let settingsTrouble = ''
 let configQueue: Promise<void> = Promise.resolve()
 let settingsQueue: Promise<void> = Promise.resolve()
 let pendingSettingWrites: Values = {}
@@ -3808,9 +3811,13 @@ async function refreshSettings(report = false): Promise<void> {
       else if (tab === 'Settings') refreshSettingsViewPreservingFocus()
       else if (tab === 'Journal') renderPane()
     }
+    settingsRead = true
     if (report) setNotice('Reloaded settings.ini from disk.')
   } catch (error) {
-    if (report && request === settingsRequest) setNotice(error, true)
+    if (request !== settingsRequest) return
+    // (It is read again every few seconds: what is wrong is said once, and not that a file that was read is in use for a moment.)
+    if (report || (!settingsRead && settingsTrouble !== String(error))) setNotice(error, true)
+    settingsTrouble = String(error)
   }
 }
 
@@ -3828,6 +3835,8 @@ async function changePath(key: ShownPath, value: string): Promise<void> {
 
     if (key === 'dataDir') {
       settingsRequest++
+      settingsRead = false
+      settingsTrouble = ''
       values = {}
       await refreshSettings()
       if (previous) {
