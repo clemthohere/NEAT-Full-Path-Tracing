@@ -1,0 +1,19 @@
+# The street of the test route at noon with as many people and cars as there can be. Rays have room for 1,024 things that move, not 384
+# (engine/ray_pool.rs): is everybody in the shadows and in the windows, and what does it cost?
+#   LARP_SCENE_END=quit
+# Once as it is and once with LARP_BVH_LARGE_POOL=0. To compare: the frames' times and the card's memory between the two shots (nothing changes
+# there, but the street is alive), and the line "what rays can hit, gathered". To look at: people without a shadow under them, or missing in glass.
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+set crowd_density 150%
+set traffic_density 150%
+camera -652.87 -185.7 3.9 -6 0
+wait 40
+ready 60
+shot crowd
+wait 40
+shot crowd-later
+clock 20:30
+wait 20
+shot crowd-night
