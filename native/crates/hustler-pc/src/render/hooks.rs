@@ -103,6 +103,20 @@ pub(super) fn base() -> Option<usize> {
     STATE.get().map(|s| s.base)
 }
 
+/// The bytes the card has memory of its own for because of a buffer object, if it has: their address and number.
+pub(super) fn held(object: usize) -> Option<(u64, u64)> {
+    STATE.get().and_then(|s| s.buffers.held(object))
+}
+
+/// What the processor has at an address in the part of the frames' data it reads too, for the log.
+pub(super) fn name_in_frames(at: usize) -> String {
+    STATE.get().map_or(String::new(), |s| {
+        // SAFETY: the engine's image, and its variables with the pools of lasting data, set once.
+        let ([lasting, len], name) = unsafe { (get::<[usize; 2]>(s.base + rva::LASTING), s.stock.name(at)) };
+        if at.wrapping_sub(lasting) < len { format!("the lasting data at {:#x}", at - lasting) } else { name }
+    })
+}
+
 pub(super) fn pipelines_waiting() -> u64 {
     STATE.get().map_or(0, |s| s.r.programs.waiting())
 }
@@ -1328,6 +1342,9 @@ extern "system" fn frame_ends() -> u64 {
                 }
             }
             s.sheets.lock().unwrap_or_else(|e| e.into_inner()).frame(r);
+            if super::whole::on() {
+                super::whole::frame(r, &s.buffers, get::<u64>(s.base + place::VIEWS));
+            }
         });
         s.r.frame();
         super::frames::ends(s.r.counts.draws.load(Relaxed));

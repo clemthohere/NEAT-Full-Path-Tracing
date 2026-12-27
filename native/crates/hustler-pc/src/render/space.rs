@@ -692,6 +692,13 @@ impl Space {
         }
     }
 
+    /// The same part: its title address, where the processor has it, and its bytes.
+    pub(crate) fn read_too(&self) -> Option<(u64, usize, u64)> {
+        let b = self.arena.get()?;
+        let (own, len) = b.cached.as_ref()?.own();
+        Some((b.address + (own as u64 - b.cpu), own, len as u64))
+    }
+
     /// The part of the frames' data the processor reads too.
     pub(crate) fn cached(&self) -> Option<&Cached> {
         self.arena.get()?.cached.as_ref()
@@ -1411,6 +1418,18 @@ impl Space {
             self.counts.no_second.fetch_add(1, Relaxed);
         }
         found
+    }
+
+    /// The same for a check: `None` also where nobody has asked for it yet.
+    pub(crate) fn known_short(&self, address: u64, len: u64) -> Option<u64> {
+        if address + len <= SHORT || self.shown(address).is_some() || self.in_arena(address) {
+            return self.short(address, len);
+        }
+        let first = address / GRANULE;
+        let count = ((address + len.max(1) - 1) / GRANULE - first + 1) as u32;
+        let b = self.lock();
+        let second = b.second.as_ref()?;
+        second.of.get(&(first, count)).map(|&n| second.from + u64::from(n) * GRANULE + address % GRANULE)
     }
 
     fn second(&self, address: u64, len: u64) -> Option<u64> {

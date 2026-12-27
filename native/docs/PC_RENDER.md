@@ -1115,6 +1115,12 @@ may make the same one at once; the first in stays), and each of the engine's sha
   lately. (Windows' system log has the driver's own record beside it, source `nvlddmkm`: the same `ESR` address in two losses is the same
   instruction.) With it the lists of instances are also gone through on the processor, slowly, and the first bad instance of each kind is
   written down.
+* `LARP_PC_RENDER_CHECK=1`: whether the card has what the game has (`whole.rs`). What the game loads reaches the card as copies, and one that went wrong and is never
+  made again leaves a thing out of the picture for as long as the game has it, while nothing fails and nothing is logged. So all that lasts comes back from the
+  card, 32 MiB every nine frames, through the windows that programs read it through, and is compared with the game's memory: the buffers, constants at their short
+  addresses too, texels of 12 bytes through their windows, and the frames' data the processor reads too; and each persistent view is compared with
+  its record. The log has a line that begins with `check:` for each round of the bytes and of the views, and a warning for whatever was not the same three
+  times in a row: which bytes, of which object, and both sides of the first of them. What the card writes itself, by programs or copies, is left out.
 * The scene runner's `shot` also asks for a contact sheet, once its picture is written (`sheet.rs`; it holds the game up for a second or two, and after
   more than a second DLSS begins anew: a picture of the first frames after that has every second column without samples of its own): `<shot>-targets1.bmp` and on, every texture we draw into in a tile of 320 x
   180 with its number, and `<shot>-targets.txt` with size, format, least, greatest and mean value and texels that are no numbers. The first
@@ -1189,6 +1195,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_TITLES=1`, `=<hash>+<hash>` | the translations run in the place of the compute and pixel programs we wrote ourselves, all or these ("A program both ways") |
 | `LARP_NATIVE_MESHES=0` | the translations run in the place of the mesh programs written by hand ("Mesh programs written by hand") |
 | `LARP_PC_RENDER_LEAN_LISTS=0` | a list for graphics begins with a wait for everything again, though the one before it ended with one, and textures go home and back where the engine only splits a list |
+| `LARP_PC_RENDER_CHECK=1` | reads all that lasts back from the card and compares it with the game's memory, for a thing that is missing for a whole run ("Looking at it"); costs some frames a second |
 | `LARP_PC_RENDER_CACHED_CHECK=1` | looks for what the engine wrote into memory it shares with the card and never said it is done with (slow) |
 | `LARP_PC_RENDER_LOOK=<hash>+<hash>+rays` | with a `shot`: what these programs were given, word by word, what they wrote, and all that rays can hit |
 | `LARP_PC_RENDER_LOOK=scene` | with a `shot`: which structures there are for rays, of how many triangles (`-structures.txt`), and the lists of what stands where (`-top-….bin`): some hundred KiB, where `rays` keeps all of their memory |

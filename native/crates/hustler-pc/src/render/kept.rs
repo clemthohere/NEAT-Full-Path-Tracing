@@ -158,7 +158,9 @@ impl Kept {
             }
             stays
         });
-        if !shard.is_empty() {
+        if super::whole::on() {
+            shard.iter_mut().for_each(|(&(address, size), c)| self.look(address, size, c));
+        } else if !shard.is_empty() {
             let which = now as usize / SHARDS % shard.len();
             if let Some((&(address, size), c)) = shard.iter_mut().nth(which) {
                 self.look(address, size, c);

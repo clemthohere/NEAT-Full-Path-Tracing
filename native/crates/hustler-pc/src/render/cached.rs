@@ -247,6 +247,11 @@ impl Cached {
         all
     }
 
+    /// Where the processor has it, and its bytes.
+    pub(crate) fn own(&self) -> (usize, usize) {
+        (self.own, self.len)
+    }
+
     /// Its bytes.
     pub(crate) fn len(&self) -> usize {
         self.len
