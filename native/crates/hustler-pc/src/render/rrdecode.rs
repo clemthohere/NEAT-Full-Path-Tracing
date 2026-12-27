@@ -92,8 +92,9 @@ fn hit_filter() -> HitFilter {
     }
 }
 
-/// So many times as bright as those around it a single pixel of the ground (`without_dot` in the shader) or of a wall (`without_specks`) may be,
-/// up to so many metres away, and how much of what a wall's are held back the pixels around them get. Farther away a thing of its own can be one pixel.
+/// So many times as bright as those around it a single pixel of the ground (`without_dot` in the shader) or of a wall (`without_specks`, less up close)
+/// may be, up to so many metres away, and how much of what a wall's clusters of them are held back the pixels around may get. Farther away a thing of
+/// its own can be one pixel.
 const DOTS: [f32; 3] = [4.0, 40.0, 1.0];
 /// The same as a scene's `set dots` has it, in bits.
 static TRIED: [AtomicU32; 3] = [AtomicU32::new(DOTS[0].to_bits()), AtomicU32::new(DOTS[1].to_bits()), AtomicU32::new(DOTS[2].to_bits())];
