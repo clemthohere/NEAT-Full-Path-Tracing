@@ -1048,6 +1048,7 @@ bool stopsSun(uint record, uint prim, float2 bary, bool front, uint instance, fl
 }
 // Distance to the first thing on the way, or a negative number.
 static uint gBlocker; // its material record
+static bool gBlockerFront; // whether it was met from its front
 float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc r = { o, tmin, d, tmax };
@@ -1068,25 +1069,51 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
     gBlocker = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;
+    gBlockerFront = q.CommittedTriangleFrontFace();
     return q.CommittedRayT();
 }
 bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
 // Things in the rays' scene are simpler than in the picture: they stand a
 // little before or behind it. How far before the pixel its rays must start to
-// be outside, whether it belongs to somebody, and whether the rays' scene has
-// this surface at all: they start right on it then, and what touches the
-// ground is dark where it does.
-struct Outer { float before; bool person, found; };
-Outer outside(float3 p, float3 back, float z)
+// be outside ("before" towards the eye, "off" straight out), whether it belongs
+// to somebody, and whether the rays' scene has this surface at all: they start
+// right on it then, and what touches the ground is dark where it does.
+struct Outer { float before, off; bool person, found; };
+#define OUT_EYE 0.2
+#define OUT_UP 0.08
+// How far on it is out of a plain thing (0: not in one): its face is met from behind.
+float leftBehind(float3 o, float3 d, float most)
+{
+    float t = block(1u, LIGHT_SEES & 0x7Fu, o, d, 0.0, most);
+    return t >= 0.0 && fromBehind(gBlockerFront, gBlocker) ? t + 0.002 : 0.0;
+}
+Outer outside(float3 p, float3 n, float3 back, float z)
 {
     Outer o = (Outer)0;
     if (!second || z > 40.0) return o;
-    float r = 0.1 + 0.001 * z, t = block(1u, LIGHT_SEES, p + back * r, -back, 0.0, 2.0 * r);
-    if (t < 0.0) return o;
-    o.person = isPerson();
-    float before = r - t;
-    o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
-    if (o.found) o.before = max(before, 0.0);
+    float r = 0.1 + 0.001 * z, eye = OUT_EYE + 0.001 * z, t = block(1u, LIGHT_SEES, p + back * eye, -back, 0.0, eye + r);
+    if (t >= 0.0)
+    {
+        float before = eye - t;
+        o.person = isPerson() && before < r;
+        o.found = o.person || abs(before) < 0.03 + 0.0015 * z;
+        if (o.found) { o.before = max(before, 0.0); return o; }
+    }
+    // Not where the picture has it. If the rays' walls stand farther into the room than those that are seen, this place
+    // is in them, and rays from it ran up inside the wall and brought in the sky and the lamps next door: ceilings were
+    // mottled, ledges shone at night. It is seen, so the way to the eye is free and leads out; what is seen at a flat
+    // angle is sooner left straight out.
+    [loop] for (uint i = 0; i < 3u; i++)
+    {
+        float3 at = p + back * o.before + n * o.off;
+        float on = o.before < eye ? leftBehind(at, back, eye - o.before) : 0.0;
+        o.before += on;
+        if (on > 0.0) continue;
+        on = o.off < OUT_UP ? leftBehind(at, n, OUT_UP - o.off) : 0.0;
+        o.off += on;
+        if (!(on > 0.0)) break;
+    }
+    o.found = o.before + o.off > 0.0;
     return o;
 }
 // Whether a way that starts right behind a surface lies inside of something
@@ -1121,7 +1148,7 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
 float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {
     // (Normal maps lean: a little more than the way straight out.)
-    return o.found && !o.person ? p + n * (0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
+    return o.found && !o.person ? p + n * (o.off + 0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
                                 : p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
 }
 // Whether a building is in the way: any will do.
@@ -1147,11 +1174,12 @@ float building(float3 o, float3 d, float tmin, float tmax)
 // What "outside" found is kept beside the sun, for the passes after it.
 uint packOuter(Outer o)
 {
-    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(o.before * 16384.0), 8191u) << 16;
+    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 16384.0)), 8191u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
 }
 bool unpackOuter(uint v, out Outer o)
 {
     o.before = float((v >> 16) & 8191u) / 16384.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
+    o.off = float((v >> 8) & 255u) / 2048.0;
     return (v & 0x80000000u) != 0u;
 }
 // How much of the sun each place has, by the title's own shadow of it with the clouds in: kept for what grows there

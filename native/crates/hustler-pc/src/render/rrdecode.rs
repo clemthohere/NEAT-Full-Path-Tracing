@@ -194,6 +194,10 @@ fn pass() -> Option<&'static Pass> {
     if !STARTED.swap(true, Relaxed) {
         let spawned = std::thread::Builder::new().name("pc-rr-decode".into()).spawn(|| {
             let _ = MADE.set(make(SOURCE, ENTRY, false));
+            // The one for path traced light as well, so that nobody waits for it who turns that on.
+            if super::card::is_nvidias() {
+                prepare_paths(super::paths::picture().and_then(Size::for_picture).unwrap_or(Size::Usual));
+            }
         });
         if spawned.is_err() {
             let _ = MADE.set(None);

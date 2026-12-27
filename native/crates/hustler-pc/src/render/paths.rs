@@ -45,7 +45,7 @@ impl Size {
     }
 
     /// The least that has room for a picture of this size.
-    fn for_picture([w, h]: [u32; 2]) -> Option<Size> {
+    pub(crate) fn for_picture([w, h]: [u32; 2]) -> Option<Size> {
         let pixels = u64::from(w) * u64::from(h);
         [Size::Usual, Size::Large].into_iter().find(|s| pixels <= s.pixels())
     }

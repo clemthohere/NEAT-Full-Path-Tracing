@@ -12,10 +12,15 @@
 //! are kept by (entry, target) for the run, so a source is compiled at
 //! most once.
 //!
+//! The compiler takes 8 to 10 seconds for a guide decode, so what it made is
+//! kept on disk too ([`keep_in`]), a file for each (entry, target) that says
+//! of which source it is.
+//!
 //! The compiler is called with flags 0, as the old renderer's
 //! `host::compile` calls it.
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_void};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -64,6 +69,41 @@ fn compiler() -> Option<CompileFn> {
 /// a shader is compiled once for the run, and a failure is not retried.
 static BLOBS: Mutex<BTreeMap<(&'static str, &'static str), Result<Vec<u8>, String>>> = Mutex::new(BTreeMap::new());
 
+/// The folder for what was compiled, if anything is kept.
+static KEPT: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Where compiled programs are kept from run to run (none: they are not). Said before the first is asked for.
+pub(super) fn keep_in(folder: Option<PathBuf>) {
+    let folder = folder.filter(|f| std::fs::create_dir_all(f).inspect_err(|e| tracing::warn!("HLSL: {}: {e}", f.display())).is_ok());
+    let _ = KEPT.set(folder);
+}
+
+const MARK: usize = blake3::OUT_LEN;
+
+/// What a kept file begins with: marks of the source it is of and of the code behind them.
+fn marks(source: &str, code: &[u8]) -> [[u8; MARK]; 2] {
+    [source.as_bytes(), code].map(|b| *blake3::hash(b).as_bytes())
+}
+
+/// The code in a file, if it is whole and of this source.
+fn kept(file: &Path, source: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(file).ok()?;
+    let (head, code) = bytes.split_at_checked(2 * MARK)?;
+    (head == marks(source, code).as_flattened()).then(|| code.to_vec())
+}
+
+/// The kept code of a source, else what `make` has of it, which is kept then.
+fn through(file: &Path, source: &str, make: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<Vec<u8>, String> {
+    if let Some(code) = kept(file, source) {
+        return Ok(code);
+    }
+    let code = make()?;
+    if let Err(why) = super::ahead::replace(file, &[marks(source, &code).as_flattened(), &code].concat()) {
+        tracing::warn!("HLSL: {}: {why}", file.display());
+    }
+    Ok(code)
+}
+
 /// A blob's bytes, as text shows them.
 fn text(blob: &ID3DBlob) -> String {
     // SAFETY: a live blob's own bytes.
@@ -80,7 +120,11 @@ pub(crate) fn compile(source: &str, entry: &'static str, target: &'static str) -
     if let Some(made) = BLOBS.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
         return made.clone();
     }
-    let made = compile_now(source, entry, target);
+    let make = || compile_now(source, entry, target);
+    let made = match KEPT.get().and_then(Option::as_ref) {
+        Some(folder) => through(&folder.join(format!("{entry}.{target}")), source, make),
+        None => make(),
+    };
     if let Err(why) = &made {
         tracing::warn!(entry, target, why, "HLSL: a shader of ours did not compile; what needs it falls back (said once per shader)");
     }
@@ -141,6 +185,23 @@ fn text_bytes(blob: &ID3DBlob) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_compiled_is_kept_until_its_source_changes() {
+        let folder = std::env::temp_dir().join(format!("hustler-hlsl-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("entry.cs_5_1");
+        let ask = |source: &str, new: &[u8]| through(&file, source, || Ok(new.to_vec())).unwrap();
+        assert_eq!(ask("a", b"one"), b"one");
+        assert_eq!(ask("a", b"two"), b"one");
+        assert_eq!(ask("b", b"two"), b"two");
+        // A file that is not whole is made again, and what does not compile leaves none.
+        std::fs::write(&file, &std::fs::read(&file).unwrap()[..2 * MARK + 1]).unwrap();
+        assert_eq!(ask("b", b"three"), b"three");
+        assert!(through(&file, "c", || Err("no".into())).is_err());
+        assert_eq!(ask("b", b"four"), b"three");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_shader_of_ours_compiles_when_the_platform_compiler_is_there() {
