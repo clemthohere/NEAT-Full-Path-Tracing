@@ -1352,8 +1352,8 @@ void notes()
     [loop] for (uint i = 0; i < 64u; i++) dump.Store4(i * 16u, world.Load4(i * 16u));
     [loop] for (uint j = 0; j < 72u; j++) dump.Store4(1024u + j * 16u, world.Load4(OFF_PATH + j * 16u));
     dump.Store4(2176u, world.Load4(OFF_CACHE));
-    // What the air takes on a level way over 128 m and 1024 m.
-    dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), 0u));
+    // What the air takes on a level way over 128 m and 1024 m, and how light the haze itself is.
+    dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), world.Load(OFF_AIR + 4u)));
     dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), 0u, 0u));
     // The numbers of the title's views it goes by, those of its own words among them.
     dump.Store4(2224u, uint4(world.Load(OFF_MOVES), world.Load(OFF_MOVES + 8u), world.Load(OFF_MOVES + 20u), world.Load(OFF_SILH + 16u)));

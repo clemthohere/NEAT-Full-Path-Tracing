@@ -223,14 +223,15 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 #define OFF_FROM (OFF_WATER + 256u + PIXELS * 16u)
 #define OFF_WENT (OFF_FROM + TODO_MAX * 16u)
 // How much the air takes of light on its way ("airKnown", instead.hlsl; "hazed", path.hlsl): 16
-// bytes (the tick), then for AIR_UP ways that rise, a tenth from one to the next, and for
-// AIR_FAR distances, half as long again from two to two, 8 bytes: what a kilometre takes
-// (halves, red, green and blue), 1 if known.
+// bytes (the tick, how light the haze itself is, the tick when that was seen last), then for
+// AIR_UP ways that rise, a tenth from one to the next, and for AIR_FAR distances, half as long
+// again from two to two, 8 bytes: what a kilometre takes (halves, red, green and blue), 1 if known.
 #define OFF_AIR (OFF_WENT + TODO_MAX * 4u)
 #define AIR_UP 8u
 #define AIR_FAR 16u
 #define AIR_NEAR 8.0
 uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u; }
+#define AIR_KEPT 120u // frames for which the light of the haze is still taken for what it was
 // What the last picture showed, as the denoiser was given it ("remember", rr_decode.hlsl): 96 bytes (its
 // camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
 // bytes: the light, exposed; how far away its surface is, 0 the sky.

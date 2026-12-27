@@ -139,8 +139,8 @@ impl Recorder {
                 return;
             }
             Role::Haze => &[(FogLight, full), (AirKnown, ONCE)],
-            // (The volume is 120 x 68 for a picture of 1920 x 1088; past its edges the program returns at once.)
-            Role::HazeSlices => &[(FogSlices, [32, 18, 1])],
+            // (The volume has a column for 16 x 16 pixels: 120 x 68 for a picture of 1920 x 1088. Past its edges the program returns at once.)
+            Role::HazeSlices => &[(FogSlices, every(groups(picture, 128)))],
             Role::Light => &[(PutLight, full), (PutWaves, every(groups(picture, 16)))],
             Role::Matter => &[(Matter, full)],
             Role::Gleam => &[(PutGleam, full)],

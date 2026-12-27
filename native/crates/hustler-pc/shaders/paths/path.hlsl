@@ -192,11 +192,17 @@ bool airLeft(float3 d, float away, out float3 left)
 // does not, and there the thousandth part of the sky outdoors is more than all the light there is: by day a glossy
 // door was blue with it. What lies at the end of the way tells: outdoors hardly anything is so dark. "open": that the
 // way begins outdoors. (No room is so long as the ways that need no telling.)
-float3 airLight(float3 d, float away, float3 left, float3 light, float open)
+// Near by the haze is as light as the haze in the picture: in fog at night that is the light of the street's lamps, far more than the sky's. "seen": the way is
+// the picture's own. Any other has to be outdoors for that as well.
+#define HAZE_NEAR float2(150.0, 600.0)
+float3 airLight(float3 d, float away, float3 left, float3 light, float open, float seen = 0.0)
 {
     float3 sky = skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4));
-    float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20));
-    return sky * (1.0 - left) * max(max(lit * lit, open), smoothstep(40.0, 120.0, away));
+    float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20)), glow = asfloat(world.Load(OFF_AIR + 4u));
+    float outdoors = max(open, smoothstep(40.0, 120.0, away));
+    if (glow > 0.0 && gTick - world.Load(OFF_AIR + 8u) <= AIR_KEPT)
+        sky *= lerp(1.0, glow / max(lum(sky), 1e-20), max(outdoors, seen) * (1.0 - smoothstep(HAZE_NEAR.x, HAZE_NEAR.y, away)));
+    return sky * (1.0 - left) * max(lit * lit, outdoors);
 }
 // What comes along a way, behind the air on it: that takes some and sends on what the sky
 // has low down over there, which is nothing but such air for many kilometres. The title has
@@ -244,7 +250,10 @@ bool shownThen(float3 place, float3 n, out float3 light)
     if (!(sum > 0.2)) return false;
     light /= sum * max(c.exposure, 1e-20);
     float3 left;
-    if (airLeft(p / long_, long_, left)) light = max(light - airLight(p / long_, long_, left, light, 0.0), 0.0) / max(left, 0.2);
+    bool misty = airLeft(p / long_, long_, left);
+    // (Where the haze hides most of it, what is left when that is taken off is noise, and five times as much of it.)
+    if (misty && lum(left) < 0.2 + 0.2 * rnd()) return false;
+    if (misty) light = max(light - airLight(p / long_, long_, left, light, 0.0, 1.0), 0.0) / max(left, 0.2);
     return all(isfinite(light));
 }
 static uint gRays, gMissed;

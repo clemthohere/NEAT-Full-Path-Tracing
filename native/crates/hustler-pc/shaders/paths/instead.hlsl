@@ -524,6 +524,7 @@ void fogLight(uint3 id : SV_DispatchThreadID)
 // is mirrored ("hazed", path.hlsl): 64 looks into that picture, others in each frame.
 groupshared float4 gsLook[64 * AIR_FAR]; // what a kilometre takes; how much the look counts
 groupshared float gsRise[64];
+groupshared float2 gsHaze[64]; // the light of the haze itself before what is seen there, and how much of that it hides
 groupshared float4 gsAir[AIR_UP * AIR_FAR];
 [numthreads(64, 1, 1)]
 void airKnown(uint lane : SV_GroupIndex)
@@ -533,13 +534,24 @@ void airKnown(uint lane : SV_GroupIndex)
     uint3 deep; letThrough.GetDimensions(deep.x, deep.y, deep.z);
     uint shift = (ud[2].x & 3u) << 2, seed = mixed(lane + mixed(tick));
     float2 rule = asfloat(farBuf.Load2(592u + shift)), uv = (float2(lane & 7u, lane >> 3) + float2(seed & 65535u, seed >> 16) / 65536.0) / 8.0;
-    float reach = asfloat(farBuf.Load(576u + shift)), end = ends.Load(int3(min(uint2(uv / max(2.0 * asfloat(cbMain_d[27].xy), 1e-6)), size - 1u), 0)).y;
+    float reach = asfloat(farBuf.Load(576u + shift)), end;
+    uint2 at = min(uint2(uv / max(2.0 * asfloat(cbMain_d[27].xy), 1e-6)), size - 1u);
+    end = ends.Load(int3(at, 0)).y;
     uint a = OFF_CAM + (tick & 1u) * 96u;
     float3 way = asfloat(world.Load3(a)) * (uv.x * 2.0 - 1.0) + asfloat(world.Load3(a + 16u)) * (1.0 - 2.0 * uv.y) + asfloat(world.Load3(a + 32u));
     float long_ = length(way);
     bool ready = world.Load(4) == MAGIC && reach > 0.0 && long_ > 0.5 && long_ < 8.0;
     int2 column = clamp(int2(uv * float2(deep.xy)), 0, int2(deep.xy) - 1);
     gsRise[lane] = ready ? way.z / long_ : -9.0;
+    gsHaze[lane] = 0.0;
+    if (ready && end > 0.0)
+    {
+        float w = saturate(rule.x * log2(saturate(end / reach) * rule.y + 1.0)) * float(deep.z) - 0.5;
+        int s = int(floor(w)), last = int(deep.z) - 1;
+        float hides = 1.0 - lum(lerp(letThrough.Load(int4(column, clamp(s, 0, last), 0)).rgb, letThrough.Load(int4(column, clamp(s + 1, 0, last), 0)).rgb, w - floor(w)));
+        float glow = lum(airAll[at].rgb);
+        if (isfinite(hides) && isfinite(glow) && hides > 0.15) gsHaze[lane] = float2(glow, hides);
+    }
     [loop] for (k = 0u; k < AIR_FAR; k++)
     {
         float far = AIR_NEAR * exp2(0.5 * float(k)), z = far / max(long_, 0.5);
@@ -588,7 +600,21 @@ void airKnown(uint lane : SV_GroupIndex)
         world.Store2(airAt(up, far), uint2(h.x | h.y << 16, h.z | (now.w > 0.0 ? 0x3c000000u : 0u)));
     }
     AllMemoryBarrierWithGroupSync();
-    if (lane == 0u) { MARK(15u) world.Store(OFF_AIR, tick); }
+    if (lane == 0u)
+    {
+        MARK(15u)
+        // How light it is by itself, unexposed ("airLight", path.hlsl; "behindHaze", lamps.hlsl): where it hides enough of what stands behind it.
+        float2 sum = 0.0;
+        [loop] for (k = 0u; k < 64u; k++) sum += gsHaze[k];
+        uint3 had = world.Load3(OFF_AIR);
+        float glow = asfloat(had.y), exposure = asfloat(world.Load(28)), now = sum.y > 1.5 && exposure > 0.0 ? sum.x / (sum.y * exposure) : 0.0;
+        if (now > 0.0 && isfinite(now))
+        {
+            bool kept = tick - had.x < 8u && tick - had.z < AIR_KEPT && glow > 0.0 && isfinite(glow);
+            had.yz = uint2(asuint(kept ? lerp(glow, now, 0.2) : now), tick);
+        }
+        world.Store3(OFF_AIR, uint3(tick, had.yz));
+    }
 }
 #endif
 
