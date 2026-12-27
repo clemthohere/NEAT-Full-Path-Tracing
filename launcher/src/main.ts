@@ -3170,7 +3170,7 @@ async function clearCacheScope(scope: CacheScope): Promise<void> {
   cacheClearingScope = scope
   if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
   try {
-    const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, larpExe: config.paths.larpExe, scope })
+    const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, larpExe: config.paths.larpExe, dataDir: config.paths.dataDir, scope })
     cacheStats = result.stats
     cacheStatsDir = dir
     const label = { pipelines: 'the compiled pipelines', textures: 'the unpacked textures', old: 'the files of older versions', all: 'the caches' }[scope]

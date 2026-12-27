@@ -199,6 +199,9 @@ pub(crate) fn keep_game_out(data_dir: &Path) -> Result<Option<File>> {
     use std::os::windows::fs::OpenOptionsExt;
     const DELETE_ON_CLOSE: u32 = 0x0400_0000;
     const SHARING_VIOLATION: i32 = 32;
+    if !data_dir.is_absolute() {
+        return Ok(None);
+    }
     let file = data_dir.join("7952987A").join("playing");
     match OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).custom_flags(DELETE_ON_CLOSE).open(file) {
         Ok(file) => Ok(Some(file)),
@@ -2007,6 +2010,21 @@ mod tests {
             assert_eq!(env_map.get("LARP_CACHE_MAX_GB").map(String::as_str), Some("10"));
             assert_eq!(env_map.get("LARP_D3D_IMPLICIT_CACHE").map(String::as_str), Some("0"));
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn nothing_begins_with_the_players_folder_while_it_is_worked_in() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(keep_game_out(temp.path()).unwrap().is_none(), "nobody has played there");
+        assert!(keep_game_out(Path::new("")).unwrap().is_none());
+        let folder = temp.path().join("7952987A");
+        fs::create_dir(&folder).unwrap();
+        let mine = keep_game_out(temp.path()).unwrap();
+        assert!(mine.is_some() && File::open(folder.join("playing")).is_err());
+        assert!(keep_game_out(temp.path()).is_err(), "as the game has it");
+        drop(mine);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0, "nothing stays behind");
     }
 
     #[test]

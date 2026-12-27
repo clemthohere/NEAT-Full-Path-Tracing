@@ -1,6 +1,7 @@
 // NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
 // Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 use std::{
+    collections::BTreeSet,
     env, fs,
     path::{Path, PathBuf},
 };
@@ -71,34 +72,71 @@ fn pipelines_in(cache_dir: &Path) -> PathBuf {
 /// new compile would not know those this PC met itself, and the game could not have its usual ones ready first.
 const LISTS: [&str; 3] = ["created.bin", "drawn.bin", "programs-wanted.bin"];
 
-/// The files that Compile Pipelines makes again.
-fn compiled(cache_dir: &Path) -> Vec<PathBuf> {
-    let entries = fs::read_dir(pipelines_in(cache_dir)).into_iter().flatten().flatten();
-    entries
-        .filter(|entry| !LISTS.iter().any(|list| entry.file_name() == *list))
-        .map(|entry| entry.path())
-        .collect()
+/// Something that can be cleared: a file, or a folder that is ours with all that is in it.
+struct Part {
+    path: PathBuf,
+    folder: bool,
+    bytes: u64,
+    files: u64,
 }
 
-/// The folders only the compatibility layer reads.
-fn old_dirs(cache_dir: &Path) -> Vec<PathBuf> {
-    let blobs = fs::read_dir(cache_dir.join("pipelines")).into_iter().flatten().flatten().filter_map(|entry| {
+fn entries(dir: &Path) -> impl Iterator<Item = fs::DirEntry> + use<> {
+    fs::read_dir(dir).into_iter().flatten().flatten()
+}
+
+fn whole(path: PathBuf) -> Part {
+    let folder = path.is_dir();
+    let (bytes, files) = if folder { dir_usage(&path) } else { path.metadata().map_or((0, 0), |meta| (meta.len(), 1)) };
+    Part { path, folder, bytes, files }
+}
+
+/// The files in `dir` whose names are ones we give. (`images` or `shaders` are names that others use too, and the player may have chosen a drive or a
+/// folder that has such a one of their own.)
+fn named(dir: &Path, ours: fn(&str) -> bool) -> Vec<Part> {
+    let file = |entry: fs::DirEntry| {
+        let is = entry.metadata().ok().filter(|is| is.is_file() && entry.file_name().to_str().is_some_and(ours))?;
+        Some(Part { path: entry.path(), folder: false, bytes: is.len(), files: 1 })
+    };
+    entries(dir).filter_map(file).collect()
+}
+
+fn hex(text: &str, digits: usize) -> bool {
+    text.len() == digits && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `<begins><16 digits>.<one of ends>`
+fn numbered(name: &str, begins: &str, ends: [&str; 2]) -> bool {
+    name.strip_prefix(begins).and_then(|rest| rest.split_once('.')).is_some_and(|(number, end)| hex(number, 16) && ends.contains(&end))
+}
+
+/// The files that Compile Pipelines makes again.
+fn compiled(cache_dir: &Path) -> Vec<Part> {
+    entries(&pipelines_in(cache_dir)).filter(|entry| !LISTS.iter().any(|list| entry.file_name() == *list)).map(|entry| whole(entry.path())).collect()
+}
+
+/// What only the compatibility layer reads.
+fn old(cache_dir: &Path) -> Vec<Part> {
+    let shaders = cache_dir.join("shaders");
+    let mut parts = named(&shaders, |name| name.starts_with("translation-distrust-"));
+    for dir in entries(&shaders).filter(|entry| entry.file_type().is_ok_and(|is| is.is_dir()) && entry.file_name().to_str().is_some_and(|name| hex(name, 2))) {
+        parts.extend(named(&dir.path(), |name| hex(name, 62) || name.starts_with(".tmp-")));
+    }
+    parts.extend(entries(&cache_dir.join("pipelines")).filter_map(|entry| {
         let name = entry.file_name();
         let name = name.to_str()?;
-        (entry.file_type().ok()?.is_dir() && (name == "blobs" || name.starts_with("blobs-"))).then(|| entry.path())
-    });
-    [cache_dir.join("shaders")].into_iter().chain(blobs).filter(|dir| dir.is_dir()).collect()
+        (entry.file_type().ok()?.is_dir() && (name == "blobs" || name.starts_with("blobs-"))).then(|| whole(entry.path()))
+    }));
+    parts
 }
 
-fn texture_dirs(cache_dir: &Path) -> [PathBuf; 2] {
-    [cache_dir.join("dstorage"), cache_dir.join("images")]
+fn textures(cache_dir: &Path) -> Vec<Part> {
+    let mut parts = named(&cache_dir.join("dstorage"), |name| matches!(name, "data.bin" | "index.bin") || numbered(name, "zlib-", ["dat", "idx"]));
+    parts.extend(named(&cache_dir.join("images"), |name| numbered(name, "larp-image-", ["dll", "tmp"])));
+    parts
 }
 
-fn usage(paths: &[PathBuf]) -> (u64, u64) {
-    paths.iter().fold((0, 0), |(bytes, files), path| {
-        let (b, f) = if path.is_dir() { dir_usage(path) } else { path.metadata().map_or((0, 0), |meta| (meta.len(), 1)) };
-        (bytes.saturating_add(b), files.saturating_add(f))
-    })
+fn usage(parts: &[Part]) -> (u64, u64) {
+    parts.iter().fold((0, 0), |(bytes, files), part| (bytes.saturating_add(part.bytes), files.saturating_add(part.files)))
 }
 
 #[cfg(windows)]
@@ -153,8 +191,8 @@ pub fn stats(cache_dir: &Path, root: Option<&Path>) -> Result<CacheStorageStats>
 fn stats_in(dir: &Path, root: Option<&Path>, include_os_caches: bool) -> CacheStorageStats {
     let pack_bytes = root.map_or(0, |root| crate::native::pack(root).metadata().map_or(0, |meta| meta.len()));
     let (pipelines_bytes, pipelines_files) = usage(&compiled(dir));
-    let (textures_bytes, textures_files) = usage(&texture_dirs(dir));
-    let (old_bytes, old_files) = usage(&old_dirs(dir));
+    let (textures_bytes, textures_files) = usage(&textures(dir));
+    let (old_bytes, old_files) = usage(&old(dir));
     let (d3ds_cache_bytes, nv_dxcache_bytes) = if include_os_caches {
         os_driver_cache_bytes()
     } else {
@@ -175,19 +213,6 @@ fn stats_in(dir: &Path, root: Option<&Path>, include_os_caches: bool) -> CacheSt
     }
 }
 
-fn remove_counted(path: &Path) -> Result<(u64, u64)> {
-    let (bytes, files) = usage(&[path.to_owned()]);
-    if path.is_dir() {
-        fs::remove_dir_all(path)
-    } else if path.is_file() {
-        fs::remove_file(path)
-    } else {
-        return Ok((0, 0));
-    }
-    .with_context(|| format!("Clearing {}", path.display()))?;
-    Ok((files, bytes))
-}
-
 /// Clears a part of `cache_dir` that is made again when it is needed: `"pipelines"`, `"textures"`, `"old"` or `"all"`. The lists
 /// of pipelines ([`LISTS`], `created-pipelines.bin`) stay, so Compile Pipelines makes everything again without a start of the game.
 pub fn clear(cache_dir: &Path, root: Option<&Path>, scope: &str) -> Result<ClearCacheResult> {
@@ -196,19 +221,24 @@ pub fn clear(cache_dir: &Path, root: Option<&Path>, scope: &str) -> Result<Clear
 
 fn clear_inner(cache_dir: &Path, root: Option<&Path>, scope: &str, include_os_caches: bool) -> Result<ClearCacheResult> {
     let dir = config::writable_dir(cache_dir)?;
-    let targets = match scope {
+    let targets: Vec<Part> = match scope {
         "pipelines" => compiled(&dir),
-        "textures" => texture_dirs(&dir).to_vec(),
-        "old" => old_dirs(&dir),
-        "all" => [compiled(&dir), texture_dirs(&dir).to_vec(), old_dirs(&dir)].concat(),
+        "textures" => textures(&dir),
+        "old" => old(&dir),
+        "all" => compiled(&dir).into_iter().chain(textures(&dir)).chain(old(&dir)).collect(),
         other => bail!("Unknown cache clear scope: {other}"),
     };
-    let mut removed_files = 0u64;
-    let mut reclaimed_bytes = 0u64;
-    for target in targets {
-        let (files, bytes) = remove_counted(&target)?;
-        removed_files = removed_files.saturating_add(files);
-        reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);
+    let (reclaimed_bytes, removed_files) = usage(&targets);
+    let (pipelines, mut emptied) = (dir.join("pipelines"), BTreeSet::new());
+    for Part { path, folder, .. } in &targets {
+        if *folder { fs::remove_dir_all(path) } else { fs::remove_file(path) }.with_context(|| format!("Clearing {}", path.display()))?;
+        if !path.starts_with(&pipelines) {
+            emptied.extend(path.ancestors().skip(1).take_while(|above| *above != dir));
+        }
+    }
+    // The folders they were in, the inner ones first: each goes only if nothing else is in it.
+    for folder in emptied.into_iter().rev() {
+        let _ = fs::remove_dir(folder);
     }
     Ok(ClearCacheResult {
         removed_files,
@@ -250,8 +280,8 @@ mod tests {
             file(list, 7);
         }
         file("cache/dstorage/data.bin", 80);
-        file("cache/images/a", 20);
-        file("cache/shaders/ab/s1", 100);
+        file("cache/images/larp-image-0123456789abcdef.dll", 20);
+        file(&format!("cache/shaders/ab/{}", "1".repeat(62)), 100);
         file("cache/pipelines/blobs/01/b1", 250);
         file("cache/pipelines/blobs-pix/02/b2", 50);
 
@@ -276,6 +306,43 @@ mod tests {
         assert!(root.join("native/render.pack").is_file());
 
         assert!(clear_inner(&cache, None, "invalid", false).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn what_somebody_else_put_into_folders_of_the_same_names_stays() {
+        let root = scratch("shared");
+        let file = |name: &str| {
+            fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            fs::write(root.join(name), "12345").unwrap();
+        };
+        let bucket = format!("shaders/0a/{}", "b".repeat(62));
+        let ours = [
+            "images/larp-image-0123456789abcdef.dll",
+            "images/larp-image-0123456789abcdef.tmp",
+            "dstorage/data.bin",
+            "dstorage/index.bin",
+            "dstorage/zlib-0000000000000003.dat",
+            "dstorage/zlib-0000000000000003.idx",
+            "shaders/translation-distrust-0123456789abcdef-01",
+            "shaders/0a/.tmp-12-0",
+            &bucket,
+        ];
+        let theirs = ["images/holiday.png", "images/2026/larp-image-0123456789abcdef.dll", "images/larp-image-of-me.dll", "shaders/water.hlsl", "shaders/0a/notes.txt", "shaders/mine/a.fx"];
+        ours.iter().chain(&theirs).for_each(|name| file(name));
+        fs::create_dir(root.join("shaders/ff")).unwrap();
+
+        let all = stats_in(&root, None, false);
+        assert_eq!((all.textures_files, all.old_files, all.total_bytes), (6, 3, 45), "only ours is counted");
+        let cleared = clear_inner(&root, None, "all", false).unwrap();
+        assert_eq!((cleared.removed_files, cleared.reclaimed_bytes, cleared.stats.total_bytes), (9, 45, 0));
+        for name in ours {
+            assert!(!root.join(name).exists(), "{name} is still there");
+        }
+        for name in theirs {
+            assert_eq!(fs::read(root.join(name)).unwrap(), b"12345", "{name}");
+        }
+        assert!(!root.join("dstorage").exists() && root.join("shaders/ff").is_dir());
         fs::remove_dir_all(&root).unwrap();
     }
 

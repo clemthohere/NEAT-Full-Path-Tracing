@@ -387,14 +387,19 @@ async fn clear_cache(
     state: State<'_, Launcher>,
     cache_dir: PathBuf,
     larp_exe: PathBuf,
+    data_dir: PathBuf,
     scope: String,
 ) -> Reply<cache::ClearCacheResult> {
     if state.runner.is_active() {
         return Err("Stop the active NEAT process before clearing caches.".into());
     }
-    let result = async_runtime::spawn_blocking(move || cache::clear(&cache_dir, larp_exe.parent(), &scope))
-        .await
-        .map_err(|error| error.to_string())?;
+    let result = async_runtime::spawn_blocking(move || {
+        // (Another launcher may have started the game.)
+        let _alone = process::keep_game_out(&data_dir)?;
+        cache::clear(&cache_dir, larp_exe.parent(), &scope)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     reply(result)
 }
 
