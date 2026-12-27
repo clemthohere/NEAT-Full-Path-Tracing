@@ -128,7 +128,7 @@ void tallyMore()
 // rays go in one row with those of the picture. What they find is on the cells for
 // the next frame: a run of rays of their own before the picture's cost four times
 // as much, and what a new cell takes over from the one before it hides the wait.
-struct Cell { float count; uint cell, level; // "count": for how many turns these rays stand
+struct Cell { float count; uint cell; // "count": for how many turns these rays stand
     float3 p, n; float size, sure; uint4 was, was1; };
 bool cellAsked(uint at, bool aimed, out Cell c)
 {
@@ -139,12 +139,12 @@ bool cellAsked(uint at, bool aimed, out Cell c)
     if (!aimed) world.Store4(OFF_FROM + at * 16u, where);
     c.was = world.Load4(OFF_LIT + c.cell * 32u); c.was1 = world.Load4(OFF_LIT + c.cell * 32u + 16u);
     c.p = asfloat(where.xyz) - gCam.position; c.n = unpackNormal(where.w);
-    c.size = cellSize(length(c.p), c.level);
-    if (where.w & 1u) { c.size *= 0.25; c.level |= CELL_FINE; }
+    uint level;
+    c.size = cellSize(length(c.p), level);
     c.sure = f16tof32(c.was.w);
     if (!all(isfinite(asfloat(c.was.xyz))) || !all(isfinite(asfloat(c.was1.xyz)))) c.sure = 0.0;
     // One that was not lit for long has forgotten most of it.
-    if (((gTick - (c.was.w >> 16)) & 4095u) > 90u) c.sure = min(c.sure, 2.0);
+    if (((gTick - (c.was.w >> 16)) & 65535u) > 90u) c.sure = min(c.sure, 2.0);
     // All rays of a time count as one turn: less noise, not later.
     c.count = c.sure < CELL_SURE ? 4.0 : 1.0;
     return all(isfinite(c.p));
@@ -208,16 +208,6 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         world.Store2(rayAt(at * CELL_RAYS + i), uint2(at | i << 25 | OF_CELL, packNormal(d)));
     }
 }
-// Whether a short way along a surface is free of what is solid: walls, not leaves, people nor vehicles.
-bool noWall(float3 o, float3 d, float far)
-{
-    RayDesc r = { o, 0.0, d, far };
-    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_CULL_NON_OPAQUE) q;
-    if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
-    else q.TraceRayInline(scene, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
-    q.Proceed();
-    return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
-}
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -253,31 +243,14 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // What bounces is much the same on the cells beside: they share what they
     // know, so that each stands for many rays and still follows at once. Far
     // brighter or darker ones lie behind a wall.
-    float3 t, k;
-    frame(c.n, t, k);
-    float around = 1.57079632679 * rnd(), split = float(c.was.w >> 28);
-    float2 turn_ = float2(cos(around), sin(around));
-    float3 beside_[2] = { t * turn_.x + k * turn_.y, k * turn_.x - t * turn_.y };
-    bool open[4] = { true, true, true, true };
-    if (SPLITS && length(c.p) < SPLIT_WITHIN)
-    {
-        // Whether something solid stands in it or right beside it: another way each time.
-        bool walled = false;
-        [loop] for (uint w = 0u; w < 4u; w++)
-        {
-            open[w] = noWall(c.p + c.n * (0.01 + 0.1 * c.size), beside_[w >> 1] * (w & 1u ? 1.0 : -1.0), 1.25 * c.size);
-            walled = walled || !open[w];
-        }
-        split = c.level & CELL_FINE ? 0.0 : walled ? float(SPLIT_KEPT) : max(split - 1.0, 0.0);
-    }
-    else split = 0.0;
     if (sure > 0.0)
     {
-        float3 all_ = before1; float parts = 1.0;
-        [loop] for (uint j = 0u; j < 4u; j++)
+        float3 t, k, all_ = before1; float parts = 1.0;
+        uint level; cellSize(length(c.p), level);
+        frame(c.n, t, k);
+        [unroll] for (uint j = 0u; j < 4u; j++)
         {
-            if (!open[j]) continue;
-            Lit q = cellLight(cellAt(c.p + gCam.position + beside_[j >> 1] * (j & 1u ? c.size : -c.size), c.n, c.size, c.level, false));
+            Lit q = cellLight(cellAt(c.p + gCam.position + (j < 2u ? t : k) * (j & 1u ? c.size : -c.size), c.n, c.size, level, false));
             if (!q.known) continue;
             float its = lum(q.rest), own = lum(before1), w = saturate(4.0 - max(its, own) / max(min(its, own), 1e-20));
             all_ += q.rest * w; parts += w;
@@ -299,7 +272,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // What comes straight has less noise: it follows sooner.
     turns = c.count;
     float next = min(sure + turns, clamp(0.5 / max(asfloat(world.Load(992)), 1e-3), 2.0, CELL_OLD)), part = saturate(turns / next);
-    world.Store4(OFF_LIT + c.cell * 32u, uint4(asuint(lerp(sure > 0.0 ? before : 0.0, sun, saturate(turns / min(next, 12.0)))), f32tof16(max(next, CELL_SURE)) | (gTick & 4095u) << 16 | uint(split) << 28));
+    world.Store4(OFF_LIT + c.cell * 32u, uint4(asuint(lerp(sure > 0.0 ? before : 0.0, sun, saturate(turns / min(next, 12.0)))), f32tof16(max(next, CELL_SURE)) | gTick << 16));
     world.Store4(OFF_LIT + c.cell * 32u + 16u, uint4(asuint(lerp(sure > 0.0 ? before1 : 0.0, rest, part)), f32tof16(min(quick / 16.0, 60000.0)) | f32tof16(min(strays / 16.0, 60000.0)) << 16));
 }
 
