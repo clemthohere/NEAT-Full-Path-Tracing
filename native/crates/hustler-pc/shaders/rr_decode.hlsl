@@ -1122,7 +1122,10 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     float3 shown = clean, share = specular * through, raw = rays ? brought(int2(id.xy)) : (float3)0.0, mirrored = raw;
     float3 rest = 0.0; // the picture's light less the ray's
     float known = 0.0;
-    bool calmed = rays && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= 1.1 * clean + 1e-4);
+    // (What varnish mirrors is not what the surface below it would: calmed by that one, the paint of parked cars got mottled. 1 and 13 to 17 have some.)
+    uint made_of = uint(albedo_in[id.xy].a * 255.0 + 0.5) & 31u;
+    bool varnished = made_of == 1u || (made_of >= 13u && made_of <= 17u);
+    bool calmed = rays && !varnished && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= 1.1 * clean + 1e-4);
     [branch] if (calmed)
     {
         // (The share is right to some hundredths. Of a ray a hundred times as bright as the wall they would still be a speck.)
