@@ -237,13 +237,13 @@ const LARGER: [f32; 2] = [1.3, 0.8];
 
 /// Under the closed sky a day was as dark as dusk: about fifty times less light
 /// than under the game's own, of which the exposure gives back two thirds. So
-/// there is so many times as much by day of the sky's light inside the clouds,
-/// and of the sky's light on everything. The pictures of version 10, 0 to
+/// by day there is so much of the sky's light inside the clouds, and of the sky's
+/// light on everything. The game has 1 of both, but 2 of the first around noon. The pictures of version 10, 0 to
 /// 255, for the ground, a pale wall and the sky: 82, 100 and 240 with the game's
 /// open sky, 37, 67 and 103 without this, 62, 95 and 159 with the first alone,
 /// 73, 109 and 166 with twice the second. As much sun over the clouds did the
 /// same, but any gap in them would be fifty times as bright.
-const LIGHT: [(usize, f32); 2] = [(0x0AB4_95EC, 50.0), (0x0AB4_8E00, 1.4)];
+const LIGHT: [(usize, f32); 2] = [(0x0AB4_95EC, 100.0), (0x0AB4_8E00, 1.4)];
 /// The game's clock: the hour, with the minute right behind it.
 const CLOCK: usize = 0x0AB5_CDC0 + 0x10;
 /// Of each of [`LIGHT`]: what was written last, and what the engine had there.
@@ -297,12 +297,13 @@ pub(super) unsafe fn rains(base: usize) {
         // (A sky that is half closed lets nearly all of its own light through.)
         let lit = closed.powi(3) * bright * day(hour, minute);
         let mut last = LIT.lock().unwrap_or_else(|e| e.into_inner());
-        for ((at, times), last) in LIGHT.into_iter().zip(last.iter_mut()) {
+        for ((at, light), last) in LIGHT.into_iter().zip(last.iter_mut()) {
             let at = (base + at) as *mut f32;
             let is = at.read_volatile();
             // (Where the engine has not worked its own out anew, ours is still there.)
             let own = if is.to_bits() == last[0].to_bits() { last[1] } else { is };
-            *last = [own * times.powf(lit), own];
+            // (A scene of the game's story has none of it, and keeps that.)
+            *last = [if own > 0.0 { own.powf(1.0 - lit) * light.powf(lit) } else { own }, own];
             at.write_volatile(last[0]);
         }
         // A weather that has a group of clouds there keeps it.
@@ -1870,21 +1871,24 @@ mod tests {
             BRIGHT.store(1f32.to_bits(), Ordering::Relaxed);
             // SAFETY: the numbers above stand in for the program's.
             unsafe { rains(base) };
-            (places.map(|at| numbers[at]), LIGHT.map(|(at, times)| numbers[(at - first) / 4] / times))
+            (places.map(|at| numbers[at]), LIGHT.map(|(at, _)| numbers[(at - first) / 4]))
         };
         let near = |is: [f32; 6], wanted: [f32; 6]| assert!(is.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 1e-6), "{is:?}, not {wanted:?}");
         near(frame(0.0, -1.0, 12, None).0, [-0.5, -0.3, -1.0, 1.0, 1.0, 1.0]);
         near(frame(0.5, -1.0, 12, None).0, [-0.3, -0.1, TAKES_AWAY, LAYS_ON / 2.0, 1.4, 1.15]);
         near(frame(1.0, 2.0, 12, None).0, [-0.1, 0.1, 2.0, 1.0, 1.8, 1.3]);
         near(frame(0.0, -1.0, 12, None).0, [-0.5, -0.3, -1.0, 1.0, 1.0, 1.0]);
-        // The light is so many times the engine's by day, once and not again in each frame, and the engine's own at night.
-        let all = |is: [f32; LIGHT.len()], wanted: [f32; LIGHT.len()]| assert!(is.iter().zip(wanted).all(|(a, b)| (a / b - 1.0).abs() < 1e-5), "{is:?}, not {wanted:?}");
-        for light in [Some(1.5), None, Some(1.5)] {
-            all(frame(1.0, -1.0, 12, light).1, [1.5; LIGHT.len()]);
+        // The light is as much as wanted by day, whatever the engine has, and the engine's own at night or where that is none.
+        let all = |is: [f32; LIGHT.len()], wanted: [f32; LIGHT.len()]| assert!(is.iter().zip(wanted).all(|(a, b)| (a - b).abs() <= b * 1e-5), "{is:?}, not {wanted:?}");
+        for light in [Some(1.0), Some(2.0), None, Some(1.0)] {
+            all(frame(1.0, -1.0, 12, light).1, LIGHT.map(|(_, light)| light));
         }
-        all(frame(1.0, -1.0, 22, Some(1.5)).1, LIGHT.map(|(_, times)| 1.5 / times));
-        // It comes when the sky is nearly closed.
-        all(frame(0.5, -1.0, 12, Some(1.5)).1, LIGHT.map(|(_, times)| 1.5 * times.powf(0.125) / times));
+        all(frame(1.0, -1.0, 22, Some(2.0)).1, [2.0; LIGHT.len()]);
+        all(frame(1.0, -1.0, 12, Some(0.0)).1, [0.0; LIGHT.len()]);
+        // It comes when the sky is nearly closed, and in frames whose numbers the engine did not work out anew it does not add up.
+        for light in [Some(1.0), None, None] {
+            all(frame(0.5, -1.0, 12, light).1, LIGHT.map(|(_, light)| light.powf(0.125)));
+        }
     }
 
     #[test]
