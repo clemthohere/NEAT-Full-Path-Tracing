@@ -92,29 +92,34 @@ fn hit_filter() -> HitFilter {
     }
 }
 
-/// So many times as bright as those around it a single pixel of the ground may be, and up to so many metres away (`without_dot` in the
-/// shader). Farther away a thing of its own can be one pixel.
-const DOTS: [f32; 2] = [4.0, 40.0];
+/// So many times as bright as those around it a single pixel of the ground (`without_dot` in the shader) or of a wall (`without_specks`) may be,
+/// up to so many metres away, and how much of what a wall's are held back the pixels around them get. Farther away a thing of its own can be one pixel.
+const DOTS: [f32; 3] = [4.0, 40.0, 1.0];
 /// The same as a scene's `set dots` has it, in bits.
-static TRIED: [AtomicU32; 2] = [AtomicU32::new(DOTS[0].to_bits()), AtomicU32::new(DOTS[1].to_bits())];
+static TRIED: [AtomicU32; 3] = [AtomicU32::new(DOTS[0].to_bits()), AtomicU32::new(DOTS[1].to_bits()), AtomicU32::new(DOTS[2].to_bits())];
 
-/// What `set dots` says: `off` as in play, `on` to leave them all, or two numbers of its own.
-pub(crate) fn dots(value: &str) -> Option<[f32; 2]> {
+/// What `set dots` says: `off` as in play, `on` to leave them all, or numbers of its own: the first two, or all three.
+pub(crate) fn dots(value: &str) -> Option<[f32; 3]> {
     match value {
         "off" => Some(DOTS),
-        "on" => Some([0.0; 2]),
+        "on" => Some([0.0; 3]),
         _ => {
-            let (times, away) = value.split_once(' ')?;
-            let numbers = [times.trim().parse().ok()?, away.trim().parse().ok()?];
-            numbers.iter().all(|n: &f32| n.is_finite() && *n >= 1.0).then_some(numbers)
+            let numbers = value.split_whitespace().map(str::parse).collect::<Result<Vec<f32>, _>>().ok()?;
+            let (times, away, share) = match numbers[..] {
+                [times, away] => (times, away, DOTS[2]),
+                [times, away, share] => (times, away, share),
+                _ => return None,
+            };
+            let right = times.is_finite() && away.is_finite() && times >= 1.0 && away >= 1.0 && (0.0..=1.0).contains(&share);
+            right.then_some([times, away, share])
         }
     }
 }
 
 pub(crate) fn try_out(value: &str) -> Result<(), String> {
-    let said = dots(value).ok_or("it is on, off, or how many times as bright and how many metres away, 1 or more each")?;
+    let said = dots(value).ok_or("it is on, off, or how many times as bright and how many metres away, 1 or more each, and the share from 0 to 1 the pixels around get")?;
     TRIED.iter().zip(said).for_each(|(to, n)| to.store(n.to_bits(), Relaxed));
-    tracing::info!("DLSS Ray Reconstruction: single bright pixels on the ground: {value}");
+    tracing::info!("DLSS Ray Reconstruction: single bright pixels on the ground and on walls: {value}");
     Ok(())
 }
 
@@ -546,7 +551,7 @@ pub(crate) fn record(
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
     }
     (words[36], words[37]) = (layers, extra.bias.to_bits());
-    (words[38], words[39]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed));
+    (words[38], words[39], words[19]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed), TRIED[2].load(Relaxed));
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
         words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
@@ -657,8 +662,8 @@ mod tests {
 
     #[test]
     fn a_scene_says_which_dots_stay() {
-        assert_eq!([dots("off"), dots("on"), dots("2.5 80")], [Some(DOTS), Some([0.0; 2]), Some([2.5, 80.0])]);
-        assert!(["", "4", "0 40", "4 x", "nan 40"].iter().all(|v| dots(v).is_none()));
+        assert_eq!([dots("off"), dots("on"), dots("2.5 80"), dots("4 40 0")], [Some(DOTS), Some([0.0; 3]), Some([2.5, 80.0, 1.0]), Some([4.0, 40.0, 0.0])]);
+        assert!(["", "4", "0 40", "4 x", "nan 40", "4 40 2", "4 40 1 1"].iter().all(|v| dots(v).is_none()));
     }
 
     #[test]

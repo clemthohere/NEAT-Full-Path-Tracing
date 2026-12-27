@@ -16,7 +16,7 @@ cbuffer Constants : register(b0)
     float3 camera_up;
     float projection_y;
     float3 camera_forward;
-    float padding2;
+    float dot_share;            // of what is taken from a wall's bright pixels, how much the pixels around get
     // The last frame's camera axes in the world, w: this frame's eye along each
     // (a point x from this frame's eye is at dot(axis, x) + w in the last frame's view).
     float4 previous_right;
@@ -26,7 +26,7 @@ cbuffer Constants : register(b0)
     float2 mv_scale;            // a motion vector's value to render pixels (MV.Scale)
     uint layers;                // the LAYER_ bits (rrhit.rs)
     float water_bias;           // the water's roughness bias of the frame
-    float dot_times;            // a single bright pixel of the ground (without_dot): so many times what is around it, 0 as it is,
+    float dot_times;            // a single bright pixel (without_dot, without_specks): so many times what is around it, 0 as it is,
     float dot_near;             // and up to so many metres away
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
@@ -571,6 +571,103 @@ float3 without_dot(int2 at, float3 light)
     return light * share;
 }
 
+// Specks: the same on every other surface, such as the paint of a dim room's wall, where one ray in
+// some hundred meets a bright window. A surface that is not smooth (SPECK_ROUGH) shows no mirror image
+// as small as a pixel, so up to three pixels of the 5 x 5 around that stand out (dot_times what those
+// up to the mean have) are noise: they are held to that, and what they had more goes to all 25 alike,
+// for it is light that the wall does mirror. Five and more are the edge or the line of a real light,
+// and stay. Only pixels of the same surface count, and with too few of those (SPECK_SAME) it is a rim,
+// a wire or a thing of its own. Paint that is brighter than what is around it may be brighter by as much.
+#define SPECK_ROUGH 0.1
+#define SPECK_SAME 12.0
+float3 light_at(int2 q)
+{
+    float4 c = color_in.Load(int3(clamp(q, int2(0, 0), int2(int(width) - 1, int(height) - 1)), 0));
+    return min(float3(valid_sample(c.x, 0.0), valid_sample(c.y, 0.0), valid_sample(c.z, 0.0)), 65000.0);
+}
+
+// How much of the light on it a pixel's surface gives back, roughly.
+float gives_back(int2 q)
+{
+    float3 a = albedo_in.Load(int3(q, 0)).rgb, s = specular_in.Load(int3(q, 0)).rgb;
+    a = saturate(a + s * s);
+    return max(a.r, max(a.g, a.b)) + 0.02;
+}
+
+// Whether the pixel q is of the surface at `place` (from the eye), about as rough and facing the same way.
+bool same_surface(int2 q, float3 place, float z, float3 normal, float rough)
+{
+    bool there = all(q >= 0) && q.x < int(width) && q.y < int(height);
+    float zq = linear_depth(depth_in.Load(int3(q, 0)));
+    float4 t = normals_in.Load(int3(q, 0));
+    float off = dot(normal, zq * ray_at(float2(q) + 0.5) - place);
+    return there && zq > 0.0 && abs(off) < 0.005 + 0.01 * z && abs(1.0 - t.x - rough) < 0.2 && dot(oct24(t), normal) > 0.9;
+}
+
+float3 without_specks(int2 at, float3 light, float3 place, float z, float3 normal, float rough)
+{
+    float own = max(light.x, max(light.y, light.z)), sum = own, top = own, many = 0.0;
+    float own_back = 0.0, paint = 0.0;
+    float bright[24], back[24];
+    float3 result = light;
+    uint i;
+    [loop] for (i = 0u; i < 24u; ++i)
+    {
+        bright[i] = peak_at(at + AROUND[i]);
+        back[i] = 0.0; // of another surface
+        sum += bright[i];
+        top = max(top, bright[i]);
+    }
+    [branch] if (top > dot_times * sum / 25.0)
+    {
+        own_back = gives_back(at);
+        paint = own_back;
+        sum = own;
+        many = 1.0;
+        [loop] for (i = 0u; i < 24u; ++i)
+        {
+            int2 q = at + AROUND[i];
+            [branch] if (same_surface(q, place, z, normal, rough))
+            {
+                back[i] = gives_back(q);
+                paint += back[i];
+                sum += bright[i];
+                many += 1.0;
+            }
+        }
+    }
+    [branch] if (many >= SPECK_SAME)
+    {
+        float mean = sum / many;
+        float lows = own <= mean ? 1.0 : 0.0, low = own * lows;
+        paint /= many;
+        [loop] for (i = 0u; i < 24u; ++i)
+        {
+            if (back[i] > 0.0 && bright[i] <= mean)
+            {
+                low += bright[i];
+                lows += 1.0;
+            }
+        }
+        float most = dot_times * low / max(lows, 1.0);
+        float left = min(1.0, most * max(1.0, own_back / paint) / max(own, 1e-6));
+        float found = left < 1.0 ? 1.0 : 0.0;
+        float3 over = light * (1.0 - left);
+        [loop] for (i = 0u; i < 24u; ++i)
+        {
+            float may = most * max(1.0, back[i] / paint);
+            [branch] if (back[i] > 0.0 && bright[i] > may)
+            {
+                over += light_at(at + AROUND[i]) * (1.0 - may / bright[i]);
+                found += 1.0;
+            }
+        }
+        float noise = saturate(0.5 * (5.0 - found * 25.0 / many));
+        result = lerp(light, light * left + over * (dot_share / many), noise);
+    }
+    return result;
+}
+
 [numthreads(8, 8, 1)]
 void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 {
@@ -656,8 +753,14 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 #else
     bool dots = dot_times > 0.0;
 #endif
-    [branch] if (dots && !layer.on && normal.z > 0.7 && with_depth && linear_depth(raw_depth) < dot_near)
-        color_out[id.xy] = float4(without_dot(int2(id.xy), clean), 1.0);
+    float dot_away = with_depth ? linear_depth(raw_depth) : FAR;
+    [branch] if (dots && !layer.on && dot_away < dot_near)
+    {
+        [branch] if (normal.z > 0.7)
+            color_out[id.xy] = float4(without_dot(int2(id.xy), clean), 1.0);
+        else if (rough > SPECK_ROUGH)
+            color_out[id.xy] = float4(without_specks(int2(id.xy), clean, dot_away * view_ray, dot_away, normal, rough), 1.0);
+    }
     // Behind a reflecting pane the room's diffuse albedo darkened (beer), so that Ray
     // Reconstruction is less likely to rebuild the room's edges over the reflection.
     if (layer.glass)
