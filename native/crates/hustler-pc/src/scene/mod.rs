@@ -76,8 +76,11 @@ enum Step {
     HidePlayer(bool),
     /// Pictures are taken from there; none: from the title's camera, as after every `go`.
     Camera(Option<Pose>),
+    /// The same, from so far east, north and up of where the player is then: for places whose height nobody has measured.
+    Near(Pose),
     /// The scene's camera travels there in so many milliseconds, at one speed, while the scene goes on with its next steps. (Its field of view stays.)
-    Fly { to: Pose, ms: u128 },
+    /// `by`: the place is counted from where the camera is.
+    Fly { to: Pose, ms: u128, by: bool },
     /// A key is pressed so many times, as if the player did (for our panels, which keep it from the title once they are open).
     Key(u8, u32),
     /// One of the player's settings gets another value; their file does not hear of it.
@@ -160,6 +163,12 @@ fn heading(s: &str) -> Result<Option<f32>, String> {
     }
 }
 
+/// `X Y Z PITCH HEADING`.
+fn pose(of: [&str; 5], fov: f32) -> Result<Pose, String> {
+    let [x, y, z, pitch, heading] = of;
+    Ok(Pose { at: [number(x, "x")?, number(y, "y")?, number(z, "z")?], pitch: number(pitch, "pitch")?, heading: number(heading, "heading")?, fov })
+}
+
 fn word_name(word: &str) -> bool {
     !word.is_empty() && !word.starts_with('.') && word.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
@@ -237,32 +246,31 @@ fn step(words: &[&str]) -> Result<Step, String> {
             ["show"] => Ok(Step::HidePlayer(false)),
             _ => Err("`player` takes hide or show".into()),
         },
-        "camera" => match rest {
-            ["off"] => Ok(Step::Camera(None)),
-            [x, y, z, pitch, heading, fov @ ..] if fov.len() <= 1 => Ok(Step::Camera(Some(Pose {
-                at: [number(x, "x")?, number(y, "y")?, number(z, "z")?],
-                pitch: number(pitch, "pitch")?,
-                heading: number(heading, "heading")?,
-                fov: fov.first().map_or(Ok(50.0), |f| number(f, "field of view"))?,
-            }))),
-            _ => Err("`camera` takes X Y Z PITCH HEADING [FIELD-OF-VIEW], or off".into()),
-        },
-        "fly" => match rest {
-            [x, y, z, pitch, heading, seconds] => {
-                let to = Pose {
-                    at: [number(x, "x")?, number(y, "y")?, number(z, "z")?],
-                    pitch: number(pitch, "pitch")?,
-                    heading: number(heading, "heading")?,
-                    fov: 0.0,
-                };
-                let seconds = number(seconds, "seconds")?;
-                if !(0.1..=600.0).contains(&seconds) {
-                    return Err(format!("fly {seconds}: want 0.1 to 600 seconds"));
+        "camera" => {
+            let (near, of) = if let ["near", of @ ..] = rest { (true, of) } else { (false, rest) };
+            match of {
+                ["off"] if !near => Ok(Step::Camera(None)),
+                [x, y, z, pitch, heading, fov @ ..] if fov.len() <= 1 => {
+                    let from = pose([x, y, z, pitch, heading], fov.first().map_or(Ok(50.0), |f| number(f, "field of view"))?)?;
+                    Ok(if near { Step::Near(from) } else { Step::Camera(Some(from)) })
                 }
-                Ok(Step::Fly { to, ms: (f64::from(seconds) * 1000.0).round() as u128 })
+                _ => Err("`camera` takes [near] X Y Z PITCH HEADING [FIELD-OF-VIEW], or off".into()),
             }
-            _ => Err("`fly` takes X Y Z PITCH HEADING SECONDS".into()),
-        },
+        }
+        "fly" => {
+            let (by, of) = if let ["by", of @ ..] = rest { (true, of) } else { (false, rest) };
+            match of {
+                [x, y, z, pitch, heading, seconds] => {
+                    let to = pose([x, y, z, pitch, heading], 0.0)?;
+                    let seconds = number(seconds, "seconds")?;
+                    if !(0.1..=600.0).contains(&seconds) {
+                        return Err(format!("fly {seconds}: want 0.1 to 600 seconds"));
+                    }
+                    Ok(Step::Fly { to, ms: (f64::from(seconds) * 1000.0).round() as u128, by })
+                }
+                _ => Err("`fly` takes [by] X Y Z PITCH HEADING SECONDS".into()),
+            }
+        }
         "empty" => match rest {
             [] | ["on"] => Ok(Step::Empty(true)),
             ["off"] => Ok(Step::Empty(false)),
@@ -306,6 +314,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
         }
         match &step {
             Step::Camera(from) => camera = from.is_some(),
+            Step::Near(_) => camera = true,
             Step::Go(_) => camera = false,
             Step::Fly { .. } if !camera => return Err(at("`fly` begins where a `camera` stands, and there is none here".into())),
             _ => {}
@@ -544,13 +553,23 @@ impl Scene {
                             self.flight = None;
                             self.hold.set_camera(from);
                         }
+                        Step::Near(mut from) => {
+                            let player = world.coords(world.player());
+                            (0..3).for_each(|i| from.at[i] += player[i]);
+                            tracing::info!("scene: the camera stands at {:.2} {:.2} {:.2}, {}", from.at[0], from.at[1], from.at[2], stamp(frame));
+                            self.flight = None;
+                            self.hold.set_camera(Some(from));
+                        }
                         // (One flight after the other.)
                         Step::Fly { .. } if self.flight.is_some() => {
                             self.next -= 1;
                             return None;
                         }
-                        Step::Fly { to, ms } => {
+                        Step::Fly { mut to, ms, by } => {
                             let Some(from) = self.hold.camera() else { return Some(End::Lost("fly: the scene has no camera of its own now".into())) };
+                            if by {
+                                (0..3).for_each(|i| to.at[i] += from.at[i]);
+                            }
                             let away = (0..3).map(|i| (to.at[i] - from.at[i]).powi(2)).sum::<f32>().sqrt();
                             tracing::info!("scene: the camera flies {away:.0} m at {:.1} m/s, {}", away * 1000.0 / ms as f32, stamp(frame));
                             self.flight = Some(Flight { from, to, since_ms: now, ms });
@@ -761,7 +780,7 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
             return;
         }
     };
-    let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
+    let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)) | Step::Near(_))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
     if let Err(why) = natives::install(crate::title::BUILD, base, info).and_then(|()| camera()) {
         tracing::error!("scene: refused, not run: {why}");
         return;
@@ -1090,6 +1109,20 @@ mod tests {
             [Step::Camera(Some(Pose { at: [1.0, 2.0, 3.0], pitch: -4.0, heading: 90.0, fov: 35.0 })), Step::Camera(None)]
         );
         for text in ["camera", "camera on", "camera 1 2 3 4", "camera 1 2 3 4 5 6 7", "camera 1 2 3 4 north"] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_camera_stands_by_the_player_and_flies_on_from_there() {
+        let (end, did, _) = run("go dock 10 20 3\ncamera near 0 -5 2 -10 90\nwait 1\nfly by 0 100 0 0 90 1\nwait 2", 1, false);
+        assert_eq!(end, End::Done);
+        let first = did.iter().find(|d| d.starts_with("from ")).unwrap();
+        let last = did.iter().rfind(|d| d.starts_with("from ")).unwrap();
+        let [first, last] = [first, last].map(|d| d.split(' ').skip(1).map(|n| n.parse().unwrap()).collect::<Vec<f32>>());
+        assert_eq!((first[0], first[1]), (10.0, 15.0));
+        assert_eq!([last[0] - first[0], last[1] - first[1], last[2] - first[2]], [0.0, 100.0, 0.0]);
+        for text in ["camera near", "camera near off", "camera near 1 2 3 4", "camera 1 2 3 4 5\nfly by 1 2 3 4 5"] {
             assert!(parse(text).is_err(), "{text}");
         }
     }

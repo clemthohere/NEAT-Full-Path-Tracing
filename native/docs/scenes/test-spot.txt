@@ -7,9 +7,14 @@
 #   camera X Y Z PITCH HEADING [FIELD-OF-VIEW]
 #                               pictures from a camera of the scene's own there (degrees; heading 0 is north, 90 west; field of view 50)
 #                               until the next `go` or `camera off`: the same view in every run, for comparing two builds
+#   camera near X Y Z PITCH HEADING [FIELD-OF-VIEW]
+#                               the same, so many metres east, north and up of the player's middle: for places whose height nobody has measured. The
+#                               log says where it stands
 #   fly X Y Z PITCH HEADING SECONDS
 #                               the scene's camera travels there from where it is, at one speed, while the scene goes on: `wait 3`, `shot a`
 #                               is a picture on the way. A second `fly` waits for the first, so two make a way there and back
+#   fly by X Y Z PITCH HEADING SECONDS
+#                               the same, so many metres east, north and up of where the camera is
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long
