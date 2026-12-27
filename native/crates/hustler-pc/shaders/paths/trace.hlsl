@@ -72,7 +72,8 @@ uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 #define IS_LIST 8u    // a list of a thing's own: paints, marks, colours
 bool looked(bool so, uint slot, uint as)
 {
-    if (!so && slot != 0u && slot < NOTHING)
+    // (The first ones are the title's own views of nothing, of each kind one: it names them where a thing has none.)
+    if (!so && slot >= 16u && slot < NOTHING)
     {
         uint times;
         world.InterlockedAdd(OFF_WRONG + as * 8u, 1u, times);
@@ -222,6 +223,7 @@ uint4 recordWord4(uint record, uint at)
 uint3 corners(uint4 head, uint prim)
 {
     uint2 view = bytesOf(head.w, IS_CORNERS);
+    if (view.x == NO_BYTES) world.Store2(OFF_WRONG + 72u, uint2(head.x, prim)); // whose has none, for the log
     uint slot = view.x, s = view.y;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint2 h = b.Load2(s);
