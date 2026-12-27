@@ -17,7 +17,7 @@
 //! of ours turns on ([`word`], `shaders/replace/sun_rr.hlsli`).
 //!
 //! `LARP_RAW_SHADOWS`: `0` or `off`, never raw; `sun`, only the sun's; else both. `LARP_SUN_LEAF_SHADOWS`: `0` or `off`, near leaves throw
-//! the shadow of their whole triangles.
+//! the shadow of their whole triangles. A scene switches both while the title runs (`set raw_shadows`).
 //!
 //! (From NEAT's `larp-gpu/src/raw_shadows.rs`.)
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
@@ -161,17 +161,37 @@ fn covered(value: Option<&str>, group: Group) -> bool {
     }
 }
 
+/// What a scene tries out ([`try_out`]): whether the sun's and the lamps' are left as the title has them, and near leaves whole.
+static LEFT: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+static WHOLE: AtomicBool = AtomicBool::new(false);
+
 fn covers(group: Group) -> bool {
     static BOTH: OnceLock<[bool; 2]> = OnceLock::new();
-    BOTH.get_or_init(|| {
+    let both = BOTH.get_or_init(|| {
         let value = std::env::var("LARP_RAW_SHADOWS").ok();
         [Group::Sun, Group::Lamps].map(|g| covered(value.as_deref(), g))
-    })[group as usize]
+    });
+    both[group as usize] && !LEFT[group as usize].load(Relaxed)
 }
 
 fn leaves() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("LARP_SUN_LEAF_SHADOWS").is_ok_and(|v| is_off(&v)))
+    *ON.get_or_init(|| !std::env::var("LARP_SUN_LEAF_SHADOWS").is_ok_and(|v| is_off(&v))) && !WHOLE.load(Relaxed)
+}
+
+/// For a scene: `on` (as in play), `sun` (only the sun's are raw), `off` (none), or `leaves-whole` (as in play, but near leaves without their holes).
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    let (sun, lamps, whole) = match value {
+        "on" => (false, false, false),
+        "sun" => (false, true, false),
+        "off" => (true, true, false),
+        "leaves-whole" => (false, false, true),
+        _ => return Err("it is on, sun, off or leaves-whole".into()),
+    };
+    LEFT[0].store(sun, Relaxed);
+    LEFT[1].store(lamps, Relaxed);
+    WHOLE.store(whole, Relaxed);
+    Ok(())
 }
 
 /// The pipelines of the raw versions, made ahead of their first use.
@@ -239,7 +259,7 @@ impl Raw {
 
     /// How a chain goes that begins now.
     fn decide(&self, group: Group, pipelines: &Pipelines) -> bool {
-        let raw = super::rrhit::raw() && self.there(group, pipelines);
+        let raw = super::rrhit::raw() && covers(group) && self.there(group, pipelines);
         self.chains[group as usize][usize::from(raw)].fetch_add(1, Relaxed);
         raw
     }
