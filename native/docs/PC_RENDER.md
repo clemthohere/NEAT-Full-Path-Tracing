@@ -515,6 +515,13 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   draw that has to wait also asks for the 64 before and the 64 after its pipeline in the list of what was drawn with (`ahead::Beside`), because
   what came into the picture together stands together there. They are made by the threads that have nothing to do, before all that is made
   ahead, behind all that a draw waits for; and when a draw comes to one of them, that goes to the front. `LARP_PC_RENDER_BESIDE=0` turns it off.
+* **A list goes on without what is missing.** Who comes into a room for the first time misses programs that no run drew with, so none of the above has them: 44 in
+  one motel room, on disk all of them, but 14 ms each to fetch on that PC, and the recorder waited for one after the other. Four frames took 50 to 293 ms, and
+  nearly all of that was these waits. A recorder needs nothing of a pipeline but its plan and its signature, which are known at once, and only the list needs
+  the state itself. So from the first one that is missing on, the list's calls go on a tape (`tape::some`), the recorder goes on and asks for the next ones, and
+  the thread that plays the tape waits where the pipeline is set (`Made::set_when_there`). All of a frame's are made at the same time then, on eight threads, and
+  the frame waits for the slowest and not for the sum. If there never is a state, what is drawn with it is left out, as before. The log counts how often lists went on,
+  and long frames say `lists played waiting for theirs`. `LARP_PC_RENDER_GO_ON=0`: the recorder waits, as it did; so it does where there are no tapes.
   The log counts them ("were made with one that was missed").
 * **Not all stay.** The driver has 0.3 to 0.5 MB of ordinary memory for a state, none of the card's. The engine's 84,000 are out of the question, and all
   that was ever drawn with grows with every hour of play. So 4,096 stay at the most, 8,192 on a PC with 32 GB and 16,384 on one with more

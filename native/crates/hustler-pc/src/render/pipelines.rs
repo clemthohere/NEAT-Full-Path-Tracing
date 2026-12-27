@@ -115,6 +115,22 @@ struct State {
     sets: AtomicU32,
 }
 
+impl State {
+    /// Sets it in a list ([`Made::set`]).
+    fn set_in(&self, list: &ID3D12GraphicsCommandList7) {
+        // SAFETY: a live list. (It does not hold on to the state, which stays until the card is through with it.)
+        let set = || unsafe { list.SetPipelineState(&self.state) };
+        let mut first = false;
+        self.used.get_or_init(|| {
+            first = true;
+            set();
+        });
+        if !first {
+            set();
+        }
+    }
+}
+
 const NOT_ASKED: u8 = 0;
 const AHEAD: u8 = 1;
 const SOON: u8 = 2;
@@ -173,27 +189,42 @@ impl Made {
         let began = slow::begins();
         // (By its address: it stays until the card is through with every list that may have it, and nobody else takes it away.)
         let place = std::ptr::from_ref(state);
-        let set = move |list: &ID3D12GraphicsCommandList7, _: &[u64]| {
+        let set = move |list: &ID3D12GraphicsCommandList7| {
             // SAFETY: a live list, and a state that stays.
-            let (state, used) = unsafe { (&(*place).state, &(*place).used) };
-            // SAFETY: as above. (The list does not hold on to the state.)
-            let set = || unsafe { list.SetPipelineState(state) };
-            let mut first = false;
-            used.get_or_init(|| {
-                first = true;
-                set();
-            });
-            if !first {
-                set();
-            }
+            unsafe { (*place).set_in(list) };
+            true
         };
         // SAFETY: as above.
-        unsafe { list.into().tell(&[], set, false) };
+        unsafe { list.into().draws_from_now(set) };
         if began.is_some() {
             slow::is_over(began, || format!("to set {}", self.past()));
             state.sets.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+
+    /// [`Self::set`] in a list on a tape, by whoever plays that, and as soon as there is a state: a draw wanted it and asked for it, but does not wait
+    /// for it itself. If there never is one, what the list draws with it is left out. `is_over`: how long the player waited, and whether for
+    /// something.
+    ///
+    /// # Safety
+    /// This and what `is_over` points to live until the card is through with the list.
+    pub(crate) unsafe fn set_when_there(&self, list: &List, is_over: impl FnOnce(Duration, bool)) {
+        let place = std::ptr::from_ref(self);
+        let set = move |list: &ID3D12GraphicsCommandList7| {
+            let began = Instant::now();
+            // SAFETY: the caller's.
+            let made = unsafe { &*place };
+            made.wait_until_over();
+            let state = made.there();
+            is_over(began.elapsed(), state.is_some());
+            if let Some(state) = state {
+                state.set_in(list);
+            }
+            state.is_some()
+        };
+        // SAFETY: the caller's. (The state stays, because a draw wanted it.)
+        unsafe { list.draws_from_now(set) };
     }
 
     pub(super) fn name(&self) -> Name {
@@ -224,6 +255,12 @@ impl Made {
         let done = lock(&self.done);
         drop(self.told.wait_timeout_while(done, most, |done| !*done));
         self.state()
+    }
+
+    /// Waits, however long it takes, until it is made or it is known that it never will be: whoever makes it comes to an end.
+    pub(super) fn wait_until_over(&self) {
+        let done = lock(&self.done);
+        drop(self.told.wait_while(done, |done| !*done));
     }
 
     /// For whoever began to make it.
@@ -533,6 +570,18 @@ impl Pipelines {
             }
         };
         Ok(Trial { name, programs: recipe.programs.to_string(), took: began.elapsed(), given, state: Some(state) })
+    }
+
+    /// Does what a thread does next, once there is something: makes it, or finds that it cannot be made. (For pipelines without threads.)
+    #[cfg(test)]
+    pub(super) fn make_next(&self, fails: bool) {
+        let (made, _) = self.shared.next().expect("it is not over");
+        if fails {
+            assert!(made.begin());
+            made.finish(Err("a test wants none".into()));
+        } else {
+            self.shared.make_one(&made);
+        }
     }
 
     pub(super) fn device(&self) -> &ID3D12Device2 {
@@ -1789,7 +1838,7 @@ pub(crate) mod tests {
                         n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                         let which = (t * 16 + round as usize / 2000 * 8 + (n >> 33) as usize % 8) % OF;
                         let program = programs.of(which + 1).expect("described");
-                        let made = programs.ready(&program, false).expect("nothing is left out");
+                        let made = programs.ready(&program, false, || false).expect("nothing is left out");
                         let state = made.state().expect("a state").clone();
                         me.1.store(state.as_raw(), SeqCst);
                         (0..50).for_each(|_| std::hint::spin_loop());

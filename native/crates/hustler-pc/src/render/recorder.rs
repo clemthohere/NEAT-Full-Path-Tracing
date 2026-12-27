@@ -1432,12 +1432,13 @@ impl Recorder {
             self.barriers();
             self.tracker.others();
             let r = self.shared();
-            let list = self.list();
             let Some(made) = self.graphics_program(bits) else {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (no pipeline)", None, None, None);
                 return;
             };
+            // (Not before: it may have come on a tape there.)
+            let list = self.list();
             if let Err(why) = self.bind_targets(&list) {
                 r.why(&why);
                 r.counts.left_out.fetch_add(1, Relaxed);
@@ -1521,7 +1522,7 @@ impl Recorder {
                 return;
             }
             let raw = matches!(does, Does::Raw(_));
-            let made = if let Does::Raw(made) = does { Some(made) } else { program.and_then(|p| r.programs.ready(p, false)) };
+            let made = if let Does::Raw(made) = does { Some(made) } else { program.and_then(|p| r.programs.ready(p, false, || self.goes_on())) };
             let Some(made) = made else {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(pipe, "LEFT OUT (no pipeline)", None, None, None);
@@ -1997,6 +1998,14 @@ impl Recorder {
         }
     }
 
+    /// Whether the open list goes on without the state of its next pipeline: on a tape, from here on if it was on none, and the player waits.
+    fn goes_on(&mut self) -> bool {
+        if self.tape.is_none() {
+            self.tape = self.open.as_ref().and_then(|open| tape::some(&open.list));
+        }
+        self.tape.is_some()
+    }
+
     /// The pipeline of the next draw, and its quad mask. (For how long: see [`Self::program_of`].)
     unsafe fn graphics_program<'a>(&mut self, bits: u64) -> Option<(&'a Made, u32)> {
         // SAFETY: the caller's.
@@ -2019,7 +2028,7 @@ impl Recorder {
                 r.counts.masked.fetch_add(1, Relaxed);
                 return None;
             }
-            let made = r.programs.ready(p, quad.is_some())?;
+            let made = r.programs.ready(p, quad.is_some(), || self.goes_on())?;
             Some((made, quad.unwrap_or(0xf)))
         }
     }
@@ -2208,14 +2217,18 @@ impl Recorder {
 
     /// Sets a pipeline, its root signature and everything its plan names. `false`: it cannot run.
     unsafe fn arguments(&mut self, list: &List, pipe: Pipe, made: &Made, quad: u32) -> bool {
-        let (Some(state), Some(signature)) = (made.state(), made.signature.as_ref()) else { return false };
+        let Some(signature) = made.signature.as_ref() else { return false };
         // SAFETY: the caller's.
         let Some(roots) = (unsafe { self.tables_now(pipe) }) else { return false };
         // SAFETY: objects that live as long as the pipelines do; a list of ours.
         unsafe {
-            if self.state != state.as_raw() as usize {
-                self.state = state.as_raw() as usize;
-                made.set(list);
+            let of = std::ptr::from_ref(made) as usize;
+            if self.state != of {
+                self.state = 0;
+                if !self.shared().programs.set(made, list) {
+                    return false;
+                }
+                self.state = of;
             }
             self.inputs(list, pipe, &roots, signature, &made.plan, quad);
         }
