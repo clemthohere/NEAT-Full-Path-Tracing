@@ -226,7 +226,11 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 #define AIR_FAR 16u
 #define AIR_NEAR 8.0
 uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u; }
-#define OFF_END (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
+// What the last picture showed, as the denoiser was given it ("remember", rr_decode.hlsl): 96 bytes (its
+// camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
+// bytes: the light, exposed; how far away its surface is, 0 the sky.
+#define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
+#define OFF_END (OFF_SHOWN + 96u + PIXELS * 8u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the

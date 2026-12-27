@@ -90,6 +90,7 @@ Start startOfRay(uint2 ray)
     }
     return o;
 }
+#define OF_PICTURE 0x8000u // with what was found: the last picture showed it (the sign of how far it is)
 uint2 packFound(float3 light, float far, float3 face) { return uint2(pack9(light * gCam.exposure), f32tof16(min(far, 65000.0)) | (packEnd(face) << 16)); }
 
 // How many threads the sorted kinds of "shade" and "shadeHeavy" start: the last words of the two
@@ -556,6 +557,31 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     if (sky && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 4u, sky, unused);
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
+#ifndef HEAVY
+// Whether the last picture shows what a mirror's ray met: its colour is known then, and
+// nothing is left to do for it.
+bool shownHere(uint i, uint2 ray, inout bool asks)
+{
+    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || !((ray.x >> 23) & 1u)) return false;
+    Start s = startOfRay(ray);
+    Hit h = loadHit(i, s, false);
+    if (!h.kind || s.spread >= 0.1) return false;
+    asks = true;
+    seedFor(ray, 0x5ee70000u);
+    float3 light;
+    if (!shownThen(h.position, h.normal, light)) return false;
+    world.Store2(foundAt(i), packFound(light, h.t, h.normal) | uint2(0u, OF_PICTURE));
+    return true;
+}
+// How many asked it, and how many of them it had an answer for.
+void shownOf(bool asks, bool had)
+{
+    uint2 n = uint2(WaveActiveCountBits(asks), WaveActiveCountBits(had));
+    if (!n.x || !WaveIsFirstLane()) return;
+    world.InterlockedAdd(OFF_CNT + 16u, n.x);
+    world.InterlockedAdd(OFF_CNT + 20u, n.y);
+}
+#endif
 #ifdef SORTED
 // The same on cards that put threads in order by themselves, over many more rays at once than a
 // group has. Nothing of a ray is worked out before its thread has its place, so that none of it
@@ -571,7 +597,9 @@ void shadeSorted()
     dx::MaybeReorderThread(headOf(world.Load(hitAt(i) + 8u)) >> 22, 10u);
 #else
     // By material, the sky apart. What is heavy goes to the list of the next pass.
-    bool there = !(world.Load(rayAt(i)) & KNOWN);
+    uint2 ray = world.Load2(rayAt(i));
+    bool asks = false, had = shownHere(i, ray, asks), there = !(ray.x & KNOWN) && !had;
+    shownOf(asks, had);
     uint4 met = there ? world.Load4(hitAt(i)) : 0u;
     uint head = met.x ? headOf(met.z) : 0u;
     bool later = met.x && heavy(head);
@@ -624,8 +652,11 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #ifdef HEAVY
     if (i < heavies()) key = (headOf(world.Load(hitAt(min(world.Load(heavyAt(i)), RAYS - 1u)) + 8u)) >> 22) % 62u;
 #else
-    bool later = false;
-    if (i < inRow() && !(world.Load(rayAt(i)) & KNOWN))
+    bool later = false, asks = false, had = false;
+    uint2 ray = i < inRow() ? world.Load2(rayAt(i)) : KNOWN;
+    if (!(ray.x & KNOWN)) had = shownHere(i, ray, asks);
+    shownOf(asks, had);
+    if (!(ray.x & KNOWN) && !had)
     {
         uint4 met = world.Load4(hitAt(i));
         uint head = met.x ? headOf(met.z) : 0u;
@@ -750,8 +781,10 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         uint2 ray = world.Load2(rayAt(first + k)), found = world.Load2(foundAt(first + k));
         uint kind = (ray.x >> 23) & 3u;
         float3 d = unpackNormal(ray.y), came = unpack9(found.x) / gCam.exposure;
-        float dist = f16tof32(found.y & 65535u);
-        if (taught != NO_HINT && kind < 2u) teach(taught, d, came);
+        float dist = f16tof32(found.y & 32767u);
+        // (Not from the picture: a lamp's own glass is in that, and the ways of light that
+        // the hints are for have it from the lamp.)
+        if (taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE)) teach(taught, d, came);
         if (taught != NO_HINT && kind < 2u && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         // Outdoors all that the shade gets counts for less than it is.
         if (kind == 0u) came *= shaded;

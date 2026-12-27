@@ -60,7 +60,8 @@ impl Size {
         let glass = seen + 256 + n / 4 * 16 + 16384 * 16 + n / 4 * 3 + 49152 + 17664 + 133120;
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, end: sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8 }
+        let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 }
     }
 }
 
@@ -81,10 +82,14 @@ pub(crate) struct Areas {
     pub(crate) rise: u64,
     /// Water in front of the picture.
     pub(crate) sea: u64,
+    /// What the last picture showed, for mirrors.
+    pub(crate) shown: u64,
     pub(crate) end: u64,
 }
 
 const FACE: u64 = 65536;
+/// The cameras of this frame and the last one.
+pub(super) const CAMERAS: u64 = 128;
 /// The cells of the light cache, and how many of them get new light in a frame at most.
 const CELLS: u64 = 1 << 19;
 const CELLS_LIT: u64 = 1 << 17;
@@ -173,6 +178,19 @@ fn leaves_out() -> u32 {
 fn misty() -> u32 {
     static GIVEN: OnceLock<u32> = OnceLock::new();
     *GIVEN.get_or_init(|| if std::env::var("LARP_PATH_HAZE").is_ok_and(|v| v.trim() == "0") { 0 } else { MISTY })
+}
+
+/// Mirrors ask the last picture first, but where a scene says otherwise, to compare.
+static ASKED: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn try_out(value: &str) -> Result<(), String> {
+    ASKED.store(asks(value).ok_or("it is on or off")?, Relaxed);
+    tracing::info!("path tracing: mirrors ask the last picture: {value}");
+    Ok(())
+}
+
+pub(crate) fn asks(value: &str) -> Option<bool> {
+    ["off", "on"].iter().position(|v| *v == value).map(|v| v == 1)
 }
 
 /// Whether the player wants it. Nothing here is asked for while they do not.
@@ -461,6 +479,7 @@ pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
 const MISTY: u32 = 1;
 const HALF: u32 = 2;
 const EARLY: u32 = 4;
+const SHOWN: u32 = 8;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
@@ -468,7 +487,7 @@ const WORDS: usize = 8;
 /// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
 /// built into the programs. `near`: there is a second structure.
 fn set(p: &Profile, cut: u32, near: bool) -> [u32; WORDS] {
-    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), misty() | if p.half { HALF } else { 0 }]
+    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), misty() | if p.half { HALF } else { 0 } | if ASKED.load(Relaxed) { SHOWN } else { 0 }]
 }
 
 /// This frame's; none: the player has just switched it off.
@@ -513,7 +532,8 @@ mod tests {
             let water = rise + 16 + n / 4 + 16384;
             let a = size.areas();
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
-            assert_eq!([a.glass, a.rise, a.sea, a.end], [glass, rise, water, water + 256 + n * 16 + 131072 * 20 + 1040]);
+            let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.end], [glass, rise, water, shown, shown + 96 + n * 8]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }
@@ -529,7 +549,7 @@ mod tests {
     #[test]
     fn the_words_are_the_usual_ones() {
         let w = set(&PROFILES[1], PROBES | REFLECTIONS, true);
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY]);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN]);
         assert_eq!(set(&PROFILES[0], 0, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");
