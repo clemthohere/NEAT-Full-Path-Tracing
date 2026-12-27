@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
 use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
-use crate::script::Scripted;
+use crate::script::{Scripted, sticks_over};
 use crate::{menumouse, mnk, playstation, rumble, xinput};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
@@ -29,6 +29,8 @@ pub(crate) struct Shown {
 }
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown { pad: PadState::REST, before: 0 });
+/// Where a scene holds the left and the right stick ([`crate::hold_stick`]).
+static STICKS: Mutex<[Option<(f32, f32)>; 2]> = Mutex::new([None; 2]);
 /// What all pads together read, also while something of ours has the input.
 static PADS_NOW: Mutex<PadState> = Mutex::new(PadState::REST);
 
@@ -60,6 +62,10 @@ pub(crate) fn touched() {
 pub(crate) fn untouched_for() -> Option<Duration> {
     let at = TOUCHED.load(Relaxed);
     (at != 0).then(|| Duration::from_millis((clock() + 1).saturating_sub(at)))
+}
+
+pub(crate) fn hold_stick(right: bool, at: Option<(f32, f32)>) {
+    lock(&STICKS)[usize::from(right)] = at;
 }
 
 pub(crate) fn shown() -> Shown {
@@ -139,6 +145,11 @@ impl Reader {
         // The script plays on the first pad, for runs nobody plays: without the focus too, and it is no player's hand.
         if let Some(script) = &self.script {
             pads[0] = Some(script.over(pads[0].unwrap_or_default()));
+        }
+        // (No player's hand either: a scene's walk.)
+        let sticks = *lock(&STICKS);
+        if sticks != [None; 2] {
+            pads[0] = Some(sticks_over(sticks, pads[0].unwrap_or_default()));
         }
         let hid = self.reports.first().map(|&(_, pad)| pad);
         let used = select_host_pads(mode, &mut pads, active, hid);
@@ -262,6 +273,20 @@ mod tests {
         reader.pads[2] = Some(PRESSED);
         assert_eq!(frame(&mut reader, true, 16_667, &[]), PRESSED);
         assert_eq!(reader.motors, [MotorTarget::Host(2)]);
+    }
+
+    #[test]
+    fn a_scene_holds_a_stick_until_a_hand_does() {
+        let mut reader = Reader::new(None);
+        hold_stick(false, Some((0.0, 0.5)));
+        let walks = frame(&mut reader, false, 0, &[]);
+        reader.pads[0] = Some(PRESSED);
+        let hand = frame(&mut reader, true, 16_667, &[]);
+        hold_stick(false, None);
+        assert_eq!(walks, PadState { left_y: 0.5, ..PadState::REST }, "without a pad and without the focus");
+        assert_eq!(hand, PRESSED, "their hand is on it");
+        reader.pads[0] = None;
+        assert_eq!(frame(&mut reader, true, 33_333, &[]), PadState::REST);
     }
 
     #[test]

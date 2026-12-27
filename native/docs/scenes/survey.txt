@@ -1,0 +1,90 @@
+# What the country looks like away from the places we know: a picture from the title's own camera and one from twelve metres up at each stop of a grid, so
+# that scenes that look for faults can name places. The heights are not known: the player falls from the air. (In the sea they swim.) The log's lines
+# "there at" say where they stand. Some twelve minutes, by day; no question of speed.
+#   LARP_RESOLUTION=1920x1080  LARP_SCENE_END=quit
+clock 15:00
+weather sunny
+go a01 -652 400 air:250 0
+wait 6
+shot a01
+camera near 0 0 12 -12 90
+wait 3
+shot a01-up
+go a02 -300 -900 air:250 0
+wait 6
+shot a02
+camera near 0 0 12 -12 90
+wait 3
+shot a02-up
+go a03 -1200 -300 air:250 90
+wait 6
+shot a03
+camera near 0 0 12 -12 0
+wait 3
+shot a03-up
+go a04 -1800 300 air:250 90
+wait 6
+shot a04
+camera near 0 0 12 -12 0
+wait 3
+shot a04-up
+go a05 -1200 1200 air:250 0
+wait 6
+shot a05
+camera near 0 0 12 -12 90
+wait 3
+shot a05-up
+go a06 -2600 0 air:250 0
+wait 6
+shot a06
+camera near 0 0 12 -12 90
+wait 3
+shot a06-up
+go a07 -2600 1500 air:250 0
+wait 6
+shot a07
+camera near 0 0 12 -12 90
+wait 3
+shot a07-up
+go a08 -1500 -1800 air:250 0
+wait 6
+shot a08
+camera near 0 0 12 -12 90
+wait 3
+shot a08-up
+go a09 -3600 2600 air:250 0
+wait 6
+shot a09
+camera near 0 0 12 -12 90
+wait 3
+shot a09-up
+go a10 -5000 3300 air:250 0
+wait 6
+shot a10
+camera near 0 0 12 -12 90
+wait 3
+shot a10-up
+go a11 -4200 800 air:250 0
+wait 6
+shot a11
+camera near 0 0 12 -12 90
+wait 3
+shot a11-up
+go a12 -5600 1800 air:250 0
+wait 6
+shot a12
+camera near 0 0 12 -12 90
+wait 3
+shot a12-up
+go a13 -1000 2600 air:250 0
+wait 6
+shot a13
+camera near 0 0 12 -12 90
+wait 3
+shot a13-up
+go a14 -5400 4600 air:250 0
+wait 6
+shot a14
+camera near 0 0 12 -12 90
+wait 3
+shot a14-up

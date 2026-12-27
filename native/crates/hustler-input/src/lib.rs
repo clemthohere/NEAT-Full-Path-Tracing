@@ -117,6 +117,12 @@ pub fn pads_now() -> pad::PadState {
     frame::pads_now()
 }
 
+/// Holds the left or the right stick of the first pad there, from -1 to 1 and up positive, for a scene that walks the player; `None` lets it go. It is
+/// nobody's hand ([`untouched_for`]), and the player's own takes the stick over at once.
+pub fn hold_stick(right: bool, at: Option<(f32, f32)>) {
+    frame::hold_stick(right, at);
+}
+
 /// How long ago the player last did something in the game's window with a pad, a key or the mouse, in a panel of ours too; `None`: nothing yet. What a script of inputs or a scene presses is nobody's hand.
 pub fn untouched_for() -> Option<std::time::Duration> {
     frame::untouched_for()

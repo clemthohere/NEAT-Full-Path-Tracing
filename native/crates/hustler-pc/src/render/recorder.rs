@@ -786,11 +786,15 @@ impl super::rrhit::Given for Look<'_> {
     }
 
     fn constants(&mut self, table: u8, record: u32, from: u32) -> Option<[f32; 2]> {
-        let Says::Constant { address, size } = self.says(table, record)? else { return None };
-        let space = &self.recorder.r.space;
+        let i = self.roots.table_at(table)?;
+        // SAFETY: as in `says`.
+        let (address, size) = unsafe {
+            let cell = self.recorder.cell(1, i, record);
+            if cell.record == 0 { None } else { self.recorder.r.views.bytes_meant(cell.record) }
+        }?;
         let mut words = [0f32; 2];
         // SAFETY: the engine wrote those constants before it had the dispatch recorded; room for so many bytes.
-        let there = address != 0 && from + 8 <= size && unsafe { space.read(space.title_address(address) + u64::from(from), words.as_mut_ptr().cast(), 8) };
+        let there = address != 0 && u64::from(from) + 8 <= size && unsafe { self.recorder.r.space.read(address + u64::from(from), words.as_mut_ptr().cast(), 8) };
         there.then_some(words)
     }
 }

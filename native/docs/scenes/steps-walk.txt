@@ -1,0 +1,167 @@
+# Steps in the shadows of rooms (Clem, 27 December, "a lot of step in the shadows, around the character too"), this time as a player sees them: the player walks
+# through two of the motel's rooms and looks round, under the title's own camera. A camera of the scene's own round a standing player (steps-move.txt) shows none.
+# Some six minutes. To look for: edges like stairs, square blocks, bands in the soft shade, and a shade that trails behind, above all at the feet, the legs and
+# where the player was a moment ago.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# -walk on the way and -turn while looking round, -end after standing for some seconds; -film the walk, every frame (tools/films.py).
+# paths- with path traced light, off- without; before- without, and the light from all around keeps its history as the title has it (render/steady_light.rs);
+# (Writing a picture holds the title up for a second or more, after which Ray Reconstruction begins anew: so there is a second between any two of them.)
+# title- without, and the sun's and the lamps' shadows as the title has them.
+clock 12:00
+weather sunny
+go room -5366.82 3487.82 65.85 119
+set path_tracing normal
+ready 60
+wait 5
+go paths-room -5366.82 3487.82 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+film paths-room-film 30
+wait 0.7
+shot paths-room-walk-1
+wait 1
+shot paths-room-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot paths-room-turn
+stick r 0 0
+wait 5
+shot paths-room-end
+go paths-lamp -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+film paths-lamp-film 30
+wait 0.7
+shot paths-lamp-walk-1
+wait 1
+shot paths-lamp-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot paths-lamp-turn
+stick r 0 0
+wait 5
+shot paths-lamp-end
+set path_tracing off
+ready 60
+wait 5
+go off-lamp -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+film off-lamp-film 30
+wait 0.7
+shot off-lamp-walk-1
+wait 1
+shot off-lamp-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot off-lamp-turn
+stick r 0 0
+wait 5
+shot off-lamp-end
+go off-room -5366.82 3487.82 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+film off-room-film 30
+wait 0.7
+shot off-room-walk-1
+wait 1
+shot off-room-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot off-room-turn
+stick r 0 0
+wait 5
+shot off-room-end
+set steady_light off
+wait 3
+go before-room -5366.82 3487.82 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+film before-room-film 30
+wait 0.7
+shot before-room-walk-1
+wait 1
+shot before-room-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot before-room-turn
+stick r 0 0
+wait 5
+shot before-room-end
+go before-lamp -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+film before-lamp-film 30
+wait 0.7
+shot before-lamp-walk-1
+wait 1
+shot before-lamp-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot before-lamp-turn
+stick r 0 0
+wait 5
+shot before-lamp-end
+set raw_shadows off
+wait 3
+go title-lamp -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+shot title-lamp-walk-1
+wait 1
+shot title-lamp-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot title-lamp-turn
+stick r 0 0
+wait 5
+shot title-lamp-end
+set raw_shadows on
+set steady_light on
+clock 22:00
+wait 10
+go off-night-lamp -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+shot off-night-lamp-walk-1
+wait 1
+shot off-night-lamp-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot off-night-lamp-turn
+stick r 0 0
+wait 5
+shot off-night-lamp-end
+set path_tracing normal
+ready 60
+wait 5
+go paths-night-lamp -5364.28 3483.23 65.85 119
+wait 4
+stick l 0 0.5
+wait 1
+shot paths-night-lamp-walk-1
+wait 1
+shot paths-night-lamp-walk-2
+stick l 0 0
+stick r 0.6 0
+wait 1
+shot paths-night-lamp-turn
+stick r 0 0
+wait 5
+shot paths-night-lamp-end

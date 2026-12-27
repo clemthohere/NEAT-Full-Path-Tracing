@@ -1,0 +1,56 @@
+# Dark panes on a glass tower in a hurricane (build 12's test): the guides of DLSS Ray Reconstruction knew the glass, not the haze in front of it
+# (render/clear_air.rs). Some three minutes, by day, with path traced light first and then without.
+#   LARP_RESOLUTION=3840x2160  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# before- the guides say nothing of the haze, after- they do, as in play. The tower stands behind the truck, at 1460-1545, 450-645 of a 3840 x 2160 picture;
+# -near is that tower alone.
+# What to look for: no dark or blue panes in after-, nor their outlines; before- has them. sr is Super Resolution, which knows no guides: the haze over the
+# tower as the title draws it, so after- should be like it there. Near things, wet ground and lamps as before. sunny: no difference between the two.
+# The log has "its guides know the haze" once, with a reach of 10000 and slices [0.1, 1023.0].
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 12:00
+weather hurricane
+set wet 1
+wait 20
+set path_tracing normal
+ready 60
+wait 25
+set haze_guides off
+wait 8
+shot paths-before
+set haze_guides on
+wait 8
+shot paths-after
+camera -652.87 -185.7 3.9 6.8 10.05 12
+wait 8
+shot paths-after-near
+set haze_guides off
+wait 8
+shot paths-before-near
+set path_tracing off
+wait 8
+shot before-near
+set haze_guides on
+wait 8
+shot after-near
+camera -652.87 -185.7 3.9 -6 0
+wait 8
+shot after
+set haze_guides off
+wait 8
+shot before
+set ray_reconstruction off
+wait 8
+shot sr
+set ray_reconstruction on
+set haze_guides on
+weather sunny
+ready 60
+wait 15
+freeze on
+wait 3
+shot sunny-after
+set haze_guides off
+wait 3
+shot sunny-before

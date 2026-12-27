@@ -76,8 +76,13 @@ enum Step {
     HidePlayer(bool),
     /// Pictures are taken from there; none: from the title's camera, as after every `go`.
     Camera(Option<Pose>),
+    /// The same, from so far east, north and up of where the player is then: for places whose height nobody has measured.
+    Near(Pose),
     /// The scene's camera travels there in so many milliseconds, at one speed, while the scene goes on with its next steps. (Its field of view stays.)
-    Fly { to: Pose, ms: u128 },
+    /// `by`: the place is counted from where the camera is.
+    Fly { to: Pose, ms: u128, by: bool },
+    /// The pad's left or (true) right stick is held there until the next one of these, the next `go` or the end: the player walks, or looks round.
+    Stick(bool, Option<(f32, f32)>),
     /// A key is pressed so many times, as if the player did (for our panels, which keep it from the title once they are open).
     Key(u8, u32),
     /// One of the player's settings gets another value; their file does not hear of it.
@@ -92,6 +97,7 @@ const WET: &str = "wet";
 const DOTS: &str = "dots";
 const RAW_SHADOWS: &str = "raw_shadows";
 const STEADY_LIGHT: &str = "steady_light";
+const HAZE_GUIDES: &str = "haze_guides";
 const HAIR_NOISE: &str = "hair_noise";
 
 /// The keys a scene can press, by name.
@@ -158,6 +164,12 @@ fn heading(s: &str) -> Result<Option<f32>, String> {
     } else {
         number(s, "heading").map(Some)
     }
+}
+
+/// `X Y Z PITCH HEADING`.
+fn pose(of: [&str; 5], fov: f32) -> Result<Pose, String> {
+    let [x, y, z, pitch, heading] = of;
+    Ok(Pose { at: [number(x, "x")?, number(y, "y")?, number(z, "z")?], pitch: number(pitch, "pitch")?, heading: number(heading, "heading")?, fov })
 }
 
 fn word_name(word: &str) -> bool {
@@ -237,31 +249,40 @@ fn step(words: &[&str]) -> Result<Step, String> {
             ["show"] => Ok(Step::HidePlayer(false)),
             _ => Err("`player` takes hide or show".into()),
         },
-        "camera" => match rest {
-            ["off"] => Ok(Step::Camera(None)),
-            [x, y, z, pitch, heading, fov @ ..] if fov.len() <= 1 => Ok(Step::Camera(Some(Pose {
-                at: [number(x, "x")?, number(y, "y")?, number(z, "z")?],
-                pitch: number(pitch, "pitch")?,
-                heading: number(heading, "heading")?,
-                fov: fov.first().map_or(Ok(50.0), |f| number(f, "field of view"))?,
-            }))),
-            _ => Err("`camera` takes X Y Z PITCH HEADING [FIELD-OF-VIEW], or off".into()),
-        },
-        "fly" => match rest {
-            [x, y, z, pitch, heading, seconds] => {
-                let to = Pose {
-                    at: [number(x, "x")?, number(y, "y")?, number(z, "z")?],
-                    pitch: number(pitch, "pitch")?,
-                    heading: number(heading, "heading")?,
-                    fov: 0.0,
-                };
-                let seconds = number(seconds, "seconds")?;
-                if !(0.1..=600.0).contains(&seconds) {
-                    return Err(format!("fly {seconds}: want 0.1 to 600 seconds"));
+        "camera" => {
+            let (near, of) = if let ["near", of @ ..] = rest { (true, of) } else { (false, rest) };
+            match of {
+                ["off"] if !near => Ok(Step::Camera(None)),
+                [x, y, z, pitch, heading, fov @ ..] if fov.len() <= 1 => {
+                    let from = pose([x, y, z, pitch, heading], fov.first().map_or(Ok(50.0), |f| number(f, "field of view"))?)?;
+                    Ok(if near { Step::Near(from) } else { Step::Camera(Some(from)) })
                 }
-                Ok(Step::Fly { to, ms: (f64::from(seconds) * 1000.0).round() as u128 })
+                _ => Err("`camera` takes [near] X Y Z PITCH HEADING [FIELD-OF-VIEW], or off".into()),
             }
-            _ => Err("`fly` takes X Y Z PITCH HEADING SECONDS".into()),
+        }
+        "fly" => {
+            let (by, of) = if let ["by", of @ ..] = rest { (true, of) } else { (false, rest) };
+            match of {
+                [x, y, z, pitch, heading, seconds] => {
+                    let to = pose([x, y, z, pitch, heading], 0.0)?;
+                    let seconds = number(seconds, "seconds")?;
+                    if !(0.1..=600.0).contains(&seconds) {
+                        return Err(format!("fly {seconds}: want 0.1 to 600 seconds"));
+                    }
+                    Ok(Step::Fly { to, ms: (f64::from(seconds) * 1000.0).round() as u128, by })
+                }
+                _ => Err("`fly` takes [by] X Y Z PITCH HEADING SECONDS".into()),
+            }
+        }
+        "stick" => match rest {
+            [side @ ("l" | "r"), x, y] => {
+                let (x, y) = (number(x, "x")?, number(y, "y")?);
+                if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+                    return Err(format!("stick {side} {x} {y}: want -1 to 1"));
+                }
+                Ok(Step::Stick(*side == "r", (x != 0.0 || y != 0.0).then_some((x, y))))
+            }
+            _ => Err("`stick` takes l or r, X and Y".into()),
         },
         "empty" => match rest {
             [] | ["on"] => Ok(Step::Empty(true)),
@@ -283,7 +304,7 @@ fn step(words: &[&str]) -> Result<Step, String> {
             [key, value @ ..] if !value.is_empty() => Ok(Step::Set((*key).into(), value.join(" "))),
             _ => Err("`set` takes KEY VALUE, as in settings.ini".into()),
         },
-        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, camera, fly, freeze, empty, player, key or set")),
+        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, camera, fly, stick, freeze, empty, player, key or set")),
     }
 }
 
@@ -306,6 +327,7 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
         }
         match &step {
             Step::Camera(from) => camera = from.is_some(),
+            Step::Near(_) => camera = true,
             Step::Go(_) => camera = false,
             Step::Fly { .. } if !camera => return Err(at("`fly` begins where a `camera` stands, and there is none here".into())),
             _ => {}
@@ -415,6 +437,8 @@ struct Scene {
     ms: fn() -> u128,
     hold: Hold,
     flight: Option<Flight>,
+    /// The scene holds the left stick, and the right one.
+    sticks: [bool; 2],
     /// A `go` of this scene has put the player somewhere.
     went: bool,
     /// Where the scene is, by its last `go`, and what time it is there.
@@ -432,7 +456,7 @@ struct Scene {
 impl Scene {
     fn new(steps: Vec<Step>, shots: &Path, pictures: Box<dyn Pictures>, ms: fn() -> u128, touched: fn() -> Option<Duration>) -> Self {
         let shots = shots.to_path_buf();
-        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
+        Scene { steps, next: 0, doing: Doing::World(0), ready: 0, shots, pictures, ms, hold: Hold::default(), flight: None, sticks: [false; 2], went: false, place: None, clock: None, strayed: false, returns: false, touched, theirs: false }
     }
 
     /// The scene is over, and nobody plays.
@@ -475,6 +499,7 @@ impl Scene {
         let end = held.map_or_else(|why| Some(End::Lost(why)), |()| self.step(frame, world));
         if end.is_some() {
             self.hold.release(world);
+            self.let_go(world);
             crate::engine::weather::keep_for_a_scene(false);
             // (What was tried out goes with the scene. Without the engine there was nothing.)
             let _ = crate::engine::timecycle::try_out("off");
@@ -483,12 +508,22 @@ impl Scene {
             let _ = crate::render::rrdecode::try_out("off");
             let _ = crate::render::raw_shadows::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
+            let _ = crate::render::clear_air::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
         }
         end
+    }
+
+    /// The sticks the scene holds are let go.
+    fn let_go(&mut self, world: &dyn World) {
+        for (right, held) in [false, true].into_iter().zip(std::mem::take(&mut self.sticks)) {
+            if held {
+                world.stick(right, None);
+            }
+        }
     }
 
     /// A player who has left the controls may be anywhere, and the title's camera with them, or still where the save was loaded: the scene goes to
@@ -510,6 +545,7 @@ impl Scene {
             world.set_clock(h, m);
         }
         self.returns = true;
+        self.let_go(world);
         self.doing = Doing::Go(Box::new(Go::new(stop, self.ms)));
     }
 
@@ -534,6 +570,7 @@ impl Scene {
                     let now = (self.ms)();
                     match step {
                         Step::Go(stop) => {
+                            self.let_go(world);
                             // (A `go` waits for the title's camera to come along.)
                             self.hold.set_camera(None);
                             self.flight = None;
@@ -544,16 +581,30 @@ impl Scene {
                             self.flight = None;
                             self.hold.set_camera(from);
                         }
+                        Step::Near(mut from) => {
+                            let player = world.coords(world.player());
+                            (0..3).for_each(|i| from.at[i] += player[i]);
+                            tracing::info!("scene: the camera stands at {:.2} {:.2} {:.2}, {}", from.at[0], from.at[1], from.at[2], stamp(frame));
+                            self.flight = None;
+                            self.hold.set_camera(Some(from));
+                        }
                         // (One flight after the other.)
                         Step::Fly { .. } if self.flight.is_some() => {
                             self.next -= 1;
                             return None;
                         }
-                        Step::Fly { to, ms } => {
+                        Step::Fly { mut to, ms, by } => {
                             let Some(from) = self.hold.camera() else { return Some(End::Lost("fly: the scene has no camera of its own now".into())) };
+                            if by {
+                                (0..3).for_each(|i| to.at[i] += from.at[i]);
+                            }
                             let away = (0..3).map(|i| (to.at[i] - from.at[i]).powi(2)).sum::<f32>().sqrt();
                             tracing::info!("scene: the camera flies {away:.0} m at {:.1} m/s, {}", away * 1000.0 / ms as f32, stamp(frame));
                             self.flight = Some(Flight { from, to, since_ms: now, ms });
+                        }
+                        Step::Stick(right, at) => {
+                            self.sticks[usize::from(right)] = at.is_some();
+                            world.stick(right, at);
                         }
                         Step::Key(vk, times) => (0..times).for_each(|_| crate::system::window::press(vk)),
                         Step::Set(key, value) => {
@@ -566,6 +617,7 @@ impl Scene {
                                 DOTS => crate::render::rrdecode::try_out(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
+                                HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
                                 _ => crate::settings::try_out(&key, &value),
                             };
@@ -761,7 +813,7 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
             return;
         }
     };
-    let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
+    let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)) | Step::Near(_))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
     if let Err(why) = natives::install(crate::title::BUILD, base, info).and_then(|()| camera()) {
         tracing::error!("scene: refused, not run: {why}");
         return;
@@ -880,6 +932,17 @@ mod tests {
         let rain = joaat("am_rain");
         assert_eq!(did, ["go 10 20".to_owned(), "clock 21:30".into(), format!("weather {rain:#x}"), "go 40 50".into()]);
         assert_eq!(shots, ["dock-night.png", "dock.png", "pier.png"].map(|name| Path::new("/shots").join(name)));
+    }
+
+    #[test]
+    fn a_stick_is_held_until_the_next_place_or_the_end() {
+        let (end, did, _) = run("go dock 10 20 3\nstick l 0 0.5\nstick r 1 0\nwait 1\nstick r 0 0\ngo pier 40 50 6\nstick l 0 -1\nwait 1", 1, false);
+        assert_eq!(end, End::Done);
+        let walk = |what: &str| format!("stick {what}");
+        assert_eq!(did, ["go 10 20".into(), walk("false Some((0.0, 0.5))"), walk("true Some((1.0, 0.0))"), walk("true None"), walk("false None"), "go 40 50".into(), walk("false Some((0.0, -1.0))"), walk("false None")]);
+        for wrong in ["stick l 0", "stick x 0 1", "stick l 0 1.5", "stick r a 0"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]
@@ -1095,6 +1158,20 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_stands_by_the_player_and_flies_on_from_there() {
+        let (end, did, _) = run("go dock 10 20 3\ncamera near 0 -5 2 -10 90\nwait 1\nfly by 0 100 0 0 90 1\nwait 2", 1, false);
+        assert_eq!(end, End::Done);
+        let first = did.iter().find(|d| d.starts_with("from ")).unwrap();
+        let last = did.iter().rfind(|d| d.starts_with("from ")).unwrap();
+        let [first, last] = [first, last].map(|d| d.split(' ').skip(1).map(|n| n.parse().unwrap()).collect::<Vec<f32>>());
+        assert_eq!((first[0], first[1]), (10.0, 15.0));
+        assert_eq!([last[0] - first[0], last[1] - first[1], last[2] - first[2]], [0.0, 100.0, 0.0]);
+        for text in ["camera near", "camera near off", "camera near 1 2 3 4", "camera 1 2 3 4 5\nfly by 1 2 3 4 5"] {
+            assert!(parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
     fn a_camera_flies_while_the_scene_goes_on() {
         let pose = |x: f32, pitch: f32, heading: f32| Pose { at: [x, 2.0, 3.0], pitch, heading, fov: 35.0 };
         let flight = Flight { from: pose(0.0, -6.0, 350.0), to: Pose { fov: 0.0, ..pose(100.0, 6.0, 30.0) }, since_ms: 1000, ms: 5000 };
@@ -1204,6 +1281,7 @@ mod tests {
                     Step::Set(key, value) if key == WET => crate::engine::wet_ground::wet(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == DOTS => crate::render::rrdecode::dots(value).is_none().then(|| format!("{}: {value}", file.display())),
                     Step::Set(key, value) => Some(format!("{}: {}", file.display(), crate::settings::named(key, value).err()?)),

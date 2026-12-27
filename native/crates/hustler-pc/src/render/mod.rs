@@ -27,6 +27,7 @@ pub mod bindings;
 pub(crate) mod buffers;
 mod cached;
 mod card;
+pub(crate) mod clear_air;
 pub(crate) mod clock;
 pub(crate) mod compiled;
 mod copies;

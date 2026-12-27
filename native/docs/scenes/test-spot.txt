@@ -7,9 +7,16 @@
 #   camera X Y Z PITCH HEADING [FIELD-OF-VIEW]
 #                               pictures from a camera of the scene's own there (degrees; heading 0 is north, 90 west; field of view 50)
 #                               until the next `go` or `camera off`: the same view in every run, for comparing two builds
+#   camera near X Y Z PITCH HEADING [FIELD-OF-VIEW]
+#                               the same, so many metres east, north and up of the player's middle: for places whose height nobody has measured. The
+#                               log says where it stands
 #   fly X Y Z PITCH HEADING SECONDS
 #                               the scene's camera travels there from where it is, at one speed, while the scene goes on: `wait 3`, `shot a`
 #                               is a picture on the way. A second `fly` waits for the first, so two make a way there and back
+#   fly by X Y Z PITCH HEADING SECONDS
+#                               the same, so many metres east, north and up of where the camera is
+#   stick l|r X Y               the pad's left stick (the player walks) or right stick (the camera turns) is held there, -1 to 1, up positive, until the
+#                               next `stick` of that side, `stick l 0 0`, the next `go` or the end. With the title's own camera it is how a player sees it
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long
@@ -36,6 +43,7 @@
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
 #                               that throw the shadow of their whole triangles
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
+#   set haze_guides on|off      Ray Reconstruction is told how much of each surface the haze lets through, or only of the surface
 #   set hair_noise on|off       hair is drawn with noise without a pattern, or with the title's, which Ray Reconstruction shows as a net
 #   empty [on|off]              no new pedestrians or traffic. Those who are there stay: put it in front of the first `go`, and the place it goes to
 #                               is empty
