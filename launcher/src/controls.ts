@@ -321,7 +321,7 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'closeOnLaunch',
     label: 'Close the launcher on Play',
-    description: 'Closes NEAT once the game starts to free its memory. Turn off to keep the Console and live stats open while playing.',
+    description: 'Closes NEAT once the game starts to free its memory. Turn off to keep the Console and live stats open while playing; the game goes on when you close NEAT then.',
     control: 'toggle',
   },
   {

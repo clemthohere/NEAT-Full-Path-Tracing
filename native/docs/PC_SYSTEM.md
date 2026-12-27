@@ -289,6 +289,9 @@ are. Nothing is taken down, for everything runs until the last moment. A game th
 When Windows shuts down, begins anew or signs its user out, it ends every process as soon as its window has answered, and waits some five seconds for that.
 So the answer comes only when the same three things are done, or after three and a half seconds.
 
+Stop in the launcher closes the game's window, so it is the same end; only a game that is still there after twelve seconds is ended from outside. The
+launcher itself may be closed at any time: the game goes on and writes into the log as before.
+
 If the card stops answering, what is known of it is written down and the game ends (`render/crash.rs`). The game's own reporter of crashes would send
 them away; it is kept and never called.
 
