@@ -341,10 +341,21 @@ views lie in the engine's order, so its ready tables need no copy at all. A tabl
 | 0 .. 606,781 | the engine's persistent views |
 | 606,782 | nothing (null) |
 | 606,783 | the arena, raw |
-| 606,784 .. +3 | tables, shifts, null, strides: the table every root signature has |
+| 606,784 .. +3 | tables, shifts, a buffer of nothing, strides: the table every root signature has |
 | behind | a ring for the views made for one draw |
 
 A raw view on the PC begins at a multiple of 16 bytes; the rest is a shift, which stands in the word of a table and in `t253`.
+
+**A view is read as what it is, also when it is of nothing.** The card describes pictures and buffers in different ways, and a program that reads a
+picture's slot as a buffer's bytes takes an address out of words that are none: nothing is there, and the device is gone. A slot that is emptied shows
+nothing of the kind it had (`emptied`), for lists on their way still read it as that. Our path tracing programs take numbers of views out of the engine's
+tables themselves. Right behind a jump of the camera the number of a thing and the table that says what it is made of may be of different frames, so
+they look into a list of what every persistent slot shows (`Kind`, `kindOf` of `shaders/paths/trace.hlsl`) before they read it; what does not fit counts as
+nothing, and the log says how often that was and where ("views of another kind than they are read as").
+
+**A number of the ring is good for its own frame.** Its slots are written over when their block comes round again, and only where something else needs
+room there. What our programs noted of the engine's views they therefore take for two frames at most if it lies there (`stands`), and textures that nobody
+keeps any more stay until no slot of the ring shows them (`forget`).
 
 ### Records
 
@@ -938,7 +949,9 @@ came from, and a cache of light by place.
   rooms; rays to the lamps and the sun leave them out, as the structures of the engine's own do not have them (`LAMP_SEES`, `SUN_SEES`). Rays to lamps
   go through the engine's own structure for them as well, within 30 m (`clearOfOwn`, `paths::of_lamps`): it has skirting boards, thresholds and the like that
   the probes' one lacks, and its walls stop light from both sides. Without it a lamp outside lit the carpet along the wall from below that wall. Light that
-  comes in flat ran into the next facet of the same coarse surface: within 6 cm what lies nearly as the surface does counts as itself (`pastItself`). What
+  comes in flat ran into the next facet of the same coarse surface: within 6 cm what lies nearly as the surface does counts as itself (`pastItself`). Rays
+  through the engine's structure begin 3 cm away, for it has nothing else to tell a surface from itself, and along the foot of a wall a thin line stayed
+  lit; what stands there is asked for once more from 2 cm above the surface, and only from its front (`seesLamp`). What
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16

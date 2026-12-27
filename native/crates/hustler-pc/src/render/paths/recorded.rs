@@ -185,9 +185,10 @@ impl Recorder {
             let mut mark = |name: &'static str| {
                 self.mark(kind_of(name) | u64::from(unsorted) << 61, || if unsorted { format!("{name} (unsorted)") } else { name.to_owned() });
             };
-            let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.shifts_at(), &words, picture, unsorted, &mut mark);
+            let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.kinds_at(), &words, picture, unsorted, &mut mark);
             match what {
                 Frame::Light => {
+                    paths::made(crate::render::frames::now());
                     let run = run.light();
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);

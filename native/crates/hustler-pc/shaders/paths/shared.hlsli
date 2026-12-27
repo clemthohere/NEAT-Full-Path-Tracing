@@ -257,8 +257,10 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // the log: one that "GLOWS" (colour.hlsli) lacks is dark in a mirror where the picture does not have it.
 #define OFF_SHINES 13504u
 // How pictures move over their surfaces: the matrices (8), the things that stand in
-// series (8, "series"), the seconds (4).
+// series (8, "series"), the seconds (4), the tick of the series (4).
 #define OFF_MOVES 13904u
+// For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes).
+#define OFF_WRONG 13952u
 #define SKY_N 32u
 #define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;

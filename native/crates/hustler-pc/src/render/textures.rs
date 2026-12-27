@@ -8,7 +8,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{
-    AtomicU8, AtomicU32, AtomicU64,
+    AtomicBool, AtomicU8, AtomicU32, AtomicU64,
     Ordering::{AcqRel, Acquire, Relaxed, SeqCst},
 };
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -205,6 +205,35 @@ pub(crate) struct Tex {
     pub(crate) in_place: Option<InPlace>,
     /// How the title lays it out in its memory (`D3D12_TEXTURE_LAYOUT`, its own numbers and all).
     pub(crate) laid: u32,
+}
+
+/// What textures of ours were made of that nobody keeps any more. The views that lists were given for one draw keep nothing and are not written over
+/// when it is done: until none of them shows it, it stays here ([`super::views::Views::frame`]). (A card that is told to read what is gone is lost.)
+static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
+/// Somebody looks after that. (Without views nothing shows a texture.)
+static LOOKED_AFTER: AtomicBool = AtomicBool::new(false);
+
+/// See [`LEFT`].
+pub(super) struct Left {
+    /// The texture's number.
+    pub(super) id: u32,
+    _resources: [Option<ID3D12Resource>; 3],
+}
+
+/// What there is of it by now, of the textures with these numbers.
+pub(super) fn left(which: impl Fn(u32) -> bool) -> Vec<Left> {
+    LOOKED_AFTER.store(true, Relaxed);
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |l| which(l.id)).collect()
+}
+
+impl Drop for Tex {
+    fn drop(&mut self) {
+        if LOOKED_AFTER.load(Relaxed) {
+            let [one, other] = &mut self.twins;
+            let left = Left { id: self.id, _resources: [Some(self.resource.clone()), one.take(), other.take()] };
+            LEFT.lock().unwrap_or_else(|e| e.into_inner()).push(left);
+        }
+    }
 }
 
 // SAFETY: D3D12 resources are free-threaded.
@@ -973,8 +1002,9 @@ impl Textures {
             }
         }
         let (count, bytes) = (went.len(), went.iter().map(|t| t.bytes).sum::<u64>());
-        // (Released outside the lock.)
+        // (Released outside the lock. Nothing shows them: whoever made room saw to that.)
         drop(went);
+        drop(left(|id| these.contains(&id)));
         tracing::info!(
             "PC renderer: pictures anew: {count} given up went before others are made, {} MiB (and {} are held), after {after:.1} + {:.1} ms",
             bytes >> 20,

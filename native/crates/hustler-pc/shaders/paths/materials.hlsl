@@ -2,7 +2,7 @@
 // Runs on the root signature of standard:CS_RaytracingResolve
 // (32738648a576fea0): where the title keeps what its materials are made of.
 //  944 material lists and constants   952 instance table
-//  960 instance looks                 968 instance tint rows      976 set
+//  960 instance looks                 968 instance tint rows      976 in which tick
 #include "shared.hlsli"
 cbuffer UserData : register(b0, space0) { uint4 ud[4]; };
 ByteAddressBuffer lists : register(t252, space1);
@@ -38,7 +38,7 @@ void materials()
     // How the pictures of moving signs, and the cells of sheets of pictures, lie.
     world.Store2(OFF_MOVES, bufferOf(47u));
     world.Store(OFF_MOVES + 16u, scene.Load(1544u + hour.y));
-    world.Store(976, 1u);
+    world.Store(976, world.Load(0));
 }
 // The same on standard_inst:CS_RaytracingResolve (008f3e09ac72b1e0), which alone of
 // the plain ones holds what is said of each thing of a series: 128 bytes each.
@@ -47,4 +47,5 @@ void series()
 {
     uint v = lists.Load((ud[1].y >> 5u << 2u) + 28u);
     world.Store2(OFF_MOVES + 8u, v >> 31u ? uint2(606783u, v << 4u) : uint2(min(v, 999999u), shifts.Load(min(v, 999999u) << 2u)));
+    world.Store(OFF_MOVES + 20u, world.Load(0));
 }

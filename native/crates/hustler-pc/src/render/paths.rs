@@ -532,12 +532,32 @@ pub(super) fn of_lamps(near: u64, frame: u64) -> Option<u64> {
     at
 }
 
+/// The frame in which the light was made last, and the last one in which that was the first time after a while.
+static MADE: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+/// For so many frames a number of a view of the engine's is good that it made for one draw (`stands` of `shaders/paths/trace.hlsl`; the ring of
+/// [`super::views`] goes round in more).
+const GOOD: u64 = 2;
+
+/// The programs count frames in their own ticks, which rest when the light does: for the first frames behind that they are told so.
+fn aged(now: u64) -> bool {
+    let [last, first] = [&MADE[0], &MADE[1]].map(|f| f.load(Relaxed));
+    now > last + GOOD || now <= first + GOOD
+}
+
+/// The light of this frame is made.
+pub(super) fn made(now: u64) {
+    if now > MADE[0].swap(now, Relaxed) + GOOD {
+        MADE[1].store(now, Relaxed);
+    }
+}
+
 /// The frame's switches (`tune` of `shaders/paths/trace.hlsl`).
 const MISTY: u32 = 1;
 const HALF: u32 = 2;
 const EARLY: u32 = 4;
 const SHOWN: u32 = 8;
 const OWN: u32 = 16;
+const AGED: u32 = 32;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
@@ -546,7 +566,7 @@ const WORDS: usize = 8;
 /// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them.
 fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
-    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN);
+    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED);
     [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
 }
 
