@@ -39,6 +39,37 @@ fn every_kind_gets_its_share() {
     assert!(first.iter().filter(|&&lane| lane == URGENT).count() >= 10 && first.contains(&SOMETIME) || first.iter().all(|&lane| lane == URGENT), "{first:?}");
 }
 
+/// What was paid while nobody else waited is not held against anybody later.
+#[test]
+fn a_kind_that_has_loaded_much_does_not_wait_for_the_others_to_have_loaded_as_much() {
+    let mut lanes = Lanes::default();
+    let mut there = [0; 64];
+    let left = Arc::new(Left::default());
+    let mut add = |lanes: &mut Lanes, lane: usize, n: usize| {
+        let read = read_from(Source::Memory(lane + 1), 64, Packing::None, &mut there);
+        lanes.add(lane, (0..n).map(|_| Underway::new(read, left.clone())));
+    };
+    let taken = |lanes: &mut Lanes, n: usize| {
+        let mut taken = [0; 3];
+        for _ in 0..n {
+            if let Some(Underway { read: Read { from: Source::Memory(at), .. }, .. }) = lanes.next() {
+                taken[at - 1] += 1;
+            }
+        }
+        taken
+    };
+    // The game starts: 5000 urgent reads, alone.
+    add(&mut lanes, URGENT, 5000);
+    assert_eq!(taken(&mut lanes, 5001), [5000, 0, 0]);
+    // Then the player is somewhere else: a little later than the others come urgent ones.
+    add(&mut lanes, SOMETIME, 1000);
+    add(&mut lanes, SOON, 1000);
+    assert_eq!(taken(&mut lanes, 5), [0, 4, 1]);
+    add(&mut lanes, URGENT, 100);
+    let [urgent, soon, sometime] = taken(&mut lanes, 42);
+    assert!((30..=34).contains(&urgent) && (6..=9).contains(&soon) && (1..=3).contains(&sometime), "{urgent} {soon} {sometime}");
+}
+
 #[test]
 fn it_knows_what_is_being_read_into() {
     let mut places = Places::default();
