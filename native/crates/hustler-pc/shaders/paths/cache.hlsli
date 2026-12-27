@@ -10,6 +10,12 @@
 #define CELL_SURE 3.0    // from so many turns of light on a cell is believed
 #define CELL_OLD 7.0    // and no more than so many are remembered
 #define NO_CELL 0xffffffffu
+// A cell that a wall goes through has two sides, the room and what is beyond, and the light of whichever was asked
+// for last: along the edges of rooms the sky's came in. Such a cell only says so ("cellsSettle" looks around in
+// each): the light there is that of cells a quarter as large, which no wall leaves room on both sides.
+#define CELL_FINE 1024u  // beside a cell's level: it is one of those
+#define SPLIT_WITHIN 40.0 // metres: farther away nobody looks
+#define SPLIT_KEPT 15u   // for how many turns it is known
 float cellSize(float away, out uint level)
 {
     level = uint(clamp(ceil(log2(max(away, 1e-3) / CELL_NEAR)), 0.0, 15.0));
@@ -72,7 +78,7 @@ uint cellAt(float3 p, float3 n, float size, uint level, bool make)
     // Else each step left dark squares on the walls.
     uint4 lit = 0u, lit1 = 0u;
     uint from = cellFind(cellKey(p, n, size * 2.0, level + 1u));
-    if (from == NO_CELL && level > 0u) from = cellFind(cellKey(p, n, size * 0.5, level - 1u));
+    if (from == NO_CELL && (level & 15u) > 0u) from = cellFind(cellKey(p, n, size * 0.5, level - 1u));
     if (from != NO_CELL)
     {
         lit = world.Load4(OFF_LIT + from * 32u); lit1 = world.Load4(OFF_LIT + from * 32u + 16u);
@@ -83,14 +89,17 @@ uint cellAt(float3 p, float3 n, float size, uint level, bool make)
     return best;
 }
 // 32 bytes each: the light that comes there straight from the sun and lamps, for
-// how many turns it counts (half) and when it last had one (16 bits); the light
-// that comes from all else, and how both go lately (2 halves).
-struct Lit { bool known; float3 all, rest; }; // "rest": what of it has bounced
+// how many turns it counts (half), when it last had one (12 bits) and for how many
+// more a wall is known to go through it (4); the light that comes from all else,
+// and how both go lately (2 halves).
+bool cellSplit(uint cell) { return cell != NO_CELL && (world.Load(OFF_LIT + cell * 32u + 12u) >> 28) != 0u; }
+struct Lit { bool known, fine; float3 all, rest; }; // "rest": what of it has bounced
 Lit cellLight(uint cell)
 {
     Lit l;
     uint4 v = cell == NO_CELL ? 0u : world.Load4(OFF_LIT + cell * 32u);
-    l.known = f16tof32(v.w) >= CELL_SURE;
+    l.known = f16tof32(v.w) >= CELL_SURE && !(v.w >> 28);
+    l.fine = false;
     l.rest = l.known ? asfloat(world.Load3(OFF_LIT + cell * 32u + 16u)) : 0.0;
     l.all = l.known ? asfloat(v.xyz) + l.rest : 0.0;
     if (!all(isfinite(l.all))) l.known = false;
@@ -98,20 +107,28 @@ Lit cellLight(uint cell)
 }
 // The light on a place (from the camera) as the cache has it. The first to ask
 // in a frame leaves the place behind, for the light the cell gets next.
-Lit lightOn(float3 p, float3 n, float size, uint level)
+uint cellAsk(float3 at, float3 n, float size, uint level)
 {
-    float3 at = p + gCam.position, t, k;
     uint own = cellAt(at, n, size, level, true);
     if (own != NO_CELL && world.Load(OFF_ASKED + own * 4u) != gTick)
     {
         uint old;
         world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old);
-        if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4(asuint(at), packNormal(n)));
+        if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4(asuint(at), (packNormal(n) & ~1u) | (level & CELL_FINE ? 1u : 0u)));
     }
+    return own;
+}
+Lit lightOn(float3 p, float3 n, float size, uint level)
+{
+    float3 at = p + gCam.position, t, k;
+    uint own = cellAsk(at, n, size, level);
+    bool fine = cellSplit(own);
+    if (fine) { size *= 0.25; level |= CELL_FINE; own = cellAsk(at, n, size, level); }
     // One of the cells around, by how near they are: no edge of a cell shows.
     frame(n, t, k);
     float2 u = float2(rnd(), rnd()) - 0.5;
     Lit l = cellLight(cellAt(at + (t * u.x + k * u.y) * size, n, size, level, false));
     if (!l.known) l = cellLight(own);
+    l.fine = fine;
     return l;
 }

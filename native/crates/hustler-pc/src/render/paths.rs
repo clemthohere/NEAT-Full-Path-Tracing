@@ -183,9 +183,18 @@ fn misty() -> u32 {
 /// Mirrors ask the last picture first, but where a scene says otherwise, to compare.
 static ASKED: AtomicBool = AtomicBool::new(true);
 
-pub(crate) fn try_out(value: &str) -> Result<(), String> {
+/// Cells of the light cache that a wall goes through are taken apart, the same.
+static SPLIT: AtomicBool = AtomicBool::new(true);
+
+pub(crate) fn try_mirrors(value: &str) -> Result<(), String> {
     ASKED.store(asks(value).ok_or("it is on or off")?, Relaxed);
     tracing::info!("path tracing: mirrors ask the last picture: {value}");
+    Ok(())
+}
+
+pub(crate) fn try_cells(value: &str) -> Result<(), String> {
+    SPLIT.store(asks(value).ok_or("it is on or off")?, Relaxed);
+    tracing::info!("path tracing: cells that a wall goes through are taken apart: {value}");
     Ok(())
 }
 
@@ -485,6 +494,7 @@ const MISTY: u32 = 1;
 const HALF: u32 = 2;
 const EARLY: u32 = 4;
 const SHOWN: u32 = 8;
+const SPLITS: u32 = 16;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
@@ -492,7 +502,9 @@ const WORDS: usize = 8;
 /// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
 /// built into the programs. `near`: there is a second structure.
 fn set(p: &Profile, cut: u32, near: bool) -> [u32; WORDS] {
-    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), misty() | if p.half { HALF } else { 0 } | if ASKED.load(Relaxed) { SHOWN } else { 0 }]
+    let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
+    let tune = misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(SPLIT.load(Relaxed), SPLITS);
+    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.
@@ -554,7 +566,7 @@ mod tests {
     #[test]
     fn the_words_are_the_usual_ones() {
         let w = set(&PROFILES[1], PROBES | REFLECTIONS, true);
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN]);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | SPLITS]);
         assert_eq!(set(&PROFILES[0], 0, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");
