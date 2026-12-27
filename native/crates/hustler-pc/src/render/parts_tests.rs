@@ -24,7 +24,7 @@ fn gather(width: u32, height: u32) -> u32 {
 #[test]
 fn the_parts_of_a_dispatch_are_all_of_it_and_no_more() {
     assert_eq!((MOST, RECORD), (65_535, 12));
-    assert!(OVER.is_sorted() && can_be_over(0x940c_2635_dc13_12f4) && can_be_over(0x2dc3_64df_5d32_78b8) && !can_be_over(0x117143a278e9a631));
+    assert!(OVER.is_sorted());
     for x in [0, 1, 7, MOST - 1, MOST, MOST + 1, 2 * MOST, 2 * MOST + 7, 129_600, 230_400, 4 * MOST] {
         let of_card = [0, 1, 2, 3].map(|n| part(x, n));
         assert_eq!(of_card.iter().sum::<u32>(), x);
@@ -50,6 +50,13 @@ fn the_light_that_comes_back_fits_at_every_size_of_a_picture() {
     }
     assert_eq!(gather(2560, 1440), 115_200);
     assert_eq!(records([115_200, 1, 1]), [[MOST, 1, 1], [49_665, 1, 1], [0, 1, 1], [0, 1, 1]]);
+}
+
+#[test]
+fn a_small_picture_needs_no_parts() {
+    assert_eq!([[1280, 720], [1920, 1080], [1920, 1088], [1936, 1088], [2560, 1440], [3840, 2160]].map(many), [false, false, false, true, true, true]);
+    // (No test upscales one, so none is known here.)
+    assert!([0x940c_2635_dc13_12f4, 0x2dc3_64df_5d32_78b8, 0xf22a_76fc_b967_ee59, 0xb48d_48f8_304e_5bd3].map(can_be_over) == [true; 4] && !can_be_over(0x1171_43a2_78e9_a631));
 }
 
 #[test]

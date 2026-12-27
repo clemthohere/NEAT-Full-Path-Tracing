@@ -1071,6 +1071,7 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     };
     let was_active = active();
     super::paths::upscaled(render, upscale);
+    super::parts::drawn(render);
     super::mirror_leaves::finished(upscale[1], ask.fov);
     RR_WATCHING.store(rr_wanted() && was_active && !RR_BROKEN.load(Relaxed), Relaxed);
     if RR_WATCHING.load(Relaxed) {

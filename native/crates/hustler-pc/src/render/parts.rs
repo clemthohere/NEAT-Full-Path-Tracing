@@ -7,7 +7,7 @@
 //!
 //! The numbers of most of them are the card's own, and nobody else knows them in time. A program of ours writes them as [`PARTS`] records, of which
 //! those that are not needed are of no groups. (From NEAT's `larp-gpu/src/indirect.rs`, whose list of programs this is, too.)
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::w;
@@ -24,24 +24,60 @@ pub(super) const PARTS: u32 = 4;
 /// Bytes of a record: the numbers of groups in three directions.
 pub(super) const RECORD: u64 = size_of::<D3D12_DISPATCH_ARGUMENTS>() as u64;
 
-/// The programs whose numbers, by the arithmetic of what writes them, can be too large for a card at a size a picture has here.
-const OVER: [u64; 11] = [
+/// The programs whose numbers, by the arithmetic of what writes them or as counted, can be too large for a card at a size a picture has here. (The rays of the
+/// probes on the picture with the settings at their most, and those of mirrors where every pixel has one: a group for 32 rays.)
+const OVER: [u64; 28] = [
+    0x08e5_0a38_1bf0_a55d, // RaytraceVBuffer_RayBinning_ShaderBinning_Shared
     0x0ea6_fac3_8d09_6770, // DenoiseShadowMaskLDSPacked
+    0x0f93_82de_7390_1605, // ScreenProbes_TraceRays_BVH_Shared_ShaderBinning
+    0x0fa0_a1fc_b90a_8d21, // RaytraceVBuffer_ShaderBinning
     0x1f1f_bd86_759b_3da2, // ProjDecalReduceClassification_Scalarized
     0x2dc3_64df_5d32_78b8, // FinalGather, of what is solid
+    0x306e_8053_bb5c_7b83, // ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning_WithFar
     0x3499_2f2b_65a7_89a5, // TemporalResolve1_Alpha
+    0x381e_f164_94cc_782d, // RaytraceVBuffer_ShaderBinning_WithFar
+    0x3adb_6fc8_6da1_1a5b, // ScreenProbes_TraceRays_RayBinning_BVH_Shared_ShaderBinning
+    0x41d9_4341_5588_0e8a, // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed
+    0x4a1a_6cda_9de2_974b, // what the rays of the probes met: 79,008 groups at 3840 x 2160
     0x559d_9f01_84e1_5fe3, // TraceShadowRays_Checkerboard
+    0x6d7f_e774_5ab9_c6d8, // RaytraceVBuffer_RayBinning_ShaderBinning_Mixed_WithFar
     0x7188_3e40_620a_567a, // TemporalResolve2_Opaque_FrameStatistics
+    0x8e5d_070d_8d47_93ea, // RaytraceVBuffer_RayBinning_ShaderBinning_Shared_WithFar
     0x940c_2635_dc13_12f4, // FinalGather, of what light goes through
+    0x9ac4_b1d1_24bf_5473, // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning
+    0xb48d_48f8_304e_5bd3, // and 75,709
     0xb968_8048_2a17_f632, // ProjDecalReduceClassification_Vectorized
     0xc418_3d3c_bee2_8e8e, // ProjDecalResolve_Vectorized
+    0xca91_c139_2fd0_98a4, // ScreenProbes_TraceRays_BVH_Shared_ShaderBinning_WithFar
     0xcad2_edef_5ece_a3ba, // Transmission
+    0xcfd8_3392_ec9a_e408, // and 79,680
+    0xd5f6_125b_5272_3fc9, // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning_WithFar
     0xe4a9_f58e_3acf_cf7b, // ProjDecalResolve_Scalarized
+    0xf22a_76fc_b967_ee59, // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar
+    0xf76a_be01_1ea6_78b3, // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning
 ];
 
-/// The numbers the card writes for a program can be too large.
+/// The picture the engine draws, and in which of our frames it was last upscaled.
+static DRAWN: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// A picture of this size is upscaled now.
+pub(super) fn drawn([width, height]: [u32; 2]) {
+    DRAWN[0].store(u64::from(width) | u64::from(height) << 32, Relaxed);
+    DRAWN[1].store(super::frames::now(), Relaxed);
+}
+
+/// The numbers the card writes for a program can be too large, for the picture that is drawn.
 pub(super) fn can_be_over(hash: u64) -> bool {
-    OVER.binary_search(&hash).is_ok()
+    OVER.binary_search(&hash).is_ok() && {
+        let (size, at) = (DRAWN[0].load(Relaxed), DRAWN[1].load(Relaxed));
+        // (None was upscaled yet, or none of late: who knows how large it is.)
+        size == 0 || super::frames::now().saturating_sub(at) > 8 || many([size as u32, (size >> 32) as u32])
+    }
+}
+
+/// Whether a group for every 32 pixels is too many: not up to 1920 x 1088, where the numbers go as they are.
+fn many([width, height]: [u32; 2]) -> bool {
+    width.div_ceil(16).saturating_mul(height.div_ceil(16)).saturating_mul(8) > MOST
 }
 
 /// A program adds the number of a part's first group to its own.

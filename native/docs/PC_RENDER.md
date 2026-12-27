@@ -435,9 +435,12 @@ each quad of pixels is drawn by the program's own form for it (stage `Quad`).
 A card takes 65,535 groups in a row and runs none of a larger dispatch, or as much of it as the driver pleases. The title has several with a group for
 every few pixels: at 2560 x 1440 (4K with DLSS Quality) the light that comes back from things takes up to 115,200, and a part of the picture would go
 without. `parts.rs` runs them in parts, each of which is told the number of its first group (`Source::FirstGroupX`, a word the translated programs add
-to their group's own). A number the processor knows is shared out by it. For eleven programs, whose number the card writes and that can come that far, a
-program of ours (`shaders/parts.hlsl`) makes four records of the one, and those of no groups cost next to nothing. At 1920 x 1088 all fit in the
-first. More than four parts (a picture of 7680 x 4320 without DLSS) are not made: such a number goes as 65,535.
+to their group's own). A number the processor knows is shared out by it. For 28 programs, whose number the card writes and that can come that far, a
+program of ours (`shaders/parts.hlsl`) makes four records of the one, and those of no groups cost next to nothing. Up to 1920 x 1088 every number fits as it
+is, and no records are made (`can_be_over`). More than four parts (a picture of 7680 x 4320 without DLSS) are not made either: such a number goes as 65,535.
+
+The rays of the light that bounces were not among those programs at first. With the settings at their most there is a probe for every 8 x 8 pixels instead of
+every 16 x 16. At 3840 x 2160 their rays take 200,820 groups then, and the lower half of the picture had no light that bounces.
 
 ### Tapes
 
