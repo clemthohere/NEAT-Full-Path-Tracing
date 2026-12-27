@@ -4,6 +4,7 @@ mod bindings;
 mod cache;
 mod config;
 mod hardware;
+mod journal;
 mod native;
 #[cfg(test)]
 mod parity;
@@ -68,6 +69,29 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
         definitions: settings::definitions(),
         notice,
     }
+}
+
+/// Every session there is, the oldest first.
+#[tauri::command]
+async fn sessions(state: State<'_, Launcher>) -> Reply<Vec<journal::Session>> {
+    let (base, io) = (state.base.clone(), state.settings_io.clone());
+    async_runtime::spawn_blocking(move || {
+        let _io = io.lock().unwrap();
+        reply(journal::read(&base))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn load_setups(state: State<'_, Launcher>) -> Reply<Vec<journal::Setup>> {
+    reply(journal::load_setups(&state.base))
+}
+
+#[tauri::command]
+fn save_setups(state: State<'_, Launcher>, setups: Vec<journal::Setup>) -> Reply<()> {
+    let _io = state.settings_io.lock().unwrap();
+    reply(journal::save_setups(&state.base, &setups))
 }
 
 #[tauri::command]
@@ -452,6 +476,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             hardware_info,
+            sessions,
+            load_setups,
+            save_setups,
             check_path,
             save_config,
             load_settings,

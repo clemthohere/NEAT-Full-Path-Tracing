@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::{
     config::{self, Config, GAME_EXE},
+    journal,
     native::{self, Native},
     settings::{self, DEFAULT, SETTINGS, Values},
 };
@@ -920,6 +921,10 @@ impl Runner {
         let logs = base.join("logs");
         fs::create_dir_all(&logs)?;
         let log_path = logs.join("launcher.log");
+        if kind == Kind::Play {
+            // (Without it the log goes on where it is.)
+            let _ = journal::turn(base);
+        }
         let log = OpenOptions::new().create(true).append(true).open(&log_path)?;
         let initial_workers = (kind == Kind::Shaders).then(default_shader_workers);
         let mut output = Output {
@@ -952,6 +957,13 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            if kind == Kind::Play {
+                // For the journal, not for the player.
+                let set = config::data_dir(&config.paths.data_dir).and_then(|dir| settings::load(&dir)).unwrap_or_default();
+                if let Ok(line) = journal::told(&config.launch, set) {
+                    let _ = writeln!(output.log, "{line}");
+                }
+            }
             let result = runner.run(first, &config, &root, &mut output);
             if matches!(result, Ok(RunOutcome::Detached)) {
                 let mut active = runner.active.lock().unwrap();
