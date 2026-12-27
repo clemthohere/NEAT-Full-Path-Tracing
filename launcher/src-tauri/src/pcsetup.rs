@@ -18,7 +18,8 @@ use serde::Serialize;
 
 use crate::{
     config::Config,
-    process::{command, ps_single_quote},
+    process::{command, keep_game_out, ps_single_quote},
+    updater::rename_patiently,
 };
 
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
@@ -832,6 +833,8 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
 
 /// Copies the saves of `source` (a `data` folder) into Whiskey's `data_dir`,
 /// after moving Whiskey's own saves to `saves-backup-<time>` beside them.
+/// The copy is made beside both first: what fails before it is whole leaves
+/// the player's own saves where they are.
 pub fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     let from = source.join(TITLE).join("saves");
     if !from.is_dir() {
@@ -839,15 +842,27 @@ pub fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     }
     let title = data_dir.join(TITLE);
     fs::create_dir_all(&title)?;
+    let _alone = keep_game_out(data_dir)?;
     let to = title.join("saves");
+    let staged = tempfile::Builder::new().prefix("saves-import-").tempdir_in(&title)?;
+    let new = staged.path().join("saves");
+    let copied = copy_tree(&from, &new).context("Your NEAT saves are as they were. Copying the others failed")?;
     let mut note = String::new();
     if to.exists() {
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let backup = title.join(format!("saves-backup-{stamp}"));
-        fs::rename(&to, &backup).with_context(|| format!("Backing up {}", to.display()))?;
+        rename_patiently(&to, &backup).with_context(|| format!("Your NEAT saves are as they were. Backing up {} failed", to.display()))?;
+        if let Err(error) = rename_patiently(&new, &to) {
+            let kept = match rename_patiently(&backup, &to) {
+                Ok(()) => "Your NEAT saves are as they were".to_owned(),
+                Err(_) => format!("Your NEAT saves are in {}: name that folder \"saves\" again", backup.display()),
+            };
+            return Err(error).with_context(|| format!("{kept}. Putting the others into {} failed", to.display()));
+        }
         note = format!(" Your previous NEAT saves were kept in {}.", backup.display());
+    } else {
+        rename_patiently(&new, &to).with_context(|| format!("Putting the saves into {}", to.display()))?;
     }
-    let copied = copy_tree(&from, &to).context("Copying the saves")?;
     Ok(format!("Imported {copied} save files.{note}"))
 }
 
@@ -930,6 +945,48 @@ mod tests {
         assert!(whiskey.join(TITLE).join("saves").join("0009000000000001").is_dir());
         let backups = fs::read_dir(whiskey.join(TITLE)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")).count();
         assert_eq!(backups, 1);
+    }
+
+    /// Another program's hold on a file, as the game has it on its own and a cloud folder on what it did not fetch.
+    #[cfg(windows)]
+    fn held(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(path).unwrap()
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_import_that_fails_leaves_the_players_own_saves_where_they_are() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("larp");
+        let slots = source.join(TITLE).join("saves").join("0009000000000001").join("t");
+        for slot in ["SARC0001~x", "SARC0002~x"] {
+            fs::create_dir_all(slots.join(slot)).unwrap();
+            fs::write(slots.join(slot).join("0"), b"theirs").unwrap();
+        }
+        let ours = temp.path().join("neat");
+        let own = ours.join(TITLE).join("saves").join("own");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("0"), b"mine").unwrap();
+        let there = || fs::read_dir(ours.join(TITLE)).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+
+        let unreadable = held(&slots.join("SARC0002~x").join("0"));
+        let error = import_saves(&source, &ours).unwrap_err();
+        assert_eq!(fs::read(own.join("0")).unwrap(), b"mine", "{error:#}");
+        assert_eq!(there(), ["saves"], "nothing half done stays beside them");
+        drop(unreadable);
+
+        // The game would write over what is imported.
+        let playing = held(&ours.join(TITLE).join("playing"));
+        let error = import_saves(&source, &ours).unwrap_err();
+        assert!(error.to_string().contains("game"), "{error:#}");
+        assert_eq!(fs::read(own.join("0")).unwrap(), b"mine");
+        drop(playing);
+        fs::remove_file(ours.join(TITLE).join("playing")).unwrap();
+
+        import_saves(&source, &ours).unwrap();
+        assert!(!own.exists() && ours.join(TITLE).join("saves").join("0009000000000001").is_dir());
+        assert_eq!(there().len(), 2, "the saves and the backup: {:?}", there());
     }
 
     #[test]
