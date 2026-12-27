@@ -782,6 +782,16 @@ pixel near such a shadow gets 4 to 8 rays, any other 2. In a frozen scene that w
 moment and 1.5 at another, with the same settings and the same picture. So compare the times of two frozen shots without these two
 (`693d1d787d4a22eb`, `ffd9788ba9fec033`), or where both show the same.
 
+### Single bright pixels
+
+Reflections and shadows reach Ray Reconstruction as one ray a pixel. Where one ray in some hundred meets something bright, a red light over wet ground or a
+window from a dim room's wall, it shows that pixel as it is: dots and specks that come and go. So the pass that makes its inputs (`rr_decode.hlsl`) holds such pixels
+down first, up to 40 m away. On the ground one is no brighter than the second brightest beside it or four times the mean around it (`without_dot`). On every other
+surface that is not smooth, up to three pixels of 5 x 5 that stand out are held to four times what the darker ones have, and what they had more goes to all 25
+(`without_specks`): it is light the wall does mirror, and without it walls near a window would be darker. Five and more are the edge of a real light and stay.
+The mask that keeps single bright pixels from the denoiser is made from the held colour. `set dots` in a scene turns it off or tries other numbers;
+`docs/scenes/dots.txt` and `docs/scenes/wall.txt` have a picture for each cause there could be.
+
 ### Path traced light
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
