@@ -325,8 +325,9 @@ asks for from Windows, its memory from the engine's heap, and its threads from u
 
 `crates/hustler-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
 the mouse are together, and the keyboard, all read once as a frame begins. Pads come through XInput, Sony's directly (triggers, light bar, touch pad,
-feel). A report to one of those that did not go out is sent again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where
-the game can take them as they are (the camera, menus, the map, driving), it gets them so.
+feel); of several of Sony's, the one something was pressed or moved on last plays and shakes. A report to one of those that did not go out is sent
+again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where the game can take them as they are (the camera, menus, the
+map, driving), it gets them so.
 
 What the player wrote into `bindings.ini` is theirs. A line that is not understood is left out by itself, and the panel (F10) says which. A file that
 cannot be read is played without, never written to, and counts as soon as it can be. Another text takes its place only as a whole and once it is on
