@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! Leaves with micromaps on the card: rays hit what they hit without, and the program is asked less often.
 use super::super::super::super::micromaps;
 use super::super::super::super::testgpu::committed;

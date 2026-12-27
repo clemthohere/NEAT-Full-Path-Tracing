@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! What single things cost the card: microseconds of each of 400 in a row, the least of seven runs. (Waits, changes of layout, arguments of the
 //! card's, a draw behind a dispatch.) It is a program by itself, for people: `cargo run --release` in this folder, with nothing else on the card.
 use std::mem::{ManuallyDrop, transmute_copy};

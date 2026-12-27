@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! Big buffers the engine's processor is through with, copied beside its threads.
 //!
 //! The engine unlocks some 130 buffers a frame, and all but never says which part it wrote: 36 MiB are copied, most of them in a few big ones, on

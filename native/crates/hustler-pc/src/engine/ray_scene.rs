@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! The things rays can hit are fetched out of memory before the engine goes through them.
 //!
 //! One of a frame's recording jobs makes the list of all that rays can hit: a loop over some thousands of the engine's things, one after the other. For

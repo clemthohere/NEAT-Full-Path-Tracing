@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! Where the engine's threads run on a processor of two chips; and ways to spread them, and the like, told apart in one run.
 //!
 //! The cores of a chip share a cache, and what lies in the other chip's takes four times as long to come. The console's processor has all its cores

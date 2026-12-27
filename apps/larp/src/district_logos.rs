@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! A district's logo on every entry into a different district, not only on
 //! its first discovery (`LARP_DISTRICT_LOGOS=1`, the launcher's District
 //! Logos toggle; off by default).

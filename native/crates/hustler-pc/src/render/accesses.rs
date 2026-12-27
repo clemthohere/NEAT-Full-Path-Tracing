@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! What a dispatch of the engine's can touch, by what its program is given: for [`super::super::spared`].
 use super::super::spared::{Access, Bytes};
 use super::*;

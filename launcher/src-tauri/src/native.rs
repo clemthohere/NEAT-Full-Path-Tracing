@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! The native program (`native/` of the repository, from Hustler): the title as a Windows program with a renderer of its own.
 //!
 //! A release carries its tools in `native\` beside `neat.exe`. What is the player's own game cannot be shipped, so it is made there once from their copy:

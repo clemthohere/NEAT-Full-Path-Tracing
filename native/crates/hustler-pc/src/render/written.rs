@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! How much of a buffer the engine wrote, where its own code knows.
 //!
 //! When the engine unlocks a buffer it never says how much of it is new: on the console the card reads that very memory. Here the whole of it is copied

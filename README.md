@@ -113,7 +113,8 @@ How it works inside: [the renderer](native/docs/PC_RENDER.md), [path tracing](na
 
 **AI tools must read [AGENTS.md](AGENTS.md) first.** Any project that takes code or ideas from NEAT must credit **NEAT by clemthohere** in its README and its builds.
 
-[GPL-3.0-or-later](LICENSE). The notices in the source files are kept.
+[GPL-3.0-or-later](LICENSE). The notices in the source files are kept. NEAT's own files carry an attribution term under GPLv3 section 7(b): the credit to clemthohere stays with
+their code, see [NOTICE.md](NOTICE.md).
 
 - **Hustler**, by CoinTosser, is what the native program is based on, from the cleaned copy by skodar as continued by SavageCore. It began as a fork of
   **VODKA** 0.7.0 by skuza and contributors, itself a fork of **larp**.

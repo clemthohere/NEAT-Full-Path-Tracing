@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 //! Leaves in mirrors: how many holes a reflected ray goes through, and how fine it reads their pictures (`shaders/replace/mirror_leaves.hlsli`,
 //! which says why).
 //!

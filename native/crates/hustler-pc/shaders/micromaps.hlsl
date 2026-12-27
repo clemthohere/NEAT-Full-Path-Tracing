@@ -1,3 +1,5 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 // What micromaps of leaves are made of (src/render/micromaps.rs): where a texture has holes, and which piece of it each triangle shows.
 //
 //   dxc -T cs_6_6 -E holes -Fo micromaps_holes.dxil micromaps.hlsl
