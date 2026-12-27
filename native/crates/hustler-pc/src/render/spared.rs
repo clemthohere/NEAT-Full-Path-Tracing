@@ -10,7 +10,7 @@
 //! covers what has gone ahead of it too. What cannot be told apart stays where it was: draws, copies, everything of our own, programs that are given a
 //! table nobody knows the length of.
 use super::fast::Map;
-use super::waits::{ALL, COMPUTE, COPY, INDEX_INPUT, INDIRECT, MOST, PIXEL, READ, SHADING, VERTEX, WRITTEN, Wait, Waits};
+use super::waits::{ALL, COMPUTE, COPY, INDEX_INPUT, INDIRECT, MOST, PIXEL, SHADING, VERTEX, Wait, Waits};
 
 const DEPTH: u32 = 0x20;
 const TARGET: u32 = 0x40;
@@ -186,7 +186,7 @@ impl Since {
 
 #[cfg(test)]
 mod tests {
-    use super::super::waits::NUMBERS;
+    use super::super::waits::{NUMBERS, READ, WRITTEN};
     use super::*;
 
     fn bytes(read: &[Bytes], written: &[Bytes]) -> Access {

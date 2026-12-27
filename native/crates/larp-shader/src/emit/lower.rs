@@ -6157,7 +6157,9 @@ impl<'a> Lower<'a> {
     /// (the host's root signature holds 64 dwords, views included).
     fn one_dimensional(&self) -> bool {
         const MOST: u32 = 20;
-        let reads = |c| self.x.io.inputs.iter().any(|i| i.1 == Input::GroupId(c));
+        /// One of the light probes' reads y as well, which is 0: the card gets n x 1 x 1 groups for it.
+        const ONE_ROW: u64 = 0xb48d_48f8_304e_5bd3;
+        let reads = |c| self.x.io.inputs.iter().any(|i| i.1 == Input::GroupId(c)) && !(c == 1 && super::by_hash::current_hash() == ONE_ROW);
         let words = self.x.native.layout.iter().map(|e| u32::from(e.user_data) + e.sgprs).max().unwrap_or(0);
         matches!(self.x.native.io, StageIo::Cs(_)) && reads(0) && !reads(1) && !reads(2) && words <= MOST && !crate::spill::is_spilled(self.x.native)
     }

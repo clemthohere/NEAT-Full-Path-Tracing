@@ -442,7 +442,8 @@ program of ours (`shaders/parts.hlsl`) makes four records of the one, and those 
 is, and no records are made (`can_be_over`). More than four parts (a picture of 7680 x 4320 without DLSS) are not made either: such a number goes as 65,535.
 
 The rays of the light that bounces were not among those programs at first. With the settings at their most there is a probe for every 8 x 8 pixels instead of
-every 16 x 16. At 3840 x 2160 their rays take 200,820 groups then, and the lower half of the picture had no light that bounces.
+every 16 x 16. At 3840 x 2160 their rays take 200,820 groups then, and the lower half of the picture had no light that bounces. (The word is for programs that read their
+group's number in x alone. `b48d48f8304e5bd3` reads y as well, where the card always writes one row, and has it too: `one_dimensional` in `lower.rs`.)
 
 ### Tapes
 
