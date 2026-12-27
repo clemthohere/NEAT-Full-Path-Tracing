@@ -270,8 +270,8 @@ void instances(uint3 id : SV_DispatchThreadID) {
     if (id.x < many) put(id.x, false);
 }
 
-// The most instances a second list may have (src/render/structures.rs, `MORE`), twice as many places to find them by, and one group for all.
-#define MORE 2048
+// The most instances a second list may have (src/render/rays.rs, `MORE`), a third more places to find them by, and one group for all.
+#define MORE 3072
 #define PLACES 4096
 #define LANES 1024
 // By where they stand: an instance's number and one more (0: nobody). And a bit for each that the first list has.

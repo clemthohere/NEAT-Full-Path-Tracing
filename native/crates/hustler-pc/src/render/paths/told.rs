@@ -135,6 +135,9 @@ fn say(words: &[u32]) {
     if !wrong.is_empty() {
         tracing::info!(tick = word(0), wrong = ?wrong, "path tracing: views of another kind than they are read as");
     }
+    if word(2368 + 72) != 0 {
+        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing without a list of corners");
+    }
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
