@@ -54,7 +54,7 @@ impl Size {
     pub(crate) const fn areas(self) -> Areas {
         let n = self.pixels();
         let small = 4096 + 256 * 256 * 8 + 256 * 256 * 8 + 256 * 256 + (64 + 64 * 36 * 24 * 16) + (48 * 48 * 12 * 32 + 1088);
-        let stuff = FACE + n * 40 + n / 16 + small + n * 56 + 256 + CELLS * 56 + CELLS_LIT * 4 + 64 + n * RAYS * 16;
+        let stuff = FACE + n * 40 + small + n * 56 + 256 + CELLS * 56 + CELLS_LIT * 4 + 64 + n * RAYS * 16;
         let hints = stuff + n * 4;
         let seen = hints + HINTS * (16 + 512 + 512 + 32) + n * 4;
         let glass = seen + 256 + n / 4 * 16 + 16384 * 16 + n / 4 * 3 + 49152 + 17664 + 133120;
@@ -622,7 +622,7 @@ mod tests {
             let light = 65536 + n * 16;
             let glow = light + n * 8;
             let sun = glow + n * 8 + n * 4;
-            let gone = sun + n * 4 + n / 16;
+            let gone = sun + n * 4;
             let clip = gone + 4096 + 524288 + 256 * 256 * 8;
             let grid = clip + 65536 + 64 + 64 * 36 * 24 * 16;
             let paths = grid + 884736 + 1088;
