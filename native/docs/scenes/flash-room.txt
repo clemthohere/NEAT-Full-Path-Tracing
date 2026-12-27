@@ -1,0 +1,62 @@
+# Shadows that flash indoors, by every frame of a second (as flash.txt): what Clem saw in the motel at noon on 27 December, the shadows of the shower and of
+# the window's frame in the bathroom, and the bed's on itself. Time stands still in all but -play and -no-rr, and so does the camera: nothing should change.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# -sun the lamps' shadows as the title has them, -title the sun's too, -maps the lamps' from maps, -game-rays the title's number of rays for reflections,
+# -gi-low and -gi-ultra another quality of the light from all around, -no-rr Super Resolution and the title's own smoothing.
+go motel -5362.524 3485.619 66.743 -
+clock 12:00
+weather sunny
+player hide
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 12
+ready 60
+wait 5
+shot bed
+film bed-play 90
+freeze on
+wait 4
+film bed-still 90
+set raw_shadows off
+wait 3
+film bed-title 60
+set raw_shadows on
+set global_illumination_quality low
+wait 5
+film bed-gi-low 60
+set global_illumination_quality ultra
+wait 5
+film bed-gi-ultra 60
+set global_illumination_quality high
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 6
+shot bath
+film bath-still 90
+set raw_shadows sun
+wait 3
+film bath-sun 60
+set raw_shadows off
+wait 3
+film bath-title 60
+set rt_dynamic_shadows off
+wait 4
+film bath-maps 60
+set rt_dynamic_shadows on
+set raw_shadows on
+set reflection_rays game
+wait 4
+film bath-game-rays 60
+set reflection_rays full
+set global_illumination_quality low
+wait 5
+film bath-gi-low 60
+set global_illumination_quality high
+freeze off
+wait 2
+film bath-play 60
+set ray_reconstruction off
+wait 8
+film bath-no-rr 60
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 8
+film bed-no-rr 60
+set ray_reconstruction on
