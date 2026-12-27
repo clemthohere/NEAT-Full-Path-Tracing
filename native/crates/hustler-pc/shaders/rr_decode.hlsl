@@ -5,7 +5,8 @@ cbuffer Constants : register(b0)
     // bit 0: hit distance snapshot bound; bit 1: depth inverted (1 near); bit 2: depth bound;
     // bits 3..4: hit filter mode (0 = bilateral3, 1 = nearest, 2 = legacy);
     // bit 5: specular motion vectors; bit 6: the snapshot holds the mirror image's view depth;
-    // bit 7: mirrored_in is bound; bit 8: what rough walls mirror is calmed (calm_mirrored), bit 9: what rough ground does
+    // bit 7: mirrored_in is bound; bit 8: what rough walls mirror is calmed (calm_mirrored), bit 9: what rough ground does;
+    // bit 10: films_in is bound
     uint flags;
     float near_plane;
     float far_plane;
@@ -65,6 +66,8 @@ Texture2D<float4> color_in : register(t13);
 Texture3D<float4> haze_in : register(t14);
 // What the rays of the reflections brought, one for each pixel, as the title lights the surfaces with it.
 Texture2D<float4> mirrored_in : register(t15);
+// What the title sends those rays by: the normal of what mirrors at each pixel and in alpha how rough it is (mirrors_at).
+Texture2D<float4> films_in : register(t16);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
 RWTexture2D<float4> specular_out : register(u2);
@@ -166,6 +169,20 @@ float3 oct_bits(uint p)
     return l > 1e-8 ? n * rsqrt(l) : float3(0.0, 0.0, 1.0);
 }
 
+// What mirrors at a pixel: its normal, and in w how rough it is. Wet ground has a film of water on it and a car its varnish, many times as smooth as what is
+// below them, which is all that the G-buffer's normals and smoothness tell of. The title writes down which of them it sends a pixel's ray by.
+#define FILMS 1024u
+float4 mirrors_at(int2 q)
+{
+    [branch] if ((flags & FILMS) != 0u)
+    {
+        float4 film = films_in.Load(int3(q, 0));
+        return float4(oct24(film.wxyz), film.a);
+    }
+    float4 t = normals_in.Load(int3(q, 0));
+    return float4(oct24(t), 1.0 - t.x);
+}
+
 float valid_sample(float value, float fallback)
 {
     return isfinite(value) && value >= 0.0 ? value : fallback;
@@ -186,6 +203,19 @@ float3 environment_brdf(float3 f0, float alpha, float n_dot_v)
     float scale = dot(mul(scale_num, x.xy), y.xy) / dot(mul(scale_den, float3(1.0, nov * nov, x.z)), y);
     bias *= saturate(f0.g * 50.0);
     return f0 * max(0.0, scale) + max(0.0, bias);
+}
+
+// How much of what such a film mirrors is in the picture, by how rough it is itself and what is below it, as the title does it (measured in a picture
+// of a wet street and right to some hundredths there). The wetter ground is, the more of its roughness it loses, by the square. `kind`: the G-buffer's word
+// for what the surface is made of; 1 and 13 to 17 have varnish.
+#define FILM_LEAST 0.01 // (Less smooth than that it is the surface itself.)
+float3 film_mirrors(float film, float below, float kind, float n_dot_v)
+{
+    uint made_of = uint(kind * 255.0 + 0.5) & 31u;
+    if (made_of == 1u || (made_of >= 13u && made_of <= 17u))
+        return environment_brdf((float3)0.04, film * film, n_dot_v);
+    float seen = saturate((film + 0.1) / 1.1);
+    return environment_brdf((float3)0.02, seen * seen, n_dot_v) * sqrt(saturate(1.0 - film / max(below, 1e-3)));
 }
 
 // Water or glass in front of a pixel's G-buffer surface (rrhit.rs):
@@ -833,30 +863,30 @@ bool of_one(float3 normal, float3 place, float z, float rough, float3 other, flo
 Block sum_of_four(int2 block)
 {
     int2 middle = middle_of(block);
-    float4 t = normals_in.Load(int3(middle, 0));
+    float4 film = mirrors_at(middle);
     Block b;
     b.light = 0.0;
     b.rms = 0.0;
     b.normal = 0.0;
     b.z = linear_depth(depth_in.Load(int3(middle, 0)));
     b.place = b.z * ray_at(float2(middle) + 0.5);
-    b.rough = 1.0 - t.x;
+    b.rough = film.w;
     b.many = 0.0;
-    float3 normal = oct24(t);
+    float3 normal = film.xyz;
     [branch] if (b.z > 0.0)
     {
         [loop] for (uint i = 0u; i < 16u; ++i)
         {
             int2 q = block * 4 + int2(i & 3u, i >> 2u);
             float zq = linear_depth(depth_in.Load(int3(q, 0)));
-            t = normals_in.Load(int3(q, 0));
-            [branch] if (of_one(normal, b.place, b.z, b.rough, zq * ray_at(float2(q) + 0.5), zq, 1.0 - t.x))
+            film = mirrors_at(q);
+            [branch] if (of_one(normal, b.place, b.z, b.rough, zq * ray_at(float2(q) + 0.5), zq, film.w))
             {
                 float3 light = brought(q);
                 float v = most_of(light);
                 b.light += light;
                 b.rms += v * v;
-                b.normal += oct24(t);
+                b.normal += film.xyz;
                 b.many += 1.0;
             }
         }
@@ -962,6 +992,27 @@ float rays_way(int2 at, float z)
     return many > 0.0 ? many / sum : 0.0;
 }
 
+// How wide the film at a pixel spreads what it mirrors: as it is rough itself, and as the pixels around have theirs turned. In the joints of a wet pavement
+// each pixel is a mirror of its own, smaller than the picture can show: one has a headlight in it and the next the night, and as mirrors they were glints
+// that jumped about.
+#define FILM_BESIDE 0.9
+float film_cone(int2 at, float4 film)
+{
+    float3 sum = film.xyz;
+    float many = 1.0;
+    [loop] for (uint i = 0u; i < 8u; ++i)
+    {
+        float3 n = mirrors_at(clamp(at + AROUND[i], int2(0, 0), int2(int(width) - 1, int(height) - 1))).xyz;
+        [branch] if (dot(n, film.xyz) > FILM_BESIDE)
+        {
+            sum += n;
+            many += 1.0;
+        }
+    }
+    float own = film.w * film.w;
+    return sqrt(own * own + 2.0 * saturate(1.0 - length(sum) / many));
+}
+
 // What the looks of one pixel have found.
 struct Found
 {
@@ -999,10 +1050,11 @@ float3 mean_light(Found f, float sure, float grain, float seen, float mirrors)
 }
 
 // `raw` is what the pixel's own ray brought, `share` how much of it the surface at `place` (from the eye) mirrors, `rest` all the other light of it.
+// `cone` is how wide it spreads what it mirrors: the square of `rough`, or more (film_cone).
 // In w how much of what comes out is the others', 0 where the surface is too smooth for that.
-float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 place, float z, float3 normal, float rough)
+float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 place, float z, float3 normal, float rough, float cone)
 {
-    float away = rays_way(at, z), cone = rough * rough;
+    float away = rays_way(at, z);
     float wide = CALM_CONE * cone * 0.5 * projection_x * float(width) * away / (z + away);
     if (!(wide > 0.5))
         return float4(raw, 0.0);
@@ -1099,10 +1151,10 @@ float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 plac
         [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height))
         {
             float zq = linear_depth(depth_in.Load(int3(q, 0)));
-            float4 t = normals_in.Load(int3(q, 0));
+            float4 film = mirrors_at(q);
             // How far their normals are apart, against the cone.
-            float turned = max(1.0 - dot(oct24(t), normal), 0.0) / (cone * cone);
-            [branch] if (of_one(level, place, z, rough, zq * ray_at(float2(q) + 0.5), zq, 1.0 - t.x))
+            float turned = max(1.0 - dot(film.xyz, normal), 0.0) / (cone * cone);
+            [branch] if (of_one(level, place, z, rough, zq * ray_at(float2(q) + 0.5), zq, film.w))
             {
                 float3 light = brought(q);
                 float weight = exp(-narrow * part) * max(exp(-4.0 * turned), 0.05), v = weight * most_of(light);
@@ -1150,10 +1202,9 @@ bool mirrored_place(int2 q, out float3 spot, out float3 way, out float away)
     if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
         return false;
     float z = linear_depth(depth_in.Load(int3(q, 0))), d = abs(hit_in.Load(int3(q, 0)).x);
-    float4 t = normals_in.Load(int3(q, 0));
     float3 ray = ray_at(float2(q) + 0.5);
     away = isfinite(d) ? mirror_distance(d, z) : 0.0;
-    way = reflect(normalize(ray), oct24(t));
+    way = reflect(normalize(ray), mirrors_at(q).xyz);
     spot = z * ray + away * way;
     return z > 0.0 && away > 0.003 && away < near_mirrors && all(isfinite(spot));
 }
@@ -1433,7 +1484,21 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     }
     float3 view_ray = ray_at(float2(id.xy) + 0.5);
     float3 ray = normalize(view_ray);
-    float3 specular = environment_brdf(f0, rough * rough, dot(normal, -ray));
+    float3 specular = environment_brdf(f0, rough * rough, dot(normal, -ray)), mirrors = specular;
+    float4 film = 1.0;
+    [branch] if ((flags & FILMS) != 0u && !layer.on)
+        film = mirrors_at(int2(id.xy));
+    bool filmed = rough - film.w > FILM_LEAST;
+    float cone = rough * rough, title_rough = rough;
+    [branch] if (filmed)
+    {
+        mirrors = film_mirrors(film.w, rough, albedo_in[id.xy].a, dot(film.xyz, -ray));
+        specular = specular * (1.0 - mirrors) + mirrors;
+        normal = film.xyz;
+        title_rough = film.w;
+        cone = film_cone(int2(id.xy), film);
+        rough = sqrt(cone);
+    }
 #ifdef PATHS
     [branch] if (ours && !layer.on)
         as_traced(id.xy, ray, alb, specular, normal, rough);
@@ -1449,19 +1514,16 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 #ifdef PATHS
     rays = rays && !ours;
 #endif
-    float3 shown = clean, share = specular * through, raw = rays ? brought(int2(id.xy)) : (float3)0.0, mirrored = raw;
+    float3 shown = clean, share = mirrors * through, raw = rays ? brought(int2(id.xy)) : (float3)0.0, mirrored = raw;
     float3 rest = 0.0; // the picture's light less the ray's
     float known = 0.0;
-    // (What varnish mirrors is not what the surface below it would: calmed by that one, the paint of parked cars got mottled. 1 and 13 to 17 have some.)
-    uint made_of = uint(albedo_in[id.xy].a * 255.0 + 0.5) & 31u;
-    bool varnished = made_of == 1u || (made_of >= 13u && made_of <= 17u);
-    bool calmed = rays && !varnished && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= 1.1 * clean + 1e-4);
+    bool calmed = rays && (flags & (normal.z > 0.7 ? 512u : 256u)) != 0u && dot_away > 0.0 && all(raw * share <= (filmed ? 1.3 : 1.1) * clean + 1e-4);
     [branch] if (calmed)
     {
         // (The share is right to some hundredths. Of a ray a hundred times as bright as the wall they would still be a speck.)
         float3 own = raw * share, without = max(clean - own, 0.0);
         rest = max(without - 0.04 * max(own - 4.0 * without, 0.0), 0.1 * without);
-        float4 calm = calm_mirrored(int2(id.xy), raw, share, rest, dot_away * view_ray, dot_away, normal, rough);
+        float4 calm = calm_mirrored(int2(id.xy), raw, share, rest, dot_away * view_ray, dot_away, normal, title_rough, cone);
         mirrored = calm.rgb;
         known = calm.a;
         shown = lerp(without, rest, known) + mirrored * share;

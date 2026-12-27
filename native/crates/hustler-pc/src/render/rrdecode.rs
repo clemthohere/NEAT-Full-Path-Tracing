@@ -43,14 +43,14 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it (the old renderer's heap ring).
 const HEAPS: usize = 16;
-/// Views in a heap: the sixteen inputs (the three guides, the hit snapshot, the depth, the motion
-/// vectors, the water and glass layers with their rays, the picture, what the haze lets through and what the reflections' rays brought),
+/// Views in a heap: the seventeen inputs (the three guides, the hit snapshot, the depth, the motion
+/// vectors, the water and glass layers with their rays, the picture, what the haze lets through, what the reflections' rays brought and what they went by),
 /// then the six outputs, a seventh while the light is path traced, and last the two textures of [`Outputs::blocks`].
-const VIEWS: u32 = 25;
-const BLOCKS: usize = 23;
+const VIEWS: u32 = 26;
+const BLOCKS: usize = 24;
 const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_UINT];
 /// The inputs among them, and the words of the shader's constants.
-const INPUTS: usize = 16;
+const INPUTS: usize = 17;
 /// Which of them is a volume.
 const HAZE: usize = 14;
 const WORDS: usize = 44;
@@ -164,20 +164,24 @@ fn near_now() -> u32 {
 /// What rough things mirror is what the rays of the pixels around brought, not one's own alone (`calm_mirrored` in the shader): the bits of its flags.
 const CALM_WALLS: u32 = 1 << 8;
 const CALM_GROUND: u32 = 1 << 9;
-static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS | CALM_GROUND);
+/// What mirrors is the film of water or the varnish on a surface, where the title's rays go by one (`mirrors_at`).
+const FILMS: u32 = 1 << 10;
+static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS | CALM_GROUND | FILMS);
 
-/// What `set calm_mirrors` says: `on` as in play; `walls` on walls and ceilings, but not on the ground; `off` for the rays as they are.
+/// What `set calm_mirrors` says: `on` as in play; `walls` on walls and ceilings, but not on the ground; `below` for what lies below water and varnish, as if
+/// nothing were known of them; `off` for the rays as they are, and that too.
 pub(crate) fn calm_mirrors(value: &str) -> Option<u32> {
     match value {
-        "on" => Some(CALM_WALLS | CALM_GROUND),
-        "walls" => Some(CALM_WALLS),
+        "on" => Some(CALM_WALLS | CALM_GROUND | FILMS),
+        "walls" => Some(CALM_WALLS | FILMS),
+        "below" => Some(CALM_WALLS | CALM_GROUND),
         "off" => Some(0),
         _ => None,
     }
 }
 
 pub(crate) fn try_calm_mirrors(value: &str) -> Result<(), String> {
-    CALM.store(calm_mirrors(value).ok_or("it is on, walls or off")?, Relaxed);
+    CALM.store(calm_mirrors(value).ok_or("it is on, walls, below or off")?, Relaxed);
     tracing::info!("DLSS Ray Reconstruction: what rough things mirror comes from the pixels around too: {value}");
     Ok(())
 }
@@ -311,7 +315,7 @@ impl RecordError {
 
 /// The root signature ([`ROOT`] in the old renderer, widened as
 /// LarpSandwich Native's `guides.hlsl` widens it, and by four words and a view for the haze): [`WORDS`] root constants
-/// at `b0`, one table of SRV `t0..t15`, UAV `u0..u5` and at [`BLOCKS`] `u8..u9`. `paths`: `u6` too, and at `u7` the buffer of the
+/// at `b0`, one table of SRV `t0..t16`, UAV `u0..u5` and at [`BLOCKS`] `u8..u9`. `paths`: `u6` too, and at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
     let ranges = [
@@ -611,6 +615,8 @@ pub(crate) struct Extra<'a> {
     pub mirror: bool,
     /// What the reflections' rays brought, a pixel each.
     pub light: Option<Input<'a>>,
+    /// What the title sends those rays by: the normal and the roughness of what mirrors.
+    pub films: Option<Input<'a>>,
     pub vectors: Option<Input<'a>>,
     pub water: Option<(Input<'a>, Input<'a>, Input<'a>)>,
     pub water_rays: Option<Input<'a>>,
@@ -684,7 +690,7 @@ pub(crate) fn record(
         | (u32::from(extra.mirror && hit_bound) << 6)
         | (u32::from(extra.light.is_some()) << 7)
         // (Path traced light has a way of its own.)
-        | if paths.is_none() { calm_now() } else { 0 };
+        | if paths.is_some() { 0 } else { calm_now() & if extra.films.is_some() { !0 } else { !FILMS } };
     // What the shader asks for before it calms anything: distances, a depth and the light. The blocks are for that alone.
     let calms = flags & (CALM_WALLS | CALM_GROUND) != 0 && flags & 0xc4 == 0xc4;
     // (A layer is given whole or not at all, and only against a depth: as [`super::rrhit::find`] left it.)
@@ -729,7 +735,7 @@ pub(crate) fn record(
         }
     };
     // (What is not there reads as nought, in a format of the kind the program declares.)
-    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26];
+    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26, 87];
     let depth_input = depth.map(|(resource, format)| Input { resource, format });
     let slots: [Option<Input<'_>>; INPUTS] = [
         Some(inputs[0]),
@@ -748,6 +754,7 @@ pub(crate) fn record(
         Some(colour),
         extra.haze.map(|h| h.0),
         extra.light,
+        extra.films,
     ];
     // SAFETY: an open list of ours; views of live textures in a heap no
     // frame in flight reads (taken in turn); the inputs are in shader
@@ -851,7 +858,7 @@ mod tests {
     fn a_scene_says_how_near_a_mirrored_place_is() {
         assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
-        assert_eq!(["on", "walls", "off", "1"].map(calm_mirrors), [Some(0x300), Some(0x100), Some(0), None]);
+        assert_eq!(["on", "walls", "below", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0), None]);
     }
 
     #[test]

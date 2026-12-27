@@ -27,6 +27,9 @@ const ULTRA_RESOLVE: u64 = 0x4031c6c05fa7ec48;
 const WATER_RAYS: [u64; 2] = [0x049459e0c78e0d50, 0x11276d0c8bbe180a];
 const WATER_RESOLVE: u64 = 0x441c0b3940ddfa2d;
 const GLASS_RESOLVE: u64 = 0x1069ceb574bc92ca;
+/// `CS_GenerateMaterialMasks`, which says for each pixel by what normal and what roughness its reflection is traced: those of the film of water or the
+/// varnish on a surface where there is one, which the G-buffer's normals know nothing of. (`shaders/replace/f0c91b4d2578f5bf.compute.hlsl`, `outSpecNR`.)
+const MATERIAL_MASKS: u64 = 0xf0c91b4d2578f5bf;
 
 /// The programs that read a word of ours: the number of it among the words the engine hands them, and
 /// whether it counts where a reflection stands for several pixels too. There the resolves go on mixing
@@ -100,7 +103,7 @@ fn own_rays() -> bool {
 /// What is noted of a program: views of its tables, by the root parameter and the 32-byte record in it.
 #[inline]
 pub(crate) fn notes(program: u64) -> bool {
-    matches!(program, RESOLVE | ULTRA_RESOLVE | WATER_RESOLVE | GLASS_RESOLVE | super::clear_air::PROGRAM) || WATER_RAYS.contains(&program)
+    matches!(program, RESOLVE | ULTRA_RESOLVE | MATERIAL_MASKS | WATER_RESOLVE | GLASS_RESOLVE | super::clear_air::PROGRAM) || WATER_RAYS.contains(&program)
 }
 
 /// How [`noted`] looks at what a program is given.
@@ -145,12 +148,13 @@ struct Glass {
 
 struct Notes {
     hit: Option<Noted<Hit>>,
+    films: Option<Noted<Weak<Tex>>>,
     water: Option<Noted<Water>>,
     water_rays: Option<Noted<Weak<Tex>>>,
     glass: Option<Noted<Glass>>,
 }
 
-const NOTHING: Notes = Notes { hit: None, water: None, water_rays: None, glass: None };
+const NOTHING: Notes = Notes { hit: None, films: None, water: None, water_rays: None, glass: None };
 static NOTES: Mutex<Notes> = Mutex::new(NOTHING);
 /// How many frames a noted pass stays good for.
 pub(super) const FRESH: u64 = 2;
@@ -186,6 +190,10 @@ pub(crate) fn noted(program: u64, given: &mut dyn Given, frame: u64) {
             let Some(tex) = given.texture(1, 5) else { return };
             let of = Hit { size: size(&tex), tex: weak(tex), mirror: true, light: given.texture(1, 6).map(weak) };
             notes_of().hit = Some(Noted { frame, of });
+        }
+        MATERIAL_MASKS => {
+            let Some(tex) = given.texture(1, 3) else { return };
+            notes_of().films = Some(Noted { frame, of: weak(tex) });
         }
         super::clear_air::PROGRAM => super::clear_air::noted(given, frame),
         WATER_RESOLVE => {
@@ -227,6 +235,7 @@ fn view_format(format: u32, casts: &[u32], reads: Reads) -> Option<u32> {
     let want = match (reads, format) {
         (Reads::Bytes { srgb: true }, 27 | 29) => 29,
         (Reads::Bytes { .. }, 27..=29) => 28,
+        (Reads::Bytes { srgb: false }, 87 | 90 | 91) => 87,
         (Reads::Depth, 19 | 20) => 21,
         (Reads::Depth, 39..=41) => 41,
         (Reads::Depth, 44 | 45) => 46,
@@ -297,6 +306,8 @@ pub(crate) struct Found {
     pub(crate) mirror: bool,
     /// What the rays brought, a pixel each, with a snapshot of the same size.
     pub(crate) light: Option<Read>,
+    /// The normal and the roughness of what mirrors at each pixel, as the rays were sent by them.
+    pub(crate) films: Option<Read>,
     pub(crate) vectors: Option<Read>,
     pub(crate) water: Option<(Read, Read, Read)>,
     pub(crate) water_rays: Option<Read>,
@@ -311,7 +322,7 @@ impl Found {
     /// The textures to be made readable for the decode, besides the upscaler's own.
     pub(crate) fn textures(&self) -> Vec<Arc<Tex>> {
         let mut all: Vec<Arc<Tex>> = Vec::new();
-        for r in [&self.hit, &self.light, &self.vectors, &self.water_rays, &self.glass_rays] {
+        for r in [&self.hit, &self.light, &self.films, &self.vectors, &self.water_rays, &self.glass_rays] {
             if let Some(r) = r {
                 all.push(r.tex.clone());
             }
@@ -381,8 +392,9 @@ pub(crate) fn find(render: [u32; 2], motion: &Arc<Tex>, now: u64) -> Found {
         g_rays = g.of.rays.as_ref().and_then(|r| Read::of(r, Reads::Word)).filter(|r| size(&r.tex) == of);
         glass = Some((layer, distance));
     }
+    let films = notes.films.as_ref().filter(|f| fresh(f, now)).and_then(|f| Read::of(&f.of, Reads::Bytes { srgb: false })).filter(|r| r.covers(render));
     let vectors = Read::of(&Arc::downgrade(motion), Reads::Floats).filter(|r| r.covers(render));
-    Found { hit, hit_size, mirror, light, vectors, water: w_surface, water_rays: w_rays, glass, glass_rays: g_rays, bias, haze: super::clear_air::find(now) }
+    Found { hit, hit_size, mirror, light, films, vectors, water: w_surface, water_rays: w_rays, glass, glass_rays: g_rays, bias, haze: super::clear_air::find(now) }
 }
 
 // ---- The specular motion vectors' camera -----------------------------------------------------------------------------------------------
@@ -483,6 +495,8 @@ mod tests {
         assert_eq!(view_format(27, &[28], Reads::Bytes { srgb: false }), Some(28));
         assert_eq!(view_format(28, &[], Reads::Bytes { srgb: false }), Some(28));
         assert_eq!(view_format(29, &[], Reads::Bytes { srgb: true }), Some(29));
+        // (What the title sends its rays by is in this one.)
+        assert_eq!(view_format(87, &[], Reads::Bytes { srgb: false }), Some(87));
         assert_eq!(view_format(34, &[], Reads::Pair), Some(34));
         assert_eq!(view_format(33, &[34], Reads::Pair), Some(34));
         assert_eq!(view_format(42, &[], Reads::Word), Some(42));
