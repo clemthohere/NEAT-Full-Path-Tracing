@@ -1,0 +1,64 @@
+# Steps in the shadows of dim rooms (Clem, 27 December, the motel's bathroom): rows of thin lines beside every edge, on smooth walls and beside the
+# player. Whose are they? One picture with each part of the light taken away or made another way, the world standing still. Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+freeze on
+ready 60
+wait 6
+shot a-asis
+set ray_reconstruction off
+wait 6
+shot a-no-rr
+set ray_reconstruction on
+set rt_local_shadows off
+wait 6
+shot a-lamp-maps
+set rt_local_shadows high
+set reflection_rays game
+wait 6
+shot a-game-rays
+set reflection_rays full
+set ssro_sample_count 1
+wait 6
+shot a-ssro1
+set ssro_sample_count 8
+wait 6
+shot a-ssro8
+set path_tracing normal
+ready 60
+wait 8
+shot a-paths
+set path_tracing off
+wait 3
+set global_illumination_quality low
+wait 8
+shot a-gi-low
+set global_illumination_quality ultra
+wait 8
+shot a-gi-ultra
+set global_illumination_quality high
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 8
+shot room
+freeze off
+player show
+go bath -5371.90 3484.60 65.85 178
+wait 6
+freeze on
+wait 5
+shot player
+set ray_reconstruction off
+wait 6
+shot player-no-rr
+set ray_reconstruction on
+set path_tracing normal
+ready 60
+wait 8
+shot player-paths

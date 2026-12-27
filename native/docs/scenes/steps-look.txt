@@ -1,0 +1,13 @@
+# The bathroom of steps.txt once, for LARP_PC_RENDER_LOOK (the occlusion's and the rooms' light's textures, whole).
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+freeze on
+ready 60
+wait 6
+shot look
