@@ -239,7 +239,7 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // the tick they were seen at (16).
 #define OFF_SILH 9792u
 #define MARK(k) { uint at_; world.InterlockedAdd(OFF_PATH + 128u, 1u, at_); world.Store(OFF_PATH + 132u + (at_ & 63u) * 4u, (world.Load(0) << 8) | (k)); }
-// What the lamps are like, for the log: 16 counts, 12 lamps of 32 bytes.
+// What the lamps are like, for the log: 2 counts, and at 16 the near ones by why they throw no shadow (32).
 #define OFF_LOOK 9856u
 // One bit for each number of a material met that no rule is known for (16 x 32).
 #define OFF_UNKNOWN 10304u

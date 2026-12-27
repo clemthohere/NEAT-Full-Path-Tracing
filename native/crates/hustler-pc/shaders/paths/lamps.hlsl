@@ -34,7 +34,7 @@ void lampsBegin()
     world.Store4(OFF_MASK, 0);
     world.Store4(OFF_MASK + 16, 0);
     world.Store(76, 0);
-    [unroll] for (uint i = 0; i < 28; i++) world.Store4(OFF_LOOK + i * 16u, 0);
+    [unroll] for (uint i = 0; i < 9; i++) world.Store4(OFF_LOOK + i * 16u, 0);
 }
 
 // Union of the light masks of every cell of the title's world light grid.
@@ -154,17 +154,17 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     world.Store4(clip + 192u, uint4(seen, ((lightWord(at + 84) >> 9) & 255u) | (((w16 >> 18) & 15u) << 8), lightWord(at + 116), lightWord(at + 120)));
     [loop] for (uint k = 0; k < planes; k++)
         world.Store4(clip + 16u + k * 16u, uint4(lightWord(at + 160u + k * 32u), lightWord(at + 164u + k * 32u), lightWord(at + 168u + k * 32u), lightWord(at + 172u + k * 32u)));
-    [unroll] for (uint f = 0; f < 11u; f++)
-        if (w24 & (0x20000u << f)) world.InterlockedAdd(OFF_LOOK + f * 4u, 1u);
-    if (w72 & 1023u) world.InterlockedAdd(OFF_LOOK + 44u, 1u);
-    if (keep) world.InterlockedAdd(OFF_LOOK + 48u, 1u);
-    if (bounce <= 0.0) world.InterlockedAdd(OFF_LOOK + 52u, 1u);
-    if (!(lightWord(at + 96) >> 24)) world.InterlockedAdd(OFF_LOOK + 56u, 1u);
-    if (type == 3u) world.InterlockedAdd(OFF_LOOK + 60u, 1u);
-    if (slot < 12u)
+    // For the log. A lamp near the camera throws no shadow without these passes if it has no number among those
+    // whose shadows the title works out (1), or no mark of one that throws any (2) or whose are traced (4), or if
+    // its shadows are to take nothing away (8). (16: its rays go through a structure of its own.)
+    if (w24 & 0x20000u) world.InterlockedAdd(OFF_LOOK, 1u);
+    if (w24 & 0x4000000u) world.InterlockedAdd(OFF_LOOK + 4u, 1u);
+    if (dot(pos, pos) < 400.0)
     {
-        world.Store4(OFF_LOOK + 64u + slot * 32u, uint4(type | (w24 & 0xffff0000u & 0x3fffffffu), asuint(a), asuint(b), asuint(power)));
-        world.Store4(OFF_LOOK + 80u + slot * 32u, uint4(asuint(f16tof32(w72 >> 16)), asuint(bounce), w72 & 1023u, asuint(length(pos))));
+        uint why = ((lightWord(at + 84) & 511u) == 511u ? 1u : 0u) | ((w24 & 0x10000000u) ? 0u : 2u)
+                 | ((lightWord(at + 108) & 0x200000u) ? 0u : 4u) | ((lightWord(at + 96) >> 24) ? 0u : 8u)
+                 | ((lightWord(at + 96) & 0xffffffu) ? 16u : 0u);
+        world.InterlockedAdd(OFF_LOOK + 16u + why * 4u, 1u);
     }
 }
 

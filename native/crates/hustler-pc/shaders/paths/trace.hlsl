@@ -431,7 +431,11 @@ bool inShell(bool front, float t, uint record) { return t < SHELL && fromBehind(
 // A simplified tree is there twice: solid, for the light that bounces, and as a card with its picture
 // as the sun sees it, for the sun's rays alone.
 // (What the title's own rays to the sun and to its lamps meet, and no more: only its probes' structure has the
-// blocks that stand in windows and doors, 0x08, which keep what bounces out of rooms, and its water, 0x10.)
+// blocks that stand in windows and doors, 0x08, which keep what bounces out of rooms, and its water, 0x10.
+// The masks of the title's near rays, 0xD5 and 0xE5, have 0x01 and 0x04 too: solid shells of people's hair around
+// their heads, and small things. But its near structure for shadows holds none of the first, and of the second
+// hardly any: 0 of 80 within 100 m, at another place 6 of 66. In ours they would throw shadows that
+// the title's picture has not.)
 #define SUN_SEES 0xA0u
 #define LAMP_SEES 0xC0u
 float silhouette(uint instance, float3 p);
