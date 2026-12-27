@@ -135,3 +135,19 @@ void paint(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+#ifdef CLOTH
+// What the title's own gather goes by for light that comes through cloth of its kind 19, for "throughCloth".
+ByteAddressBuffer envBuf : register(t130, space1);
+ByteAddressBuffer softBuf : register(t2, space2);
+[numthreads(1, 1, 1)]
+void cloth()
+{
+    uint from = ((ud[1].w >> 26) & 3u) << 2;
+    [unroll] for (uint i = 0; i < 2u; i++)
+    {
+        uint at = from + envBuf.Load(srvBias(2) + 1504u + 4u * i) * 48u;
+        world.Store4(OFF_CLOTH + 32u * i, uint4(asuint(asfloat(softBuf.Load3(at + 16u)) * 0.001), 0u));
+        world.Store4(OFF_CLOTH + 32u * i + 16u, uint4(softBuf.Load3(at + 36u), 0u));
+    }
+}
+#endif
