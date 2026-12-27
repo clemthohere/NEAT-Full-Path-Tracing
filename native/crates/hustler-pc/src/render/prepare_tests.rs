@@ -58,6 +58,12 @@ fn nothing_is_missing_only_for_what_was_looked_at() {
 }
 
 #[test]
+fn a_few_that_cannot_be_do_not_keep_what_is_old() {
+    assert!(few(0, 0) && few(6, 99_168) && few(991, 99_168));
+    assert!(!few(992, 99_168) && !few(1, 99));
+}
+
+#[test]
 fn both_see_the_same_sheet() {
     let one = Shared::new().unwrap();
     // (The other process has a handle of its own for the same memory.)
