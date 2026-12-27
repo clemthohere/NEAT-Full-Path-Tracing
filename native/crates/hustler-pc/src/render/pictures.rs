@@ -107,6 +107,23 @@ pub(super) fn film_list(to: u64, instances: &[u8]) {
     }
 }
 
+/// What else is told between a film's lists, where a list says the address it is for: up to eight words of 64 bits.
+#[derive(Clone, Copy)]
+pub(super) enum Note {
+    /// Lists are recorded: in which of the rays' frames, where the materials' records are and how many, by their view, and by the engine's own word.
+    Records = 1,
+    /// A leaf that moves did not have the records its micromaps are of: its entry, structure, record, the frame of the rays, and how often by now.
+    Others = 2,
+    /// The sun's rays are recorded: the frame of the rays, where they look for the records, and in which slot.
+    Sun = 3,
+}
+
+pub(super) fn film_note(note: Note, words: &[u64]) {
+    let mut all = [0u64; 8];
+    all.iter_mut().zip(words).for_each(|(to, word)| *to = *word);
+    film_list(note as u64, &all.map(u64::to_le_bytes).concat());
+}
+
 /// Frame `n`: `picture` gives its size and its texels (red, green, blue), or why there is none of it.
 pub(super) fn give(n: u64, picture: impl FnOnce() -> Result<([u32; 2], Vec<u8>), String> + Send + 'static) {
     // (Which place it has in each.)
@@ -292,6 +309,7 @@ mod tests {
         let from = film(&path, 3);
         assert!(filming() && wanted(from) && only_films(from));
         film_list(0x1234, &[7; 64]);
+        film_note(Note::Sun, &[1, 2, 3]);
         for n in 0..3u8 {
             // (The first ones take the longest.)
             give(from + u64::from(n), move || {
@@ -307,7 +325,8 @@ mod tests {
         let two = Film { frames: vec![Some(vec![1, 1, 1, 2, 2, 2]), Some(vec![3, 3, 3, 4, 4, 4])], size: [1, 2], lists: Vec::new() };
         assert_eq!(row_by_row(two), ([1, 4], vec![1, 1, 1, 3, 3, 3, 2, 2, 2, 4, 4, 4]));
         let lists = std::fs::read(path.with_extension("rays")).unwrap();
-        assert_eq!((lists.len(), &lists[8..24], &lists[24..]), (88, &[0x1234u64.to_le_bytes(), 64u64.to_le_bytes()].concat()[..], &[7; 64][..]));
+        assert_eq!((lists.len(), &lists[8..24], &lists[24..88]), (2 * 88, &[0x1234u64.to_le_bytes(), 64u64.to_le_bytes()].concat()[..], &[7; 64][..]));
+        assert_eq!(&lists[96..144], [3u64, 64, 1, 2, 3, 0].map(u64::to_le_bytes).concat());
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(halved([3, 2], &[0, 10, 20, 4, 10, 20, 99, 99, 99, 0, 10, 20, 5, 11, 21, 99, 99, 99]), ([1, 1], vec![2, 10, 20]));
     }

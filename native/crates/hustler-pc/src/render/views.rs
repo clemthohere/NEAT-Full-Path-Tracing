@@ -772,9 +772,15 @@ impl Views {
         true
     }
 
-    /// Where the records of the materials rays hit are ([`super::micromaps`]): the title's address, and how many. (Nothing else the title has is read in
-    /// entries as long as those.)
+    /// Where the records of the materials rays hit are ([`super::micromaps`]): the title's address, and how many. Those the engine wrote last, if it is
+    /// known ([`super::written::rows`]): the numbers of the lists of instances that are recorded now are of these.
     pub(crate) fn records(&self) -> Option<(u64, u64)> {
+        super::written::rows().or_else(|| self.shown_records())
+    }
+
+    /// The same as a view showed them last. (Nothing else the title has is read in entries as long as those.) In a frame whose view is written behind
+    /// its lists of instances these are the ones of the frame before.
+    pub(crate) fn shown_records(&self) -> Option<(u64, u64)> {
         let r = self.records.load(Relaxed);
         (r != 0).then_some((r & (1 << 48) - 1, r >> 48))
     }
