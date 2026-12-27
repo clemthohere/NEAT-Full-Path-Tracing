@@ -29,6 +29,8 @@ struct Opt {
     env: Option<f64>,
     /// What it is where nobody says anything ([`usual`]): the engine's own value as its first settings have it, or a better one.
     own: Option<f64>,
+    /// What went into the engine's first settings (inside, none: they were left as they are), of an option that only counts from the next start on.
+    begun: Option<Option<f64>>,
 }
 
 impl Opt {
@@ -122,7 +124,7 @@ fn environment(of: &Setting) -> Option<f64> {
 
 /// The options as `file` has them. Of a key that stands there twice the last value counts that is one.
 fn options(path: &Path, file: &file::File) -> Vec<Opt> {
-    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None }).collect();
+    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None, begun: None }).collect();
     for line in file.strays() {
         tracing::warn!("settings: {} line {line}: no `key = value`", path.display());
     }
@@ -700,7 +702,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
         CHANGED.store(true, Release);
     }
     // (Told with the lock let go: a preset's tell chooses its bundle's settings, which take it again.)
-    let told = Opt { def, pick: o.pick, env: o.env, own: o.own };
+    let told = Opt { def, pick: o.pick, env: o.env, own: o.own, begun: o.begun };
     let path = s.path.clone();
     drop(guard);
     if matches!(def.target, Target::FrameGenerator | Target::FrameGeneration) && crate::render::skodar::asked() && !crate::render::skodar::ready() {
@@ -841,6 +843,8 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
             let usual = usual(o.def.key, was, card);
             let own = *o.own.get_or_insert(usual);
             let now = o.value().or_else(|| at_distance(o.def.key, own, scale?)).or_else(|| (usual != was).then_some(usual));
+            // (The player may have chosen another one meanwhile: that is for the next start, whatever else changes now.)
+            let now = if matches!(o.def.when, When::Start(_)) { *o.begun.get_or_insert(now) } else { now };
             if let Some(v) = now {
                 block.takes(o.def.target, v);
                 ours.push(format!("{} = {} (it had {})", o.def.key, o.text(v), o.text(was)));
@@ -1159,6 +1163,28 @@ mod tests {
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
         }
         assert_eq!([(2560, 1600), (3440, 1440), (1680, 1050), (800, 600)].map(|(w, h)| listed(w, h)), [(2560, 1440), (2560, 1440), (1664, 936), (1280, 720)]);
+    }
+
+    #[test]
+    fn what_counts_from_the_next_start_on_does_not_come_in_with_another_change() {
+        let mut bytes = vec![0u8; BLOCK_SIZE];
+        let block = Block(bytes.as_mut_ptr());
+        let of = |key: &str| setting(key).target;
+        for (text, begins) in [("reflection_quality = high\n", 2.0), ("", 1.0)] {
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(text), output: None, changed: Vec::new() };
+            // SAFETY: a block of this test's.
+            let apply = |s: &mut State| unsafe {
+                block.takes(of("reflection_quality"), 1.0);
+                block.takes(of("particle_quality"), 1.0);
+                applying(s, block);
+                ["reflection_quality", "particle_quality"].map(|key| block.has(of(key)).unwrap())
+            };
+            assert_eq!(apply(&mut s), [begins, 1.0], "{text}");
+            for key in ["reflection_quality", "particle_quality"] {
+                opt(&mut s.opts, key).pick = choice(setting(key), "low").unwrap();
+            }
+            assert_eq!(apply(&mut s), [begins, 0.0], "{text}");
+        }
     }
 
     #[test]
