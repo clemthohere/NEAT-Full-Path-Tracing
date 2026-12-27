@@ -1676,7 +1676,7 @@ fn rr_dispatches(
                 reactive,
                 transparency,
                 // (Path traced light is as noisy where it is bright as elsewhere: not past the denoiser for that.)
-                input.color_tex.as_ref().filter(|_| stuff.paths.is_none()).map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format }),
+                input.color_tex.as_ref().filter(|_| stuff.paths.is_none() && super::rrmask::keeps_glints()).map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format }),
                 &mask.resource,
                 input.render,
             ) {
