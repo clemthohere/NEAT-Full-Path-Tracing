@@ -311,6 +311,7 @@ fn item(o: &settings::Shown) -> Item {
     let late = match o.def.target {
         // (Beer RR chooses DLSS too.)
         Target::Upscaler | Target::BeerRr => render::dlss::comes_late(),
+        Target::FrameGeneration | Target::FrameGenerator => render::skodar::comes_late(),
         _ => false,
     };
     // (What is chosen but cannot be yet says why.)
@@ -564,6 +565,7 @@ mod tests {
         // (The engine makes its pictures anew for DLSS, but not if that was not there when the game began.)
         assert!(of("upscaler", false).is_some_and(|said| said != NEXT_START));
         assert_eq!(of("upscaler", true), Some(NEXT_START));
+        assert_eq!([false, true].map(|late| of("frame_generation", late)), [None, Some(NEXT_START)]);
     }
 
     #[test]

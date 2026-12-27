@@ -705,7 +705,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
     let told = Opt { def, pick: o.pick, env: o.env, own: o.own, begun: o.begun };
     let path = s.path.clone();
     drop(guard);
-    if matches!(def.target, Target::FrameGenerator | Target::FrameGeneration) && crate::render::skodar::asked() && !crate::render::skodar::ready() {
+    if matches!(def.target, Target::FrameGenerator | Target::FrameGeneration) && crate::render::skodar::asked() && !crate::render::skodar::capturing() {
         tracing::info!(
             "settings: DLSS frame generation: Streamline must go in before the graphics device is made, so this takes effect at the next start"
         );

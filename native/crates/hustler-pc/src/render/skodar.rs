@@ -145,6 +145,17 @@ pub(crate) fn capturing() -> bool {
     at_start()
 }
 
+/// Pictures are asked for of another generator than this run can have: Streamline went in before the device, or did not
+/// ([`AT_START`]). They come from the next start on.
+pub(crate) fn comes_late() -> bool {
+    late(crate::settings::wanted(Target::FrameGenerator), wanted_count(), at_start())
+}
+
+fn late(generator: Option<f64>, count: u32, at_start: bool) -> bool {
+    let theirs = generator == Some(super::xess::GENERATOR_XESS);
+    count > 0 && if at_start { theirs } else { ours(generator, count) }
+}
+
 /// The folder of Streamline's files.
 fn folder() -> PathBuf {
     for name in ["LARP_SKODAR_PATH", "LARP_STREAMLINE_PATH", "LARP_STREAMLINE_DIR"] {
@@ -1583,6 +1594,15 @@ mod tests {
             assert_eq!(ours(None, count), count > 0);
             assert!(!ours(Some(crate::render::xess::GENERATOR_XESS), count) && !ours(Some(2.0), count));
         }
+    }
+
+    #[test]
+    fn a_generator_that_was_not_there_at_the_start_comes_with_the_next_one() {
+        let xess = Some(crate::render::xess::GENERATOR_XESS);
+        for dlss in [None, Some(GENERATOR_DLSS), Some(GENERATOR_SKODAR)] {
+            assert!(late(dlss, 1, false) && !late(dlss, 1, true) && !late(dlss, 0, false), "{dlss:?}");
+        }
+        assert!(late(xess, 1, true) && !late(xess, 1, false) && !late(xess, 0, true));
     }
 
     #[test]
