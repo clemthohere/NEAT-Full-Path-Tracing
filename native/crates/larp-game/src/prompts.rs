@@ -209,6 +209,11 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
         0x60..=0x69 => [
             "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9",
         ][usize::from(virtual_key - 0x60)],
+        0x6A => "Num*",
+        0x6B => "Num+",
+        0x6D => "Num-",
+        0x6E => "Num.",
+        0x6F => "Num/",
         0x70 => "F1",
         0x71 => "F2",
         0x72 => "F3",
@@ -221,6 +226,19 @@ fn key_label(virtual_key: u8) -> Option<&'static str> {
         0x79 => "F10",
         0x7A => "F11",
         0x7B => "F12",
+        // By the names `bindings.ini` has for them, the US keyboard's signs. The small ones as words: a sign alone is drawn as tall as a letter, and
+        // that makes a block of a dot and a bar of a quote.
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => "Comma",
+        0xBD => "Minus",
+        0xBE => "Period",
+        0xBF => "/",
+        0xC0 => "Grave",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "Quote",
         b'0'..=b'9' => {
             let at = usize::from(virtual_key - b'0');
             DIGITS.get(at..=at)?
@@ -1639,6 +1657,14 @@ mod tests {
         assert_eq!(key_label(b'Q'), Some("Q"));
         assert_eq!(key_label(0x70), Some("F1"));
         assert_eq!(key_label(0xFF), None);
+    }
+
+    #[test]
+    fn signs_have_a_label_too() {
+        // The punctuation keys `bindings.ini` has names for, and the number pad's.
+        let signs = (0xBA..=0xC0).chain(0xDB..=0xDE).chain([0x6A, 0x6B, 0x6D, 0x6E, 0x6F]);
+        let labels: Vec<_> = signs.map(|vk| key_label(vk).unwrap_or("none")).collect();
+        assert_eq!(labels.join(" "), "; = Comma Minus Period / Grave [ \\ ] Quote Num* Num+ Num- Num. Num/");
     }
 
     #[test]
