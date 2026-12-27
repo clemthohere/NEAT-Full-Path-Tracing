@@ -691,6 +691,9 @@ functions of both kinds of contexts), `shaders/rays.hlsl`.
   there should be none.
 * **Addresses as numbers.** The 13 programs that trace also read their structure's address (they compare it to tell what a hit is in). The word
   comes out of the same view (`Source::Address`).
+  With path traced light the list of the probes' near structure gets more behind its own: what the structure of the engine's rays to its lamps has within
+  some 35 m and it has not, skirting boards, thresholds and the like, some 500 things in a motel's room (`more` of `rays.hlsl`, `Recorder::completed`). A
+  thing is known by where it stands, to the last bit; how finely it is made differs. If there is no room for them the log says so and all is as before.
 
 * **What an update needs** is remembered with the structure instead of asked of the driver again (some 320 updates a frame in the city). The line
   "structures" in the log says how long the recording threads took for them, and how much of that was the list's calls.

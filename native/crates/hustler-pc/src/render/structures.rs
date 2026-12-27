@@ -59,8 +59,13 @@ struct Run {
     beside: u64,
     /// The materials' records, if it reads them.
     records: u64,
+    /// The other list of instances, if it reads one.
+    known: u64,
     groups: u32,
 }
+
+/// The most instances that may come into a structure from another (`shaders/rays.hlsl`).
+const MORE: u32 = 2048;
 
 /// Geometry that is kept for later ([`super::super::micromaps`]): from where, to where in their memory, and how much.
 struct Keep {
@@ -231,15 +236,17 @@ impl Recorder {
             let r = self.shared();
             let mut batch = Batch::default();
             let since = Instant::now();
+            let completed = self.completed(jobs);
             for job in jobs {
-                if let Err(why) = self.prepare(&mut batch, job) {
+                let more = completed.filter(|&(to, _)| to == job.to).map(|(_, more)| more);
+                if let Err(why) = self.prepare(&mut batch, job, more) {
                     r.why(&why);
                     // Rays may come to it nevertheless: then there is nothing in it.
                     if let Some((room, None)) = r.rays.at(job.to)
                         && room >= r.rays.least
                         && job.of.count != 0
                     {
-                        let _ = self.prepare(&mut batch, &Job { of: Inputs::of_nothing(), to: job.to, again: false, size_to: 0, of_file: false });
+                        let _ = self.prepare(&mut batch, &Job { of: Inputs::of_nothing(), to: job.to, again: false, size_to: 0, of_file: false }, None);
                     }
                 }
             }
@@ -277,6 +284,20 @@ impl Recorder {
                 self.write_down(pipe, &format!("structures {}", what.join(", ")), None, None, None);
             }
         }
+    }
+
+    /// Which of the structures gets the instances of another besides its own ([`paths::completed`]), if there is room for them.
+    fn completed(&self, jobs: &[Job]) -> Option<(u64, Inputs)> {
+        let [near, more] = paths::completed()?;
+        let job = |to: u64| jobs.iter().find(|j| j.to == to && j.of.kind == TOP && j.of.count != 0);
+        let (first, second) = (job(near)?, job(more)?);
+        let r = self.shared();
+        let both = first.of.and(second.of.count);
+        if second.of.count > MORE || r.rays.at(near).is_none_or(|(room, _)| r.rays.sizes(&both, &[])[0] > room) {
+            r.why("things the lamps' rays meet, for which the probes' structure has no room");
+            return None;
+        }
+        Some((near, second.of))
     }
 
     /// Keeps all that rays can hit for files beside the frame's list, if it is wanted ([`listing::rays`]).
@@ -335,8 +356,9 @@ impl Recorder {
         b.va + at
     }
 
-    /// Adds a job to those that can run beside each other. What is in the way of it runs first.
-    unsafe fn prepare(&mut self, batch: &mut Batch, job: &Job) -> Result<(), String> {
+    /// Adds a job to those that can run beside each other. What is in the way of it runs first. (`more`: the instances of another structure, which come
+    /// into this one behind its own.)
+    unsafe fn prepare(&mut self, batch: &mut Batch, job: &Job, more: Option<Inputs>) -> Result<(), String> {
         let r = self.shared();
         let all = &r.rays;
         let top = job.of.kind == TOP;
@@ -352,13 +374,15 @@ impl Recorder {
             });
             WHY
         })?;
+        let more = more.map(|m| (self.on_card(m.at, 64 * u64::from(m.count)), m.count)).filter(|m| m.0 != 0);
+        let of = job.of.and(more.map_or(0, |m| m.1));
         let sum = job.of.sum(&geometries);
         let again = job.again && before.is_some_and(|b| b.sum == sum && b.flags & ALLOW_UPDATE != 0);
         let sizes = match before {
             // (With the same sum it is made of the same: the driver says the same, too.)
             Some(b) if again && tape::on() => b.sizes,
             // (Asked now: what the engine was told once may have been for fewer instances.)
-            _ => all.sizes(&job.of, &geometries),
+            _ => all.sizes(&of, &geometries),
         };
         if !again && sizes[0] > room {
             return Err("a structure that takes more than its memory".into());
@@ -394,16 +418,16 @@ impl Recorder {
         let stays = |entry: &u32| again || before.is_some_and(|b| b.sum == sum) && all.micromaps().is_some_and(|m| m.stays(*entry, &geometries));
         let moves = if top { None } else { all.leaf_of(job.to).filter(stays) };
         let of_double = moves.zip(all.micromaps()).map_or(0, |(entry, m)| m.notes(entry).next_multiple_of(256));
-        let descriptions = if top { 64 * u64::from(job.of.count) } else { 0 };
+        let descriptions = if top { 64 * u64::from(of.count) } else { 0 };
         let needs = notes + of_double + 512 + descriptions + geometries.iter().map(|g| g.unpacked().iter().sum::<u64>()).sum::<u64>();
         // SAFETY: the caller's.
         unsafe { self.make_room(batch, needs, job.to) }?;
-        let mut build = Build { to: job.to, of: job.of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None, double: None };
+        let mut build = Build { to: job.to, of, again, instances, geometries: Vec::with_capacity(geometries.len()), notes: 0, size: None, double: None };
         let triangles: u32 = geometries.iter().map(Geometry::triangles).sum();
         // (The word behind the triangles is the entry of the leaves.)
-        let kept = if top { 4 * u64::from(job.of.count) } else { 4 * (geometries.len() as u64 + 3) + 4 * u64::from(triangles) };
+        let kept = if top { 4 * u64::from(of.count) } else { 4 * (geometries.len() as u64 + 3) + 4 * u64::from(triangles) };
         let leafy = geometries.iter().filter(|g| !g.solid()).map(Geometry::triangles).sum();
-        let is = Built { flags: job.of.wanted(), sum, sizes, small: again && before.is_some_and(|b| b.small), of: [job.of.count, triangles, leafy], file: job.of_file };
+        let is = Built { flags: job.of.wanted(), sum, sizes, small: again && before.is_some_and(|b| b.small), of: [of.count, triangles, leafy], file: job.of_file };
         // SAFETY: the caller's.
         let leaf = all.micromaps().filter(|_| !top && !again && moves.is_none()).and_then(|m| unsafe { m.wants(&job.of, &geometries) });
         let entry = moves.or(leaf.as_ref().map(|l| l.entry));
@@ -418,7 +442,7 @@ impl Recorder {
                 let (from, at) = split(numbers_at);
                 let end = self.end_of(g.numbers_at(), at);
                 let words = Given::new(&[&[g.triangles(), at, end, g.counts().1, u32::from(g.turned())]]);
-                batch.unpacking.push(Run { step: Step::Triangles, words, from: [from; 2], to, beside: 0, records: 0, groups: g.triangles().div_ceil(THREADS * TRIANGLES_A_THREAD) });
+                batch.unpacking.push(Run { step: Step::Triangles, words, from: [from; 2], to, beside: 0, records: 0, known: 0, groups: g.triangles().div_ceil(THREADS * TRIANGLES_A_THREAD) });
                 numbers_at = to;
             } else if g.turned() {
                 r.why("a geometry whose triangles are turned and not packed");
@@ -428,7 +452,7 @@ impl Recorder {
                 let (from, at) = split(corners_at - SMALL_HEAD);
                 let end = self.end_of(g.corners_at() - SMALL_HEAD, at);
                 let words = Given::new(&[&[g.counts().1, at, end, g.stride() as u32, 0]]);
-                batch.unpacking.push(Run { step: Step::Corners, words, from: [from; 2], to, beside: 0, records: 0, groups: g.counts().1.div_ceil(THREADS) });
+                batch.unpacking.push(Run { step: Step::Corners, words, from: [from; 2], to, beside: 0, records: 0, known: 0, groups: g.counts().1.div_ceil(THREADS) });
                 corners_at = to;
             }
             // (Rows of four floats, in the record itself.)
@@ -477,7 +501,7 @@ impl Recorder {
                 ]);
                 let of_nothing = r.nothing.va;
                 let from = [if from == 0 { of_nothing } else { from }, if others == 0 { of_nothing } else { others }];
-                batch.beside.push(Run { step: Step::Positions, words, from, to: all.pool(), beside: 0, records: 0, groups: here.div_ceil(THREADS).max(1) });
+                batch.beside.push(Run { step: Step::Positions, words, from, to: all.pool(), beside: 0, records: 0, known: 0, groups: here.div_ceil(THREADS).max(1) });
             }
             first += g.triangles();
         }
@@ -490,10 +514,17 @@ impl Recorder {
             let (records, records_at) = split(if address != 0 && all.micromaps().is_some() { self.on_card(address, bytes) } else { 0 });
             let bytes = if records != 0 { bytes.min(r.space.room(r.space.title_address(address))) as u32 } else { 0 };
             let leaves = all.micromaps().map_or(0, |m| m.list().1);
-            let words = Given::new(&[&[job.of.count, at, place, low, high, entries], &[leaves, records_at, records_at + bytes]]);
+            let of_leaves = [leaves, records_at, records_at + bytes];
+            let words = Given::new(&[&[job.of.count, at, place, low, high, entries], &of_leaves, &[0, 0]]);
             let beside = self.bench(descriptions);
             build.instances = beside;
-            batch.unpacking.push(Run { step: Step::Instances, words, from: [from, table], to: all.pool(), beside, records, groups: job.of.count.div_ceil(THREADS) });
+            let run = Run { step: Step::Instances, words, from: [from, table], to: all.pool(), beside, records, known: 0, groups: job.of.count.div_ceil(THREADS) };
+            if let Some((second, count)) = more {
+                let ((known, known_at), (from, at)) = ((from, at), split(second));
+                let words = Given::new(&[&[count, at, place, low, high, entries], &of_leaves, &[job.of.count, known_at]]);
+                batch.unpacking.push(Run { step: Step::More, words, from: [from, table], known, groups: 1, ..run });
+            }
+            batch.unpacking.push(run);
         }
         build.notes = self.bench(notes);
         build.double = double.map(|d| (d, self.bench(of_double)));
@@ -505,7 +536,7 @@ impl Recorder {
         let c = &all.counts;
         if top {
             c.of_instances.fetch_add(1, Relaxed);
-            c.instances.fetch_add(job.of.count.into(), Relaxed);
+            c.instances.fetch_add(of.count.into(), Relaxed);
         } else {
             if again { &c.updated } else { &c.built }.fetch_add(1, Relaxed);
             c.anew.fetch_add(u64::from(job.again && !again), Relaxed);
@@ -631,7 +662,7 @@ impl Batch {
         let since = Instant::now();
         // SAFETY: the caller's; programs of ours, whose root signature has these parameters.
         unsafe {
-            // (The three that only the last program uses are always something.)
+            // (Those that only the programs for instances use are always something.)
             let (nothing, _) = rays.places();
             let (leaves, _, seen) = rays.micromaps().map_or((nothing, 0, rays.pool()), |m| m.list());
             let run = |runs: &[Run]| {
@@ -652,6 +683,7 @@ impl Batch {
                     list.SetComputeRootUnorderedAccessView(3, step.to);
                     list.SetComputeRootUnorderedAccessView(4, if step.beside != 0 { step.beside } else { step.to });
                     list.SetComputeRootShaderResourceView(6, if step.records != 0 { step.records } else { nothing });
+                    list.SetComputeRootShaderResourceView(8, if step.known != 0 { step.known } else { nothing });
                     list.Dispatch(step.groups, 1, 1);
                 }
             };
@@ -661,7 +693,7 @@ impl Batch {
             if !self.unpacking.is_empty() {
                 run(&self.unpacking);
                 rays::barrier(list);
-                rays.counts.unpacked.fetch_add(self.unpacking.iter().filter(|r| r.step != Step::Instances).count() as u64, Relaxed);
+                rays.counts.unpacked.fetch_add(self.unpacking.iter().filter(|r| !matches!(r.step, Step::Instances | Step::More)).count() as u64, Relaxed);
             }
             run(&self.beside);
             if let Some(m) = rays.micromaps() {

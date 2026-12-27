@@ -503,6 +503,14 @@ pub(super) fn built(address: u64, frame: u64) {
     }
 }
 
+/// The near structure our rays go through, and that of the rays to the lamps, whose things they are to meet besides: mirrors and light that bounces
+/// miss skirting boards, thresholds and the like without them (`more` of `shaders/rays.hlsl`).
+pub(super) fn completed() -> Option<[u64; 2]> {
+    let near = SCENES.lock().unwrap_or_else(PoisonError::into_inner)[1];
+    let more = OF_LAMPS.load(Relaxed);
+    (running() && near != 0 && more != 0 && near != more).then_some([near, more])
+}
+
 /// The structure of the rays to the lamps, if it was built in this frame: what an older one names may be gone.
 pub(super) fn of_lamps(frame: u64) -> Option<u64> {
     static SAID: AtomicU64 = AtomicU64::new(0);
