@@ -1082,6 +1082,7 @@ bool isPerson() { return (recordWord(gBlocker, 0) & 7u) == 1u; }
 struct Outer { float before, off; bool person, found; };
 #define OUT_EYE 0.2
 #define OUT_UP 0.08
+#define OUT_THROUGH 0.95 // as far as "packOuter" can say
 // How far on it is out of a plain thing (0: not in one): its face is met from behind.
 float leftBehind(float3 o, float3 d, float most)
 {
@@ -1102,12 +1103,13 @@ Outer outside(float3 p, float3 n, float3 back, float z)
     }
     // Not where the picture has it. If the rays' walls stand farther into the room than those that are seen, this place
     // is in them, and rays from it ran up inside the wall and brought in the sky and the lamps next door: ceilings were
-    // mottled, ledges shone at night. It is seen, so the way to the eye is free and leads out; what is seen at a flat
-    // angle is sooner left straight out.
+    // mottled, ledges shone at night. It is seen, so the way to the eye is free and leads out, however long it is in
+    // there: a floor is, as far as such a wall stands before the one that is seen. What is seen at a flat angle is
+    // sooner left straight out.
     [loop] for (uint i = 0; i < 3u; i++)
     {
         float3 at = p + back * o.before + n * o.off;
-        float on = o.before < eye ? leftBehind(at, back, eye - o.before) : 0.0;
+        float on = o.before < OUT_THROUGH ? leftBehind(at, back, min(OUT_THROUGH - o.before, 0.8 * z)) : 0.0;
         o.before += on;
         if (on > 0.0) continue;
         on = o.off < OUT_UP ? leftBehind(at, n, OUT_UP - o.off) : 0.0;
@@ -1175,11 +1177,11 @@ float building(float3 o, float3 d, float tmin, float tmax)
 // What "outside" found is kept beside the sun, for the passes after it.
 uint packOuter(Outer o)
 {
-    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 16384.0)), 8191u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
+    return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 8192.0)), 8191u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
 }
 bool unpackOuter(uint v, out Outer o)
 {
-    o.before = float((v >> 16) & 8191u) / 16384.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
+    o.before = float((v >> 16) & 8191u) / 8192.0; o.found = (v & 0x20000000u) != 0u; o.person = (v & 0x40000000u) != 0u;
     o.off = float((v >> 8) & 255u) / 2048.0;
     return (v & 0x80000000u) != 0u;
 }
