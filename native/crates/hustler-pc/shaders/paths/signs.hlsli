@@ -518,7 +518,8 @@ float shownIn(uint hint, float3 from, Lobe b)
     return spotShare(hint, sum * PI);
 }
 // For who takes in what such a way found: how likely one to a spot was to go there, which of them that would have been (TILE_SHOWN: none), and how likely one to that
-// very spot was ("dense").
+// very spot was ("dense"). That has the ways to all others that go there too: the pieces of a neon sign lie before each other, and with its own piece's ways alone
+// each way counted for up to as many times too much as there are pieces.
 float shownMet(float3 from, float3 d, out uint which, out float dense)
 {
     float chance = 0.0, most = 0.0;
@@ -533,8 +534,9 @@ float shownMet(float3 from, float3 d, out uint which, out float dense)
         float its = spotChance(s, v, d);
         if (!isfinite(its)) continue;
         chance += c * its;
-        if (c * its > most) { most = c * its; which = i; dense = its; }
+        if (c * its > most) { most = c * its; which = i; dense = c; }
     }
+    if (dense > 0.0) dense = chance / dense;
     return chance;
 }
 // What it may bring on top of the bound the mirror's own have, for it goes where that much light is known to be. "own": how much of the way is theirs.

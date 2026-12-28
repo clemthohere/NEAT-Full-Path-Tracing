@@ -1,4 +1,6 @@
-street | name=ref truth=1 w=80 h=45 frames=40
-night | name=ref truth=1 w=80 h=45 frames=40
-room | name=ref truth=1 w=80 h=45 frames=40
-room | name=ref truth=2 w=160 h=88 frames=40
+neon | name=drays off=shown,glints,glitter dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=dglitter off=shown,glints dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=dglints off=shown,glitter dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=dnoshown off=shown dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=dfly dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=dnoglitter off=glints,glitter dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
