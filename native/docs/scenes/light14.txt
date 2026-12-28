@@ -1,0 +1,212 @@
+# The new path traced light at a glance: every part of it once, with and without, in the place that shows it best, and the reference where that can judge. Some
+# eleven minutes in place of the hour that paths-truth, -signs, -glossy, -people, -haze, -glass and -wet take together: those are for whatever looks wrong here.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_PC_RENDER_TIMES=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# First of all the log: "path tracing" must come on. A program that the driver refuses keeps all of it off, and then nothing here says anything.
+# The world stands still for each set of pictures, so only the light differs in them. NAME is as a player has it; NAME-truth the reference after some 45 seconds.
+#   shade     noon, bicycles in the shade of a building. -was: with the two dimmers there were. NAME should lie between -was and -truth, near -truth
+#   windows   evening sun. -white: glass without colour, no sun thrown by windows. Patches of sun as large as windows, soft at their edges, none in -white
+#   shelter   night, the lit poster. -chance: what glows is found by chance alone. As light in both, but even. -bare: everything new is off
+#   fog       night. -coarse: without the finer grid. A lamp's glow ends at walls, poles and cars; no lamp has lost all of its glow
+#   car       night, rain. -dry: `path_wet off`. A clear second mirror under the water's, drops on chrome and tyres. -painted: chrome must come out red, its water green
+#   face      the player before a lamp at night, then before the low sun ("sun"). -plain: `path_through off`. No drawn bright edges; ears red at the edge, hair bright around
+#   bath      noon, the tap by its rays alone. -matte: `path_glossy off`. Tiles and fittings stand in the chrome
+#   room      noon and night. -was as above; -truth
+# Then `python native/tools/truth.py --folder FOLDER`, and in the log `card:` beside what is on and off, `off_by` of the reference, `materials_taken_for_matte`,
+# `glowing`, `haze_lamps`, `thrown`, `through_glass`, `wet`.
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+set path_tracing normal
+clock 12:00
+weather sunny
+camera -657 -172.5 3.7 -12 335 50
+wait 15
+ready 90
+wait 6
+freeze on
+wait 5
+shot shade
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot shade-was
+set path_shade usual
+set path_narrow usual
+set path_reference on
+wait 45
+shot shade-truth
+set path_reference off
+freeze off
+clock 17:30
+camera -663 -173.7 3.9 -3 0
+wait 12
+ready 90
+wait 6
+freeze on
+wait 5
+shot windows
+set path_tinted off
+wait 6
+shot windows-white
+set path_tinted usual
+set path_reference on
+wait 45
+shot windows-truth
+set path_reference off
+freeze off
+clock 22:00
+camera -662.3 -175.5 3.9 -12 42 50
+wait 15
+ready 90
+wait 6
+freeze on
+wait 5
+shot shelter
+set path_signs off
+wait 6
+shot shelter-chance
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+set path_wet off
+wait 6
+shot shelter-bare
+set path_signs usual
+set path_glossy usual
+set path_through usual
+set path_fine usual
+set path_tinted usual
+set path_wet usual
+set path_reference on
+wait 45
+shot shelter-truth
+set path_reference off
+freeze off
+wait 6
+film shelter-film 60
+weather fog
+camera -652.87 -185.7 3.9 -6 0
+wait 20
+ready 90
+wait 6
+freeze on
+wait 5
+shot fog
+set path_fine off
+wait 6
+shot fog-coarse
+set path_fine usual
+freeze off
+fly by 0 12 0 -6 0 3
+film fog-film 60
+wait 4
+weather rain
+set wet 1
+camera -662.3 -175.5 3.9 -12 42 30
+wait 25
+ready 90
+wait 6
+freeze on
+wait 5
+shot car
+set path_wet off
+wait 6
+shot car-dry
+set path_wet usual
+set path_layers on
+wait 4
+shot car-painted
+set path_layers off
+freeze off
+set wet 0
+weather sunny
+player show
+camera near 0 1.1 0.65 0 180 40
+wait 12
+ready 90
+wait 6
+freeze on
+wait 5
+shot face
+set path_through off
+wait 6
+shot face-plain
+set path_through usual
+freeze off
+go sun -652.87 -182.82 2.39 270
+clock 16:45
+camera near 1.0 0 0.65 0 90 30
+wait 10
+clock 16:45
+wait 4
+freeze on
+wait 4
+shot sun
+set path_through off
+wait 6
+shot sun-plain
+set path_through usual
+freeze off
+go motel -5362.524 3485.619 66.743 -
+player hide
+clock 12:00
+camera -5371.20 3484.10 66.95 -33 214 50
+wait 15
+ready 90
+wait 6
+freeze on
+wait 5
+set mirrors_ask_picture off
+wait 4
+shot bath
+set path_glossy off
+wait 6
+shot bath-matte
+set path_glossy usual
+set mirrors_ask_picture on
+freeze off
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 8
+ready 90
+wait 6
+freeze on
+wait 5
+shot room
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot room-was
+set path_shade usual
+set path_narrow usual
+set path_reference on
+wait 45
+shot room-truth
+set path_reference off
+freeze off
+clock 22:00
+wait 15
+ready 90
+wait 6
+freeze on
+wait 5
+shot room-night
+set path_signs off
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+set path_wet off
+wait 6
+shot room-night-bare
+set path_signs usual
+set path_glossy usual
+set path_through usual
+set path_fine usual
+set path_tinted usual
+set path_wet usual
+set path_reference on
+wait 45
+shot room-night-truth
+set path_reference off
+freeze off
