@@ -3,7 +3,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-use super::GONE;
+use super::{GONE, Size};
 use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
@@ -269,6 +269,12 @@ pub(super) fn places() -> Option<[[u32; 2]; 2]> {
 /// Whether anybody may ask that while this runs: only then is there a program for it.
 pub(super) fn may_be_asked() -> bool {
     ["LARP_SCENE", "LARP_PATH_ASK"].iter().any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
+/// The sizes the reference's program is made for with all others, before play as well (`LARP_PATH_REFERENCE=usual`, `large` or `usual,large`). It takes the driver
+/// a minute and more; without that a scene that asks for the reference waits for it in each start that ends before it is there.
+pub(super) fn reference_is_ready_for(size: Size) -> bool {
+    std::env::var("LARP_PATH_REFERENCE").is_ok_and(|said| said.split(',').any(|word| word.trim().eq_ignore_ascii_case(&format!("{size:?}"))))
 }
 
 static ASKED: LazyLock<Mutex<Option<[[u32; 2]; 2]>>> = LazyLock::new(|| Mutex::new(std::env::var("LARP_PATH_ASK").ok().and_then(|said| parts(&said))));
