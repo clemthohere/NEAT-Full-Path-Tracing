@@ -264,6 +264,18 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
     if (misty) light = max(light - airLight(p / long_, long_, left, light, 0.0, 1.0), 0.0) / max(left, 0.2);
     return all(isfinite(light));
 }
+// For the log: whether what glows by its rule is as bright in the picture, and what is as bright as a lamp there without a rule. (The reference goes by the same rules.)
+void glowTold(Hit h, float3 light)
+{
+    float3 seen;
+    if (!shownThen(h.position, h.normal, true, seen)) return;
+    uint number = recordWord(h.record, 0) >> 22, at = OFF_GLOWN + (number % GLOWN_N + (h.t > GLOWN_FAR ? GLOWN_N : 0u)) * 16u, had;
+    uint2 both = uint2(clamp(float2(lum(light), lum(seen)) * gCam.exposure * 16.0, 0.0, 1e5));
+    if (!glowing(number) && both.y < 256u) return;
+    world.InterlockedCompareExchange(at, 0u, number + 1u, had);
+    if (had && had != number + 1u) return;
+    world.InterlockedAdd(at + 4u, 1u); world.InterlockedAdd(at + 8u, both.x); world.InterlockedAdd(at + 12u, both.y);
+}
 static uint gRays, gMissed;
 static bool gDark = false; // the first way out of the scene counts for nothing
 // ------------------------------------------------- what only the picture has

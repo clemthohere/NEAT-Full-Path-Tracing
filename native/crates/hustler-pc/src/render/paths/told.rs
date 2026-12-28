@@ -8,7 +8,8 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = 5120 + super::COMPARED * super::COMPARED_SIZE;
+pub(super) const BYTES: u64 = PARTS_END as u64 + super::GLOWN * 16;
+const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
 fn every() -> u64 {
     if places().is_some() || super::referred() { 120 } else { 600 }
 }
@@ -152,6 +153,10 @@ fn say(words: &[u32]) {
     let amiss = amiss(&words[2560 / 4..2560 / 4 + 48 * 4]);
     if !amiss.is_empty() {
         tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
+    }
+    let glows = glows(&words[PARTS_END / 4..PARTS_END / 4 + super::GLOWN as usize * 4]);
+    if !glows.is_empty() {
+        tracing::info!(tick = word(0), glows = ?glows, "path tracing: what glows, by its rule and in the picture, since the last time");
     }
     let bare = bare(&words[3648 / 4..3648 / 4 + 6 * 16]);
     if !bare.is_empty() {
@@ -346,6 +351,18 @@ fn compared(words: &[u32], of: impl Fn(&[f64]) -> [f64; 2]) -> Vec<String> {
         format!("{:.2} ({:.3})", ours / all.max(1.0), all / 32.0 / p[0])
     };
     words[..super::COMPARED as usize * EACH].chunks_exact(8 * EACH).map(|row| row.chunks_exact(EACH).map(one).collect::<Vec<_>>().join(", ")).collect()
+}
+
+/// What glows, those that most rays met first: how bright by its rule (0 if none gives it light) and in the picture (`OFF_GLOWN` of `shaders/paths/shared.hlsli`).
+fn glows(rows: &[u32]) -> Vec<String> {
+    let half = rows.len() / 8;
+    let mut rows: Vec<_> = rows.chunks_exact(4).enumerate().filter(|(_, r)| r[1] != 0).collect();
+    rows.sort_by_key(|(_, r)| std::cmp::Reverse(r[1]));
+    let one = |(i, r): &(usize, &[u32])| {
+        let mean = |sum: u32| f64::from(sum) / 16.0 / f64::from(r[1]);
+        format!("{}{}: {:.2} by its rule, {:.2} in the picture, {} rays", r[0].wrapping_sub(1), if *i >= half { " far away" } else { "" }, mean(r[2]), mean(r[3]), r[1])
+    };
+    rows.iter().take(24).map(one).collect()
 }
 
 /// What lets light through, as `notes` of `shaders/paths/trace.hlsl` packs it: the material, how thin it is, whether it is the engine's cloth (that says how much

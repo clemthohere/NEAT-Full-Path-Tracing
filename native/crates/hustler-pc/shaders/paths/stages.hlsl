@@ -724,7 +724,9 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         wanted(h, s.kind & 1u, s.spread < 0.1);
         goes = !meet(h, s.way, 0u, s.spread, through, light, behind);
 #ifndef LIGHT_ONES
-        if (!gRoom) spotSeen(h.position, h.normal, gGlows, false, hash32(i ^ gTick * 0x9e3779b9u));
+        uint dice = hash32(i ^ gTick * 0x9e3779b9u);
+        if (!gRoom) spotSeen(h.position, h.normal, gGlows, false, dice);
+        [branch] if (!(dice & 7u) && !gRoom && (!(dice & 56u) || glowing(recordWord(h.record, 0) >> 22))) glowTold(h, gGlows);
         // (A lamp that shines beside what glows: in a dull mirror its highlight stands for that.)
         if ((s.kind & 1u) && !gCoarse && any(gGlows > 0.0)) light = max(light - gGlows * highlightHas(h.position, h.normal, s.from, s.spread), 0.0);
 #endif

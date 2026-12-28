@@ -737,7 +737,15 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     float3 p = float3(matReal(c + g.power), matReal(c + g.power + 4u), matReal(c + g.power + 8u));
     light *= select(p == 0.0, 1.0, pow(max(hue, 1e-8), p));
     float4 base = tap(matWord(list), uv0, float4(1, 1, 1, 1));
-    if (g.number != 288u && vertexColour(4u).w * base.w <= 0.0001) return 0.0; // (there it says how open the pane is)
-    light *= lerp(1.0, base.rgb, saturate(matReal(c + g.share)));
+    // Nothing where its base is clear, but only if the material is cut out by it at all: others glow all over, however clear their base.
+    // (At a pane it says how open that is; the panels of 116 leave the vertices out of it.)
+    if ((recordWord(record, 0) & 256u) && g.number != 288u && (g.number == 116u ? 1.0 : vertexColour(4u).w) * base.w <= 0.0001) return 0.0;
+    float share = matReal(c + g.share);
+    if (share != 0.0)
+    {
+        float3 its = base.rgb; // as its palette tints it
+        if ((ruleOf(g.number) & 7u) == 1u) its *= paletteTint(matWord(list + 8u), tintRow(instance, c), paletteIndex(16u));
+        light *= max((its - 1.0) * share + 1.0, 0.0);
+    }
     return all(isfinite(light)) ? clamp(light, 0.0, 65000.0) : 0.0;
 }

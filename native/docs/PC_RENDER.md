@@ -1237,7 +1237,10 @@ came from, and a cache of light by place.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
-  or are not known).
+  or are not known). Those programs let what glows go dark where its base is clear only if the material is cut out by that base at all (bit 8 of its first word), and where
+  the base tints the glow it does so in the colour of its palette; without the two, things whose base is clear, or that wear a palette, gave rays no light or another one than
+  the picture shows. The reference goes by the same rules, so it cannot tell such a mistake: `glows` in the log does, which has each of them, and what is as bright as a lamp
+  without any rule, beside what the last picture shows in the same place.
   *Windows with a room behind them* (materials 64, 178, 220 and 288; `rooms.hlsli`) were black for the rays: a shop front in a bus window, or behind the camera, was
   dark. There is no room. The engine's programs send the look on through a box behind the pane, whose size the corners of the pane say, and take what it meets there from
   a picture of a room for all directions, and the room's light from another one like it; ours do now what they do, with the flat people behind the glass, curtains, frames
