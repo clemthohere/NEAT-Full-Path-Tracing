@@ -11,6 +11,7 @@
 // Here is what they are made of; stages.hlsl has the passes, small ones that
 // follow each other, for speed.
 // The sun itself stays with the title's shading, behind our shadow of it.
+#define FACTS
 #include "trace.hlsl"
 #include "cache.hlsli"
 #include "people.hlsli"
@@ -52,8 +53,8 @@ float3 plane(int2 id, float3 p, float z, float3 n)
 // their place is known, else what the light pass binds beside its own.
 float roughnessAt(uint2 id, float bound)
 {
-    uint slot = world.Load(868);
-    if (world.Load(896) != 0u && slot != 0u && (slot > NOTHING ? slot < 999999u : isFlat(slot, IS_COLOUR)) && all(world.Load2(800) == gFull))
+    uint slot = facts.Load(868);
+    if (facts.Load(896) != 0u && slot != 0u && (slot > NOTHING ? slot < 999999u : isFlat(slot, IS_COLOUR)) && all(facts.Load2(800) == gFull))
     {
         Texture2D<float4> t = ResourceDescriptorHeap[slot];
         return saturate(1.0 - t.Load(int3(id, 0)).x);
@@ -199,7 +200,7 @@ bool airLeft(float3 d, float away, out float3 left)
     uint2 low = min(uint2(at), uint2(AIR_UP, AIR_FAR) - 2u);
     float2 f = at - float2(low);
     float3 takes = 0.0;
-    bool known = gTick - world.Load(OFF_AIR) <= 8u;
+    bool known = gTick - facts.Load(OFF_AIR) <= 8u;
     [unroll] for (uint i = 0u; i < 4u; i++)
     {
         uint2 v = world.Load2(airAt(low.x + (i & 1u), low.y + (i >> 1)));
@@ -221,7 +222,7 @@ float3 airLight(float3 d, float away, float3 left, float3 light, float open, flo
 {
     float3 sky = skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4));
     float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20));
-    uint2 near = world.Load2(OFF_AIR + 4u);
+    uint2 near = facts.Load2(OFF_AIR + 4u);
     float outdoors = max(open, smoothstep(40.0, 120.0, away)), glow = asfloat(near.x);
     if (glow > 0.0 && gTick - near.y <= AIR_KEPT)
         sky *= lerp(1.0, glow / max(lum(sky), 1e-20), max(outdoors, seen) * (1.0 - smoothstep(HAZE_NEAR.x, HAZE_NEAR.y, away)));
@@ -249,8 +250,8 @@ static bool gMatte = false; // all it found last looks the same from everywhere 
 bool shownThen(float3 place, float3 n, bool close, out float3 light)
 {
     light = 0.0;
-    uint3 of = world.Load3(OFF_SHOWN + 80u);
-    Camera c = seenFrom(OFF_SHOWN);
+    uint3 of = facts.Load3(OFF_SHOWN + 80u);
+    Camera c = factCamera(OFF_SHOWN);
     if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u) return false;
     float3 p = place + (gCam.position - c.position);
     float3 yz = cross(c.y, c.z), zx = cross(c.z, c.x), xy = cross(c.x, c.y);
@@ -278,7 +279,7 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
     light /= sum;
     // A mirror shows it as fine as the finished picture is, where all four pixels around the place have it. That picture stands still, while each frame's own
     // camera is a part of a pixel beside it.
-    uint4 sharp = world.Load4(OFF_SHOWN + 64u);
+    uint4 sharp = facts.Load4(OFF_SHOWN + 64u);
     [branch] if (!close && sum > 0.999 && sharp.y == of.z && sharp.x)
     {
         uint2 whole = uint2(sharp.x & 65535u, sharp.x >> 16);
@@ -316,11 +317,9 @@ static bool gDark = false; // the first way out of the scene counts for nothing
 // Grass, small plants and thin things are drawn but not in the rays' scene:
 // the first stretch of a ray looks for them in the picture's own depth.
 static float3 gX, gY, gZ;
-void axes(Camera c)
+void axes(uint of = FACT_CAM) // or FACT_OLD
 {
-    float3 yz = cross(c.y, c.z), zx = cross(c.z, c.x), xy = cross(c.x, c.y);
-    float det = 1.0 / dot(c.x, yz);
-    gX = yz * det; gY = zx * det; gZ = xy * det;
+    gX = asfloat(facts.Load3(of + 64u)); gY = asfloat(facts.Load3(of + 80u)); gZ = asfloat(facts.Load3(of + 96u));
 }
 bool among(Pixel s, float3 o, float3 d, float u, out uint at)
 {
@@ -390,11 +389,11 @@ float3 plantLight(uint at, float3 e)
 {
     uint stuff = world.Load(stuffAt(at));
     bool green = ((stuff >> 23) & 7u) == (gTick & 7u) && isPlant(stuff);
-    uint4 sun = world.Load4(48);
+    uint4 sun = facts.Load4(48);
     if (sun.w)
     {
         float had = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0;
-        e += asfloat(world.Load3(64)) * (0.5 * INV_PI * had * had);
+        e += asfloat(facts.Load3(64)) * (0.5 * INV_PI * had * had);
     }
     return all(isfinite(e)) ? e * (green ? float3(0.09, 0.12, 0.04) : float3(0.14, 0.14, 0.14)) : 0.0;
 }
@@ -417,7 +416,7 @@ float opened(int2 id, float3 n, out float wide, out float3 way)
     }
     wide = saturate(sum / total);
     way = dot(way, way) > 1e-6 ? normalize(way) : n;
-    float2 rule = asfloat(uint2(world.Load(1008), world.Load(1020)));
+    float2 rule = asfloat(uint2(facts.Load(1008), facts.Load(1020)));
     if (!(rule.x > 0.5 && rule.x < 8.0 && rule.y > 0.0 && rule.y <= 1.0)) rule = float2(3.0, 0.97);
     float c = rule.y * (1.0 - pow(wide, rule.x));
     return 1.0 - c * c;
@@ -427,7 +426,7 @@ float opened(int2 id, float3 n, out float wide, out float3 way)
 // final shading, by how much of the mirror's own cone is in the open one.
 float veil(Pixel s, float3 way, float wide)
 {
-    float2 rule = asfloat(world.Load2(1012)); // far, near
+    float2 rule = asfloat(facts.Load2(1012)); // far, near
     float fade = tanh(min(0.02 * s.z, 10.0)), power = max(rule.y, rule.x * fade * fade);
     if (!(power >= 0.0 && power < 16.0)) power = 1.0;
     float left = pow(max(saturate(1.1764705 * wide * dot(way, s.n)), 1e-3), power);
@@ -455,7 +454,7 @@ static float gFine = 1.0; // how wide the mirror's way is that went on from ther
 // What something of this colour mirrors of light from straight ahead, once "albedo" has said how it shines ("gSheen").
 float3 glossOf(float3 a, float metal)
 {
-    float2 dark = asfloat(world.Load2(OFF_GLOSS + 4u));
+    float2 dark = asfloat(facts.Load2(OFF_GLOSS + 4u));
     float shows = dark.y > dark.x ? saturate((max(a.x, max(a.y, a.z)) - dark.x) / (dark.y - dark.x)) : 1.0;
     return lerp(saturate(0.04 * gSheen + 0.04) * shows, a, metal);
 }
@@ -498,7 +497,7 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
     float3 f = lerp(0.04, a, saturate(finish.x));
     f += (max(1.0 - rough, f) - f) * pow(1.0 - nv, 5.0);
     float3 o = h.position + h.normal * 0.012, r = reflect(d, h.normal), light = 0.0;
-    uint4 sun = world.Load4(48);
+    uint4 sun = facts.Load4(48);
     float3 l = asfloat(sun.xyz), m = normalize(l - d);
     float nl = dot(h.normal, l);
     if (sun.w && nl > 0.0)
@@ -506,13 +505,13 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
         float nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m)), a2 = alpha * alpha, e = nh * nh * (a2 - 1.0) + 1.0;
         float g = min(a2 * INV_PI * nl / max(e * e * 4.0 * lh * lh, 1e-6), 8.0);
         if (g > 0.02 && sunny(o, inSun(l)))
-            light += f * g * asfloat(world.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))) * panes();
+            light += f * g * asfloat(facts.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * panes();
     }
     if (dot(r, h.normal) <= 0.0) return light;
     gRays++;
     Hit q = beyond(o, r, 0.0, reach);
     f *= panes();
-    if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : skyLight(r));
+    if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : aired(o, r, 10000.0, skyLight(r), 0.0));
     uint what, level;
     float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
     float3 b = albedo(q, foot, what);
@@ -543,7 +542,7 @@ float straightOn(float ahead, float eye)
 }
 // Leaves that a ray meets take the light by the same rules as those that are seen: trees in a window or in paint were too bright on the side of the sun and too dark
 // against it. How thin they are is not known there: as thin as the plants in the picture are on the whole (OFF_LEAVES).
-float leafThin() { float v = asfloat(world.Load(OFF_LEAVES + 8u)); return v > 0.0 && v <= 1.0 ? v : 0.5; }
+float leafThin() { float v = asfloat(facts.Load(OFF_LEAVES + 8u)); return v > 0.0 && v <= 1.0 ? v : 0.5; }
 // What lets light through: how much of a lamp's behind it, how much less then comes back of one before it, and how much keeps its way ("straightOn").
 struct Sheet { float through, front, ahead; };
 Sheet noSheet() { Sheet s; s.through = 0.0; s.front = 1.0; s.ahead = 0.0; return s; }
@@ -583,7 +582,7 @@ Sheet sheetOf(uint record)
 #ifdef HAZE
 #define BOUNCES min(bounces, 2u)
 #else
-#define BOUNCES bounces
+#define BOUNCES (TRIES(32u) ? min(bounces, 3u) : bounces)
 #endif
 #ifdef GOING
 #define FIRST(b) false
@@ -623,16 +622,16 @@ uint spotHit(Hit h);
 #define CELL_DAY 0.01    // of what the sun gives
 bool asTheDay(float3 light)
 {
-    float sun = world.Load(60) ? lum(asfloat(world.Load3(64))) : 0.0;
+    float sun = facts.Load(60) ? lum(asfloat(facts.Load3(64))) : 0.0;
     return sun > 5000.0 && lum(light) > max(CELL_DAY * sun, CELL_BRIGHT * PI * gLevel / max(gCam.exposure, 1e-20));
 }
 // But a cell that has nearly all the sun can give lies out there as a whole, and is believed: most ways out of a window end on such ground.
 #define CELL_SUNNY 0.75
 bool sunnyAll(float3 place, float3 n, Lit l)
 {
-    float nl = dot(n, asfloat(world.Load3(48)));
+    float nl = dot(n, asfloat(facts.Load3(48)));
     if (!(nl > 0.05)) return false;
-    return lum(max(l.all - l.rest, 0.0)) > CELL_SUNNY * nl * lum(asfloat(world.Load3(64))) * cloudAt(place + gCam.position - asfloat(world.Load3(80)));
+    return lum(max(l.all - l.rest, 0.0)) > CELL_SUNNY * nl * lum(asfloat(facts.Load3(64))) * cloudAt(place + gCam.position - asfloat(facts.Load3(80)));
 }
 // From in there a cell that lies partly in the sun is no better: the sill of a window has the sun on its outer edge, its cell a little of that all over, and the tub behind
 // a curtain, which sees the inner edge alone, was three times as light as it is. So a way from there looks itself where more comes straight than is usual in the picture
@@ -640,11 +639,18 @@ bool sunnyAll(float3 place, float3 n, Lit l)
 #define CELL_PART 0.002 // of what the sun gives
 bool sunnyPart(float3 place, float3 n, Lit l)
 {
-    float sun = lum(asfloat(world.Load3(64))), straight = lum(max(l.all - l.rest, 0.0));
-    return dot(n, asfloat(world.Load3(48))) > 0.05 && straight > max(CELL_PART * sun, 2.0 * PI * gLevel / max(gCam.exposure, 1e-20)) && !sunnyAll(place, n, l);
+    float sun = lum(asfloat(facts.Load3(64))), straight = lum(max(l.all - l.rest, 0.0));
+    return dot(n, asfloat(facts.Load3(48))) > 0.05 && straight > max(CELL_PART * sun, 2.0 * PI * gLevel / max(gCam.exposure, 1e-20)) && !sunnyAll(place, n, l);
+}
+// What was found out about the place before counts no more. (Who compiles this does not see that all of it is worked out anew before it is asked for: a program that
+// goes from place to place kept it for each pixel all the way, through the longest part of its work.)
+void forget()
+{
+    gGloss = (Gloss)0; gGlints = 0.0; gShineTo = 0.0; gShineF0 = 0.0; gShines = 0.0; gSheen = 0.0; gFinish = 0.0; gGlows = 0.0; gSheet = noSheet(); gLeaf = false;
 }
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
+    forget();
     uint what, level;
     float foot = (FIRST(b) && spread < 0.1 ? 0.0015 : 0.004) + (FIRST(b) ? spread : gFine < 0.1 ? gFine : 0.15) * h.t, size = cellSize(length(h.position), level);
     gAsks = GLOSSY;
@@ -678,11 +684,11 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (leaf) gSheet = sheetAs(leafThin()); else if (!gVarnish) gSheet = sheetOf(h.record);
     if (leaf)
     {
-        uint4 sun = world.Load4(48);
+        uint4 sun = facts.Load4(48);
         float back = -dot(h.normal, asfloat(sun.xyz));
         if (sun.w && back > 0.0)
-            behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(world.Load3(64)) *
-                (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))) * gSheet.through * straightOn(gSheet.ahead, -dot(d, asfloat(sun.xyz))));
+            behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(facts.Load3(64)) *
+                (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * gSheet.through * straightOn(gSheet.ahead, -dot(d, asfloat(sun.xyz))));
     }
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
     gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
@@ -721,7 +727,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
         gOtherSide = true;
         Lit l = lightOn(h.position, -h.normal, size, level);
         gOtherSide = false;
-        float3 on_ = gSheet.through * (max(l.all - l.rest, 0.0) * straightOn(gSheet.ahead, world.Load(60) ? -dot(d, asfloat(world.Load3(48))) : dot(d, h.normal)) + l.rest * AROUND_THROUGH);
+        float3 on_ = gSheet.through * (max(l.all - l.rest, 0.0) * straightOn(gSheet.ahead, facts.Load(60) ? -dot(d, asfloat(facts.Load3(48))) : dot(d, h.normal)) + l.rest * AROUND_THROUGH);
         if (l.known) light += through * INV_PI * on_;
         TOLD(through * INV_PI * on_, 2u, h, l)
     }
@@ -739,12 +745,12 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     {
         // What comes straight is the sun, as much as that can give, and else the lamps. The sun stands there as a highlight, all else is
         // mirrored evenly: but if a mirror shows something smooth, its way goes on to what is around that.
-        uint4 sun = world.Load4(48);
+        uint4 sun = facts.Load4(48);
         float3 straight = max(l.all - l.rest, 0.0), of = 0.0;
         float nl = dot(h.normal, asfloat(sun.xyz));
         if (sun.w && nl > 0.0)
         {
-            of = asfloat(world.Load3(64)) * (nl * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
+            of = asfloat(facts.Load3(64)) * (nl * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))));
             of *= saturate(lum(straight) / max(lum(of), 1e-20));
             glossGlints(glossAlpha(spread));
             if (!gSunApart) light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
@@ -868,11 +874,18 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             else through *= panes();
             if (h.kind == 0u)
             {
-                if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
+                if (!FIRST(b)) light += through * (sharp ? skyFine(d) : aired(o, d, 10000.0, skyLight(d), 0.0));
+                else if (!gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
                 if (FIRST(b)) gMissed++;
                 break;
             }
             if (FIRST(b)) { away = h.t; face = h.normal; }
+            else if (!sharp)
+            {
+                float3 left, own;
+                airOn(o, d, h.t, false, 0.0, left, own);
+                light += through * own; through *= left;
+            }
             if (sharp)
             {
                 float3 seen;
@@ -891,7 +904,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             wanted(h, sharp, sharp);
             ends = meet(h, d, b, spread, through, light, behind);
         }
-        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind * panes();
+        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(facts.Load3(48)))) light += behind * panes();
         if (ends) break;
         met = false;
         if (!onward(h, b, spread, through, light, o, d)) break;
@@ -912,7 +925,7 @@ float3 follow(float3 o, float3 d, float start, float spread, out float away, out
 [numthreads(64, 1, 1)]
 void cellsFind(uint cell : SV_DispatchThreadID)
 {
-    gTick = world.Load(0);
+    gTick = facts.Load(0);
     if (cell >= CELLS || world.Load(OFF_KEY + cell * 4u) == 0u) return;
     // Who sleeps wakes to another light: noon has two thousand times that of dusk. Of what a cell knew a seventh went with each turn it had, and twelve seconds on there was
     // more of noon in it than of the evening: walls stood white under a pink sky, and puddles mirrored a promenade in the sun. So all of it goes at once.
@@ -920,14 +933,16 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
-    float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
+    // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
+    // and what that leaves is time.)
+    float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(min(float(budget), max(asked_ / 6.0, float(budget) / 3.0)) / asked_, 1.0);
     // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
     uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
     if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
     // (And so does one that remembers all it can: its light did not change of late, or it would know less, "cellsSettle". What it finds is as much as before and takes
     // twice as long; as soon as it is other than it was, or lamps around come and go, it has its turn as often as all.)
     float sure = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u));
-    if (sure >= CELL_OLD && !(asfloat(world.Load(992)) > 0.05)) often *= 0.5;
+    if (sure >= CELL_OLD && !(asfloat(facts.Load(992)) > 0.05)) often *= 0.5;
     bool young = sure < CELL_SURE;
     if (!young && frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) >= often) return;
     world.InterlockedAdd(OFF_CACHE, 1u, at);
@@ -1057,10 +1072,10 @@ bool wasAt(float3 place, out Camera old, out float3 moved, out float2 at, out fl
     if (world.Load(OFF_SLOT + 1032u + 4u * side) + 1u != gTick) return false;
     moved = old.position - gCam.position;
     float3 p = place - moved;
-    axes(old);
+    axes(FACT_OLD);
     deep = dot(p, gZ);
     at = float2(dot(p, gX), -dot(p, gY)) / max(deep, 1e-4) * 0.5 + 0.5;
-    axes(gCam);
+    axes();
     return deep > 0.05 && old.exposure > 0.0 && all(at >= 0.0) && all(at < 1.0);
 }
 // The way this place found light along in the last frames (ReSTIR), or failing
@@ -1293,11 +1308,25 @@ float2 counts(Pixel s, float3 d, bool one, out float lobe)
 // What the ways are chosen by: mostly the light, a little the mirror.
 float worth(float3 light, float2 c) { return lum(light) * (c.x + 0.25 * c.y); }
 
+// What goes back into the picture of a pixel of ground once the denoiser has made it (OFF_SPARKS): "own" and "plain" what its stone mirrors and what ground without grain would.
+static uint2 gSparks;
+uint sparksAt(uint index) { return OFF_SPARKS + index * 8u; }
+uint otherAt(uint index) { return sparksAt(index) + 4u; } // before that is known: what comes from behind, or stands in the layer on top ("settle", "together")
+uint2 sparksOf(float3 own, float3 plain, float as)
+{
+    float most = max(plain.x, max(plain.y, plain.z));
+    if (!(most * as > 1e-7) || !all(isfinite(own)) || !all(isfinite(plain * as))) return 0u;
+    // (Of a colour that there is next to nothing of, a red light's green, it is as of all together.)
+    float3 more = select(plain > 0.002 * most, own / max(plain, 1e-30), lum(own) / max(lum(plain), 1e-30));
+    return uint2(pack9(min(more, 1000.0)), pack9(plain * as));
+}
+
 // All the light of a pixel put together: "lit" what came from around, "other" what comes from behind or stands in the
 // layer on top, the lamps' beside it, as the title's shading takes them.
-void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top)
+void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top, bool sparked, float3 signs[2], float3 lamps[2])
 {
     uint through = 0xffffffffu;
+    gSparks = 0u;
     if (known)
     {
         Pixel s = o.s, m = o.m;
@@ -1345,7 +1374,10 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         }
         else if (s.person) through = pack9(lampLit * power);
         light *= power;
-        gleam *= power / (o.velvet ? 1.0 : whole(rough, nv));
+        float as = power / (o.velvet ? 1.0 : whole(rough, nv));
+        gleam *= as;
+        // (As much of the signs' as "gleam" and "third" have of it.)
+        if (sparked) { float part = o.coat ? lerp(1.0, shade, smoothstep(0.2, 0.55, o.c.rough)) : left; gSparks = sparksOf(signs[0] * part + lamps[0], signs[1] * part + lamps[1], as); }
         lit = light;
         InterlockedAdd(gsSum[2], uint(min(lum(light) / gLevel, 64.0) * 256.0));
         InterlockedAdd(gsSum[3], 1u);
@@ -1441,7 +1473,7 @@ uint spotHit(Hit h)
 }
 // How the haze spreads light (Henyey and Greenstein 1941), all ways together 1: "c" is 1 for what lies behind it as the eye sees it. How much more that is than what
 // comes from beside is the title's own ("airKnown", instead.hlsl); 0, evenly, while it is not known.
-float forward() { float g = asfloat(world.Load(OFF_AIR + 12u)); return g > 0.0 && g < 1.0 ? min(g, 0.9) : 0.0; }
+float forward() { float g = asfloat(facts.Load(OFF_AIR + 12u)); return g > 0.0 && g < 1.0 ? min(g, 0.9) : 0.0; }
 float scattered(float c, float g)
 {
     float r = rsqrt(max(1.0 + g * g - 2.0 * g * c, 1e-4));
@@ -1465,22 +1497,22 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (any(id >= uint3(FOG_X, FOG_Y, FOG_Z)) || gFull.x * gFull.y > PIXELS) return;
     uint side = gTick & 1u;
     // Where the title's own light in the haze reaches past the whole cell there is nothing to do.
-    if (all(id == 0u)) { world.Store(OFF_FOG + 4u * side, gTick); world.Store(OFF_FOG + 8u, TWICE); }
+    if (all(id == 0u)) world.Store(OFF_FOG + 4u * side, gTick);
     uint3 theirs = world.Load3(OFF_FOG + 16u);
-    if (!TWICE && gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
+    if (gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
     {
         world.Store2(fogCell(id, side), 0u);
         return;
     }
     // What this place had in the last frame.
     float4 past = 0.0;
-    Camera old = camera(side ^ 1u);
+    Camera old = gOld;
     float2 grid = float2(FOG_X, FOG_Y);
     if (world.Load(OFF_FOG + 4u * (side ^ 1u)) + 1u == gTick && old.exposure > 0.0)
     {
         float2 middle = (float2(id.xy) + 0.5) / grid;
         float3 p = (gCam.x * (middle.x * 2.0 - 1.0) + gCam.y * (1.0 - 2.0 * middle.y) + gCam.z) * fogDepth(float(id.z) + 0.5) + gCam.position - old.position;
-        axes(old);
+        axes(FACT_OLD);
         float c = dot(p, gZ);
         float2 uv = c > 0.05 ? float2(dot(p, gX), -dot(p, gY)) / c * 0.5 + 0.5 : -1.0;
         if (all(uv > 0.0) && all(uv < 1.0))
@@ -1501,7 +1533,7 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             if (total > 1e-3) past = float4(sum / total * (gCam.exposure / old.exposure), age / total);
         }
     }
-    axes(gCam);
+    axes();
     gSeed = hash32(id.x + (id.y << 8) + (id.z << 16) + 0x6f670000u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
     float2 u = rnd2(), way = rnd2();
