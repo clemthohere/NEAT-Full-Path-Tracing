@@ -268,7 +268,7 @@ impl World for Natives<'_> {
         self.addition(described)
     }
     fn described_by(&self, model: u64) -> Option<super::models::File> {
-        Natives::described_by(self, model).map(|file| super::models::File { number: file.number, in_memory: file.in_memory, loaded: file.loaded })
+        Natives::described_by(self, model).map(|file| super::models::File { number: file.number, loaded: file.loaded, entry: file.entry.map(|entry| (entry.state(), entry.to_string())) })
     }
     fn streams(&self) -> Option<u64> {
         Natives::streams(self)
