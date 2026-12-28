@@ -1,0 +1,86 @@
+# What the things that came with version 12 cost the card, each left out by itself and all of them together: twelve seconds of each, between them as in play.
+# The streets are empty and the camera stands still, so that only the thing itself differs. Some seven minutes, one picture of each place as in play and
+# one with all of them left out: that is what the time is paid for.
+#   LARP_RESOLUTION=2560x1440  LARP_PC_RENDER_TIMES=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Read: the frames' times and the programs' in the last five seconds before each "scene:" line that changes something.
+#   day     the street of the test route at noon
+#   night   the same at night, lamps and signs lit
+empty on
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+wait 12
+shot day
+set calm_mirrors off
+wait 12
+set calm_mirrors on
+wait 12
+set dots off
+wait 12
+set dots on
+set near_mirrors off
+wait 12
+set near_mirrors on
+set lamp_rays off
+wait 12
+set lamp_rays on
+set steady_light off
+wait 12
+set steady_light on
+wait 12
+set mirror_trees 1
+wait 12
+set mirror_trees default
+set mirror_levels 0
+wait 12
+set mirror_levels default
+set haze_guides off
+wait 12
+set calm_mirrors off
+set dots off
+set near_mirrors off
+set lamp_rays off
+set steady_light off
+set mirror_trees 1
+set mirror_levels 0
+wait 14
+shot day-without
+set calm_mirrors on
+set dots on
+set near_mirrors on
+set lamp_rays on
+set steady_light on
+set mirror_trees default
+set mirror_levels default
+set haze_guides on
+clock 22:00
+wait 15
+ready 60
+wait 12
+shot night
+set calm_mirrors off
+wait 12
+set calm_mirrors on
+wait 12
+set lamp_rays off
+wait 12
+set lamp_rays on
+set steady_light off
+wait 12
+set steady_light on
+set dots off
+set near_mirrors off
+wait 12
+set calm_mirrors off
+set lamp_rays off
+set steady_light off
+set mirror_trees 1
+set mirror_levels 0
+set haze_guides off
+wait 14
+shot night-without
