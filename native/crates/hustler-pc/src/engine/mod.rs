@@ -43,6 +43,7 @@ pub(crate) mod timecycle;
 pub(crate) mod title_pools;
 pub(crate) mod turns;
 pub mod view_angle;
+pub(crate) mod watchdog;
 mod water_order;
 pub(crate) mod weather;
 pub(crate) mod wet_ground;
@@ -173,6 +174,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         beside::install(base);
         occlusion::install(base);
         water_order::install(base, image_bytes(base));
+        watchdog::install(base);
     }
     // (Both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` say otherwise.)
     weather::install(base);
