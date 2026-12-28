@@ -51,6 +51,8 @@ enum Spot {
     Close,
 }
 
+/// The window's class. (A second start finds it by that.)
+pub(crate) const CLASS: &str = "hustler-waiting";
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static WISH: AtomicU8 = AtomicU8::new(Wish::Wait as u8);
 /// What stands there, and since when it says how long it takes.
@@ -218,7 +220,7 @@ fn em(window: HWND) -> f32 {
 
 fn make() -> Option<HWND> {
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (class, name) = (wide("hustler-waiting"), wide("Grand Theft Auto VI"));
+    let (class, name) = (wide(CLASS), wide("Grand Theft Auto VI"));
     // SAFETY: plain creations, with texts that have an end; the window belongs to this thread.
     unsafe {
         let module = GetModuleHandleW(null());

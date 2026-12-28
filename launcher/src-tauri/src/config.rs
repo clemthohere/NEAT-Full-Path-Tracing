@@ -46,7 +46,6 @@ pub struct Paths {
 // named mip-bias modes into a single wire key (`mipBias`).
 #[serde(remote = "Self", default, rename_all = "camelCase")]
 pub struct LaunchOptions {
-    pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
     pub close_on_launch: bool,
@@ -199,7 +198,6 @@ impl LaunchOptions {
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
-            console: "series-x".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
             close_on_launch: true,
@@ -288,6 +286,27 @@ pub struct Config {
     pub theme: Theme,
 }
 
+/// What [`Config::open`] found.
+pub struct Opened {
+    pub config: Config,
+    /// What the player has to know of it.
+    pub notice: Option<String>,
+    /// The file that is there could be neither read nor copied: nothing may be written over it.
+    pub unkept: bool,
+}
+
+/// Reads a file that a scanner or a backup may have open for a moment.
+fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut tries = 0;
+    loop {
+        match fs::read(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound && tries < 10 => std::thread::sleep(std::time::Duration::from_millis(50)),
+            done => return done,
+        }
+        tries += 1;
+    }
+}
+
 impl Config {
     pub fn initial(base: &Path) -> Self {
         let from_env = |key| {
@@ -323,14 +342,6 @@ impl Config {
             })
             .find(|file| file.is_file())
             .unwrap_or_default();
-        let bindings = from_env("LARP_MNK_BINDINGS").unwrap_or_else(|| {
-            let file = game_dir.join("bindings.ini");
-            if file.is_absolute() && file.is_file() {
-                file
-            } else {
-                PathBuf::new()
-            }
-        });
         let data_dir = from_env("LARP_DATA_DIR").unwrap_or_else(|| {
             let packaged = game_dir.join("data");
             if packaged.is_absolute() && packaged.is_dir() {
@@ -344,7 +355,7 @@ impl Config {
                 game_dir,
                 larp_exe,
                 data_dir,
-                bindings,
+                bindings: from_env("LARP_MNK_BINDINGS").unwrap_or_default(),
                 cache_dir: from_env("LARP_CACHE_DIR").unwrap_or_else(|| base.join("cache")),
                 shader_replace: from_env("LARP_SHADER_REPLACE").unwrap_or_default(),
             },
@@ -352,16 +363,38 @@ impl Config {
         }
     }
 
+    /// The config to begin with, whatever is in the file. One that cannot be read is kept first, for the next change is written in its place.
+    pub fn open(base: &Path) -> Opened {
+        let error = match Self::load(base) {
+            Ok(config) => return Opened { config, notice: None, unkept: false },
+            Err(error) => error,
+        };
+        let kept = Self::keep(base);
+        let fate = match &kept {
+            Ok(Some(copy)) => format!("What stood there is kept in {}.", copy.display()),
+            Ok(None) => String::new(),
+            Err(why) => format!("Nothing is saved for as long as it cannot be copied either ({why:#})."),
+        };
+        let notice = format!("{error:#}\nThe launcher begins with the paths and options of a new installation. {fate}");
+        Opened { config: Self::initial(base), notice: Some(notice), unkept: kept.is_err() }
+    }
+
+    /// Keeps the file that is there beside it.
+    pub fn keep(base: &Path) -> Result<Option<PathBuf>> {
+        settings::keep_copy(&base.join("launcher-config.json"), "broken")
+    }
+
     pub fn load(base: &Path) -> Result<Self> {
         let path = base.join("launcher-config.json");
-        match fs::read(&path) {
+        match read_patiently(&path) {
             Ok(bytes) => {
-                let mut config: Self = serde_json::from_slice(&bytes)
+                let mut config: Self = serde_json::from_str(settings::text_of(bytes).trim_start_matches('\u{feff}'))
                     .with_context(|| format!("Reading {}", path.display()))?;
                 let beside = env::current_exe()
                     .ok()
                     .and_then(|exe| exe.parent().map(Path::to_owned));
                 let mut dirty = migrate_core_exe(&mut config.paths, beside.as_deref());
+                dirty |= forget_games_bindings(&mut config.paths);
                 dirty |= config.launch.migrate();
                 if dirty {
                     let _ = config.save(base);
@@ -382,10 +415,6 @@ impl Config {
 
     pub fn validate(&self) -> Result<()> {
         let options = &self.launch;
-        ensure!(
-            matches!(options.console.as_str(), "series-x" | "series-s"),
-            "Choose a console"
-        );
         ensure!(
             options.resolution == DEFAULT || settings::offers_size(&options.resolution),
             "Choose a supported resolution"
@@ -670,6 +699,16 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     false
 }
 
+/// Older versions stored the path of the bindings.ini in the game's folder as if it had been chosen. Without a path it is that file anyway, of whichever
+/// folder the game is in, and there or not.
+fn forget_games_bindings(paths: &mut Paths) -> bool {
+    let own = !paths.game_dir.as_os_str().is_empty() && same_path(&paths.bindings, &paths.game_dir.join("bindings.ini"));
+    if own {
+        paths.bindings = PathBuf::new();
+    }
+    own
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
@@ -705,7 +744,12 @@ fn copy_tree_missing(src: &Path, dst: &Path) -> Result<()> {
         if ty.is_dir() {
             copy_tree_missing(&from, &to)?;
         } else if ty.is_file() && !to.exists() {
-            fs::copy(&from, &to)
+            // (Under another name until it is whole: a part of a save would count as one that is there.)
+            let mut part = entry.file_name();
+            part.push(".part");
+            let part = dst.join(part);
+            fs::copy(&from, &part)
+                .and_then(|_| fs::rename(&part, &to))
                 .with_context(|| format!("Copying {} to {}", from.display(), to.display()))?;
         }
     }
@@ -716,6 +760,7 @@ fn copy_tree_missing(src: &Path, dst: &Path) -> Result<()> {
 /// `whiskey-launcher`) config directory into `new_base` (`app.neat.launcher`).
 /// Never modifies or deletes anything in `legacy_base`, and keeps existing
 /// multi-GB shader/pipeline cache folders in place to avoid slow duplication.
+/// Saves that cannot be copied stay in use where they are: the error says so.
 pub fn migrate_legacy_base(new_base: &Path, legacy_base: Option<&Path>) -> Result<bool> {
     if new_base.join("launcher-config.json").is_file() {
         return Ok(false);
@@ -732,12 +777,21 @@ pub fn migrate_legacy_base(new_base: &Path, legacy_base: Option<&Path>) -> Resul
     };
 
     let old_data = old_base.join("data");
-    if same_path(&config.paths.data_dir, old_base) {
-        let _ = copy_tree_missing(&old_base.join("7952987A"), &new_base.join("7952987A"));
-        config.paths.data_dir = new_base.to_path_buf();
+    let new_data = if same_path(&config.paths.data_dir, old_base) {
+        Some(new_base.to_path_buf())
     } else if same_path(&config.paths.data_dir, &old_data) {
-        let _ = copy_tree_missing(&old_data.join("7952987A"), &new_base.join("data").join("7952987A"));
-        config.paths.data_dir = new_base.join("data");
+        Some(new_base.join("data"))
+    } else {
+        None
+    };
+    let mut saves = Ok(());
+    if let Some(new_data) = new_data {
+        let old_data = &config.paths.data_dir;
+        saves = copy_tree_missing(&old_data.join("7952987A"), &new_data.join("7952987A"))
+            .with_context(|| format!("The saves of the older launcher could not be copied. The game goes on using them in {}", old_data.display()));
+        if saves.is_ok() {
+            config.paths.data_dir = new_data;
+        }
     }
 
     let old_cache = old_base.join("cache");
@@ -748,7 +802,7 @@ pub fn migrate_legacy_base(new_base: &Path, legacy_base: Option<&Path>) -> Resul
     let mut bytes = serde_json::to_vec_pretty(&config)?;
     bytes.push(b'\n');
     settings::atomic_write(&new_base.join("launcher-config.json"), &bytes)?;
-    Ok(true)
+    saves.map(|()| true)
 }
 
 #[cfg(test)]
@@ -758,7 +812,6 @@ mod tests {
     #[test]
     fn default_launch_options_match_get27_defaults_and_preserve_existing_profiles() {
         let mut config: Config = serde_json::from_str(r#"{"launch":{}}"#).unwrap();
-        assert_eq!(config.launch.console, "series-x");
         assert!(config.launch.close_on_launch);
         assert!(!config.launch.ultimate_edition && !config.launch.vice_city_pack, "an add-on is owned only when the player ticks it");
         assert_eq!(config.launch.subrender_workers, 0);
@@ -772,9 +825,10 @@ mod tests {
             config.launch.subrender_workers = n;
             assert_eq!(config.validate().is_ok(), matches!(n, 0 | 5..=8));
         }
+        // (A profile from when there was a Series S to choose loses that, and nothing else.)
         let existing: Config = serde_json::from_str(r#"{"launch":{"subrenderWorkers":8,"console":"series-s"}}"#).unwrap();
         assert_eq!(existing.launch.subrender_workers, 8);
-        assert_eq!(existing.launch.console, "series-s");
+        assert!(!serde_json::to_string(&existing).unwrap().contains("series-s"));
     }
 
     #[test]
@@ -869,6 +923,19 @@ mod tests {
     }
 
     #[test]
+    fn the_bindings_of_the_games_folder_are_no_chosen_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (game, other) = (dir.path().join("game"), dir.path().join("mine.ini"));
+        fs::create_dir(&game).unwrap();
+        // (There or not: it was deleted to begin anew.)
+        for (bindings, kept) in [(game.join("bindings.ini"), PathBuf::new()), (other.clone(), other), (PathBuf::new(), PathBuf::new())] {
+            let paths = Paths { game_dir: game.clone(), bindings, ..Default::default() };
+            Config { paths, ..Default::default() }.save(dir.path()).unwrap();
+            assert_eq!(Config::load(dir.path()).unwrap().paths.bindings, kept);
+        }
+    }
+
+    #[test]
     fn migrates_legacy_whiskey_base_without_modifying_source() {
         let root = tempfile::tempdir().unwrap();
         let old_base = root.path().join("app.whiskey.launcher");
@@ -884,7 +951,7 @@ mod tests {
         let mut old_cfg = Config::default();
         old_cfg.paths.data_dir = old_base.clone();
         old_cfg.paths.cache_dir = old_cache.clone();
-        old_cfg.launch.console = "series-s".into();
+        old_cfg.launch.skip_intro = !old_cfg.launch.skip_intro;
         old_cfg.save(&old_base).unwrap();
 
         assert!(migrate_legacy_base(&new_base, Some(&old_base)).unwrap());
@@ -892,7 +959,7 @@ mod tests {
         assert!(!migrate_legacy_base(&new_base, Some(&old_base)).unwrap());
 
         let migrated = Config::load(&new_base).unwrap();
-        assert_eq!(migrated.launch.console, "series-s");
+        assert_eq!(migrated.launch.skip_intro, old_cfg.launch.skip_intro);
         assert_eq!(migrated.paths.data_dir, new_base);
         // Existing cache dir stays in place instead of duplicating GBs of blobs.
         assert_eq!(migrated.paths.cache_dir, old_cache);
@@ -910,6 +977,79 @@ mod tests {
             fs::read(old_title.join("saves").join("slot1.bin")).unwrap(),
             b"save-data"
         );
+    }
+
+    #[test]
+    fn saves_that_cannot_be_copied_stay_in_use_where_they_are() {
+        for inner in ["", "data"] {
+            let root = tempfile::tempdir().unwrap();
+            let old_base = root.path().join("app.whiskey.launcher");
+            let new_base = root.path().join("app.neat.launcher");
+            let old_data = if inner.is_empty() { old_base.clone() } else { old_base.join(inner) };
+            let saves = old_data.join("7952987A").join("saves");
+            fs::create_dir_all(&saves).unwrap();
+            fs::write(saves.join("slot1.bin"), b"save-data").unwrap();
+            let mut old = Config::default();
+            old.paths.data_dir = old_data.clone();
+            old.save(&old_base).unwrap();
+            // (A file where the folder has to be is as good as a full disk.)
+            fs::create_dir_all(&new_base).unwrap();
+            let new_data = if inner.is_empty() { new_base.clone() } else { new_base.join(inner) };
+            fs::create_dir_all(&new_data).unwrap();
+            fs::write(new_data.join("7952987A"), b"").unwrap();
+
+            let told = format!("{:#}", migrate_legacy_base(&new_base, Some(&old_base)).unwrap_err());
+            assert!(told.contains(old_data.to_str().unwrap()), "{told}");
+            assert_eq!(Config::load(&new_base).unwrap().paths.data_dir, old_data);
+            assert!(!migrate_legacy_base(&new_base, Some(&old_base)).unwrap());
+        }
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_is_kept_before_another_takes_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("launcher-config.json");
+        let mut config = Config::default();
+        config.paths.data_dir = dir.path().join("größer");
+        config.save(dir.path()).unwrap();
+        let good = fs::read_to_string(&file).unwrap();
+        // As Notepad may save it, that is no other text.
+        for bytes in [format!("\u{feff}{good}").into_bytes(), good.chars().map(|c| c as u8).collect()] {
+            fs::write(&file, bytes).unwrap();
+            let opened = Config::open(dir.path());
+            assert!(opened.config == config && opened.notice.is_none() && !opened.unkept);
+        }
+        // In use for a moment is no reason to begin anew.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+            assert!(fs::read(&file).is_err());
+            let holder = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                drop(held);
+            });
+            assert_eq!(Config::load(dir.path()).unwrap(), config);
+            holder.join().unwrap();
+        }
+
+        let broken = good.replace("\"closeOnLaunch\": true", "\"closeOnLaunch\": \"yes\"");
+        assert_ne!(broken, good);
+        fs::write(&file, &broken).unwrap();
+        let copy = dir.path().join("launcher-config.json.broken");
+        for _ in 0..2 {
+            let opened = Config::open(dir.path());
+            assert!(opened.notice.unwrap().contains(copy.to_str().unwrap()) && !opened.unkept);
+            assert_eq!(opened.config.paths.data_dir, Config::initial(dir.path()).paths.data_dir);
+        }
+        Config::open(dir.path()).config.save(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), broken);
+        assert!(!dir.path().join("launcher-config.json.broken2").exists());
+
+        // What cannot be copied either is not written over. (A folder is as good as a file that is not ours to read.)
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(Config::open(dir.path()).unkept);
     }
 
     #[test]

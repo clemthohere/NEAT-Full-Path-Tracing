@@ -143,6 +143,16 @@ impl<'a> Said<'a> {
         let listed = self.lists.iter().rev().enumerate().flat_map(|(i, l)| l.1.iter().copied().chain(if i == 0 { after..all } else { 0..0 }));
         listed.chain(0..all).filter(|&i| !std::mem::replace(&mut seen[i], true)).collect()
     }
+
+    /// A file with these pipelines, in this order, and without lists. (The start waits for it, and there may be ten thousand of them.)
+    fn anew(&self, order: &[usize]) -> Vec<u8> {
+        let mut file = TAG.to_vec();
+        for &i in order {
+            let ((_, quad), words) = &self.met[i];
+            file.extend(record(words, u32::from(*quad)));
+        }
+        file
+    }
 }
 
 fn record(words: &[u8], kind: u32) -> Vec<u8> {
@@ -164,6 +174,15 @@ pub(super) fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&beside, path)
 }
 
+/// Writes a record at a file's end, whole or not at all: behind half of one (the disk is full) nobody could read those that come later.
+pub(super) fn whole_or_not(file: &mut File, write: impl FnOnce(&mut File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let end = file.stream_position()?;
+    write(file).inspect_err(|_| {
+        let _ = file.seek(SeekFrom::Start(end));
+        let _ = file.set_len(end);
+    })
+}
+
 impl Drawn {
     /// The list of a folder, and what stands in it: first what this run is likely to draw with.
     pub(crate) fn open(folder: &Path) -> Result<(Drawn, Vec<Wanted>), String> {
@@ -176,7 +195,7 @@ impl Drawn {
         let order = said.by_use();
         let mut whole = said.whole;
         if said.lists.iter().map(|l| 16 * l.1.len()).sum::<usize>() > LISTS {
-            let anew = order.iter().fold(TAG.to_vec(), |all, &i| [all, record(said.met[i].1, u32::from(said.met[i].0.1))].concat());
+            let anew = said.anew(&order);
             drop(file);
             match replace(&path, &anew) {
                 Ok(()) => whole = anew.len(),
@@ -200,15 +219,18 @@ impl Drawn {
         if !known.insert(name) {
             return;
         }
-        // (Not written: the next run meets it anew.)
-        let _ = file.write_all(&record(words, u32::from(quad)));
+        // (Not written: it is not known, then, and may be noted again.)
+        if whole_or_not(file, |file| file.write_all(&record(words, u32::from(quad)))).is_err() {
+            known.remove(&name);
+        }
     }
 
     /// These were drawn with in the last minutes, the latest first: the next start makes them before others.
     pub(crate) fn lately(&self, names: &[Name]) {
         if !names.is_empty() {
             let words: Vec<u8> = NAMES.into_iter().chain(names.iter().flat_map(|n| n.to_le_bytes())).collect();
-            let _ = self.known.lock().unwrap_or_else(PoisonError::into_inner).0.write_all(&record(&words, USED));
+            let mut k = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = whole_or_not(&mut k.0, |file| file.write_all(&record(&words, USED)));
         }
     }
 
@@ -455,6 +477,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&at);
     }
 
+    /// The disk is full for a while: what comes when there is room again is read the next time.
+    #[test]
+    fn half_a_record_does_not_stay_in_front_of_the_next_ones() {
+        let at = folder("half");
+        let path = at.join(FILE);
+        let (drawn, _) = Drawn::open(&at).expect("a list");
+        let note = |hash: u64| drawn.note(&of(&compute(hash)), false, &compute(hash));
+        note(1);
+        let half = record(&compute(2), 0);
+        let written = whole_or_not(&mut drawn.known.lock().unwrap().0, |file| {
+            file.write_all(&half[..half.len() / 2])?;
+            Err(std::io::ErrorKind::StorageFull.into())
+        });
+        assert!(written.is_err());
+        // One that could not be written is not known.
+        let ours = std::mem::replace(&mut drawn.known.lock().unwrap().0, File::open(&path).unwrap());
+        note(3);
+        drawn.lately(&[name_of(&of(&compute(1)), false)]);
+        assert_eq!(drawn.len(), 1);
+        drawn.known.lock().unwrap().0 = ours;
+        note(3);
+        note(4);
+        drop(drawn);
+        assert_eq!(hashes(&Drawn::open(&at).expect("a list").1), [(1, 0, false), (3, 0, false), (4, 0, false)]);
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
     #[test]
     fn what_was_drawn_with_last_comes_first() {
         let at = folder("lately");
@@ -497,6 +546,20 @@ mod tests {
         drop(drawn);
         assert_eq!(open().1, [&order[..], &[8]].concat());
         let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// The start of the game waits for this. (Each time all that is there copied once more, it was a hundred gigabytes here: half a minute.)
+    #[test]
+    fn a_file_with_years_of_play_in_it_is_written_anew_in_no_time() {
+        let words = [&compute(7)[..], &[0; 600]].concat();
+        let said = Said { met: vec![((of(&compute(7)), false), &words[..]); 20_000], ..Said::default() };
+        let order: Vec<usize> = (0..said.met.len()).collect();
+        let began = Instant::now();
+        let file = said.anew(&order);
+        let took = began.elapsed();
+        assert_eq!(file.len(), TAG.len() + 20_000 * (BEFORE + words.len()));
+        assert!(file.ends_with(&record(&words, 0)));
+        assert!(took < Duration::from_secs(4), "{took:?}");
     }
 
     #[test]

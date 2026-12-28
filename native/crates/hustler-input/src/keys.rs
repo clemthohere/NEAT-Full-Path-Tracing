@@ -15,13 +15,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 /// The mouse's buttons, as virtual keys.
 pub(crate) const MOUSE: Keys = Keys([1 << 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 6, 0, 0, 0]);
-/// The keys the game may be given: of Shift, Ctrl and Alt the side, never the key without one. F7, F9 and F10 are not among them, which are the
-/// program's own (first person, the figures' panel, the settings).
+/// F7, F9 and F10 are the program's own (first person, the figures' panel, the settings).
+pub(crate) const fn is_ours(vk: u8) -> bool {
+    matches!(vk, 0x76 | 0x78 | 0x79)
+}
+
+/// The keys the game may be given: of Shift, Ctrl and Alt the side, never the key without one, and none of ours.
 const GAME_KEYS: Keys = {
     let mut keys = MOUSE;
     let mut vk = 0x08;
     while vk < 0xFF {
-        if !matches!(vk, 0x10..=0x12 | 0x76 | 0x78 | 0x79) {
+        if !matches!(vk, 0x10..=0x12) && !is_ours(vk) {
             keys.insert(vk);
         }
         vk += 1;
@@ -224,7 +228,15 @@ pub(crate) fn window() -> Option<HWND> {
 /// What is down now, for the game.
 pub(crate) fn down() -> Keys {
     // SAFETY: a plain query.
-    asked().down(|vk| unsafe { GetAsyncKeyState(vk.into()) } < 0)
+    let swapped = unsafe { wm::GetSystemMetrics(wm::SM_SWAPBUTTON) } != 0;
+    // SAFETY: a plain query.
+    asked().down(|vk| unsafe { GetAsyncKeyState(button_by_place(vk, swapped).into()) } < 0)
+}
+
+/// Whoever holds the mouse in the left hand may have its first two buttons swapped in Windows. The window's messages follow that, but this question
+/// goes by the button's place on the mouse.
+fn button_by_place(vk: u8, swapped: bool) -> u8 {
+    if swapped && matches!(vk, 1 | 2) { 3 - vk } else { vk }
 }
 
 /// What this frame is given, `down` being down: the presses since the frame before are in it.
@@ -491,6 +503,16 @@ mod tests {
         for button in MOUSE.iter() {
             assert_eq!(asked.down(|key| key == button), keys(&[button]));
         }
+    }
+
+    #[test]
+    fn swapped_mouse_buttons_are_asked_about_by_their_place() {
+        let mut asked = Asked::NEW;
+        // The right one is down, the first for a left-handed player: the window hears of a click with button 1.
+        for (swapped, button) in [(false, 2), (true, 1)] {
+            assert_eq!(asked.down(|vk| button_by_place(vk, swapped) == 2), keys(&[button]));
+        }
+        assert!((3..=255).all(|vk| button_by_place(vk, true) == vk));
     }
 
     #[test]

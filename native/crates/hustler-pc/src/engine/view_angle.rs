@@ -161,7 +161,7 @@ fn apply(lens: &mut f32, native: f32, horizontal: f32) {
 
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
     let horizontal = f32::from_bits(ASKED.load(Ordering::Acquire));
-    if horizontal == 0.0 || !super::first_person::on() {
+    if horizontal == 0.0 {
         return;
     }
     let base = BASE.load(Ordering::Acquire);

@@ -22,7 +22,6 @@ export interface Paths {
 export type ShownPath = Exclude<keyof Paths, 'shaderReplace'>
 
 export interface LaunchOptions {
-  console: string
   resolution: string
   skipIntro: boolean
   closeOnLaunch: boolean
@@ -106,6 +105,8 @@ export interface Definition {
 
 export interface Bootstrap {
   appVersion: string
+  /** This installation lacks its native program: Play starts the older layer. */
+  nativeMissing: boolean
   updatesEnabled: boolean
   config: Config
   configPath: string
@@ -147,6 +148,8 @@ export interface UpdateInfo {
   currentVersion: string
   latestVersion: string
   updateAvailable: boolean
+  /** The version that is installed, offered again: its native program is missing. */
+  repair: boolean
   releaseName: string
   releaseUrl: string
   notes: string
@@ -268,6 +271,10 @@ export interface BindingsPayload {
   path: string
   exists: boolean
   bindings: Bindings
+  /** The lines that the game does not understand and leaves out. */
+  wrong: string[]
+  /** After a reset: the file that has what was there before. */
+  kept: string | null
 }
 
 export interface SetupCheck {

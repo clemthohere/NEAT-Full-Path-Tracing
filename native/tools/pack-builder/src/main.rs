@@ -56,13 +56,15 @@
 //!
 //! 1. Walks the game folder (or one file, e.g. `shaders.rpf`), reads files of
 //!    at most `--max-file-mb` (default 2048 MiB, the in-tree survey's limit;
-//!    larger files are counted and skipped), unpacks SGD5 records and takes
+//!    larger files are counted and skipped; an archive of the game's, or
+//!    itself, that cannot be read ends it), unpacks SGD5 records and takes
 //!    raw DXBC containers, and deduplicates by the full BLAKE3 of the
 //!    container - the hash above.
 //! 2. Probes the host card the way the layer does before translating
 //!    (`larp-gpu`'s `host.rs`/`descriptor/host.rs`): vendor, wave lane max and
-//!    native fp16, because they change translations. `--no-probe` keeps the
-//!    translator's defaults instead. `LARP_HOST_MAX_WAVE` and
+//!    native fp16, because they change translations. It is the card the game
+//!    will draw with (`render/card.rs`), and without one nothing is written.
+//!    `--no-probe` keeps the translator's defaults instead. `LARP_HOST_MAX_WAVE` and
 //!    `LARP_HOST_NVIDIA` override the probe, as in `apps/larp translate`.
 //!    It also tells the translator the PC renderer's view-heap layout
 //!    (`render/views.rs`: 1,000,000 slots, the title's 606,782, the null slot
@@ -347,7 +349,19 @@ struct Scan {
     unreadable: usize,
 }
 
-fn scan(root: &Path, max_file_mb: u64) -> Scan {
+/// Whether the game's programs come from this file: one of its archives, itself, or the file that was asked for. Of others in its folder, such as
+/// what another program keeps there and holds, nothing is missed.
+fn holds_programs(root: &Path, file: &Path) -> bool {
+    let named = |name: Option<&std::ffi::OsStr>, wanted: &str| name.is_some_and(|name| name.eq_ignore_ascii_case(wanted));
+    file == root || named(file.extension(), "rpf") || named(file.file_name(), hustler_pc::title::PROGRAM)
+}
+
+/// A file that is held for a moment (by whoever looks for viruses, or copies it) is asked for so many times, this far apart.
+const TRIES: usize = 20;
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 20 } else { 250 });
+
+/// All containers under `root`. An error: a file with the game's programs cannot be read. A pack without them would count as a whole one.
+fn scan(root: &Path, max_file_mb: u64) -> Result<Scan, String> {
     let mut files = Vec::new();
     collect_files(root, &mut files);
     let max = (max_file_mb > 0).then(|| max_file_mb.saturating_mul(1024 * 1024));
@@ -355,17 +369,28 @@ fn scan(root: &Path, max_file_mb: u64) -> Scan {
         (HashMap::new(), Vec::new(), 0usize, 0usize, 0usize, 0usize);
     let mut read_files = 0usize;
     for file in &files {
-        let Ok(meta) = std::fs::metadata(file) else {
-            unreadable += 1;
-            continue;
+        let needed = holds_programs(root, file);
+        let mut tries = if needed { TRIES } else { 1 };
+        let read = loop {
+            let too_large = |meta: std::fs::Metadata| max.is_some_and(|m| meta.len() > m);
+            let read = std::fs::metadata(file).and_then(|meta| if too_large(meta) { Ok(None) } else { std::fs::read(file).map(Some) });
+            tries -= 1;
+            if read.is_ok() || tries == 0 {
+                break read;
+            }
+            std::thread::sleep(PAUSE);
         };
-        if max.is_some_and(|m| meta.len() > m) {
-            skipped += 1;
-            continue;
-        }
-        let Ok(data) = std::fs::read(file) else {
-            unreadable += 1;
-            continue;
+        let data = match read {
+            Ok(Some(data)) => data,
+            Ok(None) => {
+                skipped += 1;
+                continue;
+            }
+            Err(why) if needed => return Err(format!("{} cannot be read: {why}", file.display())),
+            Err(_) => {
+                unreadable += 1;
+                continue;
+            }
         };
         read_files += 1;
         for bytes in sources(&data) {
@@ -383,14 +408,14 @@ fn scan(root: &Path, max_file_mb: u64) -> Scan {
             });
         }
     }
-    Scan {
+    Ok(Scan {
         found,
         files: read_files,
         skipped_large: skipped,
         records,
         duplicates,
         unreadable,
-    }
+    })
 }
 
 /// The stage of the program a container holds, as `emit::translate` finds it:
@@ -1434,37 +1459,56 @@ fn write_pack(path: &Path, entries: &mut [EntryOut]) -> Result<(), String> {
         put(&mut file, &e.bindings)?;
         put(&mut file, &e.code)?;
     }
-    file.flush().map_err(|e| e.to_string())?;
-    drop(file);
+    // (On the disk itself before it takes its name: after a power cut it would be there as long as it should be, with nothing in it.)
+    file.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{} -> {}: {e}", tmp.display(), path.display()))
 }
 
+/// The card the game draws with, and a device of it: the first of those Windows wants for a game that makes one (`render/card.rs`). Asked for none in
+/// particular, a laptop with two gives the one the screen hangs on.
+#[cfg(windows)]
+fn card_of_the_game()
+-> Result<(windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_DESC1, windows::Win32::Graphics::Direct3D12::ID3D12Device), String> {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::*;
+    let mut refused = Vec::new();
+    // SAFETY: plain D3D12/DXGI calls with valid out pointers.
+    unsafe {
+        let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).map_err(|e| e.to_string())?;
+        let all = (0..).map_while(|i| factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE).ok());
+        for (card, desc) in all.filter_map(|card| card.GetDesc1().ok().map(|desc| (card, desc))) {
+            // (One that draws on the processor.)
+            if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
+                continue;
+            }
+            let mut device: Option<ID3D12Device> = None;
+            match (D3D12CreateDevice(&card, D3D_FEATURE_LEVEL_12_0, &mut device), device) {
+                (Ok(()), Some(device)) => return Ok((desc, device)),
+                (went, _) => refused.push(format!(
+                    "{}: {}",
+                    String::from_utf16_lossy(&desc.Description).trim_end_matches('\0').trim(),
+                    went.map_or_else(|e| e.to_string(), |()| "no device".into())
+                )),
+            }
+        }
+    }
+    Err(if refused.is_empty() { "there is none".into() } else { refused.join("; ") })
+}
+
 /// The host card's translation settings, set on the translator before any
-/// worker runs. Returns a line to print.
-fn setup_host(no_probe: bool, no_view_limits: bool) -> String {
+/// worker runs. Returns a line to print. An error: there is no card that can
+/// be asked (`--no-probe` asks none).
+fn setup_host(no_probe: bool, no_view_limits: bool) -> Result<String, String> {
     let mut line = String::from("host         ");
     if !no_probe {
         #[cfg(windows)]
         {
-            use windows::Win32::Graphics::Direct3D::*;
             use windows::Win32::Graphics::Direct3D12::*;
-            use windows::Win32::Graphics::Dxgi::*;
             let probed = (|| -> Result<String, String> {
                 // SAFETY: plain D3D12/DXGI calls with valid out pointers.
                 unsafe {
-                    let mut device: Option<ID3D12Device> = None;
-                    D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)
-                        .map_err(|e| e.to_string())?;
-                    let device = device.ok_or("no device")?;
-                    let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))
-                        .map_err(|e| e.to_string())?;
-                    let adapter: IDXGIAdapter1 = factory
-                        .EnumAdapterByLuid(device.GetAdapterLuid())
-                        .map_err(|e| e.to_string())?;
-                    let desc = adapter.GetDesc1().map_err(|e| e.to_string())?;
-                    if desc.Flags & 2 != 0 || (desc.VendorId == 0x1414 && desc.DeviceId == 0x8c) {
-                        return Err("the default device is the software adapter".into());
-                    }
+                    let (desc, device) = card_of_the_game()?;
                     let mut o1 = D3D12_FEATURE_DATA_D3D12_OPTIONS1::default();
                     let _ = device.CheckFeatureSupport(
                         D3D12_FEATURE_D3D12_OPTIONS1,
@@ -1503,7 +1547,8 @@ fn setup_host(no_probe: bool, no_view_limits: bool) -> String {
             })();
             match probed {
                 Ok(text) => line.push_str(&format!("probed: {text}")),
-                Err(why) => line.push_str(&format!("probe failed ({why}); translator defaults")),
+                // (The translator's defaults are no card's: a pack of those would lack passes on the one there is, and count as made for it.)
+                Err(why) => return Err(format!("the graphics card cannot be asked what it can do: {why}")),
             }
         }
         #[cfg(not(windows))]
@@ -1541,7 +1586,7 @@ fn setup_host(no_probe: bool, no_view_limits: bool) -> String {
     if !set_switches.is_empty() {
         line.push_str(&format!("; LARP switches set: {}", set_switches.join(" ")));
     }
-    line
+    Ok(line)
 }
 
 fn run() -> Result<(), String> {
@@ -1563,7 +1608,7 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let mut scan = scan(&args.root, args.max_file_mb);
+    let mut scan = scan(&args.root, args.max_file_mb)?;
     let mut tally = BTreeMap::new();
     classify(&mut scan.found, &mut tally);
     let usable: Vec<usize> = scan
@@ -1613,7 +1658,10 @@ fn run() -> Result<(), String> {
     if args.out.is_none() && args.only_hash.is_empty() {
         usage();
     }
-    println!("{}", setup_host(args.no_probe, args.no_view_limits));
+    if usable.is_empty() {
+        return Err(format!("there is no program to translate in {}", args.root.display()));
+    }
+    println!("{}", setup_host(args.no_probe, args.no_view_limits)?);
 
     let jobs = args
         .jobs
@@ -2155,6 +2203,36 @@ mod tests {
         let pipes = parse_pipelines(&data).unwrap();
         assert_eq!(pipes, [vec![(0, 0x1234), (1, 0x99)]]);
         assert!(parse_pipelines(b"nope").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_game_file_out_of_reach_is_waited_for_and_never_left_out() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let dir = std::env::temp_dir().join(format!("pack-builder-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let [archive, other] = ["shaders.rpf", "somebody.log"].map(|name| {
+            std::fs::write(dir.join(name), name).unwrap();
+            dir.join(name)
+        });
+        let held = |file: &Path| std::fs::File::options().read(true).share_mode(0).open(file).unwrap();
+        let log = held(&other);
+        let read = |of: Result<Scan, String>| of.map(|scan| (scan.files, scan.unreadable));
+        assert_eq!(read(scan(&dir, 0)), Ok((1, 1)), "what is no file of the game's is not missed");
+        let archive_held = held(&archive);
+        let why = read(scan(&dir, 0)).unwrap_err();
+        assert!(why.starts_with(&*archive.to_string_lossy()), "{why}");
+        // Let go while it is waited for.
+        let soon = std::thread::spawn(move || {
+            std::thread::sleep(3 * PAUSE);
+            drop(archive_held);
+        });
+        assert_eq!(read(scan(&dir, 0)), Ok((1, 1)));
+        soon.join().unwrap();
+        // Asked for by itself it is needed, whatever its name.
+        assert!(scan(&other, 0).is_err());
+        drop(log);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -55,15 +55,15 @@ fn taken(data: &Path) -> std::io::Result<File> {
 
 /// The window of the one that runs comes to the front. Whether it has one.
 fn show_the_other() -> bool {
-    /// (The engine's own name for its window.)
-    const CLASS: &str = "sgaWindowClass\0";
-    let class: Vec<u16> = CLASS.encode_utf16().collect();
-    // SAFETY: a name with its end, and plain calls about a window that may be gone at any time.
+    // (The engine's own name for its window; before there is one, the window that says how far the pipelines are, for minutes at a first start.)
+    let windows = ["sgaWindowClass", crate::panels::waiting::CLASS].map(|class| {
+        let class: Vec<u16> = class.encode_utf16().chain([0]).collect();
+        // SAFETY: a name with its end.
+        unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }
+    });
+    let Some(window) = windows.into_iter().find(|window| !window.is_null()) else { return false };
+    // SAFETY: plain calls about a window that may be gone at any time.
     unsafe {
-        let window = FindWindowW(class.as_ptr(), std::ptr::null());
-        if window.is_null() {
-            return false;
-        }
         if IsIconic(window) != 0 {
             ShowWindow(window, SW_RESTORE);
         }

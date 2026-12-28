@@ -210,6 +210,11 @@ impl Tex {
         if let Stand::There(m) = &*made { Some(m.clone()) } else { None }
     }
 
+    /// What was to be in it cannot be brought: it is worth nothing, as if the card would not have it. (Nobody shows it yet.)
+    pub(super) fn fails(&self) {
+        *lock(&self.made) = Stand::Failed;
+    }
+
     /// Bytes of its memory (0 while it has none).
     pub(super) fn bytes(&self) -> u64 {
         if let Stand::There(m) = &*lock(&self.made) { m.place.bytes } else { 0 }
@@ -824,12 +829,15 @@ type Recorded = (ID3D12CommandAllocator, ID3D12GraphicsCommandList7);
 fn fill(card: &Card, list: &ID3D12GraphicsCommandList7, jobs: &[Job], held: &mut Vec<Arc<Made>>) {
     let c = &card.counts;
     for job in jobs {
+        // (What is made from one that came to nothing would show whatever lay in its place before.)
+        let kept = job.kept.as_ref().filter(|(_, parts)| !parts.is_empty()).map(|(old, parts)| (old.there(), parts));
+        if let Some((None, _)) = kept {
+            job.into.fails();
+        }
         let Some(into) = job.into.there() else { continue };
         // SAFETY: the list names textures and buffers the jobs and `held` hold, which are kept until it has run.
         unsafe {
-            if let Some((old, parts)) = &job.kept
-                && let Some(old) = old.there()
-            {
+            if let Some((Some(old), parts)) = kept {
                 // (The older one may have been filled a moment ago, in this list.)
                 let b = [D3D12_GLOBAL_BARRIER {
                     SyncBefore: D3D12_BARRIER_SYNC_COPY,
@@ -883,7 +891,13 @@ impl Worker {
                 Err(why) => {
                     card.failed(&why);
                     self.land(card, u64::MAX, done);
-                    jobs.into_iter().for_each(|j| done(Done::Filled(j)));
+                    for j in jobs {
+                        // (Nothing was copied. One that only is to be shown was filled by another list.)
+                        if j.kept.is_some() || !j.uploads.is_empty() {
+                            j.into.fails();
+                        }
+                        done(Done::Filled(j));
+                    }
                 }
             }
         }

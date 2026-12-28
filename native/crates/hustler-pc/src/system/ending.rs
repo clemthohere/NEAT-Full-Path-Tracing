@@ -18,6 +18,8 @@ use super::{saves, text};
 /// How long the engine may take to put itself aside, and how long the saves may. (They wait for others: [`super::patience`].)
 const ASIDE: Duration = Duration::from_secs(1);
 const SAVES: Duration = Duration::from_secs(8);
+/// How long both may take when Windows itself ends: it gives a window some five seconds for its answer.
+const WITH_WINDOWS: Duration = Duration::from_millis(3500);
 
 pub(super) fn imports() -> Vec<Ours> {
     const NOTICES: [&str; 2] = ["api-ms-win-core-psm-appnotify-l1-1-0.dll", "api-ms-win-core-psm-appnotify-l1-1-1.dll"];
@@ -108,6 +110,15 @@ pub fn end(why: &str) {
     end_then(why, || {});
 }
 
+/// Windows shuts down, begins anew, or its user signs out: it ends the process as soon as the game's window has answered. So the answer waits until the
+/// process is gone by itself, or there is no more time. On the window's thread, which nobody at the end of the game waits for longer than for [`ASIDE`].
+pub(super) fn end_with_windows() {
+    end("Windows ends or its user signs out");
+    // (Also when the game was ending already.)
+    std::thread::sleep(WITH_WINDOWS);
+    tracing::warn!("the game was not ready to end in time, and Windows ends it");
+}
+
 /// The same, and `then` right before the process is gone.
 fn end_then(why: &str, then: impl FnOnce() + Send + 'static) {
     static ENDS: AtomicBool = AtomicBool::new(false);
@@ -171,10 +182,18 @@ extern "system" fn terminate(process: HANDLE, code: u32) -> i32 {
     unsafe { TerminateProcess(process, code) }
 }
 
+const ABORTED: u32 = 3;
+
 /// The game or a library of it cannot go on.
 extern "system" fn given_up() -> ! {
-    const ABORTED: u32 = 3;
     larp_loader::log_crash(&format!("the game gave up, at {}", from()));
+    last_things();
+    gone(ABORTED)
+}
+
+/// The same, found by what stands in for a function of the engine's.
+pub(crate) fn stopped(why: &str) -> ! {
+    larp_loader::log_crash(&format!("{why}, at {}", from()));
     last_things();
     gone(ABORTED)
 }
@@ -266,6 +285,39 @@ mod tests {
         assert!(began.elapsed() < Duration::from_secs(5) && !*mine);
         drop(mine);
         assert!(within(Duration::from_secs(20), || ()));
+    }
+
+    /// (In processes of their own: they end.)
+    #[test]
+    fn windows_gets_its_answer_when_all_is_done_or_there_is_no_more_time() {
+        const DONE: &str = "HUSTLER_TEST_WINDOWS_ENDS";
+        const RETURNED: i32 = 7;
+        fn done() -> Option<std::path::PathBuf> {
+            std::env::var_os(DONE).map(Into::into)
+        }
+        extern "system" fn takes_a_while(_: u8, _: usize) {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(done().unwrap(), b"").unwrap();
+        }
+        if let Some(done) = done() {
+            when_put_aside(Some(takes_a_while), 0, &mut 0);
+            // (Whoever stops the gamepads never comes back.)
+            stops(if done.ends_with("late") { || loop { std::thread::park() } } else { || () });
+            end_with_windows();
+            std::process::exit(RETURNED);
+        }
+        for (name, code) in [("soon", 0), ("late", RETURNED)] {
+            let folder = std::env::temp_dir().join(format!("hustler-ending-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let began = std::time::Instant::now();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", "system::ending::tests::windows_gets_its_answer_when_all_is_done_or_there_is_no_more_time", "--nocapture"]);
+            let child = child.env(DONE, folder.join(name)).output().unwrap();
+            assert_eq!((child.status.code(), folder.join(name).is_file()), (Some(code), true), "{name}: {child:?}");
+            assert!(began.elapsed() > if code == 0 { Duration::ZERO } else { WITH_WINDOWS });
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        assert!(WITH_WINDOWS < Duration::from_secs(4) && ASIDE < WITH_WINDOWS);
     }
 
     #[test]

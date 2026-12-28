@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 
-use super::ahead::name_of;
+use super::ahead::{name_of, whole_or_not};
 use super::compiled::Name;
 use super::created;
 use super::pack::Pack;
@@ -113,7 +113,7 @@ impl Book {
         }
         let mut pipelines = OpenOptions::new().write(true).create(true).truncate(false).open(&path).map_err(of)?;
         let have = std::fs::read(&path).map_err(of)?;
-        // (A list that is none, or the last of it cut short, is written over.)
+        // (A list that is none is written over, and so is what stands behind the last whole one of it.)
         let whole = created::list(&have).map_or(0, |(all, whole)| {
             known.extend(all.iter().map(|p| name_of(p, false)));
             whole
@@ -134,7 +134,7 @@ impl Book {
         let mut record = (words.len() as u32).to_le_bytes().to_vec();
         record.extend(words);
         // (Not written: the next run meets it anew.)
-        let _ = self.pipelines.write_all(&record);
+        let _ = whole_or_not(&mut self.pipelines, |file| file.write_all(&record));
         true
     }
 
@@ -223,6 +223,11 @@ mod tests {
         assert_eq!(hashes(), [2, 3, 4]);
         run(&[], &[(5, a, b"one")]);
         assert_eq!(programs(&folder.join(PROGRAMS)), [b"one".to_vec(), b"another".to_vec()]);
+        // The PC lost its power: the file has its length already, and noughts where the last ones should be. Those before them stay.
+        let have = std::fs::read(&own).unwrap();
+        std::fs::write(&own, [&have[..], &[0; 40]].concat()).unwrap();
+        run(&[4, 6], &[]);
+        assert_eq!(hashes(), [2, 3, 4, 6]);
         // Something else under its name.
         std::fs::write(&own, b"something else").unwrap();
         run(&[5], &[]);

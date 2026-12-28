@@ -55,9 +55,51 @@ const INPUTS: usize = 17;
 const HAZE: usize = 14;
 const WORDS: usize = 44;
 /// Sets of outputs kept, per render size: the current size and the one
-/// before it (a size change drops the older; lists in flight hold their
-/// own references to what they recorded).
+/// before it ([`Kept`]).
 const KEPT_SIZES: usize = 2;
+/// Pictures after which the card is through with what was used for one.
+const THROUGH: u64 = 16;
+
+/// Textures of ours for the kinds (sizes) used last. (A list holds nothing it names: what a picture on its way has must stay until the card is through.)
+pub(super) struct Kept<K, T> {
+    /// With the picture each was last used for.
+    all: Vec<(K, T, u64)>,
+}
+
+impl<K: Copy + PartialEq, T: Clone> Kept<K, T> {
+    pub(super) const fn new() -> Kept<K, T> {
+        Kept { all: Vec::new() }
+    }
+
+    /// The one of this kind, if there is one, for picture `now`.
+    pub(super) fn of(&mut self, kind: K, now: u64) -> Option<T> {
+        let it = self.all.iter_mut().find(|k| k.0 == kind)?;
+        it.2 = now;
+        let it = it.1.clone();
+        self.trim(now);
+        Some(it)
+    }
+
+    /// Keeps one that was made for picture `now`, or gives back the one that is there meanwhile.
+    pub(super) fn keep(&mut self, kind: K, made: T, now: u64) -> T {
+        if let Some(there) = self.of(kind, now) {
+            return there;
+        }
+        self.all.push((kind, made.clone(), now));
+        self.trim(now);
+        made
+    }
+
+    /// All but the [`KEPT_SIZES`] used last go, each once the card is through with it.
+    fn trim(&mut self, now: u64) {
+        self.all.sort_by_key(|k| std::cmp::Reverse(k.2));
+        let mut n = 0;
+        self.all.retain(|k| {
+            n += 1;
+            n <= KEPT_SIZES || now < k.2 + THROUGH
+        });
+    }
+}
 
 /// The shader, verbatim from the old renderer's `rrdecode::SOURCE` (its
 /// `[RootSignature]` line is the root signature built in [`make`]).
@@ -446,7 +488,8 @@ unsafe impl Send for Outputs {}
 // SAFETY: as above.
 unsafe impl Sync for Outputs {}
 
-static OUTPUTS: Mutex<Vec<([u32; 2], Arc<Outputs>)>> = Mutex::new(Vec::new());
+/// By their size, and whether path traced light has its own among them.
+static OUTPUTS: Mutex<Kept<([u32; 2], bool), Arc<Outputs>>> = Mutex::new(Kept::new());
 
 fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, RecordError> {
     texture(device, size, format, D3D12_BARRIER_LAYOUT_COMMON)
@@ -489,12 +532,9 @@ fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D
 /// caller puts them in unordered access around [`record`] and in shader
 /// resource for the evaluation ([`super::dlss`]'s turns).
 pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) -> Result<Arc<Outputs>, RecordError> {
-    let serves = |(s, outs): &&([u32; 2], Arc<Outputs>)| *s == size && outs.quick.is_some() == paths;
-    {
-        let kept = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, outs)) = kept.iter().find(serves) {
-            return Ok(outs.clone());
-        }
+    let (kind, now) = ((size, paths), super::frames::now());
+    if let Some(outs) = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).of(kind, now) {
+        return Ok(outs);
     }
     // (Blocks of 4 x 4 pixels, an even number of them each way, and right of them half as many of 8 x 8.)
     let blocks = [3 * size[0].div_ceil(8), 2 * size[1].div_ceil(8)];
@@ -511,14 +551,8 @@ pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) ->
             texture(device, blocks, BLOCKS_FORMATS[1], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
         ],
     });
-    let mut kept = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, already)) = kept.iter().find(serves) {
-        return Ok(already.clone());
-    }
-    kept.insert(0, (size, outs.clone()));
-    kept.truncate(KEPT_SIZES);
     tracing::info!(size = format_args!("{}x{}", size[0], size[1]), "DLSS Ray Reconstruction: decoded guide textures made");
-    Ok(outs)
+    Ok(OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).keep(kind, outs, now))
 }
 
 /// Descriptor heaps in turn, made lazily (see [`HEAPS`]).
@@ -812,6 +846,24 @@ pub(crate) fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn textures_stay_until_the_card_is_through_and_those_used_last_for_good() {
+        let mut kept = Kept::new();
+        let there = |kept: &Kept<u32, char>| {
+            let mut all: Vec<char> = kept.all.iter().map(|k| k.1).collect();
+            all.sort_unstable();
+            String::from_iter(all)
+        };
+        // Two kinds, back to the first, and a third one: what the pictures before it have is there until they are over, though it was made first.
+        assert_eq!((kept.keep(1, 'a', 10), kept.keep(2, 'b', 11), kept.of(1, 12), kept.keep(3, 'c', 13)), ('a', 'b', Some('a'), 'c'));
+        assert_eq!(there(&kept), "abc");
+        assert_eq!((kept.of(3, 11 + THROUGH - 1), there(&kept)), (Some('c'), "abc".into()));
+        assert_eq!((kept.of(3, 11 + THROUGH), there(&kept)), (Some('c'), "ac".into()));
+        // The one used before it stays, for who goes to and fro; and what was made twice is there once.
+        assert_eq!((kept.of(3, 900), there(&kept)), (Some('c'), "ac".into()));
+        assert_eq!((kept.keep(1, 'x', 901), kept.of(2, 901), there(&kept)), ('a', None, "ac".into()));
+    }
 
     #[test]
     fn decode_camera_constants_use_world_axes_and_clip_scale() {

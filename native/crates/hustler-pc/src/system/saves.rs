@@ -291,6 +291,14 @@ fn readable(saved: Option<Saved>) -> Io<Option<Saved>> {
 /// Those that could not be looked at, or of which the game could not have a part.
 static OUT_OF_REACH: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
+/// The game asked for something of a slot, and that cannot be read. (It asks each slot of its list for some, and gives the list up if it cannot have it.)
+fn cannot_be_had(slot: &Path, name: &str, e: &Error) -> HRESULT {
+    if of_windows(e) {
+        lock(&OUT_OF_REACH).insert(slot.to_owned());
+    }
+    failed(name, e)
+}
+
 /// How many bytes all slots have together that can be looked at now.
 fn used(root: &Path) -> u64 {
     let all = folders(root).unwrap_or_default();
@@ -452,13 +460,7 @@ fn remove(root: &Path, name: &str) -> Result<(), HRESULT> {
 /// Parts of a slot with what they hold: those asked for, in that order, or all.
 fn read(root: &Path, name: &str, wanted: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8>)>, HRESULT> {
     let (slot, patience) = (slot_folder(root, name), Patience::of(PATIENCE));
-    // (The game reads a part of every slot for its list, and gives the list up if it cannot.)
-    let failed = |e: Error| {
-        if of_windows(&e) {
-            lock(&OUT_OF_REACH).insert(slot.clone());
-        }
-        failed(name, &e)
-    };
+    let failed = |e: Error| cannot_be_had(&slot, name, &e);
     let saved = patience.with(|| latest(&slot)).map_err(&failed)?.ok_or(NO_SUCH_PART)?;
     let wanted: Vec<usize> = match wanted {
         None => (0..saved.parts.len()).collect(),
@@ -693,17 +695,21 @@ pub(super) extern "system" fn each_part(slot: *const Slot, begins: *const c_char
     // SAFETY: the game's handle.
     let (Ok(slot), Some(tell)) = (unsafe { held(slot) }, tell) else { return E_INVALIDARG };
     let begins = text(begins).unwrap_or_default();
+    let folder = slot_folder(&slot.root, &slot.name);
     let saved = {
         let _turn = turn();
-        let folder = slot_folder(&slot.root, &slot.name);
         Patience::of(PATIENCE).with(|| latest(&folder))
     };
     let parts = match saved {
         Ok(saved) => saved.map_or_else(Vec::new, |saved| saved.parts),
-        Err(e) => {
+        // (None of its versions is whole: it has nothing to give, and the next save into it loses nothing ([`set_aside`]). An error might keep the game
+        // from ever saving there again.)
+        Err(e) if e.kind() == ErrorKind::InvalidData => {
             let _ = failed(&slot.name, &e);
-            return S_OK;
+            Vec::new()
         }
+        // Whoever hears of no parts takes it for empty, and saves over it as soon as it can be read again.
+        Err(e) => return cannot_be_had(&folder, &slot.name, &e),
     };
     for (name, bytes) in parts.iter().filter(|(name, _)| name.starts_with(&begins)) {
         let Ok(bytes) = u32::try_from(*bytes) else { return NO_ACCESS };
@@ -1018,6 +1024,23 @@ mod tests {
         // Several with the same trouble are one error.
         drop(held);
         assert_eq!(list(), (S_OK, 2));
+        // The same for the parts of one: whoever hears of none takes it for empty.
+        extern "system" fn count_parts(_: *const PartInfo, context: *mut c_void) -> bool {
+            // SAFETY: this test's number.
+            unsafe { *context.cast::<u32>() += 1 };
+            true
+        }
+        let parts = |name: &str| {
+            let (slot, mut told) = (Slot { root: root.clone(), name: name.into() }, 0_u32);
+            (each_part(&slot, std::ptr::null(), (&raw mut told).cast(), Some(count_parts)), told)
+        };
+        let held = held_open(&slot_folder(root, "b").join("v1/manifest"), 0);
+        assert_eq!((parts("a"), parts("b"), parts("nobody")), ((S_OK, 1), (NO_ACCESS, 0), (S_OK, 0)));
+        assert_eq!(list(), (S_OK, 1), "it is known already, and left out");
+        drop(held);
+        assert_eq!((parts("b"), list()), ((S_OK, 1), (S_OK, 2)));
+        // (Nothing is lost when the game saves to the one that is broken for good.)
+        assert_eq!(parts("c"), (S_OK, 0));
         let held = [("a", "v2"), ("b", "v1")].map(|(slot, version)| held_open(&slot_folder(root, slot).join(version).join(MANIFEST), 0));
         assert_eq!((list(), list()), ((NO_ACCESS, 0), (S_OK, 0)));
         drop(held);

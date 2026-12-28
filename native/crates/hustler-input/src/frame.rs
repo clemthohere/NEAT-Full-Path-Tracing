@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::joined::{AutoHid, MotorTarget, any_pressed, joined_input, select_host_pads};
+use crate::joined::{AutoHid, InHand, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
 use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
 use crate::script::{Scripted, played_over};
@@ -109,9 +109,10 @@ struct Reader {
     began: Instant,
     script: Option<Scripted>,
     auto: AutoHid,
+    in_hand: InHand,
     /// What the Xbox pads read, by their places.
     pads: [Option<PadState>; PADS],
-    /// What the PlayStation pads read, by their numbers.
+    /// What the PlayStation pads read, by their numbers, the one in the player's hands first.
     reports: Vec<(u64, PadState)>,
     /// The pads whose motors turn.
     motors: Vec<MotorTarget>,
@@ -137,6 +138,7 @@ impl Reader {
             began: Instant::now(),
             script,
             auto: AutoHid::default(),
+            in_hand: InHand::default(),
             pads: [None; PADS],
             reports: Vec::new(),
             motors: Vec::new(),
@@ -150,7 +152,10 @@ impl Reader {
 
     /// The pads' part of a frame, after the Xbox pads were read; `read` reads the PlayStation pads.
     fn pads(&mut self, mode: playstation::Mode, focused: bool, now: u64, read: impl FnOnce(&mut Vec<(u64, PadState)>)) -> Pads {
-        self.auto.sample(mode, &self.pads, now, &mut self.reports, read);
+        self.auto.sample(mode, &self.pads, now, &mut self.reports, |out| {
+            read(out);
+            self.in_hand.first(out);
+        });
         let mut pads = self.pads;
         if focused {
             self.auto.motor_targets(mode, &pads, &self.reports, &mut self.motors);
@@ -341,6 +346,36 @@ mod tests {
             assert_eq!(frame(&mut reader, true, begins, &[(id, PRESSED)]).buttons, A, "at once: no other pad could be the same finger's");
             assert_eq!(reader.motors, [MotorTarget::Hid(id)]);
             assert_eq!(frame(&mut reader, true, begins + 16_667, &[]), PadState::REST);
+        }
+    }
+
+    #[test]
+    fn of_two_playstation_pads_the_one_in_the_players_hands_plays() {
+        for mode in [Mode::Auto, Mode::Native, Mode::Both] {
+            let mut reader = Reader::new(None);
+            let mut now = 0;
+            let mut frame = |first, second| {
+                now += 16_667;
+                let pads = reader.pads(mode, true, now, |out| out.extend([(1, first), (2, second)]));
+                (pads.all, reader.motors.clone())
+            };
+            // The one found first charges, and lies on its trigger, which trembles.
+            let lies = |by| PadState { right_trigger: 0.4 + by, ..PadState::REST };
+            assert_eq!(frame(lies(0.0), PadState::REST).0, lies(0.0), "nobody has touched one");
+            for i in 0..3 {
+                let (all, motors) = frame(lies(0.02 * i as f32), PRESSED);
+                assert_eq!(all, PRESSED, "{mode:?}");
+                if mode == Mode::Auto {
+                    assert_eq!(motors, [MotorTarget::Hid(2)]);
+                }
+            }
+            assert_eq!(frame(lies(0.0), PadState::REST).0, PadState::REST, "let go, but still in their hands");
+            // Now they take the other one.
+            let (all, motors) = frame(PadState { buttons: X, ..lies(0.0) }, PadState::REST);
+            assert_eq!(all, PadState { buttons: X, ..lies(0.0) });
+            if mode == Mode::Auto {
+                assert_eq!(motors, [MotorTarget::Hid(1)]);
+            }
         }
     }
 

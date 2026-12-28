@@ -19,7 +19,10 @@ mod updater;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
 };
 
 use anyhow::{Context, Result, ensure};
@@ -33,6 +36,12 @@ struct Launcher {
     base: PathBuf,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
+    /// What went wrong when the version before an update was put back.
+    unfinished: Option<String>,
+    /// What went wrong when the older launcher's folder was taken over.
+    takeover: Option<String>,
+    /// The config that is there could be neither read nor copied.
+    config_unkept: Arc<AtomicBool>,
     runner: process::Runner,
 }
 
@@ -47,6 +56,7 @@ fn reply<T>(result: Result<T>) -> Reply<T> {
 struct Bootstrap {
     app_version: String,
     updates_enabled: bool,
+    native_missing: bool,
     config: Config,
     config_path: PathBuf,
     default_launch: LaunchOptions,
@@ -57,13 +67,13 @@ struct Bootstrap {
 
 #[tauri::command]
 fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
-    let (config, notice) = match Config::load(&state.base) {
-        Ok(config) => (config, None),
-        Err(error) => (Config::initial(&state.base), Some(format!("{error:#}"))),
-    };
+    let config::Opened { config, notice, unkept } = Config::open(&state.base);
+    state.config_unkept.store(unkept, Relaxed);
+    let notice = [state.unfinished.clone(), state.takeover.clone(), notice].into_iter().flatten().reduce(|all, one| format!("{all}\n{one}"));
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         updates_enabled: !updater::REPO.is_empty(),
+        native_missing: updater::native_missing(),
         config,
         config_path: state.base.join("launcher-config.json"),
         default_launch: LaunchOptions::default(),
@@ -109,7 +119,14 @@ fn check_path(key: String, path: PathBuf) -> Reply<()> {
 #[tauri::command]
 fn save_config(state: State<'_, Launcher>, config: Config) -> Reply<()> {
     let _lock = state.settings_io.lock().unwrap();
-    reply(config.save(&state.base))
+    reply((|| {
+        if state.config_unkept.load(Relaxed) {
+            // (It may be free by now.)
+            Config::keep(&state.base).context("Not saved: the launcher-config.json that is there can be neither read nor copied")?;
+            state.config_unkept.store(false, Relaxed);
+        }
+        config.save(&state.base)
+    })())
 }
 
 #[tauri::command]
@@ -145,11 +162,12 @@ fn save_bindings(
     state: State<'_, Launcher>,
     bindings_path: PathBuf,
     game_dir: PathBuf,
-    bindings: bindings::Bindings,
+    before: bindings::Bindings,
+    after: bindings::Bindings,
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = state.settings_io.lock().unwrap();
     let target = bindings::resolve_path(&bindings_path, &game_dir, &state.base);
-    reply(bindings::save(&target, bindings))
+    reply(bindings::save(&target, &before, &after))
 }
 
 #[tauri::command]
@@ -160,7 +178,7 @@ fn reset_bindings(
 ) -> Reply<bindings::BindingsPayload> {
     let _lock = state.settings_io.lock().unwrap();
     let target = bindings::resolve_path(&bindings_path, &game_dir, &state.base);
-    reply(bindings::save(&target, bindings::Bindings::default()))
+    reply(bindings::reset(&target))
 }
 
 #[tauri::command]
@@ -175,6 +193,8 @@ fn start_process(
         .operations
         .try_lock()
         .map_err(|_| "Runtime installation is in progress".to_owned())?;
+    // (Tried again: there may be room by now. It costs nothing where there is nothing to put back.)
+    reply(updater::recover_installation())?;
     let _settings = state.settings_io.lock().unwrap();
     reply(state.runner.start(app, &state.base, config, kind, changes))
 }
@@ -293,9 +313,9 @@ fn runtime_root(state: &Launcher, config: &Config) -> PathBuf {
 }
 
 #[tauri::command]
-async fn pc_checks(state: State<'_, Launcher>, config: Config, console: String, texture: String) -> Reply<Vec<pcsetup::Check>> {
+async fn pc_checks(state: State<'_, Launcher>, config: Config, texture: String) -> Reply<Vec<pcsetup::Check>> {
     let root = runtime_root(&state, &config);
-    async_runtime::spawn_blocking(move || pcsetup::run_checks(&config, &root, &console, &texture))
+    async_runtime::spawn_blocking(move || pcsetup::run_checks(&config, &root, &texture))
         .await
         .map_err(|error| error.to_string())
 }
@@ -317,6 +337,9 @@ fn find_saves(data_dir: PathBuf, extra: Option<PathBuf>) -> Vec<pcsetup::SaveSou
 #[tauri::command]
 fn import_saves(state: State<'_, Launcher>, source: PathBuf, data_dir: PathBuf) -> Reply<String> {
     let _settings = state.settings_io.lock().unwrap();
+    if state.runner.busy() {
+        return Err("Stop the game before importing saves.".into());
+    }
     reply(pcsetup::import_saves(&source, &data_dir))
 }
 
@@ -370,14 +393,19 @@ async fn clear_cache(
     state: State<'_, Launcher>,
     cache_dir: PathBuf,
     larp_exe: PathBuf,
+    data_dir: PathBuf,
     scope: String,
 ) -> Reply<cache::ClearCacheResult> {
     if state.runner.is_active() {
         return Err("Stop the active NEAT process before clearing caches.".into());
     }
-    let result = async_runtime::spawn_blocking(move || cache::clear(&cache_dir, larp_exe.parent(), &scope))
-        .await
-        .map_err(|error| error.to_string())?;
+    let result = async_runtime::spawn_blocking(move || {
+        // (Another launcher may have started the game.)
+        let _alone = process::keep_game_out(&data_dir)?;
+        cache::clear(&cache_dir, larp_exe.parent(), &scope)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
     reply(result)
 }
 
@@ -436,16 +464,25 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            updater::recover_installation()?;
+            // (Not a reason to end: without a window nobody would learn why.)
+            let unfinished = updater::recover_installation().err().map(|error| {
+                format!(
+                    "The last update was cut short, and the version before it could not be put back yet: {error:#}.\n\
+                     Make room on this drive and start the launcher again; Play and Update wait for that. If it does not help, extract the whole \
+                     neat-win64.zip into this folder again and delete the folder .neat-rollback there."
+                )
+            });
             updater::cleanup_old_launcher();
+            // (Older versions took such a folder, whoever's it was. Only who has the launcher's own data there goes on with it.)
             let user_data = Path::new("F:/UserData");
+            let ours = |name: &str| user_data.join(name).join("launcher-config.json").is_file();
             let portable = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_owned))
                 .filter(|dir| dir.join("launcher-config.json").is_file());
             let (base, legacy_base) = if let Some(dir) = portable {
                 (dir, None)
-            } else if user_data.is_dir() {
+            } else if ours("neat-launcher") || ours("whiskey-launcher") {
                 (
                     user_data.join("neat-launcher"),
                     Some(user_data.join("whiskey-launcher")),
@@ -455,13 +492,16 @@ fn main() {
                 let legacy = dir.parent().map(|p| p.join("app.whiskey.launcher"));
                 (dir, legacy)
             };
-            let _ = config::migrate_legacy_base(&base, legacy_base.as_deref());
+            let takeover = config::migrate_legacy_base(&base, legacy_base.as_deref()).err().map(|error| format!("{error:#}"));
             let webview_data = base.join("webview");
             fs::create_dir_all(&webview_data)?;
             app.manage(Launcher {
                 base,
                 operations: Arc::default(),
                 settings_io: Arc::default(),
+                unfinished,
+                takeover,
+                config_unkept: Arc::default(),
                 runner: process::Runner::default(),
             });
             let window = &app.config().app.windows[0];
@@ -472,7 +512,7 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::CloseRequested { .. }) {
-                let _ = window.state::<Launcher>().runner.stop();
+                let _ = window.state::<Launcher>().runner.leave();
             }
         })
         .invoke_handler(tauri::generate_handler![

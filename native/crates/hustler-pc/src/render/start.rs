@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::ahead::{Drawn, OFTEN, Wanted, often};
 use super::card;
-use super::compiled::{self, Compiled};
+use super::compiled::{self, Compiled, HEAD};
 use super::created;
 use super::device::{self, Device, Parts};
 use super::driver;
@@ -69,8 +69,19 @@ pub(super) fn known(places: &Places) -> Vec<PathBuf> {
 pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Option<&Path>) -> (Option<Compiled>, Option<Drawn>, Vec<Wanted>) {
     let Some(folder) = folder else { return (None, None, Vec::new()) };
     let say = |why: String| tracing::warn!(why, "PC renderer: pipelines are not kept");
-    let compiled = compiled::card(device).and_then(|head| Compiled::open(folder, head));
-    let compiled = compiled.and_then(|all| sampler_places::hold(device, queue, folder).map(|()| all)).map_err(say).ok();
+    let compiled = compiled::card(device).and_then(|head| {
+        let mut all = Some(Compiled::open(folder, head)?);
+        let mut anew = || {
+            drop(all.take());
+            all = Some(begun_anew(folder, head)?);
+            Ok(())
+        };
+        // (A process that only compiles may have other company than the game, and it is the game that has to read right.)
+        let anew: Option<&mut dyn FnMut() -> Result<(), String>> = if prepare::only_compiles().is_none() { Some(&mut anew) } else { None };
+        sampler_places::hold(device, queue, folder, anew)?;
+        all.ok_or_else(|| "they are open no more".to_owned())
+    });
+    let compiled = compiled.map_err(say).ok();
     if compiled.is_some() {
         let off = driver::without_its_own(device);
         tracing::info!(off, "PC renderer: compiled pipelines are kept in {}; the driver's own cache", folder.display());
@@ -82,6 +93,13 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
             (compiled, None, Vec::new())
         }
     }
+}
+
+/// The kept pipelines of a folder, without any. (They begin anew with another card, and nobody's looks like this.) So the next step before play finds
+/// that everything is missing.
+fn begun_anew(folder: &Path, head: [u8; HEAD]) -> Result<Compiled, String> {
+    drop(Compiled::open(folder, [0; HEAD])?);
+    Compiled::open(folder, head)
 }
 
 /// Replaces the engine's graphics functions. On an error the title must not be started: it would draw with half of each.
@@ -207,4 +225,22 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     unsafe { hooks::install(base, r, lists, screen, made) }.map_err(|e| format!("PC renderer: {e}"))?;
     tracing::info!("PC renderer: it is in the engine's place");
     Ok(())
+}
+
+#[test]
+fn what_is_kept_begins_anew_for_the_same_card() {
+    let at = compiled::tests::folder("begun-anew");
+    let head = [7; HEAD];
+    let kept = Compiled::open(&at, head).unwrap();
+    kept.put(1, vec![1; 1000]);
+    drop(kept);
+    assert_eq!(Compiled::open(&at, head).unwrap().len(), 1);
+    let kept = begun_anew(&at, head).unwrap();
+    assert_eq!(kept.len(), 0);
+    kept.put(2, vec![2; 500]);
+    drop(kept);
+    let kept = Compiled::open(&at, head).unwrap();
+    assert_eq!((kept.get(1), kept.get(2)), (None, Some(vec![2; 500])));
+    drop(kept);
+    let _ = std::fs::remove_dir_all(&at);
 }

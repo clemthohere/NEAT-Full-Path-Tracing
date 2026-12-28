@@ -1545,10 +1545,12 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         shown = min(max(shown + (near.rgb - mirrored) * (near.a * share), near.rgb * (near.a * share)), 65000.0);
         mirrored = lerp(mirrored, near.rgb, near.a);
     }
-    [branch] if (rays && near_mirrors > 0.0 && dot_away > 0.0 && dot_away < RIM_FAR && all(raw * share <= (filmed ? 1.3 : 1.1) * clean + 1e-4))
+    // (Metal keeps most of its own when it is calmed. Of the other calmed ones nothing would be left of what the search finds.)
+    float keeps = 1.0 - known * saturate(1.6 - 4.0 * max(share.r, max(share.g, share.b)));
+    [branch] if (rays && near_mirrors > 0.0 && keeps > 0.01 && dot_away > 0.0 && dot_away < RIM_FAR && all(raw * share <= (filmed ? 1.3 : 1.1) * clean + 1e-4))
     {
         float4 rim = along_a_rim(int2(id.xy), raw, dot_away, normal);
-        rim.a *= 1.0 - known * saturate(1.6 - 4.0 * max(share.r, max(share.g, share.b))); // (Metal keeps most of its own when it is calmed.)
+        rim.a *= keeps;
         shown = min(max(shown + (rim.rgb - mirrored) * (rim.a * share), rim.rgb * (rim.a * share)), 65000.0);
     }
 #ifdef PATHS
@@ -1708,7 +1710,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
                                 continue;
                             if (!any(tq) && !any(albedo_in.Load(int3(dq, 0)).rgb) && !any(specular_in.Load(int3(dq, 0)).rgb))
                                 continue;
-                            if (dot(normal, oct24(tq)) < 0.90)
+                            // (What mirrors there, as at the pixel itself: a film is turned otherwise than the stones below it.)
+                            if (dot(normal, mirrors_at(dq).xyz) < 0.90)
                                 continue;
                             [branch] if (mirror)
                             {

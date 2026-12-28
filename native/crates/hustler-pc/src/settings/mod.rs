@@ -29,6 +29,8 @@ struct Opt {
     env: Option<f64>,
     /// What it is where nobody says anything ([`usual`]): the engine's own value as its first settings have it, or a better one.
     own: Option<f64>,
+    /// What went into the engine's first settings (inside, none: they were left as they are), of an option that only counts from the next start on.
+    begun: Option<Option<f64>>,
 }
 
 impl Opt {
@@ -58,6 +60,8 @@ struct State {
     output: Option<(u32, u32)>,
     /// What of the engine's own the player changed, and the engine has not heard of.
     changed: Vec<&'static str>,
+    /// More of them follow at once ([`apply_preset`]): it is to hear of all together.
+    several: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -75,7 +79,18 @@ fn choice(of: &Setting, text: &str) -> Option<Option<usize>> {
     }
     let by_text = of.choices.iter().position(|c| c.text.eq_ignore_ascii_case(text));
     let by_number = || text.parse::<f64>().ok().and_then(|n| of.choices.iter().position(|c| (c.value - n).abs() < 1e-4));
-    by_text.or_else(by_number).map(Some)
+    // (Upscalers and a generator for other cards, which files of older versions still name. DLSS stands in their place; the line stays until the player
+    // chooses.)
+    let gone = || {
+        let old: &[&str] = match of.target {
+            Target::Upscaler => &["fsr", "xess", "2", "3"],
+            Target::FrameGenerator => &["fsr", "2"],
+            _ => &[],
+        };
+        let one = old.iter().any(|old| text.eq_ignore_ascii_case(old));
+        one.then(|| of.choices.iter().position(|c| c.text == "dlss")).flatten()
+    };
+    by_text.or_else(by_number).or_else(gone).map(Some)
 }
 
 /// A part of the whole: "75%", "0.75".
@@ -122,7 +137,7 @@ fn environment(of: &Setting) -> Option<f64> {
 
 /// The options as `file` has them. Of a key that stands there twice the last value counts that is one.
 fn options(path: &Path, file: &file::File) -> Vec<Opt> {
-    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None }).collect();
+    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None, begun: None }).collect();
     for line in file.strays() {
         tracing::warn!("settings: {} line {line}: no `key = value`", path.display());
     }
@@ -132,7 +147,9 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
             tracing::warn!("settings: {at}: nobody knows `{}`", e.key);
             continue;
         };
-        match choice(o.def, e.value) {
+        // (There was a preset for Series S too. The game always runs as Series X, so the name now is that one's; what it set stands in the file, and stays.)
+        let was_small = e.key == "graphics_preset" && e.value.eq_ignore_ascii_case("series-s");
+        match choice(o.def, if was_small { "series-x" } else { e.value }) {
             // (The size of the picture is given at the start of the program.)
             Some(pick) if o.def.at_launch() => {
                 if pick.is_some() {
@@ -224,7 +241,7 @@ pub fn load(path: PathBuf) {
     let [now, later] = [now, later].map(|some| some.into_iter().filter_map(|o| Some((o.def.key, o.text(o.value()?)))).collect::<Vec<_>>());
     crate::session::settings(&path, &now, &later, opts.len());
     opts.iter().for_each(tell);
-    *state() = Some(State { path, unread, opts, output: None, changed: Vec::new() });
+    *state() = Some(State { path, unread, opts, output: None, changed: Vec::new(), several: false });
 }
 
 /// What the player should know of the file.
@@ -244,6 +261,7 @@ fn tell(o: &Opt) {
         Target::Reflex => crate::render::reflex::set_value(value),
         // (The frame generator changing may let NVAPI Reflex rest or take its mode back.)
         Target::FrameGenerator | Target::FrameGeneration => crate::render::reflex::rest(),
+        Target::Upscaler | Target::UpscalerScale | Target::RayReconstruction => crate::render::dlss::chosen(),
         Target::DisplayMode => crate::system::window::covers(value != Some(0.0)),
         Target::Hdr => crate::render::hdr::ask(value),
         Target::HdrTonemap { field } => crate::render::hdr::ask_word(field, value),
@@ -268,7 +286,6 @@ fn tell(o: &Opt) {
         Target::GraphicsPreset => match value {
             Some(1.0) => apply_preset("ps5-pro"),
             Some(2.0) => apply_preset("series-x"),
-            Some(3.0) => apply_preset("series-s"),
             _ => {}
         },
         _ => {}
@@ -277,7 +294,7 @@ fn tell(o: &Opt) {
 
 // ---- Console graphics presets -----------------------------------------------------------------------------------------------------------
 //
-// Ported from LarpSandwich_Native's built-in "PS5 Pro", "Series X" and "Series S" presets
+// Ported from LarpSandwich_Native's built-in "PS5 Pro" and "Series X" presets
 // (launcher/LarpSandwich-Launcher.ps1, $GfxPresets). Their launcher fields map to the engine settings the
 // launcher itself writes into settings.ini (Sync-TitleSettingsIni), which is the mapping used below:
 //   GfxBvh -> bvh_quality, GfxDecals -> decal_quality, GfxDirShadows -> directional_shadow_quality,
@@ -293,28 +310,24 @@ fn tell(o: &Opt) {
 //   GfxWaterWaves -> water_surface_wave_sim_quality.
 // UpscalerScale maps through their Convert-LauncherScaleToIni to upscaler_mode (quality -> quality,
 // balanced -> balanced). DlssPreset has no equivalent here: there is no DLSS-model setting (render::dlss
-// hints the split-default K/M/L models; LARP_DLSS_PRESET is read only by larp-gpu's dlss), and all three
-// presets carry "default" (auto) anyway, so it is skipped and named in the applied line. Console maps to
-// the engine's start-time model only: PS5 Pro rides on Console = "series-x" in Sandwich too, so it is a
-// settings bundle on Series X, not a third model; a preset whose console differs from this run's
-// LARP_CONSOLE (see start::game) logs that the model changes at the next start. Env is empty in all
-// three presets, so no environment entries are applied. Their PresetIniOff / GfxPresetIniKeys sweep is
+// hints the split-default K/M/L models; LARP_DLSS_PRESET is read only by larp-gpu's dlss), and both
+// presets carry "default" (auto) anyway, so it is skipped and named in the applied line. Console is
+// "series-x" in both, which is what the game runs as. (Theirs for Series S is left out for that.) Env is
+// empty in both presets, so no environment entries are applied. Their PresetIniOff / GfxPresetIniKeys sweep is
 // kept (INI_SWEEP below: keys a preset does not name go back to default, vrs_enabled off), so a preset
 // taken after another does not leave the other's ini tweaks standing; their PresetFreeKeys
 // (rt_dynamic_shadows, motion_blur, manual_mip_bias, depth_of_field, vignette) are never touched.
 
-/// One ported preset: its menu name, the console it was made for, and the settings it sets, ours first
+/// One ported preset: its menu name and the settings it sets, ours first
 /// (the Gfx rows and UpscalerScale), then its Ini keys.
 struct PresetDef {
     name: &'static str,
-    console: &'static str,
     sets: &'static [(&'static str, &'static str)],
 }
 
 /// Feroz's PS5 Pro V2 preset, on the Series X console.
 const PS5_PRO: PresetDef = PresetDef {
     name: "ps5-pro",
-    console: "series-x",
     sets: &[
         ("bvh_quality", "ultra"),
         ("decal_quality", "default"),
@@ -366,7 +379,6 @@ const PS5_PRO: PresetDef = PresetDef {
 /// The game's own Series X settings: every Gfx row at default, DLSS Quality.
 const SERIES_X: PresetDef = PresetDef {
     name: "series-x",
-    console: "series-x",
     sets: &[
         ("bvh_quality", "default"),
         ("decal_quality", "default"),
@@ -400,44 +412,7 @@ const SERIES_X: PresetDef = PresetDef {
     ],
 };
 
-/// The game's own Series S settings: every Gfx row at default, DLSS Balanced.
-const SERIES_S: PresetDef = PresetDef {
-    name: "series-s",
-    console: "series-s",
-    sets: &[
-        ("bvh_quality", "default"),
-        ("decal_quality", "default"),
-        ("directional_shadow_quality", "default"),
-        ("global_illumination_quality", "default"),
-        ("grass_lod", "default"),
-        ("shadow_grass_shadows", "default"),
-        ("imposter_quality", "default"),
-        ("lighting_quality", "default"),
-        ("local_shadow_quality", "default"),
-        ("lod_scale", "default"),
-        ("mirror_quality", "default"),
-        ("particle_quality", "default"),
-        ("shadow_particle_shadows", "default"),
-        ("pom_quality", "default"),
-        ("reflection_quality", "default"),
-        ("rt_directional_shadows", "default"),
-        ("rt_local_shadows", "default"),
-        ("rt_lod_light_shadows", "default"),
-        ("shadow_soft_shadows", "default"),
-        ("subsurface_scatter_quality", "default"),
-        ("tessellation", "default"),
-        ("texture_streaming_quality", "default"),
-        ("tree_quality", "default"),
-        ("tree_tessellation_enabled", "off"),
-        ("volumetrics_quality", "default"),
-        ("water_quality", "default"),
-        ("water_tessellation_quality", "default"),
-        ("water_surface_wave_sim_quality", "default"),
-        ("upscaler_mode", "balanced"),
-    ],
-};
-
-const PRESETS: &[PresetDef] = &[PS5_PRO, SERIES_X, SERIES_S];
+const PRESETS: &[PresetDef] = &[PS5_PRO, SERIES_X];
 
 /// The ini keys a preset change rewrites even where the preset does not name them (their
 /// $GfxPresetIniKeys): the preset's value where it has one, else default; vrs_enabled off ($PresetIniOff).
@@ -465,8 +440,8 @@ fn preset_sets(name: &str) -> Option<Vec<(&'static str, &'static str)>> {
     Some(sets)
 }
 
-/// Writes one ini-only key into the settings file, as a stray the title still reads. None of the three
-/// presets needs it today (every ini key they name is a SETTINGS entry here); it is the path for one
+/// Writes one ini-only key into the settings file, as a stray the title still reads. No preset
+/// needs it today (every ini key they name is a SETTINGS entry here); it is the path for one
 /// that is not.
 fn keep_stray(path: &Path, key: &str, value: &str) -> Result<(), String> {
     let before = read(path).map_err(|e| format!("it is not kept: {e}"))?;
@@ -475,37 +450,27 @@ fn keep_stray(path: &Path, key: &str, value: &str) -> Result<(), String> {
     write(path, before.as_deref(), &file.text()).map_err(|e| format!("it is not kept: {e}"))
 }
 
+/// Many changes begin, or are through. (The engine may make all its pictures anew for one, and takes the next when it has.)
+fn several(more: bool) {
+    if let Some(s) = state().as_mut() {
+        s.several = more;
+        CHANGED.store(!s.changed.is_empty(), Release);
+    }
+}
+
 /// Applies a graphics preset as if each of its settings were chosen in the menu: the same path
 /// ([`choose`], so the file, the live tell and the engine's changed list all agree), except that a
 /// setting the environment fixes is skipped and named once below rather than failing the preset.
 /// Called from [`tell`] when the preset is chosen; at load the settings the preset applied already
 /// stand in the file, so there is nothing to apply again.
 fn apply_preset(name: &str) {
-    let Some(preset) = PRESETS.iter().find(|p| p.name == name) else { return };
     if state().as_ref().is_none() {
         tracing::info!("settings: graphics_preset = {name}: the settings it applied stand in the file");
         return;
     }
-    // (The console model is settled at start, in start::game: only series-s is the small one.)
-    let current = match std::env::var("LARP_CONSOLE") {
-        Ok(which) if which.trim().eq_ignore_ascii_case("series-s") => "series-s",
-        _ => "series-x",
-    };
-    if preset.console != current {
-        if preset.console == "series-s" {
-            tracing::info!(
-                "settings: graphics_preset = {name}: the Series S settings apply now, but this run is Series X; \
-                 the Series S console takes effect at the next start (LARP_CONSOLE=series-s: play.ps1 -Series s, or the environment)"
-            );
-        } else {
-            tracing::info!(
-                "settings: graphics_preset = {name}: the Series X settings apply now, but this run is Series S; \
-                 the Series X console takes effect at the next start (no LARP_CONSOLE=series-s: play.ps1, or the environment)"
-            );
-        }
-    }
     let path = state().as_ref().map(|s| s.path.clone()).unwrap_or_default();
     let (mut applied, mut strays, mut skipped) = (0usize, 0usize, Vec::new());
+    several(true);
     for (key, text) in preset_sets(name).unwrap_or_default() {
         match SETTINGS.iter().find(|d| d.key == key) {
             Some(def) => match choice(def, text) {
@@ -522,6 +487,7 @@ fn apply_preset(name: &str) {
             },
         }
     }
+    several(false);
     let skipped = if skipped.is_empty() {
         String::new()
     } else {
@@ -629,7 +595,8 @@ pub(crate) fn shown() -> Vec<Shown> {
 /// This program has nothing for it to change (yet).
 fn idle(of: &Setting) -> bool {
     use Target::*;
-    let later = [FrameWarp, NeuralRendering, NeuralRenderingScale];
+    // (Of the last two Ray Reconstruction only writes in the log how they stand: see `render::dlss::create`.)
+    let later = [FrameWarp, NeuralRendering, NeuralRenderingScale, RrRtBlend, RtUltra];
     // (The engine makes all its pictures anew for `scaling_mode`, in the sizes they had: its own upscaler has the say, see `crate::scale`.)
     // (`ray_reconstruction` and Beer RR do something now: with DLSS wanted, the guide decode, the title's camera
     // and the masks are handed to NGX Ray Reconstruction at a dispatch, in `render::dlss`, falling back to Super
@@ -700,10 +667,10 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
         CHANGED.store(true, Release);
     }
     // (Told with the lock let go: a preset's tell chooses its bundle's settings, which take it again.)
-    let told = Opt { def, pick: o.pick, env: o.env, own: o.own };
+    let told = Opt { def, pick: o.pick, env: o.env, own: o.own, begun: o.begun };
     let path = s.path.clone();
     drop(guard);
-    if matches!(def.target, Target::FrameGenerator | Target::FrameGeneration) && crate::render::skodar::asked() && !crate::render::skodar::ready() {
+    if matches!(def.target, Target::FrameGenerator | Target::FrameGeneration) && crate::render::skodar::asked() && !crate::render::skodar::capturing() {
         tracing::info!(
             "settings: DLSS frame generation: Streamline must go in before the graphics device is made, so this takes effect at the next start"
         );
@@ -841,6 +808,8 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
             let usual = usual(o.def.key, was, card);
             let own = *o.own.get_or_insert(usual);
             let now = o.value().or_else(|| at_distance(o.def.key, own, scale?)).or_else(|| (usual != was).then_some(usual));
+            // (The player may have chosen another one meanwhile: that is for the next start, whatever else changes now.)
+            let now = if matches!(o.def.when, When::Start(_)) { *o.begun.get_or_insert(now) } else { now };
             if let Some(v) = now {
                 block.takes(o.def.target, v);
                 ours.push(format!("{} = {} (it had {})", o.def.key, o.text(v), o.text(was)));
@@ -920,6 +889,9 @@ const BY_DISTANCE: [&str; 3] = ["lod_scale", "grass_lod", "small_cull_threshold"
 /// # Safety
 /// As for [`applying`].
 unsafe fn changing(s: &mut State, block: Block) -> String {
+    if s.several {
+        return String::new();
+    }
     let changed = std::mem::take(&mut s.changed);
     let farther = changed.contains(&"draw_scale");
     let scale = s.opts.iter().find(|o| o.def.target == Target::DrawScale).and_then(Opt::value);
@@ -1134,7 +1106,7 @@ mod tests {
                 b.put(0x638, Kind::Bool, 0.0);
             };
             fill();
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\ngrass_lod = default\n"), output: None, changed: Vec::new(), several: false };
             opt(&mut s.opts, "draw_scale").env = Some(0.5);
             let said = applying(&mut s, b).unwrap();
             assert!(said.contains("frame_rate = 60 (it had 30)") && said.contains("the picture is 1920x1080"), "{said}");
@@ -1152,13 +1124,35 @@ mod tests {
             near(b.get(lod.0, lod.1), 0.5);
             assert_eq!(b.get(height_at, Kind::U32), 1080.0);
             // As large as the interface's picture: it needs none.
-            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(""), output: None, changed: Vec::new() };
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(""), output: None, changed: Vec::new(), several: false };
             b.put(width_at, Kind::U32, 3840.0);
             b.put(height_at, Kind::U32, 2160.0);
             assert!(applying(&mut s, b).unwrap().ends_with("the picture is 3840x2160"));
             assert_eq!(b.get(0x638, Kind::Bool), 0.0);
         }
         assert_eq!([(2560, 1600), (3440, 1440), (1680, 1050), (800, 600)].map(|(w, h)| listed(w, h)), [(2560, 1440), (2560, 1440), (1664, 936), (1280, 720)]);
+    }
+
+    #[test]
+    fn what_counts_from_the_next_start_on_does_not_come_in_with_another_change() {
+        let mut bytes = vec![0u8; BLOCK_SIZE];
+        let block = Block(bytes.as_mut_ptr());
+        let of = |key: &str| setting(key).target;
+        for (text, begins) in [("reflection_quality = high\n", 2.0), ("", 1.0)] {
+            let mut s = State { path: PathBuf::new(), unread: None, opts: opts(text), output: None, changed: Vec::new(), several: false };
+            // SAFETY: a block of this test's.
+            let apply = |s: &mut State| unsafe {
+                block.takes(of("reflection_quality"), 1.0);
+                block.takes(of("particle_quality"), 1.0);
+                applying(s, block);
+                ["reflection_quality", "particle_quality"].map(|key| block.has(of(key)).unwrap())
+            };
+            assert_eq!(apply(&mut s), [begins, 1.0], "{text}");
+            for key in ["reflection_quality", "particle_quality"] {
+                opt(&mut s.opts, key).pick = choice(setting(key), "low").unwrap();
+            }
+            assert_eq!(apply(&mut s), [begins, 0.0], "{text}");
+        }
     }
 
     #[test]
@@ -1184,7 +1178,7 @@ mod tests {
         put("frame_rate", 30.0);
         put("lod_scale", 1.0);
         put("small_cull_threshold", 1.0);
-        let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new() };
+        let mut s = State { path: PathBuf::new(), unread: None, opts: opts("frame_rate = 60\n"), output: Some((2560, 1440)), changed: Vec::new(), several: false };
         // SAFETY: as above.
         let turn = |s: &mut State| unsafe { changing(s, block) };
         // (What the engine had by itself is known from its first settings.)
@@ -1207,6 +1201,10 @@ mod tests {
         assert_eq!((get("lod_scale"), get("small_cull_threshold"), get("grass_lod")), (0.5, 4.0, 0.0));
         pick(&mut s, "draw_scale", "default");
         pick(&mut s, "small_cull_threshold", "default");
+        // (More are on their way: all go together.)
+        s.several = true;
+        assert_eq!((turn(&mut s).as_str(), get("lod_scale")), ("", 0.5));
+        s.several = false;
         turn(&mut s);
         assert_eq!((get("lod_scale"), get("small_cull_threshold")), (1.0, 1.0));
         assert!(s.changed.is_empty());
@@ -1214,7 +1212,7 @@ mod tests {
 
     #[test]
     fn beer_rr_composites_at_read_time_and_leaves_the_players_values() {
-        let mut all = opts("beer_rr = on\nupscaler = fsr\nray_reconstruction = off\nrr_raw = off\nrr_rt_blend = on\nrt_ultra = off\n");
+        let mut all = opts("beer_rr = on\nupscaler = off\nray_reconstruction = off\nrr_raw = off\nrr_rt_blend = on\nrt_ultra = off\n");
         let eff = |all: &[Opt], target: Target| effective(all, target);
         assert_eq!(eff(&all, Target::Upscaler), Some(1.0), "dlss");
         assert_eq!(eff(&all, Target::RayReconstruction), Some(1.0));
@@ -1225,7 +1223,7 @@ mod tests {
         assert_eq!(eff(&all, Target::ReflectionRays), None);
         assert_eq!(eff(&opts("beer_rr = on\nreflection_rays = game\n"), Target::ReflectionRays), Some(0.0));
         // (The player's own values underneath are untouched.)
-        assert_eq!(opt(&mut all, "upscaler").value(), Some(2.0));
+        assert_eq!(opt(&mut all, "upscaler").value(), Some(0.0));
         assert_eq!(opt(&mut all, "ray_reconstruction").value(), Some(0.0));
         assert_eq!(opt(&mut all, "rr_raw").value(), Some(0.0));
         assert_eq!(opt(&mut all, "rr_rt_blend").value(), Some(1.0));
@@ -1239,8 +1237,8 @@ mod tests {
         assert_eq!(eff(&bare, Target::Upscaler), Some(1.0));
         assert_eq!(eff(&bare, Target::RrRtBlend), Some(0.0));
         // (Beer RR off: everything is as the player set it.)
-        let off = opts("beer_rr = off\nupscaler = fsr\nray_reconstruction = off\nrr_rt_blend = on\n");
-        assert_eq!(eff(&off, Target::Upscaler), Some(2.0));
+        let off = opts("beer_rr = off\nupscaler = off\nray_reconstruction = off\nrr_rt_blend = on\n");
+        assert_eq!(eff(&off, Target::Upscaler), Some(0.0));
         assert_eq!(eff(&off, Target::RayReconstruction), Some(0.0));
         assert_eq!(eff(&off, Target::RrRaw), Some(1.0), "said nothing of: raw");
         assert_eq!(eff(&off, Target::RrRtBlend), Some(1.0));
@@ -1261,10 +1259,28 @@ mod tests {
         assert_eq!(eff("rr_raw = off\n", Target::RrRaw), Some(0.0));
         assert_eq!(eff("rr_raw = off\n", Target::RayReconstruction), Some(1.0));
         assert_eq!(eff("ray_reconstruction = off\n", Target::RayReconstruction), Some(0.0));
-        // (Ray Reconstruction needs DLSS: with another upscaler it is not asked for by itself.)
-        for upscaler in ["off", "fsr", "xess"] {
-            assert_eq!(eff(&format!("upscaler = {upscaler}\n"), Target::RayReconstruction), None, "{upscaler}");
+        // (Ray Reconstruction needs DLSS: with the game's own upscaler it is not asked for by itself.)
+        assert_eq!(eff("upscaler = off\n", Target::RayReconstruction), None);
+    }
+
+    #[test]
+    fn an_upscaler_that_is_no_more_counts_as_dlss_and_its_line_stays() {
+        for old in ["fsr", "XeSS", "2", "3"] {
+            let text = format!("[picture]\nupscaler = {old}\n");
+            assert_eq!([Target::Upscaler, Target::RayReconstruction].map(|t| effective(&opts(&text), t)), [Some(1.0); 2], "{old}");
+            assert_eq!(meant(setting("upscaler"), old), Some(1.0), "{old}");
+            let mut file = file::File::parse(&text);
+            file.set("hdr", "on", Page::Picture);
+            assert!(file.text().contains(&format!("upscaler = {old}\n")), "{old}");
         }
+        // (XeSS still makes pictures between two.)
+        assert_eq!(meant(setting("frame_generator"), "xess"), Some(crate::render::xess::GENERATOR_XESS));
+        // (FSR never did here.)
+        for old in ["FSR", "2"] {
+            assert_eq!(effective(&opts(&format!("frame_generator = {old}\n")), Target::FrameGenerator), Some(crate::render::skodar::GENERATOR_DLSS), "{old}");
+        }
+        assert!(setting("frame_generator").choices.iter().all(|c| c.text != "fsr"));
+        assert_eq!(choice(setting("upscaler"), "tsr"), None);
     }
 
     #[test]
@@ -1288,7 +1304,7 @@ mod tests {
 
     #[test]
     fn graphics_preset_bundles_name_only_known_choices() {
-        for name in ["ps5-pro", "series-x", "series-s"] {
+        for name in ["ps5-pro", "series-x"] {
             let sets = preset_sets(name).unwrap();
             for (key, text) in &sets {
                 let def = SETTINGS.iter().find(|d| d.key == *key).unwrap_or_else(|| panic!("{name}: {key}"));
@@ -1309,8 +1325,10 @@ mod tests {
         assert_eq!(get("ps5-pro", "vrs_enabled").as_deref(), Some("off"), "the sweep turns it off");
         assert_eq!(get("series-x", "global_illumination_quality").as_deref(), Some("default"));
         assert_eq!(get("series-x", "upscaler_mode").as_deref(), Some("quality"));
-        assert_eq!(get("series-s", "upscaler_mode").as_deref(), Some("balanced"));
-        assert_eq!(get("series-s", "tree_tessellation_enabled").as_deref(), Some("off"));
+        // A file from when there was one for Series S has the other's name, and what it set.
+        let small = opts("graphics_preset = series-s\nupscaler_mode = balanced\n");
+        let of = |key: &str| small.iter().find(|o| o.def.key == key).unwrap().value();
+        assert_eq!((of("graphics_preset"), of("upscaler_mode")), (Some(2.0), meant(setting("upscaler_mode"), "balanced")));
         // (A normal menu choice: not idle, so `shown` lists it.)
         assert!(!idle(setting("graphics_preset")));
     }
@@ -1327,7 +1345,7 @@ mod tests {
             guard.as_ref().unwrap().opts.iter().find(|o| o.def.key == key).unwrap().value()
         };
         // (PS5 Pro over a performance upscaler mode: the bundle's choices stand, in the options and the file.)
-        *state() = Some(State { path: path.clone(), unread: None, opts: opts("upscaler_mode = performance\n"), output: Some((1920, 1080)), changed: Vec::new() });
+        *state() = Some(State { path: path.clone(), unread: None, opts: opts("upscaler_mode = performance\n"), output: Some((1920, 1080)), changed: Vec::new(), several: false });
         choose("graphics_preset", Some(pick("ps5-pro"))).unwrap();
         assert_eq!(value("bvh_quality"), Some(3.0), "ultra");
         assert_eq!(value("global_illumination_quality"), Some(2.0), "high");
@@ -1336,13 +1354,15 @@ mod tests {
         assert_eq!(value("hair_simulation_quality"), Some(2.0), "high, an ini key of the preset");
         assert_eq!(value("vrs_enabled"), Some(0.0), "off, by the sweep");
         assert_eq!(value("texture_detail"), None, "back to default, by the sweep");
+        // (From here on the engine may take them.)
+        assert!(state().as_ref().is_some_and(|s| !s.several && s.changed.contains(&"bvh_quality")) && CHANGED.load(Acquire));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("bvh_quality = ultra") && text.contains("hair_simulation_quality = high") && text.contains("graphics_preset = ps5-pro"), "{text}");
         // (The same choice with the environment saying the upscaler mode: that one is skipped, the rest applied.)
         let _ = std::fs::remove_file(&path);
         let mut all = opts("");
         all.iter_mut().find(|o| o.def.key == "upscaler_mode").unwrap().env = Some(0.5);
-        *state() = Some(State { path: path.clone(), unread: None, opts: all, output: Some((1920, 1080)), changed: Vec::new() });
+        *state() = Some(State { path: path.clone(), unread: None, opts: all, output: Some((1920, 1080)), changed: Vec::new(), several: false });
         choose("graphics_preset", Some(pick("ps5-pro"))).unwrap();
         assert_eq!(value("upscaler_mode"), Some(0.5), "the environment's word stands");
         assert_eq!(value("bvh_quality"), Some(3.0), "the rest of the bundle applied");
@@ -1350,6 +1370,17 @@ mod tests {
         assert!(!text.contains("upscaler_mode = quality"), "the skipped setting is not written: {text}");
         *state() = None;
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_failed_in_one_mode_is_tried_again_in_another() {
+        use crate::render::dlss;
+        let all = opts("upscaler = dlss\nupscaler_mode = performance\nray_reconstruction = on\n");
+        for key in ["upscaler", "upscaler_mode", "ray_reconstruction"] {
+            dlss::note_rr_fallback(true, "the card is full (a test)");
+            tell(all.iter().find(|o| o.def.key == key).unwrap());
+            assert!(!dlss::rr_broken(), "{key}");
+        }
     }
 
     #[test]
@@ -1367,11 +1398,10 @@ mod tests {
     #[test]
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
-        let nothing = ["neural_rendering", "sync_interval"];
+        let nothing = ["neural_rendering", "sync_interval", "rr_rt_blend", "rt_ultra"];
         assert!(nothing.iter().all(|key| hidden.contains(key)) && !hidden.contains(&"dark_edges") && !hidden.contains(&"hdr") && !hidden.contains(&"hdr_tonemap") && !hidden.contains(&"hdr_paper_white"), "{hidden:?}");
-        // (Ray Reconstruction and the Beer RR keys do something now, with RR.
-        // No RR parameter at creation is theirs: see `render::dlss`.)
-        assert!(!hidden.contains(&"ray_reconstruction") && !hidden.contains(&"reflection_rays") && !hidden.contains(&"beer_rr") && !hidden.contains(&"rr_raw") && !hidden.contains(&"rr_rt_blend") && !hidden.contains(&"rt_ultra"), "{hidden:?}");
+        // (Ray Reconstruction, Beer RR and the raw reflections do something now.)
+        assert!(!hidden.contains(&"ray_reconstruction") && !hidden.contains(&"reflection_rays") && !hidden.contains(&"beer_rr") && !hidden.contains(&"rr_raw"), "{hidden:?}");
         // (Reflex does something now, live: see `render::reflex`.)
         assert!(!hidden.contains(&"reflex"), "{hidden:?}");
         // (Frame generation does something now, with Skodar: see `idle`.)

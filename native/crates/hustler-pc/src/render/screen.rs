@@ -432,9 +432,11 @@ impl State {
         // projection-only constants of `super::skodar`, with the field
         // of view above and an endless far plane). With nothing
         // asked for, this turns Streamline's generation off.
-        if intel_chain {
+        if super::skodar::ready() || intel_chain {
             super::skodar::keep(copies.as_ref());
         }
+        // (One number for what Streamline is told of this present and for the markers around it: it finds the one by the other.)
+        let number = super::reflex::present_number();
         if skodar_tagging {
             let skodar_frame = match (&captured, &copies) {
                 (Some(cap), Some(set)) => Some(super::skodar::Frame {
@@ -454,7 +456,7 @@ impl State {
                 }),
                 _ => None,
             };
-            super::skodar::present(frame, skodar_frame.as_ref(), size, BUFFERS, skodar_count, super::skodar::auto_wanted());
+            super::skodar::present(number, skodar_frame.as_ref(), size, BUFFERS, skodar_count, super::skodar::auto_wanted());
         }
         if let Some((bytes, footprint)) = read {
             let shot = Shot { size, format, pitch: footprint.RowPitch as usize, rows: Vec::new(), white };
@@ -467,7 +469,7 @@ impl State {
             let Some(Coming { frame, bytes, shot, .. }) = self.coming.pop_front() else { break };
             self.shots.take(frame, Shot { rows: mapped(&bytes)?, ..shot });
         }
-        self.chain.as_mut().ok_or("there is no window")?.present()?;
+        self.chain.as_mut().ok_or("there is no window")?.present(number)?;
         super::tickpace::presented();
         super::skodar::presented();
         self.shown += 1;
@@ -663,6 +665,8 @@ impl Sheet {
 struct Flight {
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList7,
+    /// It is being written.
+    open: bool,
     /// The signal behind it, and in whose queue it was.
     until: u64,
     by: By,
@@ -753,7 +757,7 @@ impl Air {
                     list.Close().map_err(err("the present's list"))?;
                     (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
                 };
-                self.all.push(Flight { allocator, list, until: 0, by: By::Engine, pictures: Vec::new() });
+                self.all.push(Flight { allocator, list, open: false, until: 0, by: By::Engine, pictures: Vec::new() });
                 self.all.len() - 1
             }
         };
@@ -762,6 +766,10 @@ impl Air {
         f.pictures.clear();
         // SAFETY: the card is through with both.
         unsafe {
+            // (A present that failed left it open and never sent it. As long as it is, its memory cannot be used again.)
+            if std::mem::replace(&mut f.open, true) {
+                let _ = f.list.Close();
+            }
             f.allocator.Reset().map_err(err("the present's list again"))?;
             f.list.Reset(&f.allocator, None).map_err(err("the present's list again"))?;
         }
@@ -775,6 +783,7 @@ impl Air {
         // SAFETY: a list of ours, closed here; what it uses is kept with it.
         unsafe {
             f.list.Close().map_err(err("the present's list closes"))?;
+            f.open = false;
             queue.ExecuteCommandLists(&[Some(f.list.cast().map_err(err("the present's list"))?)]);
         }
         match by {
@@ -862,6 +871,7 @@ impl Chain {
             Chain { swap, window, size, format, tears, views, targets: Vec::new(), white: 0.0, bright: false, intel }
         };
         chain.take(device)?;
+        window::shows(size);
         tracing::info!(
             "PC renderer: the window shows {}x{} of format {}{}",
             size[0],
@@ -886,7 +896,6 @@ impl Chain {
                 self.targets.push((buffer, view));
             }
         }
-        window::shows(self.size);
         Ok(())
     }
 
@@ -895,10 +904,14 @@ impl Chain {
         // (Skodar starts anew at the next tagged frame, its copies let go.)
         super::skodar::resizing();
         self.targets.clear();
+        // (Until all is there it has no size: where something fails, the next present begins here again, whatever its size.)
+        self.size = [0; 2];
         // SAFETY: nobody has a buffer any more.
         unsafe { self.swap.ResizeBuffers(BUFFERS, size[0], size[1], format, flags(self.tears)) }.map_err(err("a window's buffers in another size"))?;
-        (self.size, self.format) = (size, format);
+        self.format = format;
         self.take(device)?;
+        self.size = size;
+        window::shows(size);
         tracing::info!("PC renderer: the window shows {}x{} of format {} now", size[0], size[1], format.0);
         Ok(())
     }
@@ -919,14 +932,14 @@ impl Chain {
         self.tears && !window::larger_than_screen(self.size)
     }
 
-    fn present(&mut self) -> Result<(), String> {
+    /// `number`: of this present ([`super::reflex::present_number`]).
+    fn present(&mut self, number: u64) -> Result<(), String> {
         let (interval, how) = match (wants_refresh(), self.past_refresh()) {
             (true, _) => (1, DXGI_PRESENT(0)),
             (false, true) => (0, DXGI_PRESENT_ALLOW_TEARING),
             (false, false) => (0, DXGI_PRESENT(0)),
         };
-        // (Reflex: this frame's submission ends and its present begins here.)
-        let frame = super::reflex::present_begin();
+        super::reflex::present_begin(number);
         // SAFETY: the window's own buffers, which nothing draws into now but what was sent.
         let show = {
             let swap = self.swap.clone();
@@ -936,7 +949,7 @@ impl Chain {
             Some(proxy) => proxy.presenting(show),
             None => show(),
         };
-        super::reflex::present_end(frame);
+        super::reflex::present_end(number);
         shown
     }
 }

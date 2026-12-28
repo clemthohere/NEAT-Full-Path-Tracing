@@ -35,7 +35,7 @@
 //! and a window's beginning is no multiple of 12. So the windows can begin one or two granules earlier as well ([`Space::on_twelve`]): a
 //! granule is 4 bytes more than a multiple of 12, and one of the three fits.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -181,6 +181,8 @@ struct Backing {
     held: HashMap<u64, u32>,
     /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
     meant: HashMap<u64, Meant>,
+    /// Granules with memory of the card's where the title's own was shown before: views from that time may still name that.
+    taken: HashSet<u64>,
     leaving: Leaving,
 }
 
@@ -236,6 +238,22 @@ struct Named {
     to: u32,
     /// The frame it began in.
     frame: u64,
+}
+
+/// Bytes of a granule in one word, by the first and the one behind the last: each half of it grows as they reach further. (Nought: none.)
+fn span(from: u32, to: u32) -> u32 {
+    (0xffff - from) | (to - 1) << 16
+}
+
+/// Whether some bytes ([`span`]) lie within others.
+fn within(some: u32, all: u32) -> bool {
+    some & 0xffff <= all & 0xffff && some >> 16 <= all >> 16
+}
+
+/// The bytes of a granule that lie from `address` up to `end`: the first, and the one behind the last. (There are some.)
+fn in_granule(g: u64, address: u64, end: u64) -> (u32, u32) {
+    let begin = g * GRANULE;
+    ((address.max(begin) - begin) as u32, (end.min(begin + GRANULE) - begin) as u32)
 }
 
 /// Why somebody has the title's own memory shown in place.
@@ -300,6 +318,9 @@ struct Part {
     also_before: Box<[AtomicBool]>,
     /// For each granule the block of the title's own memory that stands for it (its number and one, and [`LOOSE`] or [`NAMED`]; 0: none).
     shown_at: Box<[AtomicU16]>,
+    /// For each granule that shows it, the bytes that are needed there and written down ([`Named`], as [`span`] has them), or all while a buffer lies there:
+    /// an address alone that names others is news ([`Space::known`]).
+    known: Box<[AtomicU32]>,
     /// How often each granule was written, or got other memory.
     written: Box<[AtomicU32]>,
     /// The second address of each granule for itself, as [`Second::of`] has it (its number and one; 0: none).
@@ -478,6 +499,7 @@ impl Space {
                 places: HashMap::new(),
                 held: HashMap::new(),
                 meant: HashMap::new(),
+                taken: HashSet::new(),
                 leaving: Leaving::default(),
             }),
             mapper: Mapper::new(device)?,
@@ -509,6 +531,7 @@ impl Space {
                 granules: (0..PER).map(|_| AtomicUsize::new(0)).collect(),
                 also_before: (0..PER).map(|_| AtomicBool::new(false)).collect(),
                 shown_at: (0..PER).map(|_| AtomicU16::new(0)).collect(),
+                known: (0..PER).map(|_| AtomicU32::new(0)).collect(),
                 written: (0..PER).map(|_| AtomicU32::new(0)).collect(),
                 second: (0..PER).map(|_| AtomicU32::new(0)).collect(),
             })
@@ -824,6 +847,29 @@ impl Space {
             .all(|(g, over)| self.granule(g) != 0 && (!over || self.also_before(g)))
     }
 
+    /// Whether nothing is to be done for bytes that an address alone names: memory stands behind them, and where that is the title's own the books have it
+    /// that they are needed. (Every draw asks this. Where the answer is no, [`Self::show`] is told once, for good.)
+    #[inline]
+    pub(crate) fn known(&self, address: u64, len: u64) -> bool {
+        // (Beside memory of the card's nothing is shown.)
+        self.backed(address, len)
+            && (self.shown_at(address / GRANULE) == 0
+                || self.written_down(address, len)
+                || Self::touched(address, len).any(|(g, _)| self.granule(g) != 0))
+    }
+
+    /// All of the bytes are the title's own memory, shown in place, and who names them by an address alone need not say so (any more).
+    fn written_down(&self, address: u64, len: u64) -> bool {
+        let end = address + len.max(1);
+        Self::touched(address, len).all(|(g, _)| {
+            let (from, to) = in_granule(g, address, end);
+            self.part(g / PER).is_some_and(|p| {
+                let i = (g % PER) as usize;
+                p.shown_at[i].load(Acquire) != 0 && within(span(from, to), p.known[i].load(Acquire))
+            })
+        })
+    }
+
     /// Shows the title's own memory at these bytes to the card in place: from now on both see what the other writes there. Where memory of
     /// the card stands behind them already it stays (`Ok(false)`).
     pub(crate) fn show(&self, address: u64, len: u64, wants: Wants) -> Result<bool, String> {
@@ -831,11 +877,15 @@ impl Space {
             self.counts.outside.fetch_add(1, Relaxed);
             return Err(format!("{address:#x} and {len} bytes behind it have no window"));
         }
-        // (All of it is, and whoever needs it for good has said so.)
-        let there = |(g, _)| self.shown_at(g) != 0 && (wants == Wants::Perhaps || self.shown_at(g) & LOOSE == 0);
+        // (All of it is, and that somebody needs just these bytes for good is written down.)
+        let said = || match wants {
+            Wants::Always(_) => self.written_down(address, len),
+            Wants::Perhaps => Self::touched(address, len).all(|(g, _)| self.shown_at(g) != 0),
+            Wants::Buffer => false,
+        };
         let end = address + len.max(1);
         let in_one = || self.shown(address).is_some_and(|s| address + len <= s.to);
-        if wants != Wants::Buffer && in_one() && Self::touched(address, len).all(there) {
+        if in_one() && said() {
             return Ok(true);
         }
         let mut b = self.lock();
@@ -850,15 +900,13 @@ impl Space {
             for (g, _) in Self::touched(address, len) {
                 let meant = b.meant.entry(g).or_default();
                 if let Wants::Always(who) = wants {
-                    let begin = g * GRANULE;
-                    let (from, to) = ((address.max(begin) - begin) as u32, (end.min(begin + GRANULE) - begin) as u32);
+                    let (from, to) = in_granule(g, address, end);
                     let named = meant.named.get_or_insert_with(|| Named { who, from, to, frame: self.frame.load(Relaxed) });
                     (named.from, named.to) = (named.from.min(from), named.to.max(to));
                 } else {
                     meant.buffers += 1;
                 }
-                let bits = if meant.buffers == 0 { NAMED } else { 0 };
-                self.needed(g, bits);
+                self.needed(&b, g);
             }
         }
         if says()
@@ -875,21 +923,33 @@ impl Space {
         for (g, _) in Self::touched(address, len) {
             let Some(meant) = b.meant.get_mut(&g) else { continue };
             meant.buffers = meant.buffers.saturating_sub(1);
-            if meant.buffers == 0 {
-                let named = meant.named.is_some();
-                if !named {
-                    b.meant.remove(&g);
-                }
-                self.needed(g, if named { NAMED } else { LOOSE });
+            if meant.buffers == 0 && meant.named.is_none() {
+                b.meant.remove(&g);
             }
+            self.needed(&b, g);
         }
     }
 
-    /// Writes down who needs a granule of the title's memory that is shown: [`LOOSE`], [`NAMED`], or nought for buffers that both use.
-    fn needed(&self, g: u64, bits: u16) {
+    /// Says in the granule's own words what the books have of who needs the title's memory there, if that is shown: [`LOOSE`], [`NAMED`], or nought for
+    /// buffers that both use, and which bytes are named ([`Part::known`]). As long as a buffer lies there the granule stays as it is, and most addresses in
+    /// it are that buffer's: they would be in the books when it is gone. Whatever else is used there is named again after that.
+    fn needed(&self, b: &Backing, g: u64) {
         // (Under the lock, as all that changes it.)
-        let at = &self.part_of(g / PER).shown_at[(g % PER) as usize];
-        at.store(at.load(Relaxed) & BLOCK | bits, Release);
+        let (p, i) = (self.part_of(g / PER), (g % PER) as usize);
+        let at = p.shown_at[i].load(Relaxed);
+        if at == 0 {
+            return;
+        }
+        let meant = b.meant.get(&g);
+        let (buffers, named) = meant.map_or((0, None), |m| (m.buffers, m.named.as_ref()));
+        let bits = match named {
+            _ if buffers != 0 => 0,
+            Some(_) => NAMED,
+            None => LOOSE,
+        };
+        let known = if buffers != 0 || b.held.contains_key(&g) { u32::MAX } else { named.map_or(0, |n| span(n.from, n.to)) };
+        p.known[i].store(known, Release);
+        p.shown_at[i].store(at & BLOCK | bits, Release);
     }
 
     #[cfg(test)]
@@ -927,11 +987,15 @@ impl Space {
     fn lies_in(&self, n: usize, from: u64, to: u64) {
         for g in from / GRANULE..to.div_ceil(GRANULE) {
             if self.granule(g) == 0 {
-                let loose = match self.shown_at(g) {
-                    0 => LOOSE,
+                let (p, i) = (self.part_of(g / PER), (g % PER) as usize);
+                let loose = match p.shown_at[i].load(Relaxed) {
+                    0 => {
+                        p.known[i].store(0, Release);
+                        LOOSE
+                    }
                     before => before & !BLOCK,
                 };
-                self.part_of(g / PER).shown_at[(g % PER) as usize].store((n as u16 + 1) | loose, Release);
+                p.shown_at[i].store((n as u16 + 1) | loose, Release);
             }
         }
     }
@@ -1006,7 +1070,7 @@ impl Space {
 
     /// A buffer lies in the bytes from now on that only the card uses, and the processor where the engine says so: memory stands behind them until it
     /// is let go. `Ok(true)`: some of them were the title's own memory shown in place, and are the card's now, elsewhere: whatever names them by the
-    /// card's address has to be told.
+    /// card's address has to be told. (Also when they became that with a neighbour in the same 64 KiB, of whose bytes alone was told then.)
     pub(crate) fn hold(&self, address: u64, len: u64) -> Result<bool, String> {
         let mut b = self.lock();
         let shown = Self::holds(address, len) && len <= STEP && Self::touched(address, len).any(|(g, _)| self.shown_at(g) != 0);
@@ -1040,16 +1104,15 @@ impl Space {
                 self.counts.not_shown.fetch_add(1, Relaxed);
             }
         }
-        if shown && !needed {
-            for (g, _) in Self::touched(address, len) {
-                b.meant.remove(&g);
-            }
-        }
         self.back_locked(&mut b, address, len, shown && !needed)?;
         for (g, _) in Self::touched(address, len) {
+            if shown && !needed {
+                b.meant.remove(&g);
+            }
             Self::one_more(&mut b, g);
+            self.needed(&b, g);
         }
-        Ok(shown && !needed)
+        Ok(Self::touched(address, len).any(|(g, _)| b.taken.contains(&g)))
     }
 
     /// The buffer that lay there is gone.
@@ -1065,6 +1128,7 @@ impl Space {
             if *held == 0 {
                 b.held.remove(&g);
                 b.leaving.left(g, frame);
+                self.needed(&b, g);
             }
         }
     }
@@ -1097,6 +1161,7 @@ impl Space {
                 // Its old place in the window still shows the tile until the address is used again: nothing reads there.
                 self.set_granule(g, 0);
                 self.set_also_before(g, false);
+                b.taken.remove(&g);
                 b.free.insert(tile);
                 if let Some(second) = &mut b.second {
                     if let Some(p) = self.part(g / PER) {
@@ -1174,14 +1239,15 @@ impl Space {
         self.counts.heaps_gone.fetch_add(gone.len() as u64, Relaxed);
     }
 
-    /// The granules of a heap are there for whoever needs some.
-    fn deal(b: &mut Backing, heap: Heap) {
+    /// The granules of a heap are there for whoever needs some. Its number.
+    fn deal(b: &mut Backing, heap: Heap) -> u32 {
         let n = b.vacant.pop_first().unwrap_or(b.heaps.len() as u32);
         match b.heaps.get_mut(n as usize) {
             Some(t) => *t = Tiles::dealt(heap),
             None => b.heaps.push(Tiles::dealt(heap)),
         }
         b.free.extend((0..(HEAP / GRANULE) as u32).map(|t| (n, t)));
+        n
     }
 
     /// Heaps nothing was in for [`KEPT`] frames, or for too long by the clock ([`card::is_done_with`]), go back to the card, but for [`SPARE`].
@@ -1229,6 +1295,24 @@ impl Space {
         Some(heap)
     }
 
+    /// Makes heaps until so many tiles are free. If the card has no more, those just made go like others nothing is in.
+    fn tiles_for(&self, b: &mut Backing, tiles: usize) -> Result<(), String> {
+        let mut made = Vec::new();
+        while b.free.len() < tiles {
+            let hurry = std::time::Instant::now();
+            match self.heap_of(HEAP, UPLOAD, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) {
+                Ok(heap) => made.push(Self::deal(b, heap)),
+                Err(why) => {
+                    b.empty.extend(made.into_iter().map(|n| (self.frame.load(Relaxed), n, Instant::now())));
+                    return Err(why);
+                }
+            }
+            self.counts.at_once.fetch_add(1, Relaxed);
+            slow::spent(On::Heaps, hurry.elapsed());
+        }
+        Ok(())
+    }
+
     /// (Under the backing's lock. `instead`: also behind what is shown in place, which it is no longer then.)
     fn back_locked(&self, b: &mut Backing, address: u64, len: u64, instead: bool) -> Result<(), String> {
         if !Self::holds(address, len) || len > STEP {
@@ -1239,6 +1323,13 @@ impl Space {
             return Ok(());
         }
         let began = std::time::Instant::now();
+        // (All that can fail comes first: a granule in the books that nothing stands behind would keep the title's memory from being shown there.)
+        for step in address / STEP..=(address + len.max(1) - 1) / STEP {
+            self.window_from(step, 0)?;
+        }
+        let without = |g: u64| (instead || self.shown_at(g) == 0) && self.granule(g) == 0;
+        let tiles = Self::touched(address, len).filter(|&(g, _)| without(g) && !b.places.contains_key(&g)).count();
+        self.tiles_for(b, tiles)?;
         let (mut fresh, mut over_seam): (Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new());
         let mut runs = Runs::default();
         for (g, over) in Self::touched(address, len) {
@@ -1249,12 +1340,6 @@ impl Space {
             if self.granule(g) == 0 {
                 // (A mapping that failed half way left a place without a window: it is used now.)
                 if !b.places.contains_key(&g) {
-                    if b.free.is_empty() {
-                        let hurry = std::time::Instant::now();
-                        Self::deal(b, self.heap_of(HEAP, UPLOAD, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED)?);
-                        self.counts.at_once.fetch_add(1, Relaxed);
-                        slow::spent(On::Heaps, hurry.elapsed());
-                    }
                     // (The first ones first: the heaps behind them run empty.)
                     let tile = b.free.pop_first().ok_or("no tile")?;
                     b.heaps[tile.0 as usize].used += 1;
@@ -1291,6 +1376,7 @@ impl Space {
                 // SAFETY: memory of ours that nobody else has yet.
                 files::copied(g * GRANULE, unsafe { std::slice::from_raw_parts_mut(cpu as *mut u8, GRANULE as usize) });
                 self.counts.instead.fetch_add(1, Relaxed);
+                b.taken.insert(g);
             }
             self.set_granule(g, cpu);
             self.part_of(g / PER).shown_at[(g % PER) as usize].store(0, Release);
@@ -1457,6 +1543,8 @@ impl Space {
             known(n);
             return place(n);
         }
+        // (Before anything is written down that whoever puts memory there later would have to show in it.)
+        self.window(window).ok()?;
         let n = match second.free.get_mut(&count).and_then(Vec::pop) {
             Some(n) => n,
             None if second.used + count <= second.granules => {
@@ -1475,7 +1563,6 @@ impl Space {
         }
         second.of.insert((first, count), n);
         self.counts.second.fetch_add(u64::from(count), Relaxed);
-        self.window(window).ok()?;
         if !runs.is_empty() {
             self.map(b, runs).ok()?;
         }
@@ -1658,6 +1745,7 @@ impl Space {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testpaper::{Kind, Paper};
     use windows::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
 
     use super::*;
@@ -2300,7 +2388,8 @@ mod tests {
         assert!(card_reads(at(2), GRANULE) == first && card_reads(at(3), GRANULE) == second);
         // (A list on its way reads on where it was told to.)
         assert!(gpu.read_buffer(&before.0, before.1, GRANULE) == first);
-        assert_eq!((space.hold(at(3) + 8, 16), space.show(at(3), 8, Wants::Always("a test"))), (Ok(false), Ok(false)), "from now on it stays there");
+        // (Views of one beside it may be from before that, too.)
+        assert_eq!((space.hold(at(3) + 8, 16), space.show(at(3), 8, Wants::Always("a test"))), (Ok(true), Ok(false)), "from now on it stays there");
 
         // Where a buffer lies that both use, one of the card's that reaches into the same 64 KiB is the title's memory too, and all of it.
         assert_eq!(space.show(at(9) + 40, 64, Wants::Buffer), Ok(true));
@@ -2340,6 +2429,70 @@ mod tests {
         let c = &space.counts;
         assert_eq!([&c.instead, &c.with_others, &c.shows].map(|n| n.load(Relaxed)), [3 + 4, 3 + 1, 1], "{}", space.line());
         assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    /// Bytes that only an address names are needed where they are, however many lie in one granule and whatever it was shown for first. (Of the first alone
+    /// it was written down: a buffer of the card's that came in its place took the others' memory away from the processor.)
+    #[test]
+    fn everything_an_address_alone_names_keeps_the_titles_memory() {
+        let paper = Paper::new();
+        let space = Space::new(&paper.device).expect("the space");
+        let piece = pieces::new(1 << 20, 0).expect("a piece") as u64;
+        let at = |granule: u64| piece + granule * GRANULE;
+        // (As a list does it that uses them. Whether there was something to write down.)
+        let names = |address: u64, len: u64| {
+            let news = !space.known(address, len);
+            assert!(!news || space.show(address, len, Wants::Always("a test")) == Ok(true));
+            let _nobody_waits = space.lock();
+            assert!(space.known(address, len), "it is news again");
+            news
+        };
+        assert_eq!([(0, 256), (4096, 64), (4100, 8), (0, 4160)].map(|(off, len)| names(at(1) + off, len)), [true, true, false, false]);
+        assert_eq!((space.hold(at(1), 256), space.is_shown(at(1) + 4096)), (Ok(false), true));
+        // Shown for a view before: and what lies over the end of a granule is needed in the next one too.
+        assert_eq!(space.show(at(3), GRANULE, Wants::Perhaps), Ok(true));
+        assert!(names(at(4) - 8, 16));
+        assert_eq!((space.hold(at(3), 256), space.hold(at(4) + 64, 256), space.may_go(at(3))), (Ok(false), Ok(false), true));
+        // Alone it makes room for the buffer it was, and what the granule was needed for before is over when it is shown again.
+        assert!(names(at(6), 256));
+        assert_eq!((space.hold(at(6), 256), space.is_shown(at(6)), names(at(6), 256)), (Ok(true), false, false));
+        space.let_go(at(6), 256);
+        (0..FRAMES + 1).for_each(|_| space.frame());
+        assert_eq!(space.show(at(6), 256, Wants::Perhaps), Ok(true));
+        assert!(names(at(6), 256));
+        // While a buffer lies there the granule stays as it is. Addresses in it are the buffer's, as a rule: they do not outlive it.
+        for both in [true, false] {
+            let own = if both { at(8) } else { at(1) + 512 };
+            assert!(if both { space.show(own, 128, Wants::Buffer) == Ok(true) } else { space.hold(own, 128) == Ok(false) });
+            assert!(!names(own, 128));
+            if both { space.no_longer(own, 128) } else { space.let_go(own, 128) }
+        }
+        space.let_go(at(1), 256);
+        assert_eq!((space.hold(at(8) + 1024, 8), space.hold(at(1), 4160)), (Ok(true), Ok(true)));
+        // Beside memory of the card's nothing is shown, and nobody is asked again and again.
+        assert_eq!(space.show(at(9), GRANULE, Wants::Perhaps), Ok(true));
+        assert_eq!((space.known(at(9) - 8, 16), space.show(at(9) - 8, 16, Wants::Always("a test"))), (false, Ok(false)));
+        assert!(space.is_shown(at(9)) && !names(at(8) + 1024, 8));
+    }
+
+    /// The card has no memory for all of a buffer. (Its first granules stayed in the books with nothing behind them: they were lost for the card, and the
+    /// title's memory was not shown there either.)
+    #[test]
+    fn a_buffer_there_is_no_memory_for_leaves_nothing_behind() {
+        let paper = Paper::new();
+        let space = Space::new(&paper.device).expect("the space");
+        let piece = pieces::new(16 << 20, 0).expect("a piece") as u64;
+        paper.gives(Kind::Heaps, 2);
+        assert!(space.hold(piece, 3 * HEAP).is_err());
+        assert_eq!((space.lock().free.len() as u64, space.backed(piece, 64)), (2 * HEAP / GRANULE, false));
+        // Who draws from it sees the title's memory, and the two heaps serve others.
+        assert_eq!(space.show(piece, 3 * HEAP, Wants::Always("a test")), Ok(true));
+        assert_eq!(space.hold(50 << 30, 2 * HEAP), Ok(false));
+        assert!(space.hold(60 << 30, 8).is_err());
+        space.let_go(50 << 30, 2 * HEAP);
+        (0..FRAMES + 1).for_each(|_| space.frame());
+        paper.gives(Kind::Heaps, 1);
+        assert_eq!((space.hold(piece, 3 * HEAP), space.is_shown(piece)), (Ok(true), false));
     }
 
     /// Others are at work in the title's memory while it is opened for the card. (By its address it would lose some of what they write to the

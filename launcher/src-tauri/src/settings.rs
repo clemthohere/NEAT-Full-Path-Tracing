@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -198,12 +198,53 @@ fn parse(text: &str) -> Values {
     values
 }
 
-pub fn read_optional(path: &Path) -> Result<String> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+/// A text whichever way an editor wrote it down: UTF-8, UTF-16 with its mark, or one byte for each letter. (The game reads the same way: larp-core's text.rs.)
+pub fn text_of(bytes: Vec<u8>) -> String {
+    let wide = |of: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|two| of([two[0], two[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes[..] {
+        [0xFF, 0xFE, ..] => wide(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => wide(u16::from_be_bytes),
+        _ => String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()),
+    }
+}
+
+/// What stands in a file a player writes in; nothing, if there is none.
+pub fn read_text(path: &Path) -> Result<Option<String>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(text_of(bytes))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error).with_context(|| format!("Reading {}", path.display())),
     }
+}
+
+pub fn read_optional(path: &Path) -> Result<String> {
+    Ok(read_text(path)?.unwrap_or_default())
+}
+
+/// Keeps a file as it is beside itself, with `ending` behind its name and a number if something else is kept there already. None: there is no file.
+pub fn keep_copy(path: &Path, ending: &str) -> Result<Option<PathBuf>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("Reading {}", path.display())),
+    };
+    for number in 1..100 {
+        let mut name = path.file_name().context("A file has a name")?.to_owned();
+        name.push(format!(".{ending}{}", if number == 1 { String::new() } else { number.to_string() }));
+        let copy = path.with_file_name(name);
+        match fs::read(&copy) {
+            Ok(there) if there == bytes => return Ok(Some(copy)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                atomic_write(&copy, &bytes)?;
+                return Ok(Some(copy));
+            }
+            _ => {}
+        }
+    }
+    anyhow::bail!("Too many copies of {} are kept already", path.display())
 }
 
 pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
@@ -255,7 +296,7 @@ pub fn stage_write(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile> 
     Ok(file)
 }
 
-pub fn path(data_dir: &Path) -> std::path::PathBuf {
+pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("7952987A").join("settings.ini")
 }
 
@@ -599,6 +640,29 @@ mod tests {
         assert!(!updated.contains("resolution ="));
         assert!(!updated.contains(" = default"));
         assert_eq!(rewrite(&updated, &edits).unwrap(), updated);
+    }
+
+    #[test]
+    fn a_file_is_read_whichever_way_an_editor_saved_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = path(temp.path());
+        let text = "; größer\r\n[picture]\r\nframe_rate = 30\r\n";
+        let wide: Vec<u16> = std::iter::once(0xFEFF).chain(text.encode_utf16()).collect();
+        for bytes in [
+            text.as_bytes().to_vec(),
+            [b"\xEF\xBB\xBF", text.as_bytes()].concat(),
+            text.chars().map(|c| c as u8).collect(),
+            wide.iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+            wide.iter().flat_map(|unit| unit.to_be_bytes()).collect(),
+        ] {
+            atomic_write(&file, &bytes).unwrap();
+            assert_eq!(load(temp.path()).unwrap(), Values::from([("frame_rate".into(), "30".into())]), "{bytes:02X?}");
+            // What is changed here is saved as well, and the comment is still one.
+            save(temp.path(), &Values::from([("frame_rate".into(), "60".into())])).unwrap();
+            let saved = fs::read_to_string(&file).unwrap();
+            assert!(saved.contains("; größer") && saved.contains("frame_rate = 60"), "{saved}");
+        }
+        assert_eq!(read_text(&temp.path().join("none.ini")).unwrap(), None);
     }
 
     #[test]

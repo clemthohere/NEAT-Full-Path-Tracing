@@ -131,6 +131,8 @@ pub(crate) mod whole;
 #[cfg(test)]
 pub(crate) mod testgpu;
 #[cfg(test)]
+pub(crate) mod testpaper;
+#[cfg(test)]
 mod barriers_cost;
 
 pub(crate) use files::Landing;

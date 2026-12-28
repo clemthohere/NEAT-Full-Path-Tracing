@@ -14,7 +14,11 @@ import {
   isSliderDef,
   keybindGroups,
   launchFields,
+  offeredChoice,
+  offeredChoices,
+  onlyConsole,
   pathFields,
+  programKeys,
   promptStyleOptions,
   qualityGroupShortLabels,
   qualityPresets,
@@ -80,7 +84,7 @@ import type {
   UpdateProgress,
   Values,
 } from './types'
-import { allowCouch, couchAllowed, couchHints, startCouch } from './couch'
+import { allowCouch, couchAllowed, couchHints, startCouch, wakeCouch } from './couch'
 import { advise, differences, hoverCurve, renderJournal, renderLastSession, type JournalHost } from './journal'
 import { ModsPage } from './mods'
 import { TrophiesPage } from './trophies'
@@ -169,6 +173,9 @@ let packages: Package[] = []
 let runtimesChecked = false
 let runtimeRequest = 0
 let settingsRequest = 0
+/** Whether settings.ini could be read, and why not the last time that it could not. */
+let settingsRead = false
+let settingsTrouble = ''
 let configQueue: Promise<void> = Promise.resolve()
 let settingsQueue: Promise<void> = Promise.resolve()
 let pendingSettingWrites: Values = {}
@@ -199,11 +206,16 @@ let tokensOpen = false
 let colorSaveTimer: number | undefined
 let copyFeedbackTimer: number | undefined
 let bindingsState: Bindings | undefined
+/** What bindings.ini said when it was last read or written here: what differs from it is not saved yet. */
+let bindingsRead: Bindings | undefined
+let bindingsWrong: string[] = []
 let bindingsPath = ''
 let bindingsExists = false
 let bindingsLoading = false
+let bindingsRequest = 0
 let bindingsError: string | undefined
 let bindingsSaveTimer: number | undefined
+let bindingsQueue: Promise<void> = Promise.resolve()
 let capturingBind: { action: string; index: number | null } | null = null
 /** The folded groups of settings that the player opened. */
 const openFolds = new Set<string>()
@@ -338,7 +350,7 @@ const CONCRETE_TITLE_DEFAULTS: Record<string, string> = {
   frame_rate: '30',
   path_tracing: 'off',
   upscaler: 'dlss',
-  upscaler_mode: 'performance',
+  upscaler_mode: 'quality',
   upscaler_sharpening: '0.2',
   ray_reconstruction: 'on',
   rr_raw: 'on',
@@ -428,7 +440,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
   }
   if (key === 'renderScale' && up !== 'off') return { disabled: true, offHint: 'Only when Upscaler is Off.' }
-  const noDlss = up === 'off' || up === 'xess'
+  const noDlss = up === 'off'
   if ((key === 'ray_reconstruction' || key === 'path_tracing') && noDlss) {
     return { disabled: true, offHint: 'Only when Upscaler is set to DLSS.' }
   }
@@ -550,12 +562,10 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
     if (tex === 'default' || tex === 'full' || tex === '0') tips.push('lower Texture Detail (-1 or -2)')
     const fg = String(settingValue('frame_generation') ?? 'off').toLowerCase()
     if (fg !== 'off' && fg !== 'default' && fg !== '0') tips.push('try Frame Generation Off')
-    const mode = String(settingValue('upscaler_mode') ?? '').toLowerCase()
-    if (mode === 'native' || mode === 'ultra quality' || mode === 'quality') {
+    // (Not chosen, it is Quality.)
+    const mode = String(settingValue('upscaler_mode') ?? 'default').toLowerCase()
+    if (settingValue('upscaler') !== 'off' && ['default', 'native', 'ultra quality', 'quality'].includes(mode)) {
       tips.push('lower Upscaler Mode to Balanced or Performance')
-    }
-    if (config.launch.console === 'series-x') {
-      tips.push('try Series S profile to cut VRAM usage')
     }
     if (warnings.length > 0) {
       tips.push(`check ${warnings.map(w => w.title).join(', ')} in PC Setup`)
@@ -842,8 +852,10 @@ function getPageTitleHtml(): string {
 function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
-      return ready
-        ? 'A native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
+      return ready && boot.nativeMissing
+        ? "NEAT's native program is missing here: Play starts the older compatibility layer. PC Setup says how to get it back."
+        : ready
+        ? 'The Xbox Series X version as a native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
         : 'Two steps: point NEAT at the game and at neat.exe. Everything else is set up for you.'
     case 'Setup':
       return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
@@ -918,7 +930,7 @@ function updatePaletteTrigger(): void {
 
 /** What Play starts with, in a few words: "Series X · DLSS Perf · 2× DLSS FG · 60 FPS". */
 function loadoutSummary(): string {
-  const parts = [isSeriesS() ? 'Series S' : 'Series X']
+  const parts = ['Series X']
   const up = settingValue('upscaler')
   if (up === 'off') {
     parts.push('Native res')
@@ -977,6 +989,10 @@ function updateLaunchButtons(): void {
     btn.disabled = stopping || starting || runtimeBusy || updateInstalling || (!isRunning && !ready)
     btn.title = !isRunning && !ready ? 'Finish setup on the Home page first' : ''
   }
+}
+
+function isPlaying(): boolean {
+  return !!process?.active && process.kind === 'play'
 }
 
 function updateChrome(): void {
@@ -1046,8 +1062,12 @@ function updateChrome(): void {
 
   const frame = el('app-frame')
   if (frame) frame.dataset.view = tab
-  // The backdrop only moves on Home and never while the game runs.
-  setSceneStill(tab !== 'Play' || (!!process?.active && process.kind === 'play'))
+  // The backdrop only moves on Home, and nothing does while the game runs.
+  const playing = isPlaying()
+  const played = document.documentElement.classList.contains('is-playing')
+  document.documentElement.classList.toggle('is-playing', playing)
+  setSceneStill(tab !== 'Play' || playing)
+  if (played && !playing) wakeCouch()
 
   for (const id of ['topbar-title', 'hero-title']) {
     const titleEl = el(id)
@@ -1132,16 +1152,14 @@ function formatSliderReadout(
 }
 
 /** Without a size of the player's the game keeps the console's, whatever the screen has. */
-function consoleOutput(): string {
-  return isSeriesS() ? "Console's own" : "Console's own (4K)"
-}
+const consoleOutput = "Console's own (4K)"
 
 function renderResolutionSelectHtml(id: string): string {
   const resDef = definitions.get('resolution')
   const choices = resDef?.choices ?? ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160']
   const current = config.launch.resolution
   const opts: [string, string][] = [
-    ['default', consoleOutput()],
+    ['default', consoleOutput],
     ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
   ]
   return `
@@ -1153,29 +1171,12 @@ function renderResolutionSelectHtml(id: string): string {
     </div>`
 }
 
-/** The game asserts at a native render size on Series S, so Native / DLAA is Series X only. */
-function isSeriesS(): boolean {
-  return config.launch.console === 'series-s'
-}
-
-/** A setting's choices as this console can take them. */
-function choicesFor(key: string, choices: string[]): string[] {
-  return key === 'upscaler_mode' && isSeriesS() ? choices.filter(c => c !== 'native') : choices
-}
-
-/** On Series S a saved Native / DLAA becomes Quality. */
-function dropNativeOnSeriesS(): void {
-  if (isSeriesS() && settingValue('upscaler_mode') === 'native') {
-    saveTitleSetting('upscaler_mode', 'quality', 'Upscaler Mode (Native is Series X only)')
-  }
-}
-
 function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const def = definitions.get('upscaler_mode')
-  const choices = choicesFor('upscaler_mode', def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'])
+  const choices = def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance']
   const raw = settingValue('upscaler_mode')
-  // Unset/'default' is the engine's own scale: Quality (2/3) on Series X and Series S (dlss.rs default_scale).
-  const current = raw === 'default' ? 'performance' : raw
+  // Unset/'default' is the engine's own scale: Quality (2/3) (dlss.rs scale_of).
+  const current = raw === 'default' ? 'quality' : raw
   const opts: [string, string][] = choices.map(c => [c, formatChoiceLabel(c)] as [string, string])
   return `
     <div class="select-wrap">
@@ -1367,7 +1368,7 @@ function requiredRuntimeIds(): string[] {
 
   if (usesDlss) ids.push('dlss')
   if (usesDlss && (settingValue('ray_reconstruction') !== 'off' || isPathTraced())) ids.push('dlss-rr')
-  if (up === 'xess' || (fgActive && gen === 'xess')) ids.push('xess')
+  if (fgActive && gen === 'xess') ids.push('xess')
   if (fgActive && gen !== 'xess') ids.push('streamline')
   return ids
 }
@@ -1423,12 +1424,9 @@ function renderQuickGraphicsInner(): string {
   return `
     <div class="quick-grid">
       ${row(
-        'Console profile',
-        'Series S uses less GPU power.',
-        renderSegmentedHtml('option', 'console', config.launch.console, [
-          { value: 'series-s', label: 'Series S' },
-          { value: 'series-x', label: 'Series X' },
-        ]),
+        onlyConsole.label,
+        'NEAT always runs the game as Xbox Series X.',
+        onlyConsoleHtml(),
       )}
       ${row('Resolution', 'Size of the finished picture. More than your screen has is slower.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
@@ -1655,7 +1653,7 @@ function renderTitleSettingRow(def: Definition): string {
     )
   } else {
     cellClass += ' wide'
-    const choices = choicesFor(def.key, def.choices)
+    const choices = def.choices
     const concrete = !isRes ? defaultChoice(def.key) : undefined
     const selectedVal = concrete && current === 'default' ? concrete : current
     const consoleVal = !isRes ? consoleDefaults[def.key] : undefined
@@ -1665,7 +1663,7 @@ function renderTitleSettingRow(def: Definition): string {
           [
             'default',
             isRes
-              ? consoleOutput()
+              ? consoleOutput
               : def.defaultDetail
                 ? formatChoiceLabel(def.defaultDetail)
                 : consoleVal
@@ -1803,7 +1801,24 @@ function renderPathSettingRow(key: ShownPath): string {
     </div>`
 }
 
+/** What stands where a choice would be: there is one console, and it is this. */
+function onlyConsoleHtml(): string {
+  return `<div class="only-choice">${icons.check}<span>${onlyConsole.name}</span></div>`
+}
+
+function renderOnlyConsoleRow(): string {
+  return `
+    <div class="setting-row" data-row-key="${onlyConsole.key}">
+      <div class="setting-info">
+        <div class="setting-label-row"><span class="setting-label">${onlyConsole.label}</span></div>
+        <p class="setting-desc">${onlyConsole.description}</p>
+      </div>
+      <div class="setting-control-cell">${onlyConsoleHtml()}</div>
+    </div>`
+}
+
 function renderFieldByKey(key: string): string {
+  if (key === onlyConsole.key) return renderOnlyConsoleRow()
   const def = definitions.get(key)
   if (def) return renderTitleSettingRow(def)
   const lf = launchFields.find(f => f.key === key)
@@ -1865,7 +1880,7 @@ function renderUpscalingCallout(): string {
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>NVIDIA only:</strong> NEAT supports NVIDIA GeForce RTX GPUs. DLSS needs one; Intel XeSS also runs on other GPUs.
+            <strong>NVIDIA only:</strong> NEAT supports NVIDIA GeForce RTX GPUs, and DLSS needs one.
           </p>
         </div>
       </div>`
@@ -1897,7 +1912,7 @@ function renderDlssRuntimeCallouts(): string {
   const dlssAvailable = !getFieldDimState('ray_reconstruction').disabled
   const fg = settingValue('frame_generation')
   const fgActive = fg !== 'default' && fg !== 'off'
-  const wantsXess = settingValue('upscaler') === 'xess' || (fgActive && settingValue('frame_generator') === 'xess')
+  const wantsXess = fgActive && settingValue('frame_generator') === 'xess'
   const features = [
     { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
     { enabled: dlssAvailable && settingValue('ray_reconstruction') !== 'off', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
@@ -1936,6 +1951,17 @@ function formatKeyLabel(token: string): string {
     Up: '↑',
     Right: '→',
     Down: '↓',
+    Semicolon: ';',
+    Equals: '=',
+    Comma: ',',
+    Minus: '-',
+    Period: '.',
+    Slash: '/',
+    Grave: '`',
+    LBracket: '[',
+    Backslash: '\\',
+    RBracket: ']',
+    Quote: "'",
   }
   if (map[token]) return map[token]
   if (/^0x[0-9a-f]{2}$/i.test(token)) {
@@ -1973,11 +1999,12 @@ function formatKeyLabel(token: string): string {
   return token
 }
 
+/**
+ * The key as Windows names it on the player's keyboard, for that is what the game asks for: `keyCode` goes by the letter on the key, `code` by its place on
+ * an American keyboard. By its place only what `keyCode` does not tell apart: Shift, the number pad.
+ */
 function domKeyToToken(event: KeyboardEvent): string | null {
-  const { code, key } = event
-  if (/^Key([A-Z])$/.test(code)) return code.slice(3)
-  if (/^Digit([0-9])$/.test(code)) return code.slice(5)
-  if (key.length === 1 && /^[a-z0-9]$/i.test(key)) return key.toUpperCase()
+  const { code, keyCode } = event
   const named: Record<string, string> = {
     Backspace: 'Backspace',
     Tab: 'Tab',
@@ -1995,6 +2022,12 @@ function domKeyToToken(event: KeyboardEvent): string | null {
     ArrowUp: 'Up',
     ArrowRight: 'Right',
     ArrowDown: 'Down',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    End: 'End',
+    Home: 'Home',
+    Insert: 'Insert',
+    Delete: 'Delete',
   }
   if (named[code]) return named[code]
   if (/^F([1-9]|1[0-2])$/.test(code)) {
@@ -2003,29 +2036,13 @@ function domKeyToToken(event: KeyboardEvent): string | null {
   if (/^Numpad([0-9])$/.test(code)) {
     return 'Num' + code.slice(6)
   }
-  const extraVk: Record<string, number> = {
-    CapsLock: 0x14,
-    PageUp: 0x21,
-    PageDown: 0x22,
-    End: 0x23,
-    Home: 0x24,
-    Insert: 0x2d,
-    Delete: 0x2e,
-    Semicolon: 0xba,
-    Equal: 0xbb,
-    Comma: 0xbc,
-    Minus: 0xbd,
-    Period: 0xbe,
-    Slash: 0xbf,
-    Backquote: 0xc0,
-    BracketLeft: 0xdb,
-    Backslash: 0xdc,
-    BracketRight: 0xdd,
-    Quote: 0xde,
+  if ((keyCode >= 0x30 && keyCode <= 0x39) || (keyCode >= 0x41 && keyCode <= 0x5a)) return String.fromCharCode(keyCode)
+  // (The keys that are other ones in each country, the one beside the left Shift among them.)
+  if ((keyCode >= 0xba && keyCode <= 0xc0) || (keyCode >= 0xdb && keyCode <= 0xdf) || keyCode === 0xe2) {
+    return '0x' + keyCode.toString(16).toUpperCase()
   }
-  if (extraVk[code] != null) {
-    return '0x' + extraVk[code].toString(16).toUpperCase().padStart(2, '0')
-  }
+  // (229: an input method has taken the key. Its place is all there is to go by.)
+  if (keyCode === 229 && /^(Key[A-Z]|Digit[0-9])$/.test(code)) return code.slice(-1)
   return null
 }
 
@@ -2046,42 +2063,74 @@ function mouseButtonToToken(button: number): string | null {
   }
 }
 
-async function refreshBindings(notify = false): Promise<void> {
-  bindingsLoading = true
+function same(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function takeBindings(payload: BindingsPayload): void {
+  bindingsState = payload.bindings
+  bindingsRead = structuredClone(payload.bindings)
+  bindingsWrong = payload.wrong
+  bindingsPath = payload.path
+  bindingsExists = payload.exists
   bindingsError = undefined
+}
+
+/** The game writes bindings.ini as well (F10, and [ and ]): the page shows what it says now. */
+async function refreshBindings(notify = false): Promise<void> {
+  // (Not while something here is still to be saved, or a key is being asked for.)
+  const waits = () => !notify && !!bindingsState && (savingCount > 0 || capturingBind !== null || !same(bindingsState, bindingsRead))
+  if (waits()) return
+  const request = ++bindingsRequest
+  const shown = () => JSON.stringify([bindingsState, bindingsWrong, bindingsPath, bindingsExists, bindingsError])
+  const before = shown()
+  bindingsLoading = true
   try {
     const payload = await invoke<BindingsPayload>('load_bindings', {
       bindingsPath: config.paths.bindings,
       gameDir: config.paths.gameDir,
     })
-    bindingsState = payload.bindings
-    bindingsPath = payload.path
-    bindingsExists = payload.exists
+    if (request !== bindingsRequest || waits()) return
+    takeBindings(payload)
     if (notify) setNotice('Reloaded bindings.ini from disk.')
   } catch (error) {
+    if (request !== bindingsRequest) return
     bindingsError = error instanceof Error ? error.message : String(error)
     if (notify) setNotice(error, true)
   } finally {
     bindingsLoading = false
-    if (tab === 'Settings' && settingsTab === 'keybinds') drawSettingsTabContent()
+    if (tab === 'Settings' && settingsTab === 'keybinds' && (notify || shown() !== before)) drawSettingsTabContent()
   }
 }
 
-async function persistBindings(label = 'Saved'): Promise<void> {
-  if (!bindingsState) return
+/** Saves what the player changed since bindings.ini was read, one save after the other. */
+function persistBindings(label = 'Saved'): Promise<void> {
+  bindingsQueue = bindingsQueue.then(() => writeBindings(label))
+  return bindingsQueue
+}
+
+async function writeBindings(label: string): Promise<void> {
+  if (!bindingsState || same(bindingsState, bindingsRead)) return
+  const after = structuredClone(bindingsState)
+  bindingsRequest++
   savingCount++
   updateSyncPill()
   try {
     const payload = await invoke<BindingsPayload>('save_bindings', {
       bindingsPath: config.paths.bindings,
       gameDir: config.paths.gameDir,
-      bindings: bindingsState,
+      before: bindingsRead,
+      after,
     })
-    bindingsState = payload.bindings
-    bindingsPath = payload.path
-    bindingsExists = payload.exists
-    bindingsError = undefined
-    if (!config.paths.bindings && payload.path) {
+    if (same(bindingsState, after)) {
+      takeBindings(payload)
+      if (tab === 'Settings' && settingsTab === 'keybinds' && !same(payload.bindings, after)) drawSettingsTabContent()
+    } else {
+      // (Changed again meanwhile: only that is left to save.)
+      bindingsRead = after
+    }
+    // (Else no path is stored: it is the one of the game's folder, wherever that is.)
+    if (!config.paths.bindings && !config.paths.gameDir) {
       config.paths.bindings = payload.path
       await invoke<void>('save_config', { config })
     }
@@ -2103,6 +2152,10 @@ function scheduleBindingsSave(label = 'Saved', delay = 180): void {
 
 function commitCapturedKey(token: string): void {
   if (!capturingBind || !bindingsState) return
+  if (programKeys[token]) {
+    setNotice(`${token} ${programKeys[token]} in the game, so no action can have it. Press another key.`, true)
+    return
+  }
   const { action, index } = capturingBind
   capturingBind = null
   const current = [...(bindingsState.keys[action] ?? [])]
@@ -2224,16 +2277,16 @@ function renderAppearanceSection(): string {
 }
 
 function renderKeybindsTab(): string {
-  if (bindingsLoading && !bindingsState) {
-    return `<div class="empty-state">Loading bindings.ini…</div>`
-  }
+  const [dualSense, mouse] = sectionsOf('keybinds')
   if (!bindingsState) {
-    return `<div class="empty-state">${esc(bindingsError || 'Could not load bindings.ini.')}
+    // (What is no key, the controller above all, is there without the file.)
+    const others = [dualSense, mouse].map(renderSection).join('')
+    if (!bindingsError) return `<div class="empty-state">Loading bindings.ini…</div>${others}`
+    return `<div class="empty-state">${esc(bindingsError)}
       <div style="margin-top:10px"><button type="button" class="btn sm" data-action="reload-bindings">${icons.refresh}<span>Retry</span></button></div>
-    </div>`
+    </div>${others}`
   }
   const b = bindingsState
-  const [dualSense, mouse] = sectionsOf('keybinds')
   const aimSliderPct = Math.max(0, Math.min(100, ((b.aimSensitivity - 0.0001) / (0.01 - 0.0001)) * 100))
   const stickSliderPct = Math.max(0, Math.min(100, ((b.sensitivity - 0.01) / (0.5 - 0.01)) * 100))
 
@@ -2266,7 +2319,9 @@ function renderKeybindsTab(): string {
                   <button type="button" class="btn sm ghost" data-kb-bind-esc="1" title="Bind Escape key">Esc</button>
                   <button type="button" class="btn sm ghost" data-kb-cancel="1">Cancel</button>
                 </span>`
-              : `<button type="button" class="kb-add-btn" data-kb-capture="${esc(action.key)}">${bound.length ? '+ Add' : '+ Bind'}</button>`
+              : action.oneKey && bound.length
+                ? ''
+                : `<button type="button" class="kb-add-btn" data-kb-capture="${esc(action.key)}">${bound.length ? '+ Add' : '+ Bind'}</button>`
 
           return `
             <div class="setting-row">
@@ -2311,6 +2366,13 @@ function renderKeybindsTab(): string {
         ${icons.refresh}<span>Reload</span>
       </button>
     </div>
+
+    ${bindingsWrong.length ? `<div class="callout">
+      <div class="callout-body">
+        <span class="callout-icon">${icons.info}</span>
+        <span class="callout-text"><strong>Not understood in bindings.ini, and left out:</strong> ${bindingsWrong.map(esc).join('; ')}</span>
+      </div>
+    </div>` : ''}
 
     <div class="callout">
       <div class="callout-body">
@@ -2557,6 +2619,9 @@ function renderFilteredSettingsView(): string {
         if (lf && matches(key, groupLabel, key, lf.label, lf.description, ...(lf.choices?.map(c => c[1]) ?? []))) {
           return renderLaunchFieldRow(lf)
         }
+        if (key === onlyConsole.key && matches(key, groupLabel, key, onlyConsole.label, onlyConsole.description, 'Series S')) {
+          return renderOnlyConsoleRow()
+        }
         return ''
       })
       .join('')
@@ -2616,7 +2681,6 @@ function presetSettings(preset: QualityPreset): Record<string, string> {
 
 function activeQualityPreset(): QualityPreset | undefined {
   return qualityPresets.find(preset => {
-    if (config.launch.console !== preset.launch.console) return false
     for (const [key, target] of Object.entries(presetSettings(preset))) {
       if (effectiveTitleValue(key, settingValue(key)) !== effectiveTitleValue(key, target)) {
         return false
@@ -2713,7 +2777,6 @@ function fitFrameGeneration(): void {
 }
 
 async function saveAfterApply(said: string, undo = true): Promise<void> {
-  dropNativeOnSeriesS()
   fitFrameGeneration()
   await saveConfig()
   await flushSettingWrites(said)
@@ -2797,12 +2860,12 @@ async function readPastedCode(code: string): Promise<void> {
         launch: (key, value) => {
           const field = launchFields.find(field => field.key === key)
           if (!keys.launch.includes(key as keyof LaunchOptions)) return false
-          if (key === 'console') return value === 'series-x' || value === 'series-s'
           if (!field) return false
           return field.control === 'toggle' ? typeof value === 'boolean' : field.choices?.some(([choice]) => choice === String(value)) === true && typeof value === typeof boot.defaultLaunch[key as keyof LaunchOptions]
         },
-        setting: (key, value) => keys.settings.includes(key) && definitions.get(key)!.choices.includes(value),
+        setting: (key, value) => keys.settings.includes(key) && definitions.get(key)!.choices.includes(offeredChoice(key, value)),
       })
+      pastedSetup.setup.settings = offeredChoices(pastedSetup.setup.settings)
       said = renderPastedSetup()
     } catch (error) {
       said = esc(error instanceof Error ? error.message : error)
@@ -2815,7 +2878,7 @@ async function readPastedCode(code: string): Promise<void> {
 }
 
 function settingLabel(key: string): string {
-  if (key === 'console') return 'Console'
+  if (key === onlyConsole.key) return onlyConsole.label
   if (key === 'resolution') return 'Resolution'
   return launchFields.find(field => field.key === key)?.label ?? definitions.get(key)?.label ?? key
 }
@@ -2831,14 +2894,15 @@ function journalHost(): JournalHost {
       const choice = field?.choices?.find(([v]) => v === text)
       if (choice) return choice[1]
       if (typeof value === 'boolean') return value ? 'On' : 'Off'
-      if (key === 'console') return text === 'series-s' ? 'Series S' : 'Series X'
+      // (A session from when there was a choice may have been one of Series S.)
+      if (key === onlyConsole.key) return text === 'series-s' ? 'Series S' : 'Series X'
       return formatChoiceLabel(text)
     },
     value: key => effectiveTitleValue(key, settingValue(key)),
     effective: effectiveTitleValue,
     choices: key => definitions.get(key)?.choices ?? [],
     now: () => ({ settings: values, launch: config.launch as unknown as Record<string, unknown> }),
-    defaultLaunch: key => boot.defaultLaunch[key as keyof LaunchOptions],
+    defaultLaunch: key => (key === onlyConsole.key ? 'series-x' : boot.defaultLaunch[key as keyof LaunchOptions]),
     dlssFrames: hasDlssFrameGeneration(),
   }
 }
@@ -2876,12 +2940,6 @@ async function applyQualityPreset(id: QualityPresetId): Promise<void> {
   const preset = qualityPresets.find(entry => entry.id === id)
   if (!preset) return
 
-  let launchChanged = false
-  if (config.launch.console !== preset.launch.console) {
-    config.launch.console = preset.launch.console
-    launchChanged = true
-  }
-
   for (const [key, target] of Object.entries(presetSettings(preset))) {
     const writeVal =
       defaultTitleValue(key) === 'default' && target === defaultChoice(key) ? 'default' : target
@@ -2892,7 +2950,6 @@ async function applyQualityPreset(id: QualityPresetId): Promise<void> {
 
   drawSettingsTabContent()
   if (tab === 'Play') updateQuickGraphics()
-  if (launchChanged) await saveConfig(`${preset.label} preset applied`)
   await flushSettingWrites(`${preset.label} preset applied`)
 }
 
@@ -3114,7 +3171,7 @@ async function clearCacheScope(scope: CacheScope): Promise<void> {
   cacheClearingScope = scope
   if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
   try {
-    const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, larpExe: config.paths.larpExe, scope })
+    const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, larpExe: config.paths.larpExe, dataDir: config.paths.dataDir, scope })
     cacheStats = result.stats
     cacheStatsDir = dir
     const label = { pipelines: 'the compiled pipelines', textures: 'the unpacked textures', old: 'the files of older versions', all: 'the caches' }[scope]
@@ -3818,13 +3875,14 @@ async function refreshReady(): Promise<void> {
   }
 }
 
-/** FSR is no longer offered: a saved FSR choice moves to DLSS, so every saved choice stays visible. */
+/** What is saved but no longer offered moves to DLSS, so every saved choice stays visible, and is what the game does. */
 function migrateRemovedChoices(): void {
   const moved: string[] = []
   for (const [key, label] of [['upscaler', 'Upscaler'], ['frame_generator', 'Frame generator']] as const) {
-    if (values[key] === 'fsr') {
-      values[key] = 'dlss'
-      pendingSettingWrites[key] = 'dlss'
+    const choice = values[key] && offeredChoice(key, values[key])
+    if (choice !== values[key]) {
+      values[key] = choice
+      pendingSettingWrites[key] = choice
       moved.push(label)
     }
   }
@@ -3851,9 +3909,13 @@ async function refreshSettings(report = false): Promise<void> {
       else if (tab === 'Settings') refreshSettingsViewPreservingFocus()
       else if (tab === 'Journal') renderPane()
     }
+    settingsRead = true
     if (report) setNotice('Reloaded settings.ini from disk.')
   } catch (error) {
-    if (report && request === settingsRequest) setNotice(error, true)
+    if (request !== settingsRequest) return
+    // (It is read again every few seconds: what is wrong is said once, and not that a file that was read is in use for a moment.)
+    if (report || (!settingsRead && settingsTrouble !== String(error))) setNotice(error, true)
+    settingsTrouble = String(error)
   }
 }
 
@@ -3872,6 +3934,8 @@ async function changePath(key: ShownPath, value: string): Promise<void> {
     if (key === 'dataDir') {
       void trophiesPage.refresh()
       settingsRequest++
+      settingsRead = false
+      settingsTrouble = ''
       values = {}
       await refreshSettings()
       if (previous) {
@@ -3879,7 +3943,7 @@ async function changePath(key: ShownPath, value: string): Promise<void> {
       }
     }
     if (key === 'bindings' || key === 'gameDir') {
-      bindingsState = undefined
+      bindingsState = bindingsRead = undefined
       await refreshBindings()
     }
     if (key === 'larpExe') {
@@ -4099,7 +4163,6 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
   // A button or a list gives its value as text, also where it is a number.
   if (typeof value === 'string' && typeof boot.defaultLaunch[key] === 'number') value = Number(value)
   Object.assign(config.launch, { [key]: value })
-  if (key === 'console') dropNativeOnSeriesS()
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? 'Resolution' : field?.label ?? key
   const choice = field?.choices?.find(([v]) => v === String(value))
@@ -4173,6 +4236,9 @@ async function resetActiveSettingsTab(): Promise<void> {
   if (settingsTab === 'keybinds') {
     capturingBind = null
     if (resetKeys(sectionsOf('keybinds').flatMap(section => section.keys))) await saveConfig()
+    window.clearTimeout(bindingsSaveTimer)
+    await bindingsQueue
+    bindingsRequest++
     savingCount++
     updateSyncPill()
     try {
@@ -4180,16 +4246,14 @@ async function resetActiveSettingsTab(): Promise<void> {
         bindingsPath: config.paths.bindings,
         gameDir: config.paths.gameDir,
       })
-      bindingsState = payload.bindings
-      bindingsPath = payload.path
-      bindingsExists = payload.exists
-      bindingsError = undefined
-      if (!config.paths.bindings && payload.path) {
+      takeBindings(payload)
+      if (!config.paths.bindings && !config.paths.gameDir) {
         config.paths.bindings = payload.path
         await invoke<void>('save_config', { config })
       }
       drawSettingsTabContent()
       flashSaved('Controls reset')
+      if (payload.kept) setNotice(`Controls reset. The keys as they were are kept in ${payload.kept}.`)
     } catch (error) {
       setNotice(error, true)
     } finally {
@@ -4233,12 +4297,12 @@ let setupResults: Record<string, string> = {}
 let saveSources: SaveSource[] | null = null
 let savesExtra: string | null = null
 
-/** Mirrors `pcsetup::recommended_preset` (Rust): console and texture detail by VRAM. */
-function recommendedPreset(): { console: string; texture: string } | null {
+/** Mirrors `pcsetup::recommended_texture` (Rust): texture detail by VRAM. */
+function recommendedTexture(): string | null {
   const gb = (hardware?.vramBytes ?? 0) / 2 ** 30
   if (gb <= 0) return null
-  if (gb < 7) return { console: 'series-s', texture: '2 levels down' }
-  if (gb < 11) return { console: 'series-s', texture: 'default' }
+  if (gb < 7) return '2 levels down'
+  if (gb < 11) return '1 level down'
   return null
 }
 
@@ -4250,7 +4314,6 @@ async function refreshSetup(): Promise<void> {
     const [checks, saves] = await Promise.all([
       invoke<SetupCheck[]>('pc_checks', {
         config,
-        console: config.launch.console,
         texture: settingValue('texture_detail'),
       }),
       config.paths.dataDir
@@ -4283,17 +4346,10 @@ async function applySetupFix(id: string): Promise<boolean> {
   if (tab === 'Setup') renderPane()
   try {
     if (id === 'preset') {
-      const preset = recommendedPreset()
-      if (preset) {
-        if (config.launch.console !== preset.console) {
-          config.launch.console = preset.console
-          await saveConfig('Console: Series S')
-        }
-        dropNativeOnSeriesS()
-        if (preset.texture !== 'default' && settingValue('texture_detail') !== preset.texture) {
-          saveTitleSetting('texture_detail', preset.texture, 'Texture Detail')
-          await flushSettingWrites('Recommended settings')
-        }
+      const texture = recommendedTexture()
+      if (texture && settingValue('texture_detail') !== texture) {
+        saveTitleSetting('texture_detail', texture, 'Texture Detail')
+        await flushSettingWrites('Recommended settings')
       }
       setupResults[id] = 'Recommended settings applied.'
     } else if (id === 'driver') {
@@ -4313,10 +4369,15 @@ async function applySetupFix(id: string): Promise<boolean> {
 async function applyAllSetupFixes(): Promise<void> {
   // The driver link is not a fix: leave it to its button.
   const fixable = setupChecks.filter(c => c.fix && c.id !== 'gpu' && c.id !== 'driver')
-  for (const check of fixable) await applySetupFix(check.id)
+  const made: SetupCheck[] = []
+  for (const check of fixable) if (await applySetupFix(check.id)) made.push(check)
   await refreshSetup()
-  const reboot = fixable.some(c => c.reboot)
-  setNotice(reboot ? 'Recommended fixes applied. Restart Windows so the pagefile / GPU scheduling changes take effect.' : 'Recommended fixes applied.')
+  const failed = fixable.filter(c => !made.includes(c))
+  const reboot = made.some(c => c.reboot) ? ' Restart Windows so the pagefile / GPU scheduling changes take effect.' : ''
+  if (failed.length) {
+    const others = made.length ? ' The others are.' : ''
+    setNotice(`Not applied: ${failed.map(c => c.title).join(', ')}. PC Setup says why.${others}${reboot}`, true)
+  } else setNotice(`Recommended fixes applied.${reboot}`)
 }
 
 function renderSetupRow(check: SetupCheck): string {
@@ -4746,8 +4807,10 @@ function drawUpdateUi(): void {
     } else if (updateChecking) {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">Checking…</span>`
     } else if (updateInfo?.updateAvailable) {
-      railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">Update v${esc(updateInfo.latestVersion)}</span>`
-      railBtn.title = `NEAT v${updateInfo.latestVersion} is available — click to install`
+      railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${updateInfo.repair ? 'Install again' : `Update v${esc(updateInfo.latestVersion)}`}</span>`
+      railBtn.title = updateInfo.repair
+        ? "NEAT's native program is missing — click to install this version again"
+        : `NEAT v${updateInfo.latestVersion} is available — click to install`
     } else {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">Check updates</span>`
       railBtn.title = `NEAT v${version} — check for updates (GitHub)`
@@ -4790,13 +4853,13 @@ function drawUpdateUi(): void {
     banner.innerHTML = `
       <div class="update-banner-head">
         <div class="update-banner-copy">
-          <strong>NEAT v${esc(updateInfo.latestVersion)} is available</strong>
-          <small>Installed v${esc(updateInfo.currentVersion)}${esc(sizeText)} · Verified with SHA-256 from ${esc(updateInfo.source ?? 'GitHub')}</small>
+          <strong>${updateInfo.repair ? "NEAT's native program is missing" : `NEAT v${esc(updateInfo.latestVersion)} is available`}</strong>
+          <small>${updateInfo.repair ? 'Without it Play starts the older compatibility layer. Install this version again: ' : ''}Installed v${esc(updateInfo.currentVersion)}${esc(sizeText)} · Verified with SHA-256 from ${esc(updateInfo.source ?? 'GitHub')}</small>
         </div>
         <div class="update-banner-actions">
           <button type="button" class="btn sm ghost" data-action="dismiss-update">Later</button>
           <button type="button" class="btn sm primary" data-action="install-update"${busy ? ' disabled' : ''}>
-            <span>Update &amp; Restart</span>
+            <span>${updateInfo.repair ? 'Install again' : 'Update'} &amp; Restart</span>
           </button>
         </div>
       </div>`
@@ -4817,7 +4880,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
     updateInfo = info
     if (info.updateAvailable) {
       updateDismissed = false
-      if (!manual && autoUpdateEnabled() && !isBusyProcess() && !runtimeBusy &&
+      if (!manual && !info.repair && autoUpdateEnabled() && !isBusyProcess() && !runtimeBusy &&
           !setupBusy && !savingCount && !Object.keys(pendingSettingWrites).length &&
           tab === 'Play' && !paletteOpen) {
         await installUpdate()
@@ -5291,6 +5354,7 @@ function wireEvents(): void {
 
   window.addEventListener('focus', () => {
     void refreshSettings()
+    void refreshBindings()
     void modsPage.focused()
     void trophiesPage.refresh()
   })
@@ -5298,6 +5362,7 @@ function wireEvents(): void {
   window.setInterval(() => {
     if (document.hidden) return
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
+    if (tab === 'Settings' && settingsTab === 'keybinds') void refreshBindings()
     void trophiesPage.refresh()
   }, 2500)
 
@@ -5523,6 +5588,7 @@ async function main(): Promise<void> {
         }
         if (process.kind === 'play') {
           void refreshSettings()
+          void refreshBindings()
           void refreshSessions()
         }
         if (process.kind === 'shaders' || process.kind === 'pipelines') {
@@ -5598,7 +5664,8 @@ async function main(): Promise<void> {
       else if (tab !== 'Play') selectTab('Play')
     },
     layer: () => (paletteOpen ? el('palette-drawer')! : app),
-    busy: () => capturingBind !== null || starting || (!!process?.active && process.kind === 'play'),
+    busy: () => capturingBind !== null || starting,
+    playing: isPlaying,
   })
 
   if (boot.notice) {
@@ -5609,7 +5676,7 @@ async function main(): Promise<void> {
   void refreshSettings()
   void refreshSessions()
   void invoke<Setup[]>('load_setups').then(all => {
-    setups = all ?? []
+    setups = (all ?? []).map(({ launch: { [onlyConsole.key]: _, ...launch }, ...setup }) => ({ ...setup, launch, settings: offeredChoices(setup.settings) }))
   }).catch(error => setNotice(error, true))
   void refreshBindings()
   if (config.paths.larpExe) {

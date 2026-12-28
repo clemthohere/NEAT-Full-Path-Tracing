@@ -14,6 +14,7 @@
 
 use std::ffi::{CStr, c_void};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// The version of NGX this loader asks for (`NVSDK_NGX_Version` in `nvsdk_ngx_defs.h`), given to its init.
@@ -464,6 +465,13 @@ pub(crate) fn loaded() -> Option<&'static Ngx> {
     NGX.get()
 }
 
+/// Whether [`load`] was called at the start, whatever came of it.
+static TRIED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn tried() -> bool {
+    TRIED.load(Relaxed)
+}
+
 /// Whether NGX is loaded and Super Resolution is there.
 pub(crate) fn available() -> bool {
     NGX.get().is_some_and(Ngx::available)
@@ -681,6 +689,7 @@ pub(crate) fn load() -> Result<&'static Ngx, String> {
 #[cfg(windows)]
 pub(crate) fn load() -> Result<&'static Ngx, String> {
     use windows::core::Interface as _;
+    TRIED.store(true, Relaxed);
     if let Some(ngx) = NGX.get() {
         return Ok(ngx);
     }

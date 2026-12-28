@@ -27,6 +27,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL};
@@ -104,6 +105,9 @@ pub struct Made {
     name: Name,
     /// The last turn ([`Pipelines::turn`]) in which a draw wanted it. 0: none did.
     last: AtomicU32,
+    /// How often in a row there was no memory for its state, and before which turn it is not asked for again because of that ([`Self::later`]).
+    short: AtomicU8,
+    from: AtomicU32,
 }
 
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
@@ -167,6 +171,9 @@ pub(crate) fn kept_here() -> usize {
 }
 /// So many turns a state stays at least after a draw wanted it.
 pub(crate) const STAYS: u32 = 60;
+/// One there was no memory for is tried so often in all, with so many turns between.
+const TRIES: u8 = 5;
+const PAUSE: u32 = 10;
 
 impl Made {
     /// The pipeline state, once it is made. It stays for [`STAYS`] turns after a draw wanted it ([`Pipelines::want`]).
@@ -268,6 +275,7 @@ impl Made {
         let mut done = lock(&self.done);
         match result {
             Ok(state) => {
+                self.short.store(0, Ordering::Relaxed);
                 let state = State { state, used: OnceLock::new(), born: Instant::now(), sets: AtomicU32::new(0) };
                 self.state.store(Box::into_raw(Box::new(state)), Ordering::SeqCst);
             }
@@ -275,6 +283,35 @@ impl Made {
         }
         *done = true;
         self.told.notify_all();
+    }
+
+    /// For whoever began to make it, when there was no memory for it in this turn: that may pass, so whoever draws with it asks once more a while later.
+    /// False: it was so too often, and it ends like all that is refused.
+    fn later(&self, turn: u32) -> bool {
+        let mut done = lock(&self.done);
+        if self.short.fetch_add(1, Ordering::Relaxed) + 1 >= TRIES {
+            return false;
+        }
+        self.from.store(turn + PAUSE, Ordering::Relaxed);
+        self.asked.store(NOT_ASKED, Ordering::Release);
+        // (Nobody waits for it meanwhile.)
+        *done = true;
+        self.told.notify_all();
+        true
+    }
+
+    /// Somebody asks for it: how urgently others had before. None: not again yet ([`Self::later`]).
+    fn ask(&self, urgency: u8, turn: u32) -> Option<u8> {
+        // (Its state is being taken away now, perhaps: that is over, or not begun, with this.)
+        let mut done = lock(&self.done);
+        if turn < self.from.load(Ordering::Relaxed) {
+            return None;
+        }
+        let before = self.asked.fetch_max(urgency, Ordering::AcqRel);
+        if before == NOT_ASKED && self.failed().is_none() {
+            *done = false;
+        }
+        Some(before)
     }
 
     /// For one thread alone: whether it is to make it now. (It stands in two queues when it was asked for ahead of its time first.)
@@ -331,6 +368,8 @@ impl Made {
             recipe,
             name,
             last: AtomicU32::new(0),
+            short: AtomicU8::new(0),
+            from: AtomicU32::new(0),
         }
     }
 }
@@ -709,11 +748,7 @@ impl Shared {
 
     /// Whether nobody had asked for it.
     fn ask(&self, made: &Arc<Made>, urgency: u8) -> bool {
-        let before = {
-            // (Its state is being taken away now, perhaps: that is over, or not begun, with this.)
-            let _whole = lock(&made.done);
-            made.asked.fetch_max(urgency, Ordering::AcqRel)
-        };
+        let Some(before) = made.ask(urgency, self.turn.load(Ordering::Relaxed)) else { return false };
         if before < urgency {
             if before == NOT_ASKED {
                 self.asked.fetch_add(1, Ordering::AcqRel);
@@ -851,7 +886,7 @@ impl Shared {
         let (began, at_work) = (Instant::now(), AtWork::now());
         // (A panic, whatever it were, must not leave a draw waiting for ever.)
         let make = || recipe.make(&self.device, &self.pack, self.compiled.as_ref());
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).unwrap_or_else(|_| Err("its making panicked".to_owned()));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).unwrap_or_else(|_| Err("its making panicked".to_owned().into()));
         let micros = began.elapsed().as_micros() as u64;
         if now && began.elapsed() >= LONG && self.long.fetch_add(1, Ordering::AcqRel) < TOLD {
             let from = match &result {
@@ -872,7 +907,14 @@ impl Shared {
         self.longest_micros.fetch_max(micros, Ordering::AcqRel);
         let there = result.is_ok();
         if there { &self.made } else { &self.failed }.fetch_add(1, Ordering::AcqRel);
-        made.finish(result);
+        if let Err(Refusal { why, memory: true }) = &result
+            && made.later(self.turn.load(Ordering::Relaxed))
+        {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| tracing::warn!("PC renderer: {why}; there is too little memory for a pipeline, and such are tried again some seconds later (said once)"));
+            return;
+        }
+        made.finish(result.map_err(|refusal| refusal.why));
         if there {
             lock(&self.there).push(made.clone());
         }
@@ -1050,6 +1092,32 @@ impl std::ops::Deref for Taken {
     }
 }
 
+/// Why the card did not make a pipeline's state.
+#[derive(Debug)]
+struct Refusal {
+    why: String,
+    /// There was no memory for it. Everything else will be the same whenever it is tried.
+    memory: bool,
+}
+
+impl From<windows::core::Error> for Refusal {
+    fn from(e: windows::core::Error) -> Refusal {
+        Refusal { why: format!("the card refuses it: {e}"), memory: e.code() == E_OUTOFMEMORY }
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Refusal {
+        Refusal { why, memory: false }
+    }
+}
+
+impl From<Refusal> for String {
+    fn from(refusal: Refusal) -> String {
+        refusal.why
+    }
+}
+
 /// What a pipeline state is made of.
 struct Recipe {
     signature: ID3D12RootSignature,
@@ -1067,7 +1135,7 @@ struct Recipe {
 
 impl Recipe {
     /// The pipeline, and whether the driver had made it before and only had to be given that back.
-    fn make(&self, device: &ID3D12Device2, pack: &Pack, compiled: Option<&Compiled>) -> Result<(ID3D12PipelineState, bool), String> {
+    fn make(&self, device: &ID3D12Device2, pack: &Pack, compiled: Option<&Compiled>) -> Result<(ID3D12PipelineState, bool), Refusal> {
         let make = || {
             let (first, pixel) = self.programs.code(pack)?;
             let Some(compiled) = compiled.filter(|_| self.lasting) else { return Ok((self.make_of(device, &first, pixel.as_deref(), None)?, false)) };
@@ -1080,7 +1148,7 @@ impl Recipe {
             }
             self.compile(device, &first, pixel.as_deref(), compiled, name).map(|state| (state, false))
         };
-        make().map_err(|why: String| format!("{}: {why}", self.programs))
+        make().map_err(|Refusal { why, memory }| Refusal { why: format!("{}: {why}", self.programs), memory })
     }
 
     /// `finished`: none where nobody knows what Windows has; then what is kept is all there is.
@@ -1114,7 +1182,7 @@ impl Recipe {
         keep().map_err(|why: String| format!("{}: {why}", self.programs))
     }
 
-    fn compile(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, compiled: &Compiled, name: Name) -> Result<ID3D12PipelineState, String> {
+    fn compile(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, compiled: &Compiled, name: Name) -> Result<ID3D12PipelineState, Refusal> {
         let state = self.make_of(device, first, pixel, None)?;
         if let Some(blob) = blob(&state) {
             compiled.put(name, blob);
@@ -1138,13 +1206,13 @@ impl Recipe {
     }
 
     /// The pipeline state with these two codes for the programs, and what the driver made of it before, if that is known.
-    fn make_of(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, before: Option<&[u8]>) -> Result<ID3D12PipelineState, String> {
+    fn make_of(&self, device: &ID3D12Device2, first: &[u8], pixel: Option<&[u8]>, before: Option<&[u8]>) -> Result<ID3D12PipelineState, Refusal> {
         // SAFETY: a description that is whole while this is asked.
         self.described(first, pixel, before, |desc| unsafe { device.CreatePipelineState(desc) })
     }
 
     /// Has `make` make it by its description.
-    fn described<F>(&self, first: &[u8], pixel: Option<&[u8]>, before: Option<&[u8]>, make: F) -> Result<ID3D12PipelineState, String>
+    fn described<F>(&self, first: &[u8], pixel: Option<&[u8]>, before: Option<&[u8]>, make: F) -> Result<ID3D12PipelineState, Refusal>
     where
         F: FnOnce(&D3D12_PIPELINE_STATE_STREAM_DESC) -> windows::core::Result<ID3D12PipelineState>,
     {
@@ -1193,7 +1261,7 @@ impl Recipe {
         // (Whole parts in the layout the call asks for; what they point at, code, names, elements and the root signature, lives on until after it.)
         let made = make(&desc);
         drop(inputs);
-        made.map_err(|e| format!("the card refuses it: {e}"))
+        Ok(made?)
     }
 }
 
@@ -1706,6 +1774,33 @@ pub(crate) mod tests {
         assert_eq!(there(), [0, 1, 1, 0, 1, 0]);
     }
 
+    #[test]
+    fn one_there_was_no_memory_for_is_asked_for_again_a_few_times_and_with_time_between() {
+        // What else the card says stays so.
+        let of = |code: windows::core::HRESULT| Refusal::from(windows::core::Error::from(code)).memory;
+        assert_eq!([E_OUTOFMEMORY, windows::Win32::Foundation::E_INVALIDARG, windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED].map(of), [true, false, false]);
+        assert!(!Refusal::from("it does not fit".to_owned()).memory);
+        let plan = Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, stages: Vec::new(), dwords: 0 };
+        let made = Made::new(Arc::new(plan), None, Rectangles::No, None, 7);
+        let mut turn = 1;
+        for _ in 1..TRIES {
+            assert_eq!(made.ask(AHEAD, turn), Some(NOT_ASKED));
+            assert!(made.begin() && !*lock(&made.done));
+            assert!(made.later(turn));
+            // Whoever waited goes on without it, and so does whoever comes before its time.
+            made.wait_until_over();
+            assert!(made.failed().is_none() && made.state().is_none() && !made.begin());
+            assert_eq!([turn, turn + PAUSE - 1].map(|turn| made.ask(NOW, turn)), [None; 2]);
+            turn += PAUSE;
+        }
+        // Now that is enough. Nobody has it made any more.
+        assert_eq!(made.ask(NOW, turn), Some(NOT_ASKED));
+        assert!(made.begin() && !made.later(turn));
+        made.finish(Err("no memory".to_owned()));
+        assert_eq!((made.failed(), made.ask(NOW, turn + 1000), made.begin()), (Some("no memory"), Some(BEGUN), false));
+        made.wait_until_over();
+    }
+
     thread_local! {
         /// What this thread does once at each place of [`meanwhile`].
         pub(super) static MEANWHILE: std::cell::RefCell<[Option<Box<dyn FnOnce()>>; 2]> = const { std::cell::RefCell::new([None, None]) };
@@ -1929,7 +2024,7 @@ pub(crate) mod tests {
             let made = idle.get(&described(V_TRIANGLE, Some(P_TAKING), target), false);
             let recipe = made.recipe.as_ref().unwrap();
             let [first, pixel] = [(V_TRIANGLE, Stage::Vertex), (P_TAKING, Stage::Pixel)].map(|(h, stage)| pack.find(h, stage).unwrap().code);
-            assert!(recipe.make_of(&idle.shared.device, &first, Some(&pixel), None).unwrap_err().contains("refuses it"));
+            assert!(recipe.make_of(&idle.shared.device, &first, Some(&pixel), None).unwrap_err().why.contains("refuses it"));
         }
     }
 
@@ -2273,7 +2368,7 @@ pub(crate) mod tests {
                     let recipe = made.recipe.as_ref().unwrap();
                     let (Pixel::Of(pixel), first) = (&recipe.programs.pixel, &recipe.programs.first) else { panic!() };
                     let ours = values::misfit(&values::handed_on(&first.code).unwrap(), &values::taken(&pixel.code).unwrap(), is_mesh);
-                    made.finish(recipe.make_of(&idle.shared.device, &first.code, Some(&pixel.code), None));
+                    made.finish(recipe.make_of(&idle.shared.device, &first.code, Some(&pixel.code), None).map_err(String::from));
                     let it = format!("{takes}, behind {}: we say {ours:?}, D3D12 {:?}", if is_mesh { "a mesh program" } else { "a vertex program" }, made.failed());
                     assert_eq!((ours.is_none(), made.state().is_some()), (want.is_some(), want.is_some()), "{it}");
                     if let Some(want) = want {

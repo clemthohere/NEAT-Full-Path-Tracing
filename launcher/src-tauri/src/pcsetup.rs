@@ -16,7 +16,11 @@ use std::{
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
-use crate::{config::Config, process::command};
+use crate::{
+    config::Config,
+    process::{command, keep_game_out, ps_single_quote},
+    updater::rename_patiently,
+};
 
 include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
@@ -58,16 +62,16 @@ impl Check {
     }
 }
 
-/// Recommended console profile and texture detail for a card with
-/// `vram_gb` GB: Series S up to 10 GB, textures two levels down up to 6 GB
+/// Recommended texture detail for a card with `vram_gb` GB: one level down up to
+/// 10 GB, two up to 6 GB
 /// (suggested, never forced: the Setup tab applies it on request).
-pub fn recommended_preset(vram_gb: f64) -> Option<(&'static str, &'static str)> {
+pub fn recommended_texture(vram_gb: f64) -> Option<&'static str> {
     if vram_gb <= 0.0 {
         None
     } else if vram_gb < 7.0 {
-        Some(("series-s", "2 levels down"))
+        Some("2 levels down")
     } else if vram_gb < 11.0 {
-        Some(("series-s", "default"))
+        Some("1 level down")
     } else {
         None
     }
@@ -93,8 +97,9 @@ fn parse_reg_value(text: &str, name: &str) -> Option<String> {
         let line = line.trim();
         let rest = line.strip_prefix(name)?;
         let rest = rest.trim_start();
-        let (_kind, data) = rest.split_once(char::is_whitespace)?;
-        Some(data.trim().to_owned())
+        // (Behind the kind of an empty value there is nothing.)
+        let data = rest.split_once(char::is_whitespace).map_or("", |(_kind, data)| data);
+        rest.starts_with("REG_").then(|| data.trim().to_owned())
     })
 }
 
@@ -113,9 +118,9 @@ fn processes() -> Vec<String> {
 
 /// Runs `script` in an elevated PowerShell (one UAC prompt) and waits for it.
 fn elevated_powershell(script: &str) -> Result<()> {
-    let inner = script.replace('\'', "''");
     let outer = format!(
-        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-Command','{inner}'; exit $p.ExitCode"
+        "$p = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-Command',{}; exit $p.ExitCode",
+        ps_single_quote(script)
     );
     let status = command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &outer])
@@ -376,14 +381,14 @@ fn check_driver(facts: &Facts) -> Option<Check> {
     })
 }
 
-fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
-    let (want_console, want_texture) = recommended_preset(facts.vram_gb)?;
+fn check_preset(facts: &Facts, texture: &str) -> Option<Check> {
+    let want = recommended_texture(facts.vram_gb)?;
     let title = "Settings for your VRAM";
-    let ok = console == want_console && (want_texture == "default" || texture == want_texture);
-    let wanted = if want_texture == "default" {
-        "Series S".to_owned()
+    let ok = texture == want || texture == "2 levels down";
+    let wanted = if want == "1 level down" {
+        "Texture Detail −1 level"
     } else {
-        "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)".to_owned()
+        "Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)"
     };
     Some(if ok {
         Check::new("preset", title, Status::Ok, format!("Matches the recommendation for {:.0} GB: {wanted}.", facts.vram_gb))
@@ -647,19 +652,27 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
 }
 
 /// Every check, for the launcher's config and the settings it read.
-pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
+pub fn run_checks(config: &Config, root: &Path, texture: &str) -> Vec<Check> {
     let facts = facts();
     let procs = processes();
     let exe = &config.paths.larp_exe;
     let mut checks = vec![check_gpu(&facts)];
     checks.extend(check_driver(&facts));
-    checks.extend(check_preset(&facts, console, texture));
+    checks.extend(check_preset(&facts, texture));
     checks.push(check_pagefile(&facts));
     checks.extend(check_nvprofile(&facts, exe, root));
     checks.extend(check_gpu_preference(&facts, exe, root));
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     if !crate::native::present(root) {
+        checks.push(Check::new(
+            "native",
+            "Native program",
+            Status::Bad,
+            "The folder 'native' beside neat.exe is missing or not whole: Play starts the older compatibility layer, without path tracing and with other settings. \
+             Check updates (at the bottom left) installs this version again, or extract the whole neat-win64.zip here. If it goes missing again, an antivirus \
+             takes it away: allow NEAT's folder there.",
+        ));
         checks.push(check_shader_replace(config, root));
     }
     checks.push(check_controllers(&procs));
@@ -828,6 +841,8 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
 
 /// Copies the saves of `source` (a `data` folder) into Whiskey's `data_dir`,
 /// after moving Whiskey's own saves to `saves-backup-<time>` beside them.
+/// The copy is made beside both first: what fails before it is whole leaves
+/// the player's own saves where they are.
 pub fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     let from = source.join(TITLE).join("saves");
     if !from.is_dir() {
@@ -835,15 +850,27 @@ pub fn import_saves(source: &Path, data_dir: &Path) -> Result<String> {
     }
     let title = data_dir.join(TITLE);
     fs::create_dir_all(&title)?;
+    let _alone = keep_game_out(data_dir)?;
     let to = title.join("saves");
+    let staged = tempfile::Builder::new().prefix("saves-import-").tempdir_in(&title)?;
+    let new = staged.path().join("saves");
+    let copied = copy_tree(&from, &new).context("Your NEAT saves are as they were. Copying the others failed")?;
     let mut note = String::new();
     if to.exists() {
         let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let backup = title.join(format!("saves-backup-{stamp}"));
-        fs::rename(&to, &backup).with_context(|| format!("Backing up {}", to.display()))?;
+        rename_patiently(&to, &backup).with_context(|| format!("Your NEAT saves are as they were. Backing up {} failed", to.display()))?;
+        if let Err(error) = rename_patiently(&new, &to) {
+            let kept = match rename_patiently(&backup, &to) {
+                Ok(()) => "Your NEAT saves are as they were".to_owned(),
+                Err(_) => format!("Your NEAT saves are in {}: name that folder \"saves\" again", backup.display()),
+            };
+            return Err(error).with_context(|| format!("{kept}. Putting the others into {} failed", to.display()));
+        }
         note = format!(" Your previous NEAT saves were kept in {}.", backup.display());
+    } else {
+        rename_patiently(&new, &to).with_context(|| format!("Putting the saves into {}", to.display()))?;
     }
-    let copied = copy_tree(&from, &to).context("Copying the saves")?;
     Ok(format!("Imported {copied} save files.{note}"))
 }
 
@@ -853,11 +880,20 @@ mod tests {
 
     #[test]
     fn presets_follow_vram() {
-        assert_eq!(recommended_preset(5.9), Some(("series-s", "2 levels down")));
-        assert_eq!(recommended_preset(8.0), Some(("series-s", "default")));
-        assert_eq!(recommended_preset(10.0), Some(("series-s", "default")));
-        assert_eq!(recommended_preset(12.0), None);
-        assert_eq!(recommended_preset(0.0), None);
+        assert_eq!(recommended_texture(5.9), Some("2 levels down"));
+        assert_eq!(recommended_texture(8.0), Some("1 level down"));
+        assert_eq!(recommended_texture(10.0), Some("1 level down"));
+        assert_eq!(recommended_texture(12.0), None);
+        assert_eq!(recommended_texture(0.0), None);
+        // The names are the setting's own, and further down than asked for is fine.
+        let detail = crate::settings::SETTINGS.iter().find(|def| def.key == "texture_detail").unwrap();
+        for texture in ["1 level down", "2 levels down"] {
+            assert!(detail.choices.iter().any(|choice| choice.text == texture), "{texture}");
+        }
+        let card = |vram_gb: f64| Facts { vram_gb, ..Facts::default() };
+        assert_eq!(check_preset(&card(8.0), "default").unwrap().status, Status::Warn);
+        assert_eq!(check_preset(&card(8.0), "2 levels down").unwrap().status, Status::Ok);
+        assert_eq!(check_preset(&card(6.0), "1 level down").unwrap().status, Status::Warn);
     }
 
     #[test]
@@ -890,6 +926,14 @@ mod tests {
     }
 
     #[test]
+    fn a_pagefile_that_is_turned_off_is_told_from_one_nobody_can_read() {
+        let text = "\r\nHKEY_LOCAL_MACHINE\\SYSTEM\\...\\Memory Management\r\n    PagingFiles    REG_MULTI_SZ    \r\n\r\n";
+        let value = parse_reg_value(text, "PagingFiles");
+        assert_eq!(value.as_deref().map(parse_pagefile), Some(Pagefile::None));
+        assert_eq!(parse_reg_value("ERROR: The system was unable to find the specified registry key or value.\r\n", "PagingFiles"), None);
+    }
+
+    #[test]
     fn nvidia_versions_come_from_the_umd_version() {
         // 32.0.15.7216
         let umd = (32u64 << 48) | (15 << 16) | 7216;
@@ -918,6 +962,48 @@ mod tests {
         assert!(whiskey.join(TITLE).join("saves").join("0009000000000001").is_dir());
         let backups = fs::read_dir(whiskey.join(TITLE)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("saves-backup-")).count();
         assert_eq!(backups, 1);
+    }
+
+    /// Another program's hold on a file, as the game has it on its own and a cloud folder on what it did not fetch.
+    #[cfg(windows)]
+    fn held(path: &Path) -> fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).open(path).unwrap()
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn an_import_that_fails_leaves_the_players_own_saves_where_they_are() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("larp");
+        let slots = source.join(TITLE).join("saves").join("0009000000000001").join("t");
+        for slot in ["SARC0001~x", "SARC0002~x"] {
+            fs::create_dir_all(slots.join(slot)).unwrap();
+            fs::write(slots.join(slot).join("0"), b"theirs").unwrap();
+        }
+        let ours = temp.path().join("neat");
+        let own = ours.join(TITLE).join("saves").join("own");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("0"), b"mine").unwrap();
+        let there = || fs::read_dir(ours.join(TITLE)).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+
+        let unreadable = held(&slots.join("SARC0002~x").join("0"));
+        let error = import_saves(&source, &ours).unwrap_err();
+        assert_eq!(fs::read(own.join("0")).unwrap(), b"mine", "{error:#}");
+        assert_eq!(there(), ["saves"], "nothing half done stays beside them");
+        drop(unreadable);
+
+        // The game would write over what is imported.
+        let playing = held(&ours.join(TITLE).join("playing"));
+        let error = import_saves(&source, &ours).unwrap_err();
+        assert!(error.to_string().contains("game"), "{error:#}");
+        assert_eq!(fs::read(own.join("0")).unwrap(), b"mine");
+        drop(playing);
+        fs::remove_file(ours.join(TITLE).join("playing")).unwrap();
+
+        import_saves(&source, &ours).unwrap();
+        assert!(!own.exists() && ours.join(TITLE).join("saves").join("0009000000000001").is_dir());
+        assert_eq!(there().len(), 2, "the saves and the backup: {:?}", there());
     }
 
     #[test]
