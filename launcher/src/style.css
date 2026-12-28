@@ -433,6 +433,12 @@ dd {
   animation: pulse-dot 1.8s var(--ease) infinite;
 }
 
+/* (While the game runs or another window is in front nothing moves: each step would have the card put the whole window together again.) */
+.is-playing .dot.live,
+.is-away .dot.live {
+  animation: none;
+}
+
 @keyframes pulse-dot {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.84); }

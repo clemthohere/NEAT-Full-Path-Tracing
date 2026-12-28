@@ -84,7 +84,7 @@ import type {
   UpdateProgress,
   Values,
 } from './types'
-import { allowCouch, couchAllowed, couchHints, startCouch } from './couch'
+import { allowCouch, couchAllowed, couchHints, startCouch, wakeCouch } from './couch'
 import { advise, differences, hoverCurve, renderJournal, renderLastSession, type JournalHost } from './journal'
 import { ModsPage } from './mods'
 import { TrophiesPage } from './trophies'
@@ -991,6 +991,10 @@ function updateLaunchButtons(): void {
   }
 }
 
+function isPlaying(): boolean {
+  return !!process?.active && process.kind === 'play'
+}
+
 function updateChrome(): void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
     const selected = btn.dataset.tab === tab
@@ -1058,8 +1062,12 @@ function updateChrome(): void {
 
   const frame = el('app-frame')
   if (frame) frame.dataset.view = tab
-  // The backdrop only moves on Home and never while the game runs.
-  setSceneStill(tab !== 'Play' || (!!process?.active && process.kind === 'play'))
+  // The backdrop only moves on Home, and nothing does while the game runs.
+  const playing = isPlaying()
+  const played = document.documentElement.classList.contains('is-playing')
+  document.documentElement.classList.toggle('is-playing', playing)
+  setSceneStill(tab !== 'Play' || playing)
+  if (played && !playing) wakeCouch()
 
   for (const id of ['topbar-title', 'hero-title']) {
     const titleEl = el(id)
@@ -5656,7 +5664,8 @@ async function main(): Promise<void> {
       else if (tab !== 'Play') selectTab('Play')
     },
     layer: () => (paletteOpen ? el('palette-drawer')! : app),
-    busy: () => capturingBind !== null || starting || (!!process?.active && process.kind === 'play'),
+    busy: () => capturingBind !== null || starting,
+    playing: isPlaying,
   })
 
   if (boot.notice) {

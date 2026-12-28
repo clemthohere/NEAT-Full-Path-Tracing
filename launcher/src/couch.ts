@@ -11,8 +11,10 @@ export interface CouchHost {
   back(): void
   /** Where the focus may go: a drawer that is open, or everything. */
   layer(): HTMLElement
-  /** Whether the controller is the game's now. */
+  /** Whether the pages take nothing from the controller for a moment. */
   busy(): boolean
+  /** Whether the controller is the game's now. */
+  playing(): boolean
 }
 
 const KEY = 'neat.couch'
@@ -34,11 +36,13 @@ export function allowCouch(on: boolean): void {
   } catch {
     // storage unavailable: the choice lasts for this session only
   }
-  if (!on) leave()
+  if (on) begin()
+  else leave()
 }
 
 let host: CouchHost
 let running = false
+let woken = false
 let place: DOMRect | undefined
 /** Since when each button is down, and when it last counted. */
 const down = new Map<number, { since: number; last: number }>()
@@ -165,13 +169,14 @@ function press(button: number): void {
 
 function look(time: number): void {
   const pads = navigator.getGamepads().filter(pad => pad?.connected && pad.mapping === 'standard') as Gamepad[]
-  if (!pads.length || !couchAllowed()) {
+  // (Nobody looks while the game runs or another window is in front: that alone would keep the page awake. `wakeCouch` goes on.)
+  if (!pads.length || !couchAllowed() || !document.hasFocus() || host.playing()) {
     running = false
     down.clear()
     return
   }
   requestAnimationFrame(look)
-  if (!document.hasFocus() || host.busy()) {
+  if (host.busy()) {
     down.clear()
     return
   }
@@ -183,6 +188,11 @@ function look(time: number): void {
     if (Math.abs(scroll) > 0.2) document.getElementById('canvas')?.scrollBy(0, scroll * 18)
   }
   for (const button of down.keys()) if (!held.has(button)) down.delete(button)
+  if (woken) {
+    // What is held since before was meant for the game or the other window, and does nothing here until it is let go.
+    woken = false
+    for (const button of held) down.set(button, { since: Infinity, last: Infinity })
+  }
   for (const button of held) {
     const was = down.get(button)
     if (!was) {
@@ -208,10 +218,21 @@ function begin(): void {
   requestAnimationFrame(look)
 }
 
+/** The launcher is in front again, or the game is over. */
+export function wakeCouch(): void {
+  if (running) return
+  woken = true
+  begin()
+}
+
 export function startCouch(of: CouchHost): void {
   host = of
-  window.addEventListener('gamepadconnected', begin)
-  window.addEventListener('focus', begin)
+  window.addEventListener('gamepadconnected', () => {
+    // (A browser says so at the first press, which counts.)
+    if (!running) woken = false
+    begin()
+  })
+  window.addEventListener('focus', wakeCouch)
   window.addEventListener('pointermove', event => (Math.abs(event.movementX) + Math.abs(event.movementY) > 2 ? leave() : undefined), { passive: true })
   window.addEventListener('pointerdown', leave, { passive: true })
 }

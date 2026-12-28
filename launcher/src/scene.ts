@@ -399,6 +399,10 @@ export function mountScene(target: HTMLElement): void {
   current = readScene()
   draw()
   window.addEventListener('pointermove', onPointer, { passive: true })
+  // (Behind another window, the game's too where it was started without the launcher, nobody sees it move.)
+  for (const [event, away] of [['blur', true], ['focus', false]] as const) {
+    window.addEventListener(event, () => document.documentElement.classList.toggle('is-away', away))
+  }
   document.addEventListener('visibilitychange', () => {
     host?.classList.toggle('is-hidden', document.hidden)
     if (!document.hidden && current === 'coast') draw()
