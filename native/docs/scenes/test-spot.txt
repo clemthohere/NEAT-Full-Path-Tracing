@@ -57,6 +57,9 @@
 #   set lamp_rays on|off        lamps' rays go through the structure of their room, of what moves or of a character, or hit nothing there
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
 #   set rain_vectors on|off     drops of rain leave their motion and depth for DLSS as the title has it, or not; off in play (render/drops.rs)
+#   set quickness off|-1..1     how quickly Ray Reconstruction is to follow the picture where the light is not path traced; it is not told in play
+#   set rr_inputs all|WHAT,...  what Ray Reconstruction is not given: distances (how far the reflections' rays went), motion (of what is mirrored),
+#                               layers (water and glass in front of a surface), guides (what is known of the surfaces)
 #   set haze_guides on|off      Ray Reconstruction is told how much of each surface the haze lets through, or only of the surface
 #   set hair_noise on|off       hair is drawn with noise without a pattern, or with the title's, which Ray Reconstruction shows as a net
 #   empty [on|off]              no new pedestrians or traffic. Those who are there stay: put it in front of the first `go`, and the place it goes to

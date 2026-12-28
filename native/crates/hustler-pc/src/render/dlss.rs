@@ -1412,7 +1412,7 @@ struct RrDone {
     mask: bool,
     hit: bool,
     spec_mv: bool,
-    /// How quickly to follow the light: path traced light only.
+    /// How quickly to follow the picture: with path traced light, or where a scene says it.
     quick: bool,
 }
 
@@ -1558,11 +1558,9 @@ fn rr_turns(input: &Inputs, guides: &Guides, stuff: &RrStuff, changes: &[Turn]) 
         stuff.decoded.hit_distance.as_raw(),
         stuff.decoded.specular_mv.as_raw(),
         stuff.decoded.colour.as_raw(),
+        stuff.decoded.quick.as_raw(),
     ] {
         rr_turns.push(uav_turn(resource, true));
-    }
-    if let Some(quick) = &stuff.decoded.quick {
-        rr_turns.push(uav_turn(quick.as_raw(), true));
     }
     if let Some(mask) = &stuff.mask {
         rr_turns.push(uav_turn(mask.resource.as_raw(), true));
@@ -1579,7 +1577,7 @@ fn decoded(stuff: &RrStuff, bound: &RrDone) -> Vec<*mut c_void> {
     let mut all = vec![of.albedo.as_raw(), of.normal_roughness.as_raw(), of.specular.as_raw(), of.colour.as_raw()];
     all.extend(bound.hit.then(|| of.hit_distance.as_raw()));
     all.extend(bound.spec_mv.then(|| of.specular_mv.as_raw()));
-    all.extend(of.quick.as_ref().filter(|_| bound.quick).map(|q| q.as_raw()));
+    all.extend(bound.quick.then(|| of.quick.as_raw()));
     all.extend(stuff.mask.as_ref().filter(|_| bound.mask).map(|m| m.resource.as_raw()));
     all
 }
@@ -1741,7 +1739,7 @@ fn rr_dispatches(
     fn read_input<'a>(r: &'a super::rrhit::Read) -> super::rrdecode::Input<'a> {
         super::rrdecode::Input { resource: r.tex.viewed(false, 0), format: r.format }
     }
-    let extra = match &input.extras {
+    let mut extra = match &input.extras {
         Some(found) => super::rrdecode::Extra {
             hit: found.hit.as_ref().map(read_input),
             hit_size: found.hit_size,
@@ -1758,7 +1756,11 @@ fn rr_dispatches(
         },
         None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, films: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
     };
-    let hit_bound = extra.hit.is_some() || stuff.paths.is_some();
+    use super::rrdecode::{DISTANCES, LAYERS, MOTION, left_out};
+    if left_out(LAYERS) {
+        (extra.water, extra.water_rays, extra.glass, extra.glass_rays) = (None, None, None, None);
+    }
+    let hit_bound = (extra.hit.is_some() || stuff.paths.is_some()) && !left_out(DISTANCES);
     let colour_tex = input.color_tex.as_ref().expect("hooks resolves the dispatch's colour");
     let colour_format = colour_tex.view(None, false).map(|(words, _)| words[0]).filter(|&f| f != 0).unwrap_or(colour_tex.format);
     let colour = super::rrdecode::Input { resource: colour_tex.viewed(false, 0), format: colour_format };
@@ -1825,7 +1827,7 @@ fn rr_dispatches(
         }
         None => false,
     };
-    Ok(RrDone { mask: mask_bound, hit: hit_bound, spec_mv: spec_mv.is_some(), quick: stuff.paths.is_some() })
+    Ok(RrDone { mask: mask_bound, hit: hit_bound, spec_mv: spec_mv.is_some() && !left_out(MOTION), quick: stuff.paths.is_some() || super::rrdecode::quickness().is_some() })
 }
 
 /// The index in `made` of the feature for these sizes and kind, made on
@@ -1986,10 +1988,9 @@ fn evaluate_rr(
     };
     map.set_resource(c"DLSS.Input.Bias.Current.Color.Mask", mask_ptr);
     // (Null here as in LarpSandwich Native's evaluation: no skin guide. The combined bias mask above is
-    // the mask Ray Reconstruction is given, and a responsivity one only with path traced light.)
+    // the mask Ray Reconstruction is given, and a responsivity one only with path traced light, or where a scene has one.)
     map.set_resource(c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide", std::ptr::null_mut());
-    let quick = stuff.decoded.quick.as_ref().filter(|_| bound.quick);
-    map.set_resource(c"DLSSD.ResponsivityMask", quick.map_or(std::ptr::null_mut(), |q| q.as_raw()));
+    map.set_resource(c"DLSSD.ResponsivityMask", if bound.quick { stuff.decoded.quick.as_raw() } else { std::ptr::null_mut() });
     map.set_resource(c"DLSS.Input.DiffuseAlbedo", stuff.decoded.albedo.as_raw());
     map.set_resource(c"DLSS.Input.SpecularAlbedo", stuff.decoded.specular.as_raw());
     map.set_resource(c"GBuffer.Normals", stuff.decoded.normal_roughness.as_raw());

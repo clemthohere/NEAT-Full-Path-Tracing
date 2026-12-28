@@ -33,11 +33,13 @@ cbuffer Constants : register(b0)
     float2 haze_slices;         // where in haze_in a distance lies (let_through),
     float haze_reach;           // up to so many metres away; 0: it is not bound
     float near_mirrors;         // up to so many metres away what smooth things mirror gets its light from the picture (with_near_light), 0: not
+    float quickness;            // without PATHS: how quickly the denoiser is to follow the picture, -1 to 1 (quick_out)
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
 #define LAYER_GLASS 4u      // glass_in and glass_hit_in are bound
 #define LAYER_GLASS_RAYS 8u // with LAYER_GLASS: glass_rays_in too
+#define LAYER_NO_GUIDES 32u // every pixel is told of as if no surface were there (a scene's `set rr_inputs`)
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -74,6 +76,7 @@ RWTexture2D<float4> specular_out : register(u2);
 RWTexture2D<float> hit_distance_out : register(u3);
 RWTexture2D<float2> specular_mv_out : register(u4);
 RWTexture2D<float4> color_out : register(u5);
+RWTexture2D<float> quick_out : register(u6);
 // What the reflections' rays brought to blocks of pixels (larp_rr_blocks), for calm_mirrored.
 RWTexture2D<float4> blocks_light : register(u8);
 RWTexture2D<uint2> blocks_place : register(u9);
@@ -82,7 +85,6 @@ RWTexture2D<uint2> blocks_place : register(u9);
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
 // mirrors goes to the guides. From noasden's VIPT (rr/convert.rs), GPL-3.0-or-later. Where things
 // lie in its buffer the lines in front of this file say (render/rrdecode.rs).
-RWTexture2D<float> quick_out : register(u6);
 RWByteAddressBuffer paths : register(u7);
 #define RAISE paths
 #define RAISE_FACE FACE_AT
@@ -1436,6 +1438,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         color_out[id.xy] = float4(left, 1.0);
         remember(id.xy, left);
     }
+#else
+    quick_out[id.xy] = quickness;
 #endif
     bool smv = (flags & 32u) != 0u;
     bool mirror = (flags & 64u) != 0u;
@@ -1462,7 +1466,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         marked = !layer.on ? 1.0 : layer.glass ? 0.5 : 0.0;
         layer = no_layer(0.0);
     }
-    if ((sky || clear) && !layer.on)
+    if (((sky || clear) && !layer.on) || (layers & LAYER_NO_GUIDES) != 0u)
     {
         // A clear texel has no surface. Use neutral diffuse albedo and no
         // specular or normal guide, also when these textures were used last frame.
