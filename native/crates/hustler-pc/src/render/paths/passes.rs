@@ -101,11 +101,14 @@ programs! {
     LeafSun "leafSun" None,
     GoOn "goOn" None,
     Settle "settle" None,
+    SettleGleam "settleGleam" None,
     // The lamps of each pixel, beside the rays; then from what those found to its light.
     Choose "choose" None,
     Look "look" None,
+    LampsGive "lampsGive" None,
     Ways "ways" None,
     Ask "ask" None,
+    GlitterGive "glitterGive" None,
     Mix "mix" None,
     Flesh "flesh" None,
     EvenFind "evenFind" None,
@@ -641,10 +644,12 @@ impl<'a> Run<'a> {
                 self.beside(Program::Look, [self.full[0], self.full[1], 1]);
             }
             counted(self.list, false);
-            (self.mark)("paths: go on, leaf sun, window sun, haze");
+            (self.mark)("paths: go on, leaf sun, lamps, window sun, haze");
             self.count(Program::TallyMore);
             self.in_order(Which::On, 32);
             self.as_counted(Program::LeafSun, Orders::Rays, 16);
+            // (What the lamps give each pixel, those that "look" saw.)
+            self.beside(Program::LampsGive, [self.full[0], self.full[1], 1]);
             if !ordered(ORDER_THROWN) {
                 self.thrown();
             }
@@ -716,29 +721,26 @@ impl<'a> Run<'a> {
             }
             if ordered(ORDER_THROWN) {
                 self.thrown();
-                self.through();
             }
+            self.beside(Program::SettleGleam, [self.full[0], self.full[1], 1]);
             self.picture(Program::Settle);
-            // What glows is put in order beside the next two, for the next frame's ways.
+            // What glows shows in the grain of the ground, and "ways" has nothing to do with that.
             let (signs, tinted) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0);
-            (self.mark)("paths: ways, through people");
+            (self.mark)("paths: ways, glitter, through people");
             if ordered(ORDER_CELLS_WAYS) {
                 self.beside(Program::CellsSettle, LIT);
             }
-            if signs {
-                self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
-            }
+            self.beside(Program::GlitterGive, [self.full[0], self.full[1], 1]);
             if tinted {
                 self.beside(Program::Suns, [(SUNS / 64) as u32, 1, 1]);
             }
             // (What comes through people is for "mix", and "ways" has nothing to do with it.)
-            if !ordered(ORDER_THROWN) {
-                self.through();
-            }
+            self.through();
             self.picture(Program::Ways);
+            // Then what glows is put in order beside the next ones, for the next frame's ways.
             (self.mark)("paths: mix");
             if signs {
-                self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
+                self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
             }
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
@@ -749,6 +751,9 @@ impl<'a> Run<'a> {
             }
             // (Skin is people's, who are left out of the other two.)
             (self.mark)("paths: skin, even");
+            if signs {
+                self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
+            }
             self.beside(Program::Skin, [self.full[0], self.full[1], 1]);
             self.picture(Program::EvenFind);
             self.picture(Program::Even);

@@ -1305,6 +1305,7 @@ float worth(float3 light, float2 c) { return lum(light) * (c.x + 0.25 * c.y); }
 // What goes back into the picture of a pixel of ground once the denoiser has made it (OFF_SPARKS): "own" and "plain" what its stone mirrors and what ground without grain would.
 static uint2 gSparks;
 uint sparksAt(uint index) { return OFF_SPARKS + index * 8u; }
+uint otherAt(uint index) { return sparksAt(index) + 4u; } // before that is known: what comes from behind, or stands in the layer on top ("settle", "together")
 uint2 sparksOf(float3 own, float3 plain, float as)
 {
     float most = max(plain.x, max(plain.y, plain.z));
