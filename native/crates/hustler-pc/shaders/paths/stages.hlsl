@@ -77,7 +77,8 @@ Start startOfRay(uint2 ray)
     uint2 id = uint2(index % gFull.x, index / gFull.x);
     uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
-    float3 p = viewRay(id) * z, n = plane(int2(id), p, z, unpackNormal(g.y));
+    float own;
+    float3 p = viewRay(id) * z, n = planeAt(index, own);
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     o.kind = (ray.x >> 23) & 3u;
@@ -90,7 +91,7 @@ Start startOfRay(uint2 ray)
         bool coat = (g.w >> 31) != 0u && !outer.person;
         uint film = filmAt(g, index);
         float rough = o.kind == 3u ? topRough(g, film) : film && outer.person ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
-            : coat ? float(g.z & 127u) / 127.0 : roughnessAt(id, float(g.z & 127u) / 127.0);
+            : coat ? float(g.z & 127u) / 127.0 : own;
         o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
     }
     return o;
@@ -404,10 +405,11 @@ void starts(uint3 id : SV_DispatchThreadID)
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
     uint index = id.y * gFull.x + id.x;
-    uint2 g = world.Load2(OFF_FG + index * 16u);
+    uint3 g = world.Load3(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
     float3 p = viewRay(id.xy) * z, n = plane(int2(id.xy), p, z, unpackNormal(g.y));
+    world.Store(OFF_PLANE + index * 4u, packPlane(n, roughnessAt(id.xy, float(g.z & 127u) / 127.0)));
     Outer outer = outside(p, n, -normalize(p), z);
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
@@ -458,7 +460,9 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             gsHintAt[w] = its; gsHintNormal[w] = itsNormal;
             uint film = filmAt(g, index);
             bool coat = (g.w >> 31) != 0u;
-            gsHintMirror[w] = float4(coat ? oct24(filmIsSecond(film) ? film & 0xffffffu : g.z >> 8) : itsNormal, coat ? topRough(g, film) : roughnessAt(id.xy, float(g.z & 127u) / 127.0));
+            float rough;
+            planeAt(index, rough);
+            gsHintMirror[w] = float4(coat ? oct24(filmIsSecond(film) ? film & 0xffffffu : g.z >> 8) : itsNormal, coat ? topRough(g, film) : rough);
             gsHint[w] = hintNear(its, itsNormal, z, hash32(turn + w));
         }
         GroupMemoryBarrierWithGroupSync();
@@ -1626,7 +1630,8 @@ Looked lookOut(uint2 id)
     }
     [unroll] for (uint m = 0; m < 8u; m++) if (a[m] >> 8) todo |= 2u << m;
     if (todo == 0u && !(c.y >> 16)) return l;
-    float3 p = viewRay(id) * z, back = -normalize(p), facing_ = plane(int2(id), p, z, unpackNormal(g.y));
+    float own;
+    float3 p = viewRay(id) * z, back = -normalize(p), facing_ = planeAt(index, own);
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     float3 from = startOf(outer, p, facing_, back, z);
@@ -1635,7 +1640,7 @@ Looked lookOut(uint2 id)
     bool person = outer.person || (THROUGH && isHair(stuff, gTick)), coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
     uint film = filmAt(g, index);
-    bool two = !person && !(coat && topRough(g, film) < 0.55 && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinAt(index));
+    bool two = !person && !(coat && topRough(g, film) < 0.55 && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinBy(stuff));
     uint open = 0u, rays = 0u, blues = 0u;
     axes(gCam);
     [loop] while (todo)
@@ -1905,7 +1910,8 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         axes(gCam);
         Outer outer;
         unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-        float3 around = plane(int2(at), p, z, n), o = startOf(outer, p, around, back, z), d = s;
+        float own;
+        float3 around = planeAt(index, own), o = startOf(outer, p, around, back, z), d = s;
         float far = reach, skip = sun ? (outer.found && !outer.person ? 0.002 : 0.012 + 0.001 * z) : 0.004;
         uint lamp = NO_LAMP, turn = hash32(gTick) & 3u, all_ = turn == 3u ? 0u : turn;
         bool shines = false, under = false;
@@ -2189,7 +2195,8 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
         uint2 g = world.Load2(OFF_FG + (mid.y * gFull.x + mid.x) * 16u);
         float z = asfloat(g.x);
         gsDeep = z > 0.0 && z < FAR_FADE ? z : 0.0; gsAt = 0.0; gsFacing = 0.0;
-        if (gsDeep > 0.0) { gsAt = viewRay(mid) * z; gsFacing = plane(int2(mid), gsAt, z, unpackNormal(g.y)); }
+        float own;
+        if (gsDeep > 0.0) { gsAt = viewRay(mid) * z; gsFacing = planeAt(mid.y * gFull.x + mid.x, own); }
     }
     gsFound[lane] = 0.0; gsGiven[lane] = 0.0;
     GroupMemoryBarrierWithGroupSync();

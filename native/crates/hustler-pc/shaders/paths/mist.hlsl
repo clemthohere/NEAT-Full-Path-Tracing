@@ -18,6 +18,7 @@
 #define GLOW_AGES 16.0     // and of what glows
 #define MIST_LEAST 0.002   // lamps that give less than this of the picture's usual light get no ray
 #define MIST_DIM 0.03      // what promises less than this gets one now and then, and counts for more
+#define MIST_OTHERS 3u     // each cell goes by one in so many of the spots that its column picked by chance, others each time
 #define MIST_MOST 64.0     // the most that one way to what glows may bring, of the picture's usual light
 #define CAR_GAP 1.2        // how near a vehicle's lamp things are its own body
 
@@ -129,15 +130,24 @@ Spot shinyFrom(Shiny s, float3 p)
     o.there = true; o.to = s.to - p; o.i = s.i; o.l = s.l; o.face = s.face; o.worth = s.worth;
     return o;
 }
+// (Those that gave the most count for each of its cells. Of the others, that are there so that none is missed, each cell takes its own part: the most of the work was these.)
+Shiny shinyOf(uint j)
+{
+    uint turn = (hash32(gSeed ^ 0x2545f491u) + gTick / MIST_TURNS) % MIST_OTHERS;
+    Shiny s = gsShiny[j < MIST_SPOTS ? j : MIST_SPOTS + (j - MIST_SPOTS) * MIST_OTHERS + turn];
+    if (j >= MIST_SPOTS) s.stands *= float(MIST_OTHERS);
+    return s;
+}
+#define MIST_CHOICE (MIST_SPOTS + (64u - MIST_SPOTS) / MIST_OTHERS)
 float3 glowsIn(float3 p, float3 view, float g)
 {
     float total = 0.0, its = 0.0, u = row1(3u), all_ = 0.0;
     uint pick = 64u, j;
     float3 v;
-    [loop] for (j = 0u; j < 64u; j++)
+    [loop] for (j = 0u; j < MIST_CHOICE; j++)
     {
-        if (!(gsShiny[j].worth > 0.0)) continue;
-        Shiny s = gsShiny[j];
+        Shiny s = shinyOf(j);
+        if (!(s.worth > 0.0)) continue;
         float w = shinyWeight(s, shinyFrom(s, p), view, g, v);
         if (!(w > 0.0)) continue;
         total += w;
@@ -149,7 +159,7 @@ float3 glowsIn(float3 p, float3 view, float g)
     if (pick == 64u) return 0.0;
     float often = clamp(total / MIST_DIM, 0.02, 1.0);
     if (row1(4u) >= often) return 0.0;
-    Shiny s = gsShiny[pick];
+    Shiny s = shinyOf(pick);
     Spot o = shinyFrom(s, p);
     if (!(shinyWeight(s, o, view, g, v) > 0.0)) return 0.0;
     float3 way = spotWay(o, v, row2(5u));

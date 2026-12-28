@@ -1309,6 +1309,7 @@ came from, and a cache of light by place.
   - *What glows*: each column keeps the 16 spots that shine the most into it and looks at 48 of the others by turns; each cell picks one by what it promises there and
     sends one way to it. `fog` leaves out what is of a spot, by where that lies and not by from where it is seen (`spotHit`), so the two never count the same. `fog` itself
     sends its rays as the haze scatters, with the engine's own number for how much it does so forwards (`forward`; `haze_forward` in the log).
+    Each cell chooses among those 16 and a third of the 48, another third each time, each of them for three: the same light for half the work.
   - *Where it is kept*: the cells belong to a camera of their own, and are laid out anew only when the picture's camera is half a cell away from there. Laid out in
     each frame they got softer each time, for the picture shakes by parts of a pixel. A jump of the camera, a rest or a new size of the picture forgets all; a lamp that goes
     on or off and a passing car's light are taken as they are at once. `mistSums` adds a column up from the eye on, for the engine's own camera of that pass, and

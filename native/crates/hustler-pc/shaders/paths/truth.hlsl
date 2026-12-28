@@ -179,6 +179,25 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
 // For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
 // is no such place.
 static float3 gSaid, gThere, gStraight;
+static uint gCellOf;           // the cell that says it
+static float3 gCellAt, gCellN; // of which place, and which way that faces
+// The place where the cache is most above what is found there straight, with all that says why (OFF_WORST).
+void saidWorst(uint number, float by)
+{
+    uint had;
+    if (!(by > 0.01) || gCellOf == NO_CELL) return;
+    world.InterlockedMax(OFF_WORST, asuint(by), had);
+    if (had >= asuint(by)) return;
+    uint4 from = world.Load4(OFF_PLACE + gCellOf * 16u), lit = world.Load4(OFF_LIT + gCellOf * 32u);
+    float3 rest = asfloat(world.Load3(OFF_LIT + gCellOf * 32u + 16u)), p = asfloat(from.xyz) - gCam.position, n = unpackNormal(from.w), s = asfloat(world.Load3(48));
+    float power = gCam.exposure;
+    bool sun = world.Load(60) != 0u && dot(n, s) > 0.0 && sunny(p + n * CELL_OUT, s);
+    float now = lum(direct<4>(p, n, 4u, 0.0016)), thrown = lum(thrownOn(p, p + n * CELL_OUT, n, n, world.Load(OFF_SUNS), SUNS));
+    world.Store4(OFF_WORST + 4u, uint4(number + 1u, asuint(gCellAt + gCam.position)));
+    world.Store4(OFF_WORST + 20u, uint4(packNormal(gCellN), from.xyz));
+    world.Store4(OFF_WORST + 36u, uint4(from.w, asuint(float2(lum(asfloat(lit.xyz)), lum(rest)) * power), sun ? 1u : 0u));
+    world.Store3(OFF_WORST + 52u, uint3(asuint(float2(now, thrown) * power), lit.w));
+}
 void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 foundRest)
 {
     if (hash32(gSeed + 0x5851f42du) & 63u) return;
@@ -189,6 +208,7 @@ void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 fo
     if (had && had != number + 1u) return;
     uint4 v = uint4(clamp(all_, 0.0, 12800.0) + 0.5);
     world.InterlockedAdd(at + 4u, 1u); world.InterlockedAdd(at + 8u, v.x); world.InterlockedAdd(at + 12u, v.y); world.InterlockedAdd(at + 16u, v.z); world.InterlockedAdd(at + 20u, v.w);
+    [branch] if (all_.z < 0.25 * all_.x) saidWorst(number, (all_.x - all_.z) / 256.0);
 }
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
@@ -261,7 +281,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 t, k;
             frame(g, t, k);
             float2 u = float2(rnd(), rnd()) - 0.5;
-            Lit l = cellLight(cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false));
+            gCellOf = cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false);
+            gCellAt = h.position; gCellN = g;
+            Lit l = cellLight(gCellOf);
             told = l.known; before = light;
             number = recordWord(h.record, 0) >> 22;
             if (told)

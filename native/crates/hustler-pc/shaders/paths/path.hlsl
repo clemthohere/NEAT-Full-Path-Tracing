@@ -59,6 +59,18 @@ float roughnessAt(uint2 id, float bound)
     }
     return bound;
 }
+// Both as "starts" keeps them (OFF_PLANE): nearly every program asks for them, and to work them out takes the four pixels around and the title's own picture.
+uint packPlane(float3 g, float rough)
+{
+    uint2 q = uint2(round(saturate(octEncode(g)) * 2047.0));
+    return q.x | q.y << 11 | uint(round(saturate(rough) * 1023.0)) << 22;
+}
+float3 planeAt(uint index, out float rough)
+{
+    uint v = world.Load(OFF_PLANE + index * 4u);
+    rough = float(v >> 22) / 1023.0;
+    return octDecode(float2(v & 2047u, (v >> 11) & 2047u) / 2047.0);
+}
 
 uint pack9(float3 rgb)
 {
@@ -1098,12 +1110,12 @@ float3 throughCloth(uint stuff)
     float3 e = exp2(-0.48089835 * lerp(how.y, how.z, left > 0.0 ? pow(left, how.x) : 0.0) / max(colour, 1e-4)), t = 0.75 * e * (e * e + 3.0);
     return any(colour > 0.0) && all(isfinite(t)) ? t : 0.0;
 }
-float thinAt(uint index)
+float thinBy(uint stuff)
 {
-    uint stuff = world.Load(stuffAt(index));
     if (((stuff >> 23) & 7u) != (gTick & 7u)) return 0.0;
     return isCloth(stuff) ? (lum(throughCloth(stuff)) > 0.01 ? 1.0 : 0.0) : float(stuff >> 26) / 63.0;
 }
+float thinAt(uint index) { return thinBy(world.Load(stuffAt(index))); }
 bool thinEnough(float thin) { return thin > 0.08; } // (less lets some hundredths through)
 // One that is seen: how thin it is there counts a little, and whether it hangs in the air ("free"). "by": 0 to 1, by chance.
 void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
@@ -1125,13 +1137,12 @@ Place place(uint2 id, uint index, uint4 g, float z)
     Place o;
     Pixel s;
     s.z = z; s.n = unpackNormal(g.y); s.p = viewRay(id) * z; s.back = -normalize(s.p);
-    s.g = plane(int2(id), s.p, z, s.n);
-    s.rough = roughnessAt(id, float(g.z & 127u) / 127.0);
+    s.g = planeAt(index, s.rough);
     // Normal maps lean surfaces away from the eye: never quite.
     s.nv = dot(s.n, s.back);
     if (s.nv < 0.02) { s.n = normalize(s.n + s.back * (0.02 - s.nv)); s.nv = max(dot(s.n, s.back), 0.02); }
     Outer outer;
-    uint outside_ = world.Load(OFF_SUN + index * 4u), stuff = world.Load(stuffAt(index));
+    uint outside_ = world.Load(OFF_SUN + index * 4u), said = world.Load(stuffAt(index)), stuff = said;
     unpackOuter(outside_, outer);
     // (Locks that hang free have nobody right behind them, where "outside" looks.)
     s.hair = THROUGH && isHair(stuff, gTick);
@@ -1180,7 +1191,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
     o.farOfTop = o.coatRay && film >> 30 != 1u;
     o.layers = !o.coat ? (o.apart ? 8u : 0u) : !film ? 1u : o.swapped ? 3u : o.apart ? 4u : 2u;
-    o.thin = s.person || o.coatRay ? 0.0 : thinAt(index);
+    o.thin = s.person || o.coatRay ? 0.0 : thinBy(said);
     if (!thinEnough(o.thin)) o.thin = 0.0;
     bool cloth = o.thin > 0.0 && isCloth(stuff);
     o.through = cloth ? throughCloth(stuff) : throughOf(o.thin);
