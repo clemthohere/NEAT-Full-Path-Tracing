@@ -99,6 +99,10 @@ pub(super) trait World {
     fn model_there(&self, _number: u32) -> Option<bool> {
         None
     }
+    /// The addition that sets the model aside that the title describes there.
+    fn sets_aside(&self, _described: u64) -> Option<u64> {
+        None
+    }
     /// Asks the title for a model's file, as its scripts do: it stays until the script that runs in this tick ends.
     fn ask_for_model(&self, _model: u64) {}
 }
@@ -251,6 +255,9 @@ impl World for Natives<'_> {
     }
     fn model_there(&self, number: u32) -> Option<bool> {
         self.file_there(number)
+    }
+    fn sets_aside(&self, described: u64) -> Option<u64> {
+        self.addition(described)
     }
     fn ask_for_model(&self, model: u64) {
         if self.has(Native::RequestModel) {

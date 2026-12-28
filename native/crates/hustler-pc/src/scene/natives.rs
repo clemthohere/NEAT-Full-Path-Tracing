@@ -158,6 +158,9 @@ const NAME_OF_THING: usize = 0x2A_6520;
 const FILE_OF_MODEL: usize = 0x4F4_3730;
 const IS_IN_MEMORY: usize = 0x4E5_1F40;
 const NO_FILE: u32 = 0xFFF_FFFF;
+/// `f(description + 0x10, kind)`: a model's addition of that kind; and where the title has the number of the kind that sets a model aside.
+const ADDITION: usize = 0x4E8_F430;
+const SETS_ASIDE: usize = 0x999_E6CC;
 
 /// The offsets `i` in `code` where `48 B9 <8-byte id>` (`mov rcx, id`) starts,
 /// in order, with the id inside `code`.
@@ -295,6 +298,17 @@ impl Natives<'_> {
             unsafe { (std::mem::transmute::<usize, _>(self.0.base + FILE_OF_MODEL), std::mem::transmute::<usize, _>(self.0.base + IS_IN_MEMORY)) };
         file(number, &mut whole);
         (whole != NO_FILE).then(|| there(whole) != 0)
+    }
+
+    /// The addition that sets the model aside that is described there.
+    pub(super) fn addition(&self, described: u64) -> Option<u64> {
+        // SAFETY: a variable and a function of this exact build (`install`), which looks the additions of a living description through. Called on the
+        // title's script thread.
+        let addition = unsafe {
+            let kind = ((self.0.base + SETS_ASIDE) as *const u32).read_volatile();
+            std::mem::transmute::<usize, extern "system" fn(u64, u32) -> u64>(self.0.base + ADDITION)(described + 0x10, kind)
+        };
+        (addition != 0).then_some(addition)
     }
 
     /// Calls the title's handler of `native` with `argc` argument cells and
