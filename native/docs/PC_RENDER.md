@@ -1306,8 +1306,8 @@ came from, and a cache of light by place.
   One way in tens finds it, and is then a hundred times as bright as the streak is. The light was there: the log had 0.7 to 0.9 of the reference's. But DLSS takes such lone dots
   for noise and throws them out, and on the screen a wet road at night had a third to a half of its gleam. A denoiser's mean is closer to that of the logarithms, so
   what counts is how even the light is that it gets. Now all pixels of a tile ask the same spots, each as often, whichever way they face; each writes down what one way of
-  its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of four pixels up to 10 away (in a picture 720 high) beside its own (of eight,
-  before `dots` below). What a way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely the pixel that sent it and this one
+  its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of four pixels up to 10 away (in a picture 720 high) beside its own (of eight
+  at first, for twice the time and at most a quarter less noise). What a way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely the pixel that sent it and this one
   were to go there (Veach's rule, for each of them and this one, with an equal part of each pair's light). Those
   not on the same surface are left out, and so are ends that are less than four times as far as the pixel is, where the one may see what is hidden from the other. Tried on a
   processor with lamps, signals and headlights in wet asphalt: the same mean within 0.02, a third of the noise, and 0.78 to 0.89 of the light is left in a mean
@@ -1320,8 +1320,10 @@ came from, and a cache of light by place.
   28 December, with the sharing above and without it), for there Ray Reconstruction had given up. So in tiles of 16 x 16 pixels, elsewhere in each frame, what a pixel's
   mirror has beyond three times the mean goes to all of the same ground, the most to the middle of the tile. Only rough mirrors do so (`GLITTER_LEAST`), which blur about
   as much. On a processor a mean of logarithms, as a denoiser's, keeps 0.81 of the light where one pixel in seventy has most of it, and kept 0.31; with tiles of 8 x 8
-  it was 0.69. The mean itself stays the same. With it four neighbours to ask are as good as eight (0.71 and 0.70 where one way in twenty finds the lamp, 0.72 and 0.73
-  where one in three hundred does), and cost half as much. TO BE SEEN: the road on the card.
+  it was 0.69. The mean itself stays the same. On the card (`cost16`, 28 December) the denoiser did the opposite: beside the reference the street lamp's streak had 0.5 on
+  the screen and not the 0.66 it had without, the red hand's 0.4 and not 0.6, both as a smooth veil where the reference glitters. For the glitter is real: it is the grain of the
+  stone, the same in each frame, and that is what a denoiser keeps. So `dots` is off, and there to compare. What makes the glitter whole is that each pixel goes to what stood
+  in its own mirror ("One's own" below, which nobody read until that day). TO BE SEEN: `streak` in `docs/scenes/paths-glitter.txt`.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
@@ -1410,6 +1412,11 @@ came from, and a cache of light by place.
 - **Lamps of which nothing was new for long** (`seenSettled`): a tile keeps how much of each lamp near it the last rays found in view, and what is seen for sure is lit by it without
   chance, so a ray to such a lamp only looks whether that still is so. Where 64 rays and more said the same, all in view or all hidden, one pixel in four that would have
   asked does, and what it finds counts four times. What comes between is met by some of the tile, and all of it asks in the next frame, as before.
+- **When the clock jumps** (sleep, a story, a scene): a cell of the light cache lets go of a seventh of what it knows with each turn it has, some seven frames apart, and noon has two
+  thousand times the light of dusk. Twelve seconds after a jump from noon to 18:20 there was more of noon in it than of the evening: white walls and a grey pool deck under
+  a pink sky, and on the promenade across the river puddles that mirrored it in the sun (`drive15d`, `river-dusk-paths`). DLSS begins anew then ("The sky after the
+  clock has jumped"), and with it all cells forget what they know (`JUMPED`, `cellsFind`): the ways go on to the sky for a few frames, as when the game starts. TO BE SEEN:
+  `river-dusk` in `docs/scenes/paths-more.txt`. While time runs as usual the cache is a second or two behind, which no evening is quick enough to show.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).

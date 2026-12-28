@@ -2311,6 +2311,7 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
 // hundred times what the rest have. Ray Reconstruction takes such dots for noise: a wet road at night had 0.6 of its gleam on the screen though the rays had found 0.9, lamps
 // were without their streaks in it, and in one place it gave up and left a black smooth spot. So what a pixel has beyond a few times the mean around goes to all of the same
 // ground, the most to the middle: the light stays the same. The tiles lie elsewhere in each frame, so none of them shows.
+// On the card it was no help: the road had 0.5 of the reference's gleam with it, smooth where that one glitters. So it is off, and there to compare ("path_dots").
 #define DOT_MOST 3.0
 #define DOT_TILE 16
 groupshared uint gsDot, gsDots[6]; // the brightest, and which it is; all of the light, how many, what is beyond (3), all weights
@@ -2414,7 +2415,7 @@ void even(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
 // of its light. What a way found lies at its end, for all who see that: it is asked how much of it this place mirrors to the eye, by how likely its own pixel
 // and this one were to go there (Veach's rule for each of the others and this one, an equal part of each pair's light: with one sum for all of them every one
 // is asked about every end, for hardly less noise). It gives the same light on the mean as its own way alone.
-#define GLITTER_N 4u      // so many around (eight cost twice as much, and behind "dots" they leave no less noise)
+#define GLITTER_N 4u      // so many around (eight cost twice as much for a quarter less noise at most)
 #define GLITTER_FAR 10.0  // how far around, in pixels of a picture 720 high
 #define GLITTER_APART 4.0 // an end has to be so many times as far as that: closer by, what hides it from one need not hide it from the other
 // Which spots a pixel's tile asks, and how often: what is left are its mirror's own.

@@ -1,7 +1,7 @@
 # The gleam of lamps in a wet road at night, against the reference. Some two minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
 #   streak              no black smooth spot in the road right of the middle (x 1600 to 1840, y 1010 to 1090): what is wet there has its grain and its gleam
-#   streak-dots-off     `path_dots off`, as it was: the spot is there
+#   streak-dots         `path_dots on`: the lone dots shared out among the pixels around, smoother and (28 December) with less of the light
 #   streak-truth        the reference: bright dots all over, but the mean of any 50 x 50 pixels is what the first should have
 empty on
 player hide
@@ -17,9 +17,9 @@ wait 15
 freeze on
 wait 4
 shot streak
-set path_dots off
+set path_dots on
 wait 8
-shot streak-dots-off
+shot streak-dots
 set path_dots usual
 set path_reference on
 wait 15

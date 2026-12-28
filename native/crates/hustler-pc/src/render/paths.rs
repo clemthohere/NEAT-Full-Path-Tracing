@@ -244,7 +244,8 @@ const PARTS: [(&str, u32, bool, u32); 13] = [
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
     ("path_glitter", 1 << 29, false, 1),
-    ("path_dots", DOTS, false, 1),
+    // (Off: the road had less of its gleam with it.)
+    ("path_dots", DOTS, false, 0),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
     ("path_air", 1 << 28, false, 0),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
@@ -815,8 +816,17 @@ fn aged(now: u64) -> bool {
     now > last + GOOD || now <= first + GOOD
 }
 
+/// The title's clock was put on: the next light starts without what the light cache knows.
+static JUMP: AtomicBool = AtomicBool::new(false);
+
+/// The title's clock was put on by ten minutes or more ([`super::dlss::clock_jumped`]).
+pub(super) fn clock_jumped() {
+    JUMP.store(true, Relaxed);
+}
+
 /// The light of this frame is made.
 pub(super) fn made(now: u64) {
+    JUMP.store(false, Relaxed);
     if now > MADE[0].swap(now, Relaxed) + GOOD {
         MADE[1].store(now, Relaxed);
     }
@@ -829,6 +839,7 @@ const EARLY: u32 = 4;
 const SHOWN: u32 = 8;
 const OWN: u32 = 16;
 const AGED: u32 = 32;
+const JUMPED: u32 = 1 << 14;
 /// What glows is asked for (the first of [`PARTS`]).
 const SIGNS: u32 = 1 << 6;
 
@@ -841,7 +852,7 @@ const WORDS: usize = 8;
 fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
-    let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED);
+    let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
     [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 
@@ -953,7 +964,7 @@ mod tests {
         w[5] &= 1;
         assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN | usual_parts()]);
         // The parts lie where the programs have them, and none over another or over the frame's own bits.
-        let mut all = MISTY | HALF | EARLY | SHOWN | OWN | AGED;
+        let mut all = MISTY | HALF | EARLY | SHOWN | OWN | AGED | JUMPED;
         for (key, bits, share, _) in PARTS {
             assert_eq!(all & bits, 0, "{key}");
             all |= bits;

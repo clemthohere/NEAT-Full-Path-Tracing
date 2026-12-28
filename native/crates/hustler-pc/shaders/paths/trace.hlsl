@@ -28,6 +28,7 @@ cbuffer Settings : register(b0)
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
 #define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 #define AGED (tune & 32u)        // this light rested for a while just before: ticks do not say how old something is
+#define JUMPED (tune & 0x4000u)  // the title's clock was just put on by ten minutes or more
 // What a scene can switch off, to compare ("PARTS" of render/paths.rs):
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
@@ -1589,6 +1590,7 @@ void settings()
     float most = lum(max(rgb, was)), jump = most > 0.0 ? lum(abs(rgb - was)) / most : 0.0;
     if (sun.w && old.w) jump = max(jump, 8.0 * distance(asfloat(sun.xyz), asfloat(old.xyz)));
     if (jump > 0.05) change = max(change, saturate(jump));
+    if (JUMPED) change = 1.0;
     world.Store4(OFF_CACHE + 32u, sun);
     world.Store3(OFF_CACHE + 48u, asuint(rgb));
     if (!(before >= 0.0) || before > 4.0) before = 0.0;

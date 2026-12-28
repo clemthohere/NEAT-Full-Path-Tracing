@@ -896,6 +896,9 @@ void cellsFind(uint cell : SV_DispatchThreadID)
 {
     gTick = world.Load(0);
     if (cell >= CELLS || world.Load(OFF_KEY + cell * 4u) == 0u) return;
+    // Who sleeps wakes to another light: noon has two thousand times that of dusk. Of what a cell knew a seventh went with each turn it had, and twelve seconds on there was
+    // more of noon in it than of the evening: walls stood white under a pink sky, and puddles mirrored a promenade in the sun. So all of it goes at once.
+    if (JUMPED) world.Store(OFF_LIT + cell * 32u + 12u, 0u);
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);

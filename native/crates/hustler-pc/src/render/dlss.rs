@@ -1160,6 +1160,10 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let now = Instant::now();
     let paused = begins_anew(&mut ctx.seen.lock().unwrap_or_else(PoisonError::into_inner), now);
     let jumped = begins_anew_after_a_jump(&mut CLOCK_JUMPED.lock().unwrap_or_else(PoisonError::into_inner), now);
+    if jumped {
+        // (Its light cache holds the light of the hour before for longer still.)
+        super::paths::clock_jumped();
+    }
     let ask = Ask {
         color,
         depth,
