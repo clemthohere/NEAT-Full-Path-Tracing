@@ -117,6 +117,12 @@ fn rr_preset_hints(preset: u32) -> [(&'static std::ffi::CStr, u32); 6] {
 /// A gap between dispatches over this restarts DLSS's history, as in the old renderer.
 const PAUSED: Duration = Duration::from_secs(1);
 
+/// Whether the history of a context begins anew with its dispatch `now`, as a reset has it: with the first one (the feature may be one of an earlier
+/// context), and after a gap.
+fn begins_anew(seen: &mut Option<Instant>, now: Instant) -> bool {
+    seen.replace(now).is_none_or(|t| now.duration_since(t) > PAUSED)
+}
+
 /// DLSS failed once: the pick goes back to the title's own upscaler (see the module's).
 static BROKEN: AtomicBool = AtomicBool::new(false);
 
@@ -1092,13 +1098,7 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let quality = sr_quality(render, upscale);
     let by_itself = sr_auto_exposure(quality);
     let exposure_given = exposure != 0;
-    // A gap over a second restarts the history, as a reset does.
-    let paused = {
-        let mut seen = ctx.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let paused = seen.is_some_and(|t| t.elapsed() > PAUSED);
-        *seen = Some(Instant::now());
-        paused
-    };
+    let paused = begins_anew(&mut ctx.seen.lock().unwrap_or_else(PoisonError::into_inner), Instant::now());
     let ask = Ask {
         color,
         depth,
@@ -1849,6 +1849,12 @@ fn feature_at(
     Ok(made.len() - 1)
 }
 
+/// The dispatch was the feature's at `at`: its history goes on with the next one. That of every other ([`Feature::evaluated`]) has a gap from here on
+/// and begins anew when it is used again, be it Super Resolution that stands in for Ray Reconstruction for one picture.
+fn evaluated<'a>(at: usize, all: impl Iterator<Item = &'a mut bool>) {
+    all.enumerate().for_each(|(i, it)| *it = i == at);
+}
+
 /// The parameters every evaluation of either feature takes of this dispatch. `colour` is the dispatch's
 /// own colour for Super Resolution, the decode's sanitised colour for Ray Reconstruction.
 fn bind_common(map: &Map, input: &Inputs, colour: *mut c_void, exposure: *mut c_void, reset: bool) {
@@ -1889,7 +1895,7 @@ fn evaluate_sr(list: &ID3D12GraphicsCommandList7, ngx: &ngx::Ngx, input: &Inputs
     if !ngx::succeeded(result) {
         return Err(format!("DLSS: evaluating failed ({})", ngx::result_text(result)));
     }
-    feature.evaluated = true;
+    evaluated(at, made.iter_mut().map(|f| &mut f.evaluated));
     Ok(())
 }
 
@@ -1980,7 +1986,7 @@ fn evaluate_rr(
             ngx::result_text(result)
         )));
     }
-    feature.evaluated = true;
+    evaluated(at, made.iter_mut().map(|f| &mut f.evaluated));
     Ok(())
 }
 
@@ -2081,6 +2087,21 @@ mod tests {
         let line = said(&[of(0.0, true, false), of(0.5, false, true), of(0.0, false, true)]);
         assert!(line.starts_with("the last 3 pictures: 2 different shifts (newest first 0.000 -0.250, 0.500 -0.250, 0.000 -0.250), 1 resets, 2 by Ray"), "{line}");
         assert!(line.ends_with("30.0 to 30.5 ms each"), "{line}");
+    }
+
+    #[test]
+    fn a_history_with_a_gap_in_it_begins_anew() {
+        let (mut seen, start) = (None, Instant::now());
+        let mut at = |ms| begins_anew(&mut seen, start + Duration::from_millis(ms));
+        assert_eq!([at(0), at(16), at(900), at(2000), at(2016)], [true, false, false, true, false]);
+        // Super Resolution, Ray Reconstruction from its first moment on, one picture of the first again, and back.
+        let mut histories = [false; 2];
+        let resets = [0, 0, 1, 1, 0, 1, 1].map(|used: usize| {
+            let reset = !histories[used];
+            evaluated(used, histories.iter_mut());
+            reset
+        });
+        assert_eq!(resets, [true, false, true, false, true, true, false]);
     }
 
     #[test]
