@@ -432,7 +432,7 @@ impl State {
         // projection-only constants of `super::skodar`, with the field
         // of view above and an endless far plane). With nothing
         // asked for, this turns Streamline's generation off.
-        if intel_chain {
+        if super::skodar::ready() || intel_chain {
             super::skodar::keep(copies.as_ref());
         }
         // (One number for what Streamline is told of this present and for the markers around it: it finds the one by the other.)

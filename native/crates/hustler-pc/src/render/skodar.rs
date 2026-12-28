@@ -1347,7 +1347,7 @@ static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
 static KEPT: Mutex<VecDeque<Option<CopySet>>> = Mutex::new(VecDeque::new());
 
 /// Keeps `set` (or the lack of one) for [`KEPT_PRESENT_COUNT`] presents.
-/// Called at every present Streamline's proxy shows, as in the package.
+/// Called at every present that Streamline's proxy or Intel's shows.
 pub(crate) fn keep(set: Option<&CopySet>) {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     kept.push_back(set.cloned());
