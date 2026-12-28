@@ -1714,6 +1714,8 @@ impl Views {
             Some(t) => self.texture(slot, t.resource(), Some(&t.words), false),
             None => self.emptied(slot),
         }
+        // (One of ours it showed until now is let go: no list that copies this slot holds that any more.)
+        self.texture_of[slot as usize].store(0, Relaxed);
         let before = {
             let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
             match what {
@@ -2465,6 +2467,27 @@ mod tests {
         files.memory_written(tiled.as_ptr() as u64);
         v.describe(60, &texture);
         assert_eq!((v.is_coming(60), is(60)), (true, (4, false, true)));
+    }
+
+    /// A screen shows a picture that is drawn, and then one of the game's files. (The slot kept the number of the first: every list with a copy of it held
+    /// that one's memory for good.)
+    #[test]
+    fn a_slot_that_shows_a_files_texture_is_no_reader_of_the_one_before() {
+        use crate::render::files_tiles::{self as tiles, tests as painted};
+        let (_, textures, files, v) = on_paper();
+        let shape = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 28, 1, 0, 0, 1, 0];
+        let ours = textures.of(0x7000, &shape).expect("a texture");
+        v.own(60, 0x7000, &shape, None, false);
+        assert_eq!(v.texture_in(60), ours.id);
+        let key = painted::described(3, 256, 256, 1, 9, 28);
+        let (tiled, _) = painted::painted(&tiles::layout(&key).expect("a layout"), 9);
+        let mut desc = [0; 16];
+        (desc[0], desc[1], desc[2], desc[5], desc[10], desc[11]) = (28, 4, 0x1688, u32::MAX, tiled.as_ptr() as u32, (tiled.as_ptr() as u64 >> 32) as u32);
+        v.describe(60, &Says::Placed { unordered: false, resource: key, desc });
+        // (Until it is there the slot shows the other.)
+        assert_eq!((v.is_coming(60), v.texture_in(60)), (true, ours.id));
+        files.settle();
+        assert_eq!((v.is_coming(60), v.texture_in(60)), (false, 0));
     }
 
     /// Corners' positions begin on any four bytes of the game's buffers. A program reads two of them through each view.
