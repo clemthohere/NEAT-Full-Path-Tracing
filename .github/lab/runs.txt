@@ -1,4 +1,3 @@
-street | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
+street | name=srace truth=0 flies=60 warm=60 frames=8 limit=400 from=-12,0,0
+night | name=nrace grain=.12 truth=0 flies=40 warm=40 frames=8 limit=400 from=-8,0,0
+neon | name=grace grain=.12 truth=0 flies=60 warm=60 frames=8 limit=500 from=-40,0,0
