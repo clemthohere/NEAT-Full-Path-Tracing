@@ -397,10 +397,10 @@ pub(crate) fn take_captured() -> Option<Captured> {
 //
 // The old renderer's evidence (`larp-gpu`'s `gbuffer`): its opaque deferred pass binds six colour targets
 // `[29, 28, 28, 28, 34, 28]` with depth — formats below — and slots 0 (diffuse albedo), 1 (normals with smoothness)
-// and 2 (specular albedo) are the guides, slot 4 the motion vectors the dispatch names. The recorder notes such a
+// and 2 (specular albedo) are the guides, slot 4 the motion vectors the dispatch names, slot 5 what glows. The recorder notes such a
 // bind ([`note_targets`], called in `super::recorder` where the targets are bound), and a dispatch takes the guides
 // of the fresh pass that wrote its own motion vectors and depth. Everything after the identification — the decode
-// of the three slots, the camera, the masks — is in [`super::rrdecode`], [`super::rrmask`] and below.
+// of the four slots, the camera, the masks — is in [`super::rrdecode`], [`super::rrmask`] and below.
 
 /// DXGI formats of the title's deferred pass (old renderer's).
 const RGBA8_UNORM: u32 = 28;
@@ -409,8 +409,8 @@ const RG16_FLOAT: u32 = 34;
 /// The G-buffer's colour targets, and the slot of its motion vectors.
 const COLOUR_TARGETS: usize = 6;
 const MOTION_SLOT: usize = 4;
-/// The slots the guides are read from: albedo, normals with smoothness, specular.
-const GUIDE_SLOTS: [usize; 3] = [0, 1, 2];
+/// The slots the guides are read from: albedo, normals with smoothness, specular, and what glows.
+const GUIDE_SLOTS: [usize; 4] = [0, 1, 2, 5];
 /// Frames a G-buffer seen stays good for the upscaling (old renderer's).
 const FRESH_FRAMES: u64 = 1;
 /// G-buffers kept sight of, as the old renderer keeps them.
@@ -437,7 +437,7 @@ fn usable(seen: u64, now: u64, size: [u32; 2], render: [u32; 2]) -> Result<(), &
 }
 
 /// Each guide covers the active render rectangle.
-fn guides_cover(sizes: [[u32; 2]; 3], render: [u32; 2]) -> bool {
+fn guides_cover(sizes: &[[u32; 2]], render: [u32; 2]) -> bool {
     sizes.iter().all(|[w, h]| *w >= render[0] && *h >= render[1])
 }
 
@@ -493,8 +493,8 @@ pub(crate) struct BoundTarget {
 
 /// A G-buffer bind the recorder noted: the guide textures, whether the albedo target was bound sRGB, its size and frame.
 struct Seen {
-    guides: [Arc<Tex>; 3],
-    sizes: [[u32; 2]; 3],
+    guides: [Arc<Tex>; 4],
+    sizes: [[u32; 2]; 4],
     albedo_srgb: bool,
     frame: u64,
     vectors: usize,
@@ -534,17 +534,17 @@ pub(crate) fn note_targets(colours: &[BoundTarget], depth: Option<usize>) {
     if !is_gbuffer(&formats) {
         return;
     }
-    let mut guides = Vec::with_capacity(3);
-    let mut sizes = [[0u32; 2]; 3];
+    let mut guides = Vec::with_capacity(GUIDE_SLOTS.len());
+    let mut sizes = [[0u32; 2]; GUIDE_SLOTS.len()];
     for (slot, size) in GUIDE_SLOTS.iter().zip(&mut sizes) {
         let Some(t) = colours.get(*slot) else { return };
         let Ok(width) = u32::try_from(t.tex.title.width) else { return };
         *size = [width, t.tex.title.height];
         guides.push(t.tex.clone());
     }
-    let Some(vectors) = colours.get(MOTION_SLOT).map(|t| t.object) else { return };
+    let (Some(vectors), Ok(guides)) = (colours.get(MOTION_SLOT).map(|t| t.object), guides.try_into()) else { return };
     let seen = Seen {
-        guides: [guides[0].clone(), guides[1].clone(), guides[2].clone()],
+        guides,
         sizes,
         albedo_srgb: formats[0] == RGBA8_UNORM_SRGB,
         frame: super::frames::now(),
@@ -561,8 +561,8 @@ pub(crate) fn note_targets(colours: &[BoundTarget], depth: Option<usize>) {
 /// The G-buffer guides for a `render`-sized dispatch naming motion vectors `vectors` and depth `depth`; why not, if
 /// there are none fresh and covering it.
 pub(crate) struct Guides {
-    /// Diffuse albedo, normals with smoothness, specular albedo, as the title bound them (not yet decoded).
-    pub(crate) targets: [Arc<Tex>; 3],
+    /// Diffuse albedo, normals with smoothness, specular albedo and what glows, as the title bound them (not yet decoded).
+    pub(crate) targets: [Arc<Tex>; 4],
     /// The albedo target was bound sRGB.
     pub(crate) albedo_srgb: bool,
     /// So many frames before this one's they were drawn.
@@ -577,7 +577,7 @@ pub(crate) fn guides_for(render: [u32; 2], vectors: usize, depth: usize) -> Resu
         .collect();
     let at = pick(&sightings, super::frames::now(), render)?;
     let seen = &all[at];
-    if !guides_cover(seen.sizes, render) {
+    if !guides_cover(&seen.sizes, render) {
         return Err("a guide is missing or smaller than the scene");
     }
     Ok(Guides { targets: seen.guides.clone(), albedo_srgb: seen.albedo_srgb, before: super::frames::now().saturating_sub(seen.frame) })
@@ -1604,7 +1604,7 @@ struct Given {
     reset: bool,
     rr: bool,
     /// The guides: the numbers of their textures, and how many frames before.
-    guides: Option<([u32; 3], u64)>,
+    guides: Option<([u32; 4], u64)>,
 }
 /// As many as [`lately`] looks back on.
 const LOOKS_BACK: usize = 64;
@@ -1756,6 +1756,7 @@ fn rr_dispatches(
             mirror: found.mirror,
             light: found.light.as_ref().map(read_input),
             films: found.films.as_ref().map(read_input),
+            glow: None,
             vectors: found.vectors.as_ref().map(read_input),
             water: found.water.as_ref().map(|(a, b, c)| (read_input(a), read_input(b), read_input(c))),
             water_rays: found.water_rays.as_ref().map(read_input),
@@ -1764,9 +1765,10 @@ fn rr_dispatches(
             bias: found.bias,
             haze: found.haze.as_ref().map(|(volume, rule)| (read_input(volume), *rule)),
         },
-        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, films: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
+        None => super::rrdecode::Extra { hit: None, hit_size: [0; 2], mirror: false, light: None, films: None, glow: None, vectors: None, water: None, water_rays: None, glass: None, glass_rays: None, bias: 0.0, haze: None },
     };
-    use super::rrdecode::{DISTANCES, LAYERS, MOTION, left_out};
+    use super::rrdecode::{DISTANCES, GLOW, LAYERS, MOTION, left_out};
+    extra.glow = (!left_out(GLOW)).then(|| guide_input(3));
     if left_out(LAYERS) {
         (extra.water, extra.water_rays, extra.glass, extra.glass_rays) = (None, None, None, None);
     }
@@ -2121,10 +2123,10 @@ mod tests {
 
     #[test]
     fn the_last_pictures_are_told_in_one_line() {
-        let of = |x: f32, reset, rr| Given { jitter: [x, -0.25], ms: 30.0 + x, reset, rr, guides: rr.then_some(([1, if reset { 3 } else { 2 }, 4], u64::from(x == 0.0))) };
+        let of = |x: f32, reset, rr| Given { jitter: [x, -0.25], ms: 30.0 + x, reset, rr, guides: rr.then_some(([1, if reset { 3 } else { 2 }, 4, 5], u64::from(x == 0.0))) };
         let line = said(&[of(0.0, true, false), of(0.5, false, true), of(0.0, false, true)]);
         assert!(line.starts_with("the last 3 pictures: 2 different shifts (newest first 0.000 -0.250, 0.500 -0.250, 0.000 -0.250), 1 resets, 2 by Ray"), "{line}");
-        assert!(line.contains("surfaces from 1 sets of textures (1 times of the frame before; newest first [1, 2, 4] -1, [1, 2, 4] -0)"), "{line}");
+        assert!(line.contains("surfaces from 1 sets of textures (1 times of the frame before; newest first [1, 2, 4, 5] -1, [1, 2, 4, 5] -0)"), "{line}");
         assert!(line.ends_with("30.0 to 30.5 ms each"), "{line}");
     }
 
@@ -2275,9 +2277,9 @@ mod tests {
         assert!(usable(100, 100 + FRESH_FRAMES, [2560, 1440], [1707, 960]).is_ok());
         assert!(usable(100, 101 + FRESH_FRAMES, [2560, 1440], [1707, 960]).is_err());
         assert!(usable(100, 100, [1280, 720], [1707, 960]).is_err());
-        assert!(guides_cover([[2560, 1440]; 3], [2560, 1440]));
-        assert!(!guides_cover([[2560, 1440], [2559, 1440], [2560, 1440]], [2560, 1440]));
-        assert!(!guides_cover([[2560, 1440], [2560, 1440], [2560, 1439]], [2560, 1440]));
+        assert!(guides_cover(&[[2560, 1440]; 3], [2560, 1440]));
+        assert!(!guides_cover(&[[2560, 1440], [2559, 1440], [2560, 1440]], [2560, 1440]));
+        assert!(!guides_cover(&[[2560, 1440], [2560, 1440], [2560, 1439]], [2560, 1440]));
     }
 
     #[test]

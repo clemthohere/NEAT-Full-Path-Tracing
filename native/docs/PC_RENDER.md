@@ -831,6 +831,16 @@ pixel where a block of 8 x 8 and the eight around it had one light last frame, f
 on one or did last frame. A block with no pixel the lamp can light has the word 0, and the pass behind takes the lamp out of it. Of the sun, a room's blocks get
 4 rays a pixel, and 8 on an edge.
 
+### What glows, for Ray Reconstruction
+
+A far red sign came and went while Ray Reconstruction made the picture without path traced light: from frame to frame its rows changed by 25 of 255, and by
+4 without its paint told (`set rr_inputs albedo`). Its letters are a pixel wide there or less, so with each picture's shift another part of them is hit, or none.
+Their light is their own, but the albedo jumped with them, from red paint to the sign's grey body and back, and Ray Reconstruction goes by it. The title keeps
+what glows in the sixth of its pictures of the surfaces, a colour and how strongly. Where that is not 0, `beside_a_glow` in `rr_decode.hlsl` tells of the surface
+beside it: the albedo, the normal, the roughness and what it mirrors, from those of the 24 pixels around that do not glow, first of all those as far away. It does
+so by as much as the pixel is brighter than its paint would be in the light around it, so by day the paint counts again, and not in the middle of something
+wide that glows. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films both by turns.
+
 ### Hair's noise for Ray Reconstruction
 
 The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating

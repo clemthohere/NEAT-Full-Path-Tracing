@@ -1,0 +1,49 @@
+# The far red sign of sign.txt with Ray Reconstruction and without path tracing. Its letters are a pixel wide there, and with each picture's shift another part of
+# them is in it: told of the red paint in one picture and of the sign's grey body in the next, Ray Reconstruction let them come and go as fast (28 December: from
+# frame to frame 25 to 27; without the paint 4, with nothing told of the surfaces 1; without normals, roughness or specular alone it stayed). Now what glows
+# is told of as the surface beside it (rr_decode.hlsl, beside_a_glow). There are quiet spells without a reason, so the two take turns five times. A minute and a half.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+#   still-play, -2 to -5     as in play
+#   still-paint, -2 to -5    what glows is told of by its own paint (set rr_inputs glow)
+#   still-off                no upscaler: how bright and how red the letters are to be
+# To compare: as in sign.txt; and the letters' mean colour over a film with that of still-off.
+clock 22:00
+weather rain
+set wet 1
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+film still-play 30
+set rr_inputs glow
+wait 3
+film still-paint 30
+set rr_inputs all
+wait 3
+film still-play-2 30
+set rr_inputs glow
+wait 3
+film still-paint-2 30
+set rr_inputs all
+wait 3
+film still-play-3 30
+set rr_inputs glow
+wait 3
+film still-paint-3 30
+set rr_inputs all
+wait 3
+film still-play-4 30
+set rr_inputs glow
+wait 3
+film still-paint-4 30
+set rr_inputs all
+wait 3
+film still-play-5 30
+set rr_inputs glow
+wait 3
+film still-paint-5 30
+set rr_inputs all
+set upscaler off
+wait 4
+film still-off 30
