@@ -420,6 +420,7 @@ impl Submission {
                         return self.give_back(open.number);
                     }
                 }
+                super::dlss::goes(open.name);
                 if which == 0 && g.end && self.goes_ahead(g, &open) {
                     return self.runs_ahead(g, open, list);
                 }

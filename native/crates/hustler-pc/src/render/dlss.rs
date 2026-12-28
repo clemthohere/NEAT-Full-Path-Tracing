@@ -46,6 +46,7 @@
 //! traced-at-drawn-size chain above, the blend a shader strip it only logs at Ray Reconstruction creation, and
 //! RT ultra a denoiser preset of its own — so the parameter-level part here remains Ray Reconstruction's
 //! creation set.
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -302,18 +303,61 @@ impl Captured {
     }
 }
 
-/// The last dispatch noted for a present, until the screen takes it
-/// ([`take_captured`]). One dispatch comes to a present.
-static CAPTURED: Mutex<Option<Captured>> = Mutex::new(None);
+/// How many dispatches whose list has not gone to the card are kept at the most.
+const RECORDED: usize = 4;
 
-/// Notes a dispatch's depth and motion vectors for the next present.
-pub(crate) fn note_captured(captured: Captured) {
-    *CAPTURED.lock().unwrap_or_else(PoisonError::into_inner) = Some(captured);
+/// Dispatches on their way to their present. The engine records a frame while the one before it waits for its present, so what was noted last is not
+/// the frame's that is shown: a dispatch comes to the present with the list it was recorded in, which goes to the card in front of that present, on
+/// the same thread.
+struct OnTheWay<T> {
+    /// By the name of their list, with whether each begins anew. The oldest first.
+    recorded: VecDeque<(u64, T, bool)>,
+    /// The last whose list went to the card.
+    sent: Option<(T, bool)>,
 }
 
-/// Takes what [`note_captured`] noted, for a present.
+impl<T> OnTheWay<T> {
+    const fn new() -> OnTheWay<T> {
+        OnTheWay { recorded: VecDeque::new(), sent: None }
+    }
+
+    fn note(&mut self, list: u64, of: T, reset: bool) {
+        if self.recorded.len() == RECORDED {
+            self.recorded.pop_front();
+        }
+        self.recorded.push_back((list, of, reset));
+    }
+
+    /// `list` goes to the card. Those noted before it never came there, and if one that no present took began anew, this one does.
+    fn goes(&mut self, list: u64) {
+        let Some(at) = self.recorded.iter().position(|r| r.0 == list) else { return };
+        let mut anew = self.sent.take().is_some_and(|(_, reset)| reset);
+        for (name, of, reset) in self.recorded.drain(..=at) {
+            anew |= reset;
+            if name == list {
+                self.sent = Some((of, anew));
+            }
+        }
+    }
+}
+
+static CAPTURED: Mutex<OnTheWay<Captured>> = Mutex::new(OnTheWay::new());
+
+/// Notes a dispatch's depth and motion vectors for the present its frame comes to; `list`: the name of the list of ours it is in.
+pub(crate) fn note_captured(list: u64, captured: Captured) {
+    let reset = captured.reset;
+    CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).note(list, captured, reset);
+}
+
+/// The list with this name goes to the card, on the thread that presents.
+pub(crate) fn goes(list: u64) {
+    CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).goes(list);
+}
+
+/// Takes what [`note_captured`] noted of the frame a present shows: the last whose list went to the card.
 pub(crate) fn take_captured() -> Option<Captured> {
-    CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).take()
+    let (captured, reset) = CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).sent.take()?;
+    Some(Captured { reset, ..captured })
 }
 
 // ---- The title's G-buffer, noted for Ray Reconstruction ----------------------------------------------------------------------------------
@@ -2037,6 +2081,41 @@ mod tests {
         let line = said(&[of(0.0, true, false), of(0.5, false, true), of(0.0, false, true)]);
         assert!(line.starts_with("the last 3 pictures: 2 different shifts (newest first 0.000 -0.250, 0.500 -0.250, 0.000 -0.250), 1 resets, 2 by Ray"), "{line}");
         assert!(line.ends_with("30.0 to 30.5 ms each"), "{line}");
+    }
+
+    #[test]
+    fn a_present_gets_the_dispatch_of_its_own_frame() {
+        let mut way = OnTheWay::new();
+        let shown = |way: &mut OnTheWay<&'static str>| way.sent.take();
+        way.note(11, "first", true);
+        way.goes(10);
+        way.goes(11);
+        // The next frame is recorded before the first one is presented.
+        way.note(21, "second", false);
+        way.goes(12);
+        assert_eq!(shown(&mut way), Some(("first", true)));
+        // (A picture that comes once more, or a menu.)
+        assert_eq!(shown(&mut way), None);
+        way.goes(21);
+        assert_eq!(shown(&mut way), Some(("second", false)));
+    }
+
+    #[test]
+    fn what_no_present_took_is_dropped_but_not_that_it_began_anew() {
+        let mut way = OnTheWay::new();
+        // One whose list never went to the card, and one that went and was not shown.
+        way.note(1, "lost", true);
+        way.note(2, "not shown", false);
+        way.goes(2);
+        way.note(3, "shown", false);
+        way.goes(3);
+        assert_eq!(way.sent.take(), Some(("shown", true)));
+        way.note(4, "after it", false);
+        way.goes(4);
+        assert_eq!(way.sent.take(), Some(("after it", false)));
+        // Lists that never go do not pile up.
+        (5..50).for_each(|n| way.note(n, "", false));
+        assert_eq!(way.recorded.len(), RECORDED);
     }
 
     #[test]

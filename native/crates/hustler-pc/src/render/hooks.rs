@@ -463,7 +463,7 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
     // (Skodar's and XeSS's: a dispatch that evaluated gives the present its
     // depth and motion vectors to copy. Nothing a failed one said is kept.)
     if done.is_ok() && (super::skodar::capturing() || super::xess::capturing()) {
-        super::dlss::note_captured(super::dlss::Captured {
+        super::dlss::note_captured(r.last_list(), super::dlss::Captured {
             depth: depth.clone(),
             vectors: vectors.clone(),
             render: ask.render,

@@ -1140,6 +1140,11 @@ impl Recorder {
         true
     }
 
+    /// The name of the list of ours that was begun last.
+    pub(super) fn last_list(&self) -> u64 {
+        self.number
+    }
+
     /// Whether the end of the frame may run beside the next one from here on ([`overlap`]).
     pub(super) fn may_end_beside(&self) -> bool {
         !self.compute_queue && overlap::ready() && overlap::watches() && !waits::is_old(waits::Old::End)
