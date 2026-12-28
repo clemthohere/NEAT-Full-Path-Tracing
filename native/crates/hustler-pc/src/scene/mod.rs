@@ -64,6 +64,8 @@ use world::{World, camera_away};
 /// A shot not written in this long loses the run: the presenter stopped
 /// presenting, or the picture was never read back.
 const SHOT_MOST_MS: u128 = 30_000;
+/// So much longer than a scene says it waits for path tracing's programs.
+const OURS_MOST_MS: u128 = 240_000;
 /// The reference of path tracing has its first frame by then, or the run is lost: a picture without one would be ours under its name.
 const REFERENCE_MOST_MS: u128 = 180_000;
 /// A film has one frame of so many at the least: with 120 frames it is over in time then, at 30 a second too.
@@ -816,12 +818,14 @@ impl Scene {
                     self.doing = Doing::Next;
                 }
                 Doing::Ready { until_ms, since_ms } => {
-                    let (now, waiting) = ((self.ms)(), crate::render::pipelines_waiting() + u64::from(crate::render::paths::being_made()));
+                    let ours = crate::render::paths::being_made();
+                    let (now, waiting) = ((self.ms)(), crate::render::pipelines_waiting() + u64::from(ours));
                     let since = if waiting == 0 { *since_ms.get_or_insert(now) } else { now };
                     if waiting != 0 {
                         *since_ms = None;
                     }
-                    if now < *until_ms && now - since < STILL_MS {
+                    // (Path tracing's own programs take a new build or driver two minutes: a picture before that has the title's light, whatever it is called.)
+                    if now < *until_ms + if ours { OURS_MOST_MS } else { 0 } && now - since < STILL_MS {
                         return None;
                     }
                     tracing::info!("scene: {waiting} pipelines still to be made, {}", stamp(frame));

@@ -187,7 +187,7 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (hint != NO_HINT && !(hintKnows(world.Load(OFF_HINT + hint * 16u + 8u)) >= HINT_LEAST)) hint = NO_HINT;
     // Which way is taken: as in "aim", the row of eight first, then the one in it.
     float rows[8] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }, sum_ = 0.0;
-    uint table = OFF_HINT_WAY + hint * 512u, hinted = 0u;
+    uint table = OFF_HINT_WAY + hint * HINT_BYTES, hinted = 0u, fines = 0u;
     if (hint != NO_HINT)
     {
         [unroll] for (uint r = 0; r < 8u; r++)
@@ -200,6 +200,7 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             sum_ += rows[r];
         }
         if (sum_ > 1e-12 && isfinite(sum_)) { hinted = hint << 18 | asuint(sum_) >> 13; sum_ = hintTotal(hinted); }
+        fines = finesOf(hint);
     }
     world.Store(OFF_WENT + at * 4u, hinted);
     Spots spots = (Spots)0;
@@ -217,7 +218,22 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             float left = rnd() * sum_;
             uint b = 0u, end;
             [unroll] for (uint r = 0; r < 7u; r++) if (b == r * 8u && left >= rows[r]) { left -= rows[r]; b += 8u; }
-            [loop] for (end = b + 7u; b < end; b++) { left -= asfloat(world.Load(table + b * 8u)) * hintFaces(hintWay(b, 0.5), c.n); if (left < 0.0) break; }
+            float its = 0.0, over_ = left;
+            [loop] for (end = b + 8u; b < end; b++)
+            {
+                its = asfloat(world.Load(table + b * 8u)) * hintFaces(hintWay(b, 0.5), c.n);
+                if (left < its || b + 1u == end) break;
+                left -= its;
+            }
+            uint fine = fineOf(fines, b);
+            if (fine < FINER)
+            {
+                // (How far into it that was says which of its parts.)
+                float into = min(left / max(its, 1e-20), 0.9999999) * 16.0 * asfloat(world.Load(table + b * 8u));
+                uint part = 0u;
+                [loop] for (; part < 15u; part++) { float v = asfloat(world.Load(table + 512u + (fine * 16u + part) * 8u)); if (into < v) break; into -= v; }
+                u = finePart(part, u);
+            }
             d = hintWay(b, u);
         }
         else d = cosineSample(c.n, u);
@@ -373,6 +389,8 @@ groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];
 groupshared float3 gsHintAt[2], gsHintNormal[2];
 groupshared float4 gsHintWay[128]; // the way; what it is worth
+groupshared float gsHintFine[128]; // the same of the parts of those four that are known more finely
+groupshared uint gsHintFines[2];
 bool hintFits(uint which, float3 p, float3 n, float z) { return gsHint[which] != NO_HINT && dot(n, gsHintNormal[which]) > 0.5 && abs(dot(p - gsHintAt[which], gsHintNormal[which])) < 0.02 * z + 0.1; }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -412,7 +430,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         gsHint[1] = hintNear(gsHintAt[0], gsHintNormal[0], length(gsHintAt[0]), hash32(turn + 7u));
     }
     GroupMemoryBarrierWithGroupSync();
-    [unroll] for (uint v = 0; v < 2u; v++) gsHintWay[v * 64u + lane] = float4(hintWay(lane, 0.5), gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(OFF_HINT_WAY + gsHint[v] * 512u + lane * 8u)));
+    [unroll] for (uint v = 0; v < 2u; v++)
+    {
+        uint table = OFF_HINT_WAY + gsHint[v] * HINT_BYTES + lane * 8u;
+        gsHintWay[v * 64u + lane] = float4(hintWay(lane, 0.5), gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table)));
+        gsHintFine[v * 64u + lane] = gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table + 512u));
+        if (lane == 0u) gsHintFines[v] = gsHint[v] == NO_HINT ? 0u : finesOf(gsHint[v]);
+    }
     if (lane == 0u) { gsSpotHint[0] = SIGNS ? gsHint[0] : NO_HINT; gsSpotHint[1] = gsHint[1]; }
     GroupMemoryBarrierWithGroupSync();
     tileSpots(lane);
@@ -490,7 +514,23 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     // The row of eight first, then the one in it.
                     uint b = 0u, end;
                     [unroll] for (uint r = 0; r < 7u; r++) if (b == r * 8u && left >= rows[r]) { left -= rows[r]; b += 8u; }
-                    [loop] for (end = b + 7u; b < end; b++) { float4 v = gsHintWay[which * 64u + b]; left -= v.w * hintFaces(v.xyz, s.n); if (left < 0.0) break; }
+                    float its = 0.0, worth_ = 0.0;
+                    [loop] for (end = b + 8u; b < end; b++)
+                    {
+                        float4 v = gsHintWay[which * 64u + b];
+                        its = v.w * hintFaces(v.xyz, s.n); worth_ = v.w;
+                        if (left < its || b + 1u == end) break;
+                        left -= its;
+                    }
+                    uint fine = fineOf(gsHintFines[which], b);
+                    if (fine < FINER)
+                    {
+                        // (How far into it that was says which of its parts.)
+                        float into = min(left / max(its, 1e-20), 0.9999999) * 16.0 * worth_;
+                        uint part = 0u;
+                        [loop] for (; part < 15u; part++) { float v = gsHintFine[which * 64u + fine * 16u + part]; if (into < v) break; into -= v; }
+                        u = finePart(part, u);
+                    }
                     d = hintWay(b, u);
                 }
                 // Or to what glows ("signs.hlsli").
@@ -672,6 +712,13 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     if (goes) world.Store(heldAt(0u, gTick & 1u) + b * 4u, entry); // (none of these is heavy: there is room)
 #endif
     if (sky && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 4u, sky, unused);
+    // How many go on, and why, for the log: it is near, it is a mirror's, the day is beside it, no cell knows the place, it mirrors itself; those of cells.
+    if (goes && gCoarse) gWhy = 5u;
+    [unroll] for (uint w = 0u; w < 6u; w++)
+    {
+        uint n = WaveActiveCountBits(goes && gWhy == w);
+        if (n && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + (w ? 40u + w * 4u : 12u), n);
+    }
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 #ifndef HEAVY
@@ -909,7 +956,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float sky_ = here != NO_HINT ? openThere(here) : 0.0, outdoors = smoothstep(0.15, 0.4, sky_);
     float shaded = lerp(1.0, SHADE, smoothstep(0.03, 0.12, sky_) * daylight());
     float tried = 0.0, sentFar = 0.0;
-    float3 cut = 0.0, lean = 0.0;
+    float3 cut = 0.0, lean = 0.0; float stays = 0.0; // ("teachCut")
     float3 sentWay = s.n, sentLight = 0.0, sentFace = -s.n;
     uint taught = NO_HINT;
     if (!rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
@@ -1017,7 +1064,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             if (all(isfinite(came * weight)))
             {
                 float3 off = max(came * weight - bounded(came * weight, least * limit * wider + room), 0.0);
-                cut += off; lean += d * lum(off);
+                cut += off; lean += d * lum(off); stays += lum(off) * saturate(1.0 - lum(off) / max(lum(came * weight), 1e-20));
             }
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
@@ -1040,7 +1087,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
     }
-    if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, lean, s.n, many);
+    if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, lean, stays, s.n, many);
     if (SIGNS && (gPair.x | gPair.y << 16) != own_) world.Store(ownAt(index), gPair.x | gPair.y << 16);
     toSpots = WaveActiveSum(toSpots);
     if (toSpots && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 28u, toSpots);
@@ -2194,12 +2241,12 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         if (here != NO_HINT && cutKnown(here, back, face))
         {
             // By the way it came: given back evenly it left the folds of a bed by a window without their light and their dark side.
-            float3 lean = cutLean(here), on = back * min(cutFalls(lean, s.n) / face, 2.5);
-            float one_ = length(lean), lobe;
-            float3 from_ = one_ > 0.02 ? lean / one_ : s.n;
+            Cut c = cutOf(here);
+            float falls = cutFalls(c, s.n), one_ = length(c.lean), lobe;
+            float3 on = back * min(falls / face, 5.0), from_ = one_ > 0.02 ? c.lean / one_ : s.n;
             lit += on; cameFrom(dot(from_, s.n) > 0.05 ? from_ : s.n, s.n, on);
             // One way did for both: its highlight, if it came by nearly one.
-            if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
+            if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI * min(falls / cutFaces(c, s.n), 1.0) / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
         shade_ = opened(int2(id.xy), s.n, wide, open);
         shade_ = pow(max(shade_, 0.02), s.person ? NARROW_SKIN : NARROW);

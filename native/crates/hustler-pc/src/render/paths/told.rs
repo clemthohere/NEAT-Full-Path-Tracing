@@ -8,7 +8,7 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = 5120;
+pub(super) const BYTES: u64 = 5120 + super::COMPARED * 20;
 fn every() -> u64 {
     if places().is_some() || super::referred() { 120 } else { 600 }
 }
@@ -119,6 +119,8 @@ fn say(words: &[u32]) {
         through_glass = word(416),
         thrown = ?[word(424), word(420)],
         cells = ?[word(2176), word(2180)],
+        // ("toDo" of `shaders/paths/stages.hlsl`: OFF_CNT.)
+        go_on = format_args!("{} near, {} mirrors', {} by the day, {} unknown, {} mirror themselves, {} of cells", word(396), word(428), word(432), word(436), word(440), word(444)),
         "path tracing: a frame"
     );
     // The numbers of the engine's views it goes by, and since which tick (0: that is not said). Those from 606788 on were made for one draw and are
@@ -209,6 +211,8 @@ fn say(words: &[u32]) {
             off_by = word(half) as f32 / (word(half + 4) as f32 * 256.0),
             "path tracing: the reference"
         );
+        let (light, mirrored) = compared(&words[5120 / 4..]);
+        tracing::info!(tick = word(0), ?light, ?mirrored, "path tracing: how much of the reference's light ours has (and how much that is), in 8 x 6 parts of the picture");
     }
     met(words);
 }
@@ -308,6 +312,19 @@ fn of_blue_alone(words: &[u32]) {
             "path tracing: the strongest light of blue alone in the haze, since the last time"
         );
     }
+}
+
+/// Row by row what of the reference's light ours has in each part of the picture, and in brackets that light itself, exposed; the same of what mirrors
+/// (`OFF_PARTS` of `shaders/paths/shared.hlsli`).
+fn compared(words: &[u32]) -> (Vec<String>, Vec<String>) {
+    let rows = |ours: usize| {
+        let one = |p: &[u32]| match (p[0], p[ours], p[ours + 1]) {
+            (0, ..) => "-".to_owned(),
+            (many, a, b) => format!("{:.2} ({:.3})", f64::from(a) / f64::from(b.max(1)), f64::from(b) / 32.0 / f64::from(many)),
+        };
+        words.chunks_exact(5 * 8).map(|row| row.chunks_exact(5).map(one).collect::<Vec<_>>().join(", ")).collect()
+    };
+    (rows(1), rows(3))
 }
 
 /// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).

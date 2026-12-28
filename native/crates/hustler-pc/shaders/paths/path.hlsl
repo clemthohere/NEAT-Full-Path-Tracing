@@ -475,6 +475,7 @@ static float3 gGlows; // what the last place met gives off by itself
 #ifdef LENSES
 static float3 gShown; // and what a sharp way's first place shows by itself or in the picture: no chance is in that
 #endif
+static uint gWhy = 0u; // why a way does not end at the place met, for the log ("toDo")
 static uint gFlat; // whether that is part of a pane that may throw the sun (1), and mirrors where it was met (2): "mirrorLike"
 static bool gFromPlace = false; // the way comes from a place that asks such panes for the sun
 #ifdef HAZE
@@ -564,8 +565,10 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     }
     through *= painted_ ? a * (1.0 - saturate(finish.x)) : a;
     if (painted_) light += came * varnish(h, d, a, finish);
+    gWhy = wide ? 0u : 1u;
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
+    gWhy = l.known ? 2u : 3u;
     if (l.known && b + 1u < BOUNCES && asTheDay(l.all)) return false;
     // (Beside a lamp it is far brighter than usual.)
     [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
@@ -586,7 +589,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
             if (!gSunApart) light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
             gShine = 0.0;
         }
-        gGloss.lit = glossGoes(spread);
+        gGloss.lit = glossGoes(spread); gWhy = 4u;
         light += came * even * INV_PI * (max(straight - of, 0.0) + (gGloss.lit ? 0.0 : l.rest));
         return !gGloss.lit;
     }

@@ -64,7 +64,7 @@ impl Size {
         let small = 4096 + 256 * 256 * 8 + 256 * 256 * 8 + 256 * 256 + (64 + 64 * 36 * 24 * 16) + (48 * 48 * 12 * 32 + 1088);
         let stuff = FACE + n * 40 + small + n * 56 + 256 + CELLS * 56 + CELLS_LIT * 4 + 64 + n * RAYS * 16;
         let hints = stuff + n * 4;
-        let seen = hints + HINTS * (16 + 512 + 512 + 64) + n * 4;
+        let seen = hints + HINTS * (16 + 1024 + 1024 + 76) + n * 4;
         let glass = seen + 256 + n / 4 * 16 + 16384 * 16 + n / 4 * 3 + 49152 + 17664 + 133120;
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
@@ -76,8 +76,9 @@ impl Size {
         let mist = 256 + columns * z as u64 * 36 + columns * 64 + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
         // What the engine is to keep at hand for our mirrors: twice 4 bytes for each of its 8192 things.
         let wanted = 8192 * 8;
-        // (And at the end 4 bytes a pixel: the lights that stood in its mirror last.)
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + n * 4 }
+        // (And at the end 4 bytes a pixel: the lights that stood in its mirror last. Behind it, for the log, how our light and the reference's compare.)
+        let own = n * 4 + COMPARED * 20;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own }
     }
 }
 
@@ -106,6 +107,8 @@ pub(crate) struct Areas {
 }
 
 const FACE: u64 = 65536;
+/// So many parts of the picture the reference is compared with ours in, 8 in a row (`PARTS` of `shaders/paths/shared.hlsli`).
+const COMPARED: u64 = 48;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -860,8 +863,8 @@ mod tests {
             let lit = held + n * 16 + 256 + 524288 * (4 + 4 + 16);
             let rays = lit + 524288 * 32 + 131072 * 4;
             let stuff = rays + 64 + n * 2 * 16;
-            let hinted = stuff + n * 4 + 16384 * (16 + 512 + 512);
-            let seen = hinted + n * 4 + 16384 * 64;
+            let hinted = stuff + n * 4 + 16384 * (16 + 1024 + 1024);
+            let seen = hinted + n * 4 + 16384 * 76;
             let even = seen + 256 + n / 4 * 16 + 16384 * 16;
             let shore = even + n / 4 * 3 + 49152 + 17664;
             let glass = shore + 133120;
@@ -876,7 +879,7 @@ mod tests {
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4;
+            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + 48 * 20;
             assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }

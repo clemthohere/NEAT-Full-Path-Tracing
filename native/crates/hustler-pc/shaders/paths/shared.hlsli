@@ -176,13 +176,15 @@ bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR 
 #define HINTS 16384u
 #define OFF_HINT (OFF_STUFF + PIXELS * 4u)
 #define OFF_HINT_WAY (OFF_HINT + HINTS * 16u)
-#define OFF_HINT_NEW (OFF_HINT_WAY + HINTS * 512u)
-#define OFF_HINTED (OFF_HINT_NEW + HINTS * 512u)
-// What the bound on rare bright finds takes away there, for all pixels around: 64 bytes a hint. This frame's sum of the light, each pixel's by how much
-// it faces where that comes from ("cutFalls"), and count; by which ways it came, each for as much as it brought (3 signed), and the squares of how much
-// they face there; then the means: of the light and of how many, of the ways (3), of the squares.
+#define HINT_BYTES 1024u // 64 ways, and four of them again in 16 parts each, of 8 bytes
+#define OFF_HINT_NEW (OFF_HINT_WAY + HINTS * HINT_BYTES)
+#define OFF_HINTED (OFF_HINT_NEW + HINTS * HINT_BYTES)
+// What the bound on rare bright finds takes away there, for all pixels around: 76 bytes a hint. This frame's sum of the light and count; by which
+// ways it came, each for as much as it brought (3 signed), and how much of it falls on the pixels ("cutFalls"); then the means: of the light and of how many,
+// of the ways (3), of how much falls there; and of how much one has to face there at least, the sum and the mean. Behind them
+// which ways of the hint's table are known more finely ("fineOf").
 #define OFF_HINT_CUT (OFF_HINTED + PIXELS * 4u)
-#define CUT_BYTES 64u
+#define CUT_BYTES 76u
 // Which lamps are seen from each tile of 8 x 8, this frame's and the last's: 2 x 16
 // bytes (tick, size of the picture), at 256 for each tile twice SEEN_N x 8 bytes.
 // A lamp's number (8 bits), how much of it is seen (12), at least so much around
@@ -334,7 +336,11 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // For each pixel two spots that stood in its mirror last (OFF_SPOTS; "ownPick", signs.hlsli), 16 bits each: the number and whose turn it is there, OWN_NONE for
 // none; OWN_FOUND: a way of this very pixel met it.
 #define OFF_OWN (OFF_WANTED + THINGS * 8u)
-#define OFF_END (OFF_OWN + PIXELS * 4u)
+// For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
+// reference has it, then what they mirror, the same two; exposed, in 32nds, of all frames since the last time (20 bytes).
+#define OFF_PARTS (OFF_OWN + PIXELS * 4u)
+#define PARTS 48u
+#define OFF_END (OFF_PARTS + PARTS * 20u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }
