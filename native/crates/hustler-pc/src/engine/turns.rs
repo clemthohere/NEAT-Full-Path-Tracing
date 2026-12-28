@@ -174,8 +174,27 @@ thread_local! {
     static WITH: Cell<u32> = const { Cell::new(0) };
 }
 
+/// A processor: its number for Windows, and the chip and the core it is on, each in its group.
+struct Processor {
+    id: u32,
+    chip: (u16, u8),
+    core: (u16, u8),
+}
+
 /// The processors that share a cache of the third level, chip by chip.
 pub(super) fn chips() -> Vec<Vec<u32>> {
+    let mut chips = std::collections::BTreeMap::<(u16, u8), Vec<u32>>::new();
+    processors().into_iter().for_each(|p| chips.entry(p.chip).or_default().push(p.id));
+    chips.into_values().collect()
+}
+
+/// How many cores the PC has, each with one processor or two. (None: Windows does not say.)
+pub(crate) fn cores() -> Option<usize> {
+    let cores: std::collections::BTreeSet<_> = processors().into_iter().map(|p| p.core).collect();
+    Some(cores.len()).filter(|&n| n > 0)
+}
+
+fn processors() -> Vec<Processor> {
     let mut bytes = 0u32;
     // SAFETY: asks how much there is, and then for it, into words that are aligned for it.
     let (all, bytes) = unsafe {
@@ -186,17 +205,17 @@ pub(super) fn chips() -> Vec<Vec<u32>> {
         }
         (all, bytes as usize)
     };
-    let (mut chips, mut at) = (std::collections::BTreeMap::<(u16, u8), Vec<u32>>::new(), 0);
+    let (mut processors, mut at) = (Vec::new(), 0);
     while at + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= bytes {
         // SAFETY: within what Windows wrote; each begins with its size.
         let (size, set) = unsafe {
             let one = &*all.as_ptr().cast::<u8>().add(at).cast::<SYSTEM_CPU_SET_INFORMATION>();
             (one.Size as usize, one.Anonymous.CpuSet)
         };
-        chips.entry((set.Group, set.LastLevelCacheIndex)).or_default().push(set.Id);
+        processors.push(Processor { id: set.Id, chip: (set.Group, set.LastLevelCacheIndex), core: (set.Group, set.CoreIndex) });
         at += size.max(8);
     }
-    chips.into_values().collect()
+    processors
 }
 
 impl State {

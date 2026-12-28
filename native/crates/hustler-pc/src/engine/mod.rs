@@ -177,6 +177,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         water_order::install(base, image_bytes(base));
         watchdog::install(base);
     }
+    watchdog::begin();
     // (Both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` say otherwise.)
     weather::install(base);
     rain::install(base, weather::installed());

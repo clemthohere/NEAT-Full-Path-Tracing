@@ -23,6 +23,8 @@ const NO_MEMORY: u32 = 0xc000_0017;
 const LOOK: Duration = Duration::from_millis(100);
 /// With less than this to give (memory and page file), Windows soon refuses it to everybody.
 const PROMISE: u64 = 2 << 30;
+/// What a thread that compiles is given: with 30 of them the whole list took 9.8 GB, a third of one for each.
+const HAND: u64 = 384 << 20;
 /// This much is a compiler that finds no end, however much the PC has.
 const ENDLESS: u64 = 16 << 30;
 
@@ -33,7 +35,7 @@ pub(super) struct Memory {
     pub(super) own: u64,
     /// The PC's, all of it and what is free.
     all: u64,
-    free: u64,
+    pub(super) free: u64,
     /// What Windows can still give.
     promise: u64,
 }
@@ -62,6 +64,12 @@ impl Memory {
     /// It is on its way there, with nothing wrong: time for another process that begins with nothing.
     pub(super) fn is_filling(&self) -> bool {
         self.own >= ENDLESS / 4 * 3 || self.own >= self.all / 2 && self.is_scarce()
+    }
+
+    /// For how many more threads that compile there is room beside a game, which itself and all others go on with what they have.
+    pub(super) fn hands(&self) -> usize {
+        let room = self.free.saturating_sub(self.all / 8).min(self.promise.saturating_sub(2 * PROMISE));
+        (room / HAND) as usize
     }
 
     fn is_scarce(&self) -> bool {
@@ -121,6 +129,17 @@ mod tests {
         assert!(!of(9, 16, 3).is_filling() && !of(7, 16, 0).is_filling());
         // However much there is, it does not come near the end by itself.
         assert!(of(12, 128, 90).is_filling() && !of(11, 128, 90).is_filling());
+    }
+
+    #[test]
+    fn helpers_come_only_where_there_is_memory_for_them() {
+        const GB: u64 = 1 << 30;
+        let hands = |all, free, promise| Memory { own: 7 * GB, all: all * GB, free: free * GB, promise: promise * GB }.hands();
+        // A PC with 16 GB keeps two of them free, and one with 64 GB has room for more than it has processors.
+        assert_eq!([2, 3, 5].map(|free| hands(16, free, 20)), [0, 2, 8]);
+        assert!(hands(64, 40, 60) > 30);
+        // Windows can hardly give more, whatever is free now.
+        assert_eq!((hands(16, 8, 4), hands(16, 8, 5)), (0, 2));
     }
 
     #[test]

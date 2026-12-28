@@ -21,6 +21,9 @@
 //! * **Blending into whole numbers** ([`blend`]).
 //!
 //! What the driver's compiler made of a pipeline is kept on disk ([`super::compiled`]) and given back to it the next time.
+//!
+//! While a picture stands still because draws wait for more pipelines than there are threads, others help with those ([`Pipelines::helped`]), as many
+//! as the PC has memory for.
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -39,12 +42,13 @@ use super::bindings::Bindings;
 use super::broken::Broken;
 use super::compiled::{self, Compiled, NAMELESS, Name};
 use super::desc::{Graphics, Input, Pipeline, Stage, TOPOLOGY_QUADS, TOPOLOGY_RECTANGLES};
+use super::filling::Memory;
 use super::finished::Finished;
 use super::formats::{Formats, plain};
 use super::pack::{Code, Pack};
 use super::plan::{Plan, Source};
 use super::tape::List;
-use super::{joined, meshtrim, micromaps, rectangles, rootsig, sampler_places, slow, values};
+use super::{frames, joined, meshtrim, micromaps, rectangles, rootsig, sampler_places, slow, values};
 
 /// shaders/quad_mask.hlsl, as its header says how.
 pub const QUAD_MASK_SHADER: &[u8] = include_bytes!("../../shaders/quad_mask.dxil");
@@ -194,6 +198,8 @@ pub(crate) const STAYS: u32 = 60;
 /// One there was no memory for is tried so often in all, with so many turns between.
 const TRIES: u8 = 5;
 const PAUSE: u32 = 10;
+/// A picture that stays this long stands still: nobody plays, and the PC's other processors are free to help ([`Pipelines::helped`]).
+const STILL: Duration = Duration::from_millis(500);
 
 impl Made {
     /// The pipeline state, once it is made. It stays for [`STAYS`] turns after a draw wanted it ([`Pipelines::want`]).
@@ -453,6 +459,12 @@ pub struct Stats {
     pub gone: u64,
     pub signatures: usize,
     pub plans: usize,
+    /// Those made by helpers ([`Pipelines::helped`]), and the most that were at it at a time.
+    pub helped: u64,
+    pub most_helpers: usize,
+    /// How often there was no memory for another, and the MiB that were free the last time.
+    pub no_room: u64,
+    pub free_then: u64,
 }
 
 /// The pipelines of one device.
@@ -499,6 +511,11 @@ struct Shared {
     /// States taken away, and when: lists begun before that may still have them.
     going: Mutex<VecDeque<(Instant, Vec<Box<State>>)>>,
     gone: AtomicU64,
+    /// So many may help at the most ([`Pipelines::helped`]).
+    helpers: OnceLock<usize>,
+    helped: AtomicU64,
+    no_room: AtomicU64,
+    free_then: AtomicU64,
 }
 
 #[derive(Default)]
@@ -508,7 +525,29 @@ struct Queues {
     ahead: VecDeque<Arc<Made>>,
     /// Threads that make something no draw waits for now.
     at_ahead: usize,
+    /// The threads that help now, the most there were, and how many the PC had memory for when the first of these came.
+    helpers: usize,
+    most_helpers: usize,
+    room: usize,
+    picture: Picture,
     over: bool,
+}
+
+/// The picture the window shows, as far as whoever takes a pipeline from the queues has seen: its number, and when it was first seen.
+#[derive(Default)]
+struct Picture(Option<(u64, Instant)>);
+
+impl Picture {
+    /// Whether it has been the same for [`STILL`]. `shown`: how many there were so far.
+    fn stands(&mut self, shown: u64, now: Instant) -> bool {
+        match self.0 {
+            Some((seen, since)) if seen == shown => now.saturating_duration_since(since) >= STILL,
+            _ => {
+                self.0 = Some((shown, now));
+                false
+            }
+        }
+    }
 }
 
 /// A lock whose holder panicked is as good as before: nothing here is left half changed.
@@ -549,6 +588,10 @@ impl Pipelines {
             there: Mutex::default(),
             going: Mutex::default(),
             gone: AtomicU64::new(0),
+            helpers: OnceLock::new(),
+            helped: AtomicU64::new(0),
+            no_room: AtomicU64::new(0),
+            free_then: AtomicU64::new(0),
         });
         let start = |n| {
             let shared = shared.clone();
@@ -577,6 +620,13 @@ impl Pipelines {
     /// The list of [`Self::without`].
     pub(super) fn broken(&self) -> Option<&Broken> {
         self.shared.broken.get()
+    }
+
+    /// While the picture stands still and more draws wait for a pipeline than there are threads, up to `most` others help, as many as the PC has memory
+    /// for ([`Shared::calls_another`]). Each goes as soon as there is another picture, or nothing more that a draw waits for.
+    pub(crate) fn helped(self, most: usize) -> Self {
+        let _ = self.shared.helpers.set(most);
+        self
     }
 
     /// Keeps so many states instead of [`KEPT`].
@@ -619,8 +669,13 @@ impl Pipelines {
     pub fn stats(&self) -> Stats {
         let s = &*self.shared;
         let [made, failed, asked, micros, longest] = [&s.made, &s.failed, &s.asked, &s.micros, &s.longest_micros].map(|n| n.load(Ordering::Acquire));
+        let most_helpers = lock(&s.queues).most_helpers;
         let signatures = lock(&s.signatures);
         Stats {
+            helped: s.helped.load(Ordering::Acquire),
+            most_helpers,
+            no_room: s.no_room.load(Ordering::Acquire),
+            free_then: s.free_then.load(Ordering::Acquire),
             from_disk: s.from_disk.load(Ordering::Acquire),
             from_disk_milliseconds: s.from_disk_micros.load(Ordering::Acquire) as f64 / 1000.0,
             made,
@@ -791,6 +846,12 @@ impl Drop for Pipelines {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
+        {
+            let mut q = lock(&self.shared.queues);
+            while q.helpers > 0 {
+                q = self.shared.work.wait(q).unwrap_or_else(PoisonError::into_inner);
+            }
+        }
         for made in left {
             if made.begin() {
                 made.finish(Err("given up: the renderer ends".to_owned()));
@@ -921,7 +982,7 @@ impl Shared {
     }
 
     /// A thread's work, until it is over.
-    fn make_all(&self) {
+    fn make_all(self: &Arc<Self>) {
         let mut behind = None;
         while let Some((made, urgency)) = self.next() {
             let ahead = urgency == AHEAD;
@@ -930,6 +991,9 @@ impl Shared {
                 // The game's own threads go before work nobody waits for. What a frame stands still for goes before them.
                 // SAFETY: this thread's own priority.
                 let _ = unsafe { SetThreadPriority(GetCurrentThread(), if ahead { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_ABOVE_NORMAL }) };
+            }
+            if urgency == NOW {
+                self.calls_another();
             }
             self.make_one(&made);
             if urgency != NOW {
@@ -962,9 +1026,65 @@ impl Shared {
         }
     }
 
-    fn make_one(&self, made: &Arc<Made>) {
+    /// Whoever took what a draw waits for, and leaves more of that behind while the picture stands still, calls another thread to help. That one does the
+    /// same, so there are soon as many as there may be: [`Pipelines::helped`] says how many, and what the PC has free when the first one comes. (The
+    /// compiler holds much for each, and only after a while: all that come at once would find room.)
+    fn calls_another(self: &Arc<Self>) {
+        let most = self.helpers.get().copied().unwrap_or(0);
+        if most == 0 {
+            return;
+        }
+        {
+            let mut q = lock(&self.queues);
+            if q.over || !q.picture.stands(frames::so_far(), Instant::now()) || q.now.is_empty() || q.helpers >= most {
+                return;
+            }
+            let Some(memory) = Memory::now() else { return };
+            if q.helpers == 0 {
+                q.room = memory.hands();
+            }
+            if q.helpers >= q.room || memory.hands() == 0 {
+                self.no_room.fetch_add(1, Ordering::AcqRel);
+                self.free_then.store(memory.free >> 20, Ordering::Release);
+                return;
+            }
+            q.helpers += 1;
+            q.most_helpers = q.most_helpers.max(q.helpers);
+        }
+        let shared = self.clone();
+        if let Err(why) = std::thread::Builder::new().name("pipelines, a helper".into()).spawn(move || shared.help()) {
+            tracing::warn!("PC renderer: a thread that helps with pipelines: {why}");
+            self.goes(lock(&self.queues));
+        }
+    }
+
+    /// A helper's work: what draws wait for, as long as the picture stands still and there is memory for it.
+    fn help(self: &Arc<Self>) {
+        loop {
+            let made = {
+                let mut q = lock(&self.queues);
+                let goes_on = !q.over && q.picture.stands(frames::so_far(), Instant::now()) && Memory::now().is_some_and(|memory| memory.hands() > 0);
+                let Some(made) = goes_on.then(|| q.now.pop_front()).flatten() else { return self.goes(q) };
+                made
+            };
+            self.calls_another();
+            if self.make_one(&made) {
+                self.helped.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+    }
+
+    /// A helper goes. (The last one is waited for in the end.)
+    fn goes(&self, mut q: MutexGuard<'_, Queues>) {
+        q.helpers -= 1;
+        drop(q);
+        self.work.notify_all();
+    }
+
+    /// False: somebody else began with it before, or there is nothing to make.
+    fn make_one(&self, made: &Arc<Made>) -> bool {
         let now = made.asked.load(Ordering::Acquire) == NOW;
-        let Some(recipe) = made.recipe.as_ref().filter(|_| made.begin()) else { return };
+        let Some(recipe) = made.recipe.as_ref().filter(|_| made.begin()) else { return false };
         let (began, at_work) = (Instant::now(), AtWork::now());
         // (A panic, whatever it were, must not leave a draw waiting for ever.)
         let make = || recipe.make(&self.device, &self.pack, self.compiled.as_ref(), self.broken.get());
@@ -994,12 +1114,13 @@ impl Shared {
         {
             static SAID: std::sync::Once = std::sync::Once::new();
             SAID.call_once(|| tracing::warn!("PC renderer: {why}; there is too little memory for a pipeline, and such are tried again some seconds later (said once)"));
-            return;
+            return true;
         }
         made.finish(result.map_err(|refusal| refusal.why));
         if there {
             lock(&self.there).push(made.clone());
         }
+        true
     }
 }
 
@@ -1832,6 +1953,47 @@ pub(crate) mod tests {
         assert!(pipelines.get(&with_mask(1000), false).wait(Duration::from_secs(20)).is_some());
         assert!(all.iter().all(|m| m.wait(Duration::from_secs(20)).is_some()));
         assert_eq!(pipelines.stats().made, 201);
+    }
+
+    #[test]
+    fn a_picture_stands_still_only_after_a_while() {
+        let (mut picture, began) = (Picture::default(), Instant::now());
+        let mut stands = |shown, after: u32| picture.stands(shown, began + STILL * after / 4);
+        assert_eq!([(7, 0), (7, 3), (7, 4), (7, 9)].map(|(shown, after)| stands(shown, after)), [false, false, true, true]);
+        // Another one, and that has to stay as long.
+        assert_eq!([(8, 10), (8, 13), (9, 14), (9, 17), (9, 18)].map(|(shown, after)| stands(shown, after)), [false, false, false, false, true]);
+    }
+
+    /// Draws wait for more than one thread can make: others come, no more than may, and go when nothing is left.
+    #[test]
+    fn others_help_while_the_picture_stands_still() {
+        let (Some(device), Some(pack)) = (device(), small_pack("helped")) else { return };
+        if Memory::now().is_none_or(|memory| memory.hands() < 4) {
+            return;
+        }
+        let with_mask = |sample_mask| described(V_TRIANGLE, None, Graphics { sample_mask, ..depth_alone() });
+        let long = Duration::from_secs(20);
+        let work = |most: usize| {
+            let pipelines = Pipelines::new(&device, pack.clone(), 1).unwrap().helped(most);
+            assert!(pipelines.get(&with_mask(1000), false).wait(long).is_some());
+            let quick: Vec<_> = (0..20).map(|n| pipelines.get(&with_mask(2000 + n), false)).collect();
+            assert!(quick.iter().all(|m| m.wait(long).is_some()));
+            let before = pipelines.stats().helped;
+            std::thread::sleep(STILL + Duration::from_millis(50));
+            let all: Vec<_> = (0..400).map(|n| pipelines.get(&with_mask(n), false)).collect();
+            assert!(all.iter().all(|m| m.wait(long).is_some()));
+            let end = Instant::now() + long;
+            while lock(&pipelines.shared.queues).helpers > 0 && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let stats = pipelines.stats();
+            assert_eq!((stats.made, stats.waiting, lock(&pipelines.shared.queues).helpers), (421, 0, 0));
+            (before, stats.helped, stats.most_helpers)
+        };
+        assert_eq!(work(0), (0, 0, 0));
+        // (Another test may show pictures meanwhile, and then nobody comes.)
+        let came = (0..10).map(|_| work(3)).find(|&(_, helped, _)| helped > 0);
+        assert!(came.is_some_and(|(before, _, most)| before == 0 && (1..=3).contains(&most)), "{came:?}");
     }
 
     #[test]

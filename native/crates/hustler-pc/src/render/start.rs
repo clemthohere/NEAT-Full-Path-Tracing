@@ -38,6 +38,8 @@ use crate::system::window;
 const TABLES: u64 = 64 << 20;
 /// Threads that make pipelines.
 const PIPELINE_THREADS: usize = 8;
+/// With those that help while the picture stands still ([`Pipelines::helped`]), so many cores are left to everybody else.
+const LEFT: usize = 2;
 /// Threads that lay out textures which came whole with their resource.
 const LOAD_THREADS: usize = 2;
 /// How long a draw waits for its pipeline before it is left out.
@@ -101,6 +103,13 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
     }
 }
 
+/// How many threads may help to make pipelines while the picture stands still: one for each core that is left. (Two on a core get little more done, and
+/// each takes nearly twice as long for one, but nobody waits for a pipeline for ever.) `LARP_PC_RENDER_HELPERS` is another number.
+fn helpers() -> usize {
+    let asked = std::env::var("LARP_PC_RENDER_HELPERS").ok().and_then(|v| v.trim().parse().ok());
+    asked.unwrap_or_else(|| crate::engine::turns::cores().unwrap_or(0).saturating_sub(PIPELINE_THREADS + LEFT))
+}
+
 /// The pipelines this driver's compiler crashes on, as far as that is known. The log names them.
 pub(super) fn broken(device: &ID3D12Device, folder: Option<&Path>) -> Option<Broken> {
     let broken = Broken::open(folder?, &compiled::card(device).ok()?);
@@ -129,7 +138,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));
     super::hdr::pack_ready(&pack);
     let most = std::env::var("LARP_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref()));
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref())).helped(helpers());
     let space = Arc::new(Space::new(&device)?);
     let textures = Arc::new(Textures::new(&device)?);
     let tables = Arc::new(space.near(TABLES)?);
