@@ -639,6 +639,7 @@ int main(int argc, char** argv)
             tiles++; for (int g = 0; g < 2; g++) { sum[g] += b[g]; bias[g] += a[g] - b[g]; double q = (a[g] - b[g]) / (b[g] + 1e-9); off[g] += (a[g] - b[g]) * (a[g] - b[g]); far_[g] += fabs(q) > .5 ? 1 : 0; }
         }
         printf("arrived +%u: light %.3f, tiles stray %.3f, %.1f %% of them by half; mirror %.3f, %.3f, %.1f %%\n", n, 1 + bias[0] / sum[0], sqrt(off[0] / tiles) / (sum[0] / tiles), 100 * far_[0] / tiles, 1 + bias[1] / std::max(sum[1], 1e-12), sqrt(off[1] / tiles) / std::max(sum[1] / tiles, 1e-12), 100 * far_[1] / tiles);
+        if (n == 0) for (u32 y = 0; y < 6; y++) { for (u32 x = 0; x < 8; x++) { double a = 0, b = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && (i % W) * 8 / W == x && (i / W) * 6 / H == y) { a += lum(had.first[i]); b += lum(sumLit[i]); } if (b > 0) printf(" %.2f (%.3f)", a / b, b * 48 / N); else printf("  --         "); } printf("\n"); }
     }
     { double a = 0, g = 0, v = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { double m = lum(sumLit[i]); a += m; g += lum(sumGleam[i]); v += std::max(sq[i] / frames - m * m, 0.0); n++; } printf("light %.4f noise %.3f mirror %.4f\n", a / n, sqrt(v / n) / (a / n), g / n); }
     // And the reference, if nobody has it yet for this scene.
