@@ -1,1 +1,2 @@
-room | name=quick warm=4 frames=6 truth=4 cells=12
+room | name=each warm=2 frames=4 truth=2 cells=12 each=1 limit=200
+room | name=all warm=2 frames=4 truth=2 cells=12 limit=100 w=160 h=90

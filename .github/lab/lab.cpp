@@ -244,6 +244,8 @@ int main(int argc, char** argv)
     ID3D12RootSignature* root; MUST(dev->CreateRootSignature(0, first.data(), first.size(), IID_PPV_ARGS(&root)));
     std::map<string, ID3D12PipelineState*> states;
     u64 t0 = GetTickCount64();
+    // (A log that is only there when all is over has to say what it hangs at.)
+    if (keys.count("limit")) std::thread([&]() { Sleep(num("limit") * 1000); printf("\nLIMIT, during %s\n", doing); ExitProcess(4); }).detach();
     std::mutex mine;
     auto program = [&](const char* n) {
         vector<char> code = file(programs + "/" + n + ".dxil"), had; string kept = programs + "/" + n + ".made";
@@ -410,7 +412,7 @@ int main(int argc, char** argv)
     bool timed = false;
     auto light = [&]() {
         LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); const char* last = nullptr;
-        auto next = [&](const char* name) { if (!timed) return; run(); QueryPerformanceCounter(&b); if (last) times[last] += double(b.QuadPart - a.QuadPart) / f.QuadPart; last = name; QueryPerformanceCounter(&a); begin(); bind(mode); };
+        auto next = [&](const char* name) { if (!timed) return; run(); if (keys.count("each")) printf("[%s] ", name); doing = name; QueryPerformanceCounter(&b); if (last) times[last] += double(b.QuadPart - a.QuadPart) / f.QuadPart; last = name; QueryPerformanceCounter(&a); begin(); bind(mode); };
         auto one = [&](const char* name, u32 x, u32 y, u32 z) { next(name); go(name, x, y, z); };
         auto counted = [&](const char* name, u32 at) { next(name); turn(orders, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); list->SetPipelineState(states[name]); list->ExecuteIndirect(indirect, 1, orders, at, nullptr, 0); turn(orders, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON); done(); };
         u32 gx = (W + 7) / 8, gy = (H + 7) / 8;
@@ -469,7 +471,7 @@ int main(int argc, char** argv)
     for (u32 k = 0; k < warm + frames; k++)
     {
         tick++; bool moved = shake(); frame(tick, moved || k == 0);
-        timed = k + 4 >= warm + frames; light();
+        timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
