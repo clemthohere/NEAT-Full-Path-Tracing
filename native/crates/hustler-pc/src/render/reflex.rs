@@ -52,7 +52,8 @@
 //! ([`super::skodar::reflex_mode`]), said once, and the tick, submission and present below
 //! drive its sleep and markers through it ([`super::skodar::reflex_sleep`] /
 //! [`super::skodar::reflex_marker`]): the sleep only while the mode is on, the markers
-//! whenever Streamline's Reflex took the mode. The NVAPI path below is untouched while
+//! whenever Streamline's Reflex took the mode. While it is to make frames the mode is on
+//! even where Reflex is off in the settings, for it makes none without. The NVAPI path below is untouched while
 //! Skodar is not in.
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
@@ -235,13 +236,27 @@ pub(super) fn asked_for() -> bool {
 /// Whether the wait before a tick is [`super::tickpace`]'s and not the driver's: while Reflex is asked for, unless NVIDIA's frame generation makes
 /// frames, or the driver's was asked for by name. (Intel's has a wait of its own at the present, where no input is read. This one goes with it.)
 pub(super) fn title_paces() -> bool {
+    asked_for() && super::tickpace::by_title() && !streamline_generates()
+}
+
+/// NVIDIA's frame generation is to make frames.
+pub(super) fn streamline_generates() -> bool {
     use super::skodar;
-    asked_for() && super::tickpace::by_title() && !(skodar::reflex_ready() && skodar::asked() && skodar::wanted_count() > 0)
+    skodar::reflex_ready() && skodar::asked() && skodar::wanted_count() > 0
 }
 
 /// What the driver is told while `mode` is asked for.
 fn drivers(mode: Mode) -> Mode {
-    if title_paces() { Mode::Off } else { mode }
+    told(mode, title_paces(), streamline_generates())
+}
+
+/// `ours`: the wait before a tick is not the driver's. `generates`: [`streamline_generates`], which makes none without Reflex (its status 2 says so).
+fn told(mode: Mode, ours: bool, generates: bool) -> Mode {
+    match mode {
+        _ if ours => Mode::Off,
+        Mode::Off if generates => Mode::On,
+        _ => mode,
+    }
 }
 
 /// A mode that was asked for, and what the driver was told, in one.
@@ -304,7 +319,7 @@ fn give_streamline(mode: Mode) {
     STREAMLINE_GIVEN.store(both(mode, driver), Relaxed);
     STREAMLINE_ACTIVE.store(code == 0, Relaxed);
     if code == 0 {
-        if mode.on() {
+        if mode.on() || driver.on() {
             tracing::info!(mode = mode.name(), driver = driver.name(), "Reflex: on, with Streamline (Skodar) in; {}, and the tick stamps its markers", who(driver));
         }
     } else {
@@ -499,10 +514,10 @@ pub(crate) fn tick_begin() {
     let frame = match backend {
         _ if ours => numbers().next(),
         // (Numbered first: Streamline's sleep is for the frame about to begin, and takes
-        // that frame's token. The sleep only while the mode is on.)
+        // that frame's token. The sleep only while the driver's mode is on.)
         Backend::Streamline => {
             let frame = numbers().next();
-            if wanted().on() {
+            if drivers(wanted()).on() {
                 let _ = super::skodar::reflex_sleep(frame);
             }
             frame
@@ -594,6 +609,14 @@ mod tests {
         seen.dedup();
         assert_eq!(seen.len(), 9);
         assert!(!seen.contains(&u8::MAX));
+    }
+
+    #[test]
+    fn nvidias_frame_generation_has_reflex_on_whatever_is_asked_for() {
+        let all = |ours, generates| [Mode::Off, Mode::On, Mode::Boost].map(|mode| told(mode, ours, generates));
+        assert_eq!(all(false, true), [Mode::On, Mode::On, Mode::Boost]);
+        assert_eq!(all(false, false), [Mode::Off, Mode::On, Mode::Boost]);
+        assert_eq!(all(true, false), [Mode::Off; 3]);
     }
 
     #[test]
