@@ -492,8 +492,17 @@ int main(int argc, char** argv)
 
     { double a = 0, g = 0, v = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { double m = lum(sumLit[i]); a += m; g += lum(sumGleam[i]); v += std::max(sq[i] / frames - m * m, 0.0); n++; } printf("light %.4f noise %.3f mirror %.4f\n", a / n, sqrt(v / n) / (a / n), g / n); }
     // And the reference, if nobody has it yet for this scene.
-    vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}); string kept_ = out + "/" + which + "-truth.bin", keptG = out + "/" + which + "-truthg.bin";
-    if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
+    vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}); string base = keys.count("base") ? which + "-" + keys["base"] : which, kept_ = out + "/" + base + "-truth.bin", keptG = out + "/" + base + "-truthg.bin";
+    if (!num("truth"))
+    {
+        // (No reference: this is what others are compared with, by "base".)
+        string me = out + "/" + which + "-" + (keys.count("name") ? keys["name"] : string("ours"));
+        for (int g = 0; g < 2; g++) { FILE* f = fopen((me + (g ? "-truthg.bin" : "-truth.bin")).c_str(), "wb"); fwrite((g ? sumGleam : sumLit).data(), 12, N, f); fclose(f); }
+        if (!keys.count("base")) { truth = sumLit; truthGleam = sumGleam; }
+    }
+    if (!num("truth") && !keys.count("base")) {}
+    else
+if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
     else
     {
         program("truth"); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
@@ -502,7 +511,7 @@ int main(int argc, char** argv)
         {
             tick++; frame(tick, k == 0);
             begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
-            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); run();
+            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
         }
         fetch(truth, truthGleam); save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
         printf("reference: %u frames %.1f s\n", many, (GetTickCount64() - t0) / 1000.0);

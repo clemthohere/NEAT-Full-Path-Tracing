@@ -53,14 +53,12 @@ jobs:
         run: |
           mkdir .play && cd .play && git init --quiet . && git remote add origin "https://github.com/$GITHUB_REPOSITORY" && git config core.sparseCheckout true && echo ".github/lab/" > .git/info/sparse-checkout
           git fetch --quiet --depth 1 --filter=blob:none origin "$GITHUB_SHA" && git checkout --quiet FETCH_HEAD
-      - name: Make the programs
-        run: ./build/new/lab.exe build/programs room . only=programs < /dev/null
       - name: Play
         env:
           RUN: ${{ matrix.run }}
         run: |
           mkdir pictures; scene="${RUN%%|*}"; scene="${scene// /}"
-          echo "${RUN#*|}" | tr ';' '\n' | while read -r args; do echo "== $scene $args"; timeout 900 ./build/new/lab.exe build/programs "$scene" pictures $args < /dev/null || echo "FAILED $?"; done
+          echo "${RUN#*|}" | tr ';' '\n' | while read -r args; do echo "== $scene $args"; timeout 2000 ./build/new/lab.exe build/programs "$scene" pictures $args < /dev/null || echo "FAILED $?"; done
       - name: Pictures
         if: always()
         run: python .play/.github/lab/png.py pictures

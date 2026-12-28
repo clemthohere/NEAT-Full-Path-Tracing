@@ -1,2 +1,10 @@
-room | name=each warm=2 frames=4 truth=2 cells=12 each=1 limit=200
-room | name=all warm=2 frames=4 truth=2 cells=12 limit=100 w=160 h=90
+street | name=base off=rests truth=0 frames=160 ; name=all off=rests truth=0 base=base warm=90 ; name=rests truth=0 base=base warm=90
+night | name=base off=rests truth=0 frames=160 ; name=all off=rests truth=0 base=base warm=90 ; name=rests truth=0 base=base warm=90
+room | name=base off=rests truth=0 frames=160 ; name=all off=rests truth=0 base=base warm=90 ; name=rests truth=0 base=base warm=90 ; name=raw off=rests,light picture=raw truth=0 base=base warm=90
+evening | name=base off=rests truth=0 frames=160 ; name=all off=rests truth=0 base=base warm=90 ; name=rests truth=0 base=base warm=90
+street | name=all truth=24 w=160 h=90
+night | name=all truth=24 w=160 h=90
+room | name=all truth=24 w=160 h=90
+evening | name=all truth=24 w=160 h=90
+slit | name=after truth=0 frames=32
+gap | name=after truth=0 frames=32

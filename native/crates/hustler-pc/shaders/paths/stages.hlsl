@@ -835,13 +835,14 @@ uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 // nothing is left to do for it.
 // A way of light that ends at something matte that the picture shows is done as well: from there it looks as it does from the camera, with all the light that it
 // has, as fine as the picture and as clean ("remember_matte", rr_decode.hlsl). The light cache knows the same place by one number for a hand's breadth. Not what
-// glows, which has ways of its own, nor what is as bright as a lamp. One in four of them goes on as ever: the cache only keeps what is asked for, and has to know
+// glows, which has ways of its own, nor what is as bright as a lamp. The ways of the cache's own cells as well: what bounces twice and more is clean then too, and so
+// many less of them have to be worked out. One in four of them goes on as ever: the cache only keeps what is asked for, and has to know
 // the place when the camera has turned away.
 bool shownHere(uint i, uint2 ray, inout bool asks)
 {
     uint dice = hash32(i ^ gTick * 0x9e3779b9u);
-    bool mirror = ((ray.x >> 23) & 1u) != 0u;
-    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
+    bool mirror = ((ray.x >> 23) & 1u) != 0u; // (never one of a cell's)
+    if (!SHOWN || (ray.x & KNOWN) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, false);
     mirror = mirror && s.spread < 0.1;
