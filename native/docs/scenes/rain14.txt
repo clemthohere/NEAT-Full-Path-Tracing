@@ -1,0 +1,60 @@
+# Is what stands in the rain by day too light with path tracing? In version 13 a pillar and a door frame under an awning had 1.5 to 1.9 times the light they have
+# without it, a white wall 1.2 to 1.6, and the sky was 1.1 to 1.4 times as light too. Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The world stands still for each set, so only the light differs. NAME as a player has it, NAME-off without path tracing, NAME-truth the reference after 45 seconds.
+#   dry         overcast and dry: the haze takes no part in it. As much as pillar and door are lighter here than in dry-off, so much is what the rays find under an
+#               awning and the title does not, and no fault of the rain's
+#   rain, storm plain rain, then a hurricane. Measured against the sky of their own picture, wall, pillar and door are to be as much lighter than in -off as in dry.
+#               More: the haze lets too much down ("throughHaze", lamps.hlsl). Less than in -truth: the light goes astray on its way
+# The log's "what light meets" has the white wall and the door frame. Then `python native/tools/truth.py --folder FOLDER`.
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 12:00
+set path_tracing normal
+set ask_light 0.087,0.08,0.118,0.167;0.786,0.236,0.99,0.259
+weather overcast
+wait 20
+ready 90
+freeze on
+wait 5
+shot dry
+set path_reference on
+wait 45
+shot dry-truth
+set path_reference off
+set path_tracing off
+wait 8
+shot dry-off
+set path_tracing normal
+freeze off
+weather rain
+wait 20
+ready 90
+freeze on
+wait 5
+shot rain
+set path_reference on
+wait 45
+shot rain-truth
+set path_reference off
+set path_tracing off
+wait 8
+shot rain-off
+set path_tracing normal
+freeze off
+weather hurricane
+wait 25
+ready 90
+freeze on
+wait 5
+shot storm
+set path_reference on
+wait 45
+shot storm-truth
+set path_reference off
+set path_tracing off
+wait 8
+shot storm-off
+set ask_light off
