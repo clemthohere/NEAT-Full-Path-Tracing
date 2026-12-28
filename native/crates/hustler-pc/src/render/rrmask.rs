@@ -60,16 +60,26 @@ const TARGET: &str = "cs_5_1";
 /// Whether pixels far brighter than those around them are kept from the denoiser.
 static SPIKES: AtomicBool = AtomicBool::new(false);
 
-/// A scene's `set bright_mask`: `off` as in play, `on` as the old renderer had it.
+/// Whether the title's own masks count.
+static TITLES: AtomicBool = AtomicBool::new(true);
+
+/// A scene's `set bright_mask`: `off` as in play, `on` as the old renderer had it, `none`: the title's own masks are left out as well.
 pub(crate) fn try_out(value: &str) -> Result<(), String> {
-    let on = match value {
-        "on" => true,
-        "off" => false,
-        _ => return Err("it is on or off".into()),
+    let (spikes, titles) = match value {
+        "on" => (true, true),
+        "off" => (false, true),
+        "none" => (false, false),
+        _ => return Err("it is on, off or none".into()),
     };
-    SPIKES.store(on, Relaxed);
+    SPIKES.store(spikes, Relaxed);
+    TITLES.store(titles, Relaxed);
     tracing::info!("DLSS Ray Reconstruction: bright pixels are kept from the denoiser: {value}");
     Ok(())
+}
+
+/// Whether there is a mask at all.
+pub(crate) fn wanted() -> bool {
+    TITLES.load(Relaxed)
 }
 
 pub(crate) fn keeps_spikes() -> bool {

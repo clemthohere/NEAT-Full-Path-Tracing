@@ -50,7 +50,7 @@
 #   set calm_mirrors on|walls|below|off
 #                               what rough things mirror comes from the rays of the pixels around as well; walls: not on the ground; below: on wet
 #                               ground and varnish by the surface below them (shaders/rr_decode.hlsl, calm_mirrored and mirrors_at)
-#   set bright_mask on|off      pixels far brighter than those around them are kept from Ray Reconstruction, which then shows them raw; off in play
+#   set bright_mask on|off|none pixels far brighter than those around them are kept from Ray Reconstruction, which then shows them raw; off in play
 #   set raw_shadows on|sun|off|leaves-whole
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
 #                               that throw the shadow of their whole triangles

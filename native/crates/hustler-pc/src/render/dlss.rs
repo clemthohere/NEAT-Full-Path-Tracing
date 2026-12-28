@@ -1515,7 +1515,7 @@ fn rr_stuff(input: &Inputs) -> Option<RrStuff> {
             // (The mask is optional: a combiner that is not made, or an
             // output that cannot be made, leaves the bias parameter
             // null rather than Ray Reconstruction itself.)
-            let mask = if (input.reactive.is_some() || input.transparency.is_some()) && super::rrmask::ready() {
+            let mask = if super::rrmask::wanted() && (input.reactive.is_some() || input.transparency.is_some()) && super::rrmask::ready() {
                 super::rrmask::output_for(&device, input.render).ok()
             } else {
                 None

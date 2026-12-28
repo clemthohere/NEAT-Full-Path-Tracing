@@ -1,0 +1,41 @@
+# A far red sign seen edge-on, a line one pixel wide at x 1344 y 96: in rain pieces of it come and go, the same ones every fourth frame, as the shifts of less than
+# a pixel hit or miss it, with path tracing and without. In fog it stands still. (28 December, wet-film and fog-night-film of short.txt.) So in rain Ray
+# Reconstruction does not carry it over from the frames before. One film for each thing that could be why; two minutes and a half with the start.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit   (one shot, with its sheets: the title's two masks at the sign, there and in fog)
+#   sign-rain       as in play
+#   sign-no-mask    without the title's masks, which tell Ray Reconstruction to show a pixel as it is
+#   sign-no-dots    without what holds single bright pixels down (rr_decode.hlsl)
+#   sign-dlss       DLSS without Ray Reconstruction
+#   sign-dry-air    no drops in the air, the ground as wet as before
+#   sign-fog        as it should be
+# To compare: how far the reddest pixel of one row of the sign lies above green and blue, frame by frame. Steady (fog had 29 to 39): that was it.
+clock 22:00
+weather rain
+set wet 1
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 12
+ready 60
+film sign-rain 30
+set bright_mask none
+wait 2
+film sign-no-mask 30
+set bright_mask off
+set dots off
+wait 2
+film sign-no-dots 30
+set dots on
+set ray_reconstruction off
+wait 4
+film sign-dlss 30
+set ray_reconstruction on
+wait 3
+shot sign-rain-shot
+weather sunny
+wait 12
+film sign-dry-air 30
+weather fog
+wait 12
+film sign-fog 30
+shot sign-fog-shot
