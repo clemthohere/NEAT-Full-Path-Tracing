@@ -1,11 +1,13 @@
 # The far red sign of sign.txt with Ray Reconstruction and without path tracing. Its letters are a pixel wide there, and with each picture's shift another part of
 # them is in it: so was what Ray Reconstruction is told of the place, and it let the letters come and go as fast (28 December). Now around what is narrow and
-# glows all pixels are told of the same (rr_decode.hlsl, beside_a_glow). It flickers in spells of about a minute that begin and end by themselves, so one film says
-# nothing: the three take turns six times. Two minutes and a half.
+# glows all pixels are told of the same (rr_decode.hlsl, beside_a_glow), and the place is remembered through the pictures that miss the letters (kept_beside):
+# without that memory, version 14, it still broke up in one start of the view out of four. It flickers in spells of about a minute that begin and end by
+# themselves, so one film says nothing: the three take turns eight times, and every second time the camera stands some centimetres beside where it was, so that the
+# letters lie otherwise on the pixels. Three minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
-#   still-play, -2 to -6     as in play
-#   still-each, -2 to -6     each pixel by its own surface (set rr_inputs glow), as it was
-#   still-none, -2 to -6     nothing told of the surfaces: always calm
+#   still-play, -2 to -8     as in play: none may flicker
+#   still-each, -2 to -8     each pixel by its own surface (set rr_inputs glow), as it was: says whether there is a spell
+#   still-beside, -2 to -8   nothing told of the surfaces around the letters (set rr_inputs beside), the other way to hold them
 #   still-off                no upscaler: how bright and how red the letters are to be
 # To compare: as in sign.txt; and the letters' mean colour over a film with that of still-off.
 clock 22:00
@@ -20,54 +22,75 @@ film still-play 30
 set rr_inputs glow
 wait 3
 film still-each 30
-set rr_inputs guides
+set rr_inputs beside
 wait 3
-film still-none 30
+film still-beside 30
 set rr_inputs all
 wait 3
 film still-play-2 30
 set rr_inputs glow
 wait 3
 film still-each-2 30
-set rr_inputs guides
+set rr_inputs beside
 wait 3
-film still-none-2 30
+film still-beside-2 30
 set rr_inputs all
+camera -652.81 -185.7 3.9 -6 0
 wait 3
 film still-play-3 30
 set rr_inputs glow
 wait 3
 film still-each-3 30
-set rr_inputs guides
+set rr_inputs beside
 wait 3
-film still-none-3 30
+film still-beside-3 30
 set rr_inputs all
 wait 3
 film still-play-4 30
 set rr_inputs glow
 wait 3
 film still-each-4 30
-set rr_inputs guides
+set rr_inputs beside
 wait 3
-film still-none-4 30
+film still-beside-4 30
 set rr_inputs all
+camera -652.94 -185.7 3.9 -6 0
 wait 3
 film still-play-5 30
 set rr_inputs glow
 wait 3
 film still-each-5 30
-set rr_inputs guides
+set rr_inputs beside
 wait 3
-film still-none-5 30
+film still-beside-5 30
 set rr_inputs all
 wait 3
 film still-play-6 30
 set rr_inputs glow
 wait 3
 film still-each-6 30
-set rr_inputs guides
+set rr_inputs beside
 wait 3
-film still-none-6 30
+film still-beside-6 30
+set rr_inputs all
+camera -653.02 -185.7 3.9 -6 0
+wait 3
+film still-play-7 30
+set rr_inputs glow
+wait 3
+film still-each-7 30
+set rr_inputs beside
+wait 3
+film still-beside-7 30
+set rr_inputs all
+wait 3
+film still-play-8 30
+set rr_inputs glow
+wait 3
+film still-each-8 30
+set rr_inputs beside
+wait 3
+film still-beside-8 30
 set rr_inputs all
 set upscaler off
 wait 4

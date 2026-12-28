@@ -884,6 +884,15 @@ there, and 0 everywhere else. Path traced light has a mask of its own and never 
 49 around it to know: now the pass for the blocks (`larp_rr_blocks`) notes for each 8 x 8 pixels whether anything glows in them, and 4 reads tell. `set rr_inputs glow` in a scene leaves both out;
 `docs/scenes/sign-still.txt` films it by turns.
 
+In version 14 one start of the view out of four still had it, the whole film long. The likely reason: all that hung on the single picture. With letters half a pixel wide some
+shifts miss a piece for more than three pixels around, and for that picture its place was told of as it is and the mask was 0 again. On a drawn sign with the
+title's 32 shifts and letters 0.45 of a pixel wide that was so for 48 of 100 pixels and pictures, with 0.9 for 2 of 100. So `kept_beside` remembers the place, 4
+bytes a pixel (`Outputs::glow`), for one round of the shifts and two pictures more (`jitter_phase_count`: 34 pictures at twice the size, 74 at three times):
+the mask stays, and what is told there goes over to anything else by a 32nd a picture (what was told last is still in the outputs). On the drawn sign no pixel is
+let go any more, and the paint that is told changes by 0.001 at the most where it was 0.12. A place that moves loses the memory, 16 pictures for each pixel, so
+nothing trails by more than two or three; so does a light that has gone out, as soon as a picture shows it dark, and everything with a cut of the camera or a
+reset. `set rr_inputs beside` tells nothing at all of the surfaces there, as another way to the same end.
+
 ### The sky after the clock has jumped
 
 The sky has no surface, so Ray Reconstruction is told that nothing is there, and it kept what it had seen: from noon to dusk in one step, wide dark bands of the old
