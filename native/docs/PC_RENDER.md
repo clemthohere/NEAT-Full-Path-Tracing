@@ -1248,6 +1248,18 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
+- **That picture is the finished one** (`shown.rs`, `shaders/shown.hlsl`). What `remember` keeps is one way of light for each pixel, mostly noise, so a mirror
+  showed the noise of the place on top of its own. Behind Ray Reconstruction a pass of ours puts what it made in the place of that, and beside it the whole picture
+  as large as it is (`OFF_SHARP`, 33.5 MB for up to 4K): a mirror showed the picture before it was made larger, 1280 x 720 of 2560 x 1440, and its image was as soft
+  as that. Where all four pixels around a place have it, a mirror takes it from the large one now. Each frame's camera is a part of a pixel beside the finished
+  picture, another one each time. How far says the camera itself: its way through the middle of the picture is square to both sides if it is not. If Ray
+  Reconstruction runs beside the next frame (`LARP_PC_RENDER_OVERLAP=1`) or did not run, what `remember` kept stays. `set path_clean off` in a scene: always.
+- **Ways of light end in it as well**, where it shows something matte (`shownHere`; `remember_matte` in `rr_decode.hlsl` says so by the last bit of how far away the
+  pixel is: rough, no metal, no varnish and no water on it, not at a slant). Such a place looks from everywhere as it does from the camera, so the picture knows its light:
+  all of it, clean, and to the pixel, where the light cache has one number for a hand's breadth. It costs less too, for nobody has to find out what the thing is made of, and
+  no way goes on from there. Not taken: what glows and what is as bright as a lamp, for ways to those go out by themselves; one in four, so that the light cache
+  goes on being asked for the place and knows it when the camera turns away. The log has how many ended so (`lit_by_picture`). `set path_shown off` leaves it out. The
+  reference takes none of its light from there. TO BE SEEN and MEASURED: `docs/scenes/paths-shown.txt`.
   Lamps the last picture did not have, those on a ceiling behind the camera, were dark squares in windows: their glass gives off nothing by itself, the bulb behind
   it shines through. So where a sharp mirror meets a face with a lamp within 35 cm right behind it, and no other face between, that lamp's light comes through the
   face (`lens`). The light it throws is not touched, for there lamps are asked for by themselves.

@@ -1523,6 +1523,12 @@ pub(crate) fn run(list: &ID3D12GraphicsCommandList7, input: &Inputs) -> Result<(
     // shader resource) comes home the way it went out.)
     let back: Vec<Turn> = second.iter().rev().chain(rr_turns.iter().rev()).chain(changes.iter().rev()).map(Turn::back).collect();
     turn(list, &back);
+    if let Some(paths) = stuff.as_ref().and_then(|s| s.paths.as_ref()).filter(|_| evaluated_rr && super::paths::clean()) {
+        // SAFETY: the texture's own pointer, which the recorder's list keeps alive; it is only lent.
+        if let Some(made) = unsafe { ID3D12Resource::from_raw_borrowed(&input.output) } {
+            super::shown::keep(list, made, paths, input.render);
+        }
+    }
     // (The word the reflection programs read goes by whether this dispatch was Ray Reconstruction's.)
     super::rrhit::took(evaluated_rr, input.reset);
     note(input, evaluated_rr);

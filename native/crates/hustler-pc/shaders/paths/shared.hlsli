@@ -260,9 +260,10 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 #define AIR_NEAR 8.0
 uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u; }
 #define AIR_KEPT 120u // frames for which the light of the haze is still taken for what it was
-// What the last picture showed, as the denoiser was given it ("remember", rr_decode.hlsl): 96 bytes (its
-// camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
-// bytes: the light, exposed; how far away its surface is, 0 the sky.
+// What the last picture showed, as the denoiser was given it ("remember", rr_decode.hlsl), or as it made it (shaders/shown.hlsl): 96 bytes (its
+// camera, as OFF_CAM has them; at 64 the width and height of OFF_SHARP, in which frame that was made, and how far the picture's middle lies beside that camera's,
+// both ways of -1 to 1; at 80 its size and in which frame it was made, and how many of this frame's ways of light it answered), then for each pixel 8
+// bytes: the light, exposed; how far away its surface is, 0 the sky, its last bit: it is matte there.
 #define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
 // What glows ("signs", signs.hlsli). First how many spots there are, at 16 which they are (4 bytes each: the number, whose turn it is there above
 // its 12 bits). Then the spots, 256 bytes each: a key, the tick it was last met at, the key of one that comes in its place, whose turn it is; at 16 its
@@ -388,7 +389,9 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // way ends (and thrown), and as the reference finds it (and thrown); what comes from around as the cell has it and as it is found; how many of the cells' places and of
 // the ways' ends the sun gets to; how far the ends lean as they are shaded without "ROUND_MOST" and with it, cosines.
 #define OFF_WHY (OFF_WORST + 96u)
-#define OFF_END (OFF_WHY + 128u)
+// The last picture as large as it was made, 4 bytes a pixel in rows ("SHARP" of render/paths.rs, shaders/shown.hlsl), for mirrors.
+#define OFF_SHARP (OFF_WHY + 128u)
+#define OFF_END (OFF_SHARP + 33554432u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

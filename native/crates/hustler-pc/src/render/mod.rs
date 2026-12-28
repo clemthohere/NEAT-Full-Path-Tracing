@@ -114,6 +114,7 @@ mod sampler_places;
 mod samplers;
 mod sizes;
 pub(crate) mod sharpen;
+mod shown;
 pub(crate) mod skodar;
 pub(crate) mod xess;
 pub(crate) mod slow;

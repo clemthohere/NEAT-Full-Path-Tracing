@@ -116,6 +116,8 @@ fn say(words: &[u32]) {
         looks = word(392),
         // (What mirrors met, and how much of it the last picture showed.)
         mirrored = ?[word(400), word(404)],
+        // (Ways of light that ended where it shows something matte: OFF_SHOWN.)
+        lit_by_picture = word(2544),
         // (Spots of what glows and of what only the picture shows, and how many of the picture's ways went where one is: OFF_CNT.)
         glowing = ?[word(408) & 0xffff, word(408) >> 16, word(412)],
         // (Rays that came through glass; panes that throw the sun about, and how many pixels asked one: OFF_CNT.)

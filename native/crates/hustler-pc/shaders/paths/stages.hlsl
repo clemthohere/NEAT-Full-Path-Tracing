@@ -801,15 +801,28 @@ uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 #ifndef HEAVY
 // Whether the last picture shows what a mirror's ray met: its colour is known then, and
 // nothing is left to do for it.
+// A way of light that ends at something matte that the picture shows is done as well: from there it looks as it does from the camera, with all the light that it
+// has, as fine as the picture and as clean ("remember_matte", rr_decode.hlsl). The light cache knows the same place by one number for a hand's breadth. Not what
+// glows, which has ways of its own, nor what is as bright as a lamp. One in four of them goes on as ever: the cache only keeps what is asked for, and has to know
+// the place when the camera has turned away.
 bool shownHere(uint i, uint2 ray, inout bool asks)
 {
-    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || !((ray.x >> 23) & 1u)) return false;
+    uint dice = hash32(i ^ gTick * 0x9e3779b9u);
+    bool mirror = ((ray.x >> 23) & 1u) != 0u;
+    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, false);
-    if (!h.kind || s.spread >= 0.1) return false;
-    asks = true;
+    mirror = mirror && s.spread < 0.1;
+    if (!h.kind || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
     seedFor(ray, 0x5ee70000u);
     float3 light;
+    [branch] if (!mirror)
+    {
+        if (glowing(headOf(world.Load(hitAt(i) + 8u)) >> 22) || !shownThen(h.position, h.normal, true, light) || !gMatte || spotBright(light) > SPOT_SHOWN) return false;
+        world.Store2(foundAt(i), packFound(light * gGlaze, h.t, h.normal));
+        return true;
+    }
+    asks = true;
     if (!shownThen(h.position, h.normal, false, light)) return false;
     if (SIGNS && spotBright(light) > SPOT_SHOWN)
     {
@@ -827,13 +840,14 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     }
     return true;
 }
-// How many asked it, and how many of them it had an answer for.
+// How many mirrors asked it, how many of them it had an answer for, and how many of light's ways.
 void shownOf(bool asks, bool had)
 {
-    uint2 n = uint2(WaveActiveCountBits(asks), WaveActiveCountBits(had));
-    if (!n.x || !WaveIsFirstLane()) return;
+    uint3 n = uint3(WaveActiveCountBits(asks), WaveActiveCountBits(asks && had), WaveActiveCountBits(!asks && had));
+    if (!any(n) || !WaveIsFirstLane()) return;
     world.InterlockedAdd(OFF_CNT + 16u, n.x);
     world.InterlockedAdd(OFF_CNT + 20u, n.y);
+    world.InterlockedAdd(OFF_SHOWN + 92u, n.z);
 }
 #endif
 #ifdef SORTED

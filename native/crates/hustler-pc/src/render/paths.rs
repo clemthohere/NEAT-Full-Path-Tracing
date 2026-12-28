@@ -79,7 +79,8 @@ impl Size {
         // (And at the end 4 bytes a pixel: the light that stood in its mirror last; 192 for each tile: what glows that its ways go by, and its light there in this frame and the last; 16 a pixel: what its mirror found, 4 which way it faces;
         // what lets light through. Behind it, for the log, how what glows and how our light and the reference's compare.)
         let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own }
+        let sharp = dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, sharp, end: sharp + SHARP * 4 }
     }
 }
 
@@ -104,6 +105,8 @@ pub(crate) struct Areas {
     pub(crate) shown: u64,
     /// The colour of people's hair, and the second layer of what is wet, 4 bytes.
     pub(crate) dye: u64,
+    /// The last picture as large as it was shown, for mirrors, 4 bytes ([`SHARP`] pixels).
+    pub(crate) sharp: u64,
     pub(crate) end: u64,
 }
 
@@ -118,6 +121,8 @@ const SAID: u64 = 64;
 const COMPARED: u64 = 48;
 /// What each of them has of numbers (`PART_SIZE`).
 const COMPARED_SIZE: u64 = 80;
+/// The finished picture is kept as large as it is up to so many pixels, those of 4K: 33.5 MB.
+pub(super) const SHARP: u64 = 1 << 23;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -233,7 +238,7 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1, in sixteenths) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 14] = [
+const PARTS: [(&str, u32, bool, u32); 16] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0x1f << 8, true, 16),
@@ -245,6 +250,10 @@ const PARTS: [(&str, u32, bool, u32); 14] = [
     ("path_wet", 1 << 30, false, 1),
     ("path_glitter", 1 << 29, false, 1),
     ("path_glints", 1 << 13, false, 1),
+    // (Ways of light that end where the last picture shows something matte bring what it shows.)
+    ("path_shown", 1 << 15, false, 1),
+    // (The last picture is what Ray Reconstruction made of it.)
+    ("path_clean", CLEAN, false, 1),
     // (Under cover less light comes from around, by the engine's own rule.)
     ("path_cover", 1 << 21, false, 1),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
@@ -271,7 +280,14 @@ const TINTED: u32 = 1 << 26;
 /// The haze has a finer grid of light, and the engine's lamps shine in it only as far as they get (one of [`PARTS`]).
 const FINE: u32 = 1 << 25;
 
+/// What the last picture shows is kept clean ([`super::shown`]; one of [`PARTS`]).
+const CLEAN: u32 = 1 << 22;
+
 static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
+
+pub(super) fn clean() -> bool {
+    TRIED.load(Relaxed) & CLEAN != 0
+}
 
 pub(super) fn fine() -> bool {
     TRIED.load(Relaxed) & FINE != 0
@@ -900,8 +916,8 @@ mod tests {
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128;
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
+            let sharp = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128;
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.sharp, a.end], [glass, rise, water, shown, dye, sharp, sharp + 4 * 8_388_608]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }

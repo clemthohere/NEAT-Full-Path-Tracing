@@ -26,6 +26,7 @@ cbuffer Settings : register(b0)
 #define HALF_OF_THEM (tune & 2u) // every other pixel rests while it still knows a way
 #define EARLY (tune & 4u)        // before the gather has counted the frame: glass.hlsl
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
+#define SHOWS_LIGHT (tune & 0x8000u) // and light's ways do where it shows something matte ("shownHere")
 #define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 #define AGED (tune & 32u)        // this light rested for a while just before: ticks do not say how old something is
 #define JUMPED (tune & 0x4000u)  // the title's clock was just put on by ten minutes or more
@@ -1610,6 +1611,7 @@ void settings()
     world.Store4(OFF_SPOTS, uint4(0u, 0u, world.Load2(OFF_SPOTS)));
     world.Store2(OFF_SUNS, uint2(0u, world.Load(OFF_SUNS)));
     world.Store(OFF_CNT + 40u, world.Load(OFF_SUNS + 4u)); // (for the log)
+    world.Store(OFF_SHOWN + 92u, 0u); // ("shownOf")
     // How much of the light around changed since the last frame, lamps that
     // blink or a sun that jumps, decides how long light may be remembered.
     uint2 lamps = world.Load2(984);
@@ -1897,6 +1899,7 @@ void notes()
         if (v.x) dump.Store(2448u + sheets++ * 4u, (v.y & 1023u) << 16 | ((v.y >> 16) & 255u) << 8 | (v.x & 255u) | 0x80000000u);
     }
     [loop] for (; sheets < 24u; sheets++) dump.Store(2448u + sheets * 4u, 0u);
+    dump.Store(2544u, world.Load(OFF_SHOWN + 92u)); // (how many of light's ways the last picture answered)
     [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store4(OFF_AMISS + m * 16u, 0u); }
     [loop] for (uint b = 0; b < BARE_N * 4u; b++) { dump.Store4(3648u + b * 16u, world.Load4(OFF_BARE + b * 16u)); world.Store4(OFF_BARE + b * 16u, 0u); }
     [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }

@@ -797,7 +797,7 @@ pub(crate) struct Extra<'a> {
 ///
 /// # Safety
 /// `list` is open and ours.
-unsafe fn wait_for_blocks(list: &ID3D12GraphicsCommandList7) {
+pub(super) unsafe fn wait_for_blocks(list: &ID3D12GraphicsCommandList7) {
     let wait = D3D12_GLOBAL_BARRIER {
         SyncBefore: D3D12_BARRIER_SYNC_COMPUTE_SHADING,
         SyncAfter: D3D12_BARRIER_SYNC_COMPUTE_SHADING,

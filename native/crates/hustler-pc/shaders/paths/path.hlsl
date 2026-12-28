@@ -245,6 +245,7 @@ float3 hazed(float3 d, float away, float3 light, float open = 0.0)
 // picture's depth: what lies a little behind the place counts as well. (The haze between the
 // eye and the place is taken off again: the mirror has another.)
 // "close": only what lies right there counts, for light and no mirror.
+static bool gMatte = false; // all it found last looks the same from everywhere ("remember_matte", rr_decode.hlsl)
 bool shownThen(float3 place, float3 n, bool close, out float3 light)
 {
     light = 0.0;
@@ -260,7 +261,7 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
     if (!(min(rim.x, rim.y) > 0.05 * rnd())) return false;
     float2 at = uv * float2(gFull) - 0.5, f = frac(at);
     int2 base = int2(floor(at));
-    float sum = 0.0, before = 0.03 + 0.004 * z, behind = close ? 0.03 + 0.01 * z : 4.0 + 0.15 * z;
+    float sum = 0.0, matte = 0.0, before = 0.03 + 0.004 * z, behind = close ? 0.03 + 0.01 * z : 4.0 + 0.15 * z;
     [unroll] for (uint i = 0u; i < 4u; i++)
     {
         int2 q = clamp(base + int2(i & 1u, i >> 1), 0, int2(gFull) - 1);
@@ -270,9 +271,26 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
         bool there = and(and(far > 0.0, far <= z + behind), dot(n, (c.x * to.x + c.y * to.y + c.z) * far - p) <= before);
         float w = select(there, ((i & 1u) ? f.x : 1.0 - f.x) * ((i >> 1) ? f.y : 1.0 - f.y), 0.0);
         light += unpack9(had.x) * w; sum += w;
+        matte += select(had.y & 1u, w, 0.0);
     }
+    gMatte = matte >= sum;
     if (!(sum > 0.2)) return false;
-    light /= sum * max(c.exposure, 1e-20);
+    light /= sum;
+    // A mirror shows it as fine as the finished picture is, where all four pixels around the place have it. That picture stands still, while each frame's own
+    // camera is a part of a pixel beside it.
+    uint4 sharp = world.Load4(OFF_SHOWN + 64u);
+    [branch] if (!close && sum > 0.999 && sharp.y == of.z && sharp.x)
+    {
+        uint2 whole = uint2(sharp.x & 65535u, sharp.x >> 16);
+        at = (uv + asfloat(sharp.zw) * float2(0.5, -0.5)) * float2(whole) - 0.5; f = frac(at); base = int2(floor(at));
+        light = 0.0;
+        [unroll] for (uint j = 0u; j < 4u; j++)
+        {
+            uint2 q = uint2(clamp(base + int2(j & 1u, j >> 1), 0, int2(whole) - 1));
+            light += unpack9(world.Load(OFF_SHARP + (q.y * whole.x + q.x) * 4u)) * (((j & 1u) ? f.x : 1.0 - f.x) * ((j >> 1) ? f.y : 1.0 - f.y));
+        }
+    }
+    light /= max(c.exposure, 1e-20);
     float3 left;
     bool misty = airLeft(p / long_, long_, left);
     // (Where the haze hides most of it, what is left when that is taken off is noise, and five times as much of it.)

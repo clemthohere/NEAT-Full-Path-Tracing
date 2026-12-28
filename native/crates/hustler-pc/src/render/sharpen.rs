@@ -173,7 +173,7 @@ unsafe impl Send for Kept {}
 static TEXTURES: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
 
 /// `None`: there is no memory for it. It is at home in `COMMON`, as the recorder's textures are.
-fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Option<ID3D12Resource> {
+pub(super) fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Option<ID3D12Resource> {
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: size[0].into(),

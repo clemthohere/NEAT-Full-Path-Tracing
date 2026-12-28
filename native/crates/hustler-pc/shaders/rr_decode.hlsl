@@ -500,7 +500,16 @@ void remember(uint2 pixel, float3 light)
         paths.Store3(SHOWN_AT + 80u, uint3(width, height, tick));
     }
     uint index = index_of(pixel);
-    paths.Store2(SHOWN_AT + 96u + index * 8u, uint2(pack9(light), paths.Load(FACE_AT + index * 16u)));
+    paths.Store2(SHOWN_AT + 96u + index * 8u, uint2(pack9(light), paths.Load(FACE_AT + index * 16u) & ~1u));
+}
+
+// It shows something matte there, which looks the same from everywhere: ways of light that end at it bring what it shows (paths/stages.hlsl, "shownHere"). Not what
+// has a varnish or water on it, not what is seen at a slant. (The last bit of how far away it is says so.)
+void remember_matte(uint2 pixel, float nov, float rough, float3 specular)
+{
+    uint at = FACE_AT + index_of(pixel) * 16u, front = paths.Load(at);
+    if (front != 0u && (paths.Load(at + 12u) >> 31) == 0u && nov > 0.2 && rough > 0.5 && max(specular.r, max(specular.g, specular.b)) < 0.1)
+        paths.Store(SHOWN_AT + 100u + index_of(pixel) * 8u, front | 1u);
 }
 
 // How far away the mirrored rays of this very pixel ended; FAR for those that left the scene.
@@ -1938,7 +1947,10 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     }
 #ifdef PATHS
     [branch] if (ours && !layer.on)
+    {
+        remember_matte(id.xy, dot(normal, -ray), rough, specular);
         as_traced(id.xy, ray, alb, specular, normal, rough);
+    }
     bool dots = dot_times > 0.0 && !ours;
 #else
     bool dots = dot_times > 0.0;

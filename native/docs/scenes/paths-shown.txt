@@ -1,0 +1,49 @@
+# A street by day, then wet at night, with light that comes from the last picture, as the denoiser made it: 'on' as in play, 'cells' light's ways ask the light cache alone (path_shown off), 'raw'
+# besides mirrors have the last picture as it was before the denoiser and half as large (path_clean off, as in r73), and the reference. Good: 'on' is as light as the reference
+# and has no more grain than 'cells' and 'raw'; windows and car paint are sharper in it than in 'raw'.
+# With LARP_PC_RENDER_TIMES=1 the log has what each costs, and lit_by_picture. Some two minutes.
+empty on
+player hide
+set path_tracing normal
+clock 12:00
+weather sunny
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+ready 20
+wait 5
+shot on-day
+set path_shown off
+wait 5
+shot cells-day
+set path_clean off
+wait 4
+shot raw-day
+set path_clean on
+set path_shown on
+wait 1
+freeze on
+set path_reference on
+wait 10
+shot truth-day
+set path_reference off
+freeze off
+clock 22:00
+weather rain
+set wet 1
+camera -663 -73.7 3.9 -3 0
+ready 20
+wait 5
+shot on-night
+set path_shown off
+wait 5
+shot cells-night
+set path_clean off
+wait 4
+shot raw-night
+set path_clean on
+set path_shown on
+wait 1
+freeze on
+set path_reference on
+wait 10
+shot truth-night
