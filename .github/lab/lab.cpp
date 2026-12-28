@@ -439,8 +439,8 @@ int main(int argc, char** argv)
     auto bind = [&](const u32* w) {
         ID3D12DescriptorHeap* h = heap; list->SetDescriptorHeaps(1, &h); list->SetComputeRootSignature(root); list->SetComputeRoot32BitConstants(0, 8, w, 0);
         u64 as = scene->GetGPUVirtualAddress(), off = offsetBuf->GetGPUVirtualAddress();
-        list->SetComputeRootUnorderedAccessView(1, world->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(2, off); list->SetComputeRootUnorderedAccessView(3, poolBuf->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress());
-        list->SetComputeRootShaderResourceView(5, as); list->SetComputeRootShaderResourceView(6, kindBuf->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(7, as); list->SetComputeRootUnorderedAccessView(8, off); list->SetComputeRootShaderResourceView(9, as);
+        list->SetComputeRootUnorderedAccessView(1, world->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(2, off); list->SetComputeRootShaderResourceView(3, poolBuf->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(5, as); list->SetComputeRootShaderResourceView(6, kindBuf->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(7, as); list->SetComputeRootShaderResourceView(8, off); list->SetComputeRootShaderResourceView(9, as); list->SetComputeRootShaderResourceView(10, world->GetGPUVirtualAddress());
     };
     std::map<string, double> times;
     auto go = [&](const char* name, u32 x, u32 y, u32 z) { list->SetPipelineState(states[name]); list->Dispatch(x, y, z); done(); };
