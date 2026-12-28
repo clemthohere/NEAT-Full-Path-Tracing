@@ -251,8 +251,9 @@ fn every_action_of_the_game_has_a_row_with_the_room_it_has() {
 #[test]
 fn the_programs_own_keys_are_refused() {
     let native = NATIVE_KEYBOARD.replace("\r\n", "\n");
-    let never = part(&native, "const GAME_KEYS: Keys = {", "};");
-    let never = part(never, "if !matches!(vk, 0x10..=0x12 | ", ")").split(" | ").map(|code| bindings::normalize_key(code).unwrap());
+    assert!(part(&native, "const GAME_KEYS: Keys = {", "};").contains("!is_ours(vk)"));
+    let never = part(&native, "const fn is_ours(vk: u8) -> bool {", "\n}\n");
+    let never = part(never, "matches!(vk, ", ")").split(" | ").map(|code| bindings::normalize_key(code).unwrap());
     let never: BTreeSet<u8> = never.map(|code| u8::from_str_radix(&code[2..], 16).unwrap()).collect();
     let text = controls();
     let ours = part(&text, "export const programKeys: Record<string, string> = {", "\n}\n");
