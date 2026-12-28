@@ -246,10 +246,7 @@ impl Recorder {
                 if let Err(why) = done {
                     r.why(&why);
                     // Rays may come to it nevertheless: then there is nothing in it.
-                    if let Some((room, None)) = r.rays.at(job.to)
-                        && room >= r.rays.least
-                        && job.of.count != 0
-                    {
+                    if empty_instead(&job.of, r.rays.at(job.to), r.rays.least) {
                         let _ = self.prepare(&mut batch, &Job { of: Inputs::of_nothing(), to: job.to, again: false, size_to: 0, of_file: false }, None);
                     }
                 }
@@ -755,5 +752,29 @@ impl Batch {
     }
 }
 
+/// Whether a structure with nothing in it is built where this one could not be. Not for one of instances: that would be a structure of triangles
+/// where rays begin, which takes the card down. Whoever names it gets the empty one of instances ([`Recorder::structure_of`]). `there`: the room at the
+/// place and what is built in it; `least`: what one with nothing in it takes.
+fn empty_instead(of: &Inputs, there: Option<(u64, Option<Built>)>, least: u64) -> bool {
+    of.kind != TOP && of.count != 0 && matches!(there, Some((room, None)) if room >= least)
+}
+
 /// (The least a packed buffer is, for a source that says nothing.)
 const _: () = assert!(PACKED_HEAD == 12 && NOWHERE == u32::MAX);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rays that come to a structure that could not be built find nothing, and go on. (Also in place of one of instances there was one of triangles.)
+    #[test]
+    fn only_in_place_of_triangles_is_there_one_with_nothing_in_it() {
+        let (triangles, top) = (Inputs::new(rays::BOTTOM, 0, 3, 0), Inputs::new(TOP, 0, 3, 0));
+        assert!(empty_instead(&triangles, Some((512, None)), 256));
+        assert!(!empty_instead(&top, Some((512, None)), 256));
+        // There is no room, one was built there before, or it was to have nothing in it itself.
+        let before = Built { flags: 0, sum: 1, sizes: [256; 3], small: false, of: [1; 3], file: false };
+        assert!([None, Some((128, None)), Some((512, Some(before)))].into_iter().all(|there| !empty_instead(&triangles, there, 256)));
+        assert!(!empty_instead(&Inputs::of_nothing(), Some((512, None)), 256));
+    }
+}
