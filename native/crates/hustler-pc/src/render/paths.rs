@@ -123,7 +123,7 @@ const HINTS: u64 = 1 << 14;
 /// Places that glow (`shaders/paths/signs.hlsli`).
 const SPOTS: u64 = 1 << 12;
 /// What is kept of them for each place that is known (`NEAR_BYTES` of `shaders/paths/shared.hlsli`).
-const NEAR: u64 = 32 + (24 + 8) * 12;
+const NEAR: u64 = 32 + (24 + 16) * 12 + 16 * 4;
 /// Panes that throw the sun about (`shaders/paths/suns.hlsli`).
 const SUNS: u64 = 512;
 
@@ -875,7 +875,7 @@ mod tests {
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
             let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
-            let dye = near + 16384 * (32 + (24 + 8) * 12);
+            let dye = near + 16384 * (32 + (24 + 16) * 12 + 16 * 4);
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;

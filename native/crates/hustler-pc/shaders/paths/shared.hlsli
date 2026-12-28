@@ -270,13 +270,14 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
 // this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
 // that a way found by chance, how the place mirrors (which way it faces, how rough it is), how much comes of what is promised to its mirror, and a spot that a
-// mirror's way found; at 32 those that give the most there (4 each), then those that stand out the most in its mirror; behind them for each what this frame's ways to it found (the sum of the squares, how many).
+// mirror's way found; at 32 those that give the most there (4 each), then those that stand out the most in its mirror, and how much of each of these the best of
+// the pixels there had lately; behind them for each what this frame's ways to it found (the sum of the squares, how many).
 // What only the last picture knows to be bright, a lamp's glass above all, are spots for mirrors alone: how many is at 4, which they are goes from the end back.
 #define SPOTS 4096u
 #define NEAR_SPOTS 24u
-#define NEAR_SHOWN 8u
+#define NEAR_SHOWN 16u
 #define NEAR_ALL (NEAR_SPOTS + NEAR_SHOWN)
-#define NEAR_BYTES (32u + NEAR_ALL * 12u)
+#define NEAR_BYTES (32u + NEAR_ALL * 12u + NEAR_SHOWN * 4u)
 #define OFF_SPOTS (OFF_SHOWN + 96u + PIXELS * 8u)
 #define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
 uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }

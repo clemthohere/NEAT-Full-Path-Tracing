@@ -159,7 +159,8 @@ uint nearPack(uint which, float worth_, float ways) { return (which & 0x7fffu) |
 bool nearHas(uint e) { return ((e >> 15) & 2047u) != 0u; }
 float nearWorth(uint e) { return exp2(float((e >> 15) & 2047u) / 42.6 - 16.0); }
 uint nearRow(uint hint, uint j) { return nearAt(hint) + 32u + j * 4u; }
-uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + NEAR_ALL * 4u + j * 8u; }
+uint nearBest(uint hint, uint j) { return nearAt(hint) + 32u + (NEAR_ALL + j) * 4u; } // (of those for mirrors: "nearPick")
+uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + (NEAR_ALL + NEAR_SHOWN) * 4u + j * 8u; }
 // How many of all ways go to spots, by what comes from them and what else there is.
 float spotShare(uint hint, float sum)
 {
@@ -189,11 +190,14 @@ bool nearSpot(bool tile, uint hint, uint j, float3 from, out uint e, out Spot s)
 #ifdef TILE_SPOTS
 void tileSpots(uint lane)
 {
-    uint hint = gsSpotHint[lane / NEAR_ALL], e = gsSpotHint[0] == NO_HINT || hint == NO_HINT ? 0u : world.Load(nearRow(hint, lane % NEAR_ALL));
-    gsSpotRow[lane] = e;
-    if (!nearHas(e)) return;
-    uint at = spotAt(e & (SPOTS - 1u));
-    gsSpotAt[lane] = world.Load4(at + 16u); gsSpotIs[lane] = world.Load4(at + 32u); gsSpotLean[lane] = world.Load3(at + 48u);
+    [loop] for (uint i = lane; i < 2u * NEAR_ALL; i += 64u)
+    {
+        uint hint = gsSpotHint[i / NEAR_ALL], e = gsSpotHint[0] == NO_HINT || hint == NO_HINT ? 0u : world.Load(nearRow(hint, i % NEAR_ALL));
+        gsSpotRow[i] = e;
+        if (!nearHas(e)) continue;
+        uint at = spotAt(e & (SPOTS - 1u));
+        gsSpotAt[i] = world.Load4(at + 16u); gsSpotIs[i] = world.Load4(at + 32u); gsSpotLean[i] = world.Load3(at + 48u);
+    }
 }
 #endif
 #ifdef TILE_SPOTS
@@ -536,8 +540,10 @@ void signs(uint spot : SV_DispatchThreadID)
 #define NEAR_LEAST 0.002 // a spot that gives nothing there is asked again now and then: doors open
 #ifdef TILE_SPOTS
 // The same twice: for the light on a place, and for what stands in its mirror. There it is how the last pixel mirrors that said so, a little wider: its neighbours
-// face other ways.
+// face other ways. Each frame that is another one, and wet asphalt faces a little everywhere: so a spot counts for as much as the best of these pixels had of it
+// lately, or each of them would put out what the ones before it had found. (In the same sums on a processor the lists had half of all glitter, and nine tenths now.)
 #define SHOWN_WIDER 0.12
+#define SHOWN_KEEP 0.95
 #define SHOWN_DROPS 0.002 // one that gives less than this part of the best is not kept: each pixel asks all of them
 struct Near { uint own[NEAR_SPOTS]; float gives[NEAR_SPOTS]; uint have, least; float got, tries; };
 float nearGives(bool mirror, Spot s, float worth_, float3 n, Lobe b)
@@ -572,7 +578,9 @@ void nearPick(uint hint, bool mirror, float3 from, float3 n, Lobe b, float comes
         }
         worth_ = max(worth_, NEAR_LEAST * s.worth);
         // (One that was tried and gave nothing makes room for any other.)
-        o.gives[o.have] = ways > 8.0 && worth_ < 4.0 * NEAR_LEAST * s.worth ? 0.0 : nearGives(mirror, s, worth_, n, b);
+        float its = nearGives(mirror, s, worth_, n, b);
+        if (mirror) its = max(its, asfloat(world.Load(nearBest(hint, j))) * SHOWN_KEEP * sqrt(worth_));
+        o.gives[o.have] = ways > 8.0 && worth_ < 4.0 * NEAR_LEAST * s.worth ? 0.0 : its;
         o.own[o.have] = nearPack(e, worth_, ways);
         o.have++;
     }
@@ -580,19 +588,42 @@ void nearPick(uint hint, bool mirror, float3 from, float3 n, Lobe b, float comes
     // (Behind those that glow come those that the picture alone shows, the last first: they are for mirrors only.)
     uint glow_ = min(world.Load(OFF_SPOTS), SPOTS), many = mirror ? min(glow_ + world.Load(OFF_SPOTS + 4u), SPOTS) : glow_, looks = min(many, NEAR_LOOKS);
     uint start = hash32(hint ^ hash32(gTick)), missed = world.Load(nearAt(hint) + (mirror ? 28u : 16u));
-    [loop] for (uint k = missed ? 0u : 1u; k <= looks; k++)
+    // The hint of a box right beside, each frame another: what is found there is mostly there for this one too. (All spots of a street are gone through in half a
+    // second, and a road that comes into view had no gleam for as long.)
+    uint head = world.Load(OFF_HINT + hint * 16u + 8u), side = head >= HINT_NEW ? head & 7u : head >> 29, level_;
+    float3 t, k_; frame(n, t, k_);
+    float2 off = (float2(start & 65535u, start >> 16) / 32768.0 - 1.0) * (6.0 * cellSize(length(from), level_));
+    uint beside = hintAt(from + gCam.position + t * off.x + k_ * off.y, sideWay(side), side, length(from), false);
+    [loop] for (uint k = missed ? 0u : 1u; k <= room + looks; k++)
     {
         // (First the one that a way found by chance: nothing stands before that.)
-        uint row = (start % many + k) % many, which = k == 0u ? missed & 0x7fffu : world.Load(OFF_SPOTS + 16u + (row < glow_ ? row : SPOTS - 1u - (row - glow_)) * 4u);
-        Spot s = spotFrom(which, from);
-        float promise = (k == 0u ? 1.0 : comes) * s.worth, its = nearGives(mirror, s, promise, n, b);
+        uint which = missed & 0x7fffu;
+        float promise = 1.0, ways = 32.0;
+        if (k > room)
+        {
+            uint row = (start % many + k) % many;
+            which = world.Load(OFF_SPOTS + 16u + (row < glow_ ? row : SPOTS - 1u - (row - glow_)) * 4u);
+            promise = comes; ways = 0.0;
+        }
+        Spot s;
+        if (k > 0u && k <= room)
+        {
+            uint e = beside == NO_HINT || beside == hint ? 0u : world.Load(nearRow(beside, first + k - 1u));
+            if (!nearHas(e)) { k = room; continue; }
+            which = e & 0x7fffu; ways = min(float(e >> 26), 8.0);
+            s = spotFrom(which, from);
+            promise = ways > 0.0 ? min(nearWorth(e) / max(s.worth, 1e-20), 1.0) : comes;
+        }
+        else s = spotFrom(which, from);
+        promise *= s.worth;
+        float its = nearGives(mirror, s, promise, n, b);
         // (By a little more, or two that are alike would take turns.)
         if (!(its > 0.0) || (o.have == room && !(its > 1.2 * o.gives[o.least]))) continue;
         bool known = false;
         [loop] for (j = 0u; j < o.have; j++) if (((o.own[j] ^ which) & 0x7fffu) == 0u) { known = true; break; }
         if (known) continue;
         uint to = o.have < room ? o.have++ : o.least;
-        o.own[to] = nearPack(which, promise, k == 0u ? 32.0 : 0.0); o.gives[to] = its;
+        o.own[to] = nearPack(which, promise, ways); o.gives[to] = its;
         leastOf(o, room);
     }
 }
@@ -625,8 +656,8 @@ void signsNear(uint hint : SV_DispatchThreadID)
     world.Store2(nearAt(hint) + 12u, uint2(cameOf(o, comes, sure), 0u));
     uint2 mirror = world.Load2(nearAt(hint) + 20u);
     float rough = f16tof32(mirror.x >> 16);
-    uint row[NEAR_SHOWN];
-    [unroll] for (j = 0u; j < NEAR_SHOWN; j++) row[j] = 0u;
+    uint row[NEAR_SHOWN], most[NEAR_SHOWN];
+    [unroll] for (j = 0u; j < NEAR_SHOWN; j++) row[j] = most[j] = 0u;
     if (rough > 0.0 && rough <= 1.0)
     {
         Pixel s = (Pixel)0;
@@ -643,9 +674,10 @@ void signsNear(uint hint : SV_DispatchThreadID)
         float best = 0.0;
         uint kept = 0u;
         [loop] for (j = 0u; j < o.have; j++) best = max(best, o.gives[j]);
-        [loop] for (j = 0u; j < o.have; j++) if (o.gives[j] > SHOWN_DROPS * best) row[kept++] = o.own[j];
+        [loop] for (j = 0u; j < o.have; j++) if (o.gives[j] > SHOWN_DROPS * best) { row[kept] = o.own[j]; most[kept++] = asuint(o.gives[j] / sqrt(max(nearWorth(o.own[j]), 1e-20))); }
     }
     [unroll] for (j = 0u; j < NEAR_SHOWN / 4u; j++) world.Store4(nearRow(hint, NEAR_SPOTS + 4u * j), uint4(row[4u * j], row[4u * j + 1u], row[4u * j + 2u], row[4u * j + 3u]));
+    [unroll] for (j = 0u; j < NEAR_SHOWN / 4u; j++) world.Store4(nearBest(hint, 4u * j), uint4(most[4u * j], most[4u * j + 1u], most[4u * j + 2u], most[4u * j + 3u]));
     world.Store(nearAt(hint) + 28u, 0u);
 }
 #endif
