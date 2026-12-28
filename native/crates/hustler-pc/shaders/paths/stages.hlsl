@@ -291,6 +291,14 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         before1 = all_ / parts;
     }
     if (!all(isfinite(sun + rest))) return;
+    float pure = pureOf(sun + rest);
+    [branch] if (pureAsked() && purest(48u, pure))
+    {
+        world.Store3(OFF_PURE + 52u, uint3(gTick, asuint(sure), asuint(c.size)));
+        world.Store4(OFF_PURE + 64u, asuint(float4(sun, gCam.exposure)));
+        world.Store4(OFF_PURE + 80u, asuint(float4(rest, gLevel)));
+        world.Store4(OFF_PURE + 96u, asuint(float4(c.p + gCam.position, pure)));
+    }
     // Lately other than for long, by more than chance: a lamp or a door. Less
     // of what was before counts then. What is found now has no say in it yet:
     // a rare bright find would count for more than it stands for.

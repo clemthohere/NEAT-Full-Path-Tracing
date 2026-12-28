@@ -147,6 +147,7 @@ fn say(words: &[u32]) {
     if !amiss.is_empty() {
         tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
     }
+    of_one_colour(words);
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
@@ -237,6 +238,69 @@ fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
     let mut parts = said.split(';');
     let first = one(parts.next()?)?;
     Some([first, parts.next().map_or(Some(first), one)?])
+}
+
+/// The strongest light of nearly one colour alone since the last time: of the lamps, of the light cache and of the haze (`OFF_PURE` of
+/// `shaders/paths/shared.hlsli`, which lies at 3328 here).
+fn of_one_colour(words: &[u32]) {
+    let word = |at: usize| words[(3328 + at) / 4];
+    let real = |at: usize| f32::from_bits(word(at));
+    let three = |at: usize| [real(at), real(at + 4), real(at + 8)];
+    // (Many write at a time, and what one said may lie beside what another did.)
+    let whole = |key: usize, again: usize| word(key) == word(again);
+    if word(0) != 0 {
+        tracing::info!(
+            tick = word(4),
+            strength = real(0),
+            number = word(12),
+            kind = word(8) >> 30,
+            of_a_vehicle = word(8) & 0xC2_0000 != 0,
+            word = format_args!("{:#x}", word(8)),
+            light = ?three(16),
+            size = real(28).max(0.0).sqrt(),
+            at = ?three(32),
+            bounces = real(44),
+            "path tracing: the strongest lamp of one colour, since the last time"
+        );
+    }
+    if word(48) != 0 {
+        tracing::info!(
+            tick = word(52),
+            strength = real(48),
+            // (As the picture shows it, by its usual light.)
+            of_the_usual = real(48) * real(76) / real(92) / std::f32::consts::PI,
+            sure = real(56),
+            cell = real(60),
+            straight = ?three(64),
+            else_ = ?three(80),
+            at = ?three(96),
+            whole = whole(48, 108),
+            "path tracing: the strongest light of one colour on a place, since the last time"
+        );
+    }
+    if word(112) != 0 {
+        let from = ["nothing", "what glows", "what the cache has there", "the sun or a lamp"];
+        tracing::info!(
+            tick = word(120),
+            // (Of the most one way may bring.)
+            of_the_bound = real(112),
+            // (Cells, each time they got light.)
+            above_half = word(116),
+            light = ?three(128),
+            age = real(140),
+            usual = real(156),
+            exposure = real(172),
+            at = ?three(160),
+            way_brought = ?three(144),
+            from = from[(word(124) & 3) as usize],
+            material = word(124) >> 8,
+            ended = ?three(176),
+            whole = whole(112, 188),
+            cache_straight = real(192),
+            cache_else = real(196),
+            "path tracing: the strongest light of one colour in the haze, since the last time"
+        );
+    }
 }
 
 /// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).

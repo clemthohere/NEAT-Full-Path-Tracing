@@ -475,6 +475,22 @@ static float3 gGlows; // what the last place met gives off by itself
 static uint gFlat; // whether that is part of a pane that may throw the sun (1), and mirrors where it was met (2): "mirrorLike"
 static bool gFromPlace = false; // the way comes from a place that asks such panes for the sun
 #ifdef HAZE
+// What brought the most light, for the log (OFF_PURE): its sort, where, and what the cache had there.
+static bool gTells = false;
+static float gToldMost;
+static uint gToldFrom;
+static float3 gToldAt, gToldHad;
+void told(float3 light, uint from, float3 at, Lit had)
+{
+    if (!gTells || !(most(light) > gToldMost)) return;
+    gToldMost = most(light); gToldFrom = from; gToldAt = at;
+    gToldHad = float3(most(max(had.all - had.rest, 0.0)), most(had.rest), length(at));
+}
+#define TOLD(light, from, h, had) told(light, (from) | (gTells ? recordWord((h).record, 0) >> 22 << 8 : 0u), (h).position, had);
+#else
+#define TOLD(light, from, h, had)
+#endif
+#ifdef HAZE
 static bool gSpotless = false; // what glows and is known as a spot has ways of its own to the haze ("mist"): it does not count here
 uint spotHit(Hit h);
 #endif
@@ -493,6 +509,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (gSpotless && FIRST(b) && any(gGlows > 0.0) && spotHit(h) != 0xffffffffu) gGlows = 0.0;
 #endif
     light += through * gGlows;
+    TOLD(through * gGlows, 1u, h, (Lit)0)
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
     // the cells do, it looks itself for the sun and the lamps and goes on.
@@ -521,6 +538,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     if (l.known) light += through * INV_PI * l.all;
+    TOLD(through * INV_PI * l.all, 2u, h, l)
     [branch] if (l.known && gGloss.on)
     {
         // What comes straight is the sun, as much as that can give, and else the lamps. The sun stands there as a highlight, all else is
@@ -565,7 +583,10 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
         glossGlints(s.alpha);
         gWorth += lum(gGloss.f0 * more) * min(0.08 / (gShine * gShine), GLINT_MOST) * gCam.exposure / gLevel;
     }
-    if (!(glossy && gGloss.lit)) light += through * INV_PI * direct<2>(h.position, h.normal, gMirrored ? 2u : 1u, min(close * close, 1.0));
+    float3 straight = 0.0;
+    if (!(glossy && gGloss.lit)) straight = through * INV_PI * direct<2>(h.position, h.normal, gMirrored ? 2u : 1u, min(close * close, 1.0));
+    light += straight;
+    TOLD(straight, 3u, h, (Lit)0)
     if (glossy) light += gGlints * more;
     gShine = 0.0;
     bool shown = gMirrored;
@@ -1285,11 +1306,30 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             to = scatteredWay(normalize(viewRay(pixel)), forward(), way);
             gSpotless = SIGNS != 0u;
         }
+        gTells = pureAsked(); gToldMost = 0.0; gToldFrom = 0u; gToldAt = 0.0; gToldHad = 0.0;
 #endif
         float3 came = follow(viewRay(pixel) * z, to, 0.0, 0.5, first, face) * gCam.exposure;
-        came = bounded(came, 8.0 * gLevel);
+        // (By the strongest of its colours: by how light it is, blue alone got through fourteen times as strong as white, and stood in the haze as a blue wall.)
+        float3 all_ = came;
+        came = all(came >= 0.0) && all(isfinite(came)) ? came * min(1.0, 8.0 * gLevel / max(most(came), 1e-20)) : 0.0;
         float age = min(past.w + 1.0, 12.0);
         now = float4(lerp(past.rgb, came, 1.0 / age), age);
+#ifdef HAZE
+        [branch] if (gTells)
+        {
+            float pure = age >= 4.0 ? pureOf(now.rgb) / (8.0 * gLevel) : 0.0;
+            if (pure > 0.5) { uint n; world.InterlockedAdd(OFF_PURE + 116u, 1u, n); }
+            if (purest(112u, pure))
+            {
+                world.Store2(OFF_PURE + 120u, uint2(gTick, gToldFrom));
+                world.Store4(OFF_PURE + 128u, asuint(now));
+                world.Store4(OFF_PURE + 144u, asuint(float4(all_, gLevel)));
+                world.Store4(OFF_PURE + 160u, asuint(float4(viewRay(pixel) * z + gCam.position, gCam.exposure)));
+                world.Store4(OFF_PURE + 176u, asuint(float4(gToldAt + gCam.position, pure)));
+                world.Store3(OFF_PURE + 192u, asuint(gToldHad));
+            }
+        }
+#endif
     }
     world.Store2(fogCell(id, side), packHalf4(now.rgb, now.w));
 }
