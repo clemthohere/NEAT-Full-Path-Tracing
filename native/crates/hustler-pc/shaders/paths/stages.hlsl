@@ -2299,6 +2299,61 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
     h = f32tof16(lerp(1.0, by, saturate((frames - 1.0) / 4.0)));
     world.Store2(by_, uint2(h.x | h.y << 16, h.z | (frames > 1.0 ? 0x3c000000u : 0u)));
 }
+// The dots in rough mirrors. A lamp in rough wet asphalt is found by few of the ways, and even where the pixels around share theirs ("glitter") some hold ten or a
+// hundred times what the rest have. Ray Reconstruction takes such dots for noise: a wet road at night had 0.6 of its gleam on the screen though the rays had found 0.9, lamps
+// were without their streaks in it, and in one place it gave up and left a black smooth spot. So what a pixel has beyond a few times the mean around goes to all of the same
+// ground, the most to the middle: the light stays the same. The tiles lie elsewhere in each frame, so none of them shows.
+#define DOT_MOST 3.0
+#define DOT_TILE 16
+groupshared uint gsDot, gsDots[6]; // the brightest, and which it is; all of the light, how many, what is beyond (3), all weights
+groupshared float4 gsGround; // the plane it lies in
+[RootSignature(RS)]
+[numthreads(DOT_TILE, DOT_TILE, 1)]
+void dots(uint3 id : SV_DispatchThreadID, uint3 in_ : SV_GroupThreadID, uint lane : SV_GroupIndex)
+{
+    header();
+    if (gFull.x * gFull.y > PIXELS) return;
+    uint turn = hash32(gTick * 0x9e3779b9u), i;
+    int2 q = int2(id.xy) + int2(turn & 15u, (turn >> 4) & 15u) - 15;
+    bool mine = all(q >= 0) && all(q < int2(gFull));
+    uint index = mine ? uint(q.y) * gFull.x + uint(q.x) : 0u;
+    mine = mine && (world.Load(glitterAt(index) + 12u) & GLITTER_IS);
+    float4 gleam = 0.0;
+    [branch] if (mine) gleam = unpackHalf4(world.Load2(OFF_GLOW + index * 8u));
+    float bright = lum(gleam.rgb);
+    mine = mine && bright >= 0.0 && isfinite(bright);
+    if (lane == 0u) { gsDot = 0u; gsGround = 0.0; }
+    if (lane < 6u) gsDots[lane] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint top = WaveActiveMax(mine ? f32tof16(min(bright, 65000.0)) << 8 | lane : 0u);
+    if (top && WaveIsFirstLane()) InterlockedMax(gsDot, top);
+    GroupMemoryBarrierWithGroupSync();
+    float most = f16tof32(gsDot >> 8);
+    if (!(most > 1e-6)) return;
+    float3 p = 0.0;
+    [branch] if (mine)
+    {
+        p = viewRay(uint2(q)) * depthOf(q);
+        if (lane == (gsDot & 255u)) { float rough; float3 n = planeAt(index, rough); gsGround = float4(n, dot(n, p)); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    mine = mine && abs(dot(gsGround.xyz, p) - gsGround.w) <= 0.03 + 0.01 * length(p);
+    uint2 off = min(in_.xy, DOT_TILE - 1u - in_.xy) + 1u;
+    uint weight = off.x * off.y;
+    uint3 sum = uint3(WaveActiveSum(mine ? min(bright / most, 1.0) : 0.0) * 8388608.0, WaveActiveCountBits(mine), WaveActiveSum(mine ? weight : 0u));
+    if (WaveIsFirstLane()) { InterlockedAdd(gsDots[0], sum.x); InterlockedAdd(gsDots[1], sum.y); InterlockedAdd(gsDots[5], sum.z); }
+    GroupMemoryBarrierWithGroupSync();
+    if (gsDots[1] < 16u) return;
+    float limit = DOT_MOST * float(gsDots[0]) / (8388608.0 * float(gsDots[1])); // of the brightest
+    if (limit >= 1.0) return;
+    float over = mine ? max(bright - limit * most, 0.0) : 0.0;
+    uint3 beyond_ = uint3(WaveActiveSum(gleam.rgb * (over / max(bright * most, 1e-20))) * 1048576.0);
+    if (WaveIsFirstLane()) [unroll] for (i = 0u; i < 3u; i++) InterlockedAdd(gsDots[2u + i], beyond_[i]);
+    GroupMemoryBarrierWithGroupSync();
+    if (!mine) return;
+    gleam.rgb = gleam.rgb * (1.0 - over / max(bright, 1e-20)) + float3(gsDots[2], gsDots[3], gsDots[4]) * (most * float(weight) / (1048576.0 * float(gsDots[5])));
+    if (all(isfinite(gleam))) world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam.rgb, gleam.w));
+}
 // From one tile to the next without a step.
 groupshared float4 gsBy[9]; // by how much; whether it is known
 groupshared float3 gsTile[9]; // where it is, seen from here

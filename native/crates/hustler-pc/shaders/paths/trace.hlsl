@@ -31,8 +31,9 @@ cbuffer Settings : register(b0)
 // What a scene can switch off, to compare ("PARTS" of render/paths.rs):
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
-#define SHADE (float((tune >> 8) & 255u) / 255.0)   // how much bounced light the shade outdoors gets, 1 as it is
-#define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but on persons
+#define SHADE (float((tune >> 8) & 31u) / 16.0)   // how much bounced light the shade outdoors gets, 1 as it is
+// (Bit 13: the lone dots in rough mirrors are shared out among the pixels around, "dots". Without it that program does not run.)
+#define NARROW (float((tune >> 16) & 31u) / 16.0) // how much the title's own measure of narrow places counts, but on persons
 #define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it

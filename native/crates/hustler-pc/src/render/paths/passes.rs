@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::{self, Sorted, Which};
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World};
+use super::{CELLS, CELLS_LIT, DOTS, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World};
 use crate::d3d::err;
 use crate::render::compiled::{self, NAMELESS, Name};
 use crate::render::micromaps;
@@ -86,6 +86,7 @@ programs! {
     Flesh "flesh" None,
     EvenFind "evenFind" None,
     Even "even" None,
+    Dots "dots" None,
     Skin "skin" None,
     Fog "fog" None,
     Mist "mist" None,
@@ -651,9 +652,13 @@ impl<'a> Run<'a> {
                 self.go(Program::Ask, [2, 1, 1]);
                 self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
             }
-            // (Skin is people's, who are left out of the other two.)
+            // (Skin is people's, who are left out of the other two. The dots are in what is mirrored, which none of them has to do with.)
             (self.mark)("paths: skin, even");
             self.beside(Program::Skin, [self.full[0], self.full[1], 1]);
+            if self.words[7] & DOTS != 0 {
+                // (Its tiles are 16 pixels wide and begin up to 15 before the picture.)
+                self.beside(Program::Dots, [(self.full[0] * 8 + 30) / 16, (self.full[1] * 8 + 30) / 16, 1]);
+            }
             self.picture(Program::EvenFind);
             self.picture(Program::Even);
             if let (Some(sums), Some(Some(truth))) = (super::reference(self.world), self.own.truth.get()) {

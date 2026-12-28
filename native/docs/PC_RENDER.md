@@ -1093,7 +1093,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 89 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
+noasden (`shaders/paths`, `compile.ps1` compiles them; 90 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
 in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
@@ -1283,6 +1283,12 @@ came from, and a cache of light by place.
   0.7 ms by day and 1.4 ms on a wet night (`cost15`, 28 December) for at most a quarter less noise. On the card that first one also took the light away: what the ways
   of a film of water found was not written down (they carry another number than those of the ground below), only that there had been a way. A wet road had 0.11 of the
   reference's light with it and 0.36 without, in thin broken lines, and by day squares stood on it where some tiles shared and others did not. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
+  *What is left of the dots is shared out* (`dots` in `stages.hlsl`, `path_dots` in a scene). The log of that road said 0.91 of the reference's gleam and the screen
+  showed 0.6 of it: lamps had no streaks in it where the reference has them, and right of the middle stood a black smooth spot without the road's grain (`cost15b`,
+  28 December, with the sharing above and without it), for there Ray Reconstruction had given up. So in tiles of 16 x 16 pixels, elsewhere in each frame, what a pixel's
+  mirror has beyond three times the mean goes to all of the same ground, the most to the middle of the tile. Only rough mirrors do so (`GLITTER_LEAST`), which blur about
+  as much. On a processor a mean of logarithms, as a denoiser's, keeps 0.81 of the light where one pixel in seventy has most of it, and kept 0.31; with tiles of 8 x 8
+  it was 0.69. The mean itself stays the same. TO BE SEEN: the road on the card.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
@@ -1420,7 +1426,8 @@ came from, and a cache of light by place.
   what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
   light.)
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_fine`, `path_glitter`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
+  `path_alike`, `path_fine`, `path_glitter`, `path_dots`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
+  layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.

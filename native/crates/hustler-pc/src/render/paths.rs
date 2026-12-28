@@ -232,18 +232,19 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 }
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
-/// are a share (0 to 1) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 12] = [
+/// are a share (0 to 1, in sixteenths) and not on or off, and what they are for the player.
+const PARTS: [(&str, u32, bool, u32); 13] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
-    ("path_shade", 0xff << 8, true, 255),
-    ("path_narrow", 0xff << 16, true, 64),
+    ("path_shade", 0x1f << 8, true, 16),
+    ("path_narrow", 0x1f << 16, true, 4),
     ("path_through", THROUGH, false, 1),
     ("path_fine", FINE, false, 1),
     ("path_tinted", TINTED, false, 1),
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
     ("path_glitter", 1 << 29, false, 1),
+    ("path_dots", DOTS, false, 1),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
     ("path_air", 1 << 28, false, 0),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
@@ -264,6 +265,9 @@ const THROUGH: u32 = 1 << 24;
 
 /// Glass colours the light that comes through it, and throws the sun about (one of [`PARTS`]).
 const TINTED: u32 = 1 << 26;
+
+/// The lone dots in rough mirrors are shared out among the pixels around (one of [`PARTS`]).
+const DOTS: u32 = 1 << 13;
 
 /// The haze has a finer grid of light, and the engine's lamps shine in it only as far as they get (one of [`PARTS`]).
 const FINE: u32 = 1 << 25;
@@ -354,7 +358,7 @@ pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>>
     let &(_, bits, share, usual) = PARTS.iter().find(|p| p.0 == key)?;
     let n = match value {
         "usual" => Some(usual),
-        _ if share => value.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v)).map(|v| (v * 255.0).round() as u32),
+        _ if share => value.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v)).map(|v| (v * 16.0).round() as u32),
         _ => asks(value).map(u32::from),
     };
     Some(n.map(|n| (bits, n << bits.trailing_zeros())).ok_or_else(|| format!("it is {} or usual", if share { "0 to 1" } else { "on, off" })))
@@ -953,9 +957,9 @@ mod tests {
         for (key, bits, share, _) in PARTS {
             assert_eq!(all & bits, 0, "{key}");
             all |= bits;
-            assert_eq!(bits.count_ones(), if share { 8 } else { 1 }, "{key}");
+            assert_eq!(bits.count_ones(), if share { 5 } else { 1 }, "{key}");
         }
-        assert_eq!(part("path_shade", "0.75").unwrap().unwrap(), (0xff00, 191 << 8));
+        assert_eq!(part("path_shade", "0.75").unwrap().unwrap(), (0x1f00, 12 << 8));
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
         // (Nobody plays with the paint on.)
         assert_eq!((part("path_layers", "on").unwrap().unwrap(), part("path_layers", "usual").unwrap().unwrap()), ((1 << 31, 1 << 31), (1 << 31, 0)));
