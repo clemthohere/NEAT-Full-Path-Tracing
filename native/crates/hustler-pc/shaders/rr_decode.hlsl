@@ -93,7 +93,12 @@ RWTexture2D<float> quick_out : register(u6);
 RWTexture2D<float4> blocks_light : register(u8);
 RWTexture2D<uint2> blocks_place : register(u9);
 // What stays of the last picture around what glows (kept_beside): Beside's held and share, for how many more pictures, and how steady its light is.
+#ifdef PATHS
+// What goes back into the finished picture (sparks.hlsl): by how much more or less than ground without grain each stone mirrors, and that ground's part of the picture.
+RWTexture2D<uint2> sparks_out : register(u10);
+#else
 RWTexture2D<float4> glow_kept : register(u10);
+#endif
 
 #ifdef PATHS
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
@@ -488,6 +493,11 @@ uint pack9(float3 rgb)
     uint e = (asuint(m) + 125845504u) & 2139095040u;
     float b = asfloat(e);
     return ((e << 4) + 268435456u) | (asuint(b + c.z) << 18) | ((asuint(b + c.y) & 511u) << 9) | (asuint(b + c.x) & 511u);
+}
+
+float3 unpack9(uint v)
+{
+    return float3(v & 511u, (v >> 9) & 511u, (v >> 18) & 511u) * exp2(float(v >> 27) - 24.0);
 }
 
 void remember(uint2 pixel, float3 light)
@@ -1836,6 +1846,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 #ifdef PATHS
     bool ours = traced();
     quick_out[id.xy] = float((paths_say >> 16) & 255u) / 255.0;
+    sparks_out[id.xy] = 0u;
     [branch] if (ours)
     {
         float3 left = drowned(id.xy, clean);
@@ -2005,6 +2016,12 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 #ifdef PATHS
     [branch] if (!ours)
         color_out[id.xy] = float4(shown, 1.0);
+    [branch] if (ours && !layer.on)
+    {
+        uint2 sparks = paths.Load2(SPARKS_AT + index_of(id.xy) * 8u);
+        [branch] if (sparks.y != 0u)
+            sparks_out[id.xy] = uint2(sparks.x, pack9(unpack9(sparks.y) * share));
+    }
 #else
     color_out[id.xy] = float4(steady_light(shown, before, eases, beside), 1.0);
 #endif

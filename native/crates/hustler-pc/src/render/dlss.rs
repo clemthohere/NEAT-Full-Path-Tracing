@@ -1544,6 +1544,9 @@ pub(crate) fn run(list: &ID3D12GraphicsCommandList7, input: &Inputs) -> Result<(
             super::shown::keep(list, made, paths, input.render);
         }
     }
+    if evaluated_rr {
+        sparks_back(list, input, stuff.as_ref());
+    }
     // (The word the reflection programs read goes by whether this dispatch was Ray Reconstruction's.)
     super::rrhit::took(evaluated_rr, input.reset);
     note(input, evaluated_rr);
@@ -1555,6 +1558,22 @@ pub(crate) fn run(list: &ID3D12GraphicsCommandList7, input: &Inputs) -> Result<(
         }
     }
     done
+}
+
+/// The grain of ground goes into what Ray Reconstruction made in this list, while the light is path traced. Everything is at home.
+fn sparks_back(list: &ID3D12GraphicsCommandList7, input: &Inputs, stuff: Option<&RrStuff>) {
+    let Some(stuff) = stuff.filter(|s| s.paths.is_some()) else { return };
+    // SAFETY: the textures' own pointers, which the recorder's list keeps alive; they are only lent.
+    if let (Some(vectors), Some(made)) = unsafe { (ID3D12Resource::from_raw_borrowed(&input.vectors), ID3D12Resource::from_raw_borrowed(&input.output)) } {
+        let view = super::sparks::View {
+            size: input.render,
+            scale: input.mv_scale,
+            shift: input.jitter,
+            phases: jitter_phase_count(input.render[0], input.upscale[0]).unsigned_abs(),
+            reset: input.reset,
+        };
+        super::sparks::back(list, &stuff.decoded.glow, vectors, made, &view);
+    }
 }
 
 /// What an attempt needs beyond the common pictures; `None`, said once: it is not to be had.
@@ -1752,6 +1771,9 @@ pub(super) fn evaluates(list: &ID3D12GraphicsCommandList7, input: &Inputs, Halfw
     turn(list, &turns);
     let done = evaluate_rr(list, ngx, input, rr_raw_route(), guides, &stuff, bound);
     turn(list, &turns.iter().rev().map(Turn::back).collect::<Vec<_>>());
+    if done.is_ok() {
+        sparks_back(list, input, Some(&stuff));
+    }
     super::rrhit::took(done.is_ok(), input.reset);
     note(input, done.is_ok());
     IN_A_ROW.store(if done.is_ok() { IN_A_ROW.load(Relaxed) + 1 } else { 0 }, Relaxed);

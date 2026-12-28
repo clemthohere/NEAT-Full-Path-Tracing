@@ -1,0 +1,359 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+//! The grain of ground while Ray Reconstruction makes the picture: what each stone of a wet street mirrors goes into what it made.
+//!
+//! Asphalt in the rain mirrors a lamp as glitter: one stone in ten leans so that it has the lamp in it, and has ten times the light. Those dots are real, two pictures
+//! of a reference have them at the same stones, and a photograph of a wet street at night is full of them. But a picture that is to be made larger is shifted by another
+//! part of a pixel in each frame and hits another stone, so they come and go in it as noise does. Ray Reconstruction took them for that: it left a smooth red patch where
+//! a red light stands in the road, with half of its light.
+//!
+//! So the path tracer gives it what ground without grain would mirror, and beside that how many times as much each pixel's own stone has (`grained` of
+//! `shaders/paths/stages.hlsl`). The pass before Ray Reconstruction says how much of the picture that is (`sparks_out` of `shaders/rr_decode.hlsl`), and here it comes back
+//! into the finished one ([`back`], `shaders/sparks.hlsl`): times the mean over the frames, as fine as that picture is. On the mean that is 1, so no light is lost and none
+//! is added. What mirrors and bounced light take from the last picture was kept before ([`super::shown`]): they see the ground without grain.
+//!
+//! Until the program is made, and where Ray Reconstruction does not run, the ground in the picture has its grain itself ([`wanted`]).
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+use windows::Win32::Graphics::Direct3D::ID3DBlob;
+use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::core::Interface as _;
+
+use super::dlss::{self, srv_turn, turn, uav_turn};
+use super::hlsl;
+use super::rrdecode::{Kept, RecordError, texture, wait_for_blocks};
+use crate::d3d::err;
+
+/// A side of the square of pixels a thread group works on, and of a tile that has it written down when its grain was.
+const GROUP: u32 = 8;
+/// One view is read, the others are written; so many sets of them in turn, more than there are frames under way.
+const VIEWS: u32 = 7;
+const SETS: u32 = 16;
+/// The name of its entry: a compiled program is known by that ([`hlsl::compile`]).
+const NAME: &str = "sparks_back";
+/// So many of the engine's frames after the last picture that had it put back the path tracer goes on to leave the grain out.
+const LASTS: u64 = 3;
+/// So many times the round of the picture's shifts the mean goes over while nothing moves.
+const ROUNDS: u32 = 3;
+
+/// How the finished picture comes from the one that Ray Reconstruction was given.
+pub(super) struct View {
+    /// The size of that one,
+    pub(super) size: [u32; 2],
+    /// from a motion vector to its pixels,
+    pub(super) scale: [f32; 2],
+    /// by how much it is shifted, in its pixels, and after how many frames that begins again.
+    pub(super) shift: [f32; 2],
+    pub(super) phases: u32,
+    /// Nothing is as it was in the last one.
+    pub(super) reset: bool,
+}
+
+/// The constants of the source.
+type Words = [u32; 10];
+
+/// Of a size of the finished picture, in unordered access for good: by how much more or less light its pixels have for their grain, in this frame and the last, and when
+/// that was written.
+#[derive(Clone)]
+struct Ours {
+    grain: [ID3D12Resource; 2],
+    tiles: [ID3D12Resource; 2],
+}
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Ours {}
+
+impl Ours {
+    fn new(device: &ID3D12Device, size: [u32; 2]) -> Result<Ours, RecordError> {
+        let new = |size| texture(device, size, DXGI_FORMAT_R32_UINT, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+        let tiles = size.map(|n| n.div_ceil(GROUP));
+        Ok(Ours { grain: [new(size)?, new(size)?], tiles: [new(tiles)?, new(tiles)?] })
+    }
+}
+
+fn ours(device: &ID3D12Device, size: [u32; 2]) -> Option<Ours> {
+    static KEPT: Mutex<Kept<[u32; 2], Ours>> = Mutex::new(Kept::new());
+    let now = super::frames::now();
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(ours) = kept.of(size, now) {
+        return Some(ours);
+    }
+    let made = Ours::new(device, size).inspect_err(|why| tracing::warn!(why = why.why(), "path tracing: no room for the grain of the ground")).ok()?;
+    Some(kept.keep(size, made, now))
+}
+
+struct Pass {
+    root: ID3D12RootSignature,
+    program: ID3D12PipelineState,
+    views: ID3D12DescriptorHeap,
+    next: AtomicU32,
+}
+// SAFETY: D3D12 objects are free-threaded.
+unsafe impl Send for Pass {}
+// SAFETY: as above.
+unsafe impl Sync for Pass {}
+
+/// The program, if it is made. The first call has a thread make it.
+fn pass() -> Option<&'static Pass> {
+    static MADE: OnceLock<Option<Pass>> = OnceLock::new();
+    static BEGUN: AtomicBool = AtomicBool::new(false);
+    if !BEGUN.load(Relaxed) && !BEGUN.swap(true, Relaxed) {
+        let make = || {
+            let made = super::card::get().ok_or("there is no device".to_owned()).and_then(|card| Pass::new(&card.device));
+            let _ = MADE.set(made.inspect_err(|why| tracing::warn!(why, "path tracing: Ray Reconstruction takes the grain of wet ground for noise in this run")).ok());
+        };
+        let _ = std::thread::Builder::new().name("sparks".into()).spawn(make);
+    }
+    MADE.get()?.as_ref()
+}
+
+/// The engine's frame in which it was last put back; 0: it never was.
+static BACK: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the path tracer is to leave the grain out of the picture, for it is put back.
+pub(super) fn wanted() -> bool {
+    let last = BACK.load(Relaxed);
+    last != 0 && super::frames::now() <= last + LASTS
+}
+
+/// The format to view a picture of light in that shaders write.
+fn light(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+    matches!(format, DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R16G16B16A16_TYPELESS).then_some(DXGI_FORMAT_R16G16B16A16_FLOAT)
+}
+
+/// The same for the motion vectors, which are only read.
+fn motion(format: DXGI_FORMAT) -> DXGI_FORMAT {
+    match format {
+        DXGI_FORMAT_R16G16_TYPELESS => DXGI_FORMAT_R16G16_FLOAT,
+        DXGI_FORMAT_R32G32_TYPELESS => DXGI_FORMAT_R32G32_FLOAT,
+        DXGI_FORMAT_R16G16B16A16_TYPELESS => DXGI_FORMAT_R16G16B16A16_FLOAT,
+        other => other,
+    }
+}
+
+impl Pass {
+    fn new(device: &ID3D12Device) -> Result<Pass, String> {
+        let code = hlsl::compile(include_str!("../../shaders/sparks.hlsl"), NAME, "cs_5_1")?;
+        let range = |kind, count, at| D3D12_DESCRIPTOR_RANGE { RangeType: kind, NumDescriptors: count, OffsetInDescriptorsFromTableStart: at, ..Default::default() };
+        let ranges = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0), range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, VIEWS - 1, 1)];
+        let parameters = [
+            D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: size_of::<Words>() as u32 / 4, ..Default::default() } },
+                ..Default::default()
+            },
+            D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: ranges.len() as u32, pDescriptorRanges: ranges.as_ptr() },
+                },
+                ..Default::default()
+            },
+        ];
+        let desc = D3D12_ROOT_SIGNATURE_DESC { NumParameters: parameters.len() as u32, pParameters: parameters.as_ptr(), ..Default::default() };
+        // SAFETY: descriptions that live for the calls, a program of ours.
+        unsafe {
+            let mut blob: Option<ID3DBlob> = None;
+            D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None).map_err(err("the grain's root signature"))?;
+            let blob = blob.ok_or("the grain's root signature: nothing came")?;
+            let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).map_err(err("the grain's root signature"))?;
+            let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::ManuallyDrop::new(Some(root.clone())),
+                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                ..Default::default()
+            };
+            let program = device.CreateComputePipelineState(&desc).map_err(err("the grain's program"));
+            std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
+            let heap = D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                NumDescriptors: VIEWS * SETS,
+                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                NodeMask: 0,
+            };
+            let views = device.CreateDescriptorHeap(&heap).map_err(err("the grain's views"))?;
+            Ok(Pass { root, program: program?, views, next: AtomicU32::new(0) })
+        }
+    }
+
+    /// Records it. `sparks` is in unordered access for good, as [`Ours`] is; the vectors and `made` are at home before and after. `tick`: of this one, 1 more than in the
+    /// last frame if that is what was before.
+    ///
+    /// # Safety
+    /// An open list; textures that live until it has run. The list's heap, root signature and program are ours then.
+    #[allow(clippy::too_many_arguments, reason = "one dispatch's inputs")]
+    unsafe fn record(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, vectors: &ID3D12Resource, made: &ID3D12Resource, ours: &Ours, view: &View, tick: u32) {
+        let turns = [srv_turn(vectors.as_raw(), true), uav_turn(made.as_raw(), true)];
+        turn(list, &turns);
+        // SAFETY: the caller's; a set of views that no frame under way reads.
+        unsafe {
+            let (of, moves) = (made.GetDesc(), motion(vectors.GetDesc().Format));
+            let whole = [of.Width as u32, of.Height];
+            let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            let at = self.next.fetch_add(1, Relaxed) % SETS * VIEWS * step;
+            let cpu = |n: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.views.GetCPUDescriptorHandleForHeapStart().ptr + (at + n * step) as usize };
+            let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: moves,
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
+                Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
+            };
+            device.CreateShaderResourceView(vectors, Some(&read), cpu(0));
+            let (now, last) = ((tick & 1) as usize, (tick & 1 ^ 1) as usize);
+            let written = [
+                (sparks, DXGI_FORMAT_R32G32_UINT),
+                (made, DXGI_FORMAT_R16G16B16A16_FLOAT),
+                (&ours.grain[last], DXGI_FORMAT_R32_UINT),
+                (&ours.grain[now], DXGI_FORMAT_R32_UINT),
+                (&ours.tiles[last], DXGI_FORMAT_R32_UINT),
+                (&ours.tiles[now], DXGI_FORMAT_R32_UINT),
+            ];
+            for (n, (texture, format)) in (1..).zip(written) {
+                let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC { Format: format, ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D, ..Default::default() };
+                device.CreateUnorderedAccessView(texture, None::<&ID3D12Resource>, Some(&desc), cpu(n));
+            }
+            let still = (view.phases.max(1) * ROUNDS) as f32;
+            let [w, h] = view.size;
+            let words: Words = [w, h, whole[0], whole[1], view.scale[0].to_bits(), view.scale[1].to_bits(), view.shift[0].to_bits(), view.shift[1].to_bits(), tick, still.to_bits()];
+            list.SetDescriptorHeaps(&[Some(self.views.clone())]);
+            list.SetComputeRootSignature(&self.root);
+            list.SetPipelineState(&self.program);
+            list.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+            list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.views.GetGPUDescriptorHandleForHeapStart().ptr + u64::from(at) });
+            // (The pass before Ray Reconstruction wrote the grain, and the last picture's what was kept.)
+            wait_for_blocks(list);
+            list.Dispatch(whole[0].div_ceil(GROUP), whole[1].div_ceil(GROUP), 1);
+            wait_for_blocks(list);
+        }
+        turn(list, &turns.iter().map(dlss::Turn::back).collect::<Vec<_>>());
+    }
+}
+
+/// Puts the grain of the ground (`sparks`, of the light that this picture was made of) into `made`, what Ray Reconstruction wrote in this list. Everything is at home
+/// before and after, and what the list had set is not.
+pub(super) fn back(list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, vectors: &ID3D12Resource, made: &ID3D12Resource, view: &View) {
+    let (Some(card), Some(pass)) = (super::card::get(), pass()) else { return };
+    // SAFETY: a plain query.
+    let of = unsafe { made.GetDesc() };
+    if light(of.Format).is_none() || view.size.contains(&0) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::warn!("path tracing: the grain of wet ground cannot go into a picture of format {} (said once)", of.Format.0));
+        return;
+    }
+    let size = [of.Width as u32, of.Height];
+    let Some(ours) = ours(&card.device, size) else { return };
+    // (Two frames without it, a cut of the camera, a picture of another size: what was kept is of another view.)
+    static LAST: Mutex<(u32, u64, [u32; 2])> = Mutex::new((1, 0, [0; 2]));
+    let now = super::frames::now();
+    let tick = {
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        let goes_on = !view.reset && last.2 == size && now <= last.1 + 2;
+        *last = (last.0.wrapping_add(if goes_on { 1 } else { 3 }), now, size);
+        last.0
+    };
+    // SAFETY: an open list of ours; the title's textures live as long as the frame, ours for some frames more.
+    unsafe { pass.record(&card.device, list, sparks, vectors, made, &ours, view, tick) };
+    if BACK.swap(now.max(1), Relaxed) == 0 {
+        tracing::info!("path tracing: the grain of the ground goes into the finished picture (said once)");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testgpu::{Gpu, committed};
+    use super::*;
+
+    /// As the shaders pack light: 9 bits each and what they have in common.
+    fn pack9(light: f32) -> u32 {
+        let e = light.max(6e-5).log2().floor() as i32 + 1;
+        let m = ((light / 2f32.powi(e - 9)).round() as u32).min(511);
+        m | m << 9 | m << 18 | ((e + 15) as u32) << 27
+    }
+
+    fn half(word: u32) -> f32 {
+        let (exponent, rest) = (word >> 10 & 31, (word & 1023) as f32 / 1024.0);
+        if exponent == 0 { rest * 2f32.powi(-14) } else { (1.0 + rest) * 2f32.powi(exponent as i32 - 15) }
+    }
+
+    #[test]
+    fn each_stone_gets_its_light_and_the_ground_keeps_all_of_it() {
+        let Some(gpu) = Gpu::get() else { return };
+        const SIZE: [u32; 2] = [32, 16];
+        let (device, whole) = (&gpu.device, SIZE.map(|n| 2 * n));
+        let new = |size, format, home| texture(device, size, format, home).map_err(|e| e.why()).expect("a texture");
+        let (common, written) = (D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+        let (sparks, vectors, made) = (new(SIZE, DXGI_FORMAT_R32G32_UINT, common), new(SIZE, DXGI_FORMAT_R16G16_FLOAT, common), new(whole, DXGI_FORMAT_R16G16B16A16_FLOAT, common));
+        let ours = Ours { grain: [0; 2].map(|_| new(whole, DXGI_FORMAT_R32_UINT, written)), tiles: [0; 2].map(|_| new(whole.map(|n| n / GROUP), DXGI_FORMAT_R32_UINT, written)) };
+        let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, 1 << 20, D3D12_RESOURCE_FLAG_NONE);
+        let all = |t: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(t.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            ..Default::default()
+        };
+        let rows = |format, size: [u32; 2], each: u32| D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(buffer.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                    Offset: 0,
+                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: size[0], Height: size[1], Depth: 1, RowPitch: each * size[0] },
+                },
+            },
+        };
+        let fill = |t: &ID3D12Resource, format, size: [u32; 2], words: Vec<u32>| {
+            // SAFETY: plain numbers.
+            gpu.write_buffer(&buffer, 0, unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), 4 * words.len()) });
+            // SAFETY: an open list, live resources of these sizes.
+            gpu.run(|l| unsafe { l.CopyTextureRegion(&all(t), 0, 0, 0, &rows(format, size, 4 * words.len() as u32 / (size[0] * size[1])), None) });
+        };
+        let pass = Pass::new(device).unwrap();
+        // Stones of a pixel of the larger picture: one in four has four times the light, the others none. Half of the light there is mirrored.
+        let shines = |x: i32, y: i32| (x * 7 + y * 3).rem_euclid(4) == 0;
+        let pixels = (whole[0] * whole[1]) as usize;
+        let mut light = Vec::new();
+        const ROUND: [[f32; 2]; 4] = [[-0.25, -0.25], [0.25, 0.25], [-0.25, 0.25], [0.25, -0.25]];
+        // The right half of the picture is no ground.
+        let ground = |x: u32| x < SIZE[0] / 2;
+        fill(&vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, vec![0; (SIZE[0] * SIZE[1]) as usize]);
+        for n in 0..64u32 {
+            let shift = ROUND[(n % 4) as usize];
+            // (What lies at the middle of a pixel is that far from there in the picture that stands still.)
+            let at = |i: u32, s: f32| ((i as f32 + 0.5 - s) * 2.0).floor() as i32;
+            let words = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| [x, y])).flat_map(|[x, y]| {
+                if ground(x) { [pack9(if shines(at(x, shift[0]), at(y, shift[1])) { 4.0 } else { 0.0 }), pack9(0.5)] } else { [0; 2] }
+            });
+            fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, words.collect());
+            fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, vec![[0x3c00_3c00u32, 0x3c00_3c00]; pixels].concat());
+            gpu.run(|l| {
+                let grain = uav_turn(sparks.as_raw(), true);
+                turn(l, std::slice::from_ref(&grain));
+                let view = View { size: SIZE, scale: [1.0; 2], shift, phases: 4, reset: false };
+                // SAFETY: an open list, live textures of these sizes.
+                unsafe { pass.record(device, l, &sparks, &vectors, &made, &ours, &view, n + 5) };
+                turn(l, &[grain.back()]);
+            });
+            assert_eq!(gpu.complaints(), Vec::<String>::new());
+            // SAFETY: as above.
+            gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
+            light = gpu.read_buffer(&buffer, 0, 8 * pixels as u64).chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect::<Vec<f32>>();
+        }
+        let at = |x: u32, y: u32| light[(y * whole[0] + x) as usize];
+        let (mut sum, mut bright, mut dark) = (0.0, Vec::new(), Vec::new());
+        for (y, x) in (0..whole[1]).flat_map(|y| (0..whole[0]).map(move |x| (y, x))) {
+            if x >= whole[0] / 2 {
+                assert_eq!(at(x, y), 1.0, "no ground at {x} {y}");
+                continue;
+            }
+            sum += at(x, y);
+            if shines(x as i32, y as i32) { bright.push(at(x, y)) } else { dark.push(at(x, y)) }
+        }
+        let mean = sum / (pixels / 2) as f32;
+        assert!((mean - 1.0).abs() < 0.03, "all the light: {mean}");
+        let least = |v: &[f32]| v.iter().copied().fold(f32::MAX, f32::min);
+        let most = |v: &[f32]| v.iter().copied().fold(0.0, f32::max);
+        // Half of the light is no mirror's: 0.5 where the stone has none, 2.5 where it has four times as much.
+        assert!(least(&bright) > 2.2 && most(&bright) < 2.7, "{} to {}", least(&bright), most(&bright));
+        assert!(least(&dark) > 0.45 && most(&dark) < 0.65, "{} to {}", least(&dark), most(&dark));
+    }
+}

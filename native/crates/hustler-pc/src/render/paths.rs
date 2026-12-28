@@ -80,7 +80,8 @@ impl Size {
         // what lets light through. Behind it, for the log, how what glows and how our light and the reference's compare.)
         let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128 + 8192;
         let sharp = dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, sharp, end: sharp + SHARP * 4 + n * ASKS + POOL + n * GRAIN }
+        let sparks = sharp + SHARP * 4 + n * ASKS + POOL;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, sharp, sparks, end: sparks + n * 8 }
     }
 }
 
@@ -107,6 +108,8 @@ pub(crate) struct Areas {
     pub(crate) dye: u64,
     /// The last picture as large as it was shown, for mirrors, 4 bytes ([`SHARP`] pixels).
     pub(crate) sharp: u64,
+    /// The grain of ground that goes back into the finished picture, 8 bytes ([`super::sparks`]): 17 MB in the usual size.
+    pub(crate) sparks: u64,
     pub(crate) end: u64,
 }
 
@@ -127,8 +130,6 @@ pub(super) const SHARP: u64 = 1 << 23;
 const ASKS: u64 = 20;
 /// What all tiles together know of each spot that glows (`OFF_POOL`).
 const POOL: u64 = SPOTS * 16;
-/// What the grain of each pixel's ground mirrored lately (`OFF_GRAIN`): 17 MB in the usual size.
-const GRAIN: u64 = 8;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -314,7 +315,7 @@ const REFERENCE_BOUNCES: u32 = 12;
 const SUMS: u64 = 256;
 const SUM_SIZE: u64 = 72;
 
-/// Which of the frame's programs run beside which, set as the parts are, to measure one order against another in one scene ([`passes::Run::light`]). The picture is the
+/// Which of the frame's programs run beside which, set as the parts are, to measure one order against another in one scene ([`passes::Run::light`]). The light is the
 /// same in all of them.
 const ORDER: &str = "path_order";
 static ORDERED: AtomicU32 = AtomicU32::new(0);
@@ -331,6 +332,9 @@ const ORDER_THROWN: u32 = 8;
 const ORDER_LOOK_SHADE: u32 = 64;
 /// What the cells' rays found is taken in beside "ways", and not beside "settle".
 const ORDER_CELLS_WAYS: u32 = 128;
+
+/// The picture that the denoiser is given has the grain of ground in it, and nothing goes back into what it makes.
+const ORDER_NO_SPARKS: u32 = 1024;
 
 pub(super) fn ordered(so: u32) -> bool {
     ORDERED.load(Relaxed) & so != 0
@@ -891,6 +895,9 @@ const JUMPED: u32 = 1 << 14;
 /// What glows is asked for (the first of [`PARTS`]).
 const SIGNS: u32 = 1 << 6;
 
+/// Of the second word: the grain of ground goes into the finished picture ([`super::sparks`]).
+const SPARKS: u32 = 1 << 15;
+
 /// How many words the settings are.
 const WORDS: usize = 8;
 
@@ -901,7 +908,8 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
-    [p.bounces, p.samples | ORDERED.load(Relaxed) << 17, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
+    let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << 17;
+    [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.

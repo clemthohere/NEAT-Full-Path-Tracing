@@ -1302,11 +1302,24 @@ float2 counts(Pixel s, float3 d, bool one, out float lobe)
 // What the ways are chosen by: mostly the light, a little the mirror.
 float worth(float3 light, float2 c) { return lum(light) * (c.x + 0.25 * c.y); }
 
+// What goes back into the picture of a pixel of ground once the denoiser has made it (OFF_SPARKS): "own" and "plain" what its stone mirrors and what ground without grain would.
+static uint2 gSparks;
+uint sparksAt(uint index) { return OFF_SPARKS + index * 8u; }
+uint2 sparksOf(float3 own, float3 plain, float as)
+{
+    float most = max(plain.x, max(plain.y, plain.z));
+    if (!(most * as > 1e-7) || !all(isfinite(own)) || !all(isfinite(plain * as))) return 0u;
+    // (Of a colour that there is next to nothing of, a red light's green, it is as of all together.)
+    float3 more = select(plain > 0.002 * most, own / max(plain, 1e-30), lum(own) / max(lum(plain), 1e-30));
+    return uint2(pack9(min(more, 1000.0)), pack9(plain * as));
+}
+
 // All the light of a pixel put together: "lit" what came from around, "other" what comes from behind or stands in the
 // layer on top, the lamps' beside it, as the title's shading takes them.
-void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top)
+void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top, bool sparked, float3 signs[2], float3 lamps[2])
 {
     uint through = 0xffffffffu;
+    gSparks = 0u;
     if (known)
     {
         Pixel s = o.s, m = o.m;
@@ -1354,7 +1367,10 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         }
         else if (s.person) through = pack9(lampLit * power);
         light *= power;
-        gleam *= power / (o.velvet ? 1.0 : whole(rough, nv));
+        float as = power / (o.velvet ? 1.0 : whole(rough, nv));
+        gleam *= as;
+        // (As much of the signs' as "gleam" and "third" have of it.)
+        if (sparked) { float part = o.coat ? lerp(1.0, shade, smoothstep(0.2, 0.55, o.c.rough)) : left; gSparks = sparksOf(signs[0] * part + lamps[0], signs[1] * part + lamps[1], as); }
         lit = light;
         InterlockedAdd(gsSum[2], uint(min(lum(light) / gLevel, 64.0) * 256.0));
         InterlockedAdd(gsSum[3], 1u);
