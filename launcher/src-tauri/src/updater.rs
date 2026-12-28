@@ -680,6 +680,13 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<Vec<u8>> {
     if !new_shader_files.is_empty() {
         collect_retired_shaders(install_dir, Path::new(""), &new_shader_files, &mut destinations)?;
     }
+    // The native program's shader pack is made with every file that lies there: what this release does not have any more has to go.
+    let native_shaders = Path::new("native").join("shader-replace");
+    let incoming: std::collections::HashSet<_> =
+        entries.iter().filter(|(rel, _)| rel.starts_with(&native_shaders)).map(|(rel, _)| rel.as_os_str().to_ascii_lowercase()).collect();
+    if !incoming.is_empty() {
+        collect_left_over(install_dir, &native_shaders, &incoming, &mut destinations)?;
+    }
 
     plan_rollback(install_dir, &launcher, &destinations)?;
     for (rel, bytes) in entries {
@@ -690,6 +697,34 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<Vec<u8>> {
     }
     File::create(install_dir.join(JOURNAL).join("complete"))?.sync_all()?;
     Ok(launcher)
+}
+
+/// All files in `folder` of the installation and below it that are not `incoming`. (Links are left alone: what they lead to is not ours.)
+fn collect_left_over(
+    root: &Path,
+    folder: &Path,
+    incoming: &std::collections::HashSet<std::ffi::OsString>,
+    destinations: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let there = match fs::read_dir(root.join(folder)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        there => there?,
+    };
+    for entry in there {
+        let entry = entry?;
+        let rel = folder.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            collect_left_over(root, &rel, incoming, destinations)?;
+        } else if kind.is_file()
+            && !incoming.contains(&rel.as_os_str().to_ascii_lowercase())
+            // (Any other name the recovery would refuse.)
+            && rel.to_str().and_then(allowed_release_entry).as_ref() == Some(&rel)
+        {
+            destinations.push(rel);
+        }
+    }
+    Ok(())
 }
 
 /// Walk `shader-replace/` (and its packaged `nvidia-od/` subtree) to prune
@@ -996,6 +1031,40 @@ mod tests {
         // User data untouched!
         assert_eq!(fs::read(&save_file).unwrap(), b"heat_haze=off\n");
         assert!(!dir.path().parent().unwrap().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn a_native_shader_the_new_release_no_longer_has_goes_and_comes_back_with_the_version_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |name: &str, what: &[u8]| {
+            fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            fs::write(root.join(name), what).unwrap();
+        };
+        let old = ["native/shader-replace/00000000000000aa.pixel.dxil", "native/shader-replace/meshes/packed/00000000000000BB.mesh.dxil"];
+        let not_ours = ["native/mods/load-order.txt", "native/render.pack"];
+        for name in old.iter().chain(&not_ours).chain(&["neat.exe", "native/shader-replace/raw/00000000000000cc.compute.dxil"]) {
+            put(name, b"old");
+        }
+        let release = |names: &[&str]| {
+            let mut zip = zip::ZipWriter::new(tempfile::tempfile().unwrap());
+            for name in names {
+                zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+                zip.write_all(b"new").unwrap();
+            }
+            zip.finish().unwrap()
+        };
+        // (A release without the native program says nothing about its shaders.)
+        apply_archive(release(&["neat.exe", "neat-launcher.exe"]), root).unwrap();
+        assert!(old.iter().all(|name| root.join(name).is_file()));
+        recover(root, None).unwrap();
+
+        apply_archive(release(&["neat.exe", "neat-launcher.exe", "native/shader-replace/raw/00000000000000CC.compute.dxil"]), root).unwrap();
+        assert!(old.iter().all(|name| !root.join(name).exists()));
+        assert!(not_ours.iter().all(|name| fs::read(root.join(name)).unwrap() == b"old"));
+        assert_eq!(fs::read(root.join("native/shader-replace/raw/00000000000000cc.compute.dxil")).unwrap(), b"new");
+        recover(root, None).unwrap();
+        assert!(old.iter().chain(&["neat.exe"]).all(|name| fs::read(root.join(name)).unwrap() == b"old"));
     }
 
     #[test]
