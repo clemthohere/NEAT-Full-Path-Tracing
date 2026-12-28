@@ -189,7 +189,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
         if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) return 0.0;
         through *= panes();
-        if (!h.kind) { light += through * skyFine(d); break; }
+        if (!h.kind) { light += through * (b == 0u && sharp ? skyFine(d) : skyLight(d)); break; } // (Haze: "throughHaze", lamps.hlsl.)
         float3 g = h.normal;
         if (b == 0u) away = h.t;
         if (b == 0u && sharp)

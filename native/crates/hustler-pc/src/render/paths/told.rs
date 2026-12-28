@@ -169,7 +169,7 @@ fn say(words: &[u32]) {
         water = ?[word(PATH + 460), word(PATH + 500)],
         air_near = ?air(2196),
         air_far = ?air(2208),
-        // ("behindHaze": the haze itself; the sky just over the horizon and overhead, each without the haze before it and with it.)
+        // ("behindHaze", "throughHaze": the haze itself; the sky just over the horizon, without the haze before it and as mirrors see it; overhead, and what of its light comes down.)
         haze_light = real(2204),
         // (OFF_HAZY: of the engine's lamps in its haze, what of that is taken away for what stands before them, and what ours adds; with "path_fine" alone.)
         haze_lamps = ?[800, 804, 808].map(|at| word(PATH + at) as f32 / (word(PATH + 812).max(1) as f32 * 4096.0)),
