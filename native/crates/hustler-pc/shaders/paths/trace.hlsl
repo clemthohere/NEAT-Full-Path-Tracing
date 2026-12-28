@@ -49,6 +49,7 @@ cbuffer Settings : register(b0)
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
 RWByteAddressBuffer worldBytes : register(u0);
 #include "bounds.hlsli"
+#include "mist.hlsli"
 RWByteAddressBuffer instances : register(u1);
 RWByteAddressBuffer triangles : register(u2);
 RWByteAddressBuffer dump : register(u3);
@@ -734,6 +735,7 @@ float2 lampR(uint i) { return asfloat(world.Load2(readyAt(i) + 40u)); } // size;
 uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may shine, OFF_CLIP
 uint notFor(bool person) { return person ? (ALIKE ? 0u : 512u) : 1024u; } // of its bits the one that says it is not for them, or for them alone
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
+uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines in the haze
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
 {
@@ -759,12 +761,12 @@ void ready(uint lane : SV_GroupIndex)
         float3 rgb = asfloat(c.xyz);
         uint type = c.w, half_ = e.x, flags = e.w;
         world.Store(OFF_SLOT + (e.z & 255u) * 4u, i);
-        uint3 own = world.Load3(OFF_CLIP + i * 256u);
+        uint4 own = world.Load4(OFF_CLIP + i * 256u);
         float gleam = (flags & 3u) ? -1.0 : max(asfloat(own.y), 0.0);
         world.Store4(to, p);
         world.Store4(to + 16u, uint4(d.xyz, asuint(asfloat(world.Load(a + 92)) * felt(rgb) / max(lum(rgb), 1e-12))));
         world.Store4(to + 32u, uint4(type == 2u ? half_ : world.Load(a + 56), type, asuint(f16tof32(half_)), asuint(gleam)));
-        world.Store4(to + 48u, uint4(own.x, own.z, 0u, 0u));
+        world.Store4(to + 48u, uint4(own.x, own.z, own.w, 0u));
         if (!(own.x >> 16)) continue;
         uint at;
         InterlockedAdd(gsFarSoFar, 1u, at);
@@ -1135,11 +1137,35 @@ float3 skyLight(float3 d)
 }
 
 // ------------------------------------------------------------ once per frame
+// Whether the finer grid of the haze's light stays where it is in this frame ("mist"): half a cell is what it may be off, for what lies some metres away.
+void mistKept()
+{
+    uint4 had = world.Load4(OFF_MIST);
+    uint side = had.y & 1u, how = MIST_STAYS;
+    MistCamera is = mistPictures(gTick), was = mistFrom(mistCameraAt(side));
+    float turned = max(length(is.x - was.x) / length(is.x), max(length(is.y - was.y) / length(is.y), length(is.z - was.z) / length(is.z)));
+    if (had.x + 1u != gTick || AGED || !(was.exposure > 0.0) || !(turned < 0.5) || !(distance(is.position, was.position) < 5.0)) how = MIST_ANEW;
+    else [loop] for (uint i = 0u; i < 18u && how == MIST_STAYS; i++)
+    {
+        float2 uv = float2(i % 3u, (i / 3u) % 3u) * 0.5;
+        float deep = i < 9u ? 6.0 : 60.0;
+        float3 off = mistPlace(was, mistWay(is, uv) * deep + (is.position - was.position)) - float3(uv * float2(MIST_X, MIST_Y), mistSlice(deep));
+        if (!all(abs(off) < 0.5)) how = MIST_MOVED;
+    }
+    if (how != MIST_STAYS)
+    {
+        side ^= 1u;
+        uint from = OFF_CAM + (gTick & 1u) * 96u, to = mistCameraAt(side);
+        [unroll] for (uint k = 0u; k < 4u; k++) world.Store4(to + k * 16u, world.Load4(from + k * 16u));
+    }
+    world.Store4(OFF_MIST, uint4(gTick, side, had.z, how));
+}
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void settings()
 {
     header();
+    if (FINE) mistKept();
     world.Store(380, asuint(cloudAt(0.0)));
     world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u));
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
@@ -1429,7 +1455,7 @@ void notes()
     dump.Store4(2176u, world.Load4(OFF_CACHE));
     // What the air takes on a level way over 128 m and 1024 m, and how light the haze itself is.
     dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), world.Load(OFF_AIR + 4u)));
-    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), 0u, 0u));
+    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), world.Load(OFF_AIR + 12u), 0u));
     // The numbers of the title's views it goes by, those of its own words among them.
     dump.Store4(2224u, uint4(world.Load(OFF_MOVES), world.Load(OFF_MOVES + 8u), world.Load(OFF_MOVES + 20u), world.Load(OFF_SILH + 16u)));
     dump.Store4(2240u, uint4(world.Load(OFF_WORN), world.Load(OFF_WORN + 8u), world.Load(OFF_WORN + 16u), world.Load(OFF_WORN + 32u)));

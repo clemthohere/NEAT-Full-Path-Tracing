@@ -1552,6 +1552,7 @@ impl Recorder {
             let list = self.list();
             // (Path traced light: ours before this one, in its place, and behind it.)
             let role = if paths::on() { paths::Role::of(hash) } else { None };
+            let alone = role.is_none_or(|role| self.done.nothing_for(role));
             if let Some(role) = role {
                 self.before(&list, pipe, role);
             }
@@ -1602,7 +1603,7 @@ impl Recorder {
             if self.tracker.spares() {
                 let what = if skipped { None } else { self.accesses(pipe, &made.plan) };
                 // (Those we do something for ourselves stay where they are.)
-                let may = role.is_none() && in_parts.is_none() && !window_cull && hash != COUNTS_BRIGHTNESS && layouts::known(hash).is_none();
+                let may = alone && in_parts.is_none() && !window_cull && hash != COUNTS_BRIGHTNESS && layouts::known(hash).is_none();
                 self.tracker.emit_or_not(&list, what.as_deref(), indirect.map(|address| self.numbers_at(address)), may);
             } else {
                 self.tracker.emit_for(&list, true);

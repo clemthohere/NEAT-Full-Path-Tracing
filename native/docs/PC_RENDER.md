@@ -1074,11 +1074,35 @@ came from, and a cache of light by place.
   pixel and of a cell go to spots, evenly through the ellipsoid as it is seen from there. No light is asked for by itself: such a way brings what it meets, as every
   other, and counts by how likely all sorts of ways together were to take it. So nothing counts twice, what has gone, moved or gone out costs noise and never
   light, what blinks is as bright as it is right then, and what no spot covers is found by chance as before. Only the first stretch of a way is sent so;
-  mirrors, the haze, glass and where ways go on do without. Tried with the programs' own code on a processor (a street of 96 signs, 72 of them behind walls): the
+  mirrors, glass and where ways go on do without, and the haze has ways of its own (below). Tried with the programs' own code on a processor (a street of 96 signs, 72 of them behind walls): the
   same mean, a ninth of the variance. The engine's lamps beside many signs shine as well, as they do for the engine's own bounced light.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
+- **Light in the haze, finely** (`mist.hlsl`, `mist.hlsli`, the last part of `instead.hlsl`). What the engine has of the light in its haze, it has well: it marches through
+  it for every fourth pixel, with the sun's cascaded shadow maps at each step, the clouds' shadow, the sky, and each lamp's beam, picture and noise. The sun's shafts stay
+  its own for that: no grid of ours is as fine. But next to none of its lamps has a shadow map, so they shine in the haze through walls, cars and people, and what
+  glows gives the haze nothing. Our own light there, what bounces and what glows, lay in 64 x 36 x 24 cells (`fog`). Beside those is a finer grid now, a column for
+  8 x 8 pixels of a 720p picture, 160 x 90 (240 x 108 in the larger size), of 64 cells from half a metre to 140 m; a quarter of the columns get new rays in each frame,
+  and what comes into sight at once.
+  - *Lamps*: each cell adds up all lamps that reach it as the engine does (cone, bounds, doors, its phase function), picks one by its share and sends one ray to it.
+    What that finds blocked is kept as a share for red, green and blue. Before the first of the engine's 32 passes over its lamps in the haze `mistBefore` keeps what is
+    there, behind the last `fogLight` knows what they added, and takes the blocked share off that. So no lamp counts twice, beams and noise stay the engine's, and
+    where nothing is in the way nothing changes and nothing is noisy. Only as much is taken as our own sum of the lamps accounts for (within a quarter): one that is not on
+    our list stays. A vehicle's own body, 1.2 m around its lamp, takes nothing. `mistLamps` does the same to the volume that glass and rain read.
+  - *What glows*: each column keeps the 16 spots that shine the most into it and looks at 48 of the others by turns; each cell picks one by what it promises there and
+    sends one way to it. `fog` leaves out what is of a spot, by where that lies and not by from where it is seen (`spotHit`), so the two never count the same. `fog` itself
+    sends its rays as the haze scatters, with the engine's own number for how much it does so forwards (`forward`; `haze_forward` in the log).
+  - *Where it is kept*: the cells belong to a camera of their own, and are laid out anew only when the picture's camera is half a cell away from there. Laid out in
+    each frame they got softer each time, for the picture shakes by parts of a pixel. A jump of the camera, a rest or a new size of the picture forgets all; a lamp that goes
+    on or off and a passing car's light are taken as they are at once. `mistSums` adds a column up from the eye on, for the engine's own camera of that pass, and
+    `fogLight` and `fogSlices` read those sums.
+  - Tried with the programs' own code on a processor (a wall, somebody, three lamps, two signs or a wall of 67) against all lamps with a ray each and what glows
+    found by chance: the lamps' light and what is left of it the same within a thousandth in all cells but the lamp's own, what glows within a hundredth, but a tenth
+    less within a metre of a sign. The share that is taken strays by a hundredth in a still picture and by 0.03 to 0.05 for who walks.
+  - Light that is scattered more than once is not ours: the engine has a table and even light for that. 38 MiB of the card's memory, 70 in the larger size.
+    `set path_fine off` in a scene has the coarse grid alone, as before (`paths-haze.txt`). `haze_lamps` in the log: the light of the engine's lamps in its haze, how
+    much of it was taken, and what ours adds.
 - **Metal and gloss behind the first surface**: what a bounced ray or a mirror's ray met was matte, but for car paint: chrome in a mirror was grey plaster. The
   title's own resolve programs say how each material shines, and `rules.hlsli` has that beside its colour (`SHINES_AS`, `FINISHES`, `LAYERS_SHINE`): one picture of
   the material says how much of a metal it is and how rough, and `materials` notes what the title's shading adds to that. It costs one more look at a picture for a

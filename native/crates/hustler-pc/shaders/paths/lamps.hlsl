@@ -149,6 +149,9 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     world.Store3(clip, uint3(planes | ((w24 & 0x9000000u) == 0x9000000u ? 256u : 0u) | ((w24 & 0x4000000u) ? 512u : 0u)
                              | ((w24 & 0x20000u) ? 1024u : 0u) | ((w24 & 0x40000u) ? 2048u : 0u) | (f32tof16(min(bounce, 1000.0)) << 16),
                              asuint(1.0 / max(power * r2, 1e-12)), (w72 >> 16) | ((w76 >> 24) << 16) | (w64 & 0xff000000u)));
+    // How it shines in the haze ("mist", mist.hlsl), as the title's own passes over it have that.
+    world.Store(clip + 12u, (32736u & (w16 >> 17)) | (lightWord(at + 52) >> 25) << 16 | ((w24 & 0xC20000u) ? 0x800000u : 0u)
+                            | (((w16 >> 9) & 511u) != 511u ? lightWord(at + 96) & 0xff000000u : 0u));
     // The picture of what shines in it, seen in its highlight: which, how much
     // the light itself takes of it, how many sizes of it; where it lies on it.
     uint seen = w76 & 0xffffffu;

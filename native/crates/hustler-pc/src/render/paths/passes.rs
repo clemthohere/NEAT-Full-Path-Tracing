@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::Sorted;
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, HINTS, SIGNS, SPOTS, SUNS, Size, TINTED, WORDS, World};
+use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, TINTED, WORDS, World};
 use crate::d3d::err;
 use crate::render::micromaps;
 use crate::render::plan::Plan;
@@ -81,6 +81,7 @@ programs! {
     Even "even" None,
     Skin "skin" None,
     Fog "fog" None,
+    Mist "mist" None,
     Notes "notes" None,
     SunKept "sunKept" None,
     GlassFind "glassFind" None,
@@ -133,6 +134,9 @@ programs! {
     FogLight "fogLight" Some(Kit::Haze),
     AirKnown "airKnown" Some(Kit::Haze),
     FogSlices "fogSlices" Some(Kit::HazeSlices),
+    MistSums "mistSums" Some(Kit::HazeSlices),
+    MistBefore "mistBefore" Some(Kit::Haze),
+    MistLamps "mistLamps" Some(Kit::Haze),
     GlassPut "glassPut" Some(Kit::GlassPut),
     WaterPut "waterPut" Some(Kit::Gleam),
     // The reference of the scenes. The last one: it is not made with the others ([`Own::prepare_reference`]).
@@ -484,6 +488,10 @@ impl<'a> Run<'a> {
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");
             self.beside(Program::Fog, [16, 9, 6]);
+            if self.words[7] & FINE != 0 {
+                let [x, y, _] = self.world.size.mist();
+                self.beside(Program::Mist, [x, y, 1]);
+            }
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places() {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;

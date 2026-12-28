@@ -220,13 +220,14 @@ impl Kit {
                 constants: &[(128, (0, 101))],
                 raws: &[(128, (0, 8))],
                 views: vec![view(9, (1, 3), SPACE), view(15, (1, 4), PLANE), view(18, (1, 7), PLANE)],
-                writes: vec![view(1, (1, 10), PLANE), view(2, (1, 12), PLANE)],
+                writes: vec![view(0, (1, 9), SPACE), view(1, (1, 10), PLANE), view(2, (1, 12), PLANE)],
                 ..none()
             },
             Kit::HazeSlices => Reads {
                 words: vec![shifts(8)],
                 count: 12,
-                raws: &[(128, (0, 8)), (129, (0, 6))],
+                constants: &[(128, (1, 20))],
+                raws: &[(128, (0, 8)), (129, (0, 6)), (130, (1, 2))],
                 writes: vec![view(1, (1, 11), SPACE), view(2, (1, 12), SPACE)],
                 ..none()
             },

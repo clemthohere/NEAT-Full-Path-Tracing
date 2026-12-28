@@ -14,11 +14,6 @@
 // what is left to do, lie where nothing is read any more until "settle" and "mix"
 // write it: this frame's half of the ways kept, and the light of the last one.
 #include "path.hlsl"
-#define HINT_KEEP 0.97
-#define CUT_KEEP 0.99
-#define CUT_SOON 0.9
-#define CUT_STRAY 2.5
-#define CUT_LEAST 256.0
 #include "hints.hlsli"
 #include "signs.hlsli"
 

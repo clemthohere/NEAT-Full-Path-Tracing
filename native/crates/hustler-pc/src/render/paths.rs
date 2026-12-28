@@ -50,6 +50,14 @@ impl Size {
         [Size::Usual, Size::Large].into_iter().find(|s| pixels <= s.pixels())
     }
 
+    /// The finer grid of the haze's light: columns, rows and slices (`MIST_X` and so on of `shaders/paths/shared.hlsli`).
+    pub(crate) const fn mist(self) -> [u32; 3] {
+        match self {
+            Size::Usual => [160, 90, 64],
+            Size::Large => [240, 108, 64],
+        }
+    }
+
     /// The areas of the buffer that others than its programs read (`shared.hlsli`).
     pub(crate) const fn areas(self) -> Areas {
         let n = self.pixels();
@@ -62,7 +70,11 @@ impl Size {
         let sea = rise + 16 + n / 4 + 16384;
         let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
         let dye = shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 }
+        // Two halves of cells of 12 bytes, their sums, 16 spots a column; then what the engine's picture and volume of the haze had: 40 MB, 74 MB in the large one.
+        let [x, y, z] = self.mist();
+        let columns = x as u64 * y as u64;
+        let mist = 256 + columns * z as u64 * 36 + columns * 64 + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist }
     }
 }
 
@@ -212,7 +224,7 @@ const PARTS: [(&str, u32, bool, u32); 10] = [
     ("path_shade", 0xff << 8, true, 255),
     ("path_narrow", 0xff << 16, true, 64),
     ("path_through", THROUGH, false, 1),
-    ("path_fine", 1 << 25, false, 1),
+    ("path_fine", FINE, false, 1),
     ("path_tinted", TINTED, false, 1),
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
@@ -235,7 +247,14 @@ const THROUGH: u32 = 1 << 24;
 /// Glass colours the light that comes through it, and throws the sun about (one of [`PARTS`]).
 const TINTED: u32 = 1 << 26;
 
+/// The haze has a finer grid of light, and the engine's lamps shine in it only as far as they get (one of [`PARTS`]).
+const FINE: u32 = 1 << 25;
+
 static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
+
+pub(super) fn fine() -> bool {
+    TRIED.load(Relaxed) & FINE != 0
+}
 
 /// What is no part of the light but another way to all of it, set as the parts are: the light of a picture that stands still, worked out without any short
 /// way over many frames, to measure ours against (`shaders/paths/truth.hlsl`). For scenes alone: a frame takes a tenth of a second.
@@ -550,8 +569,10 @@ pub(crate) enum Role {
     /// Where it puts its light probes, and its lists of tiles that mirror.
     ProbePlaces,
     MirrorTiles,
-    /// The last pass over the lamps that shine in the haze.
+    /// The last pass over the lamps that shine in the haze (its kinds run from 31 down to 0), and any other one: before the first of them ours keeps what
+    /// the haze had without them.
     Haze,
+    HazeLamps,
     /// The last of the passes that march through the haze: each fills the columns of its kind of tiles in the volume of the haze's light.
     HazeSlices,
     /// The last pass over what glass and water mirror.
@@ -600,6 +621,37 @@ impl Role {
             0xb538_852f_58c9_9307 => ProbePlaces,
             0x2cc4_c197_ee29_e291 => MirrorTiles,
             0x9c15_f00b_c280_65f6 => Haze,
+            0xdafa_edf3_b3cf_3c09
+            | 0xab8b_d5a9_904b_af76
+            | 0x20ab_5ea4_4cad_8dca
+            | 0x7398_df71_d31f_c190
+            | 0x4c97_c2ac_777e_bc3c
+            | 0x0d6e_8ac9_3cce_a91b
+            | 0x962a_7cfc_5520_cf4f
+            | 0x2dc1_a067_9103_6e46
+            | 0x8d08_99ce_5fcf_72a7
+            | 0x4a88_a973_2b2f_30c4
+            | 0x2d1a_812e_23c2_b70f
+            | 0x782e_8e19_cfa2_1ce1
+            | 0x0679_6b9a_23b4_a7b1
+            | 0xa998_3f75_e1e9_74a1
+            | 0x4c9c_d93d_98b9_347f
+            | 0x6697_dff1_5287_e544
+            | 0xd193_4235_b4c1_a802
+            | 0xb461_7349_31c9_23ed
+            | 0x5b91_9f37_8a79_b1a1
+            | 0x7a07_1f90_6f98_311b
+            | 0x5429_17a7_b1af_4dcd
+            | 0x5e19_7ce9_5da2_d6ad
+            | 0xe510_f34f_4e2a_badb
+            | 0xe71c_92f2_a86c_8760
+            | 0xfb25_1bdc_3c45_0bd3
+            | 0xb90a_d53e_a8b0_86b0
+            | 0xc5c4_a7e3_1b5a_a399
+            | 0x13f1_8b27_1bfd_aca6
+            | 0x4fed_4bf6_248d_bea2
+            | 0x1ac5_f634_86c4_698b
+            | 0x9523_3550_c259_a69e => HazeLamps,
             // (Its kinds run from 31 down to this one, 0.)
             0xc7fe_ccae_4e01_e454 => HazeSlices,
             0x3499_2f2b_65a7_89a5 => Glass,
@@ -796,9 +848,31 @@ mod tests {
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
             let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
             let dye = near + 16384 * (32 + 24 * 12);
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, dye + n * 4 + 16 + 512 * (4 + 128) + n * 4]);
+            let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
+            let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
+            let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
+            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
+    }
+
+    #[test]
+    fn the_finer_haze_has_the_same_grid_on_both_sides() {
+        let layout = include_str!("../../shaders/paths/shared.hlsli");
+        let (_, mine) = layout.split_once("#define MIST_X").expect("the grid of the haze");
+        let numbers: Vec<u32> = mine.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).take(5).collect();
+        let ([a, b, c], [d, e, f]) = (Size::Large.mist(), Size::Usual.mist());
+        assert_eq!((numbers, c), (vec![a, b, d, e, f], f));
+    }
+
+    #[test]
+    fn all_passes_over_the_lamps_in_the_haze_are_known_and_one_is_the_last() {
+        // (One of the 31, one of another pass of the haze.)
+        assert_eq!(Role::of(0x5e19_7ce9_5da2_d6ad), Some(Role::HazeLamps));
+        assert_eq!(Role::of(0x9c15_f00b_c280_65f6), Some(Role::Haze));
+        assert_eq!(Role::of(0xd997_8c76_c746_d809), None);
+        assert!(!Role::HazeLamps.skipped() && !Role::Haze.skipped());
     }
 
     #[test]

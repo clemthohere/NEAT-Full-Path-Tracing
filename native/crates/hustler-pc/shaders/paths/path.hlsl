@@ -474,6 +474,10 @@ static bool gCoarse = false;
 static float3 gGlows; // what the last place met gives off by itself
 static uint gFlat; // whether that is part of a pane that may throw the sun (1), and mirrors where it was met (2): "mirrorLike"
 static bool gFromPlace = false; // the way comes from a place that asks such panes for the sun
+#ifdef HAZE
+static bool gSpotless = false; // what glows and is known as a spot has ways of its own to the haze ("mist"): it does not count here
+uint spotHit(Hit h);
+#endif
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -485,6 +489,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
     gGlows = glow(h, d);
+#ifdef HAZE
+    if (gSpotless && FIRST(b) && any(gGlows > 0.0) && spotHit(h) != 0xffffffffu) gGlows = 0.0;
+#endif
     light += through * gGlows;
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
@@ -1153,6 +1160,36 @@ void skin(uint3 id : SV_DispatchThreadID)
 // What light there is in the air before the camera, but for what comes there
 // straight from the sun, the sky and the lamps, which the title has: what
 // walls, streets and signs send into it. "fogLight" shows it.
+#ifdef HAZE
+#include "hints.hlsli"
+#include "signs.hlsli"
+// Which spot a place that glows belongs to: one that is known, and the place lies in what is known of its shape. "mist" sends ways to those, and a way that
+// finds one by chance leaves it to them. The place alone decides that, not from where it is seen: so nothing counts twice, and nothing is missed.
+uint spotHit(Hit h)
+{
+    uint which = spotOf(h.position, h.normal);
+    if (which == NO_SPOT) return NO_SPOT;
+    Spot s = spotFrom(which, h.position);
+    float3 v = ballOf(s, s.to);
+    return s.there && dot(v, v) <= 1.0 ? which : NO_SPOT;
+}
+// How the haze spreads light (Henyey and Greenstein 1941), all ways together 1: "c" is 1 for what lies behind it as the eye sees it. How much more that is than what
+// comes from beside is the title's own ("airKnown", instead.hlsl); 0, evenly, while it is not known.
+float forward() { float g = asfloat(world.Load(OFF_AIR + 12u)); return g > 0.0 && g < 1.0 ? min(g, 0.9) : 0.0; }
+float scattered(float c, float g)
+{
+    float r = rsqrt(max(1.0 + g * g - 2.0 * g * c, 1e-4));
+    return 0.0795774715 * (1.0 - g * g) * r * r * r;
+}
+float3 scatteredWay(float3 along, float g, float2 u)
+{
+    float s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u.x), c = g > 1e-3 ? clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0) : 2.0 * u.x - 1.0;
+    float r = sqrt(max(1.0 - c * c, 0.0)), phi = 6.28318530718 * u.y;
+    float3 t, k;
+    frame(along, t, k);
+    return t * (r * cos(phi)) + k * (r * sin(phi)) + along * c;
+}
+#endif
 [RootSignature(RS)]
 [numthreads(4, 4, 4)]
 void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
@@ -1231,7 +1268,16 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         float up = 1.0 - 2.0 * way.x, r = sqrt(max(1.0 - up * up, 0.0)), phi = 6.28318530718 * way.y, first;
         float3 face;
         gDark = true;
-        float3 came = follow(viewRay(pixel) * z, float3(r * cos(phi), r * sin(phi), up), 0.0, 0.5, first, face) * gCam.exposure;
+        float3 to = float3(r * cos(phi), r * sin(phi), up);
+#ifdef HAZE
+        [branch] if (FINE)
+        {
+            // (As likely as the haze sends light on from there: each way counts for 1.)
+            to = scatteredWay(normalize(viewRay(pixel)), forward(), way);
+            gSpotless = SIGNS != 0u;
+        }
+#endif
+        float3 came = follow(viewRay(pixel) * z, to, 0.0, 0.5, first, face) * gCam.exposure;
         came = bounded(came, 8.0 * gLevel);
         float age = min(past.w + 1.0, 12.0);
         now = float4(lerp(past.rgb, came, 1.0 / age), age);

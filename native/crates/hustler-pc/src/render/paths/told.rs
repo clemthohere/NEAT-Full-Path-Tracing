@@ -171,6 +171,10 @@ fn say(words: &[u32]) {
         air_far = ?air(2208),
         // ("behindHaze": the haze itself; the sky just over the horizon and overhead, each without the haze before it and with it.)
         haze_light = real(2204),
+        // (OFF_HAZY: of the engine's lamps in its haze, what of that is taken away for what stands before them, and what ours adds; with "path_fine" alone.)
+        haze_lamps = ?[800, 804, 808].map(|at| word(PATH + at) as f32 / (word(PATH + 812).max(1) as f32 * 4096.0)),
+        // (How much more light it sends on than to the sides.)
+        haze_forward = real(2216),
         sky_low = ?[real(PATH + 620), real(PATH + 624)],
         sky_high = ?[real(PATH + 628), real(PATH + 632)],
         materials_without_a_rule = ?numbers(PATH + 1088),
