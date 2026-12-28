@@ -876,6 +876,12 @@ impl models::Title for &dyn World {
     fn addition(&self, described: u64) -> Option<u64> {
         self.sets_aside(described)
     }
+    fn described_by(&self, model: u64) -> Option<models::File> {
+        World::described_by(*self, model)
+    }
+    fn streams(&self) -> Option<u64> {
+        World::streams(*self)
+    }
     fn ask_for(&self, model: u64) {
         self.ask_for_model(model);
     }

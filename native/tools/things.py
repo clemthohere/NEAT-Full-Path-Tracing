@@ -26,10 +26,11 @@ class Log:
         self.shots: dict[str, dict] = {}
         self.events: list[tuple[int, str, str, tuple]] = []
         self.full, self.rooms, self.stores, self.gos, self.models = [], [], {}, [], []
-        shot = None
+        shot, last = None, 0
         for line in path.read_text("utf-8", "replace").splitlines():
             frame = FRAME.search(line)
             frame = int(frame[1]) if frame else 0
+            last = frame or last
             if m := THING.search(line):
                 # (To a decimetre: a thing that lies there may have been nudged.)
                 thing = (m[2], tuple(round(float(v), 1) for v in m.groups()[2:5]))
@@ -50,8 +51,11 @@ class Log:
                 # (With each shot it is told again, changed or not.)
                 if "asked" in m[2] or m[2] != next((what for _, model, what in reversed(self.models) if model == m[1] and "asked" not in what), None):
                     self.models.append((frame, m[1], m[2]))
-            elif "things: room " in line or "things: interior " in line or "things: models set aside" in line or "things: aside: " in line:
+            elif "things: room " in line or "things: interior " in line or "things: models set aside" in line or "things: aside: " in line or "things: requests: " in line:
                 self.rooms.append((frame, line.split("things: ", 1)[1].rsplit(", title frame", 1)[0]))
+            elif "the engine: the model " in line:
+                # (From LARP_MODEL_WAITS, which names no frame.)
+                self.rooms.append((last, line.split("the engine: ", 1)[1].rstrip()))
             elif GO.search(line) and frame:
                 self.gos.append(frame)
         self.first = next(iter(self.shots), None)

@@ -3,6 +3,7 @@
 //! of is ours.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
 
 use super::files::GameFile;
@@ -203,7 +204,15 @@ extern "system" fn reads_for(_device: usize, _stream: *mut Stream, file: *const 
 extern "system" fn hand_in(_device: usize, this: *mut Stream) -> u64 {
     // SAFETY: the engine's stream.
     let stream = unsafe { stream(this) };
-    if stream.count != 0 {
+    // (Its count is nought as well if somebody was told that all was there while these were put in. They were left out then, and the next question had
+    // "all is there" for an answer, with nothing read and nothing said.)
+    if stream.count != 0 || !stream.new.is_empty() {
+        if stream.count == 0 {
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if SAID.fetch_add(1, Relaxed) < 32 {
+                tracing::warn!("files: {} reads of a stream that counted as empty are handed in all the same", stream.new.len());
+            }
+        }
         let new = std::mem::take(&mut stream.new);
         stream.left.add(new.len());
         if !new.is_empty() {
