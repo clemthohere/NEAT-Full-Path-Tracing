@@ -1,5 +1,6 @@
-neon | name=fly truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=noglints off=glints truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=noshown off=shown truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=noglitter off=glints,glitter truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=nosigns off=glints,glitter,signs,shown truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon name=rays off=shown,glints,glitter truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon name=glitteronly off=shown,glints truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon name=glintsonly off=shown,glitter truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon name=glintspic off=glitter truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon name=stillrays off=shown,glints,glitter truth=0 flies=0 warm=60 frames=24 limit=1500 from=0,0,0
+neon name=stillall off=shown truth=0 flies=0 warm=60 frames=24 limit=1500 from=0,0,0
