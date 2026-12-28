@@ -24,12 +24,23 @@ cbuffer Settings : register(b0)
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
 #define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 #define AGED (tune & 32u)        // this light rested for a while just before: ticks do not say how old something is
+// What a scene can switch off, to compare ("PARTS" of render/paths.rs):
+#define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
+#define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
+#define SHADE (float((tune >> 8) & 255u) / 255.0)   // how much bounced light the shade outdoors gets, 1 as it is
+#define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but among plants and on persons
+#define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
+#define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
+#define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
+// (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
+// that light all but them.
+#define ALIKE ((tune & 0x9000000u) == 0x9000000u)
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define SHADE 0.75            // how much light the shade outdoors gets, 1 as it is
-#define NARROW 0.55           // how much the title's own measure of narrow places counts, but among plants
+#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
+                              // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
@@ -609,7 +620,7 @@ bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
 float3 albedo(Hit h, float footprint, out uint what)
 {
-    what = 0; gVarnish = false;
+    what = 0; gVarnish = false; gFinished = false;
     uint4 head = recordWord4(h.record, 0);
     gCut = cutOut(head.x, h.record) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
@@ -627,6 +638,7 @@ float3 albedo(Hit h, float footprint, out uint what)
         if (titleColour(head, h.record, h.instance, u, own))
         {
             what = 2;
+            if (gAsks && !gFinished) unshone(head.x >> 22);
             if (all(isfinite(own))) return clamp(own, 0.01, 0.9);
             what = 3;
             return 0.32;
@@ -686,7 +698,9 @@ float3 glow(Hit h, float3 d)
 #ifdef LIGHT_ONES
     return 0.0; // left to "shadeHeavy"
 #else
-    int row = gKnown ? glowRow(recordWord(h.record, 0) >> 22) : -1;
+    uint number = recordWord(h.record, 0) >> 22;
+    int row = gKnown ? glowRow(number) : -1;
+    if (SIGNS && gKnown && shinyPaint(number)) return all(isfinite(gShines)) ? clamp(gShines, 0.0, 4.0) : 0.0;
     return row < 0 ? 0.0 : titleGlow(uint(row), h.record, h.instance, saturate(-dot(d, h.normal)));
 #endif
 }
@@ -702,6 +716,7 @@ float4 lampB(uint i) { return asfloat(world.Load4(readyAt(i) + 16u)); } // direc
 uint2 lampC(uint i) { return world.Load2(readyAt(i) + 32u); } // cone, type
 float2 lampR(uint i) { return asfloat(world.Load2(readyAt(i) + 40u)); } // size; strength of its gleam, below 0 if the title keeps it
 uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may shine, OFF_CLIP
+uint notFor(bool person) { return person ? (ALIKE ? 0u : 512u) : 1024u; } // of its bits the one that says it is not for them, or for them alone
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
@@ -997,6 +1012,23 @@ void grid(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 // always. WORTH_LEAST of the picture's usual light is far below one step of it.
 static float gWorth = 0.0;
 #define WORTH_LEAST 0.004
+// Metal and gloss send the sun and the lamps on as highlights as well. For who asks (gShine: how rough, squared, above 0),
+// "direct" makes them of its own rays, beside the light that is spread: as GGX has it, with Smith's shadowing of both ways and
+// Schlick's Fresnel. "wide": the light's own size, taken for more roughness (Karis 2013). No light may count more than
+// GLINT_MOST times what comes: a path that finds the sun in chrome would be a white dot.
+#define GLINT_MOST 8.0
+static float gShine = 0.0;
+static float3 gShineTo, gShineF0, gGlints;
+// What a mirror is at a slant: white. (Whatever mirrors less than 2 % is dark for being hidden, and stays so.)
+float3 slanted(float3 f0, float vh) { return f0 + (max(saturate(50.0 * max(f0.x, max(f0.y, f0.z))), f0) - f0) * pow(1.0 - vh, 5.0); }
+float3 glint(float3 n, float3 l, float wide)
+{
+    float3 h = normalize(l + gShineTo);
+    float a = min(gShine + wide, 1.0), a2 = a * a, nh = saturate(dot(n, h)), nl = saturate(dot(n, l)), nv = max(dot(n, gShineTo), 1e-3), e = nh * nh * (a2 - 1.0) + 1.0;
+    float both = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
+    float3 v = slanted(gShineF0, saturate(dot(l, h))) * min(a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(both, 1e-4), GLINT_MOST);
+    return all(isfinite(v)) ? v : 0.0;
+}
 // MOST: no more lamps than so many are asked for ("turns").
 template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
 {
@@ -1017,7 +1049,9 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float c = dot(n, s);
     if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
     {
-        e += asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+        float3 v = asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+        e += v;
+        if (gShine > 0.0) gGlints += v * glint(n, s, 0.0);
         gLit |= 1u;
     }
     // All that are asked for are picked in one walk over the lamps.
@@ -1047,7 +1081,11 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01))) { e += v / often; gLit |= 2u; }
+        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01)))
+        {
+            e += v / often; gLit |= 2u;
+            if (gShine > 0.0) gGlints += v / often * glint(n, l, lampR(pick[t]).x / (3.0 * max(dist, 0.05)));
+        }
     }
     gNear = 0.0;
     return e;
@@ -1067,7 +1105,7 @@ void settings()
 {
     header();
     world.Store(380, asuint(cloudAt(0.0)));
-    world.Store(OFF_PATH + 392u, 15u);
+    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u));
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
     world.Store(OFF_PATH + 480u, world.Load(OFF_PATH + 456u));
     world.Store4(OFF_PATH + 440u, 0);
@@ -1079,6 +1117,8 @@ void settings()
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
+    world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS)); // (for the log)
+    world.Store4(OFF_SPOTS, 0);
     // How much of the light around changed since the last frame, lamps that
     // blink or a sun that jumps, decides how long light may be remembered.
     uint2 lamps = world.Load2(984);
@@ -1359,6 +1399,7 @@ void notes()
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
+    [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
     [loop] for (uint c = 0; c < 16u; c++) world.Store(OFF_MET + c * 64u, 0u);

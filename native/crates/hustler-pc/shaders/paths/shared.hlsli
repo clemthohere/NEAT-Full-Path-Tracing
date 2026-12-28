@@ -152,6 +152,9 @@ uint foundAt(uint i) { return OFF_RAYS + 64u + (RAYS + i) * 8u; }
 #define STUFF_CLOTH 0x10000u
 #define STUFF_PLANT 0xffffu
 uint stuffAt(uint index) { return OFF_STUFF + index * 4u; }
+// Somebody's hair: the way it runs in place of the threads', and a mark nothing else has. Its colour is in OFF_DYE.
+#define STUFF_HAIR 0x4000000u
+bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR && ((stuff >> 23) & 7u) == (tick & 7u); }
 // From where light comes, place by place (hints.hlsli): 16 bytes each (its key,
 // the tick it was last taught at, how much it knows, how open it is to the sky:
 // 8 bits, below them how many rays of this frame got there); for each of its 64 ways 8
@@ -235,7 +238,22 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
 // bytes: the light, exposed; how far away its surface is, 0 the sky.
 #define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
-#define OFF_END (OFF_SHOWN + 96u + PIXELS * 8u)
+// What glows ("signs", signs.hlsli). First how many spots there are, at 16 which they are (4 bytes each: the number, whose turn it is there above
+// its 12 bits). Then the spots, 256 bytes each: a key, the tick it was last met at, the key of one that comes in its place, whose turn it is; at 16 its
+// middle and how bright it is, squared, at 32 and 48 its ellipsoid, with which way it faces (16 bits), how much all of it does (8), and whose turn it
+// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
+// this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
+// that a way found by chance; at 32 those that give the most there (4 each), behind them for each what this frame's ways to it found (the sum of the squares, how many).
+#define SPOTS 4096u
+#define NEAR_SPOTS 24u
+#define NEAR_BYTES (32u + NEAR_SPOTS * 12u)
+#define OFF_SPOTS (OFF_SHOWN + 96u + PIXELS * 8u)
+#define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
+uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }
+uint nearAt(uint hint) { return OFF_NEAR + hint * NEAR_BYTES; }
+// The colour of somebody's hair, 4 bytes: the roots of red, green and blue, and how rough it is ("matter").
+#define OFF_DYE (OFF_NEAR + HINTS * NEAR_BYTES)
+#define OFF_END (OFF_DYE + PIXELS * 4u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the
@@ -249,6 +267,9 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 #define MARK(k) { uint at_; world.InterlockedAdd(OFF_PATH + 128u, 1u, at_); world.Store(OFF_PATH + 132u + (at_ & 63u) * 4u, (world.Load(0) << 8) | (k)); }
 // What the lamps are like, for the log: 2 counts, and at 16 the near ones by why they throw no shadow (32).
 #define OFF_LOOK 9856u
+// For the log: how good the reference is by now ("truth", truth.hlsl), twice 32 bytes, for this frame and the last or next one: the sum of how far the light of
+// each pixel may still be off, in 256ths of it; of how many pixels; how many stretches of ways went out; how many frames are in it; the tick; ways a frame.
+#define OFF_TRUTH 10240u
 // One bit for each number of a material met that no rule is known for (16 x 32).
 #define OFF_UNKNOWN 10304u
 // Tables of the title's ("materials"): what people wear, of which cloths, and
@@ -270,6 +291,9 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // How light gets through cloth of the title's kind 19 ("cloth", gather.hlsl): for each of the two sorts there can be at a time
 // 32 bytes, the colour that is left and how thickness counts.
 #define OFF_CLOTH 14032u
+// What the title's shading adds to all roughness, and from which to which lightness of its colour a thing begins to mirror (12, "materials");
+// at 16 one bit for each number of a material met of which is not known how it shines, for the log (16 x 32).
+#define OFF_GLOSS 15360u
 #define SKY_N 32u
 #define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;

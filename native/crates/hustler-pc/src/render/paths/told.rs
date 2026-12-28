@@ -10,7 +10,7 @@ use crate::render::sheet;
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
 pub(super) const BYTES: u64 = 5120;
 fn every() -> u64 {
-    if places().is_some() { 120 } else { 600 }
+    if places().is_some() || super::referred() { 120 } else { 600 }
 }
 
 struct Notes {
@@ -113,6 +113,8 @@ fn say(words: &[u32]) {
         looks = word(392),
         // (What mirrors met, and how much of it the last picture showed.)
         mirrored = ?[word(400), word(404)],
+        // (Spots of what glows, and how many of the picture's ways went where one is: OFF_CNT.)
+        glowing = ?[word(408), word(412)],
         cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
@@ -169,8 +171,25 @@ fn say(words: &[u32]) {
         materials_without_a_rule = ?numbers(PATH + 1088),
         // (OFF_SHINES: in the last picture, where a mirror asked it.)
         materials_that_shone = ?numbers(2304),
+        // (OFF_GLOSS: met in a mirror or by light, and taken for matte.)
+        materials_taken_for_matte = ?numbers(3584),
         "path tracing: what it found"
     );
+    // (OFF_TRUTH: of this frame or, with the other tick, the last one.)
+    let half = PATH + 1024 + 32 * (word(0) as usize & 1);
+    if word(half + 16) == word(0) && word(half + 4) != 0 {
+        tracing::info!(
+            tick = word(0),
+            frames = word(half + 12),
+            // (To a pixel, of each kind of way it has; the lamps are asked twice a frame.)
+            ways = word(half + 12) * word(half + 20),
+            pixels = word(half + 4),
+            rays = word(half + 8),
+            // (What chance alone may still make of the mean pixel's light, one time in three more than that.)
+            off_by = word(half) as f32 / (word(half + 4) as f32 * 256.0),
+            "path tracing: the reference"
+        );
+    }
     met(words);
 }
 

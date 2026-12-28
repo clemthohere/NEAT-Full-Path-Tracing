@@ -13,6 +13,7 @@
 // The sun itself stays with the title's shading, behind our shadow of it.
 #include "trace.hlsl"
 #include "cache.hlsli"
+#include "people.hlsli"
 
 struct Pixel
 {
@@ -24,6 +25,9 @@ struct Pixel
     float slant;          // of the eye's way ("stretch")
     float2 even;          // of the light it spreads: "spreads"
     bool person;
+    bool hair;            // threads of their own (people.hlsli),
+    float3 runs, dye;     // that run this way, down and so towards their tips, and have this colour
+    float sure;           // how surely that way: level ones may run either
 };
 float depthAt(int2 q)
 {
@@ -86,7 +90,11 @@ float stretch(Pixel s, float alpha, float3 d)
     [branch] if (s.much == 0.0) return sqrt(alpha * alpha * (1.0 - c * c) + c * c);
     return length(float3(eachWay(s, alpha) * float2(dot(s.t, d), dot(cross(s.t, s.n), d)), c));
 }
-float shadowing(Pixel s, float3 d) { float c = max(dot(d, s.n), 1e-4); return 2.0 * c / (c + stretch(s, s.alpha, d)); }
+// What is left of the light on a mirror's way: of what facets hide from the light and from the eye together (Smith's rule for heights that go together, as "shine"
+// has it for lamps and as the table behind "whole" was made with) by what they hide from the eye, which the choice of the way has in it already. (The two were
+// taken for independent: up to a tenth too dark on roughness 0.6 seen flat, a third on 1.)
+float smithLeft(float nl, float toLight, float nv, float toEye) { return nl * (nv + toEye) / max(nl * toEye + nv * toLight, 1e-6); }
+float shadowing(Pixel s, float3 d) { return smithLeft(max(dot(d, s.n), 1e-4), stretch(s, s.alpha, d), s.nv, s.slant); }
 float facets(Pixel s, float alpha, float3 h)
 {
     float c = dot(s.n, h);
@@ -310,11 +318,10 @@ bool intoSeen(float3 p, float3 d, float3 n, float most)
 }
 // What such a thing sends on: of the light it had, and of the sun if it has it.
 bool isPlant(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_PLANT)) == STUFF_PLANT; }
-float3 plantLight(uint at)
+float3 plantLight(uint at, float3 e)
 {
     uint stuff = world.Load(stuffAt(at));
     bool green = ((stuff >> 23) & 7u) == (gTick & 7u) && isPlant(stuff);
-    float3 e = max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20);
     uint4 sun = world.Load4(48);
     if (sun.w)
     {
@@ -323,6 +330,7 @@ float3 plantLight(uint at)
     }
     return all(isfinite(e)) ? e * (green ? float3(0.09, 0.12, 0.04) : float3(0.14, 0.14, 0.14)) : 0.0;
 }
+float3 plantLight(uint at) { return plantLight(at, max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20)); }
 // How much of the light all around gets to a pixel between blades and leaves,
 // by the title's own measure and its own rule: a cone narrowed by a power of
 // how open the place is. "wide" is that openness.
@@ -361,6 +369,58 @@ float veil(Pixel s, float3 way, float wide)
     float angle = (-0.698131 * t * t - 0.872664) * t + 1.5707964;
     return left * saturate(1.0 - (angle - gap) / max(PI * (a + wide) - gap, 1e-4));
 }
+// ---------------------------------------------------- metal and gloss that is met
+// What a way meets first shines as the title's own shading has it ("finished"): metal spreads no light, all else what its mirror
+// leaves of it, and the lamps and the sun stand in it as highlights. One thing about it is not true: it is taken for no smoother than
+// the way that came is wide (after the path space regularization of Kaplanyan and Dachsbacher 2013), or the few ways of a matte wall that
+// find a lamp in some chrome would be white dots. What is not known to shine is matte. So is all that lies farther along a way, and
+// all that the light cache is lit from: the cache holds light that is spread, and is asked for no other here.
+struct Gloss
+{
+    bool on, lit;  // "lit": all light on it is counted, but for what its mirror shows
+    float3 f0, to; // what it mirrors of light from straight ahead; the way back
+    float rough;
+};
+static Gloss gGloss = (Gloss)0;
+static float gFine = 1.0; // how wide the mirror's way is that went on from there
+#define GLOSS_GOES 0.2    // what is no duller shows what is around it in a mirror, all else how light it is there
+// What something of this colour mirrors of light from straight ahead, once "albedo" has said how it shines ("gSheen").
+float3 glossOf(float3 a, float metal)
+{
+    float2 dark = asfloat(world.Load2(OFF_GLOSS + 4u));
+    float shows = dark.y > dark.x ? saturate((max(a.x, max(a.y, a.z)) - dark.x) / (dark.y - dark.x)) : 1.0;
+    return lerp(saturate(0.04 * gSheen + 0.04) * shows, a, metal);
+}
+float glossAlpha(float spread) { return max(mirrorSpread(gGloss.rough), max(2.0 * spread, 0.004)); }
+bool glossGoes(float spread) { return spread < 0.1 && bounces > 1u && mirrorSpread(gGloss.rough) <= GLOSS_GOES; }
+// In 32 bits, for "goOn".
+uint packGloss()
+{
+    uint3 c = uint3(sqrt(saturate(gGloss.f0)) * 255.0 + 0.5);
+    return c.x | c.y << 8 | c.z << 16 | uint(saturate(gGloss.rough) * 127.0 + 0.5) << 24 | (gGloss.lit ? 1u << 31 : 0u);
+}
+void unpackGloss(uint v, float3 to)
+{
+    float3 c = float3(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u) / 255.0;
+    gGloss.on = true; gGloss.lit = (v >> 31) != 0u; gGloss.f0 = c * c; gGloss.to = to; gGloss.rough = float((v >> 24) & 127u) / 127.0;
+}
+// How much of an even light it mirrors: "whole" for a white mirror, and what of that is Schlick's white at a slant (fitted to the integral,
+// within 0.05). "more": by how much light that meets several of its facets adds to it (Turquin 2019).
+float3 glossWhole(float3 f0, float rough, float nv, out float3 more)
+{
+    float all_ = whole(rough, nv), white = pow(1.0 - nv, (6.0 * rough - 8.6) * rough + 5.7) * exp2(min(0.72 - 6.64 * rough, 0.0));
+    more = 1.0 + f0 * (1.0 / all_ - 1.0);
+    return saturate(lerp(f0, max(saturate(50.0 * max(f0.x, max(f0.y, f0.z))), f0), saturate(white / all_)) * all_ * more);
+}
+Pixel glossAt(float3 n, float alpha)
+{
+    Pixel s = (Pixel)0;
+    s.n = n; s.g = n; s.back = gGloss.to; s.alpha = alpha; s.rough = sqrt(alpha); s.nv = max(dot(n, gGloss.to), 0.02);
+    s.slant = stretch(s, alpha, s.back);
+    return s;
+}
+// Its highlights, for "direct" and "glint".
+void glossGlints(float alpha) { gShine = max(alpha, 0.03); gShineTo = gGloss.to; gShineF0 = gGloss.f0; gGlints = 0.0; }
 // What the varnish of a painted thing, or its metal, shows to whoever looks at
 // it in a mirror: the sky or what stands there, and the sun. Without it cars in
 // windows looked like clay.
@@ -410,14 +470,19 @@ static bool gCoarse = false;
 #else
 #define FIRST(b) ((b) == 0u)
 #endif
+static float3 gGlows; // what the last place met gives off by itself
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
-    float foot = (FIRST(b) && spread < 0.1 ? 0.0015 : 0.004) + (FIRST(b) ? spread : 0.15) * h.t, size = cellSize(length(h.position), level);
-    float3 a = albedo(h, foot, what), came = through;
+    float foot = (FIRST(b) && spread < 0.1 ? 0.0015 : 0.004) + (FIRST(b) ? spread : gFine < 0.1 ? gFine : 0.15) * h.t, size = cellSize(length(h.position), level);
+    gAsks = FIRST(b) && GLOSSY && !gCoarse && spread < 0.3;
+    float3 a = albedo(h, foot, what), came = through, even = 0.0, more = 1.0;
+    gGloss.on = gAsks && gFinished;
+    gAsks = false;
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
-    light += through * glow(h, d);
+    gGlows = glow(h, d);
+    light += through * gGlows;
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
     // the cells do, it looks itself for the sun and the lamps and goes on.
@@ -431,18 +496,49 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
         if (sun.w && back > 0.0)
             behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(world.Load3(64)) * (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
     }
+    gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
+    [branch] if (gGloss.on)
+    {
+        gGloss.lit = false; gGloss.to = -d; gGloss.rough = finish.y;
+        gGloss.f0 = glossOf(a, finish.x);
+        even = glossWhole(gGloss.f0, sqrt(glossAlpha(spread)), saturate(-dot(h.normal, d)), more);
+        a *= (1.0 - finish.x) * (1.0 - max(even.x, max(even.y, even.z)));
+    }
     through *= painted_ ? a * (1.0 - saturate(finish.x)) : a;
     if (painted_) light += came * varnish(h, d, a, finish);
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     if (l.known) light += through * INV_PI * l.all;
+    [branch] if (l.known && gGloss.on)
+    {
+        // What comes straight is the sun, as much as that can give, and else the lamps. The sun stands there as a highlight, all else is
+        // mirrored evenly: but if a mirror shows something smooth, its way goes on to what is around that.
+        uint4 sun = world.Load4(48);
+        float3 straight = max(l.all - l.rest, 0.0), of = 0.0;
+        float nl = dot(h.normal, asfloat(sun.xyz));
+        if (sun.w && nl > 0.0)
+        {
+            of = asfloat(world.Load3(64)) * (nl * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
+            of *= saturate(lum(straight) / max(lum(of), 1e-20));
+            glossGlints(glossAlpha(spread));
+            light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
+            gShine = 0.0;
+        }
+        gGloss.lit = glossGoes(spread);
+        light += came * even * INV_PI * (max(straight - of, 0.0) + (gGloss.lit ? 0.0 : l.rest));
+        return !gGloss.lit;
+    }
     return l.known;
 }
 // From a place the cache does not know: the sun and the lamps on it, and where
 // the way goes from there (false: nowhere).
 bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 light, out float3 o, out float3 d)
 {
-    o = h.position + h.normal * 0.012; d = h.normal;
+    o = h.position + h.normal * 0.012; d = h.normal; gFine = 1.0;
+    // (Of a way that shines "through" is what is spread of the light that comes to it, no more: it was whole when it came there.)
+    bool glossy = b == 0u && gGloss.on, goes = glossy && glossGoes(spread);
+    Pixel s = (Pixel)0;
+    float3 even = 0.0, more = 1.0;
     // A path that ends right beside a lamp is a rare bright dot: it counts as
     // far from it as the path is wide.
     float close = (b == 0u ? 0.08 : 0.2) * h.t;
@@ -450,11 +546,21 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     // bounces there as the cache has it, not one way's luck.
     gWorth = lum(through) * INV_PI * gCam.exposure / gLevel;
     gMirrored = b == 0u && spread < 0.1;
-    light += through * INV_PI * direct<2>(h.position, h.normal, gMirrored ? 2u : 1u, min(close * close, 1.0));
+    [branch] if (glossy)
+    {
+        s = glossAt(h.normal, glossAlpha(spread));
+        even = glossWhole(gGloss.f0, s.rough, s.nv, more);
+        glossGlints(s.alpha);
+        gWorth += lum(gGloss.f0 * more) * min(0.08 / (gShine * gShine), GLINT_MOST) * gCam.exposure / gLevel;
+    }
+    if (!(glossy && gGloss.lit)) light += through * INV_PI * direct<2>(h.position, h.normal, gMirrored ? 2u : 1u, min(close * close, 1.0));
+    if (glossy) light += gGlints * more;
+    gShine = 0.0;
     bool shown = gMirrored;
     gWorth = 0.0; gMirrored = false;
     if (b + 1u >= BOUNCES) return false;
-    if (shown)
+    if (goes && gGloss.lit) through = 0.0;
+    else if (shown)
     {
         uint level;
         float size = cellSize(length(h.position), level);
@@ -468,7 +574,39 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
             Lit q = cellLight(cellAt(h.position + gCam.position + t_ * u.x + k_ * u.y, h.normal, size, level, false));
             if (q.known) { all_ += q.rest; n_ += 1.0; }
         }
-        if (n_ > 0.0) { light += through * INV_PI * all_ / n_; return false; }
+        if (n_ > 0.0)
+        {
+            light += (goes ? through : through + even) * INV_PI * all_ / n_;
+            if (!goes) return false;
+            through = 0.0;
+        }
+    }
+    [branch] if (glossy)
+    {
+        // One way, by the light that is spread or by the mirror, as much as each sends on; it counts for what both make of it.
+        float3 both = through + even;
+        float keep = clamp(max(both.x, max(both.y, both.z)) * (goes ? 5.0 : 2.5), 0.05, 1.0), mirror = lum(even) / max(lum(both), 1e-6);
+        if (rnd() >= keep) return false;
+        if (!any(through > 0.0)) mirror = 1.0;
+        if (rnd() < mirror)
+        {
+            float3 t, k;
+            frame(s.n, t, k);
+            float3 m = facet(float3(dot(s.back, t), dot(s.back, k), s.nv), s.alpha, rnd2());
+            d = reflect(-s.back, t * m.x + k * m.y + s.n * m.z);
+            gFine = 0.5 * s.alpha;
+        }
+        else d = cosineSample(s.n, rnd2());
+        float nl = dot(s.n, d);
+        if (!(nl > 1e-3)) return false;
+        float3 h2 = normalize(s.back + d), f = slanted(gGloss.f0, saturate(dot(s.back, h2))) * more * shadowing(s, d);
+        if (mirror < 1.0)
+        {
+            float lobe = facets(s, s.alpha, h2) / (2.0 * (s.nv + s.slant)), wide = nl * INV_PI;
+            f = (through * wide + f * lobe) / max(mirror * lobe + (1.0 - mirror) * wide, 1e-9);
+        }
+        through = f / keep;
+        return all(isfinite(through));
     }
     // Dark surfaces send little on: fewer paths go on from them, each for more.
     float keep = clamp(max(through.x, max(through.y, through.z)) * (b == 0u ? 2.5 : 1.5), 0.05, 1.0);
@@ -484,31 +622,29 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
 {
     float3 light = 0.0;
     away = 10000.0; face = -d;
-    gCoarse = false;
+    gCoarse = false; gFine = 1.0;
     [loop] for (uint b = 0; b < BOUNCES; b++)
     {
         bool ends = false;
         if (!met)
         {
             gRays++;
-            gSees = FIRST(b) && spread < 0.1 ? MIRROR_SEES : LIGHT_SEES;
+            bool sharp = FIRST(b) ? spread < 0.1 : gFine < 0.1;
+            gSees = sharp ? MIRROR_SEES : LIGHT_SEES;
             h = beyond(o, d, start, reach);
             gSees = LIGHT_SEES;
             if (h.kind == 0u)
             {
-                if (!FIRST(b) || !gDark) light += through * (FIRST(b) && spread < 0.1 ? skyFine(d) : skyLight(d));
+                if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
                 if (FIRST(b)) gMissed++;
                 break;
             }
-            if (FIRST(b))
+            if (FIRST(b)) { away = h.t; face = h.normal; }
+            if (sharp)
             {
-                away = h.t; face = h.normal;
-                if (spread < 0.1)
-                {
-                    float3 seen;
-                    h.normal = rounded(h, d);
-                    if (shownThen(h.position, h.normal, seen)) { light += through * seen; break; }
-                }
+                float3 seen;
+                h.normal = rounded(h, d);
+                if (shownThen(h.position, h.normal, seen)) { light += through * seen; break; }
             }
             ends = meet(h, d, b, spread, through, light, behind);
         }
@@ -601,7 +737,7 @@ groupshared uint gsList[256], gsListed, gsZlo, gsZhi;
 // chosen by it.
 float weigh(uint i, Pixel s, float3 r, bool two, Pixel c, float3 rc)
 {
-    if (lampClip(i) & (s.person ? 512u : 1024u)) return 0.0;
+    if (lampClip(i) & notFor(s.person)) return 0.0;
     float w = guess(i, s.p, s.n);
     if (w <= 0.0) return 0.0;
     return w * (INV_PI + 0.3 * min(two ? max(shine(i, s, r), shine(i, c, rc)) : shine(i, s, r), 1000.0));
@@ -742,15 +878,27 @@ Place place(uint2 id, uint index, uint4 g, float z)
     if (s.nv < 0.02) { s.n = normalize(s.n + s.back * (0.02 - s.nv)); s.nv = max(dot(s.n, s.back), 0.02); }
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-    s.person = outer.person;
+    uint stuff = world.Load(stuffAt(index));
+    // (Locks that hang free have nobody right behind them, where "outside" looks.)
+    s.hair = THROUGH && isHair(stuff, gTick);
+    s.person = outer.person || s.hair;
     s.from = startOf(outer, s.p, s.g, s.back, z);
     // Car paint, varnish, satin and wet things: "s" is what lies under, "c" what is on it,
     // which the title takes for the first mirror.
     o.coat = (g.w >> 31) != 0u && !s.person;
     if (o.coat) s.rough = float(g.z & 127u) / 127.0;
     s.alpha = max(s.rough * s.rough, 0.0025);
-    s.t = 0.0; s.much = 0.0;
-    uint stuff = world.Load(stuffAt(index));
+    s.t = 0.0; s.much = 0.0; s.runs = s.dye = 0.0; s.sure = 0.0;
+    [branch] if (s.hair)
+    {
+        uint dye = world.Load(OFF_DYE + index * 4u);
+        float3 root = float3(dye & 255u, (dye >> 8) & 255u, (dye >> 16) & 255u) / 255.0;
+        s.dye = hairDye(root * root);
+        s.runs = octDecode(float2(stuff & 255u, (stuff >> 8) & 255u) / 255.0);
+        if (s.runs.z > 0.0) s.runs = -s.runs;
+        s.sure = saturate(-4.0 * s.runs.z);
+    }
+    if (isHair(stuff, gTick)) stuff = 0u;
     if (((stuff >> 23) & 7u) != (gTick & 7u) || !(stuff >> 16)) stuff = 32u << 16;
     float much = (float((stuff >> 16) & (stuff & STUFF_VELVET ? 62u : 63u)) - 32.0) / 32.0;
     if (much != 0.0)
@@ -762,6 +910,8 @@ Place place(uint2 id, uint index, uint4 g, float z)
             s.t = normalize(along); s.much = much;
         }
     }
+    // What is around shines in hair as a band across it: its faces look all ways but along it.
+    if (s.hair && abs(dot(s.runs, s.n)) < 0.95) { s.t = normalize(s.runs - s.n * dot(s.runs, s.n)); s.much = -0.8; }
     s.slant = stretch(s, s.alpha, s.back);
     s.even = s.person ? 0.0 : spreads(s.alpha, s.nv);
     o.velvet = o.coat && (stuff & STUFF_VELVET);
@@ -833,6 +983,9 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
         light *= shade;
+        // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin". Folds do not keep it from skin, it comes from
+        // below; but it does have to get to the hair that they hide.
+        if (s.person) light += other * (s.hair ? shade : 1.0);
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {

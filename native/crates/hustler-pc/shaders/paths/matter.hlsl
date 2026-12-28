@@ -4,6 +4,7 @@
 // brushed metal run, before the title forgets it. Its shading alone reads it
 // later, for lamps and mirrors that ours stand in for. And how much light
 // comes through from behind: leaves, curtains, lampshades, frosted glass, thin cloth.
+// And of people's hair the way it runs and its colour, for "people.hlsl".
 #include "shared.hlsli"
 RWByteAddressBuffer worldBytes : register(u247, space1);
 #include "bounds.hlsli"
@@ -66,6 +67,26 @@ void matter(uint3 id : SV_DispatchThreadID)
         float3 t = float3(b * n.x * along + (up * n.x * n.x * a - 1.0) * across, (b * n.y - up) * along + across * up * b * n.x, along * n.y + across * up * n.x);
         uint2 o = uint2(octEncode(normalize(t)) * 255.0 + 0.5);
         v = (v & ~(63u << 16)) | o.x | o.y << 8 | (velvet ? uint(much * 16.0 + 16.5) << 17 | (cloth ? STUFF_CLOTH : 0u) : uint(much * 32.0 + 32.5) << 16);
+    }
+    // Hair is kind 6 of the title's, that of plants made of threads too: only people's is meant. How it runs is packed as the threads' way is, with two
+    // signs of its own (as the title's own programs write it, that draw hair by the strand).
+    // (The title too takes the stencil's 5 for people beside 1.)
+    if (kind == 6u && (asuint(whose.Load(int3(id.xy, 0)).y) & 3u) == 1u)
+    {
+        float4 look = normals.Load(int3(id.xy, 0));
+        uint3 q = uint3(255.0 * look.yzw);
+        float3 n = oct24(q.x | q.y << 8 | q.z << 16), colour = sqrt(saturate(sorts.Load(int3(id.xy, 0)).xyz));
+        float2 m = more.Load(int3(id.xy, 0)).xy;
+        uint how = uint(255.0 * m.y + 0.5);
+        float s = 0.7071068 * m.x, c = sqrt(1.0 - s * s), along = (how & 16u) ? s : c, across = (how & 16u) ? c : s;
+        if (how & 32u) across = -across;
+        if (how & 64u) along = -along;
+        float up = n.z >= 0.0 ? 1.0 : -1.0, a = 1.0 / (up + n.z), b = n.y * a;
+        float3 t = float3(b * n.x * along + (up * n.x * n.x * a - 1.0) * across, (b * n.y - up) * along + across * up * b * n.x, along * n.y + across * up * n.x);
+        uint2 o = uint2(octEncode(normalize(t)) * 255.0 + 0.5);
+        v = STUFF_HAIR | ((world.Load(0) + 1u) & 7u) << 23 | min(o.x | o.y << 8, 0xfffeu);
+        uint4 dye = uint4(float4(colour, saturate(1.0 - look.x)) * 255.0 + 0.5);
+        world.Store(OFF_DYE + (id.y * f.x + id.x) * 4u, dye.x | dye.y << 8 | dye.z << 16 | dye.w << 24);
     }
     world.Store(stuffAt(id.y * f.x + id.x), v);
     // For the log.

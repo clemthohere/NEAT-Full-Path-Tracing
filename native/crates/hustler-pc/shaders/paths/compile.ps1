@@ -20,6 +20,8 @@ stages tallyMore tallyMore
 stages cellsAim cellsAim
 stages cellsSettle cellsSettle
 stages hints hints
+stages signs signs
+stages signsNear signsNear
 stages starts starts
 stages aim aim
 stages shoot shoot
@@ -34,8 +36,10 @@ stages choose choose
 stages look look
 stages ask ask
 stages mix mix
+people flesh flesh
 stages evenFind evenFind
 stages even even
+truth truth truth
 trace settings settings
 trace ready ready
 trace grid grid

@@ -55,6 +55,7 @@ pub(crate) mod hlsl;
 pub(crate) mod rrdecode;
 pub(crate) mod rrhit;
 pub(crate) mod rrmask;
+mod edges;
 mod ends;
 pub(crate) mod even_noise;
 pub(crate) mod engine;

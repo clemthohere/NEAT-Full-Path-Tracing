@@ -12,6 +12,20 @@ static float3 gW3;
 static float gArea, gFoot;
 static bool gShaped;
 
+static bool gVarnish = false; // it is painted: see "varnish"
+static float2 gFinish;        // how much of a metal it is, and how rough
+// How it shines, for whoever asks beside its colour ("gAsks"): that is known, and then stands in "gFinish"; what else than metal
+// of it mirrors is 0.04 and 0.04 times "gSheen".
+static bool gAsks = false, gFinished = false;
+static float gSheen;
+#define NO_SHEEN 0xffffffffu
+// For the log: which numbers that is not known of.
+void unshone(uint number)
+{
+    uint kind = ruleOf(number & 511u) & 7u, at = OFF_GLOSS + 16u + ((number >> 5) & 15u) * 4u, bit = 1u << (number & 31u), old_;
+    if (kind != 0u && kind != 6u && !(world.Load(at) & bit)) world.InterlockedOr(at, bit, old_);
+}
+
 static uint gListed; // the tick "materials" noted all of these in
 uint2 noted(uint at) { uint2 view = world.Load2(at); return stands(view.x, gListed) ? view : 0u; }
 void materialHeader()
@@ -150,6 +164,21 @@ Uv placed(Uv u, uint number, uint instance, uint constants)
 float smooth3(float x) { return x * x * (3.0 - 2.0 * x); }
 float3 linearOf(float3 c) { return select(c > 0.04045, pow(max((c + 0.055) / 1.055, 0.0), 2.4), c / 12.92); }
 
+// How one picture says that a material shines: how much of a metal it is, how rough (below 0: there is no picture), and "gSheen". (The
+// title roughens what is seen at a slant a little more, and has scratches and dirt over some: left out, as the colour leaves them out.)
+float3 sheenOf(uint picture, Uv u, uint constant)
+{
+    float4 m = tap(picture, u, float4(0.0, -1.0, 0.0, 0.0));
+    return float3(m.xy, constant < NO_SHEEN ? matReal(constant) : 0.0);
+}
+void finished(float3 sheen)
+{
+    float more = asfloat(world.Load(OFF_GLOSS));
+    gFinish = float2(saturate(sheen.x), saturate(sheen.y + (abs(more) <= 1.0 ? more : 0.0)));
+    gSheen = clamp(sheen.z, -1.0, 24.0);
+    gFinished = sheen.y >= 0.0 && all(isfinite(sheen));
+}
+
 // A base and one to three layers over it, each where its mask and the vertices'
 // red leave it: which settings are where, says LAYERS.
 float3 layered(uint list, uint constants, Uv uv0, uint row, uint which)
@@ -162,6 +191,11 @@ float3 layered(uint list, uint constants, Uv uv0, uint row, uint which)
     float3 ta = paletteTint(palette, row, paletteIndex(16u)), tb = paletteTint(palette, row + 1u, paletteIndex(24u));
     float3 colour = tap(matWord(list), either(SET(h, 1u) == 1.0, uv0, uv1), float4(1, 1, 1, 1)).rgb;
     colour *= lerp(1.0, SET(h, 3u) > 1.05 ? tb : ta, saturate(SET(h, 2u)));
+    // How each shines goes the way of its colour.
+    uint2 shine = gAsks ? uint2(LAYERS_SHINE[which * 2u], LAYERS_SHINE[which * 2u + 1u]) : 0xffffffffu;
+    bool told = shine.x != 0xffffffffu;
+    float3 sheen = 0.0;
+    if (told) { sheen = sheenOf(matWord(list + PLACE(shine.x, 0u)), either(SET(h, 1u) == 1.0, uv0, uv1), constants + PLACE(shine.y, 0u)); told = sheen.y >= 0.0; }
     float red = vertexColour(48u).r, most = SET(whole, 0u), from = SET(whole, 1u), part = red;
     if (many > 1u) red = saturate(min(most, 3.0) * red + from);
     [loop] for (uint i = 0u; i < many; i++)
@@ -185,7 +219,12 @@ float3 layered(uint list, uint constants, Uv uv0, uint row, uint which)
         float4 b = tap(matWord(list + PLACE(x, 0u)), over, float4(1, 1, 1, 0));
         if (SET(z, 2u) == 0.0) amount *= b.a;
         colour = lerp(colour, b.rgb * lerp(1.0, SET(y, 1u) > 1.05 ? tb : ta, saturate(SET(y, 0u))), saturate(amount));
+        if (!told) continue;
+        float3 its = sheenOf(matWord(list + PLACE(shine.x, i + 1u)), over, constants + PLACE(shine.y, i + 1u));
+        told = its.y >= 0.0;
+        sheen = lerp(sheen, its, saturate(amount));
     }
+    if (told) finished(sheen);
     return colour;
 }
 // One of the four paints of a wall, as often as it covers the place.
@@ -210,6 +249,13 @@ float3 walls(uint list, uint c, Uv uv0, float u, uint moved16)
     float4 place = float4(matReal(c + (first ? 0u : 16u)), matReal(c + (first ? 4u : 20u)), matReal(c + (first ? 8u : 24u)), matReal(c + (first ? 12u : 28u)));
     Uv uv = either(first, uv0, uv1);
     float4 t = tap(matWord(list + at[i]), moved(uv, place.xy, place.zw), float4(0.5, 0.5, 0.5, 1));
+    if (gAsks)
+    {
+        // (None is of metal: there the picture has how high it is.)
+        static const uint rough[4] = { 16u, 0u, 20u, 4u };
+        float3 sheen = sheenOf(matWord(list + rough[i]), moved(uv, place.xy, place.zw), c + 80u + 4u * i);
+        finished(float3(0.0, sheen.yz));
+    }
     float3 before = t.rgb;
     float4 tint = vertexColour(4u);
     if (matReal(late + 384u) != 0.0)
@@ -237,8 +283,9 @@ void unruled(uint number)
     uint old_;
     if (!((world.Load(OFF_UNKNOWN + (number >> 5) * 4u) >> (number & 31u)) & 1u)) world.InterlockedOr(OFF_UNKNOWN + (number >> 5) * 4u, 1u << (number & 31u), old_);
 }
-static bool gVarnish = false; // it is painted: see "varnish"
-static float2 gFinish;        // how much of a metal it is, and how rough
+static float3 gShines;        // what its paint and its marks give off by themselves
+// Whose paint does: as the title's resolve programs of these two have it (of the other vehicles' none was read).
+bool shinyPaint(uint number) { return number == 58u || number == 156u; }
 // Stripes, signs and names over the paint, each in a frame of its own. The
 // title's: a picture that is the colour, or says where three colours go.
 void marked(uint2 rows, uint which, inout float3 colour)
@@ -255,7 +302,7 @@ void marked(uint2 rows, uint which, inout float3 colour)
     if (any(v.at <= 0.0) || any(v.at >= 1.0)) return;
     float4 c = tap(picture, v, 0.0);
     float much = c.a;
-    float3 its = c.rgb * c.a;
+    float3 its = c.rgb * c.a, shines = its * float(b.Load(at + 32u) & 255u) / 255.0;
     if (asfloat(b.Load(at + 48u)) != 0.0)
     {
         uint3 of = b.Load3(at + 20u);
@@ -263,7 +310,10 @@ void marked(uint2 rows, uint which, inout float3 colour)
         float3 k = c.rgb * float3(one.a, two.a, three.a);
         much = saturate((k.x + k.y + k.z) * c.a);
         its = saturate((one.rgb * k.x + two.rgb * k.y + three.rgb * k.z) * c.a);
+        k *= bytes4(b.Load(at + 32u)).xyz / 255.0;
+        shines = (one.rgb * k.x + two.rgb * k.y + three.rgb * k.z) * c.a;
     }
+    gShines = gShines * (1.0 - much) + max(shines, 0.0);
     colour = colour * (1.0 - much) + its * much;
 }
 bool carPart(uint number)
@@ -271,7 +321,9 @@ bool carPart(uint number)
     return number == 1u || number == 10u || number == 16u || number == 40u || number == 58u || number == 145u || number == 147u || number == 156u
         || number == 186u || number == 191u || number == 204u || number == 264u || number == 300u;
 }
-// Those that glow (the numbers of GLOWS below), a bit each.
+// Those that glow (the numbers of GLOWS below), a bit each. Others that were bright in pictures give off nothing by their own resolve programs: lamps
+// shine on them, or through them (31, 77, 98, 118, 120, 132, 150, 169, 216, 236, 278, 325). What is known to glow and is dark here: windows with a room behind them
+// (64, 178, 220, 288), whose light at night comes from a list by a number of the thing met that these programs do not have. Not read: 265, 80, 84, 138, 172, 315, 320.
 static const uint GLOWING[16] = { 0x0u, 0x2004u, 0x0u, 0x24100000u, 0x40000000u, 0x400080u, 0x0u, 0x4000u, 0x10002000u, 0x1000000u, 0x4u, 0x40u, 0x0u, 0x0u, 0x0u, 0x0u };
 bool glowing(uint number) { return number < 512u && ((GLOWING[number >> 5] >> (number & 31u)) & 1u); }
 // Materials whose colour takes long to find: vehicles, people, layers of paint,
@@ -284,9 +336,16 @@ bool heavy(uint head)
     uint kind = ruleOf(number) & 7u;
     return carPart(number) || glowing(number) || kind == 2u || kind == 3u || kind == 6u || (kind == 0u && (head & 7u) == 2u);
 }
+// One colour that goes over into a second and a third.
+float3 threeCoats(uint2 coats, uint coat, float along)
+{
+    return (bytes4(rawWord(coats, coat + 4u)).rgb * saturate(1.0 - 2.0 * along)
+          + bytes4(rawWord(coats, coat + 80u)).rgb * saturate(1.0 - 2.0 * abs(along - 0.5))
+          + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
+}
 bool painted(uint number, uint family, uint record, uint instance, out float3 colour)
 {
-    colour = 0.05;
+    colour = 0.05; gShines = 0.0;
     if (number == 16u || number == 147u) return true;                  // tyres
     bool rim = number == 156u || number == 40u || number == 186u, far = number == 10u;
     bool ours = rim || far || number == 1u || number == 58u || number == 300u || number == 264u || number == 145u || number == 191u || number == 204u;
@@ -317,9 +376,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     {
         colour = bytes4(rgb).rgb / 255.0;
         if (said.x != 0u && (rawWord(said, (first + paint) * 100u + 48u) & 0x10000000u))
-            colour = (bytes4(rawWord(coats, coat + 4u)).rgb * saturate(1.0 - 2.0 * along)
-                    + bytes4(rawWord(coats, coat + 80u)).rgb * saturate(1.0 - 2.0 * abs(along - 0.5))
-                    + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
+            colour = threeCoats(coats, coat, along);
     }
     else
     {
@@ -330,6 +387,15 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         Texture2DArray<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(table)];
         colour = t.SampleLevel(wrapLinear, float3(clamp(along, 0.004, 0.996), (float(row & 255u) + 0.5) / 256.0, float((row >> 8) & 255u)), 0.0).rgb;
     }
+    // Paint may shine by itself, evenly or as its picture has it: which of its colours do is said beside it, how much in the coat.
+    uint much = rawWord(coats, coat + 72u) >> 24, which_ = said.x != 0u ? rawWord(said, (first + paint) * 100u + 48u) : 0u;
+    if (SIGNS && much != 0u && shinyPaint(number))
+    {
+        if (which_ & 0x100u) gShines += bytes4(rgb).rgb / 255.0;
+        if (which_ & 0x40000000u) gShines += own.rgb;
+        if (which_ & 0x20000000u) gShines += threeCoats(coats, coat, along);
+        gShines *= float(much) / 255.0;
+    }
     if (over != 255u) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
     // How much of a metal, and how rough: from, to, as a picture says; and how
     // much light gets into the folds.
@@ -339,6 +405,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         float3 wear = tap(matWord(list + (far ? 60u : 68u)), either(matReal(constants + 20u) == 1.0, coordinates(12u), coordinates(16u)), float4(0.5, 0.5, 1.0, 1.0)).xyz;
         gFinish = float2(lerp(finish.x, finish.y, wear.x), lerp(finish.z, finish.w, wear.y));
         gVarnish = true;
+        if (gAsks) { gFinished = all(isfinite(gFinish)); gSheen = 0.0; }
         colour *= wear.z;
     }
     if (ours && !rim && !far)
@@ -411,10 +478,12 @@ float3 person(uint record, uint instance, uint how)
 }
 // Things without pictures: each part has a colour of its own, in rows of 64 bytes that the thing
 // brings along. Those of things that bring none lie in a table of the title's we do not have.
-bool said(uint number, uint instance, out float3 colour)
+//  at: 52 its colour; 60 how it shines
+bool said(uint number, uint instance, uint at, out float4 its)
 {
-    colour = 0.0;
-    uint rows = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 56u), at = (instance & 1023u) * 64u + 52u;
+    its = 0.0;
+    uint rows = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 56u);
+    at += (instance & 1023u) * 64u;
     if (rows == 0xffffffffu) { unruled(number); return false; }
     if (rows >> 31)
     {
@@ -424,8 +493,30 @@ bool said(uint number, uint instance, out float3 colour)
         rows = own.Load(at + view.y);
     }
     else rows = matWord(rows + at);
-    colour = bytes4(rows).rgb / 255.0;
+    its = bytes4(rows) / 255.0;
     return true;
+}
+// How a material shines that one picture, or none, says it of: "uv0" as its colour has it.
+void shines(uint number, uint instance, uint list, uint constants, Uv uv0)
+{
+    uint row = FINISHES[(SHINES_AS[number >> 2] >> ((number & 3u) * 8u)) & 31u], how = row & 255u, constant = constants + (row >> 16) * 4u;
+    if (how == 0u) return;
+    if (how == 3u)
+    {
+        float4 its = 0.0;
+        if (matReal(constant) == 0.0) its.zw = float2(matReal(constant + 4u), matReal(constant + 8u));
+        else if (!said(number, instance, 60u, its)) return;
+        finished(float3(its.zw, 0.0));
+        return;
+    }
+    float3 sheen = sheenOf(matWord(list + ((row >> 8) & 255u) * 4u), uv0, (row >> 16) == 255u ? NO_SHEEN : constant);
+    if (how == 2u && sheen.y >= 0.0)
+    {
+        if (number == 251u) sheen.y = lerp(sheen.y, saturate(sheenOf(matWord(list + 20u), coordinates(16u), NO_SHEEN).y), vertexColour(48u).g);
+        sheen.xy = float2(0.0, 1.0 - sheen.y);
+    }
+    if (how == 4u && sheen.y >= 0.0) sheen.y = 0.0;
+    finished(sheen);
 }
 // False where the material's program is not one of those known.
 bool titleColour(uint4 head, uint record, uint instance, float u, out float3 colour)
@@ -455,9 +546,16 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
     if (kind == 6u) { colour = person(record, instance, rule >> 3); return true; }
     if (kind == 3u) { colour = walls(list, constants, uv0, u, rule >> 3); return true; }
 #endif
+    if (gAsks && kind != 2u) shines(number, instance, list, constants, uv0);
     if (kind == 7u)
     {
-        if (rule & 128u) return said(number, instance, colour);
+        if (rule & 128u)
+        {
+            float4 its;
+            bool known = said(number, instance, 52u, its);
+            colour = its.rgb;
+            return known;
+        }
         colour = tap(matWord(list + ((rule >> 3) & 7u) * 4u), uv0, float4(0.3, 0.3, 0.3, 1)).rgb;
         // Ground of two sorts: how much of the second, the vertices' green says.
         if (rule & 64u) colour = lerp(colour, tap(matWord(list + 28u), coordinates(16u), float4(0.3, 0.3, 0.3, 1)).rgb, vertexColour(48u).g);
