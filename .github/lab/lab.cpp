@@ -436,13 +436,13 @@ int main(int argc, char** argv)
         if (faces) { put(OFF_FG, face.data(), face.size() * 4); vector<u32> had_(N); for (u32 i = 0; i < N; i++) had_[i] = lum(sunny[i]) > 0 ? 255u : 0u; put(OFF_SUN, had_.data(), N * 4); }
         run();
     };
-    bool told = false; // (what is the same for a frame is there as constants)
+    bool factsSet = false; // (what is the same for a frame is there as constants)
     auto bind = [&](const u32* w) {
         ID3D12DescriptorHeap* h = heap; list->SetDescriptorHeaps(1, &h); list->SetComputeRootSignature(root); list->SetComputeRoot32BitConstants(0, 8, w, 0);
         u64 as = scene->GetGPUVirtualAddress(), off = offsetBuf->GetGPUVirtualAddress();
         list->SetComputeRootUnorderedAccessView(1, world->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(2, off); list->SetComputeRootShaderResourceView(3, poolBuf->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress());
         list->SetComputeRootShaderResourceView(5, as); list->SetComputeRootShaderResourceView(6, kindBuf->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(7, as); list->SetComputeRootShaderResourceView(8, off); list->SetComputeRootShaderResourceView(9, as); list->SetComputeRootShaderResourceView(10, world->GetGPUVirtualAddress());
-        if (told) list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress());
+        if (factsSet) list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress());
     };
     std::map<string, double> times;
     auto go = [&](const char* name, u32 x, u32 y, u32 z) { list->SetPipelineState(states[name]); list->Dispatch(x, y, z); done(); };
@@ -450,7 +450,7 @@ int main(int argc, char** argv)
         if (!states.count("tellFacts")) return;
         list->SetComputeRootUnorderedAccessView(4, factsBuf->GetGPUVirtualAddress()); go("tellFacts", 1, 1, 1);
         turn(factsBuf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-        list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress()); list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress()); told = true;
+        list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress()); list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress()); factsSet = true;
     };
     // (Each alone on the card if they are timed.)
     const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
@@ -461,7 +461,7 @@ int main(int argc, char** argv)
         auto one = [&](const char* name, u32 x, u32 y, u32 z) { next(name); go(name, x, y, z); };
         auto counted = [&](const char* name, u32 at) { next(name); turn(orders, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); list->SetPipelineState(states[name]); list->ExecuteIndirect(indirect, 1, orders, at, nullptr, 0); turn(orders, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON); done(); };
         u32 gx = (W + 7) / 8, gy = (H + 7) / 8;
-        told = false; begin(); bind(mode);
+        factsSet = false; begin(); bind(mode);
         one("settings", 1, 1, 1); one("ready", 1, 1, 1); facts(); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
         one("cellsAim", 64, TODO_MAX / 64 / 64, 1); one("aim", gx, gy, 1);
         // ("choose" and "look" beside the rays, if "ways" is a program of its own.)
@@ -717,7 +717,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         for (u32 k = 0; k < many; k++)
         {
             tick++; frame(tick, k == 0);
-            told = false; begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); facts(); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
+            factsSet = false; begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); facts(); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
             list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
         }
         fetch(truth, truthGleam); save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
