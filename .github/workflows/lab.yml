@@ -49,15 +49,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n build -D build
+      - name: Get the script
+        run: |
+          mkdir .play && cd .play && git init --quiet . && git remote add origin "https://github.com/$GITHUB_REPOSITORY" && git config core.sparseCheckout true && echo ".github/lab/" > .git/info/sparse-checkout
+          git fetch --quiet --depth 1 --filter=blob:none origin "$GITHUB_SHA" && git checkout --quiet FETCH_HEAD
       - name: Play
         env:
           RUN: ${{ matrix.run }}
         run: |
           mkdir pictures; scene="${RUN%%|*}"; scene="${scene// /}"
           echo "${RUN#*|}" | tr ';' '\n' | while read -r args; do echo "== $scene $args"; ./build/new/lab.exe build/programs "$scene" pictures $args < /dev/null || echo "FAILED $?"; done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Pictures
         if: always()
-        with:
-          name: pictures-${{ strategy.job-index }}
-          path: pictures
-          retention-days: 3
+        run: python .play/.github/lab/png.py pictures

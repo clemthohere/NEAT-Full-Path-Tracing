@@ -27,6 +27,7 @@ using std::string; using std::vector;
 typedef uint32_t u32; typedef uint64_t u64;
 static void must(HRESULT hr, const char* what) { if (FAILED(hr)) { printf("FAILED %s: %08lx\n", what, (unsigned long)hr); fflush(stdout); ExitProcess(2); } }
 #define MUST(x) must(x, #x)
+static const char* doing = "start";
 
 // ------------------------------------------------------------- numbers
 struct V { float x, y, z; };
@@ -207,7 +208,10 @@ static ID3D12Resource* structure(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUC
 
 int main(int argc, char** argv)
 {
-    setvbuf(stdout, nullptr, _IOLBF, 4096);
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* e) -> LONG {
+        HMODULE m = nullptr; char n[MAX_PATH] = ""; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)e->ExceptionRecord->ExceptionAddress, &m); GetModuleFileNameA(m, n, MAX_PATH);
+        printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
     std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}};
@@ -235,13 +239,14 @@ int main(int argc, char** argv)
     {
         vector<char> code = file(programs + "/" + n + ".dxil");
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root; d.CS = {code.data(), code.size()};
-        u64 b = GetTickCount64(); must(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&states[n])), n);
-        if (GetTickCount64() - b > 5000) printf("%s took %llu ms\n", n, GetTickCount64() - b);
+        doing = n; u64 b = GetTickCount64(); must(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&states[n])), n);
+        if (GetTickCount64() - b > 2000) printf("%s took %llu ms\n", n, GetTickCount64() - b);
     }
     printf("programs: %.1f s\n", (GetTickCount64() - t0) / 1000.0);
     D3D12_INDIRECT_ARGUMENT_DESC arg = {}; arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH; D3D12_COMMAND_SIGNATURE_DESC sd = {}; sd.ByteStride = 12; sd.NumArgumentDescs = 1; sd.pArgumentDescs = &arg;
     ID3D12CommandSignature* indirect; MUST(dev->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(&indirect)));
 
+    doing = "scene";
     // The scene: a structure for each box, in the camera's place.
     Scene s = sceneOf(which);
     V fwd = norm(s.look - s.eye), right = norm(cross(fwd, {0, 0, 1})), up = cross(right, fwd);
@@ -289,6 +294,7 @@ int main(int argc, char** argv)
     auto given = [&](const void* p, u64 bytes) { ID3D12Resource *from = filled(p, bytes), *to = own(std::max<u64>(bytes, 256)); begin(); list->CopyBufferRegion(to, 0, from, 0, bytes); run(); from->Release(); return to; };
     ID3D12Resource *poolBuf = given(pool.data(), pool.size() * 4), *offsetBuf = given(offsets.data(), offsets.size() * 4), *recordBuf = given(records.data(), records.size() * 4);
 
+    doing = "views";
     // The views, and what each of them is.
     const u32 SLOTS = 1000000; vector<u32> kinds(SLOTS, 0);
     D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = SLOTS; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
@@ -432,6 +438,7 @@ int main(int argc, char** argv)
     };
     auto finite = [](V v) { return std::isfinite(v.x + v.y + v.z); };
 
+    doing = "light";
     // Ours.
     u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0); vector<V> before;
     u32 warm = num("warm"), frames = num("frames"); double answered = 0; t0 = GetTickCount64(); u32 bad = 0;
