@@ -75,6 +75,7 @@ instead putGleam putGleam -DGLEAM -DTABLES
 instead putGleam putGleamB -DGLEAM -DBLUR
 instead wideCone wideCone -DCONE
 instead noProbes noProbes -DPROBES
+instead noHits noHits -DHITS
 instead noTiles noTiles -DTILES
 instead tellWanted tellWanted -DWANTED
 instead lampsSame lampsSame -DSAME

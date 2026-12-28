@@ -1216,8 +1216,9 @@ came from, and a cache of light by place.
   The bulb is what faces away from its lamp within 25 cm. Shades and awnings up to 80 cm from theirs were left to the engine too, a tile at a time: the pool of light
   on the awning of a shop ended in steps of 16 pixels, and beside them there was none, for what holds the tube was in the way of our rays. They are ours now, and
   a lamp up to 60 cm behind something thin (at 1 m no longer) shines through it without a ray, as it does for the engine (`inShade`).
-- **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
-  and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures.
+- **What is left out**: the light the engine makes of its probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum
+  of 1, 2, 16 and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures. The rays of a
+  quarter of the probes stay too, for the haze ("The haze's light from walls and streets"); what is behind them stays out, `noHits` tells it that they met nothing.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
   engine's last pass over its haze `airKnown` (`instead.hlsl`) looks at how much light that lets through, by a way's rise and length, and keeps the
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,
@@ -1225,15 +1226,22 @@ came from, and a cache of light by place.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
 - **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
   than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
-  darkens the sky that mirrors see by it, never the other way: at night the haze is lit by the lamps around, not everywhere. The light that comes down on all else
-  is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), and it comes from
-  above: over the horizon there is only haze, and walls get as much from there as is seen there. With what is seen in its place, walls had half the light they
-  should have in rain by day, less under a roof, and shade in fog was blue as the clear sky overhead. With as much from low down as from above, walls and doors
-  had twice as much, the ground was right, and the engine's exposure made all of the picture darker for it (`docs/scenes/rain14.txt`). Near by, mirrored haze is
-  as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four
-  fifths of what the last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is
-  that light (0: nothing dense enough was seen), `sky_low` the sky low down without the haze before it and as mirrors see it, `sky_high` the sky overhead and what
-  of its light comes down. `docs/scenes/fog.txt` shows fog by day, at dawn and at night, `rain-and-fog.txt` rain and a hurricane by day.
+  darkens the sky that mirrors see by it, rough ones too, and never the other way: at night the haze is lit by the lamps around, not everywhere. What falls on all
+  else has that picture as it is, for the engine lights its surfaces with it in every weather, and haze sends on nearly all the light it takes. Versions 13 to 15
+  had less of it. With what mirrors see, walls had half the light they should have in rain by day. With a rule of our own instead, for how much comes down through
+  thick haze and from where (alike from all sides, later more from above), the wide glow around the sun was gone: at noon in fog paving had three quarters of its
+  light and was blue, at dawn the shade was too light, and walls in rain, which look away from that glow, had twice as much as they should
+  (`docs/scenes/paths-air.txt`, `docs/scenes/rain14.txt`). Near by, mirrored haze is as light as the haze in the picture instead of the sky low down
+  (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that
+  picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` and
+  `sky_high` the sky low down and overhead, without the haze before it and as mirrors see it. `docs/scenes/fog.txt` shows fog by day, at dawn and at night,
+  `rain-and-fog.txt` rain and a hurricane by day.
+- **Under cover** (`cover` in `trace.hlsl`): the last thing the engine does to the light from around is to take some of it off under roofs and awnings. It has a picture
+  of the ground's height and one of where things stand above it, seen from over the city, and numbers for how much stays, in one colour near by and in another far
+  away. Its lamps and what is mirrored keep all of theirs. That was in the gather that ours stands in for, so walls and doors under cover had more light with path
+  tracing than without, the more so in rain. Now `noteCover` (`gather.hlsl`) writes down the numbers and where the pictures are, and `settle` and the reference go by
+  the same rule. In the log `cover` is how much of that light the picture's places keep on the mean, `cover_rule` and `cover_ground` are the numbers.
+  `set path_cover off` in a scene leaves it out. TO BE SEEN: walls and door in `docs/scenes/rain14.txt`.
 - **What mirrors show** is mostly in the picture too, and that knows best how it looks: lamps whose glass their own bulb lights, windows of rooms far away, every
   material whose glow is not known to `colour.hlsli`. On a wet road at night these are nearly all there is to see, and they were missing. The decode for Ray
   Reconstruction keeps what the denoiser is given (`remember`); a mirror's ray says what it met and how far that is, and `shownThen` (`path.hlsl`) takes the light
@@ -1345,7 +1353,12 @@ came from, and a cache of light by place.
   (`36f04a4ed0ad1d9b` and `b80cd30e37e3fa05`), and its march through the haze takes the light around each place from there; only behind them it has the sky's alone. Ours
   (`fog`) was added everywhere, as if there were none: fog by day and at dawn was a fifth to a third lighter with path tracing than without. Now it counts only behind
   the engine's own (`oursInHaze`, by the engine's own two numbers for where that ends), and nearer cells send no rays. `haze_theirs` in the log says how many metres that
-  is, `set path_air on` in a scene has both as before (`docs/scenes/paths-air.txt`).
+  is, `set path_air on` in a scene has both as before.
+  Those rays find their light in a store by place, five grids around the camera, and the engine keeps a cell of it for 64 frames after a ray that may ask for it ended
+  there. The haze's own may not: they only read. Those of the probes and of the mirrors do, and path tracing had left both out, so more and more of the haze's rays
+  found nothing and fog at dawn had an eighth less light than it should. Now a quarter of the probes send their rays, others in each frame (`noProbes` in
+  `instead.hlsl`; all of them take 0.13 ms at 2560x1440). `docs/scenes/paths-air.txt` measures fog in play, for in a world that stands still nothing is
+  forgotten and the exposure goes astray.
 - **Light in the haze, finely** (`mist.hlsl`, `mist.hlsli`, the last part of `instead.hlsl`). What the engine has of the light in its haze, it has well: it marches through
   it for every fourth pixel, with the sun's cascaded shadow maps at each step, the clouds' shadow, the sky, and each lamp's beam, picture and noise. The sun's shafts stay
   its own for that: no grid of ours is as fine. But next to none of its lamps has a shadow map, so they shine in the haze through walls, cars and people, and what
@@ -1470,7 +1483,7 @@ came from, and a cache of light by place.
   what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
   light.)
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_fine`, `path_glitter`, `path_dots`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
+  `path_alike`, `path_cover`, `path_fine`, `path_glitter`, `path_dots`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and

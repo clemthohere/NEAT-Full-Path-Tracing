@@ -201,7 +201,7 @@ static SHORT: Mutex<Option<(u32, Size)>> = Mutex::new(None);
 static WHOLE: AtomicU32 = AtomicU32::new(0);
 const ALL: u32 = 15;
 const MIRRORS: u32 = 4;
-/// What is left out of the engine's own while ours stands in its place: 1 its probes, 2 its mirrors, 4 the filter of its light, 16 its gather of the
+/// What is left out of the engine's own while ours stands in its place: 1 what its probes make of their rays, 2 its mirrors, 4 the filter of its light, 16 its gather of the
 /// probes and what smooths the narrow places for that filter (`cut` of `shaders/paths/instead.hlsl`).
 static CUT: AtomicU32 = AtomicU32::new(0);
 const PROBES: u32 = 1;
@@ -233,7 +233,7 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1, in sixteenths) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 13] = [
+const PARTS: [(&str, u32, bool, u32); 14] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0x1f << 8, true, 16),
@@ -246,6 +246,8 @@ const PARTS: [(&str, u32, bool, u32); 13] = [
     ("path_glitter", 1 << 29, false, 1),
     // (Off: the road had less of its gleam with it.)
     ("path_dots", DOTS, false, 0),
+    // (Under cover less light comes from around, by the engine's own rule.)
+    ("path_cover", 1 << 21, false, 1),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
     ("path_air", 1 << 28, false, 0),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
@@ -616,7 +618,7 @@ pub(crate) enum Role {
     PaneTiles,
     Glass,
     Water,
-    /// Only to be left out, of its probes, of its mirrors or of the gather.
+    /// Only to be left out, behind its probes' rays, of its mirrors or of the gather.
     OfProbes,
     OfMirrors,
     OfGather,
@@ -697,10 +699,8 @@ impl Role {
             0xa14c_1da4_be7b_9837 => PaneTiles,
             0x3499_2f2b_65a7_89a5 => Glass,
             0x9a33_a94e_2820_9a2f => Water,
-            0x39f0_e9ae_b156_a61c
-            | 0xcb6a_dcc6_da26_13ff
-            | 0x66d8_f8f6_a74f_eddb
-            | 0xffdb_4344_5541_c981
+            // (Those behind its probes' rays. The rays themselves stay, for a quarter of the probes: see "noProbes" of `shaders/paths/instead.hlsl`.)
+            0xffdb_4344_5541_c981
             | 0xb48d_48f8_304e_5bd3
             | 0x6bb4_93a3_9685_ddcc
             | 0x8cb2_7ccf_2d50_c606
@@ -716,7 +716,7 @@ impl Role {
     pub(crate) fn skipped(self) -> bool {
         let cut = CUT.load(Relaxed);
         match self {
-            Role::Probes | Role::OfProbes => cut & PROBES != 0,
+            Role::OfProbes => cut & PROBES != 0,
             Role::OfMirrors => cut & REFLECTIONS != 0,
             Role::Light => cut & FILTER != 0,
             Role::GatherA | Role::GatherB => cut & GATHERS != 0,

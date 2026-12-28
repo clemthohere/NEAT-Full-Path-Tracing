@@ -201,36 +201,17 @@ float hazeBefore(float3 d)
     float deep = takes * far * 0.001;
     return isfinite(deep) ? max(deep, 0.0) : 0.0;
 }
-// Thin haze is left out.
-float hazeCounts(float deep) { return smoothstep(0.3, 0.7, 1.0 - exp(-deep)); }
 // The sky as it is seen from below, through all the haze before it, for what mirrors it. The title's pictures of it have none: in the haze of a hurricane theirs was
 // several times as light as the sky that is seen, and puddles with it. The haze has its own light instead, and of that only what makes it darker is taken: at night it is
-// lit by the lamps around, not everywhere.
+// lit by the lamps around, not everywhere. Thin haze is left out.
+// What falls on all else has the title's picture as it is ("sky"), for the title lights its surfaces with that in every weather. Haze takes next to none of the light that
+// comes down, it sends it on. (Our own rule for how much of it comes down, and from where, had the ground in fog too dark and too blue at noon, without the wide glow around
+// the sun, and walls in rain by day twice as light as they should be, for they stand in the shade of that glow.)
 float3 behindHaze(float3 v, float3 d)
 {
-    float glow = asfloat(world.Load(OFF_AIR + 4u)), deep = hazeBefore(d);
+    float glow = asfloat(world.Load(OFF_AIR + 4u)), hides = 1.0 - exp(-hazeBefore(d));
     if (!(glow > 0.0) || world.Load(0) - world.Load(OFF_AIR + 8u) > AIR_KEPT) return v;
-    return v * lerp(1.0, min(1.0, glow / max(lum(v), 1e-20)), (1.0 - exp(-deep)) * hazeCounts(deep));
-}
-// And the light that comes down through it on what does not mirror. Haze takes next to none of that: it sends it on, from everywhere to everywhere, and only what
-// goes back up is lost. That is the usual rule for thick clouds; drops of water send on most of it nearly straight ahead (0.85). So much of it reaches the ground.
-// But not from all sides alike: over the horizon there is nothing but haze, and as light as it is seen there it shines on walls as well, up to what the sky has.
-// The rest comes from above, more and more of it the higher (by the square of the height, which has it all come to that much on the ground). An overcast day is
-// like that, with three times the light overhead (Moon and Spencer 1942); the title's haze is darker still low down. (With what mirrors see in place of this,
-// walls had half the light they should have in rain by day. With as much from low down as from above they had twice as much, and the ground was right.)
-float3 throughHaze(float3 v, float3 d)
-{
-    float deep = hazeBefore(d), high = hazeBefore(float3(0.0, 0.0, 1.0)), counts = hazeCounts(deep);
-    if (!(counts > 0.0)) return v;
-    float3 all_ = 0.0;
-    [loop] for (uint i = 0u; i < 128u; i++)
-    {
-        float up = (float(i) + 0.5) / 128.0, turn = 2.399963 * float(i);
-        all_ += skyFrom(float3(sqrt(1.0 - up) * float2(cos(turn), sin(turn)), sqrt(up))) / 128.0;
-    }
-    float glow = asfloat(world.Load(OFF_AIR + 4u)), seen = isfinite(glow) ? saturate(glow / max(lum(all_), 1e-20)) : 0.0;
-    float down = max(1.0 / (1.0 + 0.75 * (1.0 - 0.85) * high), seen), comes = seen + 2.0 * (down - seen) * d.z * d.z;
-    return lerp(v, lerp(all_ * comes, v, exp(-deep)), counts);
+    return v * lerp(1.0, min(1.0, glow / max(lum(v), 1e-20)), hides * smoothstep(0.3, 0.7, hides));
 }
 
 // Fine enough for a mirror.
@@ -248,13 +229,12 @@ void sky(uint3 id : SV_DispatchThreadID)
 {
     float3 d = octDecode((float2(id.xy) + 0.5) / float(SKY_N));
     d = normalize(float3(d.xy, max(d.z, 0.01)));
-    float3 v = throughHaze(skyFrom(d), d);
-    world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(v, 0.0));
+    world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(skyFrom(d), 0.0));
     if (any(id.xy != 0u)) return;
     world.Store(96, world.Load(0));
-    // For the log: the sky just over the horizon, as the title's picture has it and as mirrors see it through the haze, and overhead, as there and what of its light comes down.
+    // For the log: the sky just over the horizon and overhead, as the title's picture has them and as mirrors see them through the haze.
     float3 low = skyFrom(normalize(float3(1.0, 0.0, 0.05))), high = skyFrom(float3(0.0, 0.0, 1.0));
-    world.Store4(OFF_PATH + 620u, asuint(float4(lum(low), lum(behindHaze(low, normalize(float3(1.0, 0.0, 0.05)))), lum(high), lum(throughHaze(high, float3(0.0, 0.0, 1.0))))));
+    world.Store4(OFF_PATH + 620u, asuint(float4(lum(low), lum(behindHaze(low, normalize(float3(1.0, 0.0, 0.05)))), lum(high), lum(behindHaze(high, float3(0.0, 0.0, 1.0))))));
 }
 
 // The shadow the clouds throw, as the title's own light passes sample it.

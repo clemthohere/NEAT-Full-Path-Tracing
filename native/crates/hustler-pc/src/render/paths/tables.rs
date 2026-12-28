@@ -29,6 +29,7 @@ pub(crate) enum Kit {
     GleamBlur,
     Cones,
     ProbePlaces,
+    ProbeHits,
     MirrorTiles,
     MirrorRays,
     MirrorRaysUnsorted,
@@ -105,6 +106,7 @@ impl Kit {
             GleamBlur,
             Cones,
             ProbePlaces,
+            ProbeHits,
             MirrorTiles,
             MirrorRays,
             MirrorRaysUnsorted,
@@ -145,10 +147,13 @@ impl Kit {
                 ..none()
             },
             Kit::GatherA | Kit::GatherB => Reads {
-                words: vec![shifts(7)],
+                words: vec![FIRST, shifts(7)],
                 count: 8,
                 constants: &[(128, (1, 18)), (129, (0, 123)), (130, (1, 17))],
                 raws: &[(128, (1, 3)), (129, (0, 28)), (130, (0, 31)), (131, (0, 23))],
+                // (Of its rule for what is under cover: the ground's height, the picture's marks, the mask.)
+                numbers: &[(0, 52), (0, 58), (0, 107)],
+                lists: true,
                 views: if self == Kit::GatherA {
                     vec![
                         view(3, (0, 86), PLANE),
@@ -216,6 +221,8 @@ impl Kit {
             Kit::GleamBlur => Reads { count: 12, constants: &[(128, (0, 129))], writes: vec![view(0, (1, 5), PLANE), view(1, (1, 6), PLANE)], ..none() },
             Kit::Cones => Reads { writes: vec![view(0, (1, 7), PLANE)], ..none() },
             Kit::ProbePlaces => Reads { words: vec![shifts(6)], count: 12, constants: &[(129, (1, 8))], writes: vec![raw(0, (1, 5), 11)], ..none() },
+            // (The engine's own program takes it by its number: the bits are ours to choose.)
+            Kit::ProbeHits => Reads { words: vec![shifts(6)], count: 12, writes: vec![raw(0, (1, 8), 15)], ..none() },
             Kit::MirrorTiles => Reads { words: vec![shifts(10)], count: 12, writes: vec![raw(0, (1, 4), 15), raw(1, (1, 10), 14)], ..none() },
             // (The rays that are not put in order first have one thing less in their table.)
             Kit::MirrorRays => Reads {

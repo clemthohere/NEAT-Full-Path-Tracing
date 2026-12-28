@@ -191,8 +191,13 @@ fn say(words: &[u32]) {
         water = ?[word(PATH + 460), word(PATH + 500)],
         air_near = ?air(2196),
         air_far = ?air(2208),
-        // ("behindHaze", "throughHaze": the haze itself; the sky just over the horizon, without the haze before it and as mirrors see it; overhead, and what of its light comes down.)
+        // ("behindHaze": the haze itself; the sky just over the horizon and overhead, without the haze before it and as mirrors see it.)
         haze_light = real(2204),
+        // (OFF_COVER, "cover": how much of the light from around the picture's places keep; where the rule turns to its second colour, how high it reaches and how strong it
+        // is; that colour, how far above the ground it begins, the colour near by; the least and the greatest height of the ground.)
+        cover = word(PATH + 904) as f32 / (word(PATH + 908).max(1) as f32 * 4096.0),
+        cover_rule = ?[832, 836, 840, 844, 848, 852, 856, 860, 864, 868, 872].map(|at| real(PATH + at)),
+        cover_ground = ?[real(PATH + 896), real(PATH + 900)],
         // (OFF_HAZY: of the engine's lamps in its haze, what of that is taken away for what stands before them, and what ours adds; with "path_fine" alone.)
         haze_lamps = ?[800, 804, 808].map(|at| word(PATH + at) as f32 / (word(PATH + 812).max(1) as f32 * 4096.0)),
         // (How much more light it sends on than to the sides.)

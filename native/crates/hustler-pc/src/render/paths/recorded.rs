@@ -173,6 +173,7 @@ impl Recorder {
             Role::GleamBlur => &[(PutGleamBlur, full)],
             Role::Cones => &[(WideCone, full)],
             Role::ProbePlaces if Role::OfProbes.skipped() => &[(NoProbes, [64, 32, 1])],
+            Role::Probes if Role::OfProbes.skipped() => &[(NoHits, [257, 1, 1])],
             Role::MirrorTiles if Role::OfMirrors.skipped() => &[(NoTiles, ONCE)],
             Role::PaneTiles if Role::OfMirrors.skipped() => &[(NoPanes, ONCE)],
             // (Once is enough: it has these rays for the glass and the water too.)

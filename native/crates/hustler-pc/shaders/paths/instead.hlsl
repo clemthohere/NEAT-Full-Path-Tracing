@@ -442,7 +442,13 @@ void lampsSame(uint3 id : SV_DispatchThreadID)
 
 #ifdef PROBES
 // Every pixel has light of its own: none of the title's probes is worth its
-// rays. They are marked as it marks those that look at the sky.
+// rays for that. They are marked as it marks those that look at the sky.
+// But where these rays end the title keeps the light of its walls and streets
+// (its cache in five grids around the camera), and only for 64 frames after a
+// ray asked. Its haze takes that light and asks for none: without any probe the
+// haze had an eighth less light at dawn, for more and more of its rays found
+// nothing. So a quarter of them stays, others in each frame, and what their
+// rays meet is counted by nobody ("noHits").
 cbuffer CbTile : register(b129, space1) { uint4 cbTile_d[32]; };
 RWByteAddressBuffer probes : register(u0, space2);
 [numthreads(8, 8, 1)]
@@ -450,8 +456,20 @@ void noProbes(uint3 id : SV_DispatchThreadID)
 {
     uint2 count = cbTile_d[4].xy;
     if (all(id.xy == 0u)) { MARK(9u) }
-    if (any(id.xy >= count)) return;
+    if (any(id.xy >= count) || ((id.x & 1u) | (id.y & 1u) << 1) == ((world.Load(0) + (world.Load(0) >> 2)) & 3u)) return;
     probes.Store((id.y * count.x + id.x) * 12u + ((ud[1].z >> 20) & 12u) + 4u, 0xbf800000u);
+}
+#endif
+
+#ifdef HITS
+// How many of these rays met what kind of material: from that the title makes the
+// numbers of groups of some hundred programs that shade what was met. None does.
+RWByteAddressBuffer hits : register(u0, space2);
+[numthreads(64, 1, 1)]
+void noHits(uint id : SV_DispatchThreadID)
+{
+    if (id == 0u) { MARK(18u) }
+    if (id < 16385u) hits.Store(((ud[1].z >> 28) & 12u) + id * 4u, 0u);
 }
 #endif
 
