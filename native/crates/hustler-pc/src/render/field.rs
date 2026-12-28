@@ -19,6 +19,9 @@ use windows::Win32::System::Memory::{MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, Vi
 use windows::core::w;
 
 use super::card;
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use super::mapper::{Mapper, Row};
 use super::space::buffer_desc;
 use crate::d3d::err;
@@ -29,8 +32,6 @@ const BLOCK: u64 = 2 << 20;
 const TILES: u32 = (BLOCK / TILE) as u32;
 /// Pieces begin on multiples of this, as structures have to.
 pub(super) const ALIGN: u64 = 256;
-/// Frames after which no list uses what was given back any more.
-pub(super) const FRAMES: u64 = 6;
 /// Frames a block keeps its memory with nothing in it, if that is not too long ([`card::is_done_with`]). (Whoever drives through a town comes for it
 /// again at once.)
 const KEPT: u64 = 300;
@@ -274,7 +275,7 @@ impl Field {
 
     pub(super) fn frame(&self, now: u64) {
         let mut b = self.lock();
-        while b.leaving.front().is_some_and(|(since, ..)| since + FRAMES <= now) {
+        while b.leaving.front().is_some_and(|(since, ..)| since + kept() <= now) {
             let (_, at, bytes, of) = b.leaving.pop_front().expect("just seen");
             if of.memory {
                 for n in blocks_of(at, bytes) {
