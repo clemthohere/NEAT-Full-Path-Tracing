@@ -178,7 +178,7 @@ uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + (NEAR_ALL + NEAR_
 // How many of all ways go to spots, by what comes from them and what else there is.
 float spotShare(uint hint, float sum)
 {
-    float x = sum * INV_PI, share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)));
+    float x = sum * INV_PI, usual = hint == NO_HINT ? 0.0 : hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)), share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * usual);
     return share > 0.02 ? share : 0.0;
 }
 // One of a hint's spots, and what the hint keeps of it (false: it has no more). "tile": one of those the tile has chosen, those for mirrors from TILE_EACH on.
@@ -227,7 +227,7 @@ uint ownAt(uint index) { return OFF_OWN + index * 4u; }
 uint glitterAt(uint index) { return OFF_GLITTER + index * 16u; }
 uint fluxAt(uint2 tile, uint wide, uint side) { return OFF_FLUX + (side * FLUX_TILES + tile.y * ((wide + 7u) >> 3) + tile.x) * 64u; }
 #define GLITTER_LEAST 0.02 // smoother mirrors find by themselves what stands in them ("mirrorSpread")
-#define GLITTER_BOUND 32.0 // times what one of its own may bring
+#define GLITTER_BOUND 1.0 // times what one of its own may bring
 uint shownWhich(uint v) { return v & (SPOTS - 1u); }
 float shownChance(uint v) { return float((v >> 12) & 16383u) / 32768.0; }
 void shownLoad(uint i, uint v)
@@ -378,22 +378,25 @@ Lobe wideLobe(float3 from, float3 n, float rough)
     return b;
 }
 // For "aim": which of a hint's spots the tile goes by, by what they give at one of its places. (NO_HINT: none. The rows are empty before.)
-void tileChosen(uint lane, uint slot, uint hint, float3 from, float3 n, uint turn)
+// (The first 32 threads for the one hint, the others for the other.)
+void tileChosen(uint lane, float3 from0, float3 from1, float3 n0, float3 n1, uint turn)
 {
-    uint e = 0u;
+    uint slot = lane >> 5, i = lane & 31u, first = slot * 32u, hint = gsSpotHint[slot], e = 0u;
     uint4 at_ = 0u, is_ = 0u;
     uint3 lean = 0u;
     float key = 0.0;
-    if (lane < NEAR_SPOTS)
+    if (slot && hint == gsSpotHint[0]) hint = NO_HINT;
+    turn += slot;
+    if (i < NEAR_SPOTS)
     {
-        if (hint != NO_HINT) e = world.Load(nearRow(hint, lane));
+        if (hint != NO_HINT) e = world.Load(nearRow(hint, i));
         [branch] if (nearHas(e))
         {
             uint at = spotAt(e & (SPOTS - 1u));
             at_ = world.Load4(at + 16u); is_ = world.Load4(at + 32u); lean = world.Load3(at + 48u);
             float3 v;
             // (Up to twice or half as much, by chance.)
-            key = spotWeight(spotFrom(e, at_, is_, lean, from), nearWorth(e), n, TILE_LEAN, v) * exp2(float(hash32(turn ^ (lane * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
+            key = spotWeight(spotFrom(e, at_, is_, lean, slot ? from1 : from0), nearWorth(e), slot ? n1 : n0, TILE_LEAN, v) * exp2(float(hash32(turn ^ (i * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
             if (!isfinite(key)) key = 0.0;
         }
         gsSpotKey[lane] = key;
@@ -403,13 +406,13 @@ void tileChosen(uint lane, uint slot, uint hint, float3 from, float3 n, uint tur
     {
         uint place = 0u;
         float sum = 0.0;
-        [loop] for (uint j = 0u; j < NEAR_SPOTS; j++) { float its = gsSpotKey[j]; sum += its; place += its > key || (its == key && j < lane) ? 1u : 0u; }
+        [loop] for (uint j = 0u; j < NEAR_SPOTS; j++) { float its = gsSpotKey[first + j]; sum += its; place += its > key || (its == key && j < i) ? 1u : 0u; }
         // (Where all together would get no way, by day nearly everywhere, no pixel needs to ask.)
         if (place < TILE_EACH && spotShare(hint, sum * TILE_SURE) > 0.0)
         {
-            uint i = slot * TILE_EACH + place;
-            gsSpotRow[i] = e; gsSpotAt[i] = at_; gsSpotIs[i] = is_; gsSpotLean[i] = lean; gsSpotPlace[i] = lane;
-            InterlockedOr(gsSpotTile[slot * 4u + 1u + place / 4u], (lane + 1u) << ((place & 3u) * 8u));
+            uint to = slot * TILE_EACH + place;
+            gsSpotRow[to] = e; gsSpotAt[to] = at_; gsSpotIs[to] = is_; gsSpotLean[to] = lean; gsSpotPlace[to] = i;
+            InterlockedOr(gsSpotTile[slot * 4u + 1u + place / 4u], (i + 1u) << ((place & 3u) * 8u));
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -427,10 +430,17 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     uint3 lean = 0u;
     float weight = 0.0, key = 0.0;
     uint4 last0 = world.Load4(nearbyAt(tile) + 32u), last1 = world.Load4(nearbyAt(tile) + 48u);
-    if (SIGNS && gsSpotHint[0] != NO_HINT)
+    if (SIGNS)
     {
         float worth_ = -1.0, best = 0.0;
-        if (lane < 2u * NEAR_SHOWN)
+        if (gsSpotHint[0] == NO_HINT && lane < TILE_SHOWN)
+        {
+            // (Where none of the hints there knows enough yet, as the camera goes along a street, the tile goes on with what it had. It asked for
+            // nothing there, and a sign had a hole of eight pixels in the road for a frame.)
+            uint had = lane < 4u ? last0[lane & 3u] : last1[lane & 3u], its = world.Load(spotAt(shownWhich(had)) + 44u);
+            if (shownChance(had) > 0.0 && (its >> 31)) which = shownWhich(had) | ((its >> 24) & 7u) << 12;
+        }
+        else if (lane < 2u * NEAR_SHOWN)
         {
             uint slot = lane / NEAR_SHOWN, hint = gsSpotHint[slot], j = lane % NEAR_SHOWN;
             uint e = hint == NO_HINT || (slot && hint == gsSpotHint[0]) ? 0u : world.Load(nearRow(hint, NEAR_SPOTS + j));
@@ -517,12 +527,12 @@ float shownIn(uint hint, float3 from, Lobe b)
     }
     return spotShare(hint, sum * PI);
 }
-// For who takes in what such a way found: how likely one to a spot was to go there, which of them that would have been (TILE_SHOWN: none), and how likely one to that
-// very spot was ("dense").
-float shownMet(float3 from, float3 d, out uint which, out float dense)
+// For who takes in what such a way found: how likely one to a spot was to go there, whichever it was for, and for which of them that is the most likely
+// (TILE_SHOWN: none).
+float shownMet(float3 from, float3 d, out uint which)
 {
     float chance = 0.0, most = 0.0;
-    which = TILE_SHOWN; dense = 0.0;
+    which = TILE_SHOWN;
     [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
     {
         float c = shownChance(gsShown[i]);
@@ -530,12 +540,19 @@ float shownMet(float3 from, float3 d, out uint which, out float dense)
         Spot s = shownSpot(i, from);
         float3 v = ballOf(s, s.to);
         if (!(dot(v, v) > SPOT_OUT)) continue;
-        float its = spotChance(s, v, d);
-        if (!isfinite(its)) continue;
-        chance += c * its;
-        if (c * its > most) { most = c * its; which = i; dense = its; }
+        c *= spotChance(s, v, d);
+        if (!isfinite(c)) continue;
+        chance += c;
+        if (c > most) { most = c; which = i; }
     }
     return chance;
+}
+// Which of those the tile asks for this spot is (TILE_SHOWN: none).
+uint shownPlace(uint spot)
+{
+    uint place = TILE_SHOWN;
+    [unroll] for (uint i = 0u; i < TILE_SHOWN; i++) if (shownChance(gsShown[i]) > 0.0 && shownWhich(gsShown[i]) == shownWhich(spot)) place = i;
+    return place;
 }
 // What it may bring on top of the bound the mirror's own have, for it goes where that much light is known to be. "own": how much of the way is theirs.
 float shownSpare(uint i, float3 from, Lobe b, float own)
