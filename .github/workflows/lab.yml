@@ -30,10 +30,10 @@ jobs:
           vs="$(cygpath -u "$("$(cygpath -u "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath 2>/dev/null || ls -d "/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe")")"
           printf '@call "%s\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\r\ncl /nologo /EHsc /std:c++20 /Fe:old.exe ..\\.github\\lab\\probe.cpp\r\ncl /nologo /EHsc /std:c++20 /DAGILITY=620 /Fe:new\\new.exe ..\\.github\\lab\\probe.cpp\r\n' "$(cygpath -w "$vs")" > make.bat
           cmd //c make.bat
+          echo "== what Windows has"; ./old.exe || true
           curl -sSLo warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
           curl -sSLo agility.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg
-          unzip -q warp.zip -d warp && unzip -q agility.zip -d agility
+          ls -la *.zip; 7z x -y -owarp warp.zip > /dev/null; 7z x -y -oagility agility.zip > /dev/null
           find warp agility -name '*.dll' | head -20
           cp warp/build/native/bin/x64/d3d10warp.dll new/ && cp agility/build/native/bin/x64/D3D12Core.dll new/D3D12/
-          echo "== what Windows has"; ./old.exe || true
           echo "== the newest software card"; cd new && ./new.exe || true
