@@ -1259,16 +1259,19 @@ came from, and a cache of light by place.
   among those that are nearly alike, others in each frame, and none at all where all of them together would get no way. For its mirrors it takes eight in all
   (`tileShown`), from those both hints keep for that and from what 32 pixels up to 13 away remember. `aim` leaves word of them (`OFF_NEARBY`, a byte a pixel) and `settle`
   goes by the same, so a way still counts by how likely it was to be taken and the mean stays what it is.
-  *Neighbours share what their mirrors' ways found* (`glitter` in `stages.hlsl`), **off until it is mended**: `path_glitter on` in a scene. On the
-  card (`cost15`, 28 December) a wet road at night had 0.11 of the reference's light with it and 0.36 without: the pools below signals were thin broken lines. A lamp stands in rough wet asphalt as a long streak of glitter.
+  *Neighbours share what their mirrors' ways found* (`glitter` in `stages.hlsl`, `path_glitter` in a scene). A lamp stands in rough wet asphalt as a long streak of glitter.
   One way in tens finds it, and is then a hundred times as bright as the streak is. The light was there: the log had 0.7 to 0.9 of the reference's. But DLSS takes such lone dots
   for noise and throws them out, and on the screen a wet road at night had a third to a half of its gleam. A denoiser's mean is closer to that of the logarithms, so
   what counts is how even the light is that it gets. Now all pixels of a tile ask the same spots, each as often, whichever way they face; each writes down what one way of
   its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of eight pixels up to 10 away (in a picture 720 high) beside its own. What a
-  way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely all nine together were to go there (Veach's rule). Those
+  way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely the pixel that sent it and this one were to go there (Veach's
+  rule, for each of the eight and this one, with an eighth of each pair's light). Those
   not on the same surface are left out, and so are ends that are less than four times as far as the pixel is, where the one may see what is hidden from the other. Tried on a
   processor with lamps, signals and headlights in wet asphalt: the same mean within 0.02, a third of the noise, and 0.78 to 0.89 of the light is left in a mean
-  such as a denoiser makes, where a lone way left 0.1 to 0.44. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
+  such as a denoiser makes, where a lone way left 0.1 to 0.44. At first it had one sum for all nine: each was asked about the end of every other, 81 times for a pixel and not 25, and that cost
+  0.7 ms by day and 1.4 ms on a wet night (`cost15`, 28 December) for at most a quarter less noise. On the card that first one also took the light away: what the ways
+  of a film of water found was not written down (they carry another number than those of the ground below), only that there had been a way. A wet road had 0.11 of the
+  reference's light with it and 0.36 without, in thin broken lines, and by day squares stood on it where some tiles shared and others did not. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
