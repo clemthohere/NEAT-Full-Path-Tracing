@@ -10,9 +10,9 @@
 #                           the ground mirrors fades with the distance as the street above it does. Films: still (nothing flashes nor crawls) and on the way past
 #                           (no trail of clear air behind poles and cars)
 #   fog-day, -paths         noon: the street fades step by step into one even grey, no rim around people, cars, trees and wires, no hard shadows. fog-tower: the
-#                           glass as light as the wall beside it, no dark panes. misty-day: the same in thin mist, if the title knows that name
+#                           glass as light as the wall beside it, no dark panes
 #   fog-room, fog-window    the fog stays outdoors: no veil in the motel's front room, no blue or grey shine on doors and floor; its window mirrors trees as pale
-#                           as the real ones are at that distance. (More places, dawn too: fog.txt. As clear as in sun: the title does not know the name.)
+#                           as the real ones are at that distance: fog-window-street looks at those. (More places, dawn too: fog.txt.)
 #   curtain, -plain         the motel's front room at night: the street's lamps come through the curtain, no thin bright line at the wall's foot
 #   sofa, -plain            the carpet between the bathroom's door and the sofa: no line there, no steps in the lamps' shadows
 #   room-walk, -plain       the player walks through the room at night: no steps nor blinking shadows around them
@@ -174,10 +174,6 @@ fly by 3 6 0.5 0 0 1.5
 film fog-day-paths-film 30
 wait 2
 camera -652.87 -185.7 3.9 -6 0
-weather misty
-wait 12
-shot misty-day-paths
-weather fog
 player hide
 go room-fog -5366.82 3487.82 65.85 119
 camera -5367.92 3482.14 67.41 -5 328 65
@@ -192,6 +188,10 @@ go window-fog -5362.524 3485.619 66.743 -
 ready 60
 wait 6
 shot fog-window
+camera -5361.5 3486.1 67.4 0 299 65
+wait 5
+shot fog-window-street
+camera off
 set path_tracing normal
 wait 7
 shot fog-window-paths
