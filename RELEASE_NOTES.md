@@ -31,7 +31,7 @@ Version 15 has not been measured at 4K yet.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing**.
 3. Click **Play**. NEAT first builds its program and shaders from your copy, which takes a few minutes.
 
-**The first session stutters** on a new installation, because pipelines are compiled as they appear, and path tracing can take some minutes to come on. The second start compiles everything before play: allow 10 to 15 minutes with 16 processor cores and more with fewer. After that, starts are quick.
+**The first session stutters** on a new installation, because pipelines are compiled as they appear, path tracing can take some minutes to come on, and the first picture of the world can stand still for some minutes on a slower processor. That is the compiler at work, so let it finish. The second start compiles everything before play: allow 10 to 15 minutes with 16 processor cores and more with fewer. After that, starts are quick.
 
 **You need** Windows 11 24H2 or newer, a processor with AVX2, 16 GB of RAM, an NVIDIA RTX card with a current driver and Resizable BAR on, about 20 GB of free storage for shaders, and a page file under Windows' control with room to grow.
 

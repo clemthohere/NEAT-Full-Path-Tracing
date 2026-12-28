@@ -285,6 +285,7 @@ impl Made {
         let began = Instant::now();
         let mut done = lock(&self.done);
         while !*done && !self.is_stuck() {
+            crate::engine::watchdog::goes_on();
             // (Nobody says when it is stuck.)
             let left = most.map_or(Duration::MAX, |most| most.saturating_sub(began.elapsed())).min(Duration::from_secs(1));
             if left.is_zero() {
