@@ -412,8 +412,11 @@ uint waysOf(Pixel s, uint2 at)
 // Of how many frames a place's light has a new way in one: 1, 2 or 4. Where the sun or a lamp gives most of the light, what comes from around is a small part of
 // what is seen, and its noise a smaller one: the way it has does for that. The last picture says how much it is, there where the pixel is now: where that was
 // something else a way is kept or not kept for a frame, and both are right.
-#define REST_HALF 0.45 // so much of the light from around, and it has a new one every other frame
-#define REST_MOST 0.2  // and here every fourth
+// (How far apart the tile's pixels are in it says how much of its noise would be seen. Fewer new ways make that no stronger but slower, and Ray Reconstruction takes
+// away what changes from frame to frame and leaves what crawls: a street at night in the light of its signs, 0.1 of all from around, had 0.3 more of that.)
+#define REST_HALF 0.7  // so much of the light from around, and it has a new one every other frame
+#define REST_MOST 0.35 // and here every fourth
+#define REST_CALM 0.12 // if its pixels are no farther apart than this, against all the light there is; for every fourth half of that
 uint turnsOf(uint2 id, uint index, float3 n)
 {
     uint2 v = world.Load2(evenAt(id >> 3, gFull.x, (gTick & 1u) ^ 1u));
@@ -425,7 +428,9 @@ uint turnsOf(uint2 id, uint index, float3 n)
         float had = float(world.Load(OFF_SUN + index * 4u) & 255u) / 255.0;
         all_ += lum(asfloat(world.Load3(64))) * max(dot(n, asfloat(sun.xyz)), 0.0) * INV_PI * had * had * gOld.exposure;
     }
-    return around < REST_MOST * all_ ? 4u : around < REST_HALF * all_ ? 2u : 1u;
+    float apart = f16tof32(world.Load(evenStray(id >> 3, gFull.x, (gTick & 1u) ^ 1u)) >> 16);
+    if (apart > REST_CALM * all_) return 1u;
+    return around < REST_MOST * all_ && apart < 0.5 * REST_CALM * all_ ? 4u : around < REST_HALF * all_ ? 2u : 1u;
 }
 bool restsNow(uint2 id, uint turns) { return turns > 1u && (((id.x ^ id.y ^ gTick) & 1u) || (turns > 2u && ((id.y ^ (gTick >> 1)) & 1u))); }
 // Where a wall of the rays' scene ends below its ceiling the picture has a moulding, and what is seen there lies in that gap: all ways up from it found the sky, and a
@@ -447,10 +452,11 @@ bool inGap(float3 p, float3 back)
 // is seen, and it gets the light that the ceiling has before that wall. (Below 0: it is no such place.)
 #define SLIT_LOW 0.06  // so much lower
 #define SLIT_FAR 0.4   // so far to the eye
+#define SLIT_OUT 0.03  // so far before that wall: it goes on from the ceiling right beside it (from farther out it was a lighter line)
 float inSlit(float3 p, float3 n, float3 back)
 {
     float t = block(1u, LIGHT_SEES, p + back * SLIT_FAR + n * SLIT_LOW, -back, 0.0, SLIT_FAR);
-    return t < 0.0 ? 0.0 : SLIT_FAR - t + GAP_OUT;
+    return t < 0.0 ? 0.0 : SLIT_FAR - t + SLIT_OUT;
 }
 // How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
@@ -2282,13 +2288,12 @@ void seenKeep(uint k, uint at)
 // them different from one another, and all together give that much.
 #define EVEN_LONG 14.0
 #define STRAY_LONG 8.0
-uint evenStray(uint2 tile, uint width, uint side) { return evenAt(tile, width, 2u) + 8u + side * 4u; }
 bool evenFlat(float3 p, float3 at, float3 facing_) { return abs(dot(p - at, facing_)) < 0.01 + 0.004 * length(at); }
 bool evenLike(float3 p, float3 n, float3 at, float3 facing_) { return dot(n, facing_) > 0.94 && evenFlat(p, at, facing_); }
 groupshared float4 gsFound[64]; // what the rays of this frame found; how many
 groupshared float4 gsGiven[64]; // what the pixels give; the square of the first
 groupshared float3 gsAt, gsFacing;
-groupshared float gsDeep;
+groupshared float gsDeep, gsApart[64]; // ; the square of what a pixel gives
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -2305,7 +2310,7 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
         float own;
         if (gsDeep > 0.0) { gsAt = viewRay(mid) * z; gsFacing = planeAt(mid.y * gFull.x + mid.x, own); }
     }
-    gsFound[lane] = 0.0; gsGiven[lane] = 0.0;
+    gsFound[lane] = 0.0; gsGiven[lane] = 0.0; gsApart[lane] = 0.0;
     GroupMemoryBarrierWithGroupSync();
     if (gsDeep > 0.0 && all(id.xy < gFull))
     {
@@ -2314,15 +2319,16 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
         if (own && given && z > 0.0 && z < FAR_FADE && evenFlat(viewRay(id.xy) * z, gsAt, gsFacing))
         {
             float3 x = unpack9(own);
-            gsFound[lane] = float4(x, 1.0); gsGiven[lane] = float4(unpack9(given), lum(x) * lum(x));
+            gsFound[lane] = float4(x, 1.0); gsGiven[lane] = float4(unpack9(given), lum(x) * lum(x)); gsApart[lane] = lum(gsGiven[lane].rgb) * lum(gsGiven[lane].rgb);
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane < 8u) [unroll] for (i = 1u; i < 8u; i++) { gsFound[lane] += gsFound[lane + 8u * i]; gsGiven[lane] += gsGiven[lane + 8u * i]; }
+    if (lane < 8u) [unroll] for (i = 1u; i < 8u; i++) { gsFound[lane] += gsFound[lane + 8u * i]; gsGiven[lane] += gsGiven[lane + 8u * i]; gsApart[lane] += gsApart[lane + 8u * i]; }
     GroupMemoryBarrierWithGroupSync();
     if (lane != 0u) return;
     float4 found = gsFound[0], given_ = gsGiven[0];
-    [unroll] for (i = 1u; i < 8u; i++) { found += gsFound[i]; given_ += gsGiven[i]; }
+    float apart = gsApart[0];
+    [unroll] for (i = 1u; i < 8u; i++) { found += gsFound[i]; given_ += gsGiven[i]; apart += gsApart[i]; }
     uint to = evenAt(group.xy, gFull.x, side), by_ = evenAt(group.xy, gFull.x, 2u);
     float n = found.w;
     if (n < 12.0 || !all(isfinite(found)) || !all(isfinite(given_))) { world.Store4(to, 0u); world.Store2(by_, 0u); return; }
@@ -2367,7 +2373,9 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
     else frames = 1.0;
     uint3 h = f32tof16(min(now, 65000.0));
     world.Store4(to, uint4(h.x | h.y << 16, h.z | f32tof16(frames) << 16, asuint(gsDeep), packNormal(gsFacing)));
-    world.Store(evenStray(group.xy, gFull.x, side), f32tof16(min(strays, 60000.0)));
+    // (And how far apart the pixels are, "turnsOf".)
+    apart = sqrt(max(apart / n - lum(have) * lum(have), 0.0));
+    world.Store(evenStray(group.xy, gFull.x, side), f32tof16(min(strays, 60000.0)) | f32tof16(apart < 60000.0 ? apart : 60000.0) << 16);
     // By how much the pixels have to change to give that.
     float3 least = 0.02 * (lum(now) + lum(have)) + 1e-9, by = clamp((now + least) / (have + least), 0.4, 2.5);
     h = f32tof16(lerp(1.0, by, saturate((frames - 1.0) / 4.0)));
