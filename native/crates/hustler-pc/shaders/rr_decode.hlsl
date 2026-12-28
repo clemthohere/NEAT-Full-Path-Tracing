@@ -6,7 +6,8 @@ cbuffer Constants : register(b0)
     // bits 3..4: hit filter mode (0 = bilateral3, 1 = nearest, 2 = legacy);
     // bit 5: specular motion vectors; bit 6: the snapshot holds the mirror image's view depth;
     // bit 7: mirrored_in is bound; bit 8: what rough walls mirror is calmed (calm_mirrored), bit 9: what rough ground does;
-    // bit 10: films_in is bound; bit 11: calm_mirrored takes all its looks, whatever the first ones say
+    // bit 10: films_in is bound; bit 11: calm_mirrored takes all its looks, whatever the first ones say;
+    // bit 12: so do with_near_light and along_a_rim
     uint flags;
     float near_plane;
     float far_plane;
@@ -953,7 +954,7 @@ Block mean_of(Block b)
 }
 
 // They lie in two textures, those of 8 x 8 pixels right of those of 4 x 4: the light with rms; and in a word the depth, from bit 16 on how many (0 to 64), from
-// 23 on from which of its four a block of 8 x 8 has its place, from 25 on the roughness, and in another the normal.
+// 23 on from which of its four a block of 8 x 8 has its place (GLOW_NOTED in those of 4 x 4), from 25 on the roughness, and in another the normal.
 int2 large_at(int2 block)
 {
     return int2(block.x + 2 * int((width + 7u) / 8u), block.y);
@@ -994,6 +995,9 @@ float4 kept_light(int2 block, bool large)
     return blocks_light[large ? large_at(block) : block];
 }
 
+bool glows(int2 q);
+#define GLOW_NOTED (1u << 23) // in the word of each block of 4 x 4 (which has no other to say its place): something glows in its 8 x 8 pixels (may_glow)
+
 // Before all else, a thread for each 8 x 8 pixels: its four blocks of 4 x 4, and what of them is of one surface with the fullest as one of 8 x 8.
 [numthreads(8, 8, 1)]
 void larp_rr_blocks(uint3 id : SV_DispatchThreadID)
@@ -1003,11 +1007,14 @@ void larp_rr_blocks(uint3 id : SV_DispatchThreadID)
         return;
     Block of[4];
     uint i, first = 0u;
+    bool any_glows = false;
+    [loop] for (i = 0u; i < 64u && !any_glows; ++i)
+        any_glows = glows(tile * 8 + int2(i & 7u, i >> 3));
     [loop] for (i = 0u; i < 4u; ++i)
     {
         int2 block = tile * 2 + int2(i & 1u, i >> 1);
         of[i] = sum_of_four(block);
-        keep_block(block, mean_of(of[i]), 0u);
+        keep_block(block, mean_of(of[i]), any_glows ? GLOW_NOTED >> 23 : 0u);
         first = of[i].many > of[first].many ? i : first;
     }
     Block whole = of[first];
@@ -1252,6 +1259,9 @@ float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 plac
 // around that mirror the same place are black (NEAR_DOUBT of them), one that is brighter than what is seen there (NEAR_BRIGHT) has the light of that too. A real
 // light or a patch of sun has no black in it.
 // Metal gives no light to others: what it shows is another's. It shows little but that, so it is mended when rougher as well.
+// The search ends as soon as the light is well above what counts as black and below what counts as far too bright (NEAR_KEPT), or less than NEAR_LEAST of what is
+// seen. (NEAR_FULL: it does not, for a comparison.)
+#define NEAR_FULL 4096u // of `flags`
 #define NEAR_ROUGH float2(0.2, 0.3)
 #define NEAR_ROUGH_METAL float2(0.45, 0.6)
 #define NEAR_DOUBT float2(0.05, 0.2)
@@ -1260,6 +1270,8 @@ float4 calm_mirrored(int2 at, float3 raw, float3 share, float3 rest, float3 plac
 #define NEAR_AROUND 0.25
 #define NEAR_ELSE 0.7
 #define NEAR_LOOKS 24u
+#define NEAR_KEPT float2(0.3, 0.75)
+#define NEAR_LEAST 0.01
 
 // The place that pixel q mirrors, from the eye, and how far its ray went; false if it is none from near.
 bool mirrored_place(int2 q, out float3 spot, out float3 way, out float away)
@@ -1270,22 +1282,30 @@ bool mirrored_place(int2 q, out float3 spot, out float3 way, out float away)
     if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
         return false;
     float z = linear_depth(depth_in.Load(int3(q, 0))), d = abs(hit_in.Load(int3(q, 0)).x);
-    float3 ray = ray_at(float2(q) + 0.5);
     away = isfinite(d) ? mirror_distance(d, z) : 0.0;
-    way = reflect(normalize(ray), mirrors_at(q).xyz);
-    spot = z * ray + away * way;
-    return z > 0.0 && away > 0.003 && away < near_mirrors && all(isfinite(spot));
+    bool near = z > 0.0 && away > 0.003 && away < near_mirrors;
+    [branch] if (near)
+    {
+        float3 ray = ray_at(float2(q) + 0.5);
+        way = reflect(normalize(ray), mirrors_at(q).xyz);
+        spot = z * ray + away * way;
+        near = all(isfinite(spot));
+    }
+    return near;
 }
 
 // The plane of the mirrored places around pixel `at`, as its normal towards the ray; 0 where they are not of one.
 float3 mirrored_plane(int2 at, float3 way)
 {
-    float3 a, b, c, d, unused;
+    float3 a, b = 0.0, c = 0.0, d = 0.0, unused;
     float far;
     bool all_near = mirrored_place(at - int2(2, 0), a, unused, far);
-    all_near = mirrored_place(at + int2(2, 0), b, unused, far) && all_near;
-    all_near = mirrored_place(at - int2(0, 2), c, unused, far) && all_near;
-    all_near = mirrored_place(at + int2(0, 2), d, unused, far) && all_near;
+    [branch] if (all_near)
+        all_near = mirrored_place(at + int2(2, 0), b, unused, far);
+    [branch] if (all_near)
+        all_near = mirrored_place(at - int2(0, 2), c, unused, far);
+    [branch] if (all_near)
+        all_near = mirrored_place(at + int2(0, 2), d, unused, far);
     float3 across = b - a, down = d - c, n = cross(across, down);
     float wide = length(across), high = length(down), size = length(n);
     if (!all_near || !(size > 0.2 * wide * high) || max(wide, high) > NEAR_AROUND || min(wide, high) < 1e-5)
@@ -1294,8 +1314,8 @@ float3 mirrored_plane(int2 at, float3 way)
     return dot(n, way) > 0.0 ? -n : n;
 }
 
-// The light of pixel q's surface, if it can give any: its place against `spot`, its normal, and what is seen of it.
-bool gives_light(int2 q, float3 spot, out float3 off, out float3 normal, out float3 seen)
+// The light of pixel q's surface, if it can give any and lies within `reach` metres of `spot`: its place against that, its normal, and what is seen of it.
+bool gives_light(int2 q, float3 spot, float reach, out float3 off, out float3 normal, out float3 seen)
 {
     off = 0.0;
     normal = 0.0;
@@ -1303,39 +1323,47 @@ bool gives_light(int2 q, float3 spot, out float3 off, out float3 normal, out flo
     if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
         return false;
     float z = linear_depth(depth_in.Load(int3(q, 0)));
-    float3 s = specular_in.Load(int3(q, 0)).rgb;
-    s *= s;
     off = z * ray_at(float2(q) + 0.5) - spot;
-    normal = oct24(normals_in.Load(int3(q, 0)));
-    seen = light_at(q);
-    // (Metal: over 0.3 at a right angle.)
-    return z > 0.0 && max(s.r, max(s.g, s.b)) < 0.164;
+    bool gives = z > 0.0 && dot(off, off) < reach * reach;
+    [branch] if (gives)
+    {
+        float3 s = specular_in.Load(int3(q, 0)).rgb;
+        s *= s;
+        gives = max(s.r, max(s.g, s.b)) < 0.164; // (Metal: over 0.3 at a right angle.)
+        [branch] if (gives)
+        {
+            normal = oct24(normals_in.Load(int3(q, 0)));
+            seen = light_at(q);
+        }
+    }
+    return gives;
 }
 
 // How many of the pixels around `at` that mirror something close to `spot` got next to nothing from there, less than `black`: a share.
 float left_black(int2 at, float3 spot, float black)
 {
     float many = 0.0, blacks = 0.0;
-    [loop] for (int y = -3; y <= 3; y += 2)
+    bool none = false;
+    // (Every other one of them first, as on a chessboard: where none of those is black, a few of the others would not count for much.)
+    [loop] for (uint i = 0u; i < 16u && !none; ++i)
     {
-        [loop] for (int x = -3; x <= 3; x += 2)
+        uint row = (i >> 1) & 3u;
+        int2 q = at + int2(int(((i & 1u) << 1) + ((row + (i >> 3)) & 1u)) * 2 - 3, int(row) * 2 - 3);
+        float3 there, way;
+        float away;
+        [branch] if (mirrored_place(q, there, way, away) && length(there - spot) < 0.5 * NEAR_AROUND)
         {
-            float3 there, way;
-            float away;
-            int2 q = at + int2(x, y);
-            [branch] if (mirrored_place(q, there, way, away) && length(there - spot) < 0.5 * NEAR_AROUND)
-            {
-                float3 light = brought(q);
-                many += 1.0;
-                blacks += max(light.r, max(light.g, light.b)) < black ? 1.0 : 0.0;
-            }
+            many += 1.0;
+            blacks += most_of(brought(q)) < black ? 1.0 : 0.0;
         }
+        none = i == 7u && many > 3.0 && blacks == 0.0 && (flags & NEAR_FULL) == 0u;
     }
     return many > 3.0 ? blacks / many : 0.0;
 }
 
-// The light of what pixel `at` mirrors, and how much of the pixel's own (`raw`) it is to take the place of.
-float4 with_near_light(int2 at, float3 raw)
+// The light of what pixel `at` mirrors, and how much of the pixel's own (`raw`) it is to take the place of. `shows` is how much of what the pixel mirrors is
+// seen, against all light of it.
+float4 with_near_light(int2 at, float3 raw, float shows)
 {
     float3 spot, way, off, normal, seen;
     float away;
@@ -1347,8 +1375,8 @@ float4 with_near_light(int2 at, float3 raw)
     float2 centre = (0.5 + float2(0.5, -0.5) * float2(dot(spot, camera_right) * projection_x, dot(spot, camera_up) * projection_y) / z) * size;
     float3 light = raw;
     float part = 1.0;
-    bool gives = gives_light(int2(floor(centre)), spot, off, normal, seen);
-    [branch] if (gives && dot(normal, way) < 0.05 && length(off) < 0.01 + 0.01 * z)
+    bool gives = gives_light(int2(floor(centre)), spot, 0.01 + 0.01 * z, off, normal, seen), full = (flags & NEAR_FULL) != 0u;
+    [branch] if (gives && dot(normal, way) < 0.05)
         light = seen;
     else
     {
@@ -1357,12 +1385,14 @@ float4 with_near_light(int2 at, float3 raw)
         float2 wide = 0.5 * reach / z * float2(projection_x, projection_y) * size;
         float3 of_plane = 0.0, of_all = 0.0;
         float planes = 0.0, alls = 0.0;
-        [loop] for (uint i = 0u; i < NEAR_LOOKS; ++i)
+        bool sure = false;
+        [loop] for (uint i = 0u; i < NEAR_LOOKS && !sure; ++i)
         {
             float2 turn;
-            sincos(float(i) * 2.399963, turn.y, turn.x);
-            int2 q = int2(floor(centre + turn * wide * pow((float(i) + 0.5) / float(NEAR_LOOKS), 0.75)));
-            [branch] if (gives_light(q, spot, off, normal, seen))
+            uint k = i * 7u % NEAR_LOOKS; // (The first of them are from near and far.)
+            sincos(float(k) * 2.399963, turn.y, turn.x);
+            int2 q = int2(floor(centre + turn * wide * pow((float(k) + 0.5) / float(NEAR_LOOKS), 0.75)));
+            [branch] if (gives_light(q, spot, reach, off, normal, seen))
             {
                 float gone = dot(off, off) / (reach * reach);
                 float weight = saturate(1.0 - gone) / (gone + 0.01);
@@ -1374,6 +1404,12 @@ float4 with_near_light(int2 at, float3 raw)
                 alls += weight;
                 of_plane += weight * same * seen;
                 planes += weight * same;
+            }
+            // Where it is neither black nor far too bright, by a good measure, it stays as it is whatever the rest say; and nobody sees what is dark anyway.
+            [branch] if (!full && (i & 3u) == 3u && alls > 0.3)
+            {
+                float top = most_of(lerp(of_all * (NEAR_ELSE / alls), of_plane / max(planes, 1e-6), saturate(planes))), own = most_of(raw);
+                sure = (own > NEAR_KEPT.x * top && own < NEAR_KEPT.y * top) || max(own, top) * shows < NEAR_LEAST;
             }
         }
         of_all *= NEAR_ELSE / max(alls, 1e-6);
@@ -1400,21 +1436,30 @@ float4 with_near_light(int2 at, float3 raw)
 // a single bright pixel, but as a plain mean it lit all pixels within reach, and chrome rods at a window had short bright streaks that jumped about. So each
 // of the four brightest looks counts for no more than RIM_MOST times what all the others come to: over 200 frames of such rays the mean is then as steady as
 // the pixels are without it, seen from near and from afar. (With the mean of the roots it was not.) Of few looks fewer are held, or nothing would be left.
+// Leaves, joints and rough stone are full of such rims, in more than half of all groups of 32 pixels that the card shades at a time, and each group waits for the
+// one that looks the longest. But next to paint little is seen of what they mirror: a quarter of the pixels within reach is enough (RIM_LEAST of them on the
+// rim) where the rest would change what is seen by less than RIM_AGREE. (NEAR_FULL: all are asked, for a comparison.)
 #define RIM_TURN float2(0.12, 0.3)
 #define RIM_REACH 5
 #define RIM_MOST 2.0
 #define RIM_FAR 40.0 // metres
+#define RIM_AGREE 0.03
+#define RIM_LEAST 6.0
 
-// How far the normal of pixel q is off, or 9 if q shows something else or it is farther off than `most`.
-float turned_to(int2 q, float z, float3 normal, float most)
+// How far the normal of pixel q is off, or 9 if it lies outside of the picture.
+float turned_to(int2 q, float3 normal)
 {
-    if (any(q < 0) || q.x >= int(width) || q.y >= int(height))
-        return 9.0;
-    float off = length(mirrors_at(q).xyz - normal);
-    [branch] if (off < most)
+    float off = 9.0;
+    [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height))
+        off = length(mirrors_at(q).xyz - normal);
+    return off;
+}
+
+// The same, or 9 if q shows something else.
+float beside_it(int2 q, float z, float off)
+{
+    [branch] if (off < 8.0)
         off = abs(linear_depth(depth_in.Load(int3(q, 0))) - z) < 0.02 * z ? off : 9.0;
-    else
-        off = 9.0;
     return off;
 }
 
@@ -1424,41 +1469,57 @@ float turns_by(float one, float other)
     return one < 8.0 && other < 8.0 ? sqrt(one * other) : one < 8.0 ? one : other < 8.0 ? other : 0.0;
 }
 
-// What a pixel on a rim mirrors, and in w how much of that counts.
-float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
+// What a pixel on a rim mirrors, and in w how much of that counts. `shows`: as with with_near_light.
+float4 along_a_rim(int2 at, float3 raw, float z, float3 normal, float shows)
 {
-    float turn = max(turns_by(turned_to(at - int2(1, 0), z, normal, 8.0), turned_to(at + int2(1, 0), z, normal, 8.0)),
-                     turns_by(turned_to(at - int2(0, 1), z, normal, 8.0), turned_to(at + int2(0, 1), z, normal, 8.0)));
-    if (!(turn > RIM_TURN.x))
+    bool full = (flags & NEAR_FULL) != 0u;
+    int2 a = at - int2(1, 0), b = at + int2(1, 0), c = at - int2(0, 1), d = at + int2(0, 1);
+    float4 off = float4(turned_to(a, normal), turned_to(b, normal), turned_to(c, normal), turned_to(d, normal));
+    [branch] if (!(max(max(off.x, off.y), max(off.z, off.w)) > RIM_TURN.x))
         return float4(raw, 0.0);
+    off = float4(beside_it(a, z, off.x), beside_it(b, z, off.y), beside_it(c, z, off.z), beside_it(d, z, off.w));
+    float turn = max(turns_by(off.x, off.y), turns_by(off.z, off.w)), counts = smoothstep(RIM_TURN.x, RIM_TURN.y, turn);
+    if (!(counts > 0.0))
+        return float4(raw, 0.0);
+    shows *= counts;
     float wide = min(0.5 * turn, 0.5), looks = 1.0;
     Found found;
     found.light = raw;
     found.weights = 1.0;
-    found.squares = 0.0;
+    found.squares = most_of(raw) * most_of(raw);
     found.typical = most_of(raw); // (the sum of the brightest channels here: looks of several colours come to more than their sum shows)
     found.tops = float4(most_of(raw), 0.0, 0.0, 0.0);
-    [loop] for (int y = -RIM_REACH; y <= RIM_REACH; ++y)
-        [loop] for (int x = -RIM_REACH; x <= RIM_REACH; ++x)
-        {
-            int2 q = at + int2(x, y);
-            float away = float(x * x + y * y) / float(RIM_REACH * RIM_REACH);
-            [branch] if (away > 0.0 && away <= 1.0)
+    bool sure = false;
+    // (In four turns, each of every other pixel of every other row.)
+    [loop] for (uint turns = 0u; turns < 4u && !sure; ++turns)
+    {
+        int2 from = int2(turns == 1u || turns == 2u ? 1 : 0, turns & 1u);
+        [loop] for (int y = from.y - RIM_REACH - 1; y <= RIM_REACH; y += 2)
+            [loop] for (int x = from.x - RIM_REACH - 1; x <= RIM_REACH; x += 2)
             {
-                float off = turned_to(q, z, normal, 3.0 * wide) / wide;
-                [branch] if (off < 3.0)
+                float away = float(x * x + y * y) / float(RIM_REACH * RIM_REACH);
+                [branch] if (away > 0.0 && away <= 1.0)
                 {
-                    float3 light = brought(q);
-                    float weight = exp(-0.5 * off * off - away);
-                    add_to(found, light, weight, 0.0, weight * most_of(light));
-                    looks += 1.0;
+                    int2 q = at + int2(x, y);
+                    float gone = turned_to(q, normal);
+                    [branch] if (gone < 3.0 * wide && beside_it(q, z, gone) < 8.0)
+                    {
+                        float3 light = brought(q);
+                        gone /= wide;
+                        float weight = exp(-0.5 * gone * gone - away), v = most_of(light);
+                        add_to(found, light, weight, weight * v * v, weight * v);
+                        looks += 1.0;
+                    }
                 }
             }
-        }
+        // Where they agree, or nobody would see the difference, the rest would only say the same.
+        float mean = found.typical / found.weights, doubt = max(found.squares / found.weights - mean * mean, 0.0) / looks;
+        sure = !full && looks >= RIM_LEAST && doubt * shows * shows < RIM_AGREE * RIM_AGREE;
+    }
     float4 tops = found.tops * float4(1.0, looks >= 8.0, looks >= 12.0, looks >= 16.0);
     float others = max(found.typical - dot(tops, 1.0), 0.0);
     float held = others + dot(min(tops, RIM_MOST * others / found.weights), 1.0);
-    return float4(found.light / found.weights * (held / max(found.typical, 1e-12)), smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(found.weights - 1.5));
+    return float4(found.light / found.weights * (held / max(found.typical, 1e-12)), counts * saturate(found.weights - 1.5));
 }
 
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:
@@ -1536,9 +1597,25 @@ bool narrow_glow(int2 q)
     return narrow;
 }
 
+// Whether anything may glow within GLOW_HELD pixels, by what larp_rr_blocks noted: of the 49 around nearly every pixel none does.
+bool may_glow(int2 at)
+{
+    bool may = true;
+#ifndef PATHS
+    [branch] if ((flags & 0xc4u) == 0xc4u && (flags & 0x300u) != 0u) // (Else that did not go before.)
+    {
+        int2 low = max(at - GLOW_HELD, int2(0, 0)) >> 2, high = min(at + GLOW_HELD, int2(int(width), int(height)) - 1) >> 2;
+        may = ((blocks_place[low].x | blocks_place[high].x | blocks_place[int2(low.x, high.y)].x | blocks_place[int2(high.x, low.y)].x) & GLOW_NOTED) != 0u;
+    }
+#endif
+    return may;
+}
+
 Beside beside_a_glow(int2 at, float3 ray)
 {
     Beside b = (Beside)0;
+    if (!may_glow(at))
+        return b;
     float nearest = 1e3, seen = 0.0, paint = 0.0;
     int x, y;
     [loop] for (y = -GLOW_HELD; y <= GLOW_HELD; ++y)
@@ -1736,7 +1813,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     float2 smooth = max(f0.r, max(f0.g, f0.b)) > 0.3 ? NEAR_ROUGH_METAL : NEAR_ROUGH;
     [branch] if (rays && near_mirrors > 0.0 && rough < smooth.y)
     {
-        float4 near = with_near_light(int2(id.xy), raw);
+        float4 near = with_near_light(int2(id.xy), raw, most_of(share) / max(most_of(shown), 1e-4));
         near.a *= saturate((smooth.y - rough) / (smooth.y - smooth.x));
         // (Never less than what is put there: where the picture had less of the ray than its light, taking all of that away would leave a black or
         // coloured dot.)
@@ -1747,7 +1824,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     float keeps = 1.0 - known * saturate(1.6 - 4.0 * max(share.r, max(share.g, share.b)));
     [branch] if (rays && near_mirrors > 0.0 && keeps > 0.01 && dot_away > 0.0 && dot_away < RIM_FAR && all(raw * share <= (filmed ? 1.3 : 1.1) * clean + 1e-4))
     {
-        float4 rim = along_a_rim(int2(id.xy), raw, dot_away, normal);
+        float4 rim = along_a_rim(int2(id.xy), raw, dot_away, normal, keeps * most_of(share) / max(most_of(shown), 1e-4));
         rim.a *= keeps;
         shown = min(max(shown + (rim.rgb - mirrored) * (rim.a * share), rim.rgb * (rim.a * share)), 65000.0);
     }

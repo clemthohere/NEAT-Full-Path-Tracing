@@ -857,7 +857,8 @@ albedo's alpha) is 4; other kinds have their sheen or a second normal there. Aro
 through the haze. It does so where the light is more than the paint would give back of the light around, so by day the paint counts again. The rim of a lit window
 is not narrow and stays sharp. That alone halved the spells. Told as well to follow the picture as little as it can (`DLSSD.ResponsivityMask` -1), Ray Reconstruction
 was calm in all of them, with -0.75 in most, and with 0.5 never. So the decode writes that mask with -1 within three pixels of such things where nothing moves
-there, and 0 everywhere else. Path traced light has a mask of its own and never had the fault. `set rr_inputs glow` in a scene leaves both out;
+there, and 0 everywhere else. Path traced light has a mask of its own and never had the fault. Nearly nowhere is there such a thing, but every pixel looked at the
+49 around it to know: now the pass for the blocks (`larp_rr_blocks`) notes for each 8 x 8 pixels whether anything glows in them, and 4 reads tell. `set rr_inputs glow` in a scene leaves both out;
 `docs/scenes/sign-still.txt` films it by turns.
 
 ### The sky after the clock has jumped
@@ -993,6 +994,14 @@ dots. `along_a_rim` gives such a pixel the mean of the rays within five pixels w
 which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. No ray carries that mean: each of the
 four brightest counts for no more than twice what all the others come to. As a plain mean one very bright ray lit all pixels around it, another one each frame, and
 two chrome rods at a window sparkled in short streaks. The same two switches turn it off.
+
+Both together cost 0.75 ms at 2560x1440 at the motel's covered walk at noon, and most of that is the rims: leaves, joints and rough stone have them too, 18 in 100
+pixels of the wet street in `wet-look.txt`, though only 2 in 100 come out more than 2 % lighter or darker for it. A pixel read up to 240 times for its rim, and
+of 32 that the card shades at a time the longest read 129 times on average. Now a pixel looks at every fourth pixel within reach first, and is done if what those
+mirror agrees so well that the others would change its light by less than 3 in 100; next to paint most do, chrome hardly ever. That leaves 52 on the street, and in the
+bathroom of `tap-look` 40 of 83. The search for the mirrored place reads a pixel's paint and normal only if it lies near enough, and ends when the light is clearly
+neither black nor too bright: 38 of 56 there. A pixel differs by 0.07 in 100 on average from the way with all looks, fewer than one in 100 by more than 2 in 100.
+`set near_mirrors full` in a scene takes all the looks, and `docs/scenes/near-full.txt` compares the two by turns, in time and in the picture.
 
 ### Haze in front of a surface
 
