@@ -8,7 +8,7 @@
 //! - with every `shot`, a list of all things there with their raw bytes (from +0x28 on), who holds them, and how full every store is and was.
 //!
 //! Two runs, one with the thing and one without, then tell whether it was never made, made late, or made and not shown. What the title knew of its
-//! model meanwhile is told by `models.rs`.
+//! model meanwhile is told by `models.rs`, and how far it was with the rooms by `rooms.rs`.
 //!
 //! The title keeps its peds, cars and things in stores of one kind ("pools"): places of one size, and a word for each place that says whether it
 //! is taken and how often it was. The one for things is known by its address. The others are found once, on a thread of their own, by the shape of
@@ -85,9 +85,9 @@ pub(super) fn address(of: u64) -> bool {
 
 /// The head of a store.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Head {
+pub(super) struct Head {
     places: u64,
-    size: u32,
+    pub(super) size: u32,
     count: u32,
     used: u32,
     words: u64,
@@ -109,23 +109,23 @@ impl Head {
         fits.then_some(head)
     }
 
-    fn read(memory: &impl Memory, at: u64) -> Option<Head> {
+    pub(super) fn read(memory: &impl Memory, at: u64) -> Option<Head> {
         let mut bytes = [0; HEAD];
         if memory.read(at, &mut bytes) { Head::of(&bytes) } else { None }
     }
 
     /// The word of each place.
-    fn words(&self, memory: &impl Memory) -> Option<Vec<u32>> {
+    pub(super) fn words(&self, memory: &impl Memory) -> Option<Vec<u32>> {
         let mut bytes = vec![0; self.count as usize * 4];
         memory.read(self.words, &mut bytes).then(|| bytes.chunks_exact(4).map(|w| dword(w, 0)).collect())
     }
 
     /// The word is that of a place with something in it. (That of an empty one has the next empty place there.)
-    fn taken(&self, word: u32) -> bool {
+    pub(super) fn taken(&self, word: u32) -> bool {
         word & self.mask == self.mask
     }
 
-    fn place(&self, n: usize) -> u64 {
+    pub(super) fn place(&self, n: usize) -> u64 {
         self.places + n as u64 * u64::from(self.size)
     }
 }
