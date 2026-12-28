@@ -847,6 +847,13 @@ was calm in all of them, with -0.75 in most, and with 0.5 never. So the decode w
 there, and 0 everywhere else. Path traced light has a mask of its own and never had the fault. `set rr_inputs glow` in a scene leaves both out;
 `docs/scenes/sign-still.txt` films it by turns.
 
+### The sky after the clock has jumped
+
+The sky has no surface, so Ray Reconstruction is told that nothing is there, and it kept what it had seen: from noon to dusk in one step, wide dark bands of the old
+sky stood in the new one for more than a minute, and another half an hour on made new ones. DLSS alone and the title's own picture had none, nor had the sky while
+time ran as usual. The title does not say that its clock was put on, so `engine/weather.rs`, which looks at it in each frame, does: from ten minutes on DLSS
+begins anew at once, after a second and after four, when the clouds have come after (`dlss::clock_jumped`). `docs/scenes/sky-jump.txt` shows it.
+
 ### Hair's noise for Ray Reconstruction
 
 The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating

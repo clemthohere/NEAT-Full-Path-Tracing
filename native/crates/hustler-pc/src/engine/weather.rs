@@ -445,6 +445,14 @@ impl WindowClock {
     }
 }
 
+/// Whether the clock went from one look at it to the next as it never runs by itself: by more than ten minutes of the day, or back by more than one.
+/// (Two seconds or so are a minute there, and it is looked at once a frame. The date alone changes nothing one sees.)
+fn jumps(before: &DateTime, now: &DateTime) -> bool {
+    let minute = |c: &DateTime| c.hour * 60 + c.minute;
+    let on = (minute(now) - minute(before)).rem_euclid(24 * 60);
+    (11..24 * 60 - 1).contains(&on)
+}
+
 fn clock_is_valid(c: &DateTime) -> bool {
     (1970..2600).contains(&c.year)
         && (0..12).contains(&c.month)
@@ -1093,6 +1101,10 @@ extern "system" fn hook_update_dynamic() {
         // Follow the displayed date, independent of the seasonal weather
         // offsets (larp-more-better #437): the night-window word for the
         // window programs, and the globe lamps' dusk blend.
+        static BEFORE: Mutex<Option<DateTime>> = Mutex::new(None);
+        if BEFORE.lock().unwrap_or_else(|e| e.into_inner()).replace(clk).is_some_and(|before| jumps(&before, &clk)) {
+            crate::render::dlss::clock_jumped();
+        }
         static CLOCK: Mutex<WindowClock> = Mutex::new(WindowClock { previous: None, offset: 0 });
         let sample = CLOCK.lock().unwrap_or_else(|e| e.into_inner()).sample(&clk);
         set_window_night(sample);
@@ -1427,6 +1439,14 @@ pub(super) fn install(base: usize) {
 #[cfg(test)]
 mod tests {
     use super::{AT, AtomicUsize, Ordering, install_all_atomic, parse_enabled};
+
+    #[test]
+    fn a_clock_that_was_put_on_is_known_from_one_that_runs() {
+        let at = |hour, minute| super::DateTime { year: 2026, month: 11, day: 10, hour, minute, ..Default::default() };
+        let jumps = |a: (i32, i32), b: (i32, i32)| super::jumps(&at(a.0, a.1), &at(b.0, b.1));
+        assert!(!jumps((12, 0), (12, 0)) && !jumps((12, 0), (12, 1)) && !jumps((23, 59), (0, 0)) && !jumps((23, 55), (0, 5)) && !jumps((12, 1), (12, 0)));
+        assert!(jumps((12, 0), (18, 20)) && jumps((18, 20), (18, 50)) && jumps((18, 20), (6, 0)) && jumps((12, 30), (12, 0)));
+    }
 
     // Night windows (larp-more-better #437), ported with the clock above.
     #[test]

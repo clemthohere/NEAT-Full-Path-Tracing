@@ -1,0 +1,35 @@
+# The sky after the clock was put on, with Ray Reconstruction and without path tracing: dark bands of the noon sky stood in the dusk for more than a minute
+# (28 December, render/dlss.rs, clock_jumped). A minute and a half.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+#   dusk-6, dusk-20, half-6, half-20   so many seconds after noon became 18:20, and after half an hour more in one step: an even sky, no bands, no dark blocks
+#   paths-6                            the same with path tracing, back from noon
+#   title                              the title's own picture right after
+# The log says "the title's clock jumped" at each `clock`, and never while time runs.
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 60 10 12
+clock 12:00
+weather sunny
+set path_tracing off
+wait 15
+ready 60
+clock 18:20
+wait 6
+shot dusk-6
+wait 14
+shot dusk-20
+clock 18:50
+wait 6
+shot half-6
+wait 14
+shot half-20
+set path_tracing normal
+clock 12:00
+wait 12
+clock 18:20
+wait 6
+shot paths-6
+set path_tracing off
+set upscaler off
+wait 5
+shot title
