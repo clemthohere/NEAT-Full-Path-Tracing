@@ -653,6 +653,9 @@ int main(int argc, char** argv)
     if (!logs.empty())
     {
         double ours_ = 0, true_ = 0, oursAll = 0, trueAll = 0; for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double a = 0, b = 0, c = 0, d = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; a += logs[i] / frames / 64; b += logs[N + i] / 64; c += logs[2 * N + i] / 64; d += lum(sumGleam[i]) / frames / 64; } if (!in) continue; ours_ += exp(a) - .05 * usual_; true_ += exp(b) - .05 * usual_; trueAll += c; oursAll += d; }
+        // (Each pixel by itself: what is left if only what comes and goes is lost, and what stands still is not.)
+        double still = 0, stillTrue = 0, sumTrue = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { still += exp(logs[i] / frames) - .05 * usual_; stillTrue += exp(logs[N + i]) - .05 * usual_; sumTrue += logs[2 * N + i]; }
+        printf("left if only what flickers is lost: ours %.3f, the exact one's %.3f\n", still / sumTrue, stillTrue / sumTrue);
         printf("left to who goes by logarithms: ours %.3f, the exact one's %.3f, of the exact light; all of ours is %.3f of that\n", ours_ / trueAll, true_ / trueAll, oursAll / trueAll);
     }
     printf("flashes: %u tiles of %u pictures, %.4f of the mirrored light\n", flashes, warm + frames - 8, flashed / std::max(flashedOf, 1e-12));
