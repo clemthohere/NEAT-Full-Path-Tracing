@@ -126,7 +126,8 @@ export interface Session {
   fps: number
   low: number
   longest: number
-  longFrames: number
+  /** Those over 1.5 times the usual, where the log says it. */
+  longFrames: number | null
   /** The part of the time in which the card had work. */
   card: number | null
   /** The most in use, how much there is, the most beside it in the PC's memory (MB). */
@@ -136,6 +137,8 @@ export interface Session {
   settings: Values
   /** Unknown in the logs of older versions. */
   launch: Record<string, unknown> | null
+  /** Played with the native program of before Hustler: its figures do not compare with today's. */
+  older: boolean
 }
 
 export interface Setup {

@@ -136,7 +136,7 @@ export function advise(session: Session, host: JournalHost): Advice[] {
       frame_generator: host.dlssFrames ? 'dlss' : 'xess',
     })
   }
-  if (session.low < fps * 0.6 && session.longFrames > (session.played / 60) * 10) {
+  if (session.low < fps * 0.6 && (session.longFrames ?? 0) > (session.played / 60) * 10) {
     found.push({
       title: 'Compile what the game met',
       why: `Every hundredth frame took ${(1000 / session.low).toFixed(0)} ms or more. New places build pipelines while you play; built ahead they no longer stop the picture.`,
@@ -255,14 +255,14 @@ function against(now: number, before: number | undefined, unit: string, digits =
 
 function tiles(session: Session, before: Session | undefined): string {
   if (!session.fps) return '<p class="journal-none">It ended before there was anything to measure.</p>'
-  const other = before?.fps ? before : undefined
+  const other = before?.fps && before.older === session.older ? before : undefined
   const each = shownEach(session)
   const memory = session.memory
   return `
     <div class="journal-tiles">
       ${tile('Frame rate', session.fps.toFixed(0), 'fps', each > 1 ? `${(session.fps * each).toFixed(0)} shown with ${each}× frame generation` : against(session.fps, other?.fps, 'fps'))}
       ${tile('1% lows', session.low.toFixed(0), 'fps', against(session.low, other?.low, 'fps'))}
-      ${tile('Longest frame', session.longest.toFixed(0), 'ms', `${session.longFrames.toLocaleString()} ${session.longFrames === 1 ? 'frame' : 'frames'} over 1.5× the usual`)}
+      ${tile('Longest frame', session.longest.toFixed(0), 'ms', session.longFrames === null ? '' : `${session.longFrames.toLocaleString()} ${session.longFrames === 1 ? 'frame' : 'frames'} over 1.5× the usual`)}
       ${memory ? tile('Card memory', (memory[0] / 1024).toFixed(1), 'GiB', `of ${(memory[1] / 1024).toFixed(1)} at the most`) : ''}
       ${session.card !== null ? tile('Card busy', String(Math.round(session.card * 100)), '%', session.card >= 0.9 ? 'the card is the limit' : 'the card has time left') : ''}
     </div>`
@@ -271,6 +271,7 @@ function tiles(session: Session, before: Session | undefined): string {
 /** What changed since the session before, and what came of it. */
 function changes(session: Session, before: Session | undefined, host: JournalHost): string {
   if (!before) return ''
+  if (before.older !== session.older) return '<p class="journal-line">The session before was played with an older NEAT, so the two do not compare.</p>'
   const found = differences(before, session, host)
   if (!found.length) return '<p class="journal-line">Same settings as the session before.</p>'
   let came = ''
