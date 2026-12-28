@@ -516,10 +516,9 @@ Sheet sheetOf(uint record)
 // What the place a way has met gives by itself: its glow, and all the light the
 // cache has there (true: the way ends). "spread" is how wide the ray is a metre
 // away; "behind" what the sun adds through a leaf if nothing hides it from it.
-// Light that has bounced twice needs no such care ("gCoarse"): neither what a
-// cell gets nor what a way finds after its first place.
+// Light that has bounced twice needs no such care ("gCoarse", cache.hlsli):
+// neither what a cell gets nor what a way finds after its first place.
 // ("goOn" is never at the first place of a way: it needs none of that.)
-static bool gCoarse = false;
 // (The light in the haze is soft: it needs no more than two.)
 #ifdef HAZE
 #define BOUNCES min(bounces, 2u)

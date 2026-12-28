@@ -101,18 +101,23 @@ Lit cellLight(uint cell)
     if (!all(isfinite(l.all))) l.known = false;
     return l;
 }
-// The light on a place (from the camera) as the cache has it. The first to ask
-// in a frame leaves the place behind, for the light the cell gets next.
+// The light on a place (from the camera) as the cache has it. Who asks leaves the place behind, for the light the cell gets next: one place each time, and
+// what a cell says is the mean of them. A cell on a ledge, a frame or a balcony lies half in the sun, so it matters whose places they are. The first to ask in a frame
+// chose, and those were always the rays of other cells, which come first in the row: they see far more of what lies in the sun than the picture's do, and the shade in a
+// street had up to twice the light it has. So the picture's own come before them: each of its rays has one chance in four, and the last one counts.
+static bool gCoarse = false; // the way has bounced before, or comes from a cell
 static bool gOtherSide = false; // of something thin: "cellsAim" looks for where that is
 Lit lightOn(float3 p, float3 n, float size, uint level)
 {
     float3 at = p + gCam.position, t, k;
     uint own = cellAt(at, n, size, level, true);
-    if (own != NO_CELL && world.Load(OFF_ASKED + own * 4u) != gTick)
+    if (own != NO_CELL)
     {
-        uint old;
-        world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old);
-        if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), asuint(at.z), packNormal(n)));
+        uint old = world.Load(OFF_ASKED + own * 4u), dice = hash32((gSeed + gDimension) ^ gTick * 0x9e3779b9u);
+        bool first = false;
+        if (old != gTick) { world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old); first = old != gTick; }
+        // (A cell that was not asked in the last frame may be another one's there: whoever is the first has to say where it is.)
+        if (gCoarse ? first && (gTick - old > 1u || !(dice & 7u)) : first || !(dice & 3u)) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), asuint(at.z), packNormal(n)));
     }
     // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
     // floors are never near that.)

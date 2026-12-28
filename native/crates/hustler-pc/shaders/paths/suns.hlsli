@@ -17,7 +17,7 @@
 #define SUN_OLD 240u      // for how many frames a pane stays that nothing met,
 #define SUN_LEAVES 90u    // and from when on it fades
 #define SUN_GROWS 24.0    // in how many frames a new one comes
-#define SUN_ROOM 32u      // how many of them a tile may ask
+#define SUN_ROOM 48u      // how many of them a tile may ask
 #define SUN_LEAST 1000.0  // no moon
 #define MIRROR_ROUGH 0.22 // what is rougher shows its highlight as all else does,
 #define MIRROR_LEAST 0.3  // and what is smaller: twice the size of its triangles, in square metres

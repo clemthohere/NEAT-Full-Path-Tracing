@@ -1309,7 +1309,7 @@ came from, and a cache of light by place.
   colour of what lets light through (`shadow_alpha_tinted_shadows`, on for every player here); ours over it would count the glass twice.
 - **The sun in windows** (`suns.hlsli`): a pane in the sun throws a patch of it onto the street, which a way finds once in a hundred thousand. But where a flat mirror sends
   it is known. Rays that meet large smooth flat things in the sun, or glass, keep them: a pane is what lies in one plane, in one box of 16 metres, of one material, with
-  the bounds of the windows met on it, how much they mirror and how rough they are. Each tile finds the panes that could throw the sun onto it, each pixel takes one of them
+  the bounds of the windows met on it, how much they mirror and how rough they are. Each tile of 16 pixels finds the panes that could throw the sun onto it, each pixel takes one of them
   and one spot of the sun's disc (`sunsLook`) and asks: is a window there, does it see it, does that see the sun. So a patch has the shape of the window, soft
   edges that grow with the distance, and no noise but at these. Which pane a window belongs to is a matter of the window alone, so none counts twice, and the highlight that bounced
   light finds on such a pane is left out for it. The light cache asks too, so the patches light what is around them. What is new comes in over 24 frames. Tried
@@ -1339,6 +1339,10 @@ came from, and a cache of light by place.
   a fiftieth of what the sun gives (by its hint's usual light), so a frame is known twice, as it is met from in there and from out there, and each kind is believed.
   Where no hint knows that, as for the haze, the first mend holds, but for a cell that has three quarters and more of all the sun can give there (`sunnyAll`).
   At night there is one kind.
+- **Whose place a cell is lit at** (`lightOn`): a cell gets its light at one place in each frame, that of a ray which asked for it, and says the mean of them. On a ledge, a
+  frame or a balcony half of them lie in the sun, so it matters whose they are. The first ray to ask in a frame chose, and those were always the rays of other cells, for
+  they come first in the row; they see far more of what lies in the sun than the picture's do. In a street at five in the afternoon the cells said 1.3 to 2.4 times what the
+  reference finds where the picture's rays end. Now each of the picture's rays has one chance in four, and the last one counts; other cells choose where none of them asks.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
@@ -1359,7 +1363,9 @@ came from, and a cache of light by place.
   A place is half a metre wide, though, and half of it may lie in the shade: the back wall, the tub's side and the floor of that bath got 1.3 to 2.2 times their light, the darker
   the more, and all of it was light the bright tiles beside them had lost. So a place keeps how bright what is left of the ways is on the mean, too, and what was cut goes
   back to each pixel in proportion to what is left of its own light. Only where more is cut than left, so where hardly any way finds the light, the rest goes to all
-  by the way it came, as above.
+  by the way it came, as above. (`even`, which has the pixels of a tile give together what the last frames found there, goes by what the rays found, so by the light without
+  what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
+  light.)
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_fine`, `path_glitter`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").

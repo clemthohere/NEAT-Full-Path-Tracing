@@ -630,7 +630,7 @@ impl<'a> Run<'a> {
             }
             // (What windows throw onto the picture is for "mix" too.)
             if tinted {
-                self.beside(Program::SunsLook, [self.full[0], self.full[1], 1]);
+                self.beside(Program::SunsLook, [self.full[0].div_ceil(2), self.full[1].div_ceil(2), 1]); // (tiles twice as wide)
             }
             // (What comes through people is for "mix", and "look" has nothing to do with it.)
             if self.words[7] & THROUGH != 0 {
