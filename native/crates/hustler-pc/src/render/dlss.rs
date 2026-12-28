@@ -37,9 +37,9 @@
 //! distances the decode takes for theirs. Where a frame lacks any of them (a menu, a cut, a snapshot
 //! unnoted) that parameter is null, the old renderer's own no-hit path, and Ray Reconstruction evaluates
 //! without it rather than falling back. Not carried, here as in LarpSandwich Native: the reflected
-//! thing's own motion through the trace's hit words (unbound there too), the skin's guide and the
-//! responsivity mask (both bound null there too, `DLSSD.ResponsivityMask` included — the bias mask
-//! of the dispatch's own masks is what is bound here, as [`super::rrmask`] combines it).
+//! thing's own motion through the trace's hit words (unbound there too) and the skin's guide (bound null
+//! there too). The bias mask is that of the dispatch's own masks, as [`super::rrmask`] combines it; the
+//! responsivity mask, null there, is the decode's ([`super::rrdecode::Outputs::quick`]).
 //!
 //! Beer RR (`beer_rr = on`) composes DLSS + Ray Reconstruction + raw reflections on top of that at read time
 //! (`crate::settings`), and [`RrRawRoute`] carries its effective values here. In the old renderer none of raw
@@ -1414,7 +1414,7 @@ struct RrDone {
     mask: bool,
     hit: bool,
     spec_mv: bool,
-    /// How quickly to follow the picture: with path traced light, or where a scene says it.
+    /// How quickly to follow the picture: with path traced light, around narrow things that glow, or where a scene says it.
     quick: bool,
 }
 
@@ -1839,7 +1839,7 @@ fn rr_dispatches(
         }
         None => false,
     };
-    Ok(RrDone { mask: mask_bound, hit: hit_bound, spec_mv: spec_mv.is_some() && !left_out(MOTION), quick: stuff.paths.is_some() || super::rrdecode::quickness().is_some() })
+    Ok(RrDone { mask: mask_bound, hit: hit_bound, spec_mv: spec_mv.is_some() && !left_out(MOTION), quick: stuff.paths.is_some() || super::rrdecode::quickness().is_some() || !left_out(GLOW) })
 }
 
 /// The index in `made` of the feature for these sizes and kind, made on
@@ -2000,7 +2000,7 @@ fn evaluate_rr(
     };
     map.set_resource(c"DLSS.Input.Bias.Current.Color.Mask", mask_ptr);
     // (Null here as in LarpSandwich Native's evaluation: no skin guide. The combined bias mask above is
-    // the mask Ray Reconstruction is given, and a responsivity one only with path traced light, or where a scene has one.)
+    // the mask Ray Reconstruction is given, and a responsivity one with path traced light and for narrow things that glow.)
     map.set_resource(c"DLSSD.ScreenSpaceSubsurfaceScatteringGuide", std::ptr::null_mut());
     map.set_resource(c"DLSSD.ResponsivityMask", if bound.quick { stuff.decoded.quick.as_raw() } else { std::ptr::null_mut() });
     map.set_resource(c"DLSS.Input.DiffuseAlbedo", stuff.decoded.albedo.as_raw());
