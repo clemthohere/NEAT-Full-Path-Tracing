@@ -22,6 +22,7 @@ TextureCube<float4> skyCube : register(t33, space2);
 SamplerState linearClamp : register(s2, space0);
 RWByteAddressBuffer worldBytes : register(u247, space1);
 #include "bounds.hlsli"
+#include "air.hlsli"
 
 uint bias(uint shift) { return (ud[2].y >> shift) & 12u; }
 uint expBias() { return (ud[2].y & 3u) << 2; }
@@ -188,30 +189,14 @@ float3 skyFrom(float3 d)
     float3 v = skyCube.SampleLevel(linearClamp, d, 0.0).rgb * (asfloat(expBuf.Load(8 + expBias())) * FRAMEF(1832));
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }
-// How much haze there is before the sky on a way up, as the power of what it lets through; 0: none, or not known ("airKnown", instead.hlsl).
-float hazeBefore(float3 d)
+// The same as mirrors see it, through the title's haze. Its picture has none in it: in a hurricane it is several times as light low down as the sky that is seen, and in fog
+// it lacks the wide glow around the sun. (What falls on all else has the bare one, and the haze from its own place on: "aired", trace.hlsl.)
+float3 skySeen(float3 d)
 {
-    float at = clamp((d.z + 0.15) * 10.0, 0.0, float(AIR_UP - 1u));
-    uint low = min(uint(at), AIR_UP - 2u);
-    uint2 a = world.Load2(airAt(low, AIR_FAR - 1u)), b = world.Load2(airAt(low + 1u, AIR_FAR - 1u));
-    if (world.Load(0) - world.Load(OFF_AIR) > 8u || !(a.y >> 16) || !(b.y >> 16)) return 0.0;
-    float takes = lerp(lum(float3(f16tof32(a.x), f16tof32(a.x >> 16), f16tof32(a.y))), lum(float3(f16tof32(b.x), f16tof32(b.x >> 16), f16tof32(b.y))), at - float(low));
-    // (It lies low: on a steep way there is less of it than on the last one that is known.)
-    float far = AIR_NEAR * exp2(0.5 * float(AIR_FAR - 1u)) * min(1.0, (0.1 * float(AIR_UP - 1u) - 0.15) / max(d.z, 1e-3));
-    float deep = takes * far * 0.001;
-    return isfinite(deep) ? max(deep, 0.0) : 0.0;
-}
-// The sky as it is seen from below, through all the haze before it, for what mirrors it. The title's pictures of it have none: in the haze of a hurricane theirs was
-// several times as light as the sky that is seen, and puddles with it. The haze has its own light instead, and of that only what makes it darker is taken: at night it is
-// lit by the lamps around, not everywhere. Thin haze is left out.
-// What falls on all else has the title's picture as it is ("sky"), for the title lights its surfaces with that in every weather. Haze takes next to none of the light that
-// comes down, it sends it on. (Our own rule for how much of it comes down, and from where, had the ground in fog too dark and too blue at noon, without the wide glow around
-// the sun, and walls in rain by day twice as light as they should be, for they stand in the shade of that glow.)
-float3 behindHaze(float3 v, float3 d)
-{
-    float glow = asfloat(world.Load(OFF_AIR + 4u)), hides = 1.0 - exp(-hazeBefore(d));
-    if (!(glow > 0.0) || world.Load(0) - world.Load(OFF_AIR + 8u) > AIR_KEPT) return v;
-    return v * lerp(1.0, min(1.0, glow / max(lum(v), 1e-20)), hides * smoothstep(0.3, 0.7, hides));
+    float3 left = 1.0, own = 0.0;
+    uint tick = world.Load(0);
+    if (airThere(tick)) airWay(asfloat(world.Load3(OFF_CAM + (tick & 1u) * 96u + 48u)), d, 0.0, true, left, own);
+    return skyFrom(d) * left + own;
 }
 
 // Fine enough for a mirror.
@@ -221,20 +206,40 @@ void skyFine(uint3 id : SV_DispatchThreadID)
     float3 d = octDecode((float2(id.xy) + 0.5) / float(FINE_N));
     if (d.z < -0.05) return;
     d = normalize(float3(d.xy, max(d.z, 0.004)));
-    world.Store2(OFF_FINE + (id.y * FINE_N + id.x) * 8u, packHalf4(behindHaze(skyFrom(d), d), 0.0));
+    world.Store2(OFF_FINE + (id.y * FINE_N + id.x) * 8u, packHalf4(skySeen(d), 0.0));
 }
 
+#define SKY_FINER 8u
+float3 aboveGround(float2 uv) { float3 d = octDecode(uv); return normalize(float3(d.xy, max(d.z, 0.01))); }
 [numthreads(8, 8, 1)]
 void sky(uint3 id : SV_DispatchThreadID)
 {
-    float3 d = octDecode((float2(id.xy) + 0.5) / float(SKY_N));
-    d = normalize(float3(d.xy, max(d.z, 0.01)));
-    world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(skyFrom(d), 0.0));
+    // (One part is six degrees wide: the mean of it, and not what is in its middle, or a cloud's bright rim and the glow around the sun count for all of it or not at all.)
+    float3 all_ = 0.0;
+    [loop] for (uint i = 0u; i < SKY_FINER * SKY_FINER; i++)
+        all_ += skyFrom(aboveGround((float2(id.xy) + (float2(i % SKY_FINER, i / SKY_FINER) + 0.5) / float(SKY_FINER)) / float(SKY_N)));
+    world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(all_ / float(SKY_FINER * SKY_FINER), 0.0));
     if (any(id.xy != 0u)) return;
     world.Store(96, world.Load(0));
+    [branch] if ((world.Load(0) & 63u) == 0u)
+    {
+        // For the log: how light a white place is by the last frame's, one that looks up, and four walls (from the sky alone); by the middles alone, the first.
+        float2 up = 0.0; float4 sides = 0.0;
+        [loop] for (uint k = 0u; k < SKY_N * SKY_N; k++)
+        {
+            float2 uv = (float2(k % SKY_N, k / SKY_N) + 0.5) / float(SKY_N);
+            float3 d = octDecode(uv);
+            if (d.z <= 0.0) continue;
+            float wide = abs(d.x) + abs(d.y) + d.z, its = 4.0 / float(SKY_N * SKY_N) * INV_PI * wide * wide * wide;
+            float v = lum(unpackHalf4(world.Load2(OFF_SKY + k * 8u)).rgb);
+            up += float2(v, lum(skyFrom(aboveGround(uv)))) * (its * d.z);
+            sides += v * its * max(float4(d.x, -d.x, d.y, -d.y), 0.0);
+        }
+        world.Store2(OFF_SIDES, asuint(up)); world.Store4(OFF_SIDES + 16u, asuint(sides));
+    }
     // For the log: the sky just over the horizon and overhead, as the title's picture has them and as mirrors see them through the haze.
-    float3 low = skyFrom(normalize(float3(1.0, 0.0, 0.05))), high = skyFrom(float3(0.0, 0.0, 1.0));
-    world.Store4(OFF_PATH + 620u, asuint(float4(lum(low), lum(behindHaze(low, normalize(float3(1.0, 0.0, 0.05)))), lum(high), lum(behindHaze(high, float3(0.0, 0.0, 1.0))))));
+    float3 low = normalize(float3(1.0, 0.0, 0.05)), high = float3(0.0, 0.0, 1.0);
+    world.Store4(OFF_PATH + 620u, asuint(float4(lum(skyFrom(low)), lum(skySeen(low)), lum(skyFrom(high)), lum(skySeen(high)))));
 }
 
 // The shadow the clouds throw, as the title's own light passes sample it.
