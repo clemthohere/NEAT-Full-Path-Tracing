@@ -314,7 +314,7 @@ impl Programs {
         format!(
             "pipelines: {} objects of the engine's ({} not understood), {} made in {:.0} ms of threads (longest {:.0} ms), {} of them from disk in {:.0} ms, {} gone again ({} \
              may stay), {} waiting, {} failed; \
-             {} draws left out until theirs is there, {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
+             {} by helpers while the picture stood still (up to {} at a time); {} draws left out until theirs is there, {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
              and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}",
             n(&c.objects),
             n(&c.unknown),
@@ -327,6 +327,8 @@ impl Programs {
             self.pipelines.most(),
             s.waiting,
             s.failed,
+            s.helped,
+            s.most_helpers,
             n(&c.late),
             n(&c.without),
             n(&c.whole),

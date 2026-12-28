@@ -557,6 +557,13 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   the thread that plays the tape waits where the pipeline is set (`Made::set_when_there`). All of a frame's are made at the same time then, on eight threads, and
   the frame waits for the slowest and not for the sum. If there never is a state, what is drawn with it is left out, as before. The log counts how often lists went on,
   and long frames say `lists played waiting for theirs`. `LARP_PC_RENDER_GO_ON=0`: the recorder waits, as it did; so it does where there are no tapes.
+* **While the picture stands still others help** (`Pipelines::helped`). Eight threads make what draws wait for, and the rest of the processor belongs to the game. But
+  the first picture of the world on a PC that has compiled nothing yet waits for some 1,700 pipelines, and stood for 142 s with 7.3 of the eight at work all the time,
+  on 16 cores. So when the window has shown the same picture for half a second, and whoever takes a pipeline that draws wait for leaves more of them behind, it calls
+  another thread, and that one does the same: up to one for each core but two, with the eight. (Not one for each processor: two on a core get little more done, each is
+  slower, and nobody waits longer than a minute for one pipeline.) They go when there is another picture or nothing left that a draw waits for. The compiler takes a third
+  of a gigabyte for each, so only as many come as there is memory for beside an eighth of the PC's, and what is free is looked at again before each pipeline
+  (`Memory::hands`). The log has how many they made and how many were at it at a time. `LARP_PC_RENDER_HELPERS=<n>`: so many at the most, `0` none.
 * **Not all stay.** The driver has 0.3 to 0.5 MB of ordinary memory for a state, none of the card's. The engine's 84,000 are out of the question, and all
   that was ever drawn with grows with every hour of play. So 4,096 stay at the most, 8,192 on a PC with 32 GB and 16,384 on one with more
   (`LARP_PC_RENDER_PIPELINES=<n>`): once a second
