@@ -868,11 +868,18 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             else through *= panes();
             if (h.kind == 0u)
             {
-                if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
+                if (!FIRST(b)) light += through * (sharp ? skyFine(d) : aired(o, d, 10000.0, skyLight(d), 0.0));
+                else if (!gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
                 if (FIRST(b)) gMissed++;
                 break;
             }
             if (FIRST(b)) { away = h.t; face = h.normal; }
+            else if (!sharp)
+            {
+                float3 left, own;
+                airOn(o, d, h.t, false, 0.0, left, own);
+                light += through * own; through *= left;
+            }
             if (sharp)
             {
                 float3 seen;
@@ -920,7 +927,9 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
-    float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
+    // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
+    // and what that leaves is time.)
+    float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(min(float(budget), max(asked_ / 6.0, float(budget) / 3.0)) / asked_, 1.0);
     // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
     uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
     if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
@@ -1465,9 +1474,9 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (any(id >= uint3(FOG_X, FOG_Y, FOG_Z)) || gFull.x * gFull.y > PIXELS) return;
     uint side = gTick & 1u;
     // Where the title's own light in the haze reaches past the whole cell there is nothing to do.
-    if (all(id == 0u)) { world.Store(OFF_FOG + 4u * side, gTick); world.Store(OFF_FOG + 8u, TWICE); }
+    if (all(id == 0u)) world.Store(OFF_FOG + 4u * side, gTick);
     uint3 theirs = world.Load3(OFF_FOG + 16u);
-    if (!TWICE && gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
+    if (gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
     {
         world.Store2(fogCell(id, side), 0u);
         return;
