@@ -272,6 +272,9 @@ fn overlay_theme_env(theme: &config::Theme) -> String {
     parts.join(";")
 }
 
+/// The console that the game is told it runs on. It has settings for a Series S too; NEAT is made and tested for this one alone.
+const CONSOLE: &str = "series-x";
+
 /// The `LARP_*` variables `prepare_command` sets (or leaves unset on purpose) from the
 /// launcher's settings. The settings page's own launch keys (`SETTINGS` entries with an `env`,
 /// such as `LARP_RESOLUTION`) are managed too, through [`is_managed_larp_env`].
@@ -646,7 +649,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         .arg("run")
         .arg(paths.game_dir.join(GAME_EXE))
         .arg("--execute")
-        .args(["--console", &launch.console]);
+        .args(["--console", CONSOLE]);
     for (flag, value) in [
         ("--stream-budget", launch.stream_budget),
         ("--card-budget", launch.card_budget),
@@ -1148,7 +1151,7 @@ impl Runner {
             return self.execute(title, output).map(RunOutcome::Finished);
         }
         let launch = &config.launch;
-        title.env("LARP_CONSOLE", &launch.console);
+        title.env("LARP_CONSOLE", CONSOLE);
         if launch.subrender_workers == 0 {
             // (Unset, the program fits them to the processor.)
             title.env_remove("LARP_SUBRENDER_WORKERS");
@@ -1457,8 +1460,6 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
                 "Game Assertion (0x80000003): Missing data\\ttdb\\graphics\\ttdb_graphics.ttpf in your game folder. Re-verify your game dump.".into()
             } else if lower.contains("+0x2237178") || lower.contains("+0x2237320") {
                 "Game Assertion (0x80000003): Missing or corrupted appdata0.rpf. Ensure game_scarlett_master.exe is in the same folder as your .rpf files.".into()
-            } else if lower.contains("+0x2219650") {
-                "Game Assertion (0x80000003): Series S does not support Native/DLAA upscaler mode. Set Upscaler Mode to Quality or Performance.".into()
             } else if lower.contains("+0x1ce6e13") || lower.contains("+0x29defb1") {
                 "Game Assertion (0x80000003): Corrupted or truncated .rpf archive in your game folder. Re-copy your game files.".into()
             } else if lower.contains("+0x2215c35") || lower.contains("+0x23cf683") {

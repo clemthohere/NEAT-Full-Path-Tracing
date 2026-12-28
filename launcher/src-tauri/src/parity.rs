@@ -130,7 +130,7 @@ fn presets(text: &str) -> BTreeMap<&str, BTreeMap<&str, &str>> {
 fn presets_set_what_there_is() {
     let text = controls();
     let presets = presets(&text);
-    assert_eq!(presets.len(), 6);
+    assert_eq!(presets.len(), 5);
     for (id, sets) in &presets {
         assert!(sets.len() > 20, "{id}: {sets:?}");
         for (key, value) in sets {
@@ -140,7 +140,7 @@ fn presets_set_what_there_is() {
     }
 }
 
-/// The console presets here are the ones of the menu in the game.
+/// The console presets here are the ones of the menu in the game. (It has one for Series S as well, which the launcher leaves out: NEAT runs as Series X.)
 #[test]
 fn console_presets_are_the_programs() {
     let text = controls();
@@ -148,7 +148,7 @@ fn console_presets_are_the_programs() {
     let native = NATIVE_PRESETS.replace("\r\n", "\n");
     let sweep = part(&native, "const INI_SWEEP: &[&str] = &[", "];");
     let sweep: Vec<&str> = sweep.split('"').skip(1).step_by(2).collect();
-    for name in ["PS5_PRO", "SERIES_X", "SERIES_S"] {
+    for name in ["PS5_PRO", "SERIES_X"] {
         let preset = part(&native, &format!("const {name}: PresetDef = PresetDef {{"), "\n};");
         let quoted = |field: &str| part(preset, &format!("{field}: \""), "\"").to_owned();
         let words: Vec<&str> = part(preset, "sets: &[", "\n    ],").split('"').skip(1).step_by(2).collect();
@@ -156,7 +156,6 @@ fn console_presets_are_the_programs() {
             sweep.iter().map(|&key| (key, if key == "vrs_enabled" { "off" } else { "default" })).collect();
         theirs.extend(words.chunks(2).map(|pair| (pair[0], pair[1])));
         assert_eq!(ours[quoted("name").as_str()], theirs, "{name}");
-        let ours = part(&text, &format!("\n    id: '{}'", quoted("name")), "settings: {");
-        assert!(ours.contains(&format!("console: '{}'", quoted("console"))), "{name}");
+        assert_eq!(quoted("console"), "series-x", "{name}");
     }
 }

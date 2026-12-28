@@ -1,6 +1,7 @@
 // NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
 // Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 /* Setups of the player's: all that the picture depends on, under a name, and as a short text to share. */
+import { onlyConsole } from './controls'
 import type { Setup, Values } from './types'
 
 const MARK = 'NEAT1.'
@@ -55,6 +56,8 @@ export async function fromCode(
   if (typeof said.n === 'string') setup.name = said.n.trim().slice(0, 40)
   let left = 0
   for (const [key, value] of Object.entries(said.l ?? {})) {
+    // Codes from when there was a console to choose name it. There is one now.
+    if (key === onlyConsole.key) continue
     if (!OWN.includes(key) && fits.launch(key, value)) setup.launch[key] = value as string | number | boolean | null
     else left++
   }

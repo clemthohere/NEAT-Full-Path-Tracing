@@ -59,17 +59,15 @@ export interface LaunchFieldMeta {
   max?: number
 }
 
+/** Not a choice: the one console that NEAT runs the game as. Its row says so. */
+export const onlyConsole = {
+  key: 'console',
+  label: 'Console',
+  description: 'NEAT always runs the game as Xbox Series X, with its 4K picture and its graphics settings.',
+  name: 'Xbox Series X',
+}
+
 export const launchFields: LaunchFieldMeta[] = [
-  {
-    key: 'console',
-    label: 'Console profile',
-    description: 'Series S uses less VRAM and hits 60 FPS more easily; Series X uses higher console presets.',
-    control: 'segmented',
-    choices: [
-      ['series-s', 'Series S'],
-      ['series-x', 'Series X'],
-    ],
-  },
   {
     key: 'allowTearing',
     label: 'Allow tearing (VRR, low latency)',
@@ -708,7 +706,7 @@ export const friendlyDescriptions: Record<string, string> = {
   resolution: 'Size of the finished picture. More than your screen has is smoother, but slower.',
   frame_rate: 'The most frames the game itself draws in a second. Generated frames come on top.',
   upscaler: 'Render at a lower internal resolution and reconstruct cleanly with NVIDIA DLSS or Intel XeSS.',
-  upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (Series X only, needs the most VRAM).',
+  upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (needs the most VRAM).',
   ray_reconstruction: "NVIDIA's AI denoiser for ray-traced light, shadows and reflections. Needs nvngx_dlssd.dll from Runtimes.",
   rr_raw: 'Reflections at the full size that is drawn, given to Ray Reconstruction untouched. The sharpest picture; Off is faster.',
   reflection_rays: 'Full traces every reflection. Game looks in the picture first and traces only the rest, which is faster.',
@@ -897,15 +895,12 @@ export const runtimeHighlights: Record<string, string> = {
   streamline: 'DLSS Frame Gen + Reflex',
 }
 
-export type QualityPresetId = 'medium' | 'high' | 'ultra' | 'ps5-pro' | 'series-x' | 'series-s'
+export type QualityPresetId = 'medium' | 'high' | 'ultra' | 'ps5-pro' | 'series-x'
 
 export interface QualityPreset {
   id: QualityPresetId
   label: string
   summary: string
-  launch: {
-    console: string
-  }
   settings: Record<string, string>
 }
 
@@ -987,9 +982,6 @@ export const qualityPresets: QualityPreset[] = [
     label: 'Medium',
     summary:
       'Series X · DLSS Performance + RR + FG 2× · Textures 1 level down · Medium GI & shadows · Draw distance 80% · Crowds & traffic 75%',
-    launch: {
-      console: 'series-x',
-    },
     settings: {
       upscaler: 'dlss',
       upscaler_mode: 'performance',
@@ -1024,9 +1016,6 @@ export const qualityPresets: QualityPreset[] = [
     label: 'High',
     summary:
       'Recommended baseline · Series X · DLSS Performance + RR + FG 2× · Textures Full (Ultra) · High GI & RT shadows · Ultra timecycle · Draw distance 100%',
-    launch: {
-      console: 'series-x',
-    },
     settings: {
       upscaler: 'dlss',
       upscaler_mode: 'performance',
@@ -1061,9 +1050,6 @@ export const qualityPresets: QualityPreset[] = [
     label: 'Ultra',
     summary:
       'Series X · DLSS Quality + RR + FG 2× · Textures Full (Ultra) · Ultra GI · High RT & Ultra shadows · Draw distance 125% · Crowds & traffic 100%',
-    launch: {
-      console: 'series-x',
-    },
     settings: {
       upscaler: 'dlss',
       upscaler_mode: 'quality',
@@ -1097,9 +1083,6 @@ export const qualityPresets: QualityPreset[] = [
     id: 'ps5-pro',
     label: 'PS5 Pro',
     summary: 'The settings of the PS5 Pro version, on Series X · DLSS Quality · High GI and shadows · Water and hair high',
-    launch: {
-      console: 'series-x',
-    },
     settings: {
       ...consolesOwn,
       upscaler_mode: 'quality',
@@ -1138,19 +1121,7 @@ export const qualityPresets: QualityPreset[] = [
     id: 'series-x',
     label: 'Series X',
     summary: "The game's own settings for Xbox Series X · DLSS Quality",
-    launch: {
-      console: 'series-x',
-    },
     settings: { ...consolesOwn, upscaler_mode: 'quality' },
-  },
-  {
-    id: 'series-s',
-    label: 'Series S',
-    summary: "The game's own settings for Xbox Series S · DLSS Balanced · Least video memory",
-    launch: {
-      console: 'series-s',
-    },
-    settings: { ...consolesOwn, upscaler_mode: 'balanced' },
   },
 ]
 

@@ -58,16 +58,16 @@ impl Check {
     }
 }
 
-/// Recommended console profile and texture detail for a card with
-/// `vram_gb` GB: Series S up to 10 GB, textures two levels down up to 6 GB
+/// Recommended texture detail for a card with `vram_gb` GB: one level down up to
+/// 10 GB, two up to 6 GB
 /// (suggested, never forced: the Setup tab applies it on request).
-pub fn recommended_preset(vram_gb: f64) -> Option<(&'static str, &'static str)> {
+pub fn recommended_texture(vram_gb: f64) -> Option<&'static str> {
     if vram_gb <= 0.0 {
         None
     } else if vram_gb < 7.0 {
-        Some(("series-s", "2 levels down"))
+        Some("2 levels down")
     } else if vram_gb < 11.0 {
-        Some(("series-s", "default"))
+        Some("1 level down")
     } else {
         None
     }
@@ -376,14 +376,14 @@ fn check_driver(facts: &Facts) -> Option<Check> {
     })
 }
 
-fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
-    let (want_console, want_texture) = recommended_preset(facts.vram_gb)?;
+fn check_preset(facts: &Facts, texture: &str) -> Option<Check> {
+    let want = recommended_texture(facts.vram_gb)?;
     let title = "Settings for your VRAM";
-    let ok = console == want_console && (want_texture == "default" || texture == want_texture);
-    let wanted = if want_texture == "default" {
-        "Series S".to_owned()
+    let ok = texture == want || texture == "2 levels down";
+    let wanted = if want == "1 level down" {
+        "Texture Detail −1 level"
     } else {
-        "Series S and Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)".to_owned()
+        "Texture Detail −2 levels (fixes textures staying black or blurry on 6 GB cards)"
     };
     Some(if ok {
         Check::new("preset", title, Status::Ok, format!("Matches the recommendation for {:.0} GB: {wanted}.", facts.vram_gb))
@@ -647,13 +647,13 @@ fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {
 }
 
 /// Every check, for the launcher's config and the settings it read.
-pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
+pub fn run_checks(config: &Config, root: &Path, texture: &str) -> Vec<Check> {
     let facts = facts();
     let procs = processes();
     let exe = &config.paths.larp_exe;
     let mut checks = vec![check_gpu(&facts)];
     checks.extend(check_driver(&facts));
-    checks.extend(check_preset(&facts, console, texture));
+    checks.extend(check_preset(&facts, texture));
     checks.push(check_pagefile(&facts));
     checks.extend(check_nvprofile(&facts, exe, root));
     checks.extend(check_gpu_preference(&facts, exe, root));
@@ -853,11 +853,20 @@ mod tests {
 
     #[test]
     fn presets_follow_vram() {
-        assert_eq!(recommended_preset(5.9), Some(("series-s", "2 levels down")));
-        assert_eq!(recommended_preset(8.0), Some(("series-s", "default")));
-        assert_eq!(recommended_preset(10.0), Some(("series-s", "default")));
-        assert_eq!(recommended_preset(12.0), None);
-        assert_eq!(recommended_preset(0.0), None);
+        assert_eq!(recommended_texture(5.9), Some("2 levels down"));
+        assert_eq!(recommended_texture(8.0), Some("1 level down"));
+        assert_eq!(recommended_texture(10.0), Some("1 level down"));
+        assert_eq!(recommended_texture(12.0), None);
+        assert_eq!(recommended_texture(0.0), None);
+        // The names are the setting's own, and further down than asked for is fine.
+        let detail = crate::settings::SETTINGS.iter().find(|def| def.key == "texture_detail").unwrap();
+        for texture in ["1 level down", "2 levels down"] {
+            assert!(detail.choices.iter().any(|choice| choice.text == texture), "{texture}");
+        }
+        let card = |vram_gb: f64| Facts { vram_gb, ..Facts::default() };
+        assert_eq!(check_preset(&card(8.0), "default").unwrap().status, Status::Warn);
+        assert_eq!(check_preset(&card(8.0), "2 levels down").unwrap().status, Status::Ok);
+        assert_eq!(check_preset(&card(6.0), "1 level down").unwrap().status, Status::Warn);
     }
 
     #[test]
