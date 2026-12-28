@@ -809,11 +809,13 @@ const SIGNS: u32 = 1 << 6;
 const WORDS: usize = 8;
 
 /// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
-/// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them.
+/// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them. With the first goes which rooms are lit
+/// behind windows, by the word that the main picture's programs have it from, but how dark it is.
 fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
+    let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED);
-    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near), p.reach.to_bits(), tune]
+    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.
@@ -919,8 +921,9 @@ mod tests {
     #[test]
     fn the_words_are_the_usual_ones() {
         let mut w = set(&PROFILES[1], PROBES | REFLECTIONS, true, true);
-        // (By which frame it is.)
+        // (By which frame and which evening it is.)
         w[7] &= !AGED;
+        w[5] &= 1;
         assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN | usual_parts()]);
         // The parts lie where the programs have them, and none over another or over the frame's own bits.
         let mut all = MISTY | HALF | EARLY | SHOWN | OWN | AGED;

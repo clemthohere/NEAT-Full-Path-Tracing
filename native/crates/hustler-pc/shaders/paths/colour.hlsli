@@ -330,10 +330,11 @@ bool carPart(uint number)
         || number == 186u || number == 191u || number == 204u || number == 264u || number == 300u;
 }
 // Those that glow (the numbers of GLOWS below), a bit each. Others that were bright in pictures give off nothing by their own resolve programs: lamps
-// shine on them, or through them (31, 77, 98, 118, 120, 132, 150, 169, 216, 236, 278, 325). What is known to glow and is dark here: windows with a room behind them
-// (64, 178, 220, 288), whose light at night comes from a list by a number of the thing met that these programs do not have. Not read: 265, 80, 84, 138, 172, 315, 320.
-static const uint GLOWING[16] = { 0x0u, 0x2004u, 0x0u, 0x24100000u, 0x40000000u, 0x400080u, 0x0u, 0x4000u, 0x10002000u, 0x1000000u, 0x4u, 0x40u, 0x0u, 0x0u, 0x0u, 0x0u };
+// shine on them, or through them (31, 77, 98, 118, 120, 132, 150, 169, 216, 236, 278, 325). Windows with a room behind them (64, 178, 220, 288): "lookIn", rooms.hlsli.
+// Not read: 265, 80, 84, 138, 172, 315, 320.
+static const uint GLOWING[16] = { 0x0u, 0x2004u, 0x1u, 0x24100000u, 0x40000000u, 0x440080u, 0x10000000u, 0x4000u, 0x10002000u, 0x1000001u, 0x4u, 0x40u, 0x0u, 0x0u, 0x0u, 0x0u };
 bool glowing(uint number) { return number < 512u && ((GLOWING[number >> 5] >> (number & 31u)) & 1u); }
+bool roomy(uint number) { return number == 64u || number == 178u || number == 220u || number == 288u; }
 // Materials whose colour takes long to find: vehicles, people, layers of paint,
 // walls, and what glows. "shade" (-DLIGHT_ONES) leaves them to "shadeHeavy", for in
 // one program for all every ray pays for what the longest needs to remember.
@@ -630,12 +631,12 @@ static const Glow GLOWS[16] = {
     { 158u, 255u, 255u, 24u, 255u, 44u, 255u, 76u, 80u, 255u },
     { 182u, 28u, 52u, 24u, 32u, 44u, 64u, 76u, 80u, 255u },
     { 269u, 28u, 52u, 24u, 32u, 44u, 64u, 76u, 80u, 255u },
-    { 1023u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u },
+    { 288u, 40u, 52u, 24u, 32u, 44u, 64u, 76u, 80u, 255u }, // the lamp of a room behind a window
     { 1023u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u, 255u } };
 int glowRow(uint number)
 {
     if (!glowing(number)) return -1;
-    [loop] for (uint i = 0; i < 14u; i++) if (GLOWS[i].number == number) return int(i);
+    [loop] for (uint i = 0; i < 15u; i++) if (GLOWS[i].number == number) return int(i);
     return -1;
 }
 // The switch, dimmer, colour and blinking of this very sign.
@@ -697,7 +698,7 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     if (g.facing != 255u) { float k = matReal(c + g.facing); if (k > 0.0) light *= pow(facing, k); }
     Uv uv0 = placed(coordinates(12u), g.number, instance, c), uv = uv0;
     if (g.other != 255u && round(matReal(c + g.other)) != 0.0) uv = placed(coordinates(16u), g.number, instance, c);
-    float3 hue = vertexColour(48u).rgb;
+    float3 hue = g.number == 288u ? 1.0 : vertexColour(48u).rgb;
     if (g.colour != 255u) hue *= float3(matReal(c + g.colour), matReal(c + g.colour + 4u), matReal(c + g.colour + 8u));
     if (g.picture != 255u)
     {
@@ -711,7 +712,7 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     float3 p = float3(matReal(c + g.power), matReal(c + g.power + 4u), matReal(c + g.power + 8u));
     light *= select(p == 0.0, 1.0, pow(max(hue, 1e-8), p));
     float4 base = tap(matWord(list), uv0, float4(1, 1, 1, 1));
-    if (vertexColour(4u).w * base.w <= 0.0001) return 0.0;
+    if (g.number != 288u && vertexColour(4u).w * base.w <= 0.0001) return 0.0; // (there it says how open the pane is)
     light *= lerp(1.0, base.rgb, saturate(matReal(c + g.share)));
     return all(isfinite(light)) ? clamp(light, 0.0, 65000.0) : 0.0;
 }
