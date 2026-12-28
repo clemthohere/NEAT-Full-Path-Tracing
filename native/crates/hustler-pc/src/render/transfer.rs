@@ -245,6 +245,8 @@ impl Recorder {
                 r.why(&format!("a clear: {why}"));
                 return;
             }
+            // (A view whose words are others since it was bound takes another slot, and a target behind one that is none was not bound at all.)
+            self.targets.room(&list);
             self.mark(clock::CLEARS, || "clears".into());
             self.tracker.emit_said(&list);
             let value = |view: usize| {
