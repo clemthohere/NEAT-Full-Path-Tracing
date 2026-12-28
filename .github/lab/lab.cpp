@@ -281,7 +281,7 @@ int main(int argc, char** argv)
     auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + n + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
         for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
@@ -374,7 +374,7 @@ int main(int argc, char** argv)
     }
     ID3D12Resource* kindBuf = given(kinds.data(), kinds.size() * 4);
 
-    ID3D12Resource *world = own(u64(OFF_END)), *orders = own(65536), *sums = own(256 + u64(PIXELS) * 72);
+    ID3D12Resource *world = own(u64(OFF_END)), *orders = own(65536), *factsBuf = own(65536), *sums = own(256 + u64(PIXELS) * 72);
     ID3D12Resource *upload = buffer(16u << 20, D3D12_HEAP_TYPE_UPLOAD), *back = buffer(16u << 20, D3D12_HEAP_TYPE_READBACK);
     char* up_; MUST(upload->Map(0, nullptr, (void**)&up_)); u64 used = 0;
     auto put = [&](u64 at, const void* p, u64 bytes) { memcpy(up_ + used, p, bytes); list->CopyBufferRegion(world, at, upload, used, bytes); used += (bytes + 15) & ~15ull; };
@@ -436,14 +436,22 @@ int main(int argc, char** argv)
         if (faces) { put(OFF_FG, face.data(), face.size() * 4); vector<u32> had_(N); for (u32 i = 0; i < N; i++) had_[i] = lum(sunny[i]) > 0 ? 255u : 0u; put(OFF_SUN, had_.data(), N * 4); }
         run();
     };
+    bool told = false; // (what is the same for a frame is there as constants)
     auto bind = [&](const u32* w) {
         ID3D12DescriptorHeap* h = heap; list->SetDescriptorHeaps(1, &h); list->SetComputeRootSignature(root); list->SetComputeRoot32BitConstants(0, 8, w, 0);
         u64 as = scene->GetGPUVirtualAddress(), off = offsetBuf->GetGPUVirtualAddress();
         list->SetComputeRootUnorderedAccessView(1, world->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(2, off); list->SetComputeRootShaderResourceView(3, poolBuf->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress());
         list->SetComputeRootShaderResourceView(5, as); list->SetComputeRootShaderResourceView(6, kindBuf->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(7, as); list->SetComputeRootShaderResourceView(8, off); list->SetComputeRootShaderResourceView(9, as); list->SetComputeRootShaderResourceView(10, world->GetGPUVirtualAddress());
+        if (told) list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress());
     };
     std::map<string, double> times;
     auto go = [&](const char* name, u32 x, u32 y, u32 z) { list->SetPipelineState(states[name]); list->Dispatch(x, y, z); done(); };
+    auto facts = [&]() {
+        if (!states.count("tellFacts")) return;
+        list->SetComputeRootUnorderedAccessView(4, factsBuf->GetGPUVirtualAddress()); go("tellFacts", 1, 1, 1);
+        turn(factsBuf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress()); list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress()); told = true;
+    };
     // (Each alone on the card if they are timed.)
     const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
     bool timed = false;
@@ -453,8 +461,8 @@ int main(int argc, char** argv)
         auto one = [&](const char* name, u32 x, u32 y, u32 z) { next(name); go(name, x, y, z); };
         auto counted = [&](const char* name, u32 at) { next(name); turn(orders, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); list->SetPipelineState(states[name]); list->ExecuteIndirect(indirect, 1, orders, at, nullptr, 0); turn(orders, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON); done(); };
         u32 gx = (W + 7) / 8, gy = (H + 7) / 8;
-        begin(); bind(mode);
-        one("settings", 1, 1, 1); one("ready", 1, 1, 1); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
+        told = false; begin(); bind(mode);
+        one("settings", 1, 1, 1); one("ready", 1, 1, 1); facts(); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
         one("cellsAim", 64, TODO_MAX / 64 / 64, 1); one("aim", gx, gy, 1);
         // ("choose" and "look" beside the rays, if "ways" is a program of its own.)
         const bool apart = states.count("ways") != 0;
@@ -709,7 +717,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         for (u32 k = 0; k < many; k++)
         {
             tick++; frame(tick, k == 0);
-            begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
+            told = false; begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); facts(); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
             list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
         }
         fetch(truth, truthGleam); save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
