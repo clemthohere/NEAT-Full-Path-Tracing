@@ -603,7 +603,10 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     size once, with every build that had changed them. What names them is all that the driver is given: code, root signature and flags. These names stand
     among the finished ones (`finished-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
     build that changes them has the step run once more, also with the same pack. They go first, no more than four at a time beside the engine's, as many as
-    in play: how much memory the driver takes for the long ones nobody has measured yet. At the end the log says which took longest, and how much memory the process had at the most.
+    in play. At the end the log says which took longest, and how much memory the process had at the most: 9.2 GB with six of the largest made, and nothing else to do.
+    One that took more than a tenth of what it costs was compiled, and counts as finished only when the next process has it from disk (`from_disk`). On the PC a game
+    waited 36 to 43 seconds for path traced light behind a step that had just compiled all of it, and 3 seconds in the start after that: one of the largest was not
+    there again, as with 4 of the 17 pairs above. "Compile Pipelines" has that second process, too. In play the log names each that takes longer than a second.
     Compiled is what this card runs: the shading by the card's own order or by the compute programs, not both, and what tells the log what light meets
     (`LARP_PATH_ASK`) only where that or a scene is set.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back

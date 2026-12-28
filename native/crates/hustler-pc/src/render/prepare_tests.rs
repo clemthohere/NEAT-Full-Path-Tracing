@@ -205,6 +205,12 @@ fn what_is_wanted_most_goes_first_and_the_same_programs_not_at_once() {
     assert_eq!(in_turn(&wanted, &some, &work), [(6, 60), (5, 11), (7, AGAIN)]);
 }
 
+/// The largest of ours takes the driver a minute or two and is there within a second when it is on disk; a small one is there at once either way.
+#[test]
+fn one_of_ours_is_finished_when_it_came_from_disk() {
+    assert_eq!([(400, 57_000), (43_000, 57_000), (90, 300), (300, 300)].map(|(ms, work)| from_disk(ms, work)), [true, false, true, false]);
+}
+
 /// Some pipelines of the engine's own list, as a list of its own.
 fn some_of(list: &Path, every: usize, most: usize, to: &Path) -> usize {
     let have = std::fs::read(list).unwrap();
@@ -319,10 +325,13 @@ fn the_next_process_goes_on_where_one_crashed() {
     assert_eq!([1, 1, 2, 2, 2, 2].map(|listed| runs.again(nothing, listed)), [true, true, true, true, true, false]);
     // One that hands on because the memory gets short is no crash, however many do.
     let mut runs = Runs::default();
-    (0..100).for_each(|_| runs.hands_on(far(100, 90, 3, 900, 30)));
+    assert!((1..HANDS_ON).all(|_| runs.hands_on(far(100, 90, 3, 900, 30))));
     assert_eq!(runs.far(far(40, 0, 0, 0, 0), false), Far::default());
-    assert_eq!(runs.far(far(100, 7, 1, 70, 10), false), far(100, 307, 301, 3070, 3010));
+    let (made, done) = ((HANDS_ON - 1) * 3, (HANDS_ON - 1) * 30);
+    assert_eq!(runs.far(far(100, 7, 1, 70, 10), false), far(100, made + 7, made + 1, done + 70, done + 10));
     assert!(runs.again(far(100, 7, 1, 70, 10), 0));
+    // But so many of them come to no end.
+    assert!(!runs.hands_on(far(100, 7, 1, 70, 10)));
     let mut runs = Runs::default();
     assert_eq!((0..).take_while(|_| runs.again(far(9, 9, 1, 9, 1), 0)).count() as u32, Runs::MOST - 1);
     use std::os::windows::process::ExitStatusExt;

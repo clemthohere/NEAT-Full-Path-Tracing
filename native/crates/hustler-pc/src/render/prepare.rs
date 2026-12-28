@@ -13,6 +13,8 @@
 //!
 //! Not all that was compiled in one process is there for a game afterwards: of 17 pairs of programs 4 were not, although Windows had their code, under
 //! another name. So a second process makes everything once more from our half, as a game does ([`Came::halves`]), which takes a fifth of the time at most.
+//! It was so with programs of ours, too: a game had to compile one of the largest again, for 40 seconds, behind a step that had just done that. Those count
+//! as finished when a process has them from disk ([`from_disk`]).
 //!
 //! A driver's compiler may crash on a pipeline, or take memory over it without end. Then another process goes on ([`Runs`]), and that pipeline is left out
 //! ([`super::broken`], [`super::filling`]). Another one also goes on when nothing is wrong, but so much was compiled that the PC's memory gets short. A process that somebody started by hand, or the launcher, does as a game does here ([`compile_in_another`]).
@@ -85,6 +87,8 @@ const PATIENCE: Duration = Duration::from_secs(12);
 const BETTERED: Duration = Duration::from_secs(30);
 /// The same behind a pipeline that is made alone because it may be the one the driver crashes on.
 const CALM: Duration = Duration::from_secs(5);
+/// So many processes that hand on are enough: they do not come to an end.
+const HANDS_ON: u32 = 20;
 /// When so many could not be written, there is no room on the disk, and the rest would be compiled for nothing.
 const LOST: u64 = 64;
 
@@ -467,10 +471,11 @@ impl Runs {
         self.crashes < Self::MOST && self.idle < Self::IDLE
     }
 
-    /// One that was so far ended for another to go on. (It has made something: [`all`].)
-    fn hands_on(&mut self, now: Far) {
+    /// One that was so far ended for another to go on. (It has made something: [`all`].) Whether to start that.
+    fn hands_on(&mut self, now: Far) -> bool {
         (self.handed_on, self.idle) = (self.handed_on + 1, 0);
         self.behind(now);
+        self.handed_on < HANDS_ON
     }
 
     fn behind(&mut self, now: Far) {
@@ -513,7 +518,11 @@ fn by_another(mut other: Command, look: &mut dyn FnMut(Far) -> bool) -> Result<C
             }
             Ok(Some(ended)) if stopped.is_none() && !hung && ended.success() && sheet.full.swap(0, AcqRel) != 0 => {
                 let far = sheet.far();
-                runs.hands_on(far);
+                if !runs.hands_on(far) {
+                    gave_up = true;
+                    tracing::warn!("PC renderer: {HANDS_ON} processes that compile ended because the PC's memory got short; the next start goes on");
+                    break ended;
+                }
                 tracing::info!("PC renderer: the process that compiles made {} of {}, and another one goes on with memory of its own", far.made, far.missing);
                 sheet.is(Far::default());
                 (heard, last) = (Instant::now(), Far::default());
@@ -626,6 +635,10 @@ pub fn compile_in_another(threads: usize) -> Option<Result<(), String>> {
     }
     let mut last = Far::default();
     let mut look = |far: Far| {
+        // (A process that finishes what the one before it made counts from the beginning.)
+        if far.made < last.made {
+            last = Far::default();
+        }
         if far.missing > 0 && (far.made >= last.made + PART || (far.made == far.missing && far != last)) {
             last = far;
             // (Nobody may be there to read them any more.)
@@ -635,9 +648,14 @@ pub fn compile_in_another(threads: usize) -> Option<Result<(), String>> {
     };
     let program = std::env::current_exe().map_err(|e| format!("this program: {e}"));
     Some(program.and_then(|program| {
-        let mut other = Command::new(program);
-        other.env(COMPILES, threads.to_string());
-        by_another(other, &mut look).map(drop)
+        let mut run = || {
+            let mut other = Command::new(&program);
+            other.env(COMPILES, threads.to_string());
+            by_another(other, &mut look)
+        };
+        // (And what was made from nothing is finished here, so that the first game has nothing to wait for.)
+        let came = run()?;
+        if came.whole && came.halves { run().map(drop) } else { Ok(()) }
     }))
 }
 
@@ -833,7 +851,7 @@ fn all(
         let far = Far { looked: wanted.len() as u32, missing: total as u32, made: made as u32, work, done: done.load(Relaxed) };
         look(far) && !full.get() && pipelines.not_kept() < LOST
     };
-    let longest = Mutex::new((0, ""));
+    let (longest, fresh) = (Mutex::new((0, "")), AtomicU32::new(0));
     // Tells where the next process can read it what is made now, before the driver gets it.
     let begins = |suspect: Option<usize>, place: &mut Option<usize>, name: Name, of: &dyn std::fmt::Display| {
         if let Some(hand) = hand {
@@ -850,11 +868,14 @@ fn all(
         let (came, work) = if let Some(one) = ours.get(k) {
             begins(suspect, &mut place, one.name, &one.what);
             let came = (one.make)().map_err(|why| format!("{}: {why}", one.what));
-            if let (Ok(()), Some(finished)) = (&came, pipelines.finished()) {
-                finished.add(one.name);
+            let ms = began.elapsed().as_millis() as u32;
+            match pipelines.finished() {
+                Some(finished) if came.is_ok() && from_disk(ms, one.work) => finished.add(one.name),
+                Some(_) if came.is_ok() => drop(fresh.fetch_add(1, Relaxed)),
+                _ => {}
             }
             let mut longest = lock(&longest);
-            *longest = (*longest).max((began.elapsed().as_millis() as u32, &one.what));
+            *longest = (*longest).max((ms, &one.what));
             (came, one.work)
         } else {
             let (i, work) = turn[k - ours.len()];
@@ -895,7 +916,13 @@ fn all(
     if pipelines.not_kept() >= LOST {
         tracing::warn!("PC renderer: what is compiled cannot be written: is the disk full?");
     }
+    let halves = halves || fresh.into_inner() > 0;
     Ok(Ended { said: said(at), whole, halves, full })
+}
+
+/// Whether one of ours that takes the driver `work` ms to compile was there already, when it came after `ms`.
+fn from_disk(ms: u32, work: u32) -> bool {
+    ms <= (work / 10).max(100)
 }
 
 /// Whether so many of `all` are no reason to wonder: this PC's own list may have a pipeline of a program the pack does not have.
