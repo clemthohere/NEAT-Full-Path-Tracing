@@ -360,6 +360,8 @@ fn paths_source(size: Size) -> String {
         ("FACE_AT", at.face),
         ("GLOW_AT", at.mirrored),
         ("STUFF_AT", at.stuff),
+        ("LAYER_AT", at.dye),
+        ("PATH_LOOKS", super::paths::LOOKS),
         ("RAISE_LIGHT", at.light),
         ("RAISE_SUN", at.sun),
         ("RAISE_FROM", at.rise),

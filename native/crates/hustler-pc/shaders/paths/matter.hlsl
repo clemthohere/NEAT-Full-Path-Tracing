@@ -5,15 +5,82 @@
 // later, for lamps and mirrors that ours stand in for. And how much light
 // comes through from behind: leaves, curtains, lampshades, frosted glass, thin cloth.
 // And of people's hair the way it runs and its colour, for "people.hlsl".
+// And the second of two layers that mirror, where water is one of them ("secondLayer").
 #include "shared.hlsli"
+cbuffer UserData : register(b0, space0) { uint4 ud[2]; };
+cbuffer CbRough : register(b130, space1) { uint4 rough_d[47]; };
+ByteAddressBuffer matBuf : register(t129, space1);
+ByteAddressBuffer envBuf : register(t130, space1);
 RWByteAddressBuffer worldBytes : register(u247, space1);
 #include "bounds.hlsli"
 Texture2D<float4> sorts : register(t6, space2);
+Texture2D<float4> waters : register(t7, space2); // which way the water on it faces, and how dry it is
 Texture2D<float4> normals : register(t10, space2);
 Texture2D<float4> more : register(t14, space2);
 Texture2D<float4> shines : register(t11, space2);
 Texture2D<float4> whose : register(t12, space2); // the title's stencil: 3 plants
 Texture2D<float4> beside : register(t13, space2);
+
+uint srvBias(uint i) { return ((ud[1].w >> (i << 1)) & 3u) << 2; }
+uint bits24(float3 v) { uint3 q = uint3(255.0 * v); return q.x | q.y << 8 | q.z << 16; }
+uint pack24(float3 n)
+{
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    float t = saturate(-n.z);
+    uint2 u = uint2(clamp(2047.5 * (n.xy + float2(n.x >= 0.0 ? t : -t, n.y >= 0.0 ? t : -t)) + 2048.0, 0.0, 4095.0));
+    return u.x | u.y << 12;
+}
+// The title's picture of the mirrors' normals has one layer of a pixel, by dice where it has two: the varnish or the water on it. Under that is the thing itself, but
+// not where water is on a varnish: that is the second then. And on vehicles the water is no layer over the thing but beside it: wet chrome, glass, rubber and
+// all of a car without varnish have themselves in that picture, and the water is the second. This is that second one, by the title's own dice and
+// formulas (CS_GenerateMaterialMasks, f0c91b4d2578f5bf): 24 bits which way it faces, 6 how rough it is (water: how much is left of what is below it), 2 which it is:
+// 1 water on what mirrors more than water does, 2 water that mirrors the most there, 3 varnish. 0: the second is the thing itself, or there is none.
+#define VARNISHED 0x3E002u // its kinds that have one: 1 and 13 to 17
+uint secondLayer(uint2 at, uint kind, bool vehicle)
+{
+    bool varnish = ((1u << kind) & VARNISHED) != 0u;
+    if (!vehicle && !varnish) return 0u;
+    float4 water = waters.Load(int3(at, 0));
+    // (Eyes and skin, 21, 22 and 29, have rules of their own, and are no vehicles.)
+    float by = 1.0 / (0.503921568 - f16tof32(matBuf.Load(srvBias(1) + 504u) >> 16)), wet = saturate((isinf(by) ? abs(by) : by) * (1.0 - water.w));
+    if (!(wet > 0.0) || kind == 21u || kind == 22u || kind == 29u) return 0u;
+    float4 shine = shines.Load(int3(at, 0));
+    if (varnish)
+    {
+        float4 own = more.Load(int3(at, 0));
+        float3 n = oct24(bits24(normals.Load(int3(at, 0)).yzw));
+        float much, rough = kind == 1u ? own.x : kind == 14u ? own.w : own.y;
+        if (kind == 15u || kind == 16u)
+        {
+            uint two = uint(255.0 * shine.w);
+            much = float(two & 15u) / 15.0; rough = float(two >> 4) / 15.0;
+        }
+        else much = saturate(2.007874 * (shine.w - 0.5019608 * float(uint(shine.w * 1.9921874 + 0.0039216))));
+        much *= 1.0 - beside.Load(int3(at, 0)).y;
+        float2 c = float2(at) + 5.58823776 * float((envBuf.Load(srvBias(2) + 1520u) + 18u) & 63u);
+        if (much > 0.0 && frac(52.9829178 * frac(0.0671105608 * c.x + 0.00583714992 * c.y)) < saturate(2.0 * much))
+        {
+            uint faces;
+            if (kind == 1u) faces = bits24(own.yzw);
+            else if (kind == 14u) faces = pack24(n);
+            else
+            {
+                float2 e = own.zw * 2.0 - 1.0;
+                e = float2(e.x + e.y, e.x - e.y) * 0.5;
+                float3 d = normalize(float3(e, 1.0 - abs(e.x) - abs(e.y)));
+                float up = n.z >= 0.0 ? 1.0 : -1.0, a = 1.0 / (up + n.z), b = n.y * a;
+                faces = pack24(normalize(float3((up * n.x * n.x * a - 1.0) * d.x + b * n.x * d.y + n.x * d.z, d.x * up * b * n.x + (b * n.y - up) * d.y + n.y * d.z,
+                    d.z * n.z + d.x * up * n.x + d.y * n.y)));
+            }
+            float more_ = asfloat(rough_d[26].x);
+            return 3u << 30 | uint(saturate(more_ + saturate(more_ + rough)) * 63.0 + 0.5) << 24 | faces;
+        }
+    }
+    if (!vehicle) return 0u;
+    float3 f = shine.xyz * shine.xyz;
+    f *= 2.0 - f;
+    return (lum(f) > 0.12 ? 1u : 2u) << 30 | uint((1.0 - wet * wet) * 63.0 + 0.5) << 24 | bits24(water.xyz);
+}
 
 [numthreads(8, 8, 1)]
 void matter(uint3 id : SV_DispatchThreadID)
@@ -88,6 +155,7 @@ void matter(uint3 id : SV_DispatchThreadID)
         uint4 dye = uint4(float4(colour, saturate(1.0 - look.x)) * 255.0 + 0.5);
         world.Store(OFF_DYE + (id.y * f.x + id.x) * 4u, dye.x | dye.y << 8 | dye.z << 16 | dye.w << 24);
     }
+    else world.Store(OFF_DYE + (id.y * f.x + id.x) * 4u, secondLayer(id.xy, kind, (asuint(whose.Load(int3(id.xy, 0)).y) & 7u) == 2u));
     world.Store(stuffAt(id.y * f.x + id.x), v);
     // For the log.
     uint2 sum = uint2(WaveActiveCountBits(woven), WaveActiveCountBits(velvet));

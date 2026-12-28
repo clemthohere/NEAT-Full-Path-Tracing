@@ -438,11 +438,12 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
         float nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m)), a2 = alpha * alpha, e = nh * nh * (a2 - 1.0) + 1.0;
         float g = min(a2 * INV_PI * nl / max(e * e * 4.0 * lh * lh, 1e-6), 8.0);
         if (g > 0.02 && sunny(o, inSun(l)))
-            light += f * g * asfloat(world.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(world.Load3(80)));
+            light += f * g * asfloat(world.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))) * panes();
     }
     if (dot(r, h.normal) <= 0.0) return light;
     gRays++;
     Hit q = beyond(o, r, 0.003, reach);
+    f *= panes();
     if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : skyLight(r));
     uint what, level;
     float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
@@ -471,6 +472,12 @@ static bool gCoarse = false;
 #define FIRST(b) ((b) == 0u)
 #endif
 static float3 gGlows; // what the last place met gives off by itself
+static uint gFlat; // whether that is part of a pane that may throw the sun (1), and mirrors where it was met (2): "mirrorLike"
+static bool gFromPlace = false; // the way comes from a place that asks such panes for the sun
+#ifdef HAZE
+static bool gSpotless = false; // what glows and is known as a spot has ways of its own to the haze ("mist"): it does not count here
+uint spotHit(Hit h);
+#endif
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -482,6 +489,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
     gGlows = glow(h, d);
+#ifdef HAZE
+    if (gSpotless && FIRST(b) && any(gGlows > 0.0) && spotHit(h) != 0xffffffffu) gGlows = 0.0;
+#endif
     light += through * gGlows;
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
@@ -497,6 +507,8 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
             behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(world.Load3(64)) * (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
     }
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
+    gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
+    gSunApart = gFromPlace && gFlat == 2u;
     [branch] if (gGloss.on)
     {
         gGloss.lit = false; gGloss.to = -d; gGloss.rough = finish.y;
@@ -521,7 +533,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
             of = asfloat(world.Load3(64)) * (nl * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
             of *= saturate(lum(straight) / max(lum(of), 1e-20));
             glossGlints(glossAlpha(spread));
-            light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
+            if (!gSunApart) light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
             gShine = 0.0;
         }
         gGloss.lit = glossGoes(spread);
@@ -620,7 +632,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
 // what "meet" said there). "face" is which way the place faces that it comes from.
 float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, float start, float spread, out float away, out float3 face)
 {
-    float3 light = 0.0;
+    float3 light = 0.0, first = 1.0;
     away = 10000.0; face = -d;
     gCoarse = false; gFine = 1.0;
     [loop] for (uint b = 0; b < BOUNCES; b++)
@@ -633,6 +645,9 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             gSees = sharp ? MIRROR_SEES : LIGHT_SEES;
             h = beyond(o, d, start, reach);
             gSees = LIGHT_SEES;
+            // (Of the first stretch at the end: what shines at the place it leads to is not counted by "through", "onward".)
+            if (FIRST(b)) first = panes();
+            else through *= panes();
             if (h.kind == 0u)
             {
                 if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
@@ -648,14 +663,14 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             }
             ends = meet(h, d, b, spread, through, light, behind);
         }
-        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind;
+        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind * panes();
         if (ends) break;
         met = false;
         if (!onward(h, b, spread, through, light, o, d)) break;
         gCoarse = true;
         start = 0.003;
     }
-    return light;
+    return light * first;
 }
 float3 follow(float3 o, float3 d, float start, float spread, out float away, out float3 face)
 {
@@ -732,15 +747,29 @@ float3 inside(uint i, Pixel s, float3 r, float3 l, out float3 soft)
     if (all(isfinite(u))) soft = lerp(1.0, max(u, 0.0), float(w.y & 255u) / 255.0);
     return all(isfinite(t)) ? clamp(t, 0.0, 100.0) : 1.0;
 }
+// What mirrors at a pixel ("Place"), and the ways its eye's own is mirrored in each.
+struct Mirrors
+{
+    Pixel m, c;
+    float3 rm, rc;
+    bool two, apart, free; // whether "c" is there; whether "m" is another than what spreads the light; whether each has its lamps by its own normal
+};
 groupshared uint gsList[256], gsListed, gsZlo, gsZhi;
 // How much a lamp counts at a place, unseen what stands between: the lamps are
 // chosen by it.
-float weigh(uint i, Pixel s, float3 r, bool two, Pixel c, float3 rc)
+float weigh(uint i, Pixel s, Mirrors v)
 {
     if (lampClip(i) & notFor(s.person)) return 0.0;
+    [branch] if (v.free)
+    {
+        // Each layer by its own normal: a ripple faces lamps that what is under it turns away from.
+        float3 of = guesses(i, s.p, s.n, v.m.n, v.two ? v.c.n : v.m.n);
+        if (!any(of > 0.0)) return 0.0;
+        return of.x * INV_PI + 0.3 * max(of.y * min(shine(i, v.m, v.rm), 1000.0), v.two ? of.z * min(shine(i, v.c, v.rc), 1000.0) : 0.0);
+    }
     float w = guess(i, s.p, s.n);
     if (w <= 0.0) return 0.0;
-    return w * (INV_PI + 0.3 * min(two ? max(shine(i, s, r), shine(i, c, rc)) : shine(i, s, r), 1000.0));
+    return w * (INV_PI + 0.3 * min(v.two ? max(shine(i, v.m, v.rm), shine(i, v.c, v.rc)) : shine(i, v.m, v.rm), 1000.0));
 }
 // What the last frames know of the lamps around this tile (OFF_SEEN): the light of
 // those that are seen for sure is worked out as it is, without chance, and the rays
@@ -828,9 +857,45 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
 
 // ------------------------------------------------------------ every pixel's
 groupshared uint gsMirrored, gsPeople; // what people of the tile mirror, all together; how many
+// What of the second of two layers that mirror is not the thing itself, where water is one of them ("secondLayer", matter.hlsl, "paint", gather.hlsl). 0: no water,
+// or it does not matter ("WET"); FILM_ALONE: the title's first mirror is the water, the second the thing itself. Else the word of the second: from bit 30 on
+// 1 and 2 water beside the thing itself, which is the first then, 3 the varnish under the water.
+uint filmAt(uint4 g, uint index)
+{
+    if (!WET || (g.w >> 31) == 0u || (g.z & 128u) == 0u || isHair(world.Load(stuffAt(index)), gTick)) return 0u;
+    uint other = world.Load(OFF_DYE + index * 4u);
+    return other >> 30 ? other : FILM_ALONE;
+}
+bool filmIsSecond(uint film) { return film >> 30 == 1u || film >> 30 == 2u; }
+// How rough what lies on it is, and that varnish: water leaves so much of the roughness of what is below it.
+float filmRough(uint4 g, uint film)
+{
+    float its = float((film >> 24) & 63u) / 63.0;
+    return filmIsSecond(film) ? its * float(g.z & 127u) / 127.0 : film >> 30 == 3u ? its : float((g.w >> 24) & 127u) / 127.0;
+}
+float topRough(uint4 g, uint film) { return filmIsSecond(film) ? filmRough(g, film) : float((g.w >> 24) & 127u) / 127.0; }
+// A layer on the surface, or another surface in its place.
+Pixel layerOn(Pixel s, uint faces, float rough)
+{
+    Pixel c = s;
+    c.n = oct24(faces);
+    c.rough = rough;
+    c.alpha = max(c.rough * c.rough, 0.0025);
+    c.nv = dot(c.n, c.back);
+    if (c.nv < 0.02) { c.n = normalize(c.n + c.back * (0.02 - c.nv)); c.nv = max(dot(c.n, c.back), 0.02); }
+    c.t = 0.0; c.much = 0.0;
+    c.slant = stretch(c, c.alpha, c.back);
+    return c;
+}
 struct Place
 {
     Pixel s, c;       // the surface; the varnish or the water on it
+    Pixel m;          // what mirrors beside "c": "s" itself; but the varnish under water, and on people the water on them
+    bool apart;       // whether that is not "s"
+    bool swapped;     // whether the title has "m" for its first mirror and not "c": water on vehicles
+    bool farOfTop;    // whether how far away what is mirrored is, for the denoiser, is that of "c"
+    uint layers;      // which two it has: 0 one alone, 1 a varnish or a sheen on it, 2 water on it, 3 water beside it, 4 water on a varnish, 8 on people. The title
+                      // casts dice where there is little of one: what is kept from frame to frame of what mirrors is of the same two ("fits", truth.hlsl)
     bool coat, plant; // (leaves and grass)
     float thin;       // how much light comes through from behind; of cloth with a rule of its own ("throughCloth") 1
     float3 through;   // in which colour; how much of what shines on the front is left then
@@ -914,19 +979,18 @@ Place place(uint2 id, uint index, uint4 g, float z)
     if (s.hair && abs(dot(s.runs, s.n)) < 0.95) { s.t = normalize(s.runs - s.n * dot(s.runs, s.n)); s.much = -0.8; }
     s.slant = stretch(s, s.alpha, s.back);
     s.even = s.person ? 0.0 : spreads(s.alpha, s.nv);
-    o.velvet = o.coat && (stuff & STUFF_VELVET);
-    Pixel c = s;
-    if (o.coat)
-    {
-        c.n = oct24(g.z >> 8);
-        c.rough = float((g.w >> 24) & 127u) / 127.0;
-        c.alpha = max(c.rough * c.rough, 0.0025);
-        c.nv = dot(c.n, c.back);
-        if (c.nv < 0.02) { c.n = normalize(c.n + c.back * (0.02 - c.nv)); c.nv = max(dot(c.n, c.back), 0.02); }
-        c.t = 0.0; c.much = 0.0;
-        c.slant = stretch(c, c.alpha, c.back);
-    }
+    uint film = filmAt(g, index);
+    // (Velvet that is wet has the water for its first mirror, not its sheen.)
+    o.velvet = o.coat && (stuff & STUFF_VELVET) && !film;
+    Pixel c = s, m = s;
+    [branch] if (o.coat) c = layerOn(s, filmIsSecond(film) ? film & 0xffffffu : g.z >> 8, topRough(g, film));
+    o.swapped = o.coat && filmIsSecond(film);
+    o.apart = film && (s.person || film >> 30 == 3u);
+    // (Wet skin, clothes and eyes: the title takes its first mirror of people for the water's too.)
+    [branch] if (o.apart) m = layerOn(s, s.person ? g.z >> 8 : film & 0xffffffu, s.person ? topRough(g, 0u) : filmRough(g, film));
     o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
+    o.farOfTop = o.coatRay && film >> 30 != 1u;
+    o.layers = !o.coat ? (o.apart ? 8u : 0u) : !film ? 1u : o.swapped ? 3u : o.apart ? 4u : 2u;
     o.thin = s.person || o.coatRay ? 0.0 : thinAt(index);
     if (!thinEnough(o.thin)) o.thin = 0.0;
     bool cloth = o.thin > 0.0 && isCloth(stuff);
@@ -935,11 +999,21 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.plant = o.thin > 0.0 && isPlant(stuff);
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
-    o.one = s.rough >= (o.coat ? DULL_LEAST : ONE_FROM);
+    o.one = !o.apart && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM);
     // People move by themselves: nothing is taken over on them.
     o.keep = !s.person;
-    o.s = s; o.c = c;
+    o.s = s; o.c = c; o.m = m;
     return o;
+}
+// What a lamp stands in as a highlight; "behind": on the other side of what is thin, which "s" is turned to.
+Mirrors mirrorsOf(Place o, Pixel s, bool behind)
+{
+    Mirrors v;
+    v.m = s; v.c = o.c;
+    v.two = o.coat && !behind; v.apart = o.apart && !behind; v.free = WET && (v.two || v.apart);
+    if (v.apart) v.m = o.m;
+    v.rm = 2.0 * v.m.nv * v.m.n - v.m.back; v.rc = 2.0 * v.c.nv * v.c.n - v.c.back;
+    return v;
 }
 // How much light from "d" counts for the light on a surface and, if one way
 // does for both, for its mirror; "lobe": how likely the mirror's own way is.
@@ -964,8 +1038,8 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
     uint through = 0xffffffffu;
     if (known)
     {
-        Pixel s = o.s;
-        float power = gCam.exposure, rough = s.rough, nv = s.nv;
+        Pixel s = o.s, m = o.m;
+        float power = gCam.exposure, rough = m.rough, nv = m.nv;
         float3 other = unpack9(world.Load(OFF_THRU + index * 4u)) / gCam.exposure, light = lit;
         // Skin spreads a single bright dot into a stain. Its light is smoothed
         // after this ("skin"); what it mirrors is only kept from standing out
@@ -973,8 +1047,8 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / gCam.exposure);
         // The rays did not meet what only the title's measure knows of: grass
         // on their way, hair and folds, the small holes of rough things.
-        float dull = max(smoothstep(0.2, 0.55, s.rough), s.person ? 1.0 : 0.0);
-        float left = lerp(1.0, max(veil(s, open, wide), 1e-3), dull);
+        float dull = max(smoothstep(0.2, 0.55, m.rough), s.person ? 1.0 : 0.0);
+        float left = lerp(1.0, max(veil(m, open, wide), 1e-3), dull);
         float3 third = 0.0; // the layer on top
         if (o.coat)
         {
@@ -983,9 +1057,9 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
         light *= shade;
-        // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin". Folds do not keep it from skin, it comes from
-        // below; but it does have to get to the hair that they hide.
-        if (s.person) light += other * (s.hair ? shade : 1.0);
+        // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin", which takes "shade" out of all it finds and puts the
+        // pixel's own on it.
+        if (s.person) light += other * shade;
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {
@@ -994,7 +1068,9 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         }
         gleam = gleam * left + lampSpots;
         if (!s.person) { light += lampLit; lampLit = 0.0; }
-        if (o.coat)
+        // (Water on vehicles is the other layer, not the first.)
+        if (o.swapped) through = pack9(third * (power / whole(o.c.rough, o.c.nv)));
+        else if (o.coat)
         {
             // The title mirrors with what is on top; what lies under it goes
             // where it has the other layer.
@@ -1008,6 +1084,11 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         lit = light;
         InterlockedAdd(gsSum[2], uint(min(lum(light) / gLevel, 64.0) * 256.0));
         InterlockedAdd(gsSum[3], 1u);
+        if (PAINTED)
+        {
+            lit = 0.0; gleam = float3(4.0 * gLevel, 0.0, 0.0);
+            through = s.person ? 0u : pack9(float3(0.0, 4.0 * gLevel, 0.0));
+        }
     }
     // (On people 1, and how much of what is around gets to the place, for "skin".)
     world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? 1.0 + saturate(shade) : 0.0));
@@ -1079,6 +1160,36 @@ void skin(uint3 id : SV_DispatchThreadID)
 // What light there is in the air before the camera, but for what comes there
 // straight from the sun, the sky and the lamps, which the title has: what
 // walls, streets and signs send into it. "fogLight" shows it.
+#ifdef HAZE
+#include "hints.hlsli"
+#include "signs.hlsli"
+// Which spot a place that glows belongs to: one that is known, and the place lies in what is known of its shape. "mist" sends ways to those, and a way that
+// finds one by chance leaves it to them. The place alone decides that, not from where it is seen: so nothing counts twice, and nothing is missed.
+uint spotHit(Hit h)
+{
+    uint which = spotOf(h.position, h.normal);
+    if (which == NO_SPOT) return NO_SPOT;
+    Spot s = spotFrom(which, h.position);
+    float3 v = ballOf(s, s.to);
+    return s.there && dot(v, v) <= 1.0 ? which : NO_SPOT;
+}
+// How the haze spreads light (Henyey and Greenstein 1941), all ways together 1: "c" is 1 for what lies behind it as the eye sees it. How much more that is than what
+// comes from beside is the title's own ("airKnown", instead.hlsl); 0, evenly, while it is not known.
+float forward() { float g = asfloat(world.Load(OFF_AIR + 12u)); return g > 0.0 && g < 1.0 ? min(g, 0.9) : 0.0; }
+float scattered(float c, float g)
+{
+    float r = rsqrt(max(1.0 + g * g - 2.0 * g * c, 1e-4));
+    return 0.0795774715 * (1.0 - g * g) * r * r * r;
+}
+float3 scatteredWay(float3 along, float g, float2 u)
+{
+    float s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u.x), c = g > 1e-3 ? clamp((1.0 + g * g - s * s) / (2.0 * g), -1.0, 1.0) : 2.0 * u.x - 1.0;
+    float r = sqrt(max(1.0 - c * c, 0.0)), phi = 6.28318530718 * u.y;
+    float3 t, k;
+    frame(along, t, k);
+    return t * (r * cos(phi)) + k * (r * sin(phi)) + along * c;
+}
+#endif
 [RootSignature(RS)]
 [numthreads(4, 4, 4)]
 void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
@@ -1157,7 +1268,16 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         float up = 1.0 - 2.0 * way.x, r = sqrt(max(1.0 - up * up, 0.0)), phi = 6.28318530718 * way.y, first;
         float3 face;
         gDark = true;
-        float3 came = follow(viewRay(pixel) * z, float3(r * cos(phi), r * sin(phi), up), 0.0, 0.5, first, face) * gCam.exposure;
+        float3 to = float3(r * cos(phi), r * sin(phi), up);
+#ifdef HAZE
+        [branch] if (FINE)
+        {
+            // (As likely as the haze sends light on from there: each way counts for 1.)
+            to = scatteredWay(normalize(viewRay(pixel)), forward(), way);
+            gSpotless = SIGNS != 0u;
+        }
+#endif
+        float3 came = follow(viewRay(pixel) * z, to, 0.0, 0.5, first, face) * gCam.exposure;
         came = bounded(came, 8.0 * gLevel);
         float age = min(past.w + 1.0, 12.0);
         now = float4(lerp(past.rgb, came, 1.0 / age), age);

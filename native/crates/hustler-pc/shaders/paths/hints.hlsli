@@ -7,6 +7,11 @@
 // 8 ways, all around the place, for a box of space and one of its six sides.
 #define HINT_LEAST 48.0 // from so many finds on a hint is followed
 #define NO_HINT 0xffffffffu
+#define HINT_KEEP 0.97
+#define CUT_KEEP 0.99
+#define CUT_SOON 0.9
+#define CUT_STRAY 2.5
+#define CUT_LEAST 256.0
 // What a hint has in its third word: how much it knows (half), what usually
 // comes there (half, but its last 3 bits) and the side it is of; or, before it was
 // ever worked out, only the side.

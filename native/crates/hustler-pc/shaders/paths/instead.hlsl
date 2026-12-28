@@ -15,7 +15,13 @@
 //  noTiles     2cc4c197ee29e291, its lists of the tiles that mirror
 #include "shared.hlsli"
 cbuffer UserData : register(b0, space0) { uint4 ud[3]; };
+#ifdef FOG
+cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[172]; };
+#elif defined(FOG_SLICES)
+cbuffer CbCam : register(b128, space1) { uint4 cbCam_d[30]; };
+#else
 cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[43]; };
+#endif
 RWByteAddressBuffer worldBytes : register(u247, space1);
 #include "bounds.hlsli"
 #ifdef TABLES
@@ -318,6 +324,8 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     {
         world.Store(OFF_NAME + i * 4u, 255u);
         world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
+        // (Taken, and on no tile's list: the title sends no rays to them.)
+        if (i < TOLD_LAMPS) told.Store(TOLD_NAMES + i * 4u, 256u);
         return;
     }
     world.InterlockedAdd(OFF_PATH + 508u, 1u);
@@ -457,6 +465,43 @@ void noTiles(uint3 id : SV_DispatchThreadID)
 }
 #endif
 
+#if defined(FOG) || defined(FOG_SLICES)
+#include "mist.hlsli"
+// The finer light of the haze ("mist", mist.hlsl), if its sums were made in this frame or the last: a scene can switch it off, and then the coarse one is all there is.
+bool mistMade() { uint made = world.Load(OFF_MIST + 8u), tick = world.Load(0); return made != 0u && tick - made <= 1u && world.Load(4) == MAGIC; }
+// All between the eye and a place in the picture that lies so far away: what the title lacks, the light of its lamps, and what of that is really there.
+struct Mist { float3 light, lamps, left; };
+Mist mistTo(float2 uv, float far)
+{
+    Mist o = (Mist)0;
+    float2 at = uv * float2(MIST_X, MIST_Y) - 0.5, f = frac(at);
+    float deep = min(mistSlice(far), float(MIST_Z) - 1e-3), part = frac(deep);
+    uint k = uint(deep);
+    // (The first cell has all the air before it, too.)
+    if (k == 0u) part = saturate(far / mistDepth(1.0));
+    [loop] for (uint i = 0u; i < 4u; i++)
+    {
+        uint2 beside = uint2(i & 1u, i >> 1), column = uint2(clamp(int2(floor(at)) + int2(beside), 0, int2(MIST_X, MIST_Y) - 1));
+        float2 share = lerp(1.0 - f, f, float2(beside));
+        float w = share.x * share.y;
+        uint3 to = world.Load3(mistSum(uint3(column, k)));
+        o.light += mistUnpack(to.x) * (w * part); o.lamps += mistUnpack(to.y) * (w * part); o.left += mistUnpack(to.z) * (w * part);
+        if (k == 0u) continue;
+        uint3 from = world.Load3(mistSum(uint3(column, k - 1u)));
+        w *= 1.0 - part;
+        o.light += mistUnpack(from.x) * w; o.lamps += mistUnpack(from.y) * w; o.left += mistUnpack(from.z) * w;
+    }
+    return o;
+}
+// The title's light with its lamps' only as far as it gets there: "before" is what it had without them. What they give beyond our own sum of them, as one that is
+// not among ours or lies far away, stays (but for a quarter more: a little of that is how roughly the sum is made).
+float3 lampsLeft(float3 now, float3 before, Mist m)
+{
+    float3 lamps = max(now - before, 0.0), gone = max(m.lamps - m.left, 0.0) / max(max(m.lamps, 0.8 * lamps), 1e-12);
+    return all(isfinite(gone)) ? now - lamps * saturate(gone) : now;
+}
+#endif
+
 #define FOG_AMOUNT 0.9
 #ifdef FOG
 // The haze in the title's own picture of it, on its last pass over the lamps
@@ -466,6 +511,7 @@ ByteAddressBuffer farBuf : register(t128, space1);
 Texture3D<float4> letThrough : register(t9, space2);
 Texture2D<float4> ends : register(t15, space2);
 Texture2D<float4> nearEnds : register(t18, space2);
+RWTexture3D<float4> lampAir : register(u0, space2); // what the title's lamps add to each slice of its volume
 RWTexture2D<float4> airNear : register(u1, space2);
 RWTexture2D<float4> airAll : register(u2, space2);
 uint mixed(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
@@ -484,6 +530,33 @@ void fogLight(uint3 id : SV_DispatchThreadID)
     float reach = asfloat(farBuf.Load(576u + shift)), end = min(ends.Load(int3(id.xy, 0)).y, FOG_FAR), close = nearEnds.Load(int3(id.xy, 0)).x;
     if (!(end > FOG_NEAR) || !(reach > 0.0)) return;
     bool split = asuint(close) != 0xffffffffu;
+    [branch] if (mistMade())
+    {
+        Mist all_ = mistTo(uv, end), part_ = (Mist)0;
+        if (split) part_ = mistTo(uv, min(max(close, 0.0), end));
+        float3 whole = airAll[id.xy].rgb, front = airNear[id.xy].rgb;
+        // What the title had before its lamps shone in it, if that was kept in this very frame.
+        uint index = id.y * size.x + id.x;
+        uint3 kept = world.Load3(OFF_MIST + 16u);
+        if (kept.x == world.Load(0) && all(kept.yz == size) && index < MIST_HAD)
+        {
+            uint2 had = world.Load2(OFF_MIST_HAD + index * 8u);
+            float3 before = mistUnpack(had.x), lit = whole;
+            whole = lampsLeft(whole, before, all_);
+            if (split) front = lampsLeft(front, mistUnpack(had.y), part_);
+            if (all((id.xy & 7u) == 3u))
+            {
+                world.InterlockedAdd(OFF_HAZY, uint(clamp(lum(lit - before) * 4096.0, 0.0, 65535.0)));
+                world.InterlockedAdd(OFF_HAZY + 4u, uint(clamp(lum(lit - whole) * 4096.0, 0.0, 65535.0)));
+                world.InterlockedAdd(OFF_HAZY + 8u, uint(clamp(lum(all_.light) * (FOG_AMOUNT * 4096.0), 0.0, 65535.0)));
+                world.InterlockedAdd(OFF_HAZY + 12u, 1u);
+            }
+        }
+        whole += all_.light * FOG_AMOUNT; front += part_.light * FOG_AMOUNT;
+        if (all(isfinite(whole))) airAll[id.xy] = float4(whole, airAll[id.xy].w);
+        if (split && all(isfinite(front))) airNear[id.xy] = float4(front, airNear[id.xy].w);
+        return;
+    }
     uint3 deep; letThrough.GetDimensions(deep.x, deep.y, deep.z);
     uint seed = mixed(id.x + id.y * 4096u + mixed(world.Load(0)));
     float2 u = float2(seed & 65535u, seed >> 16) / 65536.0;
@@ -518,6 +591,46 @@ void fogLight(uint3 id : SV_DispatchThreadID)
     }
     airAll[id.xy] += float4(sum * FOG_AMOUNT, 0.0);
     if (split) airNear[id.xy] += float4(part * FOG_AMOUNT, 0.0);
+}
+// Before the first of the title's passes over the lamps that shine in its haze: what its picture and the first slices of its volume have without them.
+[numthreads(8, 8, 1)]
+void mistBefore(uint3 id : SV_DispatchThreadID)
+{
+    uint2 size; airAll.GetDimensions(size.x, size.y);
+    uint3 deep; lampAir.GetDimensions(deep.x, deep.y, deep.z);
+    uint index = id.y * size.x + id.x, place = (id.y * deep.x + id.x) * MIST_DEEP;
+    if (all(id.xy == 0u)) world.Store3(OFF_MIST + 16u, uint3(world.Load(0), size));
+    if (all(id.xy < size) && index < MIST_HAD) world.Store2(OFF_MIST_HAD + index * 8u, uint2(mistPack(airAll[id.xy].rgb, 0.5), mistPack(airNear[id.xy].rgb, 0.5)));
+    if (any(id.xy >= deep.xy) || deep.x * deep.y * MIST_DEEP > MIST_AIR) return;
+    [loop] for (uint i = 0u; i < min(deep.z, MIST_DEEP); i++) world.Store(OFF_MIST_AIR + (place + i) * 4u, mistPack(lampAir[uint3(id.xy, i)].rgb, 0.5));
+}
+// And behind the last: what each slice of the volume has of them, for glass and rain that hang in it, only as far as it gets there. (As in "fogSlices".)
+[numthreads(8, 8, 1)]
+void mistLamps(uint3 id : SV_DispatchThreadID)
+{
+    uint3 deep; lampAir.GetDimensions(deep.x, deep.y, deep.z);
+    uint tick = world.Load(0), side = world.Load(OFF_MIST + 4u) & 1u, place = (id.y * deep.x + id.x) * MIST_DEEP;
+    if (all(id.xy == 0u)) { MARK(17u) }
+    if (any(id.xy >= deep.xy) || deep.x * deep.y * MIST_DEEP > MIST_AIR || !mistMade() || world.Load(OFF_MIST + 16u) != tick) return;
+    uint shift = (ud[2].x & 3u) << 2;
+    float2 rule = asfloat(farBuf.Load2(592u + shift)), uv = (float2(id.xy) + 0.5) / float2(deep.xy);
+    float reach = asfloat(farBuf.Load(576u + shift));
+    if (!(reach > 0.0) || !all(rule > 0.0)) return;
+    MistCamera is = mistFrom(MIST_THEIRS), its = mistFrom(mistCameraAt(side));
+    float3 way = mistWay(is, uv);
+    [loop] for (uint i = 0u; i < min(deep.z, MIST_DEEP); i++)
+    {
+        float4 has = lampAir[uint3(id.xy, i)];
+        float3 lamps = max(has.rgb - mistUnpack(world.Load(OFF_MIST_AIR + (place + i) * 4u)), 0.0);
+        if (!any(lamps > 0.01 * has.rgb) || !all(isfinite(lamps))) continue;
+        float z = reach * (exp2((float(i) + 0.5) / (float(deep.z) * rule.x)) - 1.0) / rule.y;
+        if (z > FOG_FAR) break;
+        float3 at = mistPlace(its, way * z + (is.position - its.position));
+        MistLight m = mistAt(side, float3(clamp(at.xy, 0.5, float2(MIST_X, MIST_Y) - 0.5), at.z));
+        if (!(m.age > 0.0) || !any(m.lamps > 0.0)) continue;
+        has.rgb -= lamps * saturate(m.blocked / max(m.lamps, 1e-12));
+        lampAir[uint3(id.xy, i)] = has;
+    }
 }
 // How much of the light the title's haze lets through, by the way's rise and length, for what
 // is mirrored ("hazed", path.hlsl): 64 looks into that picture, others in each frame.
@@ -613,6 +726,14 @@ void airKnown(uint lane : SV_GroupIndex)
             had.yz = uint2(asuint(kept ? lerp(glow, now, 0.2) : now), tick);
         }
         world.Store3(OFF_AIR, uint3(tick, had.yz));
+        world.Store4(OFF_HAZY + 16u, world.Load4(OFF_HAZY));
+        world.Store4(OFF_HAZY, 0u);
+        // How much more light it sends on than to the sides ("forward", path.hlsl): the title has one number for clear air and one for all that hangs in it.
+        // Which there is more of tells how much a kilometre takes: clear air a thirtieth or so.
+        uint2 near_ = world.Load2(airAt(2u, 6u));
+        float2 most = asfloat(cbMain_d[72].xy);
+        float takes = lum(float3(f16tof32(near_.x), f16tof32(near_.x >> 16), f16tof32(near_.y))), on = lerp(most.x, most.y, saturate(1.0 - 0.03 / max(takes, 1e-6)));
+        world.Store(OFF_AIR + 12u, asuint((near_.y >> 16) && isfinite(on) ? clamp(on, 0.0, 0.9) : 0.0));
     }
 }
 #endif
@@ -624,8 +745,104 @@ void airKnown(uint lane : SV_GroupIndex)
 // frames, comes after. How the slices lie: as in "fogLight", solved for the distance.
 ByteAddressBuffer farBuf : register(t128, space1);
 ByteAddressBuffer exposures : register(t129, space1); // the title's, and one through it: the volume's light is not exposed, that of the cells is
+ByteAddressBuffer camBuf : register(t130, space1); // its camera, as "view" of gather.hlsl reads it
 RWTexture3D<float4> through : register(u1, space2);
 RWTexture3D<float4> shone : register(u2, space2);
+// First the finer light, added up along each column of it from the eye on, by how much the haze takes on its way: for the volume here, and for the picture of the
+// haze later ("fogLight"). What is known of it lies in the cells of a camera beside the picture's (mist.hlsli), and all of it may be of the last frame: whichever
+// comes first in a frame, the title's haze or our light. By the title's own camera of this pass it comes to where the picture has it now.
+groupshared float3 gsThrough[64], gsGlows[64], gsAround[64], gsLamps[64], gsLeft[64];
+groupshared uint gsKnown[64]; // 1 for the coarse grid, 2 for the finer one
+[numthreads(64, 1, 1)]
+void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    uint4 head = world.Load4(OFF_MIST);
+    uint2 made = world.Load2(OFF_FOG);
+    uint now = world.Load(0), tick = max(made.x, made.y), side = made.y > made.x ? 1u : 0u, i, known = 0u;
+    uint3 deep; through.GetDimensions(deep.x, deep.y, deep.z);
+    uint shift = (ud[2].x & 3u) << 2;
+    float2 rule = asfloat(farBuf.Load2(592u + shift)), uv = (float2(group.xy) + 0.5) / float2(MIST_X, MIST_Y);
+    float reach = asfloat(farBuf.Load(576u + shift));
+    bool good = world.Load(4) == MAGIC && head.x != 0u && now - head.x < 3u && tick != 0u && now - tick < 3u && reach > 0.0 && all(rule > 0.0) && group.x < MIST_X && group.y < MIST_Y;
+    uint from = (ud[2].x >> 2) & 12u;
+    float4 c16 = asfloat(camBuf.Load4(from + 16u)), c32 = asfloat(camBuf.Load4(from + 32u));
+    float2 c48 = asfloat(camBuf.Load2(from + 48u));
+    float3 axes_[3] = { float3(c16.x, c16.w, c32.z), float3(c16.y, c32.x, c32.w), float3(c16.z, c32.y, c48.x) };
+    MistCamera is = mistSeen(float4(axes_[0], asfloat(exposures.Load((ud[2].x & 12u) + 4u))), axes_[1], axes_[2], -asfloat(cbCam_d[12].xyz));
+    good = good && all(isfinite(is.u + is.v + is.w + is.position)) && is.exposure > 0.0 && isfinite(is.exposure);
+    float3 passes_ = 1.0, glows = 0.0, around = 0.0, lamps = 0.0, left = 0.0;
+    if (good)
+    {
+        // How much the haze lets through up to the cell's far end.
+        float w = saturate(rule.x * log2(saturate(mistDepth(float(lane) + 1.0) / reach) * rule.y + 1.0)) * float(deep.z) - 0.5;
+        int low = clamp(int(floor(w)), 0, int(deep.z) - 1), high = min(low + 1, int(deep.z) - 1);
+        float2 at = uv * float2(deep.xy) - 0.5, f = frac(at);
+        passes_ = 0.0;
+        [loop] for (i = 0u; i < 4u; i++)
+        {
+            int2 beside = int2(i & 1u, i >> 1);
+            uint2 column = uint2(clamp(int2(floor(at)) + beside, 0, int2(deep.xy) - 1));
+            float2 share = lerp(1.0 - f, f, float2(beside));
+            passes_ += lerp(through[uint3(column, low)].rgb, through[uint3(column, high)].rgb, saturate(w - float(low))) * (share.x * share.y);
+        }
+        MistCamera its = mistFrom(mistCameraAt(head.y));
+        float mid = mistDepth(float(lane) + 0.5);
+        float3 place = mistPlace(its, mistWay(is, uv) * mid + (is.position - its.position));
+        MistLight m = mistAt(head.y & 1u, float3(clamp(place.xy, 0.5, float2(MIST_X, MIST_Y) - 0.5), place.z));
+        if (m.age > 0.0)
+        {
+            float brighter = is.exposure / max(its.exposure, 1e-20);
+            glows = m.glows * brighter; lamps = m.lamps * brighter; left = (m.lamps - m.blocked) * brighter;
+            known |= 2u;
+        }
+        // What comes from walls and streets, between the coarse cells: those lie before the camera of their own frame.
+        MistCamera coarse = mistPictures(tick);
+        float3 there = mistWay(is, uv) * mid + (is.position - coarse.position);
+        float away = max(dot(there, coarse.w), 0.05);
+        float3 cells = float3(saturate(float2(dot(there, coarse.u), -dot(there, coarse.v)) / away * 0.5 + 0.5) * float2(FOG_X, FOG_Y), fogSlice(away)) - 0.5, g = frac(cells);
+        float total = 0.0;
+        [loop] for (i = 0u; i < 8u; i++)
+        {
+            int3 beside = int3(i & 1u, (i >> 1) & 1u, i >> 2);
+            float3 share = lerp(1.0 - g, g, float3(beside));
+            float4 its_ = unpackHalf4(world.Load2(fogCell(uint3(clamp(int3(floor(cells)) + beside, 0, int3(FOG_X, FOG_Y, FOG_Z) - 1)), side)));
+            float part = share.x * share.y * share.z;
+            if (its_.w > 0.0 && all(isfinite(its_))) { around += its_.rgb * part; total += part; }
+        }
+        if (total > 1e-3) { around *= is.exposure / (total * max(coarse.exposure, 1e-20)); known |= 1u; }
+        if (!all(isfinite(glows + lamps + left))) known &= 1u;
+        if (!all(isfinite(around))) known &= 2u;
+    }
+    gsThrough[lane] = passes_; gsGlows[lane] = glows; gsAround[lane] = around; gsLamps[lane] = lamps; gsLeft[lane] = left; gsKnown[lane] = known;
+    GroupMemoryBarrierWithGroupSync();
+    if (all(group.xy == 0u) && lane == 0u)
+    {
+        world.Store(OFF_MIST + 8u, good ? now : 0u);
+        world.Store4(MIST_THEIRS, uint4(asuint(is.x), asuint(is.exposure)));
+        world.Store4(MIST_THEIRS + 16u, uint4(asuint(is.y), 0u)); world.Store4(MIST_THEIRS + 32u, uint4(asuint(is.z), 0u)); world.Store4(MIST_THEIRS + 48u, uint4(asuint(is.position), 0u));
+    }
+    if (!good) return;
+    float3 light = 0.0, sumLamps = 0.0, sumLeft = 0.0, before = 1.0;
+    glows = 0.0; around = 0.0; lamps = 0.0; left = 0.0;
+    [loop] for (i = 0u; i <= lane; i++)
+    {
+        // (A cell that nothing is known of is as light as the one before it.)
+        uint its = gsKnown[i];
+        if (its & 1u) around = gsAround[i];
+        if (its & 2u) { glows = gsGlows[i]; lamps = gsLamps[i]; left = gsLeft[i]; }
+        float3 t = gsThrough[i];
+        if (!all(isfinite(t))) break;
+        t = clamp(t, 0.0, before);
+        float3 takes = before - t;
+        light += (glows + around) * takes; sumLamps += lamps * takes; sumLeft += left * takes;
+        before = t;
+    }
+    // (Rounded up as often as down, by another number for each column: else the sums would have steps.)
+    uint seed = (group.x * 0x9e3779b1u) ^ (group.y * 0x85ebca77u) ^ (now * 0xc2b2ae3du);
+    seed ^= seed >> 15; seed *= 0x2c1b3c6du; seed ^= seed >> 12;
+    float by = float(seed >> 8) / 16777216.0;
+    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(light, by), mistPack(sumLamps, by), mistPack(sumLeft, by)));
+}
 [numthreads(8, 8, 1)]
 void fogSlices(uint3 id : SV_DispatchThreadID)
 {
@@ -638,6 +855,16 @@ void fogSlices(uint3 id : SV_DispatchThreadID)
     float2 rule = asfloat(farBuf.Load2(592u + shift));
     float reach = asfloat(farBuf.Load(576u + shift)), exposure = asfloat(exposures.Load(ud[2].x & 12u));
     if (!(reach > 0.0) || !all(rule > 0.0) || !(exposure > 0.0) || !isfinite(exposure)) return;
+    [branch] if (mistMade())
+    {
+        [loop] for (i = 0u; i < deep.z; i++)
+        {
+            float z = reach * (exp2((float(i) + 0.5) / (float(deep.z) * rule.x)) - 1.0) / rule.y;
+            float3 light = mistTo((float2(id.xy) + 0.5) / float2(deep.xy), min(z, FOG_FAR)).light;
+            if (any(light > 0.0) && all(isfinite(light))) shone[uint3(id.xy, i)] += float4(light * (FOG_AMOUNT * exposure), 0.0);
+        }
+        return;
+    }
     float2 at = (float2(id.xy) + 0.5) / float2(deep.xy) * float2(FOG_X, FOG_Y) - 0.5, f = frac(at);
     float3 sum = 0, before = 1.0, light = 0;
     float from = 0.0;

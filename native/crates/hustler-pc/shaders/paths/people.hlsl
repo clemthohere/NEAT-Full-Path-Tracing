@@ -105,6 +105,7 @@ float3 oneLamp(Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     if (!s.hair && !(dot(to, n) > 0.0)) return 0.0;
     gSkip = 0.004;
     if (!clearToLamp(from, to, max(span - LAMP_GAP, 0.01))) return 0.0;
+    e *= panes();
     if (s.hair) e *= hairLeaves(s.dye, hairOn(s.p, to, min(span, HEAD_WIDE)));
     return e / max(often, 1e-6);
 }
@@ -123,9 +124,10 @@ float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
     float3 way = asfloat(sun.xyz);
     float faces = dot(n, way);
     // (Its light through what the title calls thin is in the title's own already.)
-    if (sun.w && !theirs && faces > 0.0 && sunny(from, inSun(way))) e = asfloat(world.Load3(64)) * (faces * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+    if (sun.w && !theirs && faces > 0.0 && sunny(from, inSun(way))) e = asfloat(world.Load3(64)) * (faces * cloudAt(p + gCam.position - asfloat(world.Load3(80)))) * panes();
     e += oneLamp(s, p, n, from, fit);
     float away;
+    gClose = 0.01;
     float3 face, came = follow(from, cosineSample(n, rnd2()), 0.0, 0.12, away, face);
     return lets * (e * INV_PI + bounded(came, top));
 }
@@ -145,6 +147,7 @@ float3 throughHair(Pixel s, uint2 fit, float top)
     if (often < 0.02 || rnd() >= often) return light * left;
     float away;
     float3 face;
+    gClose = 0.01;
     light += bounded(follow(s.from, d, 0.0, 0.12, away, face), top) * (lets / often);
     return light * left;
 }

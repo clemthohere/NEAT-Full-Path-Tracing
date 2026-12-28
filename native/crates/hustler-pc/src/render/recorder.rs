@@ -2710,6 +2710,15 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.looks_up(n, i, std::ptr::from_ref(plan) as usize, every.then_some(plan.writes_any), [numbers, halves], &copies) };
         }
+        // (Unless it is something else that is shown there.)
+        if n == 0
+            && self.plain
+            && let Some(e) = edges::numbered(title_slot, numbers)
+            // SAFETY: the caller's.
+            && unsafe { self.cell(n, i, e) }.va != 0
+        {
+            copies.push((e, NO_BYTES));
+        }
         if self.in_vain && title_slot == drops::WRITES.0 {
             if numbers.binary_search(&drops::WRITES).is_ok() {
                 let nothing = self.ring_slots(1);
@@ -2719,15 +2728,6 @@ impl Recorder {
             } else {
                 r.why("the drops of rain do not write where they did: they leave their motion for DLSS");
             }
-        }
-        // (Unless it is something else that is shown there.)
-        if n == 0
-            && self.plain
-            && let Some(e) = edges::numbered(title_slot, numbers)
-            // SAFETY: the caller's.
-            && unsafe { self.cell(n, i, e) }.va != 0
-        {
-            copies.push((e, NO_BYTES));
         }
         let special = every
             || if run != NONE {

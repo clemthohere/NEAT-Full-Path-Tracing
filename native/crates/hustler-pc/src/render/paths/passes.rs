@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::{self, Sorted};
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, HINTS, SIGNS, SPOTS, Size, WORDS, World};
+use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World};
 use crate::d3d::err;
 use crate::render::compiled::{self, NAMELESS, Name};
 use crate::render::micromaps;
@@ -58,6 +58,9 @@ programs! {
     // What glows, and which of it counts where.
     Signs "signs" None,
     SignsNear "signsNear" None,
+    // Panes that throw the sun about, and onto what.
+    Suns "suns" None,
+    SunsLook "sunsLook" None,
     Grid "grid" None,
     CellsFind "cellsFind" None,
     CellsAim "cellsAim" None,
@@ -83,6 +86,7 @@ programs! {
     Even "even" None,
     Skin "skin" None,
     Fog "fog" None,
+    Mist "mist" None,
     Notes "notes" None,
     SunKept "sunKept" None,
     GlassFind "glassFind" None,
@@ -135,6 +139,9 @@ programs! {
     FogLight "fogLight" Some(Kit::Haze),
     AirKnown "airKnown" Some(Kit::Haze),
     FogSlices "fogSlices" Some(Kit::HazeSlices),
+    MistSums "mistSums" Some(Kit::HazeSlices),
+    MistBefore "mistBefore" Some(Kit::Haze),
+    MistLamps "mistLamps" Some(Kit::Haze),
     GlassPut "glassPut" Some(Kit::GlassPut),
     WaterPut "waterPut" Some(Kit::Gleam),
     // The reference of the scenes. The last one: it is not made with the others ([`Own::prepare_reference`]).
@@ -590,22 +597,35 @@ impl<'a> Run<'a> {
             self.beside(Program::CellsSettle, LIT);
             self.picture(Program::Settle);
             // What glows is put in order beside the next two, for the next frame's ways.
-            let signs = self.words[7] & SIGNS != 0;
+            let (signs, tinted) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0);
             (self.mark)("paths: choose");
             if signs {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
+            }
+            if tinted {
+                self.beside(Program::Suns, [(SUNS / 64) as u32, 1, 1]);
             }
             self.picture(Program::Choose);
             (self.mark)("paths: look, through people");
             if signs {
                 self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
             }
+            // (What windows throw onto the picture is for "mix" too.)
+            if tinted {
+                self.beside(Program::SunsLook, [self.full[0], self.full[1], 1]);
+            }
             // (What comes through people is for "mix", and "look" has nothing to do with it.)
-            self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
+            if self.words[7] & THROUGH != 0 {
+                self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
+            }
             self.picture(Program::Look);
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");
             self.beside(Program::Fog, [16, 9, 6]);
+            if self.words[7] & FINE != 0 {
+                let [x, y, _] = self.world.size.mist();
+                self.beside(Program::Mist, [x, y, 1]);
+            }
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;

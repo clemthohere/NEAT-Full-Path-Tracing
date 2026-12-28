@@ -115,6 +115,9 @@ fn say(words: &[u32]) {
         mirrored = ?[word(400), word(404)],
         // (Spots of what glows, and how many of the picture's ways went where one is: OFF_CNT.)
         glowing = ?[word(408), word(412)],
+        // (Rays that came through glass; panes that throw the sun about, and how many pixels asked one: OFF_CNT.)
+        through_glass = word(416),
+        thrown = ?[word(424), word(420)],
         cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
@@ -157,6 +160,8 @@ fn say(words: &[u32]) {
         mirrored_theirs = mean(476),
         mirrored_ours = mean(480),
         paint = word(PATH + 512),
+        // (Of those: where water is the second layer, and where a varnish under water is.)
+        wet = ?[word(PATH + 596) & 0xffff, word(PATH + 596) >> 16],
         woven = word(PATH + 548),
         velvet = word(PATH + 552),
         see_through = word(PATH + 564),
@@ -166,6 +171,10 @@ fn say(words: &[u32]) {
         air_far = ?air(2208),
         // ("behindHaze": the haze itself; the sky just over the horizon and overhead, each without the haze before it and with it.)
         haze_light = real(2204),
+        // (OFF_HAZY: of the engine's lamps in its haze, what of that is taken away for what stands before them, and what ours adds; with "path_fine" alone.)
+        haze_lamps = ?[800, 804, 808].map(|at| word(PATH + at) as f32 / (word(PATH + 812).max(1) as f32 * 4096.0)),
+        // (How much more light it sends on than to the sides.)
+        haze_forward = real(2216),
         sky_low = ?[real(PATH + 620), real(PATH + 624)],
         sky_high = ?[real(PATH + 628), real(PATH + 632)],
         materials_without_a_rule = ?numbers(PATH + 1088),

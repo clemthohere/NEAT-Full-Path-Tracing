@@ -20,6 +20,15 @@ pub(super) struct Done {
     water: bool,
     /// Which of the engine's lamps are ours is known, and told to its own rays to them.
     told: bool,
+    /// What the haze had without the engine's lamps is kept.
+    hazed: bool,
+}
+
+impl Done {
+    /// Nothing of ours runs beside this one: its first of a kind had it.
+    pub(super) fn nothing_for(self, role: Role) -> bool {
+        role == Role::HazeLamps && (self.hazed || !paths::fine())
+    }
 }
 
 /// A program of ours, and its groups.
@@ -38,6 +47,9 @@ impl Recorder {
     /// See [`Recorder::begin`]; a list is open.
     pub(super) unsafe fn before(&mut self, list: &List, pipe: Pipe, role: Role) {
         use Program::*;
+        if self.done.nothing_for(role) {
+            return;
+        }
         let Some((world, own)) = paths::there() else { return };
         let Some(picture) = paths::picture() else { return };
         self.ours();
@@ -69,6 +81,9 @@ impl Recorder {
                     }
                 }
                 Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)]),
+                Role::HazeLamps | Role::Haze if paths::running() && paths::fine() && !std::mem::replace(&mut self.done.hazed, true) => {
+                    self.beside_theirs(list, pipe, &world, own, &[(MistBefore, full)]);
+                }
                 Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)]),
                 Role::GatherA | Role::GatherB if !std::mem::replace(&mut self.done.gathered, true) => {
                     let Some(scenes) = self.scenes() else {
@@ -121,6 +136,8 @@ impl Recorder {
             Role::Glass => self.done.glass = false,
             Role::Water => self.done.water = false,
             Role::LampTiles => self.done.told = false,
+            Role::Haze => self.done.hazed = false,
+            Role::HazeLamps => return,
             _ => {}
         }
         if !paths::running() {
@@ -130,6 +147,9 @@ impl Recorder {
         let Some(picture) = paths::picture() else { return };
         self.ours();
         let full = every(groups(picture, 8));
+        // (The volume has a column for 16 x 16 pixels: 120 x 68 for a picture of 1920 x 1088. Past its edges the programs return at once.)
+        let volume = every(groups(picture, 128));
+        let [x, y, _] = world.size.mist();
         let steps: &[Step] = match role {
             Role::SunLast if done.sunlit => {
                 if let Some(scenes) = self.scenes() {
@@ -138,9 +158,10 @@ impl Recorder {
                 }
                 return;
             }
+            Role::Haze if paths::fine() => &[(FogLight, full), (MistLamps, volume), (AirKnown, ONCE)],
+            Role::HazeSlices if paths::fine() => &[(MistSums, [x, y, 1]), (FogSlices, volume)],
             Role::Haze => &[(FogLight, full), (AirKnown, ONCE)],
-            // (The volume has a column for 16 x 16 pixels: 120 x 68 for a picture of 1920 x 1088. Past its edges the program returns at once.)
-            Role::HazeSlices => &[(FogSlices, every(groups(picture, 128)))],
+            Role::HazeSlices => &[(FogSlices, volume)],
             Role::Light => &[(PutLight, full), (PutWaves, every(groups(picture, 16)))],
             Role::Matter => &[(Matter, full)],
             Role::Gleam => &[(PutGleam, full)],
