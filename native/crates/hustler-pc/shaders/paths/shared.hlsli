@@ -355,6 +355,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // passes run; 9608 whether this way is on; 9612 lamps matched, 9616 tick of the
 // light, 9620.. checks.
 #define OFF_PATH 9216u
+// Of the plants in the picture: how thin all are together (in 63rds), their number, and the mean over some frames, which rays go by ("leafThin").
+#define OFF_LEAVES (OFF_PATH + 576u)
 // Shade of the simplified trees: the view and shift of the title's list of
 // kinds, then of the rows that place each in its picture as the sun sees it;
 // the tick they were seen at (16).

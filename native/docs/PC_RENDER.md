@@ -1123,6 +1123,9 @@ came from, and a cache of light by place.
   the shade shone three to four times as bright as in the engine's own picture at the same exposure, and the walls beside them were right. The reference had the same
   mistake, so it could not show it. And what lets more than half of a lamp's light through sends it on the way it came (`straightOn`): against the lamp it glows, from
   everywhere else it is up to eight times as dark as with the even rule.
+  Leaves that a ray meets go by the same rules (`meet`, `onward`): they took all of the sun on their front and a third of it through, where those that are seen take two
+  fifths and nearly three times as much, so trees in windows and paint were lit another way than the trees themselves. How thin they are is not known there: the mean of
+  the plants in the picture stands for it (`OFF_LEAVES`, `leaves_thin` in the log).
 - **People** (`path_through` in a scene, `paths-people.txt`). The engine multiplies light and mirror on them by a drawn rim, so that they stand out: bright lines around faces
   and arms, whatever light there is. While ours runs, its light pass finds noughts in the place of that rim (`edges.rs`: nothing is recompiled, and without path tracing all
   is as it was). Its lamps that light nobody but people are left out too, and those that light all but them light them (`set path_alike off` for the engine's
@@ -1412,7 +1415,7 @@ What it shares with the normal way it can't show a fault of. That is:
   little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
   that a normal map leans under the surface itself bring nothing.
 - **What a surface is behind the first place**: its colour as `albedo` has it, its metal and gloss as `finished` has them, at every place of a way and as smooth as
-  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let the sun through by the rule of `meet`, and nothing else lets light through but glass. Panes with a room behind them are solid from
+  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let light through by the rule of `meet`, and nothing else lets light through but glass. Panes with a room behind them are solid from
   outside and not there from inside.
 - **Glass on the way of light**: what it leaves (`panes`), and which panes throw the sun and how much (`suns.hlsli`).
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm

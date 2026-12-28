@@ -103,7 +103,8 @@ void matter(uint3 id : SV_DispatchThreadID)
     bool cloth = kind == 19u;
     if (cloth) thin = uint(saturate(shines.Load(int3(id.xy, 0)).w) * 31.0 + 0.5) | (uint(255.0 * more.Load(int3(id.xy, 0)).w) >> 7) << 5;
     if (woven || velvet || thin) v = (velvet ? STUFF_VELVET : 0u) | ((world.Load(0) + 1u) & 7u) << 23 | 32u << 16 | thin << 26;
-    if ((kind == 5u || kind == 27u) && thin && (asuint(whose.Load(int3(id.xy, 0)).y) & 7u) == 3u) v |= STUFF_PLANT;
+    bool plant = (kind == 5u || kind == 27u) && thin && (asuint(whose.Load(int3(id.xy, 0)).y) & 7u) == 3u;
+    if (plant) v |= STUFF_PLANT;
     if (velvet && !woven)
     {
         // The colour of its sheen: its own, or the cloth's.
@@ -159,10 +160,11 @@ void matter(uint3 id : SV_DispatchThreadID)
     world.Store(stuffAt(id.y * f.x + id.x), v);
     // For the log.
     uint2 sum = uint2(WaveActiveCountBits(woven), WaveActiveCountBits(velvet));
-    uint unused, thins = WaveActiveCountBits(cloth || thin > 5u);
+    uint unused, thins = WaveActiveCountBits(cloth || thin > 5u), plants = WaveActiveCountBits(plant), theirs = WaveActiveSum(plant ? thin : 0u);
     if (WaveIsFirstLane())
     {
         if (thins) world.InterlockedAdd(OFF_PATH + 560u, thins, unused);
+        if (plants) { world.InterlockedAdd(OFF_LEAVES, theirs, unused); world.InterlockedAdd(OFF_LEAVES + 4u, plants, unused); }
         if (sum.x) world.InterlockedAdd(OFF_PATH + 540u, sum.x, unused);
         if (sum.y) world.InterlockedAdd(OFF_PATH + 544u, sum.y, unused);
     }

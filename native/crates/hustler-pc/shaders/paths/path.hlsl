@@ -454,6 +454,30 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
     if (c.known) light += f * b * INV_PI * c.all;
     return light;
 }
+// How much light leaves, curtains, lampshades and frosted glass let through ("matter"), and how much less then comes back of what shines on the front: the title's own
+// formulas.
+float throughOf(float thin)
+{
+    float a = saturate(thin + thin), e = exp2((a * a * 0.0913707 - 0.0961797) / max(0.2 * thin, 1e-4));
+    return thin > 0.0 ? 0.75 * e * (e * e + 3.0) : 0.0;
+}
+float frontOf(float thin) { return 1.0 - 0.6 * saturate(thin + thin); }
+// "throughOf" is what a lamp right behind it gives if it lets light through evenly. What lets more of it through than half sends it on the way it came: seen against the
+// lamp it glows, and from everywhere else it is several times as dark ("straightOn", "eye": the cosine between the way to the lamp and the way to the eye). The
+// title has both so (2561af9577c47289).
+float aheadOf(float thin) { return 0.9 * saturate(thin + thin - 1.0); }
+// Of the light from all around behind it the title takes a third of that, near enough (940c2635dc1312f4: INV_PI of the mean of what is there): a leaf sends on about
+// as much as it throws back. With all of it bushes and trees in the shade shone three to four times too bright.
+#define AROUND_THROUGH INV_PI
+float straightOn(float ahead, float eye)
+{
+    float a = ahead * ahead, b = max(1.0 + a + 2.0 * ahead * eye, 1e-4);
+    return (1.0 - 0.9204 * ahead) * (2.0 + (1.0 - a) / (b * sqrt(b))) / 3.0;
+}
+// Leaves that a ray meets take the light by the same rules as those that are seen: trees in a window or in paint were too bright on the side of the sun and too dark
+// against it. How thin they are is not known there: as thin as the plants in the picture are on the whole (OFF_LEAVES).
+float leafThin() { float v = asfloat(world.Load(OFF_LEAVES + 8u)); return v > 0.0 && v <= 1.0 ? v : 0.5; }
+static float gLeaf = 0.0; // of the place met last: how thin the leaf there is, else 0
 // What the place a way has met gives by itself: its glow, and all the light the
 // cache has there (true: the way ends). "spread" is how wide the ray is a metre
 // away; "behind" what the sun adds through a leaf if nothing hides it from it.
@@ -545,12 +569,15 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     bool wide = !FIRST(b) || spread >= 0.1, all_ = gCoarse || (wide ? h.t : foot) * (wide ? 1.0 : 2.0) > size * (1.0 + rnd());
     // Leaves with the sun behind them glow: it comes through, yellower.
     behind = 0.0;
-    if (gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r)
+    bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
+    gLeaf = leaf ? leafThin() : 0.0;
+    if (leaf)
     {
         uint4 sun = world.Load4(48);
         float back = -dot(h.normal, asfloat(sun.xyz));
         if (sun.w && back > 0.0)
-            behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(world.Load3(64)) * (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
+            behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(world.Load3(64)) *
+                (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))) * throughOf(gLeaf) * straightOn(aheadOf(gLeaf), -dot(d, asfloat(sun.xyz))));
     }
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
     gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
@@ -565,7 +592,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     // Every other place sends that on with its colour, as much of it as goes all around: matte, a brown room gave back a twentieth less of its light at each step,
     // and more of its blue, for what mirrors has no colour. (Not leaves, which the sun comes through. A pane that throws the sun mirrors the rest alone: "thrownOn"
     // has the sun.)
-    else if (shines_ && !painted_ && !(gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r))
+    else if (shines_ && !painted_ && !leaf)
     {
         float metal = saturate(finish.x), rough = clamp(finish.y, 0.06, 1.0);
         even = glossWhole(glossOf(a, metal), rough, saturate(-dot(h.normal, d)), more);
@@ -589,8 +616,10 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (l.known && b + 1u < BOUNCES && asTheDay(l.all) && !sunnyAll(h.position, h.normal, l)) return false;
     // (Beside a lamp it is far brighter than usual.)
     [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
-    if (l.known) light += through * INV_PI * l.all + (dimmed ? came * even * INV_PI * l.rest : 0.0);
-    TOLD(through * INV_PI * l.all, 2u, h, l)
+    // (From behind a leaf as much comes as from before.)
+    float3 on_ = leaf ? max(l.all - l.rest, 0.0) * frontOf(gLeaf) + l.rest * (1.0 + AROUND_THROUGH * throughOf(gLeaf)) : l.all;
+    if (l.known) light += through * INV_PI * on_ + (dimmed ? came * even * INV_PI * l.rest : 0.0);
+    TOLD(through * INV_PI * on_, 2u, h, l)
     [branch] if (l.known && gGloss.on)
     {
         // What comes straight is the sun, as much as that can give, and else the lamps. The sun stands there as a highlight, all else is
@@ -636,6 +665,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     }
     float3 straight = 0.0;
     if (!(glossy && gGloss.lit)) straight = through * INV_PI * direct<2>(h.position, h.normal, gMirrored ? 2u : 1u, min(close * close, 1.0));
+    if (gLeaf > 0.0) { straight *= frontOf(gLeaf); through *= 1.0 + AROUND_THROUGH * throughOf(gLeaf); }
     light += straight;
     TOLD(straight, 3u, h, (Lit)0)
     if (glossy) light += gGlints * more;
@@ -838,11 +868,6 @@ struct Mirrors
     float ahead;           // of the other side of something thin: how much a lamp's light keeps its way in it ("straightOn"), else 0
 };
 groupshared uint gsList[256], gsListed, gsZlo, gsZhi;
-float straightOn(float ahead, float eye)
-{
-    float a = ahead * ahead, b = max(1.0 + a + 2.0 * ahead * eye, 1e-4);
-    return (1.0 - 0.9204 * ahead) * (2.0 + (1.0 - a) / (b * sqrt(b))) / 3.0;
-}
 // How much a lamp counts at a place, unseen what stands between: the lamps are
 // chosen by it.
 float weigh(uint i, Pixel s, Mirrors v)
@@ -1006,9 +1031,6 @@ struct Place
     bool one;         // whether one way does for its light and its mirror
     bool keep;        // whether its ways are kept
 };
-// How much light leaves, curtains, lampshades and frosted glass let through ("matter"):
-// for what is all around behind, and for a lamp there; and how much less then
-// comes back of what shines on the front. The title's own formulas.
 bool isCloth(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_CLOTH)) == (STUFF_VELVET | STUFF_CLOTH); }
 float3 throughCloth(uint stuff)
 {
@@ -1025,19 +1047,6 @@ float thinAt(uint index)
     return isCloth(stuff) ? (lum(throughCloth(stuff)) > 0.01 ? 1.0 : 0.0) : float(stuff >> 26) / 63.0;
 }
 bool thinEnough(float thin) { return thin > 0.08; } // (less lets some hundredths through)
-float throughOf(float thin)
-{
-    float a = saturate(thin + thin), e = exp2((a * a * 0.0913707 - 0.0961797) / max(0.2 * thin, 1e-4));
-    return thin > 0.0 ? 0.75 * e * (e * e + 3.0) : 0.0;
-}
-float frontOf(float thin) { return 1.0 - 0.6 * saturate(thin + thin); }
-// That is what a lamp right behind it gives if it lets light through evenly. What lets more of it through than half sends it on the way it came: seen against the
-// lamp it glows, and from everywhere else it is several times as dark ("straightOn", "eye": the cosine between the way to the lamp and the way to the eye). The
-// title has both so (2561af9577c47289).
-float aheadOf(float thin) { return 0.9 * saturate(thin + thin - 1.0); }
-// Of the light from all around behind it the title takes a third of that, near enough (940c2635dc1312f4: INV_PI of the mean of what is there): a leaf sends on about
-// as much as it throws back. With all of it bushes and trees in the shade shone three to four times too bright.
-#define AROUND_THROUGH INV_PI
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {

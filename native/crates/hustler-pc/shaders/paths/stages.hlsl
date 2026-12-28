@@ -32,6 +32,7 @@ uint hitAt(uint i) { return i < PIXELS ? pathAt(i, gTick & 1u) : OFF_LIGHT + (i 
 // from the end on. (Should they meet there, one of two rays does without, for that frame.)
 #define GOES 0x80000000u
 #define APART 0x20000000u   // of one of these: "gSunApart"
+#define LEAFY 0x10000000u   // of one of these: it is at a leaf ("gLeaf")
 #define GLOSSED 0x40000000u // of one that goes on: it is at something that shines, and "hitAt" has how in place of the sun behind a leaf ("packGloss")
 uint heavies() { return min(world.Load(OFF_RAYS + 32u), RAYS); }
 uint goings() { return min(world.Load(OFF_RAYS + 20u), RAYS - heavies() + PIXELS); }
@@ -684,7 +685,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     float3 light = 0.0, through = 1.0, behind = 0.0, face = -s.way;
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
-    gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false;
+    gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = 0.0;
     gEye = s.from; gEyeWide = !gCoarse && (s.kind & 1u) ? s.spread : 0.0;
 #ifndef HEAVY
     if (!h.kind && h.prim) far = 5000.0;
@@ -712,7 +713,7 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     leaf = leaf && !goes;
     uint a = listed(OFF_RAYS + 16u, leaf), b = listed(OFF_RAYS + 20u, goes), sky = WaveActiveCountBits(missed), unused;
     if (leaf && a < PIXELS) world.Store(leafAt(a), i);
-    uint entry = i | GOES | (goes && gGloss.on ? GLOSSED | (gSunApart ? APART : 0u) : 0u);
+    uint entry = i | GOES | (goes && gLeaf > 0.0 ? LEAFY : 0u) | (goes && gGloss.on ? GLOSSED | (gSunApart ? APART : 0u) : 0u);
 #ifdef HEAVY
     if (goes) world.Store(goingAt(b), entry);
 #else
@@ -896,7 +897,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (rowOf(group, 0u) >= many) return;
 #endif
     loadLamps();
-    uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~(GLOSSED | APART)) ^ GOES;
+    uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~(GLOSSED | APART | LEAFY)) ^ GOES;
     if (i < RAYS)
     {
         uint2 ray = world.Load2(rayAt(i)), left = world.Load2(hitAt(i) + 8u);
@@ -906,6 +907,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         seedFor(ray, 0x60e50000u);
         if (entry & GLOSSED) { unpackGloss(left.x, -s.way); left.x = 0u; }
         gSunApart = (entry & APART) != 0u;
+        gLeaf = entry & LEAFY ? leafThin() : 0.0;
         gEye = s.from; gEyeWide = !(ray.x & OF_CELL) && (s.kind & 1u) ? s.spread : 0.0;
         float away; float3 face;
         float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.003, s.spread, away, face) * gGlaze;
