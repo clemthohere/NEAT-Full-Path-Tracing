@@ -1,0 +1,51 @@
+# The lamps' own fixtures in the way of their light, without path tracing: under the light tube of the snack shop at night a dark soft square lay left of the word
+# "Snack" (x 390 to 440, y 145 to 185 of 2560x1440), where nothing stands that could throw it. The world stands still, only the lamps differ. Two minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=lists  LARP_PC_RENDER_LOOK=scene  LARP_SCENE_END=quit
+#   tube-map    lamps' own things throw shadows unless the map says they do not, as it was: the square is there
+#   tube-own    as in play: they throw none where the lamp gets its walls from us. The square should be gone, all other shadows as in -map
+#   tube-wide   none for any lamp, and nothing within 35 cm of one counts, as for our own light. If only this is without the square, the map wants that lamp's shadows
+#   tube-none   lamps' rays hit nothing: no square, and light through walls
+#   room-...    the same in the motel's room at night: lampshades and the light they leave on walls and ceiling must be alike in -map and -own
+# The log names the lamps within 12 m of the camera ("lamp shadows: lamp at"), with their records.
+empty on
+go street -652.87 -182.82 2.39 0
+player hide
+clock 22:00
+set path_tracing off
+set wet 0
+weather sunny
+camera -662.3 -175.5 3.9 -12 42 50
+wait 20
+ready 60
+wait 4
+freeze on
+set lamp_housing map
+wait 5
+shot tube-map
+set lamp_housing own
+wait 5
+shot tube-own
+set lamp_housing wide
+wait 5
+shot tube-wide
+set lamp_housing own
+set lamp_rays off
+wait 5
+shot tube-none
+set lamp_rays on
+freeze off
+go motel -5362.524 3485.619 66.743 -
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 15
+ready 60
+wait 4
+freeze on
+set lamp_housing map
+wait 5
+shot room-map
+set lamp_housing own
+wait 5
+shot room-own
+set lamp_housing wide
+wait 5
+shot room-wide

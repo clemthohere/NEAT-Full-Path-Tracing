@@ -113,6 +113,7 @@ const BRIGHT_MASK: &str = "bright_mask";
 const CALM_MIRRORS: &str = "calm_mirrors";
 const RAW_SHADOWS: &str = "raw_shadows";
 const LAMP_RAYS: &str = "lamp_rays";
+const LAMP_HOUSING: &str = "lamp_housing";
 const CHECK: &str = "check";
 const STEADY_LIGHT: &str = "steady_light";
 const RAIN_VECTORS: &str = "rain_vectors";
@@ -709,6 +710,7 @@ impl Scene {
                                 CALM_MIRRORS => crate::render::rrdecode::try_calm_mirrors(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 LAMP_RAYS => crate::render::views::structures::try_out(&value),
+                                LAMP_HOUSING => crate::engine::lamp_shadows::try_out(&value),
                                 CHECK => crate::render::whole::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 RAIN_VECTORS => crate::render::drops::try_out(&value),
@@ -1459,6 +1461,7 @@ mod tests {
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == CHECK => crate::render::whole::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LAMP_RAYS => crate::render::views::structures::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == LAMP_HOUSING => crate::engine::lamp_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == RAIN_VECTORS => crate::render::drops::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == QUICKNESS => crate::render::rrdecode::try_quickness(value).err().map(|why| format!("{}: {why}", file.display())),
