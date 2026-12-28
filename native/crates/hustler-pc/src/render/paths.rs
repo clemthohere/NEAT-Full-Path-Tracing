@@ -243,7 +243,8 @@ const PARTS: [(&str, u32, bool, u32); 12] = [
     ("path_tinted", TINTED, false, 1),
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
-    ("path_glitter", 1 << 29, false, 1),
+    // (Neighbours share what their mirrors' ways found. Not for the player yet: it left thin broken lines of the pools of light on a wet road.)
+    ("path_glitter", 1 << 29, false, 0),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
     ("path_air", 1 << 28, false, 0),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
