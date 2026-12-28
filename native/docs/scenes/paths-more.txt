@@ -1,0 +1,70 @@
+# Places that have not stood beside the reference yet, for what still separates path traced light from a photo. Some nine minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The world stands still for each pair, so only the light differs: NAME as a player has it, NAME-truth the reference.
+#   river        noon: bushes in the shade before a sunlit terrace, palms against the light, a pool. Are the leaves in the shade as light and as green as in -truth?
+#   river-dusk   the same at 18:20: the sky's last light and the first lamps
+#   puddle       night, rain: half a street under water, lit shop windows on wet paving
+#   room-night   a motel room by the light of the street's lamps alone
+# Then `python native/tools/truth.py --folder FOLDER`.
+empty on
+player hide
+set path_tracing normal
+# (As the first place of a run a fall from the air begins before there is a world to fall to.)
+go street -652.87 -182.82 2.39 0
+clock 12:00
+weather sunny
+wait 5
+go river -300 -900 air:250 90
+camera near 0 0 4 -10 90 60
+wait 10
+ready 90
+wait 8
+freeze on
+wait 4
+shot river
+set path_reference on
+wait 45
+shot river-truth
+set path_reference off
+freeze off
+clock 18:20
+wait 15
+freeze on
+wait 4
+shot river-dusk
+set path_reference on
+wait 45
+shot river-dusk-truth
+set path_reference off
+freeze off
+go street -652.87 -182.82 2.39 0
+clock 22:00
+weather rain
+set wet 1
+camera -663 -173.7 3.9 -3 0
+wait 15
+ready 60
+wait 10
+freeze on
+wait 4
+shot puddle
+set path_reference on
+wait 45
+shot puddle-truth
+set path_reference off
+freeze off
+set wet 0
+weather sunny
+go room -5366.82 3487.82 65.85 119
+player hide
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 12
+ready 60
+freeze on
+wait 10
+shot room-night
+set path_reference on
+wait 60
+shot room-night-truth
+set path_reference off
+freeze off
