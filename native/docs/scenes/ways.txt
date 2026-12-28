@@ -1,7 +1,7 @@
 # The street of the test route by day with its people and cars, the camera still, while two ways take turns: what it brings that the engine computes
 # some passes beside its drawing. As in play, then drawn at full size, then with path tracing (the card is the limit in both of these). All of it from
 # one start, so a quick build will do. About five minutes.
-#   LARP_SCENE_END=quit  LARP_PC_BESIDE_SHARED=1  LARP_PC_TURNS=8+45:beside=off/usual
+#   LARP_SCENE_END=quit  LARP_PC_TURNS=8+45:beside=off/usual
 # No LARP_PC_RENDER_TIMES: the clocks make recording longer. What a frame of each took is in the log ("threads: <way>: ..."), added up since the start:
 # a part is what came between its "set" and the next one. The two pictures at the end of each part are one of each way.
 go street -652.87 -182.82 2.39 0

@@ -1,8 +1,8 @@
 //! What is compiled before play besides the engine's pipelines ([`super::prepare`]): programs of ours that take the driver, or Windows' compiler, long.
 //!
 //! They were made when they were first wanted. With a new build path traced light then came more than a minute after it was turned on, and once more after the
-//! picture got larger. Nothing of them is kept by us: Windows has what the driver made of them ([`super::driver::Place`]), and from there all of them are
-//! there within two seconds. So making them once, in a program from the same place, is all there is to do.
+//! picture got larger. Nothing of them is kept by us: the driver has them in its own file, and from there all of them are there within three seconds. So
+//! making them once, in a program from the same place, is all there is to do, as long as nobody deletes that file ([`super::prepare`]).
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 
 use super::compiled::Name;

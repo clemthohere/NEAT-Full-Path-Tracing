@@ -171,8 +171,8 @@ six frames after the last one went (frames that count, see below). It is card me
 * **When there is not enough**, Windows puts some of it away into ordinary memory, and what it put away stays there for a while after there is
   room again. It begins with what counts least, and by itself Direct3D counts only textures that are drawn to for more than the rest: structures
   for rays in a heap of ours went first, and the light then read them from there, at 3 frames a second. So those come above everything, the
-  engine's buffers beside the drawn textures (`card::stays`), and the textures of the files are the first to go. Every five seconds the
-  log says what lies on the card and beside it.
+  engine's buffers beside the drawn textures (`card::stays`), and the textures of the files are the first to go. Those are brought back
+  ("The files' textures"). Every five seconds the log says what lies on the card and beside it.
 * **The old pictures go before the new ones come.** After a change of some settings the engine gives up 2 GB of pictures and makes as much in one
   frame. A texture that is given up otherwise waits for six frames to pass; both sets were more than the card had, and who went through such
   settings quickly had one more with each, until there was no memory at all. The engine puts the new ones into the memory of the old ones: so when it
@@ -329,6 +329,15 @@ Memory comes in heaps of 64 MiB, dealt out in steps of 64 KiB; textures whose fi
 first heap with room is taken, so that the last ones run empty and go. When the card is short of memory, and when many heaps have holes, the textures that are
 left in the emptiest move together: each is copied into a new place, its slots change over, and the old one goes when the last list that read it
 is done. (A trip into the rain went 824 MB over the card's memory before, 52 MB with it.)
+
+**What Windows moved out comes back** (`strayed.rs`; from Darner by TrustNo1, by way of Tequila 0.8.1). When the card's memory is not enough, Windows puts these textures
+into ordinary memory first, and may leave them there when there is room again. DXGI counts them as if they lay on the card still; the counter of Task Manager
+(`GPU Process Memory`, `Shared Usage`) does not. When that has 192 MiB more than DXGI says lies beside the card, and 384 MiB have been free for ten seconds, all heaps
+from before then are emptied into new ones, the oldest first and one of each kind at a time. With less than 64 MiB free it stops, and goes on when there is room again.
+What is outside after that is something else, and no reason to do it once more. The counter is asked for every three seconds, on a thread of its own, and only while
+the card's memory is short and for two minutes after: on a card with room for everything never. The log's line of the frames and the figures in the corner say how
+much is outside. No card of 8 to 12 GB has shown yet what it brings. `LARP_PC_RENDER_FETCH_BACK=1024` acts as if 1,024 MiB were outside, once, so any card shows that the
+move does no harm; `=0` leaves everything where it is.
 
 **Nobody hands a slot what it is to show.** A slot hears "look again" and looks itself, under its own lock (`Shows::arrived`, `awaited`: they get a
 function to ask, not an answer). Two threads that each carry an answer of their own time to a slot may arrive in the wrong order: the older one stood
@@ -601,9 +610,15 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * So are the programs of ours that take the driver long (`ours.rs`): those of path traced light for both sizes of its buffer, and Ray Reconstruction's guides and
     mask, which Windows' compiler needs 10 seconds each for besides. Made when they were first wanted, they came 76 seconds after the light was turned on, for each
     size once, with every build that had changed them. What names them is all that the driver is given: code, root signature and flags. These names stand
-    among the finished ones (`finished-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
+    in a file beside that of the finished ones (`ours-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
     build that changes them has the step run once more, also with the same pack. They go first, no more than four at a time beside the engine's, as many as
-    in play: how much memory the driver takes for the long ones nobody has measured yet. At the end the log says which took longest, and how much memory the process had at the most.
+    in play. At the end the log says which took longest, and how much memory the process had at the most: 9.2 GB with six of the largest made, and nothing else to do.
+    One that took more than a tenth of what it costs was compiled, and counts as finished only when the next process has it from disk (`from_disk`). On the PC a game
+    waited 35 to 43 seconds for path traced light behind a step that had just compiled all of it, and 3 seconds in the start after that. The step itself had thrown
+    it away: these programs lie in the driver's own file and not in Windows', and that was deleted at the end (below). 30 of 37 were not there for the second process
+    either. So with more than 2000 of the engine's to compile (`MANY`) these are left to a process of their own: the engine's, their other halves, these, and these
+    from disk, and nothing is deleted once they are made. "Compile Pipelines" does the same. In play the log names each that takes
+    longer than five seconds (reading the largest four at once takes up to three).
     Compiled is what this card runs: the shading by the card's own order or by the compute programs, not both, and what tells the log what light meets
     (`LARP_PATH_ASK`) only where that or a scene is set.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back
@@ -631,7 +646,8 @@ The driver keeps something of its own besides, in files that belong to the path 
 to compile itself, and reads it whole. With one of 4 GB, which is what compiling everything once left, the game stood still for 2.3 seconds in the
 middle of play and had 3.6 GB less memory from then on; and it is of no use to us, as the table says. Hence:
 
-* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there;
+* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there (not where they have programs
+  of ours, which lie nowhere else: 270 MiB for all of path traced light);
 * at every start the driver gets a small program to compile that it cannot know (`driver::wake`), so what it loads and opens, it does then.
 
 `LARP_PC_RENDER_KEEP=0` does without all of this.
@@ -892,6 +908,13 @@ the mask stays, and what is told there goes over to anything else by a 32nd a pi
 let go any more, and the paint that is told changes by 0.001 at the most where it was 0.12. A place that moves loses the memory, 16 pictures for each pixel, so
 nothing trails by more than two or three; so does a light that has gone out, as soon as a picture shows it dark, and everything with a cut of the camera or a
 reset. `set rr_inputs beside` tells nothing at all of the surfaces there, as another way to the same end.
+
+That held it at the first of four places of the camera and not at the others, some centimetres beside: 5 of 8 films broke up there, with every second picture half as
+red as the one before it, and those that told nothing of the surfaces as badly. So it is the light itself: where a letter lies badly on the pixels, pictures with a
+part of it and pictures without take turns, and Ray Reconstruction follows. Where the place is remembered and nothing moves, the light it is given is now the mean of a
+round of shifts (`steady_light`, a 32nd of each new picture; what it was given last is still in the output). On the drawn sign the letters' red was off by all of it
+from one picture to the next, and is by 2 in 100. Boards on which words run in dots are left alone: around them more than half of what could glow does not
+(`Beside::steady`). `set rr_inputs mean` leaves this out.
 
 ### The sky after the clock has jumped
 
@@ -1194,15 +1217,15 @@ came from, and a cache of light by place.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
 - **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
   than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
-  darkens the sky that mirrors see by it, never the other way: at night the haze is lit by the lamps around, not everywhere. The light that comes down on all
-  else is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), and it comes from
-  above three times as much as from over the horizon, as on any overcast day. With what is seen in its place, walls had half the light they should have in rain by
-  day, less under a roof, and shade in fog was blue as the clear sky overhead. With the sky as it is, walls and doors had twice as much, the ground was right, and
-  the engine's exposure made all of the picture darker for it (`docs/scenes/rain14.txt`). Near by, mirrored haze is as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps
-  glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their
-  rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` the sky low down without the haze before it and as mirrors
-  see it, `sky_high` the sky overhead and what of its light comes down. `docs/scenes/fog.txt` shows fog by day, at dawn and at night, `rain-and-fog.txt` rain and a
-  hurricane by day.
+  darkens the sky that mirrors see by it, never the other way: at night the haze is lit by the lamps around, not everywhere. The light that comes down on all else
+  is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), and it comes from
+  above: over the horizon there is only haze, and walls get as much from there as is seen there. With what is seen in its place, walls had half the light they
+  should have in rain by day, less under a roof, and shade in fog was blue as the clear sky overhead. With as much from low down as from above, walls and doors
+  had twice as much, the ground was right, and the engine's exposure made all of the picture darker for it (`docs/scenes/rain14.txt`). Near by, mirrored haze is
+  as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four
+  fifths of what the last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is
+  that light (0: nothing dense enough was seen), `sky_low` the sky low down without the haze before it and as mirrors see it, `sky_high` the sky overhead and what
+  of its light comes down. `docs/scenes/fog.txt` shows fog by day, at dawn and at night, `rain-and-fog.txt` rain and a hurricane by day.
 - **What mirrors show** is mostly in the picture too, and that knows best how it looks: lamps whose glass their own bulb lights, windows of rooms far away, every
   material whose glow is not known to `colour.hlsli`. On a wet road at night these are nearly all there is to see, and they were missing. The decode for Ray
   Reconstruction keeps what the denoiser is given (`remember`); a mirror's ray says what it met and how far that is, and `shownThen` (`path.hlsl`) takes the light
@@ -1573,9 +1596,12 @@ What this brought: the frames of a still camera follow each other within 0.1 ms 
 Computing beside the graphics needs a second context for the thread that records it, and the engine has places for twelve in all. With its own five recording
 threads that fits. In five frozen views of the city at 4K it took 0.9 to 1.4 ms off a frame (24.6 to 28.1 ms). On a drive at 1440p it brought 54.9 frames a
 second instead of 53.1, but the slowest came later (99 of 100 within 26.4 ms instead of 24.7): five threads are done with recording after 15 ms, eight after
-10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`, `LARP_PC_BESIDE_SHARED=1`); the log says which jobs have
+10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`), and do; the log says which jobs have
 one, whether they asked for it and used it, and how long jobs waited for one. A job without one still has its turn on the engine's compute queue, which takes
 the lists strictly by the jobs' numbers, and has to hand it on; that was missing at first, and the engine stood still a few frames into the world.
+
+By turns in one start at a noon street (`docs/scenes/ways.txt`), a frame took 20.6 ms in place of 21.3 in 2560x1440 with DLSS at Quality, 36.5 in place of 38.1
+drawn at full size, and 34.3 in place of 35.8 with path tracing; over all of it, 99 of 100 came within 41.9 ms in place of 44.2.
 
 ## Present
 
@@ -1754,8 +1780,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WRITTEN=0` | the buffers of the rays' scene are copied whole, not only what the engine wrote of them (`written.rs`) |
 | `LARP_PC_DECAL_TILES=0` | the translation of the program that sorts tiles for decals, which takes a tile of two objects for one on a card with waves of 32 (`render/decal_tiles.rs`) |
 | `LARP_PC_RAY_SCENE_AHEAD=0`, `=turns` | the engine's step that goes through what rays can hit waits for each thing's memory (`engine/ray_scene.rs`); in every second frame only, and the log tells both apart |
-| `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`); only with `LARP_SUBRENDER_WORKERS=5` or `LARP_PC_BESIDE_SHARED=1` (`engine/beside.rs`) |
-| `LARP_PC_BESIDE_SHARED=1` | with more than five recording threads: they share contexts for the compute queues, so that passes are computed beside the drawing there too (`engine/beside_shared.rs`) |
+| `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`) (`engine/beside.rs`) |
+| `LARP_PC_BESIDE_SHARED=0` | with more than five recording threads none of the engine's passes are computed beside its drawing; else those threads share contexts for the compute queues (`engine/beside_shared.rs`) |
 | `LARP_PC_JOB_WORKERS=8x8` | how many workers the engine's two pools have, 8 and 5 of its own (`engine/jobs.rs`) |
 | `LARP_PC_CHIPS=any` | on a processor of two chips the threads go wherever Windows has room, as before; else the update thread and the workers have the second chip once the world is drawn, and all others the first. `one`, `two` (the other way round) and `swapped` (the default where each chip has 16 threads) name a place (`engine/turns.rs`) |
 | `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=8x8`, `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
@@ -1787,6 +1813,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
+| `LARP_PC_RENDER_FETCH_BACK=0` | textures that Windows moved out of the card's memory stay outside; `=<MiB>`: as if so many had been, once |
 | `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `LARP_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
 | `LARP_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |

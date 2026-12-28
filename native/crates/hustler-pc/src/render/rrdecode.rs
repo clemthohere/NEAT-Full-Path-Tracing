@@ -286,10 +286,12 @@ const ROUGHNESS: u32 = 1 << 7;
 pub(crate) const GLOW: u32 = 1 << 8;
 /// All that is known of the surfaces around what glows.
 const BESIDE: u32 = 1 << 9;
+/// That the light of narrow things that glow is the mean of a round of shifts: it is given as each picture has it.
+const MEAN: u32 = 1 << 10;
 
 /// The shader's words for these: `LAYER_NO_GUIDES` and those behind it.
 fn not_told() -> u32 {
-    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS, BESIDE].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
+    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS, BESIDE, MEAN].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
 }
 static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
 
@@ -298,7 +300,7 @@ pub(crate) fn left_out(what: u32) -> bool {
 }
 
 /// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers`, `glow` and `guides`, or of the last only `albedo`, `specular`,
-/// `normals` or `roughness`, or all of them around what glows (`beside`), with commas.
+/// `normals` or `roughness`, or all of them around what glows (`beside`), or the mean of its light (`mean`), with commas.
 pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
     let mut without = 0;
     for word in value.split(',').map(str::trim) {
@@ -310,11 +312,12 @@ pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
             "glow" => GLOW,
             "guides" => GUIDES,
             "beside" => BESIDE,
+            "mean" => MEAN,
             "albedo" => ALBEDO,
             "specular" => SPECULAR,
             "normals" => NORMALS,
             "roughness" => ROUGHNESS,
-            _ => return Err("it is all, or what is kept back: distances, motion, layers, glow, beside, guides, albedo, specular, normals, roughness, with commas between".into()),
+            _ => return Err("it is all, or what is kept back: distances, motion, layers, glow, beside, mean, guides, albedo, specular, normals, roughness, with commas between".into()),
         };
     }
     LEFT_OUT.store(without, Relaxed);
@@ -1130,8 +1133,8 @@ mod tests {
             [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0; 4]],
             [[1.2, 0.0, 0.0, 0.0], [0.0, 1.2, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
         ];
-        // How quickly the denoiser is to follow the picture, a pixel each, and the paint it is told of.
-        let picture = |n: usize, lit: bool, anew: bool| -> [Vec<f32>; 2] {
+        // How quickly the denoiser is to follow the picture, a pixel each, the paint it is told of, and the light it gets.
+        let picture = |n: usize, lit: bool, anew: bool| -> [Vec<f32>; 3] {
             for ((into, format), bytes) in inputs.iter().zip(FORMATS).zip(sign(n, lit)) {
                 put(&gpu, into, format, &bytes);
             }
@@ -1145,16 +1148,21 @@ mod tests {
                 record(list, &gpu.device, [input(0), input(1), input(2)], &outputs, depth, extra, input(4), None, ROUND as u32, anew, [10000.0, 0.15], true, &camera, None).unwrap();
                 turns(false);
             });
-            [read(&gpu, &outputs.quick, DXGI_FORMAT_R16_FLOAT, 1), read(&gpu, &outputs.albedo, DXGI_FORMAT_R16G16B16A16_FLOAT, 4)]
+            let four = |of| read(&gpu, of, DXGI_FORMAT_R16G16B16A16_FLOAT, 4);
+            [read(&gpu, &outputs.quick, DXGI_FORMAT_R16_FLOAT, 1), four(&outputs.albedo), four(&outputs.colour)]
         };
         let ever: Vec<usize> = (0..SIDE * SIDE).filter(|i| (0..ROUND).any(|n| of_a_letter(n, i % SIDE, i / SIDE))).collect();
         let rarely = ever.iter().filter(|&&i| (0..ROUND).filter(|&n| of_a_letter(n, i % SIDE, i / SIDE)).count() < ROUND / 4);
         assert!(ever.len() > 20 && rarely.count() > 5);
         // For a round it gets to know them; from then on nothing changes where they are, whether a picture has them or not.
         let mut last: Option<Vec<f32>> = None;
+        // (How red the letters are in all of a picture: 0.09 where one is.)
+        let red = |light: &[f32]| ever.iter().map(|&i| light[4 * i]).sum::<f32>();
+        let mut reds = Vec::new();
         for n in 0..5 * ROUND / 2 {
-            let [quick, paint] = picture(n, true, n == 0);
-            assert!(quick.iter().chain(&paint).all(|v| v.is_finite()));
+            let [quick, paint, light] = picture(n, true, n == 0);
+            assert!(quick.iter().chain(&paint).chain(&light).all(|v| v.is_finite()));
+            reds.push(red(&light));
             if n > ROUND {
                 let follows: Vec<_> = ever.iter().filter(|&&i| quick[i] > -0.99).map(|i| (i % SIDE, i / SIDE, quick[*i])).collect();
                 assert!(follows.is_empty(), "picture {n}: the denoiser is to follow the picture at {follows:?}");
@@ -1166,12 +1174,21 @@ mod tests {
             assert!(quick[SIDE * SIDE - 1] == 0.0, "nothing glows in the corner");
             last = Some(paint);
         }
+        // Each picture has as much of the letters as the others by then, and that is what they have on average.
+        let had: Vec<f32> = (0..ROUND).map(|n| red(&sign(n, true)[4].chunks(2).map(|v| half(u16::from_le_bytes([v[0], v[1]]))).collect::<Vec<_>>())).collect();
+        let (mean, settled) = (had.iter().sum::<f32>() / ROUND as f32, &reds[2 * ROUND..]);
+        let given = settled.iter().sum::<f32>() / settled.len() as f32;
+        let spread = |of: &[f32], mean: f32| of.iter().fold(0.0, |most: f32, v| most.max((v / mean - 1.0).abs()));
+        println!("red of the letters: {mean} on average and off by {} at the most, given: {given} and {}", spread(&had, mean), spread(settled, given));
+        assert!(spread(settled, given) < 0.05 && spread(&had, mean) > 0.5 && (0.7..1.15).contains(&(given / mean)), "{settled:?} of {mean}");
         // Out: most is let go with the first picture that has a dark letter there, and the last of it a round later. And of another view nothing is
         // remembered from its first picture on.
-        let held = |[quick, _]: &[Vec<f32>; 2]| quick.iter().filter(|&&q| q != 0.0).count();
+        let held = |[quick, ..]: &[Vec<f32>; 3]| quick.iter().filter(|&&q| q != 0.0).count();
         let whole = held(&picture(5 * ROUND / 2, true, false));
         let out: Vec<usize> = (0..ROUND + 3).map(|n| held(&picture(5 * ROUND / 2 + 1 + n, false, false))).collect();
         assert!(out[7] < whole / 4 && out[ROUND + 2] == 0, "{out:?} of {whole}");
+        let dark = red(&picture(7, false, false)[2]);
+        assert!(dark < 0.1 * mean, "{dark} of {mean} is still there");
         picture(0, true, false);
         assert!(picture(1, false, true)[0].iter().all(|&q| q == 0.0));
     }
@@ -1253,6 +1270,7 @@ mod tests {
         assert!(try_inputs("albedo,roughness").is_ok() && not_told() == 0x240 && try_inputs("guides").is_ok() && not_told() == 32);
         assert!(try_inputs("glow").is_ok() && not_told() == 0 && left_out(GLOW));
         assert!(try_inputs("beside").is_ok() && not_told() == 1024 && !left_out(GLOW));
+        assert!(try_inputs("mean").is_ok() && not_told() == 2048 && !left_out(GLOW));
         assert!(try_inputs("some").is_err() && try_inputs("all").is_ok() && !left_out(!0));
     }
 

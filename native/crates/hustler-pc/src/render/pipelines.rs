@@ -552,11 +552,6 @@ impl Pipelines {
         self
     }
 
-    /// What was given to [`Self::finishing`].
-    pub(super) fn finished(&self) -> Option<&Finished> {
-        self.shared.finished.get()
-    }
-
     /// Those on this list are not made: they fail, and what draws with them is left out.
     pub(super) fn without(self, broken: Option<Broken>) -> Self {
         if let Some(broken) = broken {

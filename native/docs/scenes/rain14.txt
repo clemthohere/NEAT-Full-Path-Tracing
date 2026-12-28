@@ -4,10 +4,12 @@
 # The world stands still for each set, so only the light differs. NAME-off without path tracing, NAME with it, NAME-truth the reference after 40 seconds.
 #   dry          overcast and dry: the haze takes no part in it
 #   rain, storm  plain rain, then a hurricane
-# Measure wall, door frame and paving against the sky half way up of the same picture, for the exposure differs. Without path tracing the first run had for wall,
-# door and paving 0.51, 0.14 and 0.37 in rain, 0.88, 0.32 and 0.61 in the storm. With it wall and door may have 1.4 times that, as in the shade on a dry day: rays
-# find what the engine's probes miss. And the red hand of the walking signal, which makes its own light, must be as light in both: then the exposure is the same.
-# The log's sky_high has the sky's light overhead and what comes down of it: 0.9 to 1 of it in rain, about 0.6 in the storm, all of it when dry.
+# Measure wall, door frame and paving against the sky half way up of the same picture, for the exposure differs. Without path tracing wall, door and paving have
+# 0.51, 0.13 and 0.34 to 0.37 in rain, 0.74 to 0.88, 0.31 and 0.50 to 0.61 in the storm. In version 14 the wall has 0.92 and 1.20 with it, the door 0.29 and 0.43:
+# good is less than 1.4 times what is there without, as in the shade on a dry day, and nothing darker than without. The paving is right and is to stay so. The red
+# hand of the walking signal, which makes its own light, must be as light in both: then the exposure is the same (1.18 and 1.25 times in version 14).
+# The log's sky_high has the sky's light overhead and what comes down of it: some 1.3 times it in rain (for less comes from low down), 0.9 in the storm, all of it
+# when dry.
 # Then `python native/tools/truth.py --folder FOLDER`.
 empty on
 player hide

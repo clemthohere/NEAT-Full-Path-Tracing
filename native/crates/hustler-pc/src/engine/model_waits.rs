@@ -2,15 +2,20 @@
 //!
 //! The engine sets a new model aside while it has an addition that names another model, until that one is there: it says to whoever looks such a model up
 //! that there is none, and nothing is made of it. Once a frame it asks each of them whether it may go ([`MAY_GO`]). At the first such question the other
-//! model is asked for, and never again: if that comes to nothing, the first one stays aside for as long as anything wants it. In two of seven starts
-//! the motel's rooms had no nightstands because of that, though what lay on them was there, until the player had been far away.
+//! model is asked for, and never again. If the engine does not have that yet, it asks for the one file it knows to describe it, and then waits for that
+//! file, even when the model has long come with another one. A place of the map has its things made once, when it comes near, and leaves out those whose
+//! model is aside at that moment: they are missing until the player has been far away. In 2 of 16 starts the motel's rooms had no nightstands because of
+//! that, though what lay on them was there. (The other model was there 0.4 seconds before the first room, its file a second after the last.)
 //!
-//! `LARP_MODEL_WAITS=1`: what was asked for and has not come within ten seconds is given back, which is what the engine does when it needs it no more.
-//! Half a second later, when nothing is left of it, the engine's own question asks anew. It is given twice the time then, and so on up to 80 seconds, for a
-//! file that is only slow must not begin anew for ever. If the other model is there and only the answer is not, one second is enough. This goes for
-//! every model that waits, whichever it is. The log says which one waited, for which, and what the engine has of that.
+//! So a model may go as soon as the one it names is there, whichever file that came with ([`may_go`]), and what anybody else asked for is there then
+//! too ([`has_come`]). That is what the engine does itself when the other one comes first.
 //!
-//! `LARP_MODEL_WAITS=tell` only says so. Without either the engine's own is left as it is.
+//! What has not come at all within ten seconds is given back, which is what the engine does when it needs it no more. Half a second later, when nothing
+//! is left of it, the engine's own question asks anew. It is given twice the time then, and so on up to 80 seconds, for a file that is only slow must not
+//! begin anew for ever.
+//!
+//! This goes for every model that waits, whichever it is. The log says which one waited, for which, and what the engine has of that. With
+//! `LARP_MODEL_WAITS=tell` it only says so, and with `0` the engine's own is left as it is.
 //!
 //! The time is the engine's clock, which stands still while the game is paused.
 //!
@@ -27,6 +32,13 @@ const MAY_GO: (usize, &[u8]) = (0x6E_2EB0, &[0x48, 0x83, 0xEC, 0x28, 0x8B, 0x15,
 /// `(addition)`: whether what it names is there. Asks for that if nobody has. (If the engine knows neither the other one nor a file that describes it, it
 /// stops there at a breakpoint.)
 const IS_THERE: (usize, &[u8]) = (0x6E_2ED0, &[0x56, 0x48, 0x83, 0xEC, 0x20]);
+/// Where the engine goes through all it was asked for and has not got yet, once a frame, right after those that are set aside: it asks [`LOADED_BY`] of
+/// the file of each. If that is loaded it looks the model up, and if it finds it, counts it up, says that it is there and gives the file back.
+const HAS_COME: (usize, &[u8; 5]) = (0x258_B081, &[0xE8, 0x8A, 0xFB, 0x8E, 0x02]);
+/// `(file)`: whether what stands there for a file is one that is loaded.
+const LOADED_BY: usize = 0x4E7_AC10;
+/// What was asked for begins with the model's name, and its file stands so many bytes behind that.
+const ITS_FILE: usize = 0xC;
 /// The number of the kind of addition that sets a model aside, and `(description + 0x10, kind)`: the one of that kind.
 const KIND: usize = 0x999_E6CC;
 const ADDITION: usize = 0x4E8_F430;
@@ -56,7 +68,7 @@ const NAME: usize = 0x60;
 const OTHER: usize = 0x38;
 const ASKED: usize = 0x48;
 
-/// So long it waits (ms) before it asks again, each time twice as long, so many times. And if the other one is there.
+/// So long it waits (ms) before it asks again, each time twice as long, so many times. And before it says so if the other one is there.
 const PATIENCE: u32 = 10_000;
 const DOUBLED: u32 = 3;
 const THERE: u32 = 1_000;
@@ -134,8 +146,9 @@ impl Book {
         }
     }
 
-    fn gone(&mut self, at: usize) {
-        self.all().remove(&at);
+    /// It may go. How long it has waited.
+    fn gone(&mut self, at: usize, now: u32) -> u32 {
+        self.all().remove(&at).map_or(0, |wait| now.wrapping_sub(wait.first))
     }
 }
 
@@ -257,13 +270,22 @@ extern "system" fn may_go(description: usize) -> u8 {
         }
         let yes = std::mem::transmute::<usize, extern "system" fn(usize) -> u8>(base + IS_THERE.0)(addition);
         if yes != 0 {
-            book.gone(description);
+            book.gone(description, now);
             return yes;
         }
         // (The engine asks for nothing until it has begun.)
-        if get::<u64>(addition + ASKED) != 0
-            && let Some((waited, times)) = book.late(description, names, now, || is_known(base, names[1], false))
-        {
+        if get::<u64>(addition + ASKED) == 0 {
+            return 0;
+        }
+        if mends && is_known(base, names[1], false) {
+            let waited = book.gone(description, now);
+            if waited != 0 && LINES.fetch_add(1, Relaxed) < TOLD {
+                let [model, other] = names;
+                tracing::info!("the engine: the model {model:016x} may go after {waited} ms: {other:016x} is there, though not by the file it was asked of");
+            }
+            return 1;
+        }
+        if let Some((waited, times)) = book.late(description, names, now, || is_known(base, names[1], false)) {
             if mends {
                 std::mem::transmute::<usize, extern "system" fn(usize) -> u64>(base + GIVE_BACK)(addition + ASKED);
                 put(addition + ASKED, 0u64);
@@ -275,10 +297,23 @@ extern "system" fn may_go(description: usize) -> u8 {
     }
 }
 
+/// In the place of the call at [`HAS_COME`]: also yes if the model is there and its file is not.
+extern "system" fn has_come(file: usize) -> u8 {
+    let base = BASE.load(Relaxed);
+    // SAFETY: the engine's function with what it was called with, which stands in what somebody asked for, and that one's lock is held.
+    unsafe {
+        match std::mem::transmute::<usize, extern "system" fn(usize) -> u8>(base + LOADED_BY)(file) {
+            0 => is_known(base, get(file - ITS_FILE), false).into(),
+            yes => yes,
+        }
+    }
+}
+
+static LINES: AtomicUsize = AtomicUsize::new(0);
+
 /// # Safety
 /// As [`described_by`].
 unsafe fn tell(base: usize, [model, other]: Names, waited: u32, times: u32, mends: bool) {
-    static LINES: AtomicUsize = AtomicUsize::new(0);
     if LINES.fetch_add(1, Relaxed) >= TOLD {
         return;
     }
@@ -298,20 +333,23 @@ unsafe fn tell(base: usize, [model, other]: Names, waited: u32, times: u32, mend
 pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     let mends = match std::env::var("LARP_MODEL_WAITS") {
         Ok(tell) if tell.trim().eq_ignore_ascii_case("tell") => false,
-        _ if larp_core::switch::on("LARP_MODEL_WAITS") => true,
+        _ if super::on_unless_off("LARP_MODEL_WAITS") => true,
         _ => return Ok(()),
     };
     // SAFETY: by contract.
     unsafe {
-        if let Err(why) = super::seen(base, &[MAY_GO, IS_THERE]) {
-            tracing::warn!("the engine: a model that waits for another one asks for it only once: {why}");
+        if let Err(why) = super::seen(base, &[MAY_GO, IS_THERE, (HAS_COME.0, HAS_COME.1)]) {
+            tracing::warn!("the engine: a model that waits for another one waits for its file, and asks for it only once: {why}");
             return Ok(());
         }
         BASE.store(base, Relaxed);
         MENDS.store(mends, Relaxed);
         larp_loader::replace(base + MAY_GO.0, MAY_GO.1, may_go as *const () as usize).map_err(|e| format!("the engine: models that wait: {e}"))?;
+        if mends {
+            larp_loader::call_site(base + HAS_COME.0, HAS_COME.1, has_come as *const () as usize).map_err(|e| format!("the engine: models that wait: {e}"))?;
+        }
     }
-    let does = if mends { "asks for it again when it does not come" } else { "is told about when it does not come" };
+    let does = if mends { "goes as soon as that is there, and asks for it again when it does not come" } else { "is told about when it does not come" };
     tracing::info!("the engine: a model that waits for another one {does} (LARP_MODEL_WAITS)");
     Ok(())
 }
@@ -369,8 +407,9 @@ mod tests {
         assert!(book.may_ask(AT, NAMES, false, 0));
         assert_eq!(book.late(AT, NAMES, 0, || false), None);
         assert_eq!(book.late(AT, NAMES, PATIENCE - 1, || false), None);
-        book.gone(AT);
+        assert_eq!(book.gone(AT, PATIENCE), PATIENCE);
         assert!(book.all().is_empty());
+        assert_eq!(book.gone(AT, PATIENCE), 0);
     }
 
     #[test]
@@ -406,6 +445,7 @@ mod tests {
         static ADDED: AtomicUsize = AtomicUsize::new(0);
         static COMES: AtomicBool = AtomicBool::new(false);
         static DESCRIBED: AtomicBool = AtomicBool::new(true);
+        static KNOWN: AtomicBool = AtomicBool::new(false);
         fn note(what: &'static str, a: u64) {
             CALLS.lock().unwrap().push((what, a));
         }
@@ -428,8 +468,18 @@ mod tests {
             note("give back", unsafe { get(asked) });
             0
         }
-        extern "system" fn look_up(_: u64, _: *mut u32, _: u8) -> u64 {
-            0
+        extern "system" fn look_up(model: u64, place: *mut u32, _: u8) -> u64 {
+            assert_eq!(model, 0xB);
+            if !KNOWN.load(Relaxed) {
+                return 0;
+            }
+            // SAFETY: the caller's word.
+            unsafe { *place = 9 };
+            1
+        }
+        extern "system" fn loaded_by(file: *const u32) -> u8 {
+            // SAFETY: as above.
+            (unsafe { *file } == 0x1000_0007).into()
         }
         extern "system" fn described_by(place: *mut u32, model: u64) -> u64 {
             assert_eq!(model, 0xB);
@@ -455,6 +505,7 @@ mod tests {
             (DESCRIBED_BY, described_by as *const () as usize),
             (NUMBER, number as *const () as usize),
             (LOADED, loaded as *const () as usize),
+            (LOADED_BY, loaded_by as *const () as usize),
         ] {
             image.put(rva, &[&[0xFF, 0x25, 0, 0, 0, 0][..], &stand_in.to_le_bytes()].concat());
         }
@@ -499,9 +550,21 @@ mod tests {
         assert_eq!(ask_at(10_500, true), (0, vec![]));
         DESCRIBED.store(true, Relaxed);
         assert_eq!(ask_at(10_516, true), (0, vec![("ask", 0xB)]));
-        // Only told: nothing is given back.
+        // Only told: nothing is given back, and it does not go before the engine says so.
         assert_eq!(ask_at(99_000, false), (0, vec![]));
+        // What somebody asked for: there once its file is loaded, or the model has come with another one.
+        let asked_for = image.base + 0x10_0280;
+        image.put(0x10_0280, &0xBu64.to_le_bytes());
+        for (file, known, there) in [(0x1000_0006u32, false, 0), (0x1000_0007, false, 1), (0x1000_0006, true, 1)] {
+            image.put(0x10_0280 + ITS_FILE, &file.to_le_bytes());
+            KNOWN.store(known, Relaxed);
+            assert_eq!(has_come(asked_for + ITS_FILE), there);
+        }
+        // The other one is there now. The engine waits for its file, and we do not.
+        assert_eq!(ask_at(99_016, false), (0, vec![]));
+        assert_eq!(ask_at(99_032, true), (1, vec![]));
+        assert!(BOOK.lock().unwrap().all().is_empty());
         COMES.store(true, Relaxed);
-        assert_eq!(ask_at(99_016, true), (1, vec![]));
+        assert_eq!(ask_at(99_048, true), (1, vec![]));
     }
 }

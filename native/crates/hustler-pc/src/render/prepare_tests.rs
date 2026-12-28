@@ -105,6 +105,42 @@ fn a_second_process_goes_on_where_the_first_one_ended() {
     assert_eq!(Far { work: 3_000_000, done: 1_500_000, ..first }.behind(long).done, 2_000_000_000);
 }
 
+/// Ours and many of the engine's are not compiled in one process, for what the driver keeps of those goes, and all that lies beside it.
+#[test]
+fn ours_wait_for_a_process_behind_which_nothing_is_deleted() {
+    let sheet = |ours| {
+        let sheet = Shared::new().unwrap();
+        sheet.ours.store(ours, Release);
+        sheet
+    };
+    assert_eq!([(true, 0), (true, MANY), (true, MANY + 1), (false, 99_000)].map(|(any, missing)| sheet(0).ours_go(any, missing)), [HERE, HERE, LATER, NONE]);
+    // One that goes on behind a crash finds less missing, and the driver's file is the same.
+    let first = sheet(0);
+    assert_eq!([90_000, 10].map(|missing| first.ours_go(true, missing)), [LATER, LATER]);
+    assert_eq!(sheet(HERE).ours_go(true, 90_000), HERE, "whoever started it wants them now");
+
+    // What each process says (whole, something made from nothing, ours left), and whether it was told to make ours.
+    let runs = |says: &[(bool, bool, bool)]| {
+        let mut told = Vec::new();
+        let came = one_after_another(&mut |ours| {
+            let (whole, halves, later) = says[told.len()];
+            told.push(ours);
+            Ok(Came { far: Far::default(), whole, halves, later, names: Vec::new() })
+        });
+        (told, came.unwrap().whole)
+    };
+    let (nothing, made, left) = ((true, false, false), (true, true, false), (true, false, true));
+    assert_eq!(runs(&[nothing]), (vec![false], true));
+    assert_eq!(runs(&[made, nothing]), (vec![false; 2], true));
+    // (What never stays is not made for ever.)
+    assert_eq!(runs(&[made, made]), (vec![false; 2], true));
+    // Everything anew: the engine's, its other halves, ours, and ours from disk.
+    assert_eq!(runs(&[(true, true, true), left, made, nothing]), (vec![false, false, true, true], true));
+    assert_eq!(runs(&[left, made, nothing]), (vec![false; 3], true));
+    // The player quit.
+    assert_eq!(runs(&[(false, true, true)]), (vec![false], false));
+}
+
 #[test]
 fn how_long_it_takes_follows_the_last_half_minute() {
     let (mut speed, began) = (Speed::default(), Instant::now());
@@ -171,7 +207,11 @@ fn only_so_many_are_at_the_first_row_and_the_others_at_the_next() {
 fn of_ours_what_is_not_finished_is_made_the_longest_first() {
     let one = |name: Name, work: u32, lacks: bool| Ours { what: name.to_string(), name, work, lacks, make: Box::new(|| Ok(())) };
     let ours = [one(1, 5, false), one(2, 90, false), one(3, 40, true), one(4, 60, false)];
-    let turn = |finished: &[Name]| ours_in_turn(&ours, &|name| finished.contains(&name)).iter().map(|one| one.name).collect::<Vec<_>>();
+    let turn = |finished: &[Name]| {
+        let mut turn: Vec<_> = ours.iter().collect();
+        ours_in_turn(&mut turn, &|name| finished.contains(&name));
+        turn.iter().map(|one| one.name).collect::<Vec<_>>()
+    };
     assert_eq!(turn(&[]), [2, 4, 3, 1]);
     // (What the third needs of somebody else than the driver is gone.)
     assert_eq!(turn(&[2, 3]), [4, 3, 1]);
@@ -205,6 +245,12 @@ fn what_is_wanted_most_goes_first_and_the_same_programs_not_at_once() {
     assert_eq!(in_turn(&wanted, &some, &work), [(6, 60), (5, 11), (7, AGAIN)]);
 }
 
+/// The largest of ours takes the driver a minute or two and is there within a second when it is on disk; a small one is there at once either way.
+#[test]
+fn one_of_ours_is_finished_when_it_came_from_disk() {
+    assert_eq!([(400, 57_000), (43_000, 57_000), (90, 300), (300, 300)].map(|(ms, work)| from_disk(ms, work)), [true, false, true, false]);
+}
+
 /// Some pipelines of the engine's own list, as a list of its own.
 fn some_of(list: &Path, every: usize, most: usize, to: &Path) -> usize {
     let have = std::fs::read(list).unwrap();
@@ -234,8 +280,8 @@ fn another_process_compiles_what_is_missing() {
     if let Some(folder) = std::env::var_os(OTHER).map(PathBuf::from) {
         let (kept, list) = work_in(&folder);
         let pipelines = Pipelines::with(&gpu.device, Arc::new(Pack::open(&pack).unwrap()), 0, Some(open(&kept).unwrap())).unwrap();
-        let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept)));
-        let ended = work(pipelines, &[list], Vec::new(), &[], 4, ByGame::handed());
+        let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept)).map(|[engines, _]| engines));
+        let ended = work(pipelines, &[list], Vec::new(), &OfOurs { all: Vec::new(), finished: None }, 4, ByGame::handed());
         gone(if ended.is_ok() { 0 } else { 5 });
     }
     if !pack.is_file() || !engine.is_file() {
@@ -253,7 +299,7 @@ fn another_process_compiles_what_is_missing() {
         other
     };
     // Stopped at once, as quitting does: what is begun is ended and kept, and the next start below goes on there.
-    assert!(!by_another(other(), &mut |_| false).unwrap().whole);
+    assert!(!by_another(other(), false, &mut |_| false).unwrap().whole);
     let first = open(&kept).unwrap().len() as u32;
     assert!(first <= half);
     // The next one has the rest to do, one with a longer list what is new in it; what they compiled from nothing the one behind them finishes, and then
@@ -264,7 +310,7 @@ fn another_process_compiles_what_is_missing() {
             last = far;
             true
         };
-        let came = by_another(other(), look).unwrap();
+        let came = by_another(other(), false, look).unwrap();
         assert!(came.whole);
         assert_eq!((came.far, came.halves), (last, halves));
         assert_eq!(last.done < last.work, halves, "{last:?}: what is left for the next one is work, too");
@@ -294,11 +340,11 @@ fn another_process_compiles_what_is_missing() {
     }
     // One that cannot do it says so: here somebody else writes the files.
     let held = open(&kept).unwrap();
-    let why = by_another(other(), &mut |_| true).unwrap_err();
+    let why = by_another(other(), false, &mut |_| true).unwrap_err();
     assert!(why.contains("ended with"), "{why}");
     drop(held);
     // And one that is not there.
-    assert!(by_another(Command::new(folder.join("nobody.exe")), &mut |_| true).is_err());
+    assert!(by_another(Command::new(folder.join("nobody.exe")), false, &mut |_| true).is_err());
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -319,10 +365,13 @@ fn the_next_process_goes_on_where_one_crashed() {
     assert_eq!([1, 1, 2, 2, 2, 2].map(|listed| runs.again(nothing, listed)), [true, true, true, true, true, false]);
     // One that hands on because the memory gets short is no crash, however many do.
     let mut runs = Runs::default();
-    (0..100).for_each(|_| runs.hands_on(far(100, 90, 3, 900, 30)));
+    assert!((1..HANDS_ON).all(|_| runs.hands_on(far(100, 90, 3, 900, 30))));
     assert_eq!(runs.far(far(40, 0, 0, 0, 0), false), Far::default());
-    assert_eq!(runs.far(far(100, 7, 1, 70, 10), false), far(100, 307, 301, 3070, 3010));
+    let (made, done) = ((HANDS_ON - 1) * 3, (HANDS_ON - 1) * 30);
+    assert_eq!(runs.far(far(100, 7, 1, 70, 10), false), far(100, made + 7, made + 1, done + 70, done + 10));
     assert!(runs.again(far(100, 7, 1, 70, 10), 0));
+    // But so many of them come to no end.
+    assert!(!runs.hands_on(far(100, 7, 1, 70, 10)));
     let mut runs = Runs::default();
     assert_eq!((0..).take_while(|_| runs.again(far(9, 9, 1, 9, 1), 0)).count() as u32, Runs::MOST - 1);
     use std::os::windows::process::ExitStatusExt;
@@ -380,7 +429,7 @@ fn a_process_that_crashes_has_one_behind_it() {
         other.args(["--exact", "render::prepare::tests::a_process_that_crashes_has_one_behind_it", "--test-threads=1"]);
         other.env(OF, &folder).env(CRASHES, crashes).env(ONCE, folder.join("crashed")).env(FEW, few.to_string()).stdout(std::process::Stdio::null());
         let mut all = Vec::new();
-        let came = by_another(other, &mut |far| (all.push(far), true).1);
+        let came = by_another(other, false, &mut |far| (all.push(far), true).1);
         assert!(all.is_sorted_by_key(|far| far.done), "{all:?}");
         (came.map(|came| came.whole), *all.last().unwrap())
     };
@@ -425,8 +474,9 @@ fn a_pipeline_the_driver_crashes_on_does_not_stop_the_others() {
         filling::watch(move |now| now.own > before + 6 * TAKEN as u64);
         let pack = Arc::new(Pack::open(&pack).unwrap());
         let pipelines = Pipelines::with(&gpu.device, pack, 0, Some(open(&kept))).unwrap();
-        let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept))).without(broken(&gpu.device, Some(&kept)));
-        let ended = work(pipelines, &[list], Vec::new(), &[one(1, 101), one(2, 102)], 4, ByGame::handed());
+        let [engines, ours] = finished(&gpu.device, Some(&kept)).map_or([None, None], |both| both.map(Some));
+        let pipelines = pipelines.finishing(engines).without(broken(&gpu.device, Some(&kept)));
+        let ended = work(pipelines, &[list], Vec::new(), &OfOurs { all: vec![one(1, 101), one(2, 102)], finished: ours }, 4, ByGame::handed());
         gone(if ended.is_ok() { 0 } else { 5 });
     }
     let folder = test_folder("crashing");
@@ -450,7 +500,7 @@ fn a_pipeline_the_driver_crashes_on_does_not_stop_the_others() {
         other.env(OF, &folder).env(CRASHES, crashes).env(ONCE, folder.join("crashed")).stdout(std::process::Stdio::null());
         let _ = std::fs::remove_file(&starts);
         let mut all = Vec::new();
-        let came = by_another(other, &mut |far| (all.push(far), true).1).map(|came| came.whole);
+        let came = by_another(other, false, &mut |far| (all.push(far), true).1).map(|came| came.whole);
         (came, *all.last().unwrap(), std::fs::read(&starts).unwrap().len(), all.is_sorted_by_key(|far| far.done))
     };
     let named = || {

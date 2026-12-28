@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
@@ -321,6 +321,9 @@ pub(super) fn prepare(device: &ID3D12Device, size: Size) {
     }
 }
 
+/// One that takes the driver so long is compiled.
+const LONG: Duration = Duration::from_secs(5);
+
 /// How many of them are made at a time: the game wants most of the processor. (Before play as well: what memory the driver takes for more is not known.)
 pub(in crate::render) const AT_ONCE: usize = 4;
 
@@ -334,7 +337,11 @@ impl Own {
             for _ in 0..AT_ONCE {
                 threads.spawn(|| {
                     while let Some((piece, made)) = Some(next.fetch_add(1, Relaxed)).and_then(|i| pieces.get(i).zip(made.get(i))) {
+                        let began = Instant::now();
                         let _ = made.set(piece.make(device, &on, size));
+                        if began.elapsed() >= LONG {
+                            tracing::info!(?size, ms = began.elapsed().as_millis() as u64, "path tracing: {piece:?} was not on disk");
+                        }
                     }
                 });
             }
