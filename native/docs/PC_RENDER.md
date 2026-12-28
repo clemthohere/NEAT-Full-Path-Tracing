@@ -1061,7 +1061,8 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 85 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
+noasden (`shaders/paths`, `compile.ps1` compiles them; 87 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
+in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
@@ -1256,6 +1257,11 @@ came from, and a cache of light by place.
 - **By day a room does not believe a cell that is as bright as outdoors** (`asTheDay`): cells in a window's frame or on a door's sill lie half in here and half out there,
   where there is a thousand times as much light. A bath by day had 1.7 times the light of the reference, and what its tiles mirrored was twice too light. Where a cell
   says more than a hundredth of the sun and 16 times what is usual in the picture, the way asks the sun and the lamps itself and goes on, as it does in corners.
+- **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
+  a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
+  half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
+  come from where it goes (`hintFrom`, the hint's own table), and where one way does for light and mirror both get back what was cut. What comes through curtains and
+  leaves from behind is not held to what usually comes from before any more either.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
