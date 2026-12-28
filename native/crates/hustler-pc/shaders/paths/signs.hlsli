@@ -265,6 +265,7 @@ groupshared uint3 gsShownLean[TILE_SHOWN];
 uint ownAt(uint index) { return OFF_OWN + index * 4u; }
 uint glitterAt(uint index) { return OFF_GLITTER + index * 16u; }
 uint fluxAt(uint2 tile, uint wide, uint side) { return OFF_FLUX + (side * FLUX_TILES + tile.y * ((wide + 7u) >> 3) + tile.x) * 64u; }
+uint restAt(uint2 tile, uint wide, uint side) { return OFF_REST + (side * FLUX_TILES + tile.y * ((wide + 7u) >> 3) + tile.x) * REST_SIZE; }
 #define GLITTER_LEAST 0.02 // smoother mirrors find by themselves what stands in them ("mirrorSpread")
 #define GLITTER_BOUND 1.0 // times what one of its own may bring
 uint shownWhich(uint v) { return v & (SPOTS - 1u); }
