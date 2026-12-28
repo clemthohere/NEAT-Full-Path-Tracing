@@ -442,6 +442,16 @@ bool inGap(float3 p, float3 back)
     q.Proceed();
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
+// Between a wall and the ceiling over it, or what hides that and the ceiling, there may be a hair's breadth left, and through it the picture shows the ceiling beyond
+// the wall. The day lies right there: a bright line, thin and broken, along a dark room. The wall stands between such a place and the eye, a little lower than what
+// is seen, and it gets the light that the ceiling has before that wall. (Below 0: it is no such place.)
+#define SLIT_LOW 0.06  // so much lower
+#define SLIT_FAR 0.4   // so far to the eye
+float inSlit(float3 p, float3 n, float3 back)
+{
+    float t = block(1u, LIGHT_SEES, p + back * SLIT_FAR + n * SLIT_LOW, -back, 0.0, SLIT_FAR);
+    return t < 0.0 ? 0.0 : SLIT_FAR - t + GAP_OUT;
+}
 // How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -457,6 +467,7 @@ void starts(uint3 id : SV_DispatchThreadID)
     world.Store(OFF_PLANE + index * 4u, packPlane(n, roughnessAt(id.xy, float(g.z & 127u) / 127.0)));
     Outer outer = outside(p, n, -normalize(p), z);
     [branch] if (TWO_SCENES && !outer.found && z < GAP_Z && inGap(p, -normalize(p))) { outer.before = GAP_OUT; outer.found = true; }
+    [branch] if (TWO_SCENES && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p)));
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));

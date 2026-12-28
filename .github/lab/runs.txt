@@ -1,1 +1,2 @@
-slit | name=before frames=24 truth=48
+slit | name=after frames=24 truth=48
+gap | name=after frames=24 truth=48
