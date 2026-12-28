@@ -1465,9 +1465,12 @@ float3 told_through(float3 through)
 #define GLOW_MEAN 3       // and so far around each the mean is taken,
 #define GLOW_SOFT 4.5     // over the square of this distance falling to a third
 #define GLOW_RIM 0.6      // how much of it counts in the outermost ring
+#define GLOW_HELD 3       // so far from it the denoiser is to follow the picture as little as it can (quick_out), for in some pictures no part of a letter is hit
+#define GLOW_STILL float2(0.25, 1.0) // where nothing moves so many pixels a frame, wholly and not at all (tail lights, a flying camera)
 struct Beside
 {
     float share;
+    float held;
     float3 albedo;
     float3 specular;
     float3 normal;
@@ -1500,9 +1503,9 @@ Beside beside_a_glow(int2 at, float3 ray)
     Beside b = (Beside)0;
     float nearest = 1e3, seen = 0.0, paint = 0.0;
     int x, y;
-    [loop] for (y = -GLOW_AROUND; y <= GLOW_AROUND; ++y)
+    [loop] for (y = -GLOW_HELD; y <= GLOW_HELD; ++y)
     {
-        [loop] for (x = -GLOW_AROUND; x <= GLOW_AROUND; ++x)
+        [loop] for (x = -GLOW_HELD; x <= GLOW_HELD; ++x)
         {
             int2 q = at + int2(x, y);
             [branch] if (narrow_glow(q))
@@ -1547,7 +1550,8 @@ Beside beside_a_glow(int2 at, float3 ray)
         [branch] if (weights > 0.0)
         {
             float painted = solid > 0.0 ? light / solid * paint : 0.0;
-            b.share = saturate(2.0 - 2.0 * painted / max(seen, 1e-6)) * (nearest < float(GLOW_AROUND) ? 1.0 : GLOW_RIM);
+            b.held = saturate(2.0 - 2.0 * painted / max(seen, 1e-6));
+            b.share = b.held * (nearest < float(GLOW_AROUND) ? 1.0 : nearest > float(GLOW_AROUND) ? 0.0 : GLOW_RIM);
             b.albedo /= weights;
             b.specular /= weights;
             b.normal = dot(b.normal, b.normal) > 1e-4 ? normalize(b.normal) : -ray;
@@ -1731,6 +1735,11 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     float3 told_albedo = lerp((float3)0.5, alb, telling), told_specular = specular * telling, told_normal = relief < 1.0 ? facing : normal;
     float told_rough = lerp(1.0, rough, relief);
     Beside beside = beside_a_glow(int2(id.xy), ray);
+#ifndef PATHS
+    // (Told of the same it still let them come and go in some spells, and with -0.75 as well. With path traced light it does not.)
+    [branch] if (beside.held > 0.0)
+        quick_out[id.xy] = lerp(quickness, -1.0, saturate(2.0 * beside.held) * (1.0 - smoothstep(GLOW_STILL.x, GLOW_STILL.y, length(vectors_in.Load(int3(id.xy, 0)).xy * mv_scale))));
+#endif
     [branch] if (beside.share > 0.0)
     {
         told_albedo = lerp(told_albedo, beside.albedo, beside.share);

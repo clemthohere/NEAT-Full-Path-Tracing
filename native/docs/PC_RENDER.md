@@ -842,7 +842,10 @@ whatever stands there. The title keeps what glows in the sixth of its pictures o
 albedo's alpha) is 4; other kinds have their sheen or a second normal there. Around what glows and has pixels that do not on both sides within two,
 `beside_a_glow` in `rr_decode.hlsl` tells of the same everywhere: the mean of what does not glow within three pixels, softly weighted, as it would be told
 through the haze. It does so where the light is more than the paint would give back of the light around, so by day the paint counts again. The rim of a lit window
-is not narrow and stays sharp. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films it by turns.
+is not narrow and stays sharp. That alone halved the spells. Told as well to follow the picture as little as it can (`DLSSD.ResponsivityMask` -1), Ray Reconstruction
+was calm in all of them, with -0.75 in most, and with 0.5 never. So the decode writes that mask with -1 within three pixels of such things where nothing moves
+there, and 0 everywhere else. Path traced light has a mask of its own and never had the fault. `set rr_inputs glow` in a scene leaves both out;
+`docs/scenes/sign-still.txt` films it by turns.
 
 ### Hair's noise for Ray Reconstruction
 
