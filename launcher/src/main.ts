@@ -561,8 +561,9 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
     if (tex === 'default' || tex === 'full' || tex === '0') tips.push('lower Texture Detail (-1 or -2)')
     const fg = String(settingValue('frame_generation') ?? 'off').toLowerCase()
     if (fg !== 'off' && fg !== 'default' && fg !== '0') tips.push('try Frame Generation Off')
-    const mode = String(settingValue('upscaler_mode') ?? '').toLowerCase()
-    if (mode === 'native' || mode === 'ultra quality' || mode === 'quality') {
+    // (Not chosen, it is Quality.)
+    const mode = String(settingValue('upscaler_mode') ?? 'default').toLowerCase()
+    if (settingValue('upscaler') !== 'off' && ['default', 'native', 'ultra quality', 'quality'].includes(mode)) {
       tips.push('lower Upscaler Mode to Balanced or Performance')
     }
     if (config.launch.console === 'series-x') {
