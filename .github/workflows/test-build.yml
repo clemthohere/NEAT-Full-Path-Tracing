@@ -1,0 +1,80 @@
+# NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+# Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+#
+# Builds what a version being worked on needs to be tried, on GitHub's own computers, so that nobody's PC has to compile for a quarter of an hour: the
+# programs of native/ as a release has them, and the renderer's tests, which run here as far as they need no graphics card. A push to a branch
+# hustler-<number> starts it. Nothing of this is a release: the files hang on the run for three days, and no pull request can start it.
+name: Build to test
+on:
+  push:
+    branches: ['hustler-[0-9]*']
+    paths: ['native/**', 'third-party/**', '.github/workflows/test-build.yml']
+permissions:
+  contents: read
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [programs, tests]
+    name: ${{ matrix.what }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - name: Get the source
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init --quiet .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git log -1 --format='%H %s'
+          mkdir -p out
+      # (With the switches of scripts/build-release.ps1.)
+      - name: The programs
+        if: matrix.what == 'programs'
+        working-directory: native
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+        run: |
+          export HUSTLER_BUILD_ID="${GITHUB_SHA:0:12}-$(date -u +%Y%m%d%H%M%S)"
+          export CARGO_ENCODED_RUSTFLAGS="-C"$'\x1f'"target-cpu=x86-64-v3"$'\x1f'"--remap-path-prefix=$(cygpath -w "$HOME")=build"
+          cargo build --release --locked -p hustler-game -p pack-builder --target x86_64-pc-windows-msvc
+          cd "$(cygpath -u "$CARGO_TARGET_DIR")/x86_64-pc-windows-msvc/release"
+          cp hustler.exe hustler_game.dll pack-builder.exe "$(cygpath -u "$GITHUB_WORKSPACE")/out/"
+          echo "$HUSTLER_BUILD_ID" > "$(cygpath -u "$GITHUB_WORKSPACE")/out/build-id.txt"
+      - name: The tests
+        if: matrix.what == 'tests'
+        working-directory: native
+        run: |
+          cargo test --profile quick --locked -p hustler-pc --lib --target x86_64-pc-windows-msvc --no-run
+          cp "$(ls -t "$(cygpath -u "$CARGO_TARGET_DIR")"/x86_64-pc-windows-msvc/quick/deps/hustler_pc-*.exe | head -1)" "$(cygpath -u "$GITHUB_WORKSPACE")/out/hustler_pc-tests.exe"
+      # (Some need a card, which there is none of here. So what fails is told and the file is there all the same.)
+      - name: The tests that need no card
+        if: matrix.what == 'tests'
+        continue-on-error: true
+        working-directory: native/crates/hustler-pc
+        run: |
+          timeout 900 ../../../out/hustler_pc-tests.exe --test-threads=4 > tests.txt 2>&1 || code=$?
+          grep -E '^test .* FAILED|^test result' tests.txt || tail -20 tests.txt
+          exit ${code:-0}
+      - name: What there is
+        run: |
+          sums=$(sha256sum out/*)
+          echo "$sums" | tee out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.what }}-${{ github.sha }}
+          path: out
+          retention-days: 3
+          if-no-files-found: error
