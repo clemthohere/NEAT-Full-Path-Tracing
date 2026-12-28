@@ -1328,8 +1328,13 @@ float4 with_near_light(int2 at, float3 raw)
 // door were rows of dots, bright where a ray happened to meet the window. What such a pixel shows is all that the edge mirrors within it, and the pixels
 // along the edge have looked at that too. So where the normal turns fast to both sides (RIM_TURN, as the distance of two unit vectors; a flat face right
 // beside an edge turns to one side only) it has the mean of the rays within RIM_REACH pixels whose normals are no farther off than it turns from pixel to pixel.
+// No ray may carry that mean. Of a rougher edge one ray in a hundred brings fifty times what the others do, another one each frame: Ray Reconstruction holds
+// a single bright pixel, but as a plain mean it lit all pixels within reach, and chrome rods at a window had short bright streaks that jumped about. So each
+// of the four brightest looks counts for no more than RIM_MOST times what all the others come to: over 200 frames of such rays the mean is then as steady as
+// the pixels are without it, seen from near and from afar. (With the mean of the roots it was not.) Of few looks fewer are held, or nothing would be left.
 #define RIM_TURN float2(0.12, 0.3)
 #define RIM_REACH 5
+#define RIM_MOST 2.0
 #define RIM_FAR 40.0 // metres
 
 // How far the normal of pixel q is off, or 9 if q shows something else or it is farther off than `most`.
@@ -1358,8 +1363,13 @@ float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
                      turns_by(turned_to(at - int2(0, 1), z, normal, 8.0), turned_to(at + int2(0, 1), z, normal, 8.0)));
     if (!(turn > RIM_TURN.x))
         return float4(raw, 0.0);
-    float wide = min(0.5 * turn, 0.5), weights = 1.0;
-    float3 sum = raw;
+    float wide = min(0.5 * turn, 0.5), looks = 1.0;
+    Found found;
+    found.light = raw;
+    found.weights = 1.0;
+    found.squares = 0.0;
+    found.typical = most_of(raw); // (the sum of the brightest channels here: looks of several colours come to more than their sum shows)
+    found.tops = float4(most_of(raw), 0.0, 0.0, 0.0);
     [loop] for (int y = -RIM_REACH; y <= RIM_REACH; ++y)
         [loop] for (int x = -RIM_REACH; x <= RIM_REACH; ++x)
         {
@@ -1370,13 +1380,17 @@ float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
                 float off = turned_to(q, z, normal, 3.0 * wide) / wide;
                 [branch] if (off < 3.0)
                 {
+                    float3 light = brought(q);
                     float weight = exp(-0.5 * off * off - away);
-                    sum += weight * brought(q);
-                    weights += weight;
+                    add_to(found, light, weight, 0.0, weight * most_of(light));
+                    looks += 1.0;
                 }
             }
         }
-    return float4(sum / weights, smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(weights - 1.5));
+    float4 tops = found.tops * float4(1.0, looks >= 8.0, looks >= 12.0, looks >= 16.0);
+    float others = max(found.typical - dot(tops, 1.0), 0.0);
+    float held = others + dot(min(tops, RIM_MOST * others / found.weights), 1.0);
+    return float4(found.light / found.weights * (held / max(found.typical, 1e-12)), smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(found.weights - 1.5));
 }
 
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:

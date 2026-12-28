@@ -934,7 +934,9 @@ title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows bot
 
 An edge that is rounded over less than a pixel or two (a tap's, a shower rail's, a door frame's) sends each pixel's one ray another way, and was a row of bright
 dots. `along_a_rim` gives such a pixel the mean of the rays within five pixels whose normals are no farther off than the normal turns there from pixel to pixel,
-which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. The same two switches turn it off.
+which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. No ray carries that mean: each of the
+four brightest counts for no more than twice what all the others come to. As a plain mean one very bright ray lit all pixels around it, another one each frame, and
+two chrome rods at a window sparkled in short streaks. The same two switches turn it off.
 
 ### Haze in front of a surface
 
