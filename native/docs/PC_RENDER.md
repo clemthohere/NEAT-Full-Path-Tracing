@@ -1423,19 +1423,21 @@ came from, and a cache of light by place.
   tiles remembered the one it had been they had it twice: the road of that street was up to 1.47 times as bright as it should be for eight frames when the camera passed there. Now each
   spot knows which one it was before, of the two only that is there which a ray met last, and it has all that was known of the other. And all of a sign turns from one size to the
   next in one frame, by how far away the larger box is that it lies in and not each ray by itself.
-  *And of a sign each pixel gets what the nine around it mirror together* (`stonesAt`, `STONES`). On the card that road still had 0.35 to 0.5 of the red hands' light and 0.7 of the street
-  lamps' on the screen (`p12b`, 28 December), while the rays' own sum was 0.8 to 1.0 of the reference's. With the ways' chance gone the grain of the stone itself is what is left: each pixel of
-  asphalt leans another way, one in ten has the light of ten, and which one that is changes with each picture's shift, so Ray Reconstruction still takes it for noise. The reference
-  is the mean of many shifts. So the formula is worked out for how the pixel and eight around it lean and the mean of that is taken, with three tenths of a pixel's own (`STONE_OWN`), so that the
-  stones show. The lamps' highlights on such ground do the same (`shineOn`). It is the same light all in all: in the street with the neon signs, its road of stones that lean by 0.12 each way,
-  a mean of logarithms keeps 0.78 of it where 0.63 was left, and all of it is 1.02 of the exact (1.03 without); by 0.25, 0.74 where 0.46 was left (before a pixel had a part of its own), and 1.07 of the exact both ways. One mirror for all nine, as much rougher as they differ, was tried first: it had 0.89 to 0.95 of the light, for seen flat it is no
-  likeness of them.
-  *And of many frames* (`grainKept`, `OFF_GRAIN`, 17 MB). Near the camera that was not enough: `t7`, `t12b` and `p12b` on r76 have 0.45 to 0.55 of the reference's light on the road in front of a signal
-  or a street lamp, while the same light far off is right. There a pixel covers a few stones, and the picture's shift, which is another in each frame, shows it others of them. So each pixel
-  keeps how many times as much its grain mirrored as ground without grain would there, summed over the last eleven frames or so (`GRAIN_KEEPS` 0.91) and followed as the camera moves, and gets that share of what smooth ground has now. What
-  is kept is no light: a signal that changes, a lamp that goes out or a car that passes is seen in the same frame. In the lab with the picture's shift on (stones that lean by 0.3 each way), what is left if only what flickers
-  is lost went from 0.86 to 0.96 in a still picture and from 0.72 to 0.88 at 0.36 m a frame with eight frames, 0.97 and 0.95 with sixteen; all of the light is 1.02 to 1.06 and 1.03 to 1.12 of what it was, for
-  what was kept is a little behind while signs come nearer. Smooth ground has to be about as rough as the grain leans: with one roughness for all (0.39) a twentieth of the light was in patches that were too bright. TO BE SEEN on the card: the road at the camera's -663 -73.7 3.9 -3 0 (`p12b`).
+  *The grain of the ground goes into the finished picture* (`grained`, `OFF_SPARKS`, `sparks_out` of `rr_decode.hlsl`, `sparks.rs`, `shaders/sparks.hlsl`). With the ways' chance gone the grain
+  of the stone itself is what is left: each pixel of asphalt leans another way, one in ten has the light of ten, and which one that is changes with each picture's shift, so Ray Reconstruction
+  takes it for noise. It is none. Two pictures of the reference that were made in different starts (`p12b`, `u12b`, 28 December) have the same dots at the same stones (0.74 to 0.85 of the
+  one is in the other, near the camera 0.66; ours had 0.15 to 0.30 of them), and they are what a photograph of a wet street at night is full of. Two ways to make the denoiser keep them were
+  tried first and are gone. *The mean of nine stones* with three tenths of a pixel's own (r76) and *what the grain of a place mirrored over eleven frames* besides (r77) brought the light of the red
+  hands in the road from 0.44 to 0.54 of the reference's and from 0.60 to 0.68 as shown on the screen, but the dots stayed away, the dark road between had half of its light, and nine stones for each of a
+  tile's signs and lamps made "mix" 0.4 ms dearer by day and 0.8 ms on a rainy night. So now the picture is given what ground *without* grain would mirror, one that is as much rougher as the 25 stones around lean: that
+  is smooth, comes from a formula and stays, and there is nothing in it to be taken for noise. Beside it goes how many times as much each pixel's own stone has of all that is worked
+  out by formula, the signs' light (`glints`) and the lamps' (`lampGives`), for red, green and blue. The pass before Ray Reconstruction makes of it which part of the picture that is, by the surface's own share and
+  the haze before it, and when the picture is made a pass of ours multiplies each of its pixels by the mean of what its stones had over the frames, each of which hits another spot. That is done in the
+  finished picture, four pixels to one of the light's, and on the mean it is 1: no light is lost and none is added, however wrong the smooth ground is. While nothing moves the mean goes over three
+  rounds of the picture's shifts; it follows the ground as the camera moves, by a curve that keeps dots sharp, over 24 frames and fewer the faster it goes, and the dots fade then as they do in a
+  photograph that is taken while driving. What is kept is no light: a signal that changes changes at once. Tiles without such ground write nothing. Mirrors and bounced light take the picture without the
+  grain. It takes 30 MB for the two pictures of the mean at 2560x1440 (the 17 MB for each pixel's stone were there before, for the eleven frames). Without Ray Reconstruction the grain is in the picture as before all this. `set path_order 1024` in a scene does that too, to compare. TO BE SEEN on
+  the card: the road at the camera's -663 -73.7 3.9 -3 0 (`p12b`) and while driving (`p15`).
   A lone way to a sign counts for no more than the brightest around by now (`GLITTER_BOUND` 1, 32 before): in that street the dots that stand by themselves went from 2018 pixels of a
   million to 544 with 2 and 114 with a half, the light from 1.14 to 1.07 and 1.05 of the exact, and what the other scenes mirror stayed within 0.0004 of itself.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the

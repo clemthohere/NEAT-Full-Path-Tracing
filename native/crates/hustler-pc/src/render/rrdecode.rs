@@ -52,6 +52,8 @@ const VIEWS: u32 = 28;
 const BLOCKS: usize = 25;
 const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_UINT];
 const GLOW_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+/// What the same place has while the light is path traced ([`super::sparks`]).
+const SPARKS_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R32G32_UINT;
 /// What glows is remembered for a round of the picture's shifts and so many pictures more, and at the most for as many as a byte counts.
 const GLOW_BEYOND: u32 = 2;
 /// The bit of the shader's `glow_stays` for what was remembered of another view.
@@ -408,6 +410,7 @@ fn paths_source(size: Size) -> String {
         ("SHOWN_AT", at.shown),
         ("PANES_AT", at.glass),
         ("PANE_PIXELS", size.pixels()),
+        ("SPARKS_AT", at.sparks),
     ];
     let mut source = format!("#define PATHS 1\n#define {ENTRY} {}\n", PATHS_ENTRIES[size as usize]);
     numbers.iter().for_each(|(name, at)| source += &format!("#define {name} {at}u\n"));
@@ -601,8 +604,8 @@ pub(crate) struct Outputs {
     /// this pass writes and reads them: they stay in unordered access for good.
     blocks: [ID3D12Resource; 2],
     /// Where something narrow glowed in the last pictures (`glow_kept` in the shader). What was told there is in the outputs themselves until the next picture. In
-    /// unordered access for good, too; path traced light has no use for it.
-    glow: ID3D12Resource,
+    /// unordered access for good, too. Path traced light has no use for it: there this is the grain of ground that goes back into the finished picture (`sparks_out`).
+    pub(crate) glow: ID3D12Resource,
     /// The engine's picture this pass was last recorded for.
     last: AtomicU64,
 }
@@ -617,6 +620,10 @@ static OUTPUTS: Mutex<Kept<([u32; 2], bool), Arc<Outputs>>> = Mutex::new(Kept::n
 
 fn quick_format(paths: bool) -> DXGI_FORMAT {
     if paths { DXGI_FORMAT_R8_UNORM } else { DXGI_FORMAT_R16_FLOAT }
+}
+
+fn glow_format(paths: bool) -> DXGI_FORMAT {
+    if paths { SPARKS_FORMAT } else { GLOW_FORMAT }
 }
 
 fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, RecordError> {
@@ -678,7 +685,7 @@ pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) ->
             texture(device, blocks, BLOCKS_FORMATS[0], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
             texture(device, blocks, BLOCKS_FORMATS[1], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
         ],
-        glow: texture(device, if paths { [1, 1] } else { size }, GLOW_FORMAT, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
+        glow: texture(device, size, glow_format(paths), D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
         last: AtomicU64::new(0),
     });
     tracing::info!(size = format_args!("{}x{}", size[0], size[1]), "DLSS Ray Reconstruction: decoded guide textures made");
@@ -959,7 +966,7 @@ pub(crate) fn record(
             (&outputs.colour, DXGI_FORMAT_R16G16B16A16_FLOAT),
             (&outputs.quick, quick_format(of_paths)),
         ];
-        let blocks = outputs.blocks.iter().zip(BLOCKS_FORMATS).chain([(&outputs.glow, GLOW_FORMAT)]);
+        let blocks = outputs.blocks.iter().zip(BLOCKS_FORMATS).chain([(&outputs.glow, glow_format(of_paths))]);
         for (i, (out, format)) in outs.iter().copied().enumerate().chain(blocks.enumerate().map(|(i, b)| (BLOCKS - INPUTS + i, b))) {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,

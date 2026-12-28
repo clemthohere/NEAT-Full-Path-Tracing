@@ -474,7 +474,11 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
 static uint gPart = 0u; // where the sums of this part of the picture are, for the log (OFF_PARTS)
 void show(uint index, Sum m)
 {
-    float4 both = float4(lum(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb), lum(m.light) * gCam.exposure, lum(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb), lum(m.gleam) * gCam.exposure);
+    // (Ours with the sparks that go back into the finished picture. The reference has its own.)
+    uint2 sparks = world.Load2(sparksAt(index));
+    float3 mirrored = unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb + unpack9(sparks.y) * (unpack9(sparks.x) - 1.0);
+    world.Store2(sparksAt(index), 0u);
+    float4 both = float4(lum(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb), lum(m.light) * gCam.exposure, lum(mirrored), lum(m.gleam) * gCam.exposure);
     uint4 told = uint4(WaveActiveSum(min(max(both, 0.0), 50.0)) * 32.0 + 0.5), more = uint4(WaveActiveSum(min(max(m.told, 0.0) * gCam.exposure, 50.0)) * 32.0 + 0.5);
     uint many = WaveActiveCountBits(true), part = gPart;
     if (WaveIsFirstLane())

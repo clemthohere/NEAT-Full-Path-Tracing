@@ -1,0 +1,116 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+// The grain of ground in the finished picture (render/sparks.rs). In a wet street at night each stone of the asphalt mirrors a lamp as a dot of its own or not at all, and
+// Ray Reconstruction takes such dots for noise. So it is given what ground without grain would mirror ("grained", paths/stages.hlsl), and beside that goes how many times as
+// much each pixel's own stone has of it. Here that comes back into the picture it made, as large as that is: what a pixel gets is what it has, times the mean of that over
+// the frames, each of which looks at another spot of it. While the picture stands still that is many frames; while it moves the dots go with the ground, and as in a
+// photograph they fade the faster it goes.
+cbuffer Constants : register(b0)
+{
+    uint2 size;   // of the picture that Ray Reconstruction is given
+    uint2 whole;  // of the one it makes
+    float2 scale; // from a motion vector to pixels of the smaller one
+    float2 shift; // by how much that one is moved in this frame, in its pixels
+    uint tick;    // 1 more than in the last frame; more than that: what was kept is of another view
+    float still;  // over how many frames the mean goes while nothing moves
+};
+Texture2D<float2> vectors : register(t0);
+// For each pixel of the smaller picture by how much more its stone mirrors than ground without grain, and that ground's part of the picture ("pack9"); twice 0: none.
+RWTexture2D<uint2> sparks : register(u0);
+RWTexture2D<float4> made : register(u1);
+// By how much more or less light each pixel of the larger one has than was made of it, of the last frame and of this one; 0: it is no such ground.
+RWTexture2D<uint> had : register(u2);
+RWTexture2D<uint> kept : register(u3);
+// And of each 8 x 8 of them when that was written.
+RWTexture2D<uint> had_at : register(u4);
+RWTexture2D<uint> kept_at : register(u5);
+
+#define SLOW 24.0    // over so many frames while it moves slowly
+#define FAST 10.0    // and quickly,
+#define FASTEST 4.0  // so many pixels a frame
+#define FADES 0.25   // how much they fade with each pixel a frame
+#define MOST 256.0
+
+groupshared uint gsAny;
+groupshared uint2 gsHas[64];
+
+float3 unpack9(uint v) { return float3(v & 511u, (v >> 9) & 511u, (v >> 18) & 511u) * exp2(float(v >> 27) - 24.0); }
+// Rounded up or down by chance: a mean over a hundred frames stood still far from where it belongs else. Never 0.
+uint pack9(float3 c, float chance)
+{
+    c = clamp(c, 0.0, 65000.0);
+    float most = max(max(c.x, max(c.y, c.z)), 6e-5);
+    int e = int(floor(log2(most))) + 1;
+    float ulp = exp2(float(e) - 9.0);
+    if (most / ulp + chance >= 511.5) { e++; ulp *= 2.0; }
+    uint3 m = min(uint3(c / ulp + chance), 511u);
+    return m.x | m.y << 9 | m.z << 18 | uint(e + 15) << 27;
+}
+uint hash(uint v) { v ^= v >> 16; v *= 0x7feb352du; v ^= v >> 15; v *= 0x846ca68bu; return v ^ (v >> 16); }
+// Catmull and Rom's curve: what is taken over from frame to frame stays sharp.
+float4 curve(float f) { float g = f * f, h = g * f; return float4(-0.5 * f + g - 0.5 * h, 1.0 - 2.5 * g + 1.5 * h, 0.5 * f + 2.0 * g - 1.5 * h, 0.5 * (h - g)); }
+bool there(int2 q, out float3 its)
+{
+    its = 1.0;
+    if (any(q < 0) || any(q >= int2(whole)) || had_at[uint2(q) >> 3] != tick - 1u) return false;
+    uint v = had[uint2(q)];
+    if (v == 0u) return false;
+    its = unpack9(v);
+    return true;
+}
+// What was kept where "at" is, in pixels; as it was made where nothing was.
+float3 before(float2 at)
+{
+    float2 near = round(at);
+    float3 its;
+    [branch] if (all(abs(at - near) < 0.02))
+    {
+        there(int2(near), its);
+        return its;
+    }
+    int2 b = int2(floor(at));
+    float4 x = curve(at.x - float(b.x)), y = curve(at.y - float(b.y));
+    float3 sum = 0.0;
+    float weights = 0.0;
+    [loop] for (uint k = 0u; k < 16u; k++)
+    {
+        float w = x[k & 3u] * y[k >> 2];
+        if (there(b + int2(k & 3u, k >> 2) - 1, its)) { sum += its * w; weights += w; }
+    }
+    return weights > 0.5 ? max(sum / weights, 0.0) : 1.0;
+}
+
+[numthreads(8, 8, 1)]
+void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    if (lane == 0u) gsAny = 0u;
+    float2 ratio = float2(whole) / float2(size), at = (float2(id.xy) + 0.5) / ratio;
+    // (The pixel of the smaller picture whose spot lies nearest, and how far from here that is.)
+    int2 from = clamp(int2(floor(at + shift)), 0, int2(size) - 1);
+    float2 far = abs(at - (float2(from) + 0.5 - shift)) * ratio;
+    uint2 v = all(id.xy < whole) ? sparks[uint2(from)] : 0u;
+    gsHas[lane] = v;
+    GroupMemoryBarrierWithGroupSync();
+    if (v.y != 0u) InterlockedOr(gsAny, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    // (Where a tile has none nothing is written, not even that: the next frame sees that by when it was.)
+    if (gsAny == 0u) return;
+    if (lane == 0u) kept_at[group.xy] = tick;
+    if (any(id.xy >= whole)) return;
+    [branch] if (v.y == 0u) { kept[id.xy] = 0u; return; }
+    float2 moved = vectors.Load(int3(from, 0)) * scale * ratio;
+    float speed = length(moved);
+    if (!(speed < 4096.0)) { moved = 1e6; speed = 4096.0; }
+    float3 was = before(float2(id.xy) + moved);
+    float4 light = made[id.xy];
+    // What the picture has of it is no more than there is: Ray Reconstruction follows the light some frames later.
+    float3 more = unpack9(v.x), share = unpack9(v.y) / max(light.rgb, 1e-9);
+    float3 now = 1.0 + (more > 1.0 ? min(share, 2.0) : min(share, 1.0)) * (more - 1.0);
+    now = all(now >= 0.0) ? min(now, MOST) : 1.0;
+    float frames = speed < 0.02 ? still : lerp(SLOW, FAST, saturate(speed / FASTEST));
+    float near = lerp(max(1.0 - far.x, 0.0) * max(1.0 - far.y, 0.0) * ratio.x * ratio.y, 1.0, saturate(speed));
+    float3 mean = lerp(was, now, saturate(near / frames));
+    kept[id.xy] = pack9(mean, float(hash(id.x | id.y << 16 ^ hash(tick)) >> 8) * 5.9604645e-8);
+    float3 shown = 1.0 + (mean - 1.0) / sqrt(1.0 + FADES * speed);
+    made[id.xy] = float4(min(light.rgb * shown, 65000.0), light.a);
+}
