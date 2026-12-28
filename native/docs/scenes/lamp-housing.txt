@@ -1,12 +1,15 @@
-# The lamps' own fixtures in the way of their light, without path tracing: under the light tube of the snack shop at night a dark soft square lay left of the word
-# "Snack" (x 390 to 440, y 145 to 185 of 2560x1440), where nothing stands that could throw it. The world stands still, only the lamps differ. Two minutes.
-#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=lists  LARP_PC_RENDER_LOOK=scene  LARP_SCENE_END=quit
-#   tube-map    lamps' own things throw shadows unless the map says they do not, as it was: the square is there
-#   tube-own    as in play: they throw none where the lamp gets its walls from us. The square should be gone, all other shadows as in -map
-#   tube-wide   none for any lamp, and nothing within 35 cm of one counts, as for our own light. If only this is without the square, the map wants that lamp's shadows
-#   tube-none   lamps' rays hit nothing: no square, and light through walls
-#   room-...    the same in the motel's room at night: lampshades and the light they leave on walls and ceiling must be alike in -map and -own
-# The log names the lamps within 12 m of the camera ("lamp shadows: lamp at"), with their records.
+# The lamps' own fixtures in the way of their light, without path tracing: over the snack shop's door at night a dark soft square lies left of the word "Snack"
+# (x 390 to 440, y 145 to 185 of 2560x1440), where nothing stands that could throw it. The world stands still, only the lamps differ. Three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   -map     lamps' own things throw shadows unless the map says they do not, as it was: the square is there
+#   -own     as in play: they throw none where the lamp gets walls, or what moves, from us
+#   -any     no lamp's own things throw any
+#   -near    as in -map, but the rays of every lamp end 35 cm before it
+#   -wide    both, as for our own light: no square (28 December)
+#   -maps    the engine's shadow maps in place of rays: does the square stand there too?
+#   lamp-... the same in the motel's room with a lamp lit: the shade's edge on wall and ceiling, and the light under the bedside table and along the wall
+#            must be alike in all of them. What differs is light that comes through the shade, the table or the wall
+# The log names the lamps within 25 m of the camera ("lamp shadows: lamp at"), with their records.
 empty on
 go street -652.87 -182.82 2.39 0
 player hide
@@ -25,27 +28,39 @@ shot tube-map
 set lamp_housing own
 wait 5
 shot tube-own
+set lamp_housing any
+wait 5
+shot tube-any
+set lamp_housing near
+wait 5
+shot tube-near
 set lamp_housing wide
 wait 5
 shot tube-wide
 set lamp_housing own
-set lamp_rays off
+set rt_dynamic_shadows off
 wait 5
-shot tube-none
-set lamp_rays on
+shot tube-maps
+set rt_dynamic_shadows on
 freeze off
-go motel -5362.524 3485.619 66.743 -
-camera -5366.32 3487.71 67.51 -10 161 65
+go room -5366.82 3487.82 65.85 119
+camera -5367.92 3482.14 67.41 -5 328 65
 wait 15
 ready 60
 wait 4
 freeze on
 set lamp_housing map
 wait 5
-shot room-map
+shot lamp-map
 set lamp_housing own
 wait 5
-shot room-own
+shot lamp-own
+set lamp_housing any
+wait 5
+shot lamp-any
+set lamp_housing near
+wait 5
+shot lamp-near
 set lamp_housing wide
 wait 5
-shot room-wide
+shot lamp-wide
