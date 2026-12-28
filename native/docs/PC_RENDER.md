@@ -1247,11 +1247,13 @@ came from, and a cache of light by place.
 - **Metal and gloss behind the first surface**: what a bounced ray or a mirror's ray met was matte, but for car paint: chrome in a mirror was grey plaster. The
   title's own resolve programs say how each material shines, and `rules.hlsli` has that beside its colour (`SHINES_AS`, `FINISHES`, `LAYERS_SHINE`): one picture of
   the material says how much of a metal it is and how rough, and `materials` notes what the title's shading adds to that. It costs one more look at a picture for a
-  ray, and only where a way of the picture meets something first (`finished`, `gAsks`). `meet` and `onward` (`path.hlsl`) then split the light: metal spreads none, all
+  ray (`finished`, `gAsks`). Where a way of the picture meets something first, `meet` and `onward` (`path.hlsl`) then split the light: metal spreads none, all
   else what its mirror leaves (`glossWhole`); the sun and the lamps stand in it as highlights, made of the same shadow rays (`glint`, `trace.hlsl`), and the way that
   goes on is chosen between what is spread and the mirror, by how much each sends on. What a mirror shows and is smooth sends that way on as a mirror, to the last
   picture, the sky or the light cache; what is duller takes how light it is there. One thing is not true: nothing is taken for smoother than the way that found it
-  is wide, or matte walls would get white dots from a lamp seen in some chrome. The light cache holds light that is spread and is lit as before. Materials whose
+  is wide, or matte walls would get white dots from a lamp seen in some chrome. All that a way meets later, and all that a ray for the light cache meets, sends on what it
+  mirrors as if that were spread too, with its colour, as much as goes all around (`glossWhole`): it is a twentieth of the light and has no colour of its own. Without it a brown room by
+  day, which has nothing but light that bounced several times, is too dark and too brown. Materials whose
   program is not known stay matte; the log names those met (`materials_taken_for_matte`). `set path_glossy off` leaves it out (`paths-glossy.txt`).
 - **Light through glass** (`tint.hlsli`): for our rays panes were not there, so light came through them whole and white. A ray still goes through them, but notes that
   one was on its way, and only such a ray goes through the glass once more by itself (`panes`): each pane takes what its two faces send back at that angle, and lets
