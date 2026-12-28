@@ -83,7 +83,7 @@ float levelOf(float density, float foot, float mips)
 // Whether there is a view of that number at all. None (0, or all ones) is as good as any; another that cannot be says that what named it is no list.
 bool named(uint slot)
 {
-    if (slot >= NOTHING && slot != 0x7ffffffu) gAmiss = min(slot, 0xffffffu) | 0xff000000u;
+    if (slot >= NOTHING && slot != 0x7ffffffu) { gAmiss = min(slot, 0xffffffu) | 0xff000000u; gAmissOf |= gReads; }
     return slot != 0u && slot < NOTHING;
 }
 float4 tap(uint handle, Uv u, float4 none)
@@ -292,6 +292,7 @@ void unruled(uint number)
     if (!((world.Load(OFF_UNKNOWN + (number >> 5) * 4u) >> (number & 31u)) & 1u)) world.InterlockedOr(OFF_UNKNOWN + (number >> 5) * 4u, 1u << (number & 31u), old_);
 }
 static float3 gShines;        // what its paint and its marks give off by themselves
+uint pictureOf(uint record, uint list, uint place) { return list != 0u ? matWord(list + place * 4u) : recordWord(record, 52); }
 // Whose paint does: as the title's resolve programs of these two have it (of the other vehicles' none was read).
 bool shinyPaint(uint number) { return number == 58u || number == 156u; }
 // Stripes, signs and names over the paint, each in a frame of its own. The
@@ -377,8 +378,13 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     // An empty list is no paint: the first of all coats made every car alike.
     if (first == 0u) return true;
     if (paint >= 256u) paint = 0u;
+    // (One that the camera does not show may have no list for now, nor numbers: of its pictures only the one that its record names is known then.)
     uint list = recordWord(record, 64), constants = recordWord(record, 96);
-    float4 own = tap(matWord(list), either(matReal(constants + 20u) == 1.0, coordinates(12u), coordinates(16u)), 0.5);
+    bool listed_ = list != 0u;
+    Uv lies = coordinates(16u);
+    if (listed_ && matReal(constants + 20u) == 1.0) lies = coordinates(12u);
+    gReads = 1u;
+    float4 own = tap(pictureOf(record, list, 0u), lies, 0.5);
     float along = saturate(own.y);
     uint coat = (first + paint) * 228u, rgb = rawWord(coats, coat + 16u) & 0xffffffu;
     if (rgb != 0u)
@@ -389,7 +395,8 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     }
     else
     {
-        uint row = rawWord(coats, coat + 20u), table = matWord(list + (far ? 28u : 32u)) & 0x7ffffffu;
+        uint row = rawWord(coats, coat + 20u), table = listed_ ? matWord(list + (far ? 28u : 32u)) & 0x7ffffffu : 0u;
+        gReads = 2u;
         if (table == 0u || table >= NOTHING || !isFlat(table, IS_ROW) || (row & 0xffffu) == 0xffffu) return true; // (all ones: none)
         // A pile of pictures: the row's second byte says which. Read as how
         // blurred the first one is, whole cars came out magenta.
@@ -405,13 +412,14 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         if (which_ & 0x20000000u) gShines += threeCoats(coats, coat, along);
         gShines *= float(much) / 255.0;
     }
-    if (over != 255u) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
+    if (over != 255u && listed_) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
     // How much of a metal, and how rough: from, to, as a picture says; and how
     // much light gets into the folds.
     if (number != 191u)
     {
         float4 finish = bytes4(rawWord(coats, coat + 24u)) / 255.0;
-        float3 wear = tap(matWord(list + (far ? 60u : 68u)), either(matReal(constants + 20u) == 1.0, coordinates(12u), coordinates(16u)), float4(0.5, 0.5, 1.0, 1.0)).xyz;
+        gReads = 4u;
+        float3 wear = tap(listed_ ? matWord(list + (far ? 60u : 68u)) : 0u, lies, float4(0.5, 0.5, 1.0, 1.0)).xyz;
         gFinish = float2(lerp(finish.x, finish.y, wear.x), lerp(finish.z, finish.w, wear.y));
         gVarnish = true;
         if (gAsks) { gFinished = all(isfinite(gFinish)); gSheen = 0.0; }
@@ -427,6 +435,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         {
             ByteAddressBuffer m = ResourceDescriptorHeap[NonUniformResourceIndex(marks)];
             uint2 which = uint2(m.Load(part * 16u + 8u + where_.y), m.Load(part * 16u + where_.y)) & 65535u;
+            gReads = 8u;
             if (which.x) marked(rows, which.x, colour);
             if (which.y) marked(rows, which.y, colour);
         }
@@ -454,7 +463,6 @@ float3 farOne(uint who)
     uint at = own + table[own + 256u + place] * 4u;
     return linearOf(float3(table[at + 3u], table[at + 2u], table[at + 1u]) / 255.0);
 }
-uint pictureOf(uint record, uint list, uint place) { return list != 0u ? matWord(list + place * 4u) : recordWord(record, 52); }
 float3 person(uint record, uint instance, uint how)
 {
     uint list = recordWord(record, 64);

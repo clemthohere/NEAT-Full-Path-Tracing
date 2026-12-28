@@ -87,10 +87,11 @@ uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 #define IS_LAMP 7u    // what a lamp throws, and how it looks in a mirror
 #define IS_LIST 8u    // a list of a thing's own: paints, marks, colours
 static uint gAmiss = 0u; // the last that was not, for "albedo": slot, kind << 24
+static uint gReads = 16u, gAmissOf = 0u; // which of a thing's pictures is read, a bit; which were none. (Vehicles name theirs, "painted".)
 bool looked(bool so, uint slot, uint as)
 {
     // (The first ones are the title's own views of nothing, of each kind one: it names them where a thing has none.)
-    if (!so && slot >= 16u) gAmiss = slot | kindOf(slot) << 24;
+    if (!so && slot >= 16u) { gAmiss = slot | kindOf(slot) << 24; gAmissOf |= gReads; }
     if (!so && slot >= 16u && slot < NOTHING)
     {
         uint times;
@@ -717,7 +718,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     {
         float3 own = 0.0;
         float u = float(hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0x85ebca6bu)) >> 8) * (1.0 / 16777216.0);
-        gAmiss = 0u;
+        gAmiss = 0u; gAmissOf = 0u; gReads = 16u;
         bool ruled = false;
         [branch] if (recordWord(h.record, 64) != 0u || !byList(head.x >> 22) || carPart(head.x >> 22)) ruled = titleColour(head, h.record, h.instance, u, own);
 #ifdef HEAVY
@@ -729,7 +730,8 @@ float3 albedo(Hit h, float footprint, out uint what)
             // stand in its record itself: that is what it looks like, if they are there. (Not vehicles and people: there these are masks.)
             uint at = OFF_AMISS + (head.x >> 22) % AMISS_N * 16u, times;
             world.InterlockedAdd(at, 1u, times);
-            world.Store3(at + 4u, uint3(head.x, gAmiss, recordWord(h.record, 64)));
+            world.Store2(at + 4u, uint2(head.x, gAmiss));
+            world.InterlockedOr(at + 12u, gAmissOf | (recordWord(h.record, 64) ? 0u : 32u), times);
             uint plain = kindOf(viewOf(recordWord(h.record, 52)));
             if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; }
         }
@@ -1716,7 +1718,7 @@ void notes()
     dump.Store4(2256u, uint4(world.Load(OFF_WORN + 40u), world.Load(OFF_WORN + 48u), world.Load(OFF_SILH), world.Load(OFF_SILH + 8u)));
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
-    [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store(OFF_AMISS + m * 16u, 0u); }
+    [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store4(OFF_AMISS + m * 16u, 0u); }
     [loop] for (uint b = 0; b < BARE_N * 4u; b++) { dump.Store4(3648u + b * 16u, world.Load4(OFF_BARE + b * 16u)); world.Store4(OFF_BARE + b * 16u, 0u); }
     [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }
     world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));

@@ -386,7 +386,7 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // at 16 one bit for each number of a material met of which is not known how it shines, for the log (16 x 32).
 #define OFF_GLOSS 15360u
 // For the log: things a picture of which was none ("amiss", trace.hlsl), each at its material's number modulo AMISS_N, 16 bytes: how many rays came to it
-// since the last time, the first word of its record, what the last one read (slot, kind << 24), and where its list of pictures begins.
+// since the last time, the first word of its record, what the last one read (slot, kind << 24), and which of its pictures were none ("gAmissOf"; 32: it had no list).
 #define OFF_AMISS 15488u
 #define AMISS_N 48u
 #define SKY_N 32u

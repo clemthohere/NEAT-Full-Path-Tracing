@@ -1198,6 +1198,8 @@ came from, and a cache of light by place.
   the eye would see it.
   A lawn mirrors in each blade another way, and a hint keeps what stands in the mirror of one of them: what a way met that is a spot the hint does not keep may be as
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
+  A spot's brightness is kept up to 65,000 times the picture's usual (`SPOT_MOST`). It was 4000 at first, enough for signals and neon. The glass of a headlight at night
+  goes far beyond that, and the bound, which goes by it, took most of its glitter off the wet road before a car, where the beam itself no longer falls.
   And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside the eight of its hint: one that a way of its
   mirror met it remembers, and each frame it asks one of the pixels around, up to 13 away, for those that one has met itself; the two that stand out the most in its
   own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint's eight are for one of them: of a traffic light in wet asphalt a
@@ -1350,7 +1352,7 @@ from a measurement. `set path_layers on` is for that measurement: it paints the 
 
 **The reference** (`shaders/paths/truth.hlsl`) is what the light is measured against: the same picture worked out without any short way, frame after frame,
 while the camera and the world stand still. `set path_reference on` in a scene asks for it (`off`, and the end of the scene, end it); no setting does, and a
-player never meets it. It runs behind all of the normal way and writes over what that found. `docs/scenes/paths-truth.txt` takes five places both ways, and
+player never meets it. The scene goes on once it has a frame (a new driver or build takes up to a minute to make its program), and says of each shot how many it has. It runs behind all of the normal way and writes over what that found. `docs/scenes/paths-truth.txt` takes five places both ways, and
 `python native/tools/truth.py --folder FOLDER` says how far each picture is from its reference, in which tiles most, and paints it.
 
 - **What it leaves out** is what makes the normal way fast and can make it wrong: the light cache, the hints, what is taken over from other frames and pixels,

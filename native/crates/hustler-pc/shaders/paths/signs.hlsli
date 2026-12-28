@@ -26,6 +26,7 @@
 #define SPOT_FAINT 0.1     // so much light from them, of the picture's usual, sends half of that
 #define SPOT_BOUND 4.0     // how many times what is usual one way there may bring
 #define SPOT_SHOWN 8.0     // how bright the picture has to show what only it knows of (a lamp's glass) for that to be a spot of its own, for mirrors alone
+#define SPOT_MOST 65000.0  // and no spot counts as brighter: a headlight at night is so many times as bright as the road before it
 #define NO_SPOT 0xffffffffu
 #define SHOWN_ALONE 256u   // in the word of a spot's level: it is such a one
 
@@ -42,7 +43,7 @@ uint2 spotKey(int3 c, uint level) // ("level" with SHOWN_ALONE)
     return uint2(hash32(h ^ (uint(c.x) * 0x9e3779b1u + uint(c.y) * 0x85ebca77u + uint(c.z) * 0xc2b2ae3du + level)) | 1u, h & (SPOTS - 4u));
 }
 // How bright light is for all this: by how much more than the picture's usual, as the eye sees its noise.
-float spotBright(float3 light) { float v = felt(light) * gCam.exposure / gLevel; return isfinite(v) ? min(v, 4000.0) : 0.0; }
+float spotBright(float3 light) { float v = felt(light) * gCam.exposure / gLevel; return isfinite(v) ? min(v, SPOT_MOST) : 0.0; }
 // The box of a place (absolute) that faces that way.
 int3 spotBox(float3 at, float3 n, float size) { return int3(floor((at + n * (SPOT_OFF * size)) / size)); } // (what lies between two is always in the same)
 // A ray met something that glows. New spots, and what is found of the others, wait beside what is known until "signs"
@@ -154,9 +155,9 @@ float3 spotWay(Spot s, float3 v, float2 u)
 
 // What a hint keeps of a spot: which (12 bits) and whose turn it was there (3), what came from it on the mean, squared (11, 0:
 // nothing is kept here), from how many ways (6).
-uint nearPack(uint which, float worth_, float ways) { return (which & 0x7fffu) | uint(clamp((log2(max(worth_, 1e-20)) + 16.0) * 51.0 + 0.5, 1.0, 2047.0)) << 15 | uint(clamp(ways, 0.0, 63.0)) << 26; }
+uint nearPack(uint which, float worth_, float ways) { return (which & 0x7fffu) | uint(clamp((log2(max(worth_, 1e-20)) + 16.0) * 42.6 + 0.5, 1.0, 2047.0)) << 15 | uint(clamp(ways, 0.0, 63.0)) << 26; }
 bool nearHas(uint e) { return ((e >> 15) & 2047u) != 0u; }
-float nearWorth(uint e) { return exp2(float((e >> 15) & 2047u) / 51.0 - 16.0); }
+float nearWorth(uint e) { return exp2(float((e >> 15) & 2047u) / 42.6 - 16.0); }
 uint nearRow(uint hint, uint j) { return nearAt(hint) + 32u + j * 4u; }
 uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + NEAR_ALL * 4u + j * 8u; }
 // How many of all ways go to spots, by what comes from them and what else there is.

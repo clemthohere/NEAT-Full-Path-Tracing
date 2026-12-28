@@ -317,7 +317,10 @@ fn amiss(rows: &[u32]) -> Vec<String> {
     let one = |r: &&[u32]| {
         let (slot, kind) = (r[2] & 0xff_ffff, r[2] >> 24);
         let shows = if kind == 255 { "that cannot be".to_owned() } else { format!("of kind {kind}") };
-        format!("{} rays to material {} (family {}, {:#x}), the last read {slot} {shows}, its list at {}", r[0], r[1] >> 22, r[1] & 7, r[1], r[3])
+        // ("gReads" of `shaders/paths/trace.hlsl`: the first four are what a vehicle has.)
+        let which = ["its own", "the coats", "the wear", "a mark", "one of its pictures"].iter().enumerate().filter(|(bit, _)| r[3] >> bit & 1 != 0);
+        let which: Vec<&str> = which.map(|w| *w.1).chain((r[3] & 32 != 0).then_some("some had no list")).collect();
+        format!("{} rays to material {} (family {}, {:#x}), the last read {slot} {shows}: {}", r[0], r[1] >> 22, r[1] & 7, r[1], which.join(", "))
     };
     rows.iter().take(8).map(one).collect()
 }
