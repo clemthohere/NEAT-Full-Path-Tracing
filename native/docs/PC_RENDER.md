@@ -1325,6 +1325,9 @@ came from, and a cache of light by place.
   0.7 ms by day and 1.4 ms on a wet night (`cost15`, 28 December) for at most a quarter less noise. On the card that first one also took the light away: what the ways
   of a film of water found was not written down (they carry another number than those of the ground below), only that there had been a way. A wet road had 0.11 of the
   reference's light with it and 0.36 without, in thin broken lines, and by day squares stood on it where some tiles shared and others did not. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
+  *And that every other frame* (`turnsAt`, `Place::waits`, `GLITTER_TURN`): since `glints` has the spots' light by formula, those second ways are left with the rest, a third of all
+  the picture's rays at night in the rain. A pixel sends its own in the frames in which the way for its light rests, so it has one ray in each; in the others it takes what the four
+  around found, the first of them right beside it, and how far away that is, for the denoiser. TO BE MEASURED: `paths17a`'s night, 0.3 ms expected.
   *What glows is mirrored without chance* (`glints` in `stages.hlsl`, `path_glints` in a scene). With each pixel's ways going to what stood in its own mirror ("One's own" below)
   the raw light of that road was whole: 0.98 to 1.03 of the reference's, and 1.0 in the red hand's streak. On the screen that streak had 0.64 and the street lamp's 0.67 to 0.72
   (`paths17a`, 28 December; 0.4 and 0.5 before). For the glitter is the grain of the stone, and in the reference it is the same in every frame; ours came and went by which pixel's way
@@ -1451,6 +1454,13 @@ came from, and a cache of light by place.
   well, whose other side has cells of its own, and those had the lamp a finger away: what came through went into the room once more. The ground below an arcade's ceiling lamps
   had 1.15 of its light, and the light cache said 1.46 of their glass where the reference found 0.48 (`paths17a`, material 198). The other side of a sheet leaves out lamps
   that are no farther from it than what holds them, in the reference too.
+- **How far away what is mirrored is** goes to Ray Reconstruction, which works out from it where a reflection was in the last frame. What is smoother than 0.5 has a way for its light
+  and one for its mirror, and in every other frame, when the first did not rest, the two lengths were added up: a floor beside a window, whose light came from the sky, had its
+  reflections at infinity in one frame and in the room in the next, and blurred where the camera moved. Only the mirror's way counts now (`settle`).
+- **What comes through a curtain** (`BEHIND_BOUND`): one way a frame looks for it behind the cloth, and what a way may bring was bounded by a hundred times the picture's own brightness. In a
+  dark room with the day behind its curtain most ways that got through the window brought more than that: the curtain had 0.56 of its light, 0.25 where it is brightest, all of it as
+  light as the rest, without the shadow of the window's bars that the reference shows in it (r72, `q7-window`). Now one way may bring 16 times what those of the pixels around bring.
+  A lone bright dot stays under the old bound. TO BE SEEN: `window` in `docs/scenes/paths-ceiling.txt`.
 - **What is round** (`rounded`, `ROUND_MOST`): what a mirror shows is shaded by the normals of its triangle's corners, and so is all that the reference's ways meet. The rays' scene has plain boxes for
   walls, houses and mouldings, with eight corners and one normal for each, 55 degrees from all three sides that meet there. The reference shaded these as if they were balls: on a street
   in the late sun it had half the sun on walls that our rule has at the same places (0.690 and 1.385, `p3-leaves`), and a fifth less of what bounces, for a way that leaves by a leaning normal may go into the

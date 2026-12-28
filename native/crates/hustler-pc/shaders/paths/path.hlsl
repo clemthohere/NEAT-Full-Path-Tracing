@@ -1136,6 +1136,7 @@ struct Place
     bool coatRay;     // whether what is on top mirrors sharply enough for a ray
     bool velvet;      // whether that is the sheen of cloth
     bool one;         // whether one way does for its light and its mirror
+    bool turns, waits; // whether its mirror has a way of its own every other frame, and whether this is not the frame ("turnsAt")
     bool keep;        // whether its ways are kept
 };
 bool isCloth(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_CLOTH)) == (STUFF_VELVET | STUFF_CLOTH); }
@@ -1168,6 +1169,9 @@ void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
     share = lerp(share, free ? 1.0 : 0.0, 1.0 / 16.0);
     world.Store2(key.x, uint2(key.y | uint(saturate(thin) * 126.0 + by) << 1 | (cloth ? 1u : 0u), head >> 22 | uint(share * 254.0 + by) << 16));
 }
+// A rough mirror that something bright stands in has a way of its own beside that for its light ("TWO_FROM", "aim"). Where "glints" knows how much light of that comes there,
+// such a way is left with all the rest, and that every other frame does for: in those in which the way for its light rests. In the others it has what the ones around found.
+bool turnsAt(uint2 id) { return ((id.x ^ id.y ^ gTick) & 1u) != 0u; }
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {
@@ -1237,6 +1241,8 @@ Place place(uint2 id, uint index, uint4 g, float z)
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
     o.one = !o.apart && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM) && !(outside_ & OUT_TWO);
+    o.turns = GLINTS && GLITTER && (outside_ & OUT_TWO);
+    o.waits = o.turns && !turnsAt(id);
     // People move by themselves: nothing is taken over on them.
     o.keep = !s.person;
     o.s = s; o.c = c; o.m = m;

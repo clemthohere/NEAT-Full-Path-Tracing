@@ -343,10 +343,11 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // What the way of each pixel's dull mirror found in this frame, for the pixels around as well ("glitter"), 16 bytes: which way it went (2 x 12 bits), above that how
 // rough the mirror is; the light, exposed (9 bits each and what they have in common); how far that was (half), and how likely it was to go right there if it went for
 // the spot it met (the binary logarithm, 16 bits); which way the mirror faces (16 bits), from bit 16 on which spot that is, GLITTER_SPOT: it may have been sent there,
-// GLITTER_MET: that is what it met, GLITTER_IS: there is a way.
+// GLITTER_MET: that is what it met, GLITTER_TURN: it is one of those that take turns ("turnsAt", path.hlsl), GLITTER_IS: there is a way.
 #define OFF_GLITTER (OFF_NEARBY + (PIXELS / 64u + 1024u) * 64u)
 #define GLITTER_SPOT 0x10000000u
 #define GLITTER_MET 0x20000000u
+#define GLITTER_TURN 0x40000000u
 #define GLITTER_IS 0x80000000u
 // How much light of each spot that stands in a tile's mirrors gets to the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
 // each: which spot (12 bits) and whose turn it is there (3), for how many frames that stands (8, in 16ths), one more than the tick (9, of its last 8 bits); the light, exposed.

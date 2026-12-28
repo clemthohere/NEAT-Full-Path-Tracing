@@ -378,6 +378,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 // How many ways a pixel looks for each kind of light.
 #define HINT_SHARE 0.7
 #define HINT_BOUND 4.0
+#define BEHIND_BOUND 16.0 // how much more one way through a curtain may bring than those of the pixels around do
 // Whether the sun shines, 0 to 1: the moon is a hundred thousand times weaker.
 float daylight() { return world.Load(60) ? smoothstep(100.0, 5000.0, lum(asfloat(world.Load3(64)))) : 0.0; }
 float hintedChance(uint hinted, float3 d, float3 n, float else_) { return hinted ? lerp(else_, hintChance(hinted, d, n), HINT_SHARE) : else_; }
@@ -553,14 +554,14 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         float shown = shownShare();
         if (shown > TWO_FROM && o.one && !o.coat && !s.person && shownIn(gsSpotHint[0], s.from, lobeOf(o.m)) > TWO_FROM)
         {
-            o.one = false;
+            o.one = false; o.waits = GLINTS && GLITTER && !turnsAt(id.xy);
             world.Store(OFF_SUN + index * 4u, world.Load(OFF_SUN + index * 4u) | OUT_TWO);
         }
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
             uint kind = k == count ? (o.coatRay ? 3u : 2u) : k & 1u;
-            if ((o.one && kind == 1u) || (kind == 0u && rest)) continue;
+            if (((o.one || o.waits) && kind == 1u) || (kind == 0u && rest)) continue;
             float3 d;
             bool go;
             uint seen = 0u;
@@ -1098,8 +1099,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     {
         Pixel by = o.m;
         if (o.coatRay) by = c;
-        if (mirrorSpread(by.rough) > GLITTER_LEAST && by.much == 0.0) shared_ = uint4(uint(saturate(by.rough) * 255.0 + 0.5) << 24, 0u, 0u, packEnd(by.n) | GLITTER_IS);
+        if (mirrorSpread(by.rough) > GLITTER_LEAST && by.much == 0.0) shared_ = uint4(uint(saturate(by.rough) * 255.0 + 0.5) << 24, 0u, 0u, packEnd(by.n) | (o.waits ? 0u : GLITTER_IS) | (o.turns ? GLITTER_TURN : 0u));
     }
+    bool behind = false; // whether "other" is what comes through from behind
     float2 brought = 0.0; float4 steps = 0.0; // for the log: what the mirror's ways bring, and what the bound leaves of it; what the others do ("OFF_PARTS", 8 to 10)
     [loop] for (uint k = 0; k < count; k++)
     {
@@ -1202,7 +1204,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             light += seen;
             if (part_) steps += float4(toldOf(came * weight), dist > 5000.0 ? toldOf(came * weight) : 0.0, toldOf(seen), 0.0);
             float3 shone = bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny));
-            gleam += shone; away += dist; // ("mix" gives back what is cut for both)
+            gleam += shone; if (o.one) away += dist; // ("mix" gives back what is cut for both)
             if (part_ && o.one) brought += float2(toldOf(came * shiny), toldOf(shone));
             if (o.keep && value > 0.0)
             {
@@ -1224,8 +1226,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             else { other = shone; coatAway = dist; }
             if (part_) brought += float2(toldOf(all1), toldOf(shone));
         }
-        // Under low plants it is dark: the bare ground there is not.
-        else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
+        // Under low plants it is dark: the bare ground there is not. (Its bound comes below: what usually comes from before says nothing of that.)
+        else { other = came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0); coatAway = dist; behind = all(isfinite(other)) && all(other >= 0.0); if (!behind) other = 0.0; }
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, lum(light), lean, stays, s.n, many, hash32(index ^ gTick * 0x85ebca77u));
     if (shared_.w) world.Store4(glitterAt(index), shared_);
@@ -1240,6 +1242,11 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             world.InterlockedAdd(part_ + 32u, its4.x); world.InterlockedAdd(part_ + 36u, its4.y); world.InterlockedAdd(part_ + 40u, its4.z);
         }
     }
+    // What comes through from behind may be as much as comes there to the pixels around: a curtain in a dark room has the day behind it, thousands of times the light
+    // of the room. By the bound of the picture alone, a hundred times as bright as that is, the curtain had half of its light, the parts with the most lost the most,
+    // and nothing was left of the window's bars in it. (A single one that found something stays a dot, and goes by that bound.)
+    float its_ = behind ? lum(other) : 0.0, beside_ = WaveActiveSum(its_) - its_, others_ = float(WaveActiveCountBits(behind)) - 1.0;
+    if (behind) other = bounded(other, max(all_, others_ > 0.0 ? BEHIND_BOUND * beside_ / others_ : 0.0));
     light /= float(many); gleam /= float(many); away /= float(many);
     // (the hint is done with: its place tells "evenFind" what was found here)
     world.Store(OFF_HINTED + index * 4u, rest || s.person || !all(isfinite(light)) ? 0u : max(pack9(light * gCam.exposure), 1u));
@@ -2407,20 +2414,29 @@ int2 glitterBeside(uint2 at, uint i, float turned, float off)
     sincos(6.28318530718 * turned + 2.39996323 * float(i + 1u), way.y, way.x);
     return int2(at) + int2(round(way * (off * sqrt((float(i) + 0.5) / float(GLITTER_N)))));
 }
+// (Those that take turns ask the ones that have a way in this frame, and who has none the one right beside it first.)
+int2 glitterFrom(uint2 at, uint i, float turned, float off, uint own)
+{
+    int2 q = glitterBeside(at, i, turned, off);
+    if (!(own & GLITTER_TURN)) return q;
+    if (i == 0u && !(own & GLITTER_IS)) q = int2(at);
+    return turnsAt(uint2(q)) ? q : int2(q.x ^ 1, q.y);
+}
 void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe, Pixel s, Pixel by, inout float3 light)
 {
+    float sent = own.w & GLITTER_IS ? 1.0 : 0.0; // (whether it has a way of its own at all: only then does it count how likely that was)
     float turned = float(hash32(index ^ 0x3c6ef372u) >> 8) * 0x1p-24 + float(gTick & 1023u) * 0.6180339887, off = GLITTER_FAR * float(gFull.y) / 720.0;
     uint good = 0u, i, has[GLITTER_N];
     float deep[GLITTER_N];
     [unroll] for (i = 0u; i < GLITTER_N; i++)
     {
-        int2 q = glitterBeside(at, i, turned, off);
+        int2 q = glitterFrom(at, i, turned, off, own.w);
         uint which = uint(q.y) * gFull.x + uint(q.x);
         deep[i] = asfloat(world.Load(OFF_FG + which * 16u)); has[i] = select(or(any(q < 0), any(q >= int2(gFull))), 0u, world.Load(glitterAt(which) + 12u));
     }
     [unroll] for (i = 0u; i < GLITTER_N; i++)
     {
-        int2 q = glitterBeside(at, i, turned, off);
+        int2 q = glitterFrom(at, i, turned, off, own.w);
         good |= and(and(deep[i] > 0.0, abs(dot(viewRay(uint2(q)) * deep[i] - s.p, s.g)) <= 0.02 + 0.01 * s.z), (has[i] & GLITTER_IS) != 0u) ? 1u << i : 0u;
     }
     float many = float(countbits(good));
@@ -2438,7 +2454,7 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
     {
         i = firstbitlow(good);
         good &= good - 1u;
-        int2 q = glitterBeside(at, i, turned, off);
+        int2 q = glitterFrom(at, i, turned, off, own.w);
         float3 from = viewRay(uint2(q)) * depthOf(q), apart = from - s.p;
         uint4 v = world.Load4(glitterAt(uint(q.y) * gFull.x + uint(q.x)));
         Asks its = asksOf(uint2(q));
@@ -2472,12 +2488,14 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
         {
             d = from + to * long_ - s.p;
             float d2 = max(dot(d, d), 1e-8);
-            if (near_ >= d2) continue;
+            if (near_ >= d2 && sent > 0.0) continue; // (who has none of its own takes that too, or what stands right on the ground would be lost)
             d *= rsqrt(d2); turn = d2 / (long_ * long_);
         }
         if (!(dot(d, by.n) > 0.0)) continue;
         float c = dot(n, normalize(to + back)), e = c * c * (a2 - 1.0) + 1.0, here = lobeChance(lobe, d);
-        float all1 = many * (asked(its, v) + its.left / max(e * e, 1e-12)) * turn + asked(mine, v) * turn + mine.left * here;
+        // (One without a way of its own takes what is there of theirs. Where it faces a way that they hardly do, one of theirs would stand for very much: no more than for ten.)
+        float all1 = many * (asked(its, v) + its.left / max(e * e, 1e-12)) * turn;
+        if (sent > 0.0) all1 += asked(mine, v) * turn + mine.left * here; else all1 = max(all1, 0.1 * mine.left * here);
         if (all1 > 0.0) sum += unpack9(v.y) * (shadowing(by, d) * here / all1);
     }
     if (many > 0.0) sum += brings * (counted / many);
@@ -2492,7 +2510,7 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
 // "Combining analytic direct illumination and stochastic shadows". In the same sums on a processor, a street's signs in asphalt of roughness 0.2 to 0.5, each pixel
 // strays by a tenth from one frame to the next and not by one and a half times its light, and a mean of logarithms keeps 0.97 of that and not 0.28. The formula itself
 // is within 0.02.)
-#define FLUX_SURE 3.0  // from so many frames of a whole tile's ways on it is believed
+#define FLUX_SURE 2.0  // from so many frames of a whole tile's ways on it is believed
 #define FLUX_LONG 12.0 // and no more than so many are remembered
 #define FLUX_LEAST 0.5 // how much wider a mirror blurs than the spot is, squared: one that shows what is on the sign, a puddle, finds that itself
 #define FLUX_SPREAD 0.3 // how much of the kernel that takes over the last frame's is one tile wider: the ways of the tiles around count too
@@ -2598,7 +2616,7 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
         sum += flux.rgb * (min(sends, 1.0 / wide) * shadowing(lobe.s, l));
     }
     gsGave[lane] = from && chance > 0.0 ? brought / chance : 0.0;
-    gsGaveFrom[lane] = above << 16 | from;
+    gsGaveFrom[lane] = own.w & GLITTER_IS ? above << 16 | from : 0u; // (who had no way tells nothing)
     mine.lowLit = (lit & uint4(1u, 2u, 4u, 8u)) != 0u; mine.highLit = (lit & uint4(16u, 32u, 64u, 128u)) != 0u;
     return all(isfinite(sum)) ? sum : 0.0;
 }
@@ -2701,7 +2719,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         }
         if (!o.keep || !o.one) gleam = mirror.rgb / gCam.exposure;
         coat_ = unpack9(thru_) / gCam.exposure;
-        [branch] if (GLITTER && (glitters & GLITTER_IS))
+        [branch] if (GLITTER && (glitters & (GLITTER_IS | GLITTER_TURN)))
         {
             Pixel by = o.m;
             float3 its = gleam;
@@ -2715,6 +2733,8 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             glitter(id.xy, index, mine, own_, chance, lobe, s, by, its);
             its += known_ / gCam.exposure;
             if (o.coatRay) coat_ = its; else gleam = its;
+            // (How far away what it mirrors is, for the denoiser, the one beside it knows then.)
+            if (o.waits) away = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + (id.x ^ 1u)) * 8u + 4u) >> 16);
         }
         // "even": all but people. (What is given back is no part of what it goes by: "settle" has it found without.)
         if (!s.person && all(isfinite(lit))) all_ = bounced = max(pack9(lit * gCam.exposure), 1u);
