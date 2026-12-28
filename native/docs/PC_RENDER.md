@@ -1198,6 +1198,8 @@ came from, and a cache of light by place.
   the eye would see it.
   A lawn mirrors in each blade another way, and a hint keeps what stands in the mirror of one of them: what a way met that is a spot the hint does not keep may be as
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
+  A spot's brightness is kept up to 65,000 times the picture's usual (`SPOT_MOST`). It was 4000 at first, enough for signals and neon. The glass of a headlight at night
+  goes far beyond that, and the bound, which goes by it, took most of its glitter off the wet road before a car, where the beam itself no longer falls.
   And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside the eight of its hint: one that a way of its
   mirror met it remembers, and each frame it asks one of the pixels around, up to 13 away, for those that one has met itself; the two that stand out the most in its
   own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint's eight are for one of them: of a traffic light in wet asphalt a
