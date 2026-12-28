@@ -19,9 +19,9 @@
 //!
 //! **The lamp's own thing.** Where what stands still was in no ray's way, nobody had to say that the lamp's own fixture is not to be either. The map
 //! says so of a lamp by a mark of its record (what is the lamp's own does not count for its rays) and by how near it its rays end. Lamps that get walls
-//! from us get both: else a bracket or the frame of a tube threw a dark patch onto the wall it hangs on. `LARP_LAMP_HOUSING=0` leaves the mark as the
-//! map has it, `=wide` gives both to every lamp, as our own light has it; in a scene `set lamp_housing own|map|wide`, and the log then says what lamps
-//! there are near the camera.
+//! from us get both, and those that get what moves the mark: the engine has fixtures among that. `LARP_LAMP_HOUSING=0` leaves the mark as the map has
+//! it, `=any` gives it to every lamp, `=near` has the rays of every lamp end 35 cm before it, `=wide` does both, as our own light has it. In a scene
+//! `set lamp_housing own|map|any|near|wide`, and the log then says what lamps there are near the camera.
 //!
 //! The lamps of vehicles stay the engine's: their bodies stand around them. `LARP_LAMP_SHADOWS=cars` takes them too, `LARP_LAMP_SHADOWS=0` leaves
 //! all to the engine. While our own light is the picture's (`path_tracing`) only the flat lamps are asked for, of which it leaves some to the engine.
@@ -86,7 +86,7 @@ const HOUSING: u32 = 0x359A;
 /// In a record's word 108: what is the lamp's own does not count for its rays (`shadow_rays_body_at` of `shaders/replace/trace_shadow_rays.hlsli`).
 const OWN: u32 = 1 << 23;
 /// How far around the camera the log names lamps (metres).
-const NAMED: f32 = 12.0;
+const NAMED: f32 = 25.0;
 /// The log says so often what there was, in frames.
 const SAID: u32 = 1800;
 
@@ -109,8 +109,12 @@ static CAMERA_AT: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 enum Housing {
     /// As the map has it, but for how near a lamp without walls in its way its rays end.
     Map,
-    /// Also none of a lamp's own things, where it gets its walls from us.
+    /// Also none of a lamp's own things, where it gets walls or what moves from us.
     Own,
+    /// None of any lamp's own things.
+    Any,
+    /// As the map has it, but the rays of every lamp end before its housing.
+    Near,
     /// Both for every lamp, as for our own light.
     Wide,
 }
@@ -120,23 +124,21 @@ impl Housing {
         match word.trim().to_ascii_lowercase().as_str() {
             "0" | "map" => Some(Self::Map),
             "" | "1" | "own" => Some(Self::Own),
+            "any" => Some(Self::Any),
+            "near" => Some(Self::Near),
             "wide" => Some(Self::Wide),
             _ => None,
         }
     }
 
     fn now() -> Self {
-        match HOUSINGS.load(Relaxed) {
-            0 => Self::Map,
-            1 => Self::Own,
-            _ => Self::Wide,
-        }
+        *[Self::Map, Self::Own, Self::Any, Self::Near].get(usize::from(HOUSINGS.load(Relaxed))).unwrap_or(&Self::Wide)
     }
 }
 
-/// For a scene: `own` (as in play), `map` or `wide`, from the next frame on. The log then says what lamps are near the camera.
+/// For a scene: `own` (as in play), `map`, `any`, `near` or `wide`, from the next frame on. The log then says what lamps are near the camera.
 pub(crate) fn try_out(value: &str) -> Result<(), String> {
-    let housing = Housing::of(value).filter(|_| !value.trim().is_empty()).ok_or("it is own, map or wide")?;
+    let housing = Housing::of(value).filter(|_| !value.trim().is_empty()).ok_or("it is own, map, any, near or wide")?;
     HOUSINGS.store(housing as u8, Relaxed);
     ASKED_FOR.store(true, Relaxed);
     Ok(())
@@ -219,11 +221,16 @@ fn mended([before, dark, near, traced]: [u32; 4], is: Is, whole: u32, housing: H
     if is.marks & VEHICLE != 0 && !is.ours {
         return [before, (dark & 0xFF00_0000) | through, near, traced];
     }
-    // Where what stands still was not in the rays' way, the lamp's housing now is. Most of these lamps do not say how far that goes, nor that it does
-    // not count.
-    let mends = is.marks & STILL == 0 || housing == Housing::Wide;
-    let near = if mends { (near & 0xFFFF_0000) | (near & 0xFFFF).max(HOUSING) } else { near };
-    let own = if mends && housing != Housing::Map { OWN } else { 0 };
+    // Where what stands still was not in the rays' way, the lamp's housing now is, and most of these lamps do not say how far that goes.
+    let ends = is.marks & STILL == 0 || matches!(housing, Housing::Near | Housing::Wide);
+    let near = if ends { (near & 0xFFFF_0000) | (near & 0xFFFF).max(HOUSING) } else { near };
+    // Nor that it does not count: also where what moves was not in their way.
+    let own = match housing {
+        Housing::Map | Housing::Near => false,
+        Housing::Own => is.marks & (STILL | MOVING) != STILL | MOVING,
+        Housing::Any | Housing::Wide => true,
+    };
+    let own = if own { OWN } else { 0 };
     // Lamps without a name share the last one's shadow of the last frame.
     let before = if is.ours && !is.named { before | 0x1FF << 16 } else { before };
     [before, 0xFF00_0000 | through, near, traced | own | u32::from(is.ours) << 21]
@@ -370,7 +377,7 @@ unsafe fn named(lamp: usize, is: Is, was: [u32; 4], record: &[u32; 44]) {
     // SAFETY: by contract.
     let (place, [marks, more], kind) = unsafe { (get::<[f32; 3]>(lamp + PLACE), get::<[u32; 2]>(lamp + MARKS), get::<u32>(lamp + KIND)) };
     let away = CAMERA_AT.iter().zip(place).map(|(a, b)| (f32::from_bits(a.load(Relaxed)) - b).powi(2)).sum::<f32>().sqrt();
-    if away < NAMED {
+    if away < NAMED && (is.ours || marks & VEHICLE == 0) {
         let words: Vec<String> = record.iter().map(|w| format!("{w:x}")).collect();
         tracing::info!(
             "lamp shadows: lamp at {place:.3?}, {away:.1} m, kind {kind}, marks {marks:x} {more:x}, {}, was {was:x?}: {}",
@@ -444,11 +451,17 @@ mod tests {
     }
 
     #[test]
-    fn the_word_for_the_housing_is_one_of_three() {
-        assert_eq!(["0", " Map", "1", "own", "", "wide", "x"].map(Housing::of), {
-            let (map, own, wide) = (Some(Housing::Map), Some(Housing::Own), Some(Housing::Wide));
-            [map, map, own, own, own, wide, None]
-        });
+    fn the_word_for_the_housing_is_one_of_five() {
+        use Housing::*;
+        assert_eq!(["0", " Map", "1", "own", "", "x"].map(Housing::of), [Some(Map), Some(Map), Some(Own), Some(Own), Some(Own), None]);
+        assert_eq!(["any", "near", "wide"].map(Housing::of), [Some(Any), Some(Near), Some(Wide)]);
+        // It comes back from its number as it went.
+        let kept = HOUSINGS.load(Relaxed);
+        for housing in [Map, Own, Any, Near, Wide] {
+            HOUSINGS.store(housing as u8, Relaxed);
+            assert_eq!(Housing::now(), housing);
+        }
+        HOUSINGS.store(kept, Relaxed);
         // The mark is the one the rays' program reads.
         let theirs = include_str!("../../../../shaders/replace/raw/lamp_trace.hlsli");
         assert!(theirs.contains("(((r96.w >> 23u) & 1u) != 0u) ? 2147483648u") && OWN == 1 << 23);
@@ -486,8 +499,10 @@ mod tests {
         assert_eq!(own(engine, is(false, STILL | MOVING, true), 0x123), [engine[0], 0xFF00_0123, engine[2], engine[3]]);
         // The engine's own for what moves alone: the walls are new to it as well.
         assert_eq!(own(engine, is(false, MOVING, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0880_5678]);
+        // The engine's own for what stands still alone: what moves is new to it, its own fixture with it; how near its rays end is the map's.
+        assert_eq!(own(engine, is(false, STILL, true), 0x456), [engine[0], 0xFF00_0456, engine[2], 0x0880_5678]);
         // That of a car: walls are in its way too, nothing else. A car's from us is like the others.
-        for housing in [Housing::Map, Housing::Own, Housing::Wide] {
+        for housing in [Housing::Map, Housing::Own, Housing::Any, Housing::Near, Housing::Wide] {
             assert_eq!(mended(engine, is(false, VEHICLE | MOVING, true), 0x456, housing), [engine[0], 0x4000_0456, engine[2], engine[3]]);
         }
         assert_eq!(own(engine, is(true, VEHICLE, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x08A0_5678]);
@@ -495,7 +510,10 @@ mod tests {
         assert_eq!(own([0, 7, 0x3C00, 0], is(true, MOVING, true), 0), [0, 0xFF00_0007, 0x3C00, 1 << 21 | OWN]);
         // As the map has it: the lamp's own things count as before. As our own light has it: for no lamp.
         assert_eq!(mended(engine, is(true, 0, true), 0x456, Housing::Map), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0820_5678]);
-        assert_eq!(mended(engine, is(false, STILL, true), 0x123, Housing::Wide), [engine[0], 0xFF00_0123, 0x7777_359A, 0x0880_5678]);
+        let both = |housing| mended(engine, is(false, STILL | MOVING, true), 0x123, housing);
+        assert_eq!(both(Housing::Any), [engine[0], 0xFF00_0123, engine[2], 0x0880_5678]);
+        assert_eq!(both(Housing::Near), [engine[0], 0xFF00_0123, 0x7777_359A, engine[3]]);
+        assert_eq!(both(Housing::Wide), [engine[0], 0xFF00_0123, 0x7777_359A, 0x0880_5678]);
         // The half float is 0.35.
         let (e, m) = (HOUSING >> 10, HOUSING & 1023);
         assert!(((1.0 + m as f32 / 1024.0) * 2f32.powi(e as i32 - 15) - 0.35).abs() < 1e-3);
