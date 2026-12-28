@@ -1570,7 +1570,7 @@ void settings()
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
     world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS) | world.Load(OFF_SPOTS + 4u) << 16); // (for the log)
-    world.Store4(OFF_SPOTS, 0);
+    world.Store4(OFF_SPOTS, uint4(0u, 0u, world.Load2(OFF_SPOTS)));
     world.Store2(OFF_SUNS, uint2(0u, world.Load(OFF_SUNS)));
     world.Store(OFF_CNT + 40u, world.Load(OFF_SUNS + 4u)); // (for the log)
     // How much of the light around changed since the last frame, lamps that

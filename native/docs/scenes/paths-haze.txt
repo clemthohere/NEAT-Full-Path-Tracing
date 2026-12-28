@@ -11,7 +11,7 @@
 # Films, in tools/films.py: traffic-film: the cars' beams end at what they meet, their own bodies do not cut them, and nothing trails behind a car for longer than a
 # third of a second; fly-film: the edges stay with the walls, nothing crawls, no squares and no steps in the distance.
 # In the log `haze_lamps` has the light of the title's lamps in the haze, how much of it was taken and what ours adds (0, 0, 0 with "off"), `haze_forward` how much more the
-# haze sends on than to the sides (0.4 to 0.9; 0: not known). `card:` has the times: TO BE MEASURED, street against street-coarse ("paths: haze and mix" and "paths: mistSums").
+# haze sends on than to the sides (0.4 to 0.9; 0: not known). `card:` has the times: TO BE MEASURED, street against street-coarse ("paths: go on, leaf sun, window sun, haze" and "paths: mistSums").
 empty on
 player hide
 go street -652.87 -182.82 2.39 0

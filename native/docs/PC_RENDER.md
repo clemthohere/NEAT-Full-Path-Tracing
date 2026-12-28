@@ -1123,10 +1123,16 @@ came from, and a cache of light by place.
 
 - **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; which lamps are lent to a pane, the hints, the lamps near each
   place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
-  colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on; an RTX 40 or later puts all of these but the sun in order
+  colour, the heavy materials after the others, the few ways that go on; an RTX 40 or later puts all of these in order
   by what they met, the ways that go on anew at each place, `paths/sorted.rs`); the cells and the pixels take what was found;
-  of ways and lamps some are chosen, then looked at, beside what comes through people from behind; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
+  of ways and lamps some are chosen, then looked at, beside what comes through people from behind; all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
   frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
+  *The ways that go on have company.* They are few, one in fifteen, but each is as long as several rays one after the other, so the card soon has little to do and
+  waits for the last of them: 0.7 ms by day and 1.0 at night for 80,000 and 150,000 of them, where 900,000 first hits took 0.8. Until 28 December that wait came at
+  the end of all rays with next to nothing beside it. Now `goOn` runs twice: for the ways that `shade` left to it, beside the heavy materials, and for those that the
+  heavy ones left, beside the sun behind leaves, the sun from windows (`sunsLook`) and the haze (`fog`, `mist`), which need nothing of this frame's light. The haze
+  ran beside `mix` before, which fills the card by itself: 1.54 ms for both at night, as long as one after the other. How much it brings: with `LARP_PC_RENDER_TIMES=3`
+  each program runs alone, so their sum against the group's time with `=1`. TO BE MEASURED.
 - **How the programs ask for what they need.** The programs that trace nothing take half of the time, far more than what they work out would: the card does hundreds
   of steps while one word comes from its memory, and a word that is asked for only after another has come ends a wait and begins the next. In HLSL `&&`, `||` and `?:`
   are such ends too, for what stands behind them is not looked at before the first part is known. So all that belongs to one thing is loaded together and chosen from
@@ -1278,6 +1284,9 @@ came from, and a cache of light by place.
   And *each pixel remembers the spot that its mirror's way met last* (`OFF_OWN`, 4 bytes a pixel), and the tiles around ask it for 32 frames. A curb, the side of a bus
   and the blades of a lawn face many ways, and the hint has its spots for one of them: of a traffic light in wet asphalt a third was left, and on paint it was single
   white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how likely it was.
+  Up to 28 December nobody read it: the tiles ask only if there are spots at all, and their number is counted anew late in each frame (`signs`), so `aim` always saw
+  none. All that is measured above was found without it. The numbers of the last frame are kept now (`OFF_SPOTS` + 8). TO BE SEEN: more gleam in wet asphalt and on
+  paint, `streak` against `streak-truth` of `paths-glitter.txt`, and what `aim` takes at night.
   *For which pixel a hint keeps them.* Each frame another one says how the place mirrors, and wet asphalt faces a little everywhere: what stood in the mirror of one had
   no place in the next one's, so each frame put out what the ones before had found, and the wet road by a bus stop had 0.42 of what it should mirror. A spot counts for
   as much now as the best of the pixels had of it lately (`SHOWN_KEEP`, `nearBest`), there is room for 16 instead of 8, and a hint looks each frame at the list of

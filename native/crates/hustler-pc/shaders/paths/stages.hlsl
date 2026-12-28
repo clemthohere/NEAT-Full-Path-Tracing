@@ -8,7 +8,8 @@
 //  - shade: its colour and glow, the light the cache has there; of the materials
 //    that take long ("heavy") in a second program of its own, "shadeHeavy";
 //  - leafSun: the sun behind the leaves that were met;
-//  - goOn: the few ways that end on nothing known, the old way ("lead"), beside it;
+//  - goOn: the few ways that end on nothing known, the old way ("lead"): it runs twice, for those that "shade" left to it beside
+//    "shadeHeavy", then for those that one left;
 //  - settle: what was found, with what was known, for each pixel.
 // "tally" says in between how much there is to do. What was met, and the lists of
 // what is left to do, lie where nothing is read any more until "settle" and "mix"
@@ -38,6 +39,8 @@ uint hitAt(uint i) { return i < PIXELS ? pathAt(i, gTick & 1u) : OFF_LIGHT + (i 
 #define GLOSSED 0x40000000u // of one that goes on: it is at something that shines, and "hitAt" has how in place of the sun behind a leaf ("packGloss")
 uint heavies() { return min(world.Load(OFF_RAYS + 32u), RAYS); }
 uint goings() { return min(world.Load(OFF_RAYS + 20u), RAYS - heavies() + PIXELS); }
+// How many of these had their turn once "goOn" is through this time, and how many had it before: "shadeHeavy" may add to the list meanwhile.
+uint2 theseGo() { return world.Load2(OFF_RAYS + 36u); }
 uint leafAt(uint k) { return endAt(k, gTick & 1u); }
 uint heavyAt(uint k) { return heldAt(0u, gTick & 1u) + (RAYS - 1u - k) * 4u; }
 uint goingAt(uint k)
@@ -129,19 +132,21 @@ void tally()
     dump.Store3(48, packsFor(n));
     dump.Store3(SORTED_SHADE, uint3(n, 1u, 1u));
     world.Store2(OFF_RAYS + 16u, 0u);
-    world.Store(OFF_RAYS + 32u, 0u);
+    world.Store2(OFF_RAYS + 32u, 0u);
     gridMade();
 }
-// "leafSun" and "goOn"; and before them "shadeHeavy", that adds to their lists.
+// Behind "shade" and once more behind "shadeHeavy", that adds to the lists: "shadeHeavy", "leafSun", and "goOn" for those that are new.
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void tallyMore()
 {
     dump.Store3(16, groupsFor(min(world.Load(OFF_RAYS + 16u), PIXELS)));
-    dump.Store3(32, groupsFor(goings()));
+    uint had = theseGo().x, all_ = goings();
+    world.Store2(OFF_RAYS + 36u, uint2(all_, had));
+    dump.Store3(32, groupsFor(all_ - had));
     dump.Store3(64, packsFor(heavies()));
     dump.Store3(SORTED_HEAVY, uint3(heavies(), 1u, 1u));
-    dump.Store3(SORTED_ON, uint3(goings(), 1u, 1u));
+    dump.Store3(SORTED_ON, uint3(all_ - had, 1u, 1u));
 }
 
 // ----------------------------------------------------------- the light cache
@@ -948,15 +953,17 @@ void leafSun(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 void goOnSorted()
 {
     header();
-    uint k = DispatchRaysIndex().x, many = goings();
+    uint2 go = theseGo();
+    uint k = go.y + DispatchRaysIndex().x, many = go.x;
 #else
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     header();
-    uint k = rowOf(group, lane), many = goings();
-    if (rowOf(group, 0u) >= many) return;
+    uint2 go = theseGo();
+    uint k = go.y + rowOf(group, lane), many = go.x;
+    if (go.y + rowOf(group, 0u) >= many) return;
 #endif
     loadLamps();
     uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~(GLOSSED | APART | LEAFY | 15u << FRONT_AT)) ^ GOES;
@@ -1801,7 +1808,8 @@ void suns(uint slot : SV_DispatchThreadID)
     world.InterlockedAdd(OFF_SUNS, 1u, row);
     world.Store(OFF_SUNS + 16u + row * 4u, slot);
 }
-// Which of them can throw the sun onto each tile, and whether they do onto each of its pixels.
+// Which of them can throw the sun onto each tile, and whether they do onto each of its pixels. (Beside the last rays, before "suns": of those that were in order
+// at the end of the last frame.)
 // (Tiles of 16: of some hundred panes a few count for any place, and nearly all of the time went into finding out which.)
 #define SUN_TILE 16u
 groupshared uint gsSuns[SUN_ROOM], gsSunN;
@@ -1809,7 +1817,7 @@ groupshared uint gsSuns[SUN_ROOM], gsSunN;
 [numthreads(SUN_TILE, SUN_TILE, 1)]
 void sunsLook(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
 {
-    uint many = min(world.Load(OFF_SUNS), SUNS);
+    uint many = min(world.Load(OFF_SUNS + 4u), SUNS);
     if (!many) return;
     header();
     if (any(group.xy * SUN_TILE >= gFull) || gFull.x * gFull.y > PIXELS) return;
@@ -2539,7 +2547,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint own = select(all(id.xy < gFull), index, 0u), at = choiceAt(own);
     uint4 g = world.Load4(OFF_FG + own * 16u), c = world.Load4(at);
     uint2 glow_ = world.Load2(OFF_GLOW + own * 8u), held_ = world.Load2(heldAt(own, side));
-    uint thru_ = world.Load(OFF_THRU + own * 4u), sunlit_ = world.Load(OFF_SUNLIT + own * 4u), suns_ = world.Load(OFF_SUNS), glitters = world.Load(glitterAt(own) + 12u);
+    uint thru_ = world.Load(OFF_THRU + own * 4u), sunlit_ = world.Load(OFF_SUNLIT + own * 4u), suns_ = world.Load(OFF_SUNS + 4u), glitters = world.Load(glitterAt(own) + 12u);
     float z = select(all(id.xy < gFull), asfloat(g.x), 0.0), away = 0.0;
     bool known = z > 0.0 && z < FAR_FADE;
     Place o = (Place)0;

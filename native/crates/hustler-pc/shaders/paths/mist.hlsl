@@ -210,7 +210,7 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // The spots that shine into this column: those that gave the most when it had its turn last, and some of the others, one out of each of 48 parts of them all.
     Shiny own = (Shiny)0;
     float rank = 0.0;
-    uint many = SIGNS && turn ? min(world.Load(OFF_SPOTS), SPOTS) : 0u;
+    uint many = SIGNS && turn ? min(world.Load(OFF_SPOTS + 8u), SPOTS) : 0u; // (it runs before "signs", which puts them in order anew)
     float3 along = normalize(mistWay(its, middle));
     gSeed = hash32(column.x + (column.y << 8) + (lane << 16) + 0x6d000000u);
     if (many)

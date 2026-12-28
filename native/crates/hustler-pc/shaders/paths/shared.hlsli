@@ -273,6 +273,7 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // mirror's way found; at 32 those that give the most there (4 each), then those that stand out the most in its mirror, and how much of each of these the best of
 // the pixels there had lately; behind them for each what this frame's ways to it found (the sum of the squares, how many).
 // What only the last picture knows to be bright, a lamp's glass above all, are spots for mirrors alone: how many is at 4, which they are goes from the end back.
+// Until "signs" has counted them in a frame both numbers are 0, and those of the last one lie at 8.
 #define SPOTS 4096u
 #define NEAR_SPOTS 24u
 #define NEAR_SHOWN 16u

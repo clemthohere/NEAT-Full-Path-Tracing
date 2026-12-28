@@ -580,14 +580,26 @@ impl<'a> Run<'a> {
             (self.mark)("paths: shade");
             self.in_order(Which::Hits, 48);
             counted(self.list, false);
+            // The ways that go on are few, but each is as long as several rays one after the other: the card is soon nearly idle and waits for the
+            // last of them. So something else always runs beside them. (No ray is in the lists of two of these programs.)
+            (self.mark)("paths: go on, heavy");
             self.count(Program::TallyMore);
+            self.in_order(Which::On, 32);
             self.in_order(Which::Heavy, 64);
             counted(self.list, false);
-            // (No ray is in the lists of both.)
-            (self.mark)("paths: leaf sun, go on");
+            (self.mark)("paths: go on, leaf sun, window sun, haze");
             self.count(Program::TallyMore);
-            self.as_counted(Program::LeafSun, Orders::Rays, 16);
             self.in_order(Which::On, 32);
+            self.as_counted(Program::LeafSun, Orders::Rays, 16);
+            // (What windows throw onto the picture is for "mix", and the haze has nothing to do with the picture.)
+            if self.words[7] & TINTED != 0 {
+                self.beside(Program::SunsLook, [self.full[0].div_ceil(2), self.full[1].div_ceil(2), 1]); // (tiles twice as wide)
+            }
+            self.beside(Program::Fog, [16, 9, 6]);
+            if self.words[7] & FINE != 0 {
+                let [x, y, _] = self.world.size.mist();
+                self.beside(Program::Mist, [x, y, 1]);
+            }
             counted(self.list, false);
         }
     }
@@ -636,22 +648,12 @@ impl<'a> Run<'a> {
             if signs {
                 self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
             }
-            // (What windows throw onto the picture is for "mix" too.)
-            if tinted {
-                self.beside(Program::SunsLook, [self.full[0].div_ceil(2), self.full[1].div_ceil(2), 1]); // (tiles twice as wide)
-            }
             // (What comes through people is for "mix", and "look" has nothing to do with it.)
             if self.words[7] & THROUGH != 0 {
                 self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
             }
             self.picture(Program::Look);
-            // The haze has nothing to do with the picture: it runs beside the next one.
-            (self.mark)("paths: haze and mix");
-            self.beside(Program::Fog, [16, 9, 6]);
-            if self.words[7] & FINE != 0 {
-                let [x, y, _] = self.world.size.mist();
-                self.beside(Program::Mist, [x, y, 1]);
-            }
+            (self.mark)("paths: mix");
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;

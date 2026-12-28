@@ -14,7 +14,7 @@
 #   night   what shines out through glass is a little darker and has its colour; it is not nearly gone. If it is, a pane is taken for denser than it is.
 # In the log `through_glass` has how many rays came through glass and `thrown` how many panes throw the sun and how many pixels asked one: 0, [0, 0] with -white,
 # and [0, 0] at night. If `through_glass` is 0 at the shop's doors, no glass is in the rays' scene there. `card:` has the times. TO BE MEASURED: evening against
-# evening-white, noon against noon-white, night against night-white; the pass is "paths: look, through people".
+# evening-white, noon against noon-white, night against night-white; the program is "paths: sunsLook" with LARP_PC_RENDER_TIMES=3.
 empty on
 player hide
 go street -652.87 -182.82 2.39 0
