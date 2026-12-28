@@ -36,8 +36,7 @@ the older layer stays available beside it.
 - **A driver that crashes on one shader no longer stops the preparation before play:** it goes on by itself, finds the one pipeline and leaves it out until the driver
   changes. The preparation also ends before it takes all of the PC's memory, and goes on from there.
 - **Fewer crashes in full places:** two of the game's own lists that end it when they are full have more room.
-- **Cards under 10 GB:** cars that stand still keep their reflection in puddles at the lowest ray tracing quality when others are near. And on every card a texture the
-  game writes again and again holds a frame up for 8 ms at the most, not 50.
+- **Cards under 10 GB:** cars that stand still keep their reflection in puddles at the lowest ray tracing quality when others are near.
 - These three came by way of Tequila 0.8.1. The room for cars is by Ememas07 there, the others are from Darner by TrustNo1.
 - **For tests:** a switch lets a model that waits for another one ask for it again. Where the title keeps its models is from
   [VISE](https://github.com/letilav0/vise) by letilav0 (MIT), how it says that a file is loaded from [whibwhi](https://github.com/excorvus/whibwhi-own) by excorvus
