@@ -61,8 +61,8 @@
 #                               a lamp's own fixture is not in the way of its light where the lamp gets walls or what moves from us, only where the map says so,
 #                               for no lamp; nor what is within 35 cm of a lamp; or both. The log then names the lamps near the camera
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
-#   set rain_vectors after|alone|off|on   drops of rain fall into what DLSS made, as in play; it is given them, with their motion on their own pixels; with none;
-#                               or with their depth, as the title has it (render/drops.rs)
+#   set rain_vectors alone|off|on   drops of rain leave their motion for DLSS on their own pixels, as in play; nowhere; or with their depth,
+#                               as the title has it (render/drops.rs)
 #   set quickness off|-1..1     how quickly Ray Reconstruction is to follow the picture where the light is not path traced; it is not told in play
 #   set rr_inputs all|WHAT,...  what Ray Reconstruction is not given: distances (how far the reflections' rays went), motion (of what is mirrored),
 #                               layers (water and glass in front of a surface), glow (what glows by itself), guides (what is known of the surfaces), or of these only albedo,

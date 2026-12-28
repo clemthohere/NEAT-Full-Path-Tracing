@@ -122,14 +122,6 @@ fn clock() -> u64 {
     BEGAN.get_or_init(Instant::now).elapsed().as_millis() as u64 + 3_600_000
 }
 
-/// When a thread last began to make a pipeline or was through with one, by [`clock`].
-static LAST: AtomicU64 = AtomicU64::new(0);
-
-/// Whether the driver has got on with them of late. If it hangs in all threads at once, those that are not begun are never made, and never [`STUCK`].
-fn gets_on() -> bool {
-    clock().saturating_sub(LAST.load(Ordering::Relaxed)) <= STUCK.as_millis() as u64
-}
-
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
 struct State {
     state: ID3D12PipelineState,
@@ -293,9 +285,7 @@ impl Made {
         let began = Instant::now();
         let mut done = lock(&self.done);
         while !*done && !self.is_stuck() {
-            if gets_on() {
-                crate::engine::watchdog::goes_on();
-            }
+            crate::engine::watchdog::goes_on();
             // (Nobody says when it is stuck.)
             let left = most.map_or(Duration::MAX, |most| most.saturating_sub(began.elapsed())).min(Duration::from_secs(1));
             if left.is_zero() {
@@ -319,7 +309,6 @@ impl Made {
     fn finish(&self, result: Result<ID3D12PipelineState, String>) {
         let mut done = lock(&self.done);
         self.since.store(0, Ordering::Release);
-        LAST.store(clock(), Ordering::Relaxed);
         match result {
             Ok(state) => {
                 self.short.store(0, Ordering::Relaxed);
@@ -337,7 +326,6 @@ impl Made {
     fn later(&self, turn: u32) -> bool {
         let mut done = lock(&self.done);
         self.since.store(0, Ordering::Release);
-        LAST.store(clock(), Ordering::Relaxed);
         if self.short.fetch_add(1, Ordering::Relaxed) + 1 >= TRIES {
             return false;
         }
@@ -368,7 +356,6 @@ impl Made {
         let begins = self.asked.fetch_update(Ordering::AcqRel, Ordering::Acquire, |a| matches!(a, AHEAD | SOON | NOW).then_some(BEGUN)).is_ok();
         if begins {
             self.since.store(clock(), Ordering::Release);
-            LAST.store(clock(), Ordering::Relaxed);
         }
         begins
     }

@@ -150,7 +150,7 @@ programs! {
     GlassPut "glassPut" Some(Kit::GlassPut),
     NoPanes "noPanes" Some(Kit::PaneTiles),
     WaterPut "waterPut" Some(Kit::Gleam),
-    // The reference of the scenes. The last one: it is made with the others only where somebody says so ([`Own::prepare_reference`]).
+    // The reference of the scenes. The last one: it is not made with the others ([`Own::prepare_reference`]).
     Truth "truth" None,
 }
 
@@ -221,12 +221,7 @@ impl Piece {
     }
 
     fn wanted(device: &ID3D12Device, size: Size) -> Vec<Piece> {
-        let mut all = Self::all(sorted::sorts(device), sorted::both_ways(), super::told::may_be_asked(), size);
-        // (It is the longest.)
-        if super::told::reference_is_ready_for(size) {
-            all.insert(0, Piece::One(Program::Truth));
-        }
-        all
+        Self::all(sorted::sorts(device), sorted::both_ways(), super::told::may_be_asked(), size)
     }
 
     fn code(self, size: Size) -> &'static [u8] {
@@ -352,13 +347,11 @@ impl Own {
             }
         });
         let mut states: Vec<Option<ID3D12PipelineState>> = Program::ALL.iter().map(|_| None).collect();
-        let truth = OnceLock::new();
         let (mut objects, mut refused, mut unsorted) = ([None, None, None], Vec::new(), Vec::new());
         for (piece, made) in pieces.iter().zip(made) {
             match (piece, made.into_inner().unwrap_or_else(|| Err("a program nobody made".into()))) {
                 (Piece::Sorted(which), Ok(Made::Sorted(object))) => objects[*which as usize] = Some(object),
                 (Piece::Sorted(_), Err(why)) => unsorted.push(why),
-                (Piece::One(Program::Truth), made) => _ = truth.set(made.ok().and_then(|made| if let Made::One(state) = made { Some(state) } else { None })),
                 (Piece::One(program), Ok(Made::One(state))) => states[*program as usize] = Some(state),
                 (_, Err(why)) => refused.push(why),
                 (_, Ok(_)) => refused.push(format!("{piece:?} became something else")),
@@ -383,13 +376,13 @@ impl Own {
             return Err(format!("{} of {}: {}", refused.len(), pieces.len(), refused.join("; ")));
         }
         tracing::info!(by_the_card = sorted.is_some(), "path tracing: how its hits are sorted");
-        Ok(Own { on, states, sorted, truth })
+        Ok(Own { on, states, sorted, truth: OnceLock::new() })
     }
 
     /// Begins to make the program of the reference, once: a driver that has never seen it needs some seconds.
     pub(super) fn prepare_reference(&'static self, device: &ID3D12Device, size: Size) {
         static BEGUN: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
-        if self.truth.get().is_some() || BEGUN[size as usize].set(()).is_err() {
+        if BEGUN[size as usize].set(()).is_err() {
             return;
         }
         let device = device.clone();

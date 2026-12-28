@@ -1446,10 +1446,8 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            let rains = drops::drawn_by(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
-            let falls_into = if rains { self.first_target() } else { None };
-            if rains {
-                self.rain = Some(falls_into.as_deref().and_then(drops::size).map_or(drops::Instead::Nothing, drops::instead));
+            if drops::drawn_by(self.program.as_ref().and_then(|(_, p)| p.of.pixel)) {
+                self.rain = Some(self.first_target().map_or(drops::Instead::Nothing, drops::instead));
             }
             let set = self.arguments(&list, Pipe::Graphics, made, quad);
             self.rain = None;
@@ -1459,9 +1457,6 @@ impl Recorder {
                 return;
             }
             self.tracker.emit_for(&list, false);
-            if let Some(picture) = falls_into {
-                drops::keep(&list, &picture);
-            }
             let counted = if listing::on() { listing::count(&list) } else { None };
             let mut drawn = true;
             let began = slow::begins();
@@ -2033,8 +2028,8 @@ impl Recorder {
         }
     }
 
-    /// The first target that is bound.
-    fn first_target(&mut self) -> Option<Arc<Tex>> {
+    /// The size of the first target that is bound.
+    fn first_target(&mut self) -> Option<[u32; 2]> {
         let (views, colours) = self.targets_of?;
         let view = views[0];
         if colours == 0 {
@@ -2043,7 +2038,7 @@ impl Recorder {
         let r = self.shared();
         // SAFETY: a target view the engine has bound: [`Self::bind_targets`] had it.
         let (tex, _) = unsafe { self.targets.get(&r.textures, view, false) }.ok()?;
-        Some(tex)
+        Some([u32::try_from(tex.title.width).ok()?, tex.title.height])
     }
 
     /// Binds the context's targets, in their layouts.

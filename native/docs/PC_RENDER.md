@@ -978,16 +978,6 @@ a picture of ours, from which their vectors go into a copy of the scene's, and t
 them. The depth of clear things, by which the haze goes, still has them. `set rain_vectors on` in a scene is the title's way, `off` leaves the vectors out as well,
 `LARP_RAIN_VECTORS=1` and `=0` always; `docs/scenes/sign.txt` shows both sides.
 
-*And DLSS does not see them any more* (`apart`, `fall`). A drop's streak is thinner than a pixel, so the drawing has it only where it goes through the middle of one: a row
-of dots, two pixels from one to the next. DLSS made a small ring of each, and on every picture of rain there were chains of rings before the sky and the houses (`r5-rain` to
-`r8-storm`, with and without path traced light). What the drops do is known to the last bit, though: the picture is copied before the frame's first drop is drawn into it, and
-where the drops' program says that it drew, the difference is theirs. DLSS is given the picture as it was, with the vectors of what is behind the drops, so nothing is noise
-and nothing begins anew. Into what it made the difference is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 8 pixels), as in a
-photograph taken with the shutter open for half of the time: the dots become the line whose light they are. The way is that of the drops in the 4 x 4 tiles around. Tiles whose
-other pixels are not what they were before the drops, for something came over them, go on as described above. It costs a copy of the small picture and two passes, the second
-at once done where no drop is near, and 22 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone` what was before. TO BE SEEN: the rain scenes
-`r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
-
 ### What rough things mirror
 
 The picture has of a reflection's ray its light times what the surface mirrors: taken out of it (`tap-look`, a bathroom's wall, curtain and tiles), no speck is left
@@ -1267,25 +1257,12 @@ came from, and a cache of light by place.
 - **Ways of light end in it as well**, where it shows something matte (`shownHere`; `remember_matte` in `rr_decode.hlsl` says so by the last bit of how far away the
   pixel is: rough, no metal, no varnish and no water on it, not at a slant). Such a place looks from everywhere as it does from the camera, so the picture knows its light:
   all of it, clean, and to the pixel, where the light cache has one number for a hand's breadth. It costs less too, for nobody has to find out what the thing is made of, and
-  no way goes on from there. The ways of the light cache's own cells do it too: what bounces twice and more is clean then as well, and most of the ways that went on were
-  theirs. Not taken: what glows and what is as bright as a lamp, for ways to those go out by themselves; one in four, so that the light cache
+  no way goes on from there. Not taken: what glows and what is as bright as a lamp, for ways to those go out by themselves; one in four, so that the light cache
   goes on being asked for the place and knows it when the camera turns away. The log has how many ended so (`lit_by_picture`). `set path_shown off` leaves it out. The
   reference takes none of its light from there. TO BE SEEN and MEASURED: `docs/scenes/paths-shown.txt`.
   Lamps the last picture did not have, those on a ceiling behind the camera, were dark squares in windows: their glass gives off nothing by itself, the bulb behind
   it shines through. So where a sharp mirror meets a face with a lamp within 35 cm right behind it, and no other face between, that lamp's light comes through the
   face (`lens`). The light it throws is not touched, for there lamps are asked for by themselves.
-- **Light that hardly shows rests** (`turnsOf`): each pixel sent a way for its bounced light in each frame, on a pavement in the sun as in a dark room. But in the sun, or right
-  under a lamp, that light is a small part of what is seen and its noise a smaller one. The last picture knows how much it is there (`OFF_EVEN`, a mean over 8 x 8 pixels, beside the
-  pixel's own light and the sun's) and how far apart its pixels are in it. Below 0.7 of all a new way goes out every other frame, below 0.35 every fourth, and in between the pixel
-  keeps the one it has, as in the fast profile: but only if the pixels are no farther apart than 0.12 of all the light (0.06 for every fourth). How much light it is alone does not
-  tell: a way that is kept makes no more noise from frame to frame but one that changes more slowly, and Ray Reconstruction takes the first away and lets the second through. A wet
-  street at night in the light of its signs had 1.3 times as much of that. The lab, rays of the pixels and what strays over eight frames, with and without: street 17,700 of 43,100
-  (.051, .049), evening 49,400 of 67,200 (.065, .064), night 45,900 of 65,000 (.096, .090), room 65,700 of 67,900 (.155, .154); the light the same to 0.002 in all four.
-  Mirrors go on as ever (dull ones by turns with the pixel beside them saved 5 % of the night's rays and had 1.1 to 1.4 times the slow noise). `set path_rests off` in a scene leaves
-  it out. TO BE MEASURED on the card: 1 ms by day and 0.6 at night expected.
-- **Cells one time in six**: of the light cache's cells that ways ask for, 48,000 are lit in each frame (`cellsFind`). When all ways asked them they were 300,000 on a street, so
-  each had its turn every sixth frame. Now the finished picture answers most ways and fewer are asked; they have it as often as before and no more, and the rest is time. The lab's
-  night lights 7,100 cells in place of 11,800, with the same light and the same noise.
 - **What the engine keeps for mirrors**: the engine holds the pictures and colours of a thing that no camera sees only for as long as one of its own mirror rays met it
   in the last frames, and with path tracing none of these runs: things around the corner stood bare in glass. So each of our rays that meets a thing in a mirror, or
   something that glows, notes it (`wanted`, `trace.hlsl`), and beside the engine's own first mirror rays, whose bindings it shares, `tellWanted` (`instead.hlsl`) says so
@@ -1485,10 +1462,6 @@ came from, and a cache of light by place.
 - **Gaps in the rays' rooms** (`inGap`): a wall of the rays' scene may end below its ceiling where the picture has a moulding. What is seen in there had its rays begin in the gap,
   all of them found the sky, and a bright line a few pixels high ran along the ceiling, in the reference as well. The rays' scene has nothing right behind such a place and nothing
   for 3 m beyond, so its rays begin 12 cm before it, in the room (`paths-ceiling.txt`, `window`).
-- **Slits under a ceiling** (`inSlit`): the line stayed after both (r73, `n9c`), a pixel high and in pieces, in the blue of the sky. A moulding does not quite reach its ceiling
-  either, and through the hair's breadth between them the picture shows the ceiling beyond the wall, which the rays' scene has right there: its rays began where the day is.
-  Whether the wall stands between such a place and the eye says one short ray, a hand's breadth lower than what is seen, for ceilings within 15 m alone; then its rays begin 3 cm
-  before that wall, and it is as light as the ceiling that is seen beside it. (The lab's `slit`: from 12 cm out it was a line again, a little lighter than the ceiling.)
 - **A lamp's glass** (`ownGlass`): a ray to a lamp ends before what holds the lamp (`gapOf`), so its shade and its glass hide none of its light from the room. But a shade is a sheet as
   well, whose other side has cells of its own, and those had the lamp a finger away: what came through went into the room once more. The ground below an arcade's ceiling lamps
   had 1.15 of its light, and the light cache said 1.46 of their glass where the reference found 0.48 (`paths17a`, material 198). The other side of a sheet leaves out lamps
@@ -1911,7 +1884,6 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PATH_LAMPS=0` | with path tracing, our rays to lamps go through the near structure, not through the one the engine has for its own |
 | `LARP_PC_RENDER_KEEP=<frames>` | all that nobody wants any more (pictures, the files' textures, memory and heaps, what structures were built from, places for views) stays for so many frames that count, not six: a card that is no longer lost then, or a driver that no longer crashes, was still at one of them. 60 is enough to tell. With either `LARP_D3D12_DRED` the log names each that goes and the slots that still show it, and what DLSS is given whenever that changes |
 | `LARP_PATH_HAZE=0` | what is mirrored lies in no haze |
-| `LARP_PATH_REFERENCE=usual`, `large` or both | the reference's program is made with all others, before play as well (its compile line wants the same variables as the start: this one, and `LARP_SCENE` or `LARP_PATH_ASK`); else each start that is asked for it makes it behind the game, a minute and more |
 | `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |

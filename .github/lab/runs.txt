@@ -1,0 +1,2 @@
+neon | name=fly truth=0 flies=60 warm=60 frames=24 limit=1500
+neon | name=ways off=glints truth=0 flies=60 warm=60 frames=24 limit=1500
