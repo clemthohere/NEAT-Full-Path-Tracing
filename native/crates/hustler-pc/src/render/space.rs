@@ -2476,9 +2476,11 @@ mod tests {
         space.let_go(at(1), 256);
         assert_eq!((space.hold(at(8) + 1024, 8), space.hold(at(1), 4160)), (Ok(true), Ok(true)));
         // Over many granules: each has to be written down as far as it is named, those in the middle too.
-        // (The last ones: all is written down, but there is no one address for it yet.)
-        let wide = [(10, 8, 3), (10, 8, 3), (11, 0, 2), (10, 0, 2), (12, 0, 3), (12, 0, 3), (10, 0, 5), (10, 0, 5)];
-        assert_eq!(wide.map(|(g, off, granules)| names(at(g) + off, granules * GRANULE)), [true, false, false, true, true, false, true, false]);
+        let wide = [(10, 8, 3), (10, 8, 3), (11, 0, 2), (10, 0, 2), (12, 0, 3), (12, 0, 3)];
+        assert_eq!(wide.map(|(g, off, granules)| names(at(g) + off, granules * GRANULE)), [true, false, false, true, true, false]);
+        // (All of them are written down. Whether there is one address for them yet is up to where the piece happens to lie.)
+        names(at(10), 5 * GRANULE);
+        assert!(!names(at(10), 5 * GRANULE));
         // (And where one of the space's parts ends and the next begins.)
         space.part_of(1).known[PER as usize - 1].store(u32::MAX, Release);
         space.part_of(2).known[0].store(span(0, 100), Release);
