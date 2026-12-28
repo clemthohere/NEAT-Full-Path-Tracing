@@ -27,6 +27,8 @@
 #define SPOT_BOUND 4.0     // how many times what is usual one way there may bring
 #define SPOT_SHOWN 8.0     // how bright the picture has to show what only it knows of (a lamp's glass) for that to be a spot of its own, for mirrors alone
 #define SPOT_MOST 65000.0  // and no spot counts as brighter: a headlight at night is so many times as bright as the road before it
+#define SPOT_TURNS 0.2     // so far its colour has to be from what it was, in shares of all its light, for a signal to have changed, and more where it has several
+#define POOL_MOST 2000.0  // what all tiles together know of a spot counts for so many ways at the most
 #define NO_SPOT 0xffffffffu
 #define SHOWN_ALONE 256u   // in the word of a spot's level: it is such a one
 
@@ -47,6 +49,21 @@ uint2 spotKey(int3 c, uint level) // ("level" with SHOWN_ALONE)
 }
 // How bright light is for all this: by how much more than the picture's usual, as the eye sees its noise.
 float spotBright(float3 light) { float v = felt(light) * gCam.exposure / gLevel; return isfinite(v) ? min(v, SPOT_MOST) : 0.0; }
+// What a find keeps of the light it met, in 16 bits: how bright, in fifteenths of an octave, and how much of it is red and green, in fifteenths. All rounded by chance.
+uint spotLight(float bright, float3 light, uint dice)
+{
+    float2 share = saturate(light.rg / max(light.r + light.g + light.b, 1e-20)) * 15.0;
+    float3 by = float3(dice & 1023u, (dice >> 10) & 1023u, (dice >> 20) & 1023u) / 1024.0;
+    return uint(clamp((log2(bright) + 1.0) * 15.0 + by.x, 0.0, 255.0)) | uint(share.x + by.y) << 8 | uint(share.y + by.z) << 12;
+}
+float3 spotLight(uint v) { return float3(float2((v >> 8) & 15u, (v >> 12) & 15u) / 15.0, exp2(float(v & 255u) / 15.0 - 1.0)); }
+// And what a spot keeps of the mean of such: the shares in 8 bits each, how bright in 10, and 6 more for something else.
+uint spotHue(float3 v, uint more, uint dice)
+{
+    float3 by = float3(dice & 1023u, (dice >> 10) & 1023u, (dice >> 20) & 1023u) / 1024.0;
+    return uint(saturate(v.x) * 254.0 + by.x) | uint(saturate(v.y) * 254.0 + by.y) << 8 | uint(clamp((log2(max(v.z, 1e-6)) + 1.0) * 60.0 + by.z, 0.0, 1023.0)) << 16 | more << 26;
+}
+float3 spotHue(uint v) { return float3(float2(v & 255u, (v >> 8) & 255u) / 254.0, exp2(float((v >> 16) & 1023u) / 60.0 - 1.0)); }
 // The box of a place (absolute) that faces that way.
 int3 spotBox(float3 at, float3 n, float size) { return int3(floor((at + n * (SPOT_OFF * size)) / size)); } // (what lies between two is always in the same)
 // A ray met something that glows. New spots, and what is found of the others, wait beside what is known until "signs"
@@ -74,13 +91,26 @@ void spotSeen(float3 p, float3 n, float3 light, bool alone, uint turn)
         spot = key.y + best; seen = gTick - 1u;
         world.InterlockedCompareExchange(spotAt(spot) + 8u, 0u, key.x, old);
         if (old != 0u && old != key.x) return;
-        if (old == 0u) world.Store4(spotAt(spot) + 112u, uint4(asuint(c), level));
+        if (old == 0u)
+        {
+            world.Store4(spotAt(spot) + 112u, uint4(asuint(c), level));
+            // (From nearer or farther away it was another one, in a box of another size. What is known of that is true of this one: "fluxLast".)
+            uint was = 0u;
+            [loop] for (i = 0u; i < 8u; i++)
+            {
+                uint other = i < 4u ? level + 1u : level - 1u; // (none has a level of -1 or 4)
+                uint2 its = spotKey(spotBox(at, n, spotSize(other)), other);
+                uint4 v = world.Load4(spotAt(its.y + (i & 3u)));
+                if (v.x == its.x && gTick - v.y <= 4u) { was = (its.y + (i & 3u)) | (v.w & 7u) << 12 | 0x8000u; break; }
+            }
+            world.Store(spotAt(spot) + 60u, was);
+        }
     }
     // (Of many rays that meet the same one some do, or they would stand in line for it.)
     if (seen == gTick && (turn & 7u)) return;
     if (seen != gTick) world.Store(spotAt(spot) + 4u, gTick);
     uint3 q = min(uint3(saturate(((at - float3(c) * size) / size + SPOT_OFF) / (1.0 + 2.0 * SPOT_OFF)) * 1024.0), 1023u);
-    world.Store2(spotAt(spot) + 128u + ((turn >> 3) & 15u) * 8u, uint2(0x80000000u | q.x | q.y << 10 | q.z << 20, packEnd(n) | f32tof16(bright) << 16));
+    world.Store2(spotAt(spot) + 128u + ((turn >> 3) & 15u) * 8u, uint2(0x80000000u | q.x | q.y << 10 | q.z << 20, packEnd(n) | spotLight(bright, light, hash32(turn)) << 16));
 }
 
 // The spot a place belongs to, with whose turn it is above its number.
@@ -178,7 +208,7 @@ uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + (NEAR_ALL + NEAR_
 // How many of all ways go to spots, by what comes from them and what else there is.
 float spotShare(uint hint, float sum)
 {
-    float x = sum * INV_PI, share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)));
+    float x = sum * INV_PI, usual = hint == NO_HINT ? 0.0 : hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)), share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * usual);
     return share > 0.02 ? share : 0.0;
 }
 // One of a hint's spots, and what the hint keeps of it (false: it has no more). "tile": one of those the tile has chosen, those for mirrors from TILE_EACH on.
@@ -227,7 +257,7 @@ uint ownAt(uint index) { return OFF_OWN + index * 4u; }
 uint glitterAt(uint index) { return OFF_GLITTER + index * 16u; }
 uint fluxAt(uint2 tile, uint wide, uint side) { return OFF_FLUX + (side * FLUX_TILES + tile.y * ((wide + 7u) >> 3) + tile.x) * 64u; }
 #define GLITTER_LEAST 0.02 // smoother mirrors find by themselves what stands in them ("mirrorSpread")
-#define GLITTER_BOUND 32.0 // times what one of its own may bring
+#define GLITTER_BOUND 1.0 // times what one of its own may bring
 uint shownWhich(uint v) { return v & (SPOTS - 1u); }
 float shownChance(uint v) { return float((v >> 12) & 16383u) / 32768.0; }
 void shownLoad(uint i, uint v)
@@ -378,22 +408,25 @@ Lobe wideLobe(float3 from, float3 n, float rough)
     return b;
 }
 // For "aim": which of a hint's spots the tile goes by, by what they give at one of its places. (NO_HINT: none. The rows are empty before.)
-void tileChosen(uint lane, uint slot, uint hint, float3 from, float3 n, uint turn)
+// (The first 32 threads for the one hint, the others for the other.)
+void tileChosen(uint lane, float3 from0, float3 from1, float3 n0, float3 n1, uint turn)
 {
-    uint e = 0u;
+    uint slot = lane >> 5, i = lane & 31u, first = slot * 32u, hint = gsSpotHint[slot], e = 0u;
     uint4 at_ = 0u, is_ = 0u;
     uint3 lean = 0u;
     float key = 0.0;
-    if (lane < NEAR_SPOTS)
+    if (slot && hint == gsSpotHint[0]) hint = NO_HINT;
+    turn += slot;
+    if (i < NEAR_SPOTS)
     {
-        if (hint != NO_HINT) e = world.Load(nearRow(hint, lane));
+        if (hint != NO_HINT) e = world.Load(nearRow(hint, i));
         [branch] if (nearHas(e))
         {
             uint at = spotAt(e & (SPOTS - 1u));
             at_ = world.Load4(at + 16u); is_ = world.Load4(at + 32u); lean = world.Load3(at + 48u);
             float3 v;
             // (Up to twice or half as much, by chance.)
-            key = spotWeight(spotFrom(e, at_, is_, lean, from), nearWorth(e), n, TILE_LEAN, v) * exp2(float(hash32(turn ^ (lane * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
+            key = spotWeight(spotFrom(e, at_, is_, lean, slot ? from1 : from0), nearWorth(e), slot ? n1 : n0, TILE_LEAN, v) * exp2(float(hash32(turn ^ (i * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
             if (!isfinite(key)) key = 0.0;
         }
         gsSpotKey[lane] = key;
@@ -403,13 +436,13 @@ void tileChosen(uint lane, uint slot, uint hint, float3 from, float3 n, uint tur
     {
         uint place = 0u;
         float sum = 0.0;
-        [loop] for (uint j = 0u; j < NEAR_SPOTS; j++) { float its = gsSpotKey[j]; sum += its; place += its > key || (its == key && j < lane) ? 1u : 0u; }
+        [loop] for (uint j = 0u; j < NEAR_SPOTS; j++) { float its = gsSpotKey[first + j]; sum += its; place += its > key || (its == key && j < i) ? 1u : 0u; }
         // (Where all together would get no way, by day nearly everywhere, no pixel needs to ask.)
         if (place < TILE_EACH && spotShare(hint, sum * TILE_SURE) > 0.0)
         {
-            uint i = slot * TILE_EACH + place;
-            gsSpotRow[i] = e; gsSpotAt[i] = at_; gsSpotIs[i] = is_; gsSpotLean[i] = lean; gsSpotPlace[i] = lane;
-            InterlockedOr(gsSpotTile[slot * 4u + 1u + place / 4u], (lane + 1u) << ((place & 3u) * 8u));
+            uint to = slot * TILE_EACH + place;
+            gsSpotRow[to] = e; gsSpotAt[to] = at_; gsSpotIs[to] = is_; gsSpotLean[to] = lean; gsSpotPlace[to] = i;
+            InterlockedOr(gsSpotTile[slot * 4u + 1u + place / 4u], (i + 1u) << ((place & 3u) * 8u));
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -427,10 +460,17 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     uint3 lean = 0u;
     float weight = 0.0, key = 0.0;
     uint4 last0 = world.Load4(nearbyAt(tile) + 32u), last1 = world.Load4(nearbyAt(tile) + 48u);
-    if (SIGNS && gsSpotHint[0] != NO_HINT)
+    if (SIGNS)
     {
         float worth_ = -1.0, best = 0.0;
-        if (lane < 2u * NEAR_SHOWN)
+        if (gsSpotHint[0] == NO_HINT && lane < TILE_SHOWN)
+        {
+            // (Where none of the hints there knows enough yet, as the camera goes along a street, the tile goes on with what it had. It asked for
+            // nothing there, and a sign had a hole of eight pixels in the road for a frame.)
+            uint had = lane < 4u ? last0[lane & 3u] : last1[lane & 3u], its = world.Load(spotAt(shownWhich(had)) + 44u);
+            if (shownChance(had) > 0.0 && (its >> 31)) which = shownWhich(had) | ((its >> 24) & 7u) << 12;
+        }
+        else if (lane < 2u * NEAR_SHOWN)
         {
             uint slot = lane / NEAR_SHOWN, hint = gsSpotHint[slot], j = lane % NEAR_SHOWN;
             uint e = hint == NO_HINT || (slot && hint == gsSpotHint[0]) ? 0u : world.Load(nearRow(hint, NEAR_SPOTS + j));
@@ -517,12 +557,12 @@ float shownIn(uint hint, float3 from, Lobe b)
     }
     return spotShare(hint, sum * PI);
 }
-// For who takes in what such a way found: how likely one to a spot was to go there, which of them that would have been (TILE_SHOWN: none), and how likely one to that
-// very spot was ("dense").
-float shownMet(float3 from, float3 d, out uint which, out float dense)
+// For who takes in what such a way found: how likely one to a spot was to go there, whichever it was for, and for which of them that is the most likely
+// (TILE_SHOWN: none).
+float shownMet(float3 from, float3 d, out uint which)
 {
     float chance = 0.0, most = 0.0;
-    which = TILE_SHOWN; dense = 0.0;
+    which = TILE_SHOWN;
     [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
     {
         float c = shownChance(gsShown[i]);
@@ -530,12 +570,19 @@ float shownMet(float3 from, float3 d, out uint which, out float dense)
         Spot s = shownSpot(i, from);
         float3 v = ballOf(s, s.to);
         if (!(dot(v, v) > SPOT_OUT)) continue;
-        float its = spotChance(s, v, d);
-        if (!isfinite(its)) continue;
-        chance += c * its;
-        if (c * its > most) { most = c * its; which = i; dense = its; }
+        c *= spotChance(s, v, d);
+        if (!isfinite(c)) continue;
+        chance += c;
+        if (c > most) { most = c; which = i; }
     }
     return chance;
+}
+// Which of those the tile asks for this spot is (TILE_SHOWN: none).
+uint shownPlace(uint spot)
+{
+    uint place = TILE_SHOWN;
+    [unroll] for (uint i = 0u; i < TILE_SHOWN; i++) if (shownChance(gsShown[i]) > 0.0 && shownWhich(gsShown[i]) == shownWhich(spot)) place = i;
+    return place;
 }
 // What it may bring on top of the bound the mirror's own have, for it goes where that much light is known to be. "own": how much of the way is theirs.
 float shownSpare(uint i, float3 from, Lobe b, float own)
@@ -593,18 +640,33 @@ void signs(uint spot : SV_DispatchThreadID)
     uint at = spotAt(spot), k;
     uint4 head = world.Load4(at);
     bool anew = head.z != 0u;
-    if (anew) head = uint4(head.z, gTick, 0u, head.w + 1u);
+    bool told = head.w > 7u; // (that it changed, in the last frame)
+    head.w &= 7u;
+    if (anew) head = uint4(head.z, gTick, 0u, (head.w + 1u) & 7u);
     else if (head.x == 0u) return;
-    float3 mean = 0.0, squares = 0.0, mixed = 0.0, face = 0.0;
-    float found = 0.0, bright = 0.0;
+    float3 mean = 0.0, squares = 0.0, mixed = 0.0, face = 0.0, light = 0.0;
+    float found = 0.0, bright = 0.0, strays = 0.0;
+    uint2 hues = select(anew, 0u, uint2(world.Load(at + 92u), world.Load(at + 108u)));
+    float3 slow = spotHue(hues.x), fast = spotHue(hues.y);
     [loop] for (k = 0u; k < 16u; k++)
     {
         uint2 v = world.Load2(at + 128u + k * 8u);
         if (!(v.x >> 31)) continue;
         float3 p = (float3(v.x & 1023u, (v.x >> 10) & 1023u, (v.x >> 20) & 1023u) + 0.5) / 1024.0 * (1.0 + 2.0 * SPOT_OFF) - SPOT_OFF - 0.5;
-        found += 1.0; mean += p; squares += p * p; mixed += p.xxy * p.yzz; face += endFace(v.y & 65535u); bright += sq(f16tof32(v.y >> 16));
+        found += 1.0; mean += p; squares += p * p; mixed += p.xxy * p.yzz; face += endFace(v.y & 65535u);
+        float3 its = spotLight(v.y >> 16);
+        light += its; bright += its.z * its.z; strays += max(abs(its.x - slow.x), abs(its.y - slow.y));
     }
     if (found > 0.0) [unroll] for (k = 0u; k < 8u; k++) world.Store4(at + 128u + k * 16u, 0u);
+    // What all tiles together found of it ("OFF_POOL"): half of that is gone after a few frames. An heir begins with what was known of the one before it.
+    uint4 pool = world.Load4(OFF_POOL + spot * 16u);
+    float2 known_ = asfloat(pool.xy);
+    if (anew) { uint was = world.Load(at + 60u); known_ = was >> 15 ? asfloat(world.Load2(OFF_POOL + (was & (SPOTS - 1u)) * 16u)) : 0.0; pool.zw = 0u; }
+    known_.y = min(known_.y, POOL_MOST) * 0.85;
+    float2 more = float2(pool.zw) / 4096.0;
+    known_ = float2((known_.x * known_.y + more.x) / max(known_.y + more.y, 1e-6), known_.y + more.y);
+    if (!all(isfinite(known_))) known_ = 0.0;
+    world.Store4(OFF_POOL + spot * 16u, uint4(asuint(known_), 0u, 0u));
     if (anew ? found == 0.0 : gTick - head.y > SPOT_OLD)
     {
         // Nothing meets it any more: it is off, or gone.
@@ -615,12 +677,25 @@ void signs(uint spot : SV_DispatchThreadID)
     {
         uint4 where = world.Load4(at + 112u);
         float had = 0.0;
-        mean /= found; squares /= found; mixed /= found; face /= found; bright /= found;
+        mean /= found; squares /= found; mixed /= found; face /= found; bright /= found; light /= found; strays /= found;
+        // A signal turns green: all its lenses are one spot, and what the tiles know of it ("OFF_FLUX") would be brown for a second. So the colour of the last ten finds
+        // is held against that of the last sixty. If they are farther apart than finds on it stray by themselves, as on a sign of many colours, it has changed,
+        // and all tiles hear of it in this frame: which colour it has now ("OFF_SPOTS" + 92) and by how much brighter it is ("fluxLast").
+        float known = float(hues.y >> 26), other = min(float(hues.x >> 26) / 63.0, 1.0);
+        fast = lerp(fast, light, found / (min(known, 10.0) + found));
+        bool turned = known >= 10.0 && max(abs(fast.x - slow.x), abs(fast.y - slow.y)) > SPOT_TURNS + 1.2 * other;
+        if (turned) head.w |= 8u | f32tof16(clamp(fast.z / slow.z, 0.125, 8.0)) << 16;
+        slow = turned ? fast : lerp(slow, light, found / (min(known, 60.0) + found));
+        other = turned ? 0.1 : known == 0.0 ? 0.3 : lerp(other, strays, found / (min(known, 60.0) + found));
+        known = turned ? 10.0 : min(known + found, 63.0);
+        uint dice = hash32(spot ^ hash32(gTick));
+        world.Store(at + 92u, spotHue(slow, uint(saturate(other) * 62.0 + float(dice >> 30) / 4.0), dice)); world.Store(at + 108u, spotHue(fast, uint(known), dice));
+        if (turned || told) world.Store(at + 12u, head.w);
         if (!anew)
         {
             uint4 a = world.Load4(at + 64u);
             uint b = world.Load(at + 44u);
-            had = min(asfloat(a.x), SPOT_LONG);
+            had = min(asfloat(a.x), turned ? 4.0 : SPOT_LONG); // (another lens shines now)
             float part = found / (had + found);
             mean = lerp(asfloat(a.yzw), mean, part);
             squares = lerp(asfloat(world.Load3(at + 80u)), squares, part); mixed = lerp(asfloat(world.Load3(at + 96u)), mixed, part);
@@ -647,6 +722,7 @@ void signs(uint spot : SV_DispatchThreadID)
         world.Store3(at + 48u, asuint(l * size));
         if (anew) world.Store4(at, head);
     }
+    else if (told) world.Store(at + 12u, head.w);
     uint row, alone = world.Load(at + 124u) & SHOWN_ALONE;
     world.InterlockedAdd(OFF_SPOTS + (alone ? 4u : 0u), 1u, row);
     if (row < SPOTS) world.Store(OFF_SPOTS + 16u + (alone ? SPOTS - 1u - row : row) * 4u, spot | (head.w & 7u) << 12);
