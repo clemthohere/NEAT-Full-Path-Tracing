@@ -2,7 +2,7 @@
 #   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
 # The world stands still for each pair, so only the light differs. NAME as a player has it, NAME-truth the reference after 35 seconds. The places are those of
 # survey.txt; the player falls to them from the air, and the camera stands near them.
-#   towers      night, rain: high-rises and a motorway junction. The wet road mirrors its lamps as in -truth, as wide and as bright
+#   tubes       night, rain: a wide road, coloured tubes along a wall, traffic. The wet road mirrors its lamps as in -truth, as wide and as bright
 #   underpass   night, dry: under motorway bridges
 #   palms       low evening sun: a wide road with traffic and palms
 #   site        noon: a raised road, a building site, industry
@@ -13,16 +13,16 @@ set path_tracing normal
 clock 22:00
 weather rain
 set wet 1
-go towers -652 400 air:250 0
-camera near 0 0 4 2 0 60
+go tubes -2600 0 air:250 90
+camera near 0 0 3 -8 90 60
 ready 90
 wait 12
 freeze on
 wait 5
-shot towers
+shot tubes
 set path_reference on
 wait 35
-shot towers-truth
+shot tubes-truth
 set path_reference off
 freeze off
 clock 22:00
