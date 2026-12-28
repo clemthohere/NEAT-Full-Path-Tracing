@@ -26,14 +26,15 @@
 //!   the first flush opens it, the present closes it, as the old renderer's `submit_begin` /
 //!   `present_begin` did. Hustler has no single submit thread or origin event to hang it on, so
 //!   one submission is open at a time: a frame whose lists are flushed while the frame before
-//!   still awaits its present misses its `SubmitStart`, and its present carries its own number.
+//!   still awaits its present misses its `SubmitStart`.
 //! * The present markers stand around the swap chain's present in [`super::screen`].
 //!
-//! A frame's number comes from [`super::frames`]: the count of frames begun (`frames::now`),
-//! or, before the first of those, the next present (`frames::so_far` + 1), so it is never 0
-//! (the driver takes 0 as none). The tick's number is kept for the submission and present that
-//! follow it on their own threads. Two ticks with no frame begun between them share a number;
-//! the old renderer's frame-number queue through the heaps' flip and the frame token is not
+//! The numbers count the presents ([`Numbers`]): each has one no other has, never 0 (the
+//! driver takes 0 as none), and Streamline's frame generation is given what it needs of a frame
+//! under the same ([`present_number`]), for it looks for that by the number in the present's
+//! markers. A tick has the number of the frame whose lists go to the card next. That can be the
+//! one before its own (the engine works on up to three frames at once): the old renderer's
+//! frame-number queue through the heaps' flip and the frame token is not
 //! ported, and neither are its PCL latency polling and ETW ping, which the mode itself does not
 //! need. Reflex is not Hustler's frame-rate cap either (`minimum_interval_us` stays 0):
 //! [`super::pace`] already caps frames, and the driver's sleep only defers a tick.
@@ -54,8 +55,8 @@
 //! whenever Streamline's Reflex took the mode. The NVAPI path below is untouched while
 //! Skodar is not in.
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering::{AcqRel, Relaxed}};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
@@ -355,9 +356,7 @@ fn apply(mode: Mode) {
         let was = ACTIVE.swap(false, Relaxed);
         GIVEN.store(Mode::Off as u8, Relaxed);
         SLEEP_REFUSALS.store(0, Relaxed);
-        TICK.store(0, Relaxed);
         SIM_OPEN.store(0, Relaxed);
-        SUBMIT_OPEN.store(0, Relaxed);
         if let Some(Ok(api)) = API.get() {
             send_sleep_mode(api, mode);
             if was {
@@ -434,19 +433,45 @@ fn mark(backend: Backend, frame: u64, kind: Kind) {
     }
 }
 
-/// A frame's number, from [`super::frames`]: the frame begun now, or before the first one the
-/// next present. Never 0.
-fn frame_number() -> u64 {
-    let begun = super::frames::now();
-    if begun != 0 { begun } else { super::frames::so_far().saturating_add(1) }
+/// The numbers of the frames in the markers.
+struct Numbers {
+    /// The last one given.
+    last: u64,
+    /// Lists of that frame went to the card, and its present has not come.
+    open: bool,
 }
 
-/// The frame of the last tick (kept after it, for the submission and present of it, which
-/// follow on other threads), the one whose simulation is still open, and the one whose
-/// submission is open (0: none of either).
-static TICK: AtomicU64 = AtomicU64::new(0);
+impl Numbers {
+    /// Of the frame whose lists go to the card next.
+    fn next(&self) -> u64 {
+        self.last + 1
+    }
+
+    /// Lists go to the card: the frame's number, for the first of it.
+    fn submits(&mut self) -> Option<u64> {
+        (!std::mem::replace(&mut self.open, true)).then(|| self.gives())
+    }
+
+    /// A present comes, once for each: its number, and whether its submission was open.
+    fn presents(&mut self) -> (u64, bool) {
+        let open = std::mem::take(&mut self.open);
+        (if open { self.last } else { self.gives() }, open)
+    }
+
+    fn gives(&mut self) -> u64 {
+        self.last = self.next();
+        self.last
+    }
+}
+
+static NUMBERS: Mutex<Numbers> = Mutex::new(Numbers { last: 0, open: false });
+
+fn numbers() -> MutexGuard<'static, Numbers> {
+    NUMBERS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The frame whose simulation is open (0: none).
 static SIM_OPEN: AtomicU64 = AtomicU64::new(0);
-static SUBMIT_OPEN: AtomicU64 = AtomicU64::new(0);
 
 /// How many sleeps in a row the driver may refuse before Reflex gives up for this run (until
 /// the mode is chosen again, which re-arms it). A driver that will not sleep will not pace a
@@ -468,16 +493,15 @@ pub(crate) fn tick_begin() {
         }
     };
     let Some(backend) = backend() else {
-        TICK.store(0, Relaxed);
         SIM_OPEN.store(0, Relaxed);
         return slept();
     };
     let frame = match backend {
-        _ if ours => frame_number(),
+        _ if ours => numbers().next(),
         // (Numbered first: Streamline's sleep is for the frame about to begin, and takes
         // that frame's token. The sleep only while the mode is on.)
         Backend::Streamline => {
-            let frame = frame_number();
+            let frame = numbers().next();
             if wanted().on() {
                 let _ = super::skodar::reflex_sleep(frame);
             }
@@ -493,24 +517,20 @@ pub(crate) fn tick_begin() {
                 note_refused("NvAPI_D3D_Sleep", status, &SAID);
                 if SLEEP_REFUSALS.fetch_add(1, Relaxed) + 1 >= SLEEP_REFUSALS_TO_LATCH {
                     ACTIVE.store(false, Relaxed);
-                    TICK.store(0, Relaxed);
                     SIM_OPEN.store(0, Relaxed);
-                    SUBMIT_OPEN.store(0, Relaxed);
                     tracing::warn!("Reflex: NvAPI_D3D_Sleep refused {SLEEP_REFUSALS_TO_LATCH} times in a row; Reflex is off until the mode is chosen again. The game runs without it");
                     return;
                 }
             }
-            frame_number()
+            numbers().next()
         }
     };
     slept();
-    TICK.store(frame, Relaxed);
     SIM_OPEN.store(frame, Relaxed);
     mark(backend, frame, Kind::SimulationStart);
 }
 
-/// The game tick [`tick_begin`] opened has returned. The tick's number stays in [`TICK`] for
-/// the submission and present that follow; only its open simulation ends here.
+/// The game tick [`tick_begin`] opened has returned: its simulation ends here.
 pub(crate) fn tick_end() {
     let frame = SIM_OPEN.swap(0, Relaxed);
     if frame != 0 && let Some(backend) = backend() {
@@ -523,32 +543,31 @@ pub(crate) fn tick_end() {
 /// stamp it again.
 pub(crate) fn submit_begin() {
     let Some(backend) = backend() else { return };
-    let tick = TICK.load(Relaxed);
-    let frame = if tick != 0 { tick } else { frame_number() };
-    if SUBMIT_OPEN.compare_exchange(0, frame, AcqRel, Relaxed).is_ok() {
+    if let Some(frame) = numbers().submits() {
         mark(backend, frame, Kind::SubmitStart);
     }
 }
 
-/// The picture is about to be presented ([`super::screen`]): its submission ends and its
-/// present begins, with the frame the submission opened (or the tick's, or a number of the
-/// counters' own where no tick built the frame). The frame, for [`present_end`]; 0 without
-/// the mode.
-pub(crate) fn present_begin() -> u64 {
-    let Some(backend) = backend() else { return 0 };
-    let open = SUBMIT_OPEN.swap(0, AcqRel);
-    let tick = TICK.load(Relaxed);
-    let frame = if open != 0 { open } else if tick != 0 { tick } else { frame_number() };
-    if open == frame {
+/// The number of the present that comes now ([`super::screen`]), asked for once for each; its
+/// submission ends. There is one without the mode too: Streamline's frame generation goes by it.
+pub(crate) fn present_number() -> u64 {
+    let (frame, open) = numbers().presents();
+    if open && let Some(backend) = backend() {
         mark(backend, frame, Kind::SubmitEnd);
     }
-    mark(backend, frame, Kind::PresentStart);
     frame
 }
 
-/// The present [`present_begin`] opened has been made.
+/// The present with this number ([`present_number`]) is about to be made.
+pub(crate) fn present_begin(frame: u64) {
+    if let Some(backend) = backend() {
+        mark(backend, frame, Kind::PresentStart);
+    }
+}
+
+/// And it has been made.
 pub(crate) fn present_end(frame: u64) {
-    if frame != 0 && let Some(backend) = backend() {
+    if let Some(backend) = backend() {
         mark(backend, frame, Kind::PresentEnd);
     }
 }
@@ -601,9 +620,16 @@ mod tests {
     }
 
     #[test]
-    fn reflex_frame_numbers_come_from_the_frames_counters_and_are_never_none() {
-        assert_ne!(frame_number(), 0);
-        assert!(frame_number() > super::super::frames::so_far() || frame_number() == super::super::frames::now());
+    fn each_present_has_a_number_of_its_own_and_its_submission_has_the_same() {
+        let mut n = Numbers { last: 0, open: false };
+        // While it loads a picture may come without lists.
+        assert_eq!((n.next(), n.presents()), (1, (1, false)));
+        // The lists of the next frame, and its present; the tick behind it begins between the two.
+        assert_eq!((n.next(), n.submits(), n.submits()), (2, Some(2), None));
+        assert_eq!((n.next(), n.presents()), (3, (2, true)));
+        // The same picture once more, or one whose present failed: never the number of another.
+        assert_eq!((n.presents(), n.presents()), ((3, false), (4, false)));
+        assert_eq!((n.submits(), n.presents()), (Some(5), (5, true)));
     }
 
     #[test]
@@ -615,9 +641,10 @@ mod tests {
             tick_begin();
             tick_end();
             submit_begin();
-            assert_eq!(present_begin(), 0);
-            present_end(0);
-            present_end(41);
+            assert!(backend().is_none());
+            let number = present_number();
+            present_begin(number);
+            present_end(number);
         }
         set_value(None);
     }

@@ -435,6 +435,8 @@ impl State {
         if intel_chain {
             super::skodar::keep(copies.as_ref());
         }
+        // (One number for what Streamline is told of this present and for the markers around it: it finds the one by the other.)
+        let number = super::reflex::present_number();
         if skodar_tagging {
             let skodar_frame = match (&captured, &copies) {
                 (Some(cap), Some(set)) => Some(super::skodar::Frame {
@@ -454,7 +456,7 @@ impl State {
                 }),
                 _ => None,
             };
-            super::skodar::present(frame, skodar_frame.as_ref(), size, BUFFERS, skodar_count, super::skodar::auto_wanted());
+            super::skodar::present(number, skodar_frame.as_ref(), size, BUFFERS, skodar_count, super::skodar::auto_wanted());
         }
         if let Some((bytes, footprint)) = read {
             let shot = Shot { size, format, pitch: footprint.RowPitch as usize, rows: Vec::new(), white };
@@ -467,7 +469,7 @@ impl State {
             let Some(Coming { frame, bytes, shot, .. }) = self.coming.pop_front() else { break };
             self.shots.take(frame, Shot { rows: mapped(&bytes)?, ..shot });
         }
-        self.chain.as_mut().ok_or("there is no window")?.present()?;
+        self.chain.as_mut().ok_or("there is no window")?.present(number)?;
         super::tickpace::presented();
         super::skodar::presented();
         self.shown += 1;
@@ -919,14 +921,14 @@ impl Chain {
         self.tears && !window::larger_than_screen(self.size)
     }
 
-    fn present(&mut self) -> Result<(), String> {
+    /// `number`: of this present ([`super::reflex::present_number`]).
+    fn present(&mut self, number: u64) -> Result<(), String> {
         let (interval, how) = match (wants_refresh(), self.past_refresh()) {
             (true, _) => (1, DXGI_PRESENT(0)),
             (false, true) => (0, DXGI_PRESENT_ALLOW_TEARING),
             (false, false) => (0, DXGI_PRESENT(0)),
         };
-        // (Reflex: this frame's submission ends and its present begins here.)
-        let frame = super::reflex::present_begin();
+        super::reflex::present_begin(number);
         // SAFETY: the window's own buffers, which nothing draws into now but what was sent.
         let show = {
             let swap = self.swap.clone();
@@ -936,7 +938,7 @@ impl Chain {
             Some(proxy) => proxy.presenting(show),
             None => show(),
         };
-        super::reflex::present_end(frame);
+        super::reflex::present_end(number);
         shown
     }
 }
