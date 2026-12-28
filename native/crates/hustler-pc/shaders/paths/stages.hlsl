@@ -409,28 +409,14 @@ uint waysOf(Pixel s, uint2 at)
 }
 #define NO_ROOM 0xff000000u // in place of where a pixel's rays are and how many
 #define ROW_RESTS 0x40000000u // beside how many (4 bits): its light has no new way in this frame, it keeps the one it has
-#define ROW_TURNS 0x20000000u // its mirror has a way of its own every other frame only
-// What a dull mirror's way finds counts for the pixels around too, for each by how likely its own would have gone there ("glitter"), and four of theirs say more than one
-// of its own. So two that lie side by side on the same thing, as rough as each other, send theirs by turns, and a street wet at night has half as many of its dearest rays.
-#define TURN_LEAST 0.03 // smoother ones find what stands in them by themselves alone ("mirrorSpread")
-bool alikeBeside(uint2 id, uint index, uint4 g, float3 p, float3 n, float own)
-{
-    uint2 q = uint2(id.x ^ 1u, id.y);
-    uint which = q.y * gFull.x + q.x, film = OFF_DYE + index * 4u;
-    if (q.x >= gFull.x) return false;
-    uint4 h = world.Load4(OFF_FG + which * 16u);
-    float its, z = asfloat(h.x);
-    if (!(z > 0.0) || (g.w ^ h.w) >> 31 || ((g.z ^ h.z) & 128u) || dot(planeAt(which, its), n) < 0.9) return false;
-    if (abs(dot(viewRay(q) * z - p, n)) > 0.02 + 0.01 * z) return false;
-    // (Of two layers both are as rough there.)
-    if (g.w >> 31) return all(abs(int2(g.z & 127u, (g.w >> 24) & 127u) - int2(h.z & 127u, (h.w >> 24) & 127u)) <= 12) && (!(g.z & 128u) || (world.Load(film) ^ world.Load(OFF_DYE + which * 4u)) >> 30 == 0u);
-    return abs(its - own) < 0.1 && its < ONE_FROM;
-}
 // Of how many frames a place's light has a new way in one: 1, 2 or 4. Where the sun or a lamp gives most of the light, what comes from around is a small part of
 // what is seen, and its noise a smaller one: the way it has does for that. The last picture says how much it is, there where the pixel is now: where that was
 // something else a way is kept or not kept for a frame, and both are right.
-#define REST_HALF 0.45 // so much of the light from around, and it has a new one every other frame
-#define REST_MOST 0.2  // and here every fourth
+// (How far apart the tile's pixels are in it says how much of its noise would be seen. Fewer new ways make that no stronger but slower, and Ray Reconstruction takes
+// away what changes from frame to frame and leaves what crawls: a street at night in the light of its signs, 0.1 of all from around, had 0.3 more of that.)
+#define REST_HALF 0.7  // so much of the light from around, and it has a new one every other frame
+#define REST_MOST 0.35 // and here every fourth
+#define REST_CALM 0.24 // if its pixels are no farther apart than this, against all the light there is; for every fourth half of that
 uint turnsOf(uint2 id, uint index, float3 n)
 {
     uint2 v = world.Load2(evenAt(id >> 3, gFull.x, (gTick & 1u) ^ 1u));
@@ -442,7 +428,9 @@ uint turnsOf(uint2 id, uint index, float3 n)
         float had = float(world.Load(OFF_SUN + index * 4u) & 255u) / 255.0;
         all_ += lum(asfloat(world.Load3(64))) * max(dot(n, asfloat(sun.xyz)), 0.0) * INV_PI * had * had * gOld.exposure;
     }
-    return around < REST_MOST * all_ ? 4u : around < REST_HALF * all_ ? 2u : 1u;
+    float apart = f16tof32(world.Load(evenStray(id >> 3, gFull.x, (gTick & 1u) ^ 1u)) >> 16);
+    if (apart > REST_CALM * all_) return 1u;
+    return around < REST_MOST * all_ && apart < 0.5 * REST_CALM * all_ ? 4u : around < REST_HALF * all_ ? 2u : 1u;
 }
 bool restsNow(uint2 id, uint turns) { return turns > 1u && (((id.x ^ id.y ^ gTick) & 1u) || (turns > 2u && ((id.y ^ (gTick >> 1)) & 1u))); }
 // Where a wall of the rays' scene ends below its ceiling the picture has a moulding, and what is seen there lies in that gap: all ways up from it found the sky, and a
@@ -566,7 +554,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint2 mine[9];
     uint2 done = 0u; // what plants of the picture alone gave, for the last ray that met some
     uint2 dones[4] = { done, done, done, done };
-    bool without = false, rests = false, turns = false;
+    bool without = false, rests = false;
     if (known)
     {
         Place o = place(id.xy, index, g, z);
@@ -607,26 +595,11 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             o.one = false; o.waits = GLINTS && GLITTER && !turnsAt(id.xy);
             world.Store(OFF_SUN + index * 4u, world.Load(OFF_SUN + index * 4u) | OUT_TWO);
         }
-        // (That one of two layers takes turns is said by its row alone: "place" does not know of it.)
-        bool coatWaits = false;
-        if (RESTS && GLINTS && GLITTER && !s.person && !o.apart && !o.turns && !o.waits && (o.coatRay || !o.one))
-        {
-            Pixel by = o.m;
-            if (o.coatRay) by = c;
-            float own;
-            [branch] if (mirrorSpread(by.rough) > TURN_LEAST && by.much == 0.0)
-            {
-                float3 n_ = planeAt(index, own);
-                turns = alikeBeside(id.xy, index, g, s.p, n_, own);
-                bool waits = turns && !turnsAt(id.xy);
-                if (o.coatRay) coatWaits = waits; else o.waits = waits;
-            }
-        }
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
             uint kind = k == count ? (o.coatRay ? 3u : 2u) : k & 1u;
-            if (((o.one || o.waits) && kind == 1u) || (kind == 0u && rest) || (kind == 3u && coatWaits)) continue;
+            if (((o.one || o.waits) && kind == 1u) || (kind == 0u && rest)) continue;
             float3 d;
             bool go;
             uint seen = 0u;
@@ -739,7 +712,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     }
     if (!known) return;
     at += gsFrom;
-    world.Store(OFF_THRU + index * 4u, without ? NO_ROOM : at | n << 24 | (rests ? ROW_RESTS : 0u) | (turns ? ROW_TURNS : 0u));
+    world.Store(OFF_THRU + index * 4u, without ? NO_ROOM : at | n << 24 | (rests ? ROW_RESTS : 0u));
     [loop] for (uint i = 0; i < n; i++)
     {
         world.Store2(rayAt(at + i), mine[i]);
@@ -1175,9 +1148,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // What its mirror finds is for the pixels around too, and for them it counts as well that a way found nothing.
     float shown = shownShare();
     uint4 shared_ = 0u;
-    bool byTurns = row != NO_ROOM && (row & ROW_TURNS);
-    if (byTurns) { o.turns = true; o.waits = !turnsAt(id.xy); }
-    if (GLITTER && (shown > 0.0 || byTurns) && row != NO_ROOM && (o.coatRay || (!o.one && !s.person)))
+    if (GLITTER && shown > 0.0 && row != NO_ROOM && (o.coatRay || (!o.one && !s.person)))
     {
         Pixel by = o.m;
         if (o.coatRay) by = c;
@@ -2317,13 +2288,12 @@ void seenKeep(uint k, uint at)
 // them different from one another, and all together give that much.
 #define EVEN_LONG 14.0
 #define STRAY_LONG 8.0
-uint evenStray(uint2 tile, uint width, uint side) { return evenAt(tile, width, 2u) + 8u + side * 4u; }
 bool evenFlat(float3 p, float3 at, float3 facing_) { return abs(dot(p - at, facing_)) < 0.01 + 0.004 * length(at); }
 bool evenLike(float3 p, float3 n, float3 at, float3 facing_) { return dot(n, facing_) > 0.94 && evenFlat(p, at, facing_); }
 groupshared float4 gsFound[64]; // what the rays of this frame found; how many
 groupshared float4 gsGiven[64]; // what the pixels give; the square of the first
 groupshared float3 gsAt, gsFacing;
-groupshared float gsDeep;
+groupshared float gsDeep, gsApart[64]; // ; the square of what a pixel gives
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -2340,7 +2310,7 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
         float own;
         if (gsDeep > 0.0) { gsAt = viewRay(mid) * z; gsFacing = planeAt(mid.y * gFull.x + mid.x, own); }
     }
-    gsFound[lane] = 0.0; gsGiven[lane] = 0.0;
+    gsFound[lane] = 0.0; gsGiven[lane] = 0.0; gsApart[lane] = 0.0;
     GroupMemoryBarrierWithGroupSync();
     if (gsDeep > 0.0 && all(id.xy < gFull))
     {
@@ -2349,15 +2319,16 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
         if (own && given && z > 0.0 && z < FAR_FADE && evenFlat(viewRay(id.xy) * z, gsAt, gsFacing))
         {
             float3 x = unpack9(own);
-            gsFound[lane] = float4(x, 1.0); gsGiven[lane] = float4(unpack9(given), lum(x) * lum(x));
+            gsFound[lane] = float4(x, 1.0); gsGiven[lane] = float4(unpack9(given), lum(x) * lum(x)); gsApart[lane] = lum(gsGiven[lane].rgb) * lum(gsGiven[lane].rgb);
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane < 8u) [unroll] for (i = 1u; i < 8u; i++) { gsFound[lane] += gsFound[lane + 8u * i]; gsGiven[lane] += gsGiven[lane + 8u * i]; }
+    if (lane < 8u) [unroll] for (i = 1u; i < 8u; i++) { gsFound[lane] += gsFound[lane + 8u * i]; gsGiven[lane] += gsGiven[lane + 8u * i]; gsApart[lane] += gsApart[lane + 8u * i]; }
     GroupMemoryBarrierWithGroupSync();
     if (lane != 0u) return;
     float4 found = gsFound[0], given_ = gsGiven[0];
-    [unroll] for (i = 1u; i < 8u; i++) { found += gsFound[i]; given_ += gsGiven[i]; }
+    float apart = gsApart[0];
+    [unroll] for (i = 1u; i < 8u; i++) { found += gsFound[i]; given_ += gsGiven[i]; apart += gsApart[i]; }
     uint to = evenAt(group.xy, gFull.x, side), by_ = evenAt(group.xy, gFull.x, 2u);
     float n = found.w;
     if (n < 12.0 || !all(isfinite(found)) || !all(isfinite(given_))) { world.Store4(to, 0u); world.Store2(by_, 0u); return; }
@@ -2402,7 +2373,9 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
     else frames = 1.0;
     uint3 h = f32tof16(min(now, 65000.0));
     world.Store4(to, uint4(h.x | h.y << 16, h.z | f32tof16(frames) << 16, asuint(gsDeep), packNormal(gsFacing)));
-    world.Store(evenStray(group.xy, gFull.x, side), f32tof16(min(strays, 60000.0)));
+    // (And how far apart the pixels are, "turnsOf".)
+    apart = sqrt(max(apart / n - lum(have) * lum(have), 0.0));
+    world.Store(evenStray(group.xy, gFull.x, side), f32tof16(min(strays, 60000.0)) | f32tof16(apart < 60000.0 ? apart : 60000.0) << 16);
     // By how much the pixels have to change to give that.
     float3 least = 0.02 * (lum(now) + lum(have)) + 1e-9, by = clamp((now + least) / (have + least), 0.4, 2.5);
     h = f32tof16(lerp(1.0, by, saturate((frames - 1.0) / 4.0)));
@@ -2816,7 +2789,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             its += known_ / gCam.exposure;
             if (o.coatRay) coat_ = its; else gleam = its;
             // (How far away what it mirrors is, for the denoiser, the one beside it knows then.)
-            if (!(glitters & GLITTER_IS) && (!o.coatRay || o.farOfTop)) away = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + (id.x ^ 1u)) * 8u + 4u) >> 16);
+            if (o.waits) away = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + (id.x ^ 1u)) * 8u + 4u) >> 16);
         }
         // "even": all but people. (What is given back is no part of what it goes by: "settle" has it found without.)
         if (!s.person && all(isfinite(lit))) all_ = bounced = max(pack9(lit * gCam.exposure), 1u);
