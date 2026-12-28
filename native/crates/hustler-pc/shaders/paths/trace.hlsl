@@ -44,6 +44,7 @@ cbuffer Settings : register(b0)
 // (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
 // that light all but them.
 #define ALIKE ((tune & 0x9000000u) == 0x9000000u)
+#define RESTS (tune & 0x800000u)      // where the sun or a lamp gives most of the light, what comes from around is asked for every other frame, or every fourth ("turnsOf")
 #define WET (tune & 0x40000000u)      // of two layers that mirror each is the one the title takes it for, and has its lamps by its own normal ("filmAt")
 #define GLITTER (tune & 0x20000000u)  // what the mirrors of the pixels around find counts for each ("glitter")
 #define PAINTED (tune & 0x80000000u)  // for a look at what the title does with its two mirrors: the first is all red, the second all green, and there is no other light

@@ -1257,12 +1257,17 @@ came from, and a cache of light by place.
 - **Ways of light end in it as well**, where it shows something matte (`shownHere`; `remember_matte` in `rr_decode.hlsl` says so by the last bit of how far away the
   pixel is: rough, no metal, no varnish and no water on it, not at a slant). Such a place looks from everywhere as it does from the camera, so the picture knows its light:
   all of it, clean, and to the pixel, where the light cache has one number for a hand's breadth. It costs less too, for nobody has to find out what the thing is made of, and
-  no way goes on from there. Not taken: what glows and what is as bright as a lamp, for ways to those go out by themselves; one in four, so that the light cache
+  no way goes on from there. The ways of the light cache's own cells do it too: what bounces twice and more is clean then as well, and most of the ways that went on were
+  theirs. Not taken: what glows and what is as bright as a lamp, for ways to those go out by themselves; one in four, so that the light cache
   goes on being asked for the place and knows it when the camera turns away. The log has how many ended so (`lit_by_picture`). `set path_shown off` leaves it out. The
   reference takes none of its light from there. TO BE SEEN and MEASURED: `docs/scenes/paths-shown.txt`.
   Lamps the last picture did not have, those on a ceiling behind the camera, were dark squares in windows: their glass gives off nothing by itself, the bulb behind
   it shines through. So where a sharp mirror meets a face with a lamp within 35 cm right behind it, and no other face between, that lamp's light comes through the
   face (`lens`). The light it throws is not touched, for there lamps are asked for by themselves.
+- **Light that hardly shows rests** (`turnsOf`): each pixel sent a way for its bounced light in each frame, on a pavement in the sun as in a dark room. But in the sun, or right
+  under a lamp, that light is a small part of what is seen and its noise a smaller one. The last picture knows how much it is there (`OFF_EVEN`, a mean over 8 x 8 pixels, beside the
+  pixel's own light and the sun's): below 0.45 of all a new way goes out every other frame, below 0.2 every fourth, and in between the pixel keeps the one it has, as in the fast
+  profile. Mirrors go on as ever. `set path_rests off` in a scene leaves it out.
 - **What the engine keeps for mirrors**: the engine holds the pictures and colours of a thing that no camera sees only for as long as one of its own mirror rays met it
   in the last frames, and with path tracing none of these runs: things around the corner stood bare in glass. So each of our rays that meets a thing in a mirror, or
   something that glows, notes it (`wanted`, `trace.hlsl`), and beside the engine's own first mirror rays, whose bindings it shares, `tellWanted` (`instead.hlsl`) says so
@@ -1462,6 +1467,10 @@ came from, and a cache of light by place.
 - **Gaps in the rays' rooms** (`inGap`): a wall of the rays' scene may end below its ceiling where the picture has a moulding. What is seen in there had its rays begin in the gap,
   all of them found the sky, and a bright line a few pixels high ran along the ceiling, in the reference as well. The rays' scene has nothing right behind such a place and nothing
   for 3 m beyond, so its rays begin 12 cm before it, in the room (`paths-ceiling.txt`, `window`).
+- **Slits under a ceiling** (`inSlit`): the line stayed after both (r73, `n9c`), a pixel high and in pieces, in the blue of the sky. A moulding does not quite reach its ceiling
+  either, and through the hair's breadth between them the picture shows the ceiling beyond the wall, which the rays' scene has right there: its rays began where the day is.
+  Whether the wall stands between such a place and the eye says one short ray, a hand's breadth lower than what is seen, for ceilings within 15 m alone; then its rays begin 12 cm
+  before that wall, where the ceiling that is seen goes on. (The lab's `slit`.)
 - **A lamp's glass** (`ownGlass`): a ray to a lamp ends before what holds the lamp (`gapOf`), so its shade and its glass hide none of its light from the room. But a shade is a sheet as
   well, whose other side has cells of its own, and those had the lamp a finger away: what came through went into the room once more. The ground below an arcade's ceiling lamps
   had 1.15 of its light, and the light cache said 1.46 of their glass where the reference found 0.48 (`paths17a`, material 198). The other side of a sheet leaves out lamps

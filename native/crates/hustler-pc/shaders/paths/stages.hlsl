@@ -408,6 +408,26 @@ uint waysOf(Pixel s, uint2 at)
     return clamp(uint(float(n) * 0.92 * float(room) / float(all_) + turn), 0u, n);
 }
 #define NO_ROOM 0xff000000u // in place of where a pixel's rays are and how many
+#define ROW_RESTS 0x40000000u // beside how many (4 bits): its light has no new way in this frame, it keeps the one it has
+// Of how many frames a place's light has a new way in one: 1, 2 or 4. Where the sun or a lamp gives most of the light, what comes from around is a small part of
+// what is seen, and its noise a smaller one: the way it has does for that. The last picture says how much it is, there where the pixel is now: where that was
+// something else a way is kept or not kept for a frame, and both are right.
+#define REST_HALF 0.45 // so much of the light from around, and it has a new one every other frame
+#define REST_MOST 0.2  // and here every fourth
+uint turnsOf(uint2 id, uint index, float3 n)
+{
+    uint2 v = world.Load2(evenAt(id >> 3, gFull.x, (gTick & 1u) ^ 1u));
+    if (!(v.y >> 16)) return 1u;
+    float around = lum(float3(f16tof32(v.x & 65535u), f16tof32(v.x >> 16), f16tof32(v.y & 65535u))), all_ = lum(max(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb, 0.0));
+    uint4 sun = world.Load4(48);
+    if (sun.w)
+    {
+        float had = float(world.Load(OFF_SUN + index * 4u) & 255u) / 255.0;
+        all_ += lum(asfloat(world.Load3(64))) * max(dot(n, asfloat(sun.xyz)), 0.0) * INV_PI * had * had * gOld.exposure;
+    }
+    return around < REST_MOST * all_ ? 4u : around < REST_HALF * all_ ? 2u : 1u;
+}
+bool restsNow(uint2 id, uint turns) { return turns > 1u && (((id.x ^ id.y ^ gTick) & 1u) || (turns > 2u && ((id.y ^ (gTick >> 1)) & 1u))); }
 // Where a wall of the rays' scene ends below its ceiling the picture has a moulding, and what is seen there lies in that gap: all ways up from it found the sky, and a
 // bright line ran along the ceiling. The rays' scene has nothing right behind such a place, nor for as far as "GAP_FAR" (from its front, as a way meets it).
 // Its rays start so far before it. (What the rays' scene has not, a wire or a blade, looks the same and loses nothing by it.)
@@ -421,6 +441,16 @@ bool inGap(float3 p, float3 back)
     q.TraceRayInline(scene1, RAY_FLAG_NONE, LIGHT_SEES, w);
     q.Proceed();
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+// Between a wall and the ceiling over it, or what hides that and the ceiling, there may be a hair's breadth left, and through it the picture shows the ceiling beyond
+// the wall. The day lies right there: a bright line, thin and broken, along a dark room. The wall stands between such a place and the eye, a little lower than what
+// is seen, and it gets the light that the ceiling has before that wall. (Below 0: it is no such place.)
+#define SLIT_LOW 0.06  // so much lower
+#define SLIT_FAR 0.4   // so far to the eye
+float inSlit(float3 p, float3 n, float3 back)
+{
+    float t = block(1u, LIGHT_SEES, p + back * SLIT_FAR + n * SLIT_LOW, -back, 0.0, SLIT_FAR);
+    return t < 0.0 ? 0.0 : SLIT_FAR - t + GAP_OUT;
 }
 // How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
@@ -437,6 +467,7 @@ void starts(uint3 id : SV_DispatchThreadID)
     world.Store(OFF_PLANE + index * 4u, packPlane(n, roughnessAt(id.xy, float(g.z & 127u) / 127.0)));
     Outer outer = outside(p, n, -normalize(p), z);
     [branch] if (TWO_SCENES && !outer.found && z < GAP_Z && inGap(p, -normalize(p))) { outer.before = GAP_OUT; outer.found = true; }
+    [branch] if (TWO_SCENES && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p)));
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));
@@ -517,22 +548,23 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint2 mine[9];
     uint2 done = 0u; // what plants of the picture alone gave, for the last ray that met some
     uint2 dones[4] = { done, done, done, done };
-    bool without = false;
+    bool without = false, rests = false;
     if (known)
     {
         Place o = place(id.xy, index, g, z);
         Pixel s = o.s, c = o.c;
         float2 facetAt = 0;
         axes(gCam);
-        // Every other pixel may rest while it still knows a way.
+        // Every other pixel may rest while it still knows a way, and more of them where that is not most of the light.
         bool rest = false;
-        if (HALF_OF_THEM && o.keep && ((id.x ^ id.y ^ gTick) & 1u))
+        if (o.keep && restsNow(id.xy, max(HALF_OF_THEM ? 2u : 1u, RESTS ? turnsOf(id.xy, index, s.n) : 1u)))
         {
             float3 way, had, face;
             float far, stands, age;
             gSeed = hash32(index + 0x2f6b2c1du) ^ hash32(gTick >> 10u); gDimension = 0u;
             rest = recallPath(s, way, far, face, had, stands, age);
         }
+        rests = rest;
         uint given = waysOf(s, id.xy), ways = max(given, 1u), count = 2u * ways, hinted = 0u;
         float all_ = 0.0, rows[8] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
         uint which = hash32(index ^ gTick * 0x9e3779b9u) >> 31;
@@ -674,7 +706,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     }
     if (!known) return;
     at += gsFrom;
-    world.Store(OFF_THRU + index * 4u, without ? NO_ROOM : at | n << 24);
+    world.Store(OFF_THRU + index * 4u, without ? NO_ROOM : at | n << 24 | (rests ? ROW_RESTS : 0u));
     [loop] for (uint i = 0; i < n; i++)
     {
         world.Store2(rayAt(at + i), mine[i]);
@@ -803,13 +835,14 @@ uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 // nothing is left to do for it.
 // A way of light that ends at something matte that the picture shows is done as well: from there it looks as it does from the camera, with all the light that it
 // has, as fine as the picture and as clean ("remember_matte", rr_decode.hlsl). The light cache knows the same place by one number for a hand's breadth. Not what
-// glows, which has ways of its own, nor what is as bright as a lamp. One in four of them goes on as ever: the cache only keeps what is asked for, and has to know
+// glows, which has ways of its own, nor what is as bright as a lamp. The ways of the cache's own cells as well: what bounces twice and more is clean then too, and so
+// many less of them have to be worked out. One in four of them goes on as ever: the cache only keeps what is asked for, and has to know
 // the place when the camera has turned away.
 bool shownHere(uint i, uint2 ray, inout bool asks)
 {
     uint dice = hash32(i ^ gTick * 0x9e3779b9u);
-    bool mirror = ((ray.x >> 23) & 1u) != 0u;
-    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
+    bool mirror = ((ray.x >> 23) & 1u) != 0u; // (never one of a cell's)
+    if (!SHOWN || (ray.x & KNOWN) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, false);
     mirror = mirror && s.spread < 0.1;
@@ -1054,8 +1087,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float3 way = s.n, had = 0.0, face = -s.n;
     float far = 0.0, stands = 0.0, age = 0.0;
     bool past = o.keep && recallPath(s, way, far, face, had, stands, age);
-    uint many = max(waysOf(s, id.xy), 1u), row = world.Load(OFF_THRU + index * 4u), first = row & 0xffffffu, count = row >> 24;
-    bool rest = HALF_OF_THEM && past && ((id.x ^ id.y ^ gTick) & 1u);
+    uint many = max(waysOf(s, id.xy), 1u), row = world.Load(OFF_THRU + index * 4u), first = row & 0xffffffu, count = (row >> 24) & 15u;
+    bool rest = past && (row & ROW_RESTS);
     if (row == NO_ROOM) { rest = true; count = 0u; }
     // What is known of the place: each pixel asks for itself, here or right
     // beside. The hint its rays went by is that of all its tile, and would
@@ -2292,7 +2325,7 @@ void evenFind(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
     [unroll] for (i = 1u; i < 8u; i++) { found += gsFound[i]; given_ += gsGiven[i]; }
     uint to = evenAt(group.xy, gFull.x, side), by_ = evenAt(group.xy, gFull.x, 2u);
     float n = found.w;
-    if (n < 24.0 || !all(isfinite(found)) || !all(isfinite(given_))) { world.Store4(to, 0u); world.Store2(by_, 0u); return; }
+    if (n < 12.0 || !all(isfinite(found)) || !all(isfinite(given_))) { world.Store4(to, 0u); world.Store2(by_, 0u); return; }
     float3 now = found.rgb / n, have = given_.rgb / n;
     float l = lum(now), chance = sqrt(max(given_.w / n - l * l, 0.0) / n);
     // The same place in the last frame.
