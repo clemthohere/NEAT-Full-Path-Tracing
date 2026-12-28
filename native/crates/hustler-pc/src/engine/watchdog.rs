@@ -17,14 +17,22 @@ const TIME: usize = 0x71B_6338;
 
 /// Where the time is now, once it is known.
 static AT: AtomicUsize = AtomicUsize::new(0);
+/// How often somebody said that the game goes on.
+static TOLD: AtomicU64 = AtomicU64::new(0);
 
 /// A draw waits for a pipeline that is being made: the game is not stuck.
 pub(crate) fn goes_on() {
+    TOLD.fetch_add(1, Relaxed);
     let at = AT.load(Relaxed);
     if at != 0 {
         // SAFETY: the engine's own variable, eight bytes at a multiple of eight, there as long as the program is. The engine writes and compares it only.
         unsafe { &*(at as *const AtomicU64) }.fetch_add(1, Relaxed);
     }
+}
+
+/// How often [`goes_on`] was called so far: if that is another number than before, draws waited for the driver in between.
+pub(super) fn told() -> u64 {
+    TOLD.load(Relaxed)
 }
 
 /// # Safety

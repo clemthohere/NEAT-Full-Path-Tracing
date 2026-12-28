@@ -47,11 +47,12 @@ const NEEDS: u32 = u32::MAX;
 /// How long a job that turned out to need a context waits for one. (Nobody promises it that those who have them do not wait for it.) A kind of job does
 /// so once: from then on it lines up.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// How long one that lined up does. Whoever has a context keeps it while the driver compiles what it draws with, and a first start has dozens of programs
-/// to wait for, up to a second each: it was two seconds here, and on slow clocks the jobs behind were then recorded without a context, which the engine
-/// does not survive. So it is longer than the driver may take for a program ([`crate::render::pipelines`]), and only for the case that something else
-/// than a job keeps the contexts, where the engine would stand still for good.
-const ENOUGH: Duration = Duration::from_secs(120);
+/// How long one that lined up does, and whoever begins work in a context that should be there. It is far longer than any frame, and only for the case that
+/// something else than a job keeps the contexts: the job is recorded without one then, before the engine's watchdog ends the game.
+///
+/// It begins anew as long as draws wait for the driver ([`super::watchdog`]), for whoever has a context keeps it meanwhile. In a first start on six
+/// cores at slow clocks a frame waited two minutes for its pipelines; the jobs behind gave up after two seconds, and the engine does not survive that.
+const ENOUGH: Duration = Duration::from_secs(10);
 
 /// `mov cl, [the switch]` follows this call, which makes a recording thread's second context.
 const MAKES: (usize, [u8; 5]) = (0x43C_39A3, [0xE8, 0x38, 0x50, 0x55, 0x01]);
@@ -222,14 +223,28 @@ impl Pool {
         false
     }
 
+    /// Waits as long as `not_yet` says so, and whether that was in vain: for `patience`, and if that is [`ENOUGH`], for so long after the last draw that
+    /// waited for the driver.
+    fn until(&self, patience: Duration, mut not_yet: impl FnMut(&mut Free) -> bool) -> (MutexGuard<'_, Free>, bool) {
+        let (mut free, mut before) = (self.free(), super::watchdog::told());
+        loop {
+            let (again, gone) = self.came.wait_timeout_while(free, patience, &mut not_yet).unwrap_or_else(PoisonError::into_inner);
+            let now = super::watchdog::told();
+            if !gone.timed_out() || patience < ENOUGH || now == before {
+                return (again, gone.timed_out());
+            }
+            (free, before) = (again, now);
+        }
+    }
+
     /// The context for a job that lined up, as soon as there is one more than others before it still have to get; and how long that took (microseconds).
     /// None if there was none for so long.
     fn wait(&self, number: u64, patience: Duration) -> (Option<usize>, u32) {
         let began = Instant::now();
         let place = |free: &Free| free.line.iter().position(|&n| n == number);
         let too_few = |free: &mut Free| place(free).is_some_and(|before| free.contexts.len() <= before);
-        let (mut free, gone) = self.came.wait_timeout_while(self.free(), patience, too_few).unwrap_or_else(PoisonError::into_inner);
-        let context = if gone.timed_out() { None } else { free.contexts.pop() };
+        let (mut free, in_vain) = self.until(patience, too_few);
+        let context = if in_vain { None } else { free.contexts.pop() };
         if let Some(at) = place(&free) {
             free.line.remove(at);
         }
@@ -249,9 +264,9 @@ impl Pool {
     /// One for a job that did not line up.
     fn at_once(&self, patience: Duration) -> Option<usize> {
         let began = Instant::now();
-        let (mut free, gone) = self.came.wait_timeout_while(self.free(), patience, |_| !self.spares()).unwrap_or_else(PoisonError::into_inner);
+        let (mut free, in_vain) = self.until(patience, |_| !self.spares());
         // (One that was put aside is there: `left` goes up after a context came back.)
-        let context = if gone.timed_out() { None } else { free.contexts.pop() };
+        let context = if in_vain { None } else { free.contexts.pop() };
         drop(free);
         self.stood(began);
         let which = if context.is_some() { &self.late } else { &self.refused };
