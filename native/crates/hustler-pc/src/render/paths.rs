@@ -64,7 +64,7 @@ impl Size {
         let small = 4096 + 256 * 256 * 8 + 256 * 256 * 8 + 256 * 256 + (64 + 64 * 36 * 24 * 16) + (48 * 48 * 12 * 32 + 1088);
         let stuff = FACE + n * 40 + small + n * 56 + 256 + CELLS * 56 + CELLS_LIT * 4 + 64 + n * RAYS * 16;
         let hints = stuff + n * 4;
-        let seen = hints + HINTS * (16 + 512 + 512 + 72) + n * 4;
+        let seen = hints + HINTS * (16 + 1024 + 1024 + 76) + n * 4;
         let glass = seen + 256 + n / 4 * 16 + 16384 * 16 + n / 4 * 3 + 49152 + 17664 + 133120;
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
@@ -863,8 +863,8 @@ mod tests {
             let lit = held + n * 16 + 256 + 524288 * (4 + 4 + 16);
             let rays = lit + 524288 * 32 + 131072 * 4;
             let stuff = rays + 64 + n * 2 * 16;
-            let hinted = stuff + n * 4 + 16384 * (16 + 512 + 512);
-            let seen = hinted + n * 4 + 16384 * 72;
+            let hinted = stuff + n * 4 + 16384 * (16 + 1024 + 1024);
+            let seen = hinted + n * 4 + 16384 * 76;
             let even = seen + 256 + n / 4 * 16 + 16384 * 16;
             let shore = even + n / 4 * 3 + 49152 + 17664;
             let glass = shore + 133120;

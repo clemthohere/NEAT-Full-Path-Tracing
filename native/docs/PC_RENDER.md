@@ -1294,6 +1294,10 @@ came from, and a cache of light by place.
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
   come from where it goes (`hintFrom`, the hint's own table), and where one way does for light and mirror both get back what was cut. What comes through curtains and
   leaves from behind is not held to what usually comes from before any more either.
+- **The four ways that most comes from are known more finely** (`fineOf`, `hintPlace`, `hints`): a hint's table has 64 ways, each 25 degrees wide, and a window at the
+  other end of a room is 5 to 10. Of ten rays sent its way seven met the wall beside it, the others brought more than the bound lets through, and what is cut is spread
+  over the place. Each hint has 4 x 4 parts of four of its ways besides, 1 KB in all; which four, that is looked at each frame. Tried with the same sums on a
+  processor (windows of 0.4 to 1 m, 2 to 6 m away, the room 500 times as dark): 1 to 3 % of the light is cut and was 11 to 27 %, and one ray is worth three.
 - **What the bound cuts comes back by the way it came** (`teachCut`, `cutFalls`, `mix`): in a room by day most of a window's light is found by few rays that are each
   worth too much, so a good part of it is cut and given to all pixels of the place, half a metre wide. It went to all of them alike: the folds of a bed cover and the
   sides of a lamp had neither the light nor the dark side they have in the reference. The place keeps by which way the light came now, and each pixel gets it by

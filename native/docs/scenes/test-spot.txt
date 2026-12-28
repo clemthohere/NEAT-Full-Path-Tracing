@@ -24,7 +24,7 @@
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long
-#   ready SECONDS               until the PC renderer has every pipeline it asked for, and path tracing its programs if it is on, at most that long
+#   ready SECONDS               until the PC renderer has every pipeline it asked for, and path tracing its programs if it is on, at most that long (and up to 4 minutes more for the latter)
 #   shot NAME                   a frame shown from now on, written in full size to NAME.png in the shots folder
 #   film NAME FRAMES [EVERY]    so many frames one behind the other, none left out (2 to 120), at half the size: NAME.png has the first
 #                               row of each, then the second row of each, and NAME.rays what rays could hit in them (render/pictures.rs).

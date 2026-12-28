@@ -4,7 +4,10 @@
 // as ever, and each counts by how likely both together were to send it: the
 // light is the same, but a small bright spot is no longer found by one ray in a
 // hundred that is then worth a hundred. (Path guiding.) A hint is a table of 8 x
-// 8 ways, all around the place, for a box of space and one of its six sides.
+// 8 ways, all around the place, for a box of space and one of its six sides. The
+// four ways that most comes from are known in 4 x 4 parts each: a way of the table
+// is 25 degrees wide, a window at the other end of a room 5 to 10, and seven rays
+// of ten went beside it into the wall.
 #define HINT_LEAST 48.0 // from so many finds on a hint is followed
 #define NO_HINT 0xffffffffu
 #define HINT_KEEP 0.97
@@ -76,14 +79,14 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
     uint2 knew = from == NO_HINT ? uint2(HINT_NEW | side, 0u) : world.Load2(OFF_HINT + from * 16u + 8u);
     if (hintKnows(knew.x) >= HINT_LEAST)
     {
-        [loop] for (uint j = 0; j < 32u; j++) world.Store4(OFF_HINT_WAY + to * 512u + j * 16u, world.Load4(OFF_HINT_WAY + from * 512u + j * 16u));
+        [loop] for (uint j = 0; j < HINT_BYTES; j += 16u) world.Store4(OFF_HINT_WAY + to * HINT_BYTES + j, world.Load4(OFF_HINT_WAY + from * HINT_BYTES + j));
         uint4 cut = world.Load4(OFF_HINT_CUT + from * CUT_BYTES + 32u);
         float2 soon = cutSoon(cut.w);
         world.Store4(OFF_HINT_CUT + to * CUT_BYTES + 48u, world.Load4(OFF_HINT_CUT + from * CUT_BYTES + 48u));
-        world.Store(OFF_HINT_CUT + to * CUT_BYTES + 68u, world.Load(OFF_HINT_CUT + from * CUT_BYTES + 68u));
+        world.Store2(OFF_HINT_CUT + to * CUT_BYTES + 68u, world.Load2(OFF_HINT_CUT + from * CUT_BYTES + 68u));
         world.Store4(OFF_HINT_CUT + to * CUT_BYTES + 32u, uint4(cut.xyz, packCut(soon.x, min(cutWays(cut.w), HINT_HEIR), min(soon.y, 0.25 * HINT_HEIR))));
     }
-    else knew = uint2(HINT_NEW | side, 0u);
+    else { knew = uint2(HINT_NEW | side, 0u); world.Store(OFF_HINT_CUT + to * CUT_BYTES + 72u, 0u); }
     if (SIGNS)
     {
         // What glows there ("signs") as well: spots know by themselves whether they still are the same.
@@ -111,14 +114,33 @@ uint hintBin(float3 d) { uint2 q = min(uint2(octEncode(d) * 8.0), 7u); return q.
 float3 hintWay(uint bin, float2 u) { return octDecode((float2(bin & 7u, bin >> 3) + u) / 8.0); }
 // How much of a table's way lies before a surface.
 float hintFaces(float3 way, float3 n) { return saturate((dot(way, n) + 0.2) / 1.2); }
+// Which ways of a hint's table are known more finely: a byte for each of the four, its number and 128, or nothing.
+#define FINER 4u
+uint finesOf(uint hint) { return world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 72u); }
+// Which of the four a way of the table is; FINER: none.
+uint fineOf(uint fines, uint bin)
+{
+    bool4 its = (uint4(fines, fines >> 8, fines >> 16, fines >> 24) & 255u) == (bin | 128u);
+    return its.x ? 0u : its.y ? 1u : its.z ? 2u : its.w ? 3u : FINER;
+}
+// Where in the table it stands: the 64 first, then the four in their parts.
+uint hintPlace(uint fines, float3 d)
+{
+    uint2 q = min(uint2(octEncode(d) * 32.0), 31u), c = q >> 2, p = q & 3u;
+    uint bin = c.y * 8u + c.x, fine = fineOf(fines, bin);
+    return fine < FINER ? 64u + fine * 16u + p.y * 4u + p.x : bin;
+}
+// Where in a way of the table one of its parts lies ("u": where in that).
+float2 finePart(uint part, float2 u) { return (float2(part & 3u, part >> 2) + u) * 0.25; }
 // How bright what comes from that way is there, by the mean of the squares ("teach"): what fills a 64th of a table's way by an eighth of its light.
-float hintFrom(uint hint, float3 d) { return asfloat(world.Load(OFF_HINT_WAY + hint * 512u + hintBin(d) * 8u)) * gLevel / max(gCam.exposure, 1e-20); }
+float hintFrom(uint hint, float3 d) { return asfloat(world.Load(OFF_HINT_WAY + hint * HINT_BYTES + hintPlace(finesOf(hint), d) * 8u)) * gLevel / max(gCam.exposure, 1e-20); }
 float hintTotal(uint packed) { return asfloat((packed & 0x3ffffu) << 13); }
 // How likely the hint a pixel took was to send a ray that way.
 float hintChance(uint packed, float3 d, float3 n)
 {
-    uint bin = hintBin(d);
-    float its = asfloat(world.Load(OFF_HINT_WAY + (packed >> 18) * 512u + bin * 8u)) * hintFaces(hintWay(bin, 0.5), n), s = abs(d.x) + abs(d.y) + abs(d.z);
+    // (What a way of the table is worth is the mean of its parts.)
+    uint hint = packed >> 18, at = OFF_HINT_WAY + hint * HINT_BYTES + hintPlace(finesOf(hint), d) * 8u;
+    float its = asfloat(world.Load(at)) * hintFaces(hintWay(hintBin(d), 0.5), n), s = abs(d.x) + abs(d.y) + abs(d.z);
     return 16.0 * its / (hintTotal(packed) * s * s * s);
 }
 float sq(float x) { return x * x; }
@@ -126,7 +148,7 @@ float sq(float x) { return x * x; }
 // comes from there differs, not only the more there is.
 void teach(uint hint, float3 d, float3 came)
 {
-    uint at = OFF_HINT_NEW + hint * 512u + hintBin(d) * 8u, old;
+    uint at = OFF_HINT_NEW + hint * HINT_BYTES + hintPlace(finesOf(hint), d) * 8u, old;
     world.InterlockedAdd(at, uint(min(sq(lum(came) * gCam.exposure / gLevel), 65000.0) * 8.0 + 0.5), old);
     world.InterlockedAdd(at + 4u, 1u, old);
 }
@@ -188,37 +210,93 @@ bool cutKnown(uint hint, out float3 back, out float face)
     return known;
 }
 // Once a frame: what was found goes into the tables.
-groupshared float2 gsTold[64];
-groupshared uint gsCame[64];
+groupshared float2 gsTold[64], gsFine[64]; // of each way, and of each part of the four: the mean of the squares, and of how many
+groupshared uint gsCame[64], gsFineCame[64], gsFines;
+float2 hintTold(uint at, uint2 found, bool new_)
+{
+    uint kept = new_ ? 0u : world.Load(at + 4u);
+    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? (f16tof32(kept) * had + float(found.x) / 8.0) / many : 0.0;
+    return isfinite(mean) ? float2(mean, many) : 0.0;
+}
+uint packTold(float2 told) { return f32tof16(min(told.x, 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
+float hintWorth(float2 told, float else_, float least) { return sqrt(max((told.x * told.y + else_) / (told.y + 1.0), least)) + 1e-9; }
+// What a part of one of the four is worth. Half a metre beside, where the hint counts too, a window stands a little further: some of what is known of the parts
+// next to it counts for it, and it is never quite forgotten.
+float fineWorth(uint fine, uint part, float mean, float usual)
+{
+    uint at = fine * 16u, x = part & 3u, y = part >> 2;
+    float beside = gsFine[at + y * 4u + max(x, 1u) - 1u].x + gsFine[at + y * 4u + min(x + 1u, 3u)].x + gsFine[at + (max(y, 1u) - 1u) * 4u + x].x + gsFine[at + min(y + 1u, 3u) * 4u + x].x;
+    return hintWorth(float2(0.8 * gsFine[at + part].x + 0.05 * beside, gsFine[at + part].y), mean, max(0.01 * mean, 0.0004 * usual));
+}
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     gTick = world.Load(0);
-    uint hint = group.y * 256u + group.x, at = OFF_HINT_WAY + hint * 512u + lane * 8u, new_ = OFF_HINT_NEW + hint * 512u + lane * 8u;
+    uint hint = group.y * 256u + group.x, at = OFF_HINT_WAY + hint * HINT_BYTES + lane * 8u, new_ = OFF_HINT_NEW + hint * HINT_BYTES + lane * 8u, i;
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
-    bool now = head.x != 0u && gTick - head.y <= 1u;
-    gsCame[lane] = 0u;
+    bool now = head.x != 0u && gTick - head.y <= 1u, first = head.z >= HINT_NEW;
+    uint fines = first ? 0u : finesOf(hint), slot = lane >> 4, mine = (fines >> (slot * 8u)) & 255u;
+    gsTold[lane] = gsFine[lane] = 0.0; gsCame[lane] = gsFineCame[lane] = 0u;
     if (now)
     {
-        uint2 found = world.Load2(new_);
-        gsCame[lane] = found.y;
-        float2 had = head.z >= HINT_NEW ? 0.0 : float2(f16tof32(world.Load(at + 4u)), f16tof32(world.Load(at + 4u) >> 16));
-        had.y = min(had.y, 512.0) * HINT_KEEP;
-        float many = had.y + float(found.y), mean = many > 0.0 ? (had.x * had.y + float(found.x) / 8.0) / many : 0.0;
-        if (!isfinite(mean)) { mean = 0.0; many = 0.0; }
-        gsTold[lane] = float2(mean, many);
-        world.Store2(new_, 0u);
-        world.Store(at + 4u, f32tof16(min(mean, 60000.0)) | f32tof16(min(many, 60000.0)) << 16);
+        uint2 found = world.Load2(new_), finer = world.Load2(new_ + 512u);
+        gsTold[lane] = hintTold(at, found, first); gsCame[lane] = found.y;
+        if (mine) { gsFine[lane] = hintTold(at + 512u, finer, first); gsFineCame[lane] = finer.y; }
+        world.Store2(new_, 0u); world.Store2(new_ + 512u, 0u);
     }
-    else gsTold[lane] = 0.0;
     GroupMemoryBarrierWithGroupSync();
     if (!now) return;
+    // Of one known in its parts, all of them together.
+    uint fine = fineOf(fines, lane);
+    if (fine < FINER)
+    {
+        float2 told = 0.0;
+        uint came_ = 0u;
+        [unroll] for (i = 0u; i < 16u; i++) { told += gsFine[fine * 16u + i]; came_ += gsFineCame[fine * 16u + i]; }
+        gsTold[lane] = float2(told.x / 16.0, told.y); gsCame[lane] = came_;
+    }
+    GroupMemoryBarrierWithGroupSync();
     float2 all_ = 0.0;
-    [loop] for (uint i = 0; i < 64u; i++) all_ += float2(gsTold[i].x * min(gsTold[i].y, 1.0), min(gsTold[i].y, 1.0));
+    [loop] for (i = 0u; i < 64u; i++) all_ += float2(gsTold[i].x * min(gsTold[i].y, 1.0), min(gsTold[i].y, 1.0));
     float usual = all_.x / max(all_.y, 1e-3);
+    if (lane == 0u)
+    {
+        // Which four those are: one way a frame takes the place of one that has less than half as much.
+        float3 up = sideWay(first ? head.z & 7u : head.z >> 29);
+        float most_ = 0.0, least = 1e30;
+        uint best = 64u, worst = 0u;
+        [loop] for (i = 0u; i < 64u; i++)
+        {
+            float its = gsTold[i].y >= 4.0 && fineOf(fines, i) == FINER ? gsTold[i].x * hintFaces(hintWay(i, 0.5), up) : 0.0;
+            if (its > most_) { most_ = its; best = i; }
+        }
+        [unroll] for (i = 0u; i < FINER; i++)
+        {
+            uint its_ = (fines >> (i * 8u)) & 255u;
+            float its = its_ ? gsTold[its_ & 63u].x * hintFaces(hintWay(its_ & 63u, 0.5), up) : -1.0;
+            if (its < least) { least = its; worst = i; }
+        }
+        gsFines = best < 64u && most_ > 2.0 * least ? (fines & ~(255u << (worst * 8u))) | (best | 128u) << (worst * 8u) : fines;
+    }
+    GroupMemoryBarrierWithGroupSync();
     // Of ways that nothing is known of: what is usual here.
-    world.Store(at, asuint(sqrt(max((gsTold[lane].x * gsTold[lane].y + usual) / (gsTold[lane].y + 1.0), 0.0004 * usual)) + 1e-9));
+    float mean_ = hintWorth(gsTold[lane], usual, 0.0004 * usual);
+    if (fine < FINER && fineOf(gsFines, lane) == fine)
+    {
+        mean_ = 0.0;
+        [unroll] for (i = 0u; i < 16u; i++) mean_ += fineWorth(fine, i, gsTold[lane].x, usual) / 16.0;
+    }
+    world.Store2(at, uint2(asuint(mean_), packTold(gsTold[lane])));
+    uint its = (gsFines >> (slot * 8u)) & 255u;
+    if (its)
+    {
+        // (One that has just become one of them begins as it was, all parts alike.)
+        float2 whole_ = gsTold[its & 63u];
+        if (its == mine) world.Store2(at + 512u, uint2(asuint(fineWorth(slot, lane & 15u, whole_.x, usual)), packTold(gsFine[lane])));
+        else world.Store2(at + 512u, uint2(asuint(hintWorth(whole_, usual, 0.0004 * usual)), packTold(float2(whole_.x, clamp(whole_.y / 16.0, 0.25, 4.0)))));
+    }
+    if (lane == 0u && (first || gsFines != fines)) world.Store(OFF_HINT_CUT + hint * CUT_BYTES + 72u, gsFines);
     if (lane == 0u)
     {
         // All that comes to a surface of its side, by what the ways before it are

@@ -176,13 +176,15 @@ bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR 
 #define HINTS 16384u
 #define OFF_HINT (OFF_STUFF + PIXELS * 4u)
 #define OFF_HINT_WAY (OFF_HINT + HINTS * 16u)
-#define OFF_HINT_NEW (OFF_HINT_WAY + HINTS * 512u)
-#define OFF_HINTED (OFF_HINT_NEW + HINTS * 512u)
-// What the bound on rare bright finds takes away there, for all pixels around: 72 bytes a hint. This frame's sum of the light and count; by which
+#define HINT_BYTES 1024u // 64 ways, and four of them again in 16 parts each, of 8 bytes
+#define OFF_HINT_NEW (OFF_HINT_WAY + HINTS * HINT_BYTES)
+#define OFF_HINTED (OFF_HINT_NEW + HINTS * HINT_BYTES)
+// What the bound on rare bright finds takes away there, for all pixels around: 76 bytes a hint. This frame's sum of the light and count; by which
 // ways it came, each for as much as it brought (3 signed), and how much of it falls on the pixels ("cutFalls"); then the means: of the light and of how many,
-// of the ways (3), of how much falls there; and of how much one has to face there at least, the sum and the mean.
+// of the ways (3), of how much falls there; and of how much one has to face there at least, the sum and the mean. Behind them
+// which ways of the hint's table are known more finely ("fineOf").
 #define OFF_HINT_CUT (OFF_HINTED + PIXELS * 4u)
-#define CUT_BYTES 72u
+#define CUT_BYTES 76u
 // Which lamps are seen from each tile of 8 x 8, this frame's and the last's: 2 x 16
 // bytes (tick, size of the picture), at 256 for each tile twice SEEN_N x 8 bytes.
 // A lamp's number (8 bits), how much of it is seen (12), at least so much around
