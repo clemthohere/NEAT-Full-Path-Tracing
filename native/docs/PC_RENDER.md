@@ -1329,10 +1329,15 @@ came from, and a cache of light by place.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
-- **By day a room does not believe a cell that is as bright as outdoors** (`asTheDay`): cells in a window's frame or on a door's sill lie half in here and half out there,
-  where there is a thousand times as much light. A bath by day had 1.7 times the light of the reference, and what its tiles mirrored was twice too light. Where a cell
-  says more than a hundredth of the sun and 16 times what is usual in the picture, the way asks the sun and the lamps itself and goes on, as it does in corners.
-  A cell that has three quarters and more of all the sun can give there lies out there as a whole and is believed (`sunnyAll`): most ways out of a window end on such ground.
+- **By day who asks from in there has cells of its own** (`gInner`, `innerBy`): cells in a window's frame, on a door's sill or by a crack lie half in here and half out there,
+  where there is a thousand times as much light, and one answer for both is a lamp in the dark. A bath by day had 1.7 times the light of the reference, and what its
+  tiles mirrored was twice too light. The first mend was not to believe a cell that is as bright as the day (`asTheDay`: more than a hundredth of the sun and 16 times
+  what is usual in the picture); the way then asked the sun and the lamps itself and went on. What is darker than that and still far brighter than the room was
+  believed, and behind the curtain of the bath the cells said three to five times what the reference finds. And in a room more than half of all the cells' own ways, those
+  of the cells out there above all, went on at every step, 130,000 to 146,000 a frame. Now the key of a cell says whether it was asked from a place that has less than
+  a fiftieth of what the sun gives (by its hint's usual light), so a frame is known twice, as it is met from in there and from out there, and each kind is believed.
+  Where no hint knows that, as for the haze, the first mend holds, but for a cell that has three quarters and more of all the sun can give there (`sunnyAll`).
+  At night there is one kind.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to

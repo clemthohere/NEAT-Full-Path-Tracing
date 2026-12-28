@@ -21,6 +21,15 @@
 #define HINT_NEW 0xfffffff0u
 float hintKnows(uint v) { return v >= HINT_NEW ? 0.0 : f16tof32(v & 65535u); }
 float hintUsual(uint v) { return f16tof32(((v >> 16) & 0x1fffu) << 3); }
+// Whether a place with that hint has so little of the day that it asks cells of its own ("gInner", cache.hlsli).
+#define INNER 0.02 // of what the sun gives what faces it
+uint innerBy(uint hint)
+{
+    if (hint >= HINTS || !sunHigh()) return 0u;
+    uint v = world.Load(OFF_HINT + hint * 16u + 8u);
+    if (!(hintKnows(v) >= HINT_LEAST)) return 0u;
+    return PI * hintUsual(v) * gLevel / max(gCam.exposure, 1e-20) < INNER * lum(asfloat(world.Load3(64))) ? 1u : 2u;
+}
 uint packKnows(float many, float usual, uint side) { return f32tof16(min(many, 60000.0)) | (f32tof16(clamp(usual, 1e-4, 60000.0)) >> 3) << 16 | side << 29; }
 // What a hint keeps of that: its mean over many frames, and in one word that of
 // the last few, only how bright, with of how many ways each of the two is.

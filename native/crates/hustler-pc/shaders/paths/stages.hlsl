@@ -103,6 +103,12 @@ uint packGlaze(float3 left, uint dice) { uint3 q = uint3(saturate(left) * float3
 float3 unpackGlaze(uint v) { return float3((v >> 22) & 7u, (v >> 25) & 15u, v >> 29) / float3(7.0, 15.0, 7.0); }
 uint fewer(uint n) { return ((n & 65535u) * 2047u + 32767u) / 65535u | (((n >> 16) * 2047u + 32767u) / 65535u) << 11; }
 uint wider(uint n) { return ((n & 2047u) * 65535u + 1023u) / 2047u | ((((n >> 11) & 2047u) * 65535u + 1023u) / 2047u) << 16; }
+// From where a ray asks the light cache: by the hint its place goes by.
+uint innerOf(uint2 ray)
+{
+    uint hinted = world.Load(ray.x & OF_CELL ? OFF_WENT + (ray.x & 0x7fffffu) * 4u : OFF_HINTED + (ray.x & 0x7fffffu) * 4u);
+    return hinted ? innerBy(hinted >> 18) : 0u;
+}
 uint2 packFound(float3 light, float far, float3 face) { return uint2(pack9(light * gCam.exposure), f32tof16(min(far, 65000.0)) | (packEnd(face) << 16)); }
 
 // How many threads the sorted kinds of "shade", "shadeHeavy" and "goOn" start: the last words of the three
@@ -316,6 +322,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (sure > 0.0)
     {
         float3 t, k, all_ = before1; float parts = 1.0;
+        gInner = world.Load(OFF_PLACE + c.cell * 16u + 4u) & 1u;
         uint level; cellSize(length(c.p), level);
         frame(c.n, t, k);
         [unroll] for (uint j = 0u; j < 4u; j++)
@@ -700,6 +707,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, true);
     seedFor(ray, 0x5ade0000u);
+    gInner = innerOf(ray);
     float3 light = 0.0, through = 1.0, behind = 0.0, face = -s.way;
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
@@ -925,6 +933,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         Hit h = loadHit(i, s, false);
         axes(gCam);
         seedFor(ray, 0x60e50000u);
+        gInner = innerOf(ray);
         if (entry & GLOSSED) { unpackGloss(left.x, -s.way); left.x = 0u; }
         gSunApart = (entry & APART) != 0u;
         gLeaf = (entry & LEAFY) != 0u;

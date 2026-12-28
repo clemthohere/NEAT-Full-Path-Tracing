@@ -558,9 +558,8 @@ void told(float3 light, uint from, float3 at, Lit had)
 static bool gSpotless = false; // what glows and is known as a spot has ways of its own to the haze ("mist"): it does not count here
 uint spotHit(Hit h);
 #endif
-// By day a room has what light comes in, and out there is a thousand times as much. A cell in a window's frame or on a door's sill lies half in here and half out
-// there: with a tenth of the day in it the frame gave a bath nearly twice the light there was. What is as bright as the day in a picture that is not is no cell's
-// to say: the way looks itself for the sun and goes on, as it does in corners. (Outdoors nothing is so far from what is usual there, and at night no light is.)
+// Where nobody knows whether who asks is in there or out there ("gInner"), what is as bright as the day in a picture that is not is no cell's to say: the way looks
+// itself for the sun and goes on, as it does in corners. (Outdoors nothing is so far from what is usual there, and at night no light is.)
 #define CELL_BRIGHT 16.0 // times what is usual in the picture
 #define CELL_DAY 0.01    // of what the sun gives
 bool asTheDay(float3 light)
@@ -660,7 +659,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     gWhy = l.known ? 2u : 3u;
-    if (l.known && b + 1u < BOUNCES && asTheDay(l.all) && !sunnyAll(h.position, h.normal, l)) return false;
+    if (l.known && !gInner && b + 1u < BOUNCES && asTheDay(l.all) && !sunnyAll(h.position, h.normal, l)) return false;
     // (Beside a lamp it is far brighter than usual.)
     [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
     // (From behind a leaf as much comes as from before.)
