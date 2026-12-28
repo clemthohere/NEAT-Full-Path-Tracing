@@ -214,6 +214,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         float3 a = albedo(h, b == 0u && sharp ? 0.0015 + wide * h.t : 0.004 + 0.01 * h.t, what), v = -d;
         bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
         gAsks = false;
+        float thin = leaf ? leafThin() : 0.0, front = leaf ? frontOf(thin) : 1.0, passes = leaf ? AROUND_THROUGH * throughOf(thin) : 0.0;
         bool made = gFinished && !gVarnish && !leaf;
         light += through * glow(h, d) * (b == 0u && !gFromPlace && !behind ? 1.0 - highlightHas(h.position, g, o, wide) : 1.0);
         float3 even = 0.0;
@@ -241,9 +242,10 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float2 u = float2(rnd(), rnd()) - 0.5;
             Lit l = cellLight(cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false));
             told = l.known; before = light;
-            if (told) gSaid = through * INV_PI * (m.dull * l.all + (made ? even : m.shines ? m.f0 : 0.0) * l.rest);
+            if (told) gSaid = through * INV_PI * (m.dull * (leaf ? max(l.all - l.rest, 0.0) * front + l.rest * (1.0 + passes) : l.all) + (made ? even : m.shines ? m.f0 : 0.0) * l.rest);
         }
         Made s_ = m;
+        s_.dull *= front;
         if (asked && made && mirrorLike(h) && saturate(gFinish.y) < MIRROR_ROUGH) s_.shines = false;
         float3 n = h.normal, p = h.position, from = p + g * clearOf(p, g);
         // The sun, by any place of its disc; on the other side of a leaf through it.
@@ -254,9 +256,11 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float nl = dot(n, l);
             gSkip = 0.004;
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
-            else if (leaf && sunny(p - g * CELL_OUT, l)) light += through * e * panes() * a * float3(0.9, 1.0, 0.5) * (-nl * INV_PI);
+            else if (leaf && sunny(p - g * CELL_OUT, l)) light += through * e * panes() * a * float3(0.9, 1.0, 0.5) * (-nl * INV_PI * throughOf(thin) * straightOn(aheadOf(thin), dot(l, v)));
         }
-        light += through * (lampThere(m, p, from, n, g, v) + m.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS));
+        Made f_ = m;
+        f_.dull *= front;
+        light += through * (lampThere(f_, p, from, n, g, v) + f_.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS));
         // On from there: evenly, or off the varnish, each as often as it will count for much, and for as much more.
         float nv = max(dot(n, v), 1e-3), gloss = 0.0;
         if (m.shines)
@@ -278,9 +282,13 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         }
         else
         {
-            d = cosineSample(n, rnd2());
-            if (!(dot(d, n) > 0.0) || !(dot(d, g) > 0.0)) break;
-            through *= m.dull / (1.0 - gloss);
+            // (What comes from around behind a leaf goes through it.)
+            bool over = passes > 0.0 && rnd() * (1.0 + passes) < passes;
+            float side = over ? -1.0 : 1.0;
+            d = cosineSample(n * side, rnd2());
+            if (!(dot(d, n) * side > 0.0) || !(dot(d, g) * side > 0.0)) break;
+            through *= m.dull * ((1.0 + passes) / (1.0 - gloss));
+            if (over) { from = p - g * CELL_OUT; asked = false; }
         }
         // (No bound, no guess at what is left: what goes on stands for what does not.)
         float most = max(through.x, max(through.y, through.z));

@@ -179,12 +179,12 @@ bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR 
 #define HINT_BYTES 1024u // 64 ways, and four of them again in 16 parts each, of 8 bytes
 #define OFF_HINT_NEW (OFF_HINT_WAY + HINTS * HINT_BYTES)
 #define OFF_HINTED (OFF_HINT_NEW + HINTS * HINT_BYTES)
-// What the bound on rare bright finds takes away there, for all pixels around: 76 bytes a hint. This frame's sum of the light and count; by which
+// What the bound on rare bright finds takes away there, for all pixels around: 84 bytes a hint. This frame's sum of the light and count; by which
 // ways it came, each for as much as it brought (3 signed), and how much of it falls on the pixels ("cutFalls"); then the means: of the light and of how many,
 // of the ways (3), of how much falls there; and of how much one has to face there at least, the sum and the mean. Behind them
-// which ways of the hint's table are known more finely ("fineOf").
+// which ways of the hint's table are known more finely ("fineOf"), and what the bound left of the light, the mean and this frame's sum.
 #define OFF_HINT_CUT (OFF_HINTED + PIXELS * 4u)
-#define CUT_BYTES 76u
+#define CUT_BYTES 84u
 // Which lamps are seen from each tile of 8 x 8, this frame's and the last's: 2 x 16
 // bytes (tick, size of the picture), at 256 for each tile twice SEEN_N x 8 bytes.
 // A lamp's number (8 bits), how much of it is seen (12), at least so much around
@@ -337,13 +337,16 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // For each pixel two spots that stood in its mirror last (OFF_SPOTS; "ownPick", signs.hlsli), 16 bits each: the number and whose turn it is there, OWN_NONE for
 // none; OWN_FOUND: a way of this very pixel met it.
 #define OFF_OWN (OFF_WANTED + THINGS * 8u)
+// For each tile of 8 x 8 which spots its ways go by in this frame ("tileChosen", signs.hlsli), twice 16 bytes: one more than the hint's number, from bit 16 on how
+// many there are for mirrors; eight for light, 8 bits each, one more than their place at the hint, 0 for none; those for mirrors, 4 bits each.
+#define OFF_NEARBY (OFF_OWN + PIXELS * 4u)
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
 // reference has it, then what they mirror, the same two; what our mirrors' rays brought, and what the bound left of it; what of ours is lamps' highlights.
 // Then what each step of ours makes of the light that bounces: 8 what the rays find, 9 of it the sky, 10 what the bound leaves, 11 what is there after the ways
 // were shared, 12 what is given back, 13 the lamps, 14 what the title's measure of narrow places leaves of 11 and 12. And of the reference: 15 the sky by the
 // first way, 16 the lamps, 17 what the light cache says of the places its first ways meet, 18 what it finds there itself.
 // Exposed, in 32nds, of all frames since the last time (80 bytes).
-#define OFF_PARTS (OFF_OWN + PIXELS * 4u)
+#define OFF_PARTS (OFF_NEARBY + (PIXELS / 64u + 1024u) * 32u)
 #define PARTS 48u
 #define PART_SIZE 80u
 #define OFF_END (OFF_PARTS + PARTS * PART_SIZE)
@@ -355,6 +358,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // passes run; 9608 whether this way is on; 9612 lamps matched, 9616 tick of the
 // light, 9620.. checks.
 #define OFF_PATH 9216u
+// Of the plants in the picture: how thin all are together (in 63rds), their number, and the mean over some frames, which rays go by ("leafThin").
+#define OFF_LEAVES (OFF_PATH + 576u)
 // Shade of the simplified trees: the view and shift of the title's list of
 // kinds, then of the rows that place each in its picture as the sun sees it;
 // the tick they were seen at (16).

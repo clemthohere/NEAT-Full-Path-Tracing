@@ -133,6 +133,8 @@ fn say(words: &[u32]) {
         worn = ?[word(2240), word(2244), word(2248), word(2252), word(2256), word(2260)],
         series = ?[word(2228), word(2232)],
         trees = ?[word(2264), word(2268), word(2236)],
+        // (How thin the plants in the picture are on the whole: OFF_LEAVES.)
+        leaves_thin = real(1024 + 584),
         of_the_sun_and_lamps = ?[word(868), word(872)],
         "path tracing: views of the engine's"
     );
