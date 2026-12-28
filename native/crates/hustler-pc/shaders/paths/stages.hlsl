@@ -1147,7 +1147,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 [branch] if (!(found.y & OF_PICTURE) && dist < 5000.0 && lum(came) * its_ > 4.0 * (top + room + spare_)) spare_ = max(spare_, lobeFound(s.from + d * dist, endFace(found.y >> 16), s.from, lobe_));
                 if (shared_.w && kind == (o.coatRay ? 3u : 1u) && (kind == 3u || !((ray.x >> 25) & 3u)))
                 {
-                    // (It counts for one of nine, so the bound is farther off.)
+                    // (It counts for one of five, so the bound is farther off.)
                     float3 light_ = hazed(d, dist, came, outdoors);
                     light_ *= min(1.0, GLITTER_BOUND * (top + room + spare_) / max(lum(light_) * its_, 1e-20));
                     uint way_ = packNormal(d);
@@ -2401,12 +2401,12 @@ void even(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     light.rgb = max(light.rgb + part * (by / all_ - 1.0), 0.0);
     if (all(isfinite(light.rgb))) world.Store2(OFF_LIGHT + index * 8u, packHalf4(light.rgb, light.w));
 }
-// What the mirror's ways of the pixels around found, for this one's too. In asphalt wet at night a lamp stands as a long streak of glitter, and one way in tens finds it,
-// a hundred times as bright as the streak is then: what takes the noise off the picture took that for a stray dot, and the street had a third of its light. Nine ways to a
-// pixel leave a third of the noise and nine tenths of the light. What a way found lies at its end, for all who see that: it is asked how much of it this place mirrors
-// to the eye, by how likely its own pixel and this one were to go there (Veach's rule for each of the eight and this one, an eighth of each pair's light: with one sum
-// for all nine every one is asked about every end, 81 times and not 25, for hardly less noise). It gives the same light on the mean as its own way alone.
-#define GLITTER_N 8u      // so many around
+// What the mirror's ways of the pixels around found, for this one's too. In asphalt wet at night a lamp stands as a long streak of glitter, and one way in
+// tens finds it, a hundred times as bright as the streak is then: what takes the noise off the picture took that for a stray dot, and the street had a third
+// of its light. What a way found lies at its end, for all who see that: it is asked how much of it this place mirrors to the eye, by how likely its own pixel
+// and this one were to go there (Veach's rule for each of the others and this one, an equal part of each pair's light: with one sum for all of them every one
+// is asked about every end, for hardly less noise). It gives the same light on the mean as its own way alone.
+#define GLITTER_N 4u      // so many around (eight cost twice as much, and behind "dots" they leave no less noise)
 #define GLITTER_FAR 10.0  // how far around, in pixels of a picture 720 high
 #define GLITTER_APART 4.0 // an end has to be so many times as far as that: closer by, what hides it from one need not hide it from the other
 // Which spots a pixel's tile asks, and how often: what is left are its mirror's own.

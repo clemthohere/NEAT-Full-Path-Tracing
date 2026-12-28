@@ -1297,9 +1297,9 @@ came from, and a cache of light by place.
   One way in tens finds it, and is then a hundred times as bright as the streak is. The light was there: the log had 0.7 to 0.9 of the reference's. But DLSS takes such lone dots
   for noise and throws them out, and on the screen a wet road at night had a third to a half of its gleam. A denoiser's mean is closer to that of the logarithms, so
   what counts is how even the light is that it gets. Now all pixels of a tile ask the same spots, each as often, whichever way they face; each writes down what one way of
-  its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of eight pixels up to 10 away (in a picture 720 high) beside its own. What a
-  way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely the pixel that sent it and this one were to go there (Veach's
-  rule, for each of the eight and this one, with an eighth of each pair's light). Those
+  its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of four pixels up to 10 away (in a picture 720 high) beside its own (of eight,
+  before `dots` below). What a way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely the pixel that sent it and this one
+  were to go there (Veach's rule, for each of them and this one, with an equal part of each pair's light). Those
   not on the same surface are left out, and so are ends that are less than four times as far as the pixel is, where the one may see what is hidden from the other. Tried on a
   processor with lamps, signals and headlights in wet asphalt: the same mean within 0.02, a third of the noise, and 0.78 to 0.89 of the light is left in a mean
   such as a denoiser makes, where a lone way left 0.1 to 0.44. At first it had one sum for all nine: each was asked about the end of every other, 81 times for a pixel and not 25, and that cost
@@ -1311,7 +1311,8 @@ came from, and a cache of light by place.
   28 December, with the sharing above and without it), for there Ray Reconstruction had given up. So in tiles of 16 x 16 pixels, elsewhere in each frame, what a pixel's
   mirror has beyond three times the mean goes to all of the same ground, the most to the middle of the tile. Only rough mirrors do so (`GLITTER_LEAST`), which blur about
   as much. On a processor a mean of logarithms, as a denoiser's, keeps 0.81 of the light where one pixel in seventy has most of it, and kept 0.31; with tiles of 8 x 8
-  it was 0.69. The mean itself stays the same. TO BE SEEN: the road on the card.
+  it was 0.69. The mean itself stays the same. With it four neighbours to ask are as good as eight (0.71 and 0.70 where one way in twenty finds the lamp, 0.72 and 0.73
+  where one in three hundred does), and cost half as much. TO BE SEEN: the road on the card.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
