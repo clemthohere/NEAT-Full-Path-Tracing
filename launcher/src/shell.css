@@ -976,6 +976,34 @@ select:disabled {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
+/* The one console there is: like a chosen button, and none to press. */
+.only-choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--r);
+  background: var(--select);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.only-choice svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.loadout .quick-pair .only-choice {
+  flex: 1 1 auto;
+  font-size: 12.5px;
+}
+
 .switch input {
   width: 36px;
   height: 20px;
