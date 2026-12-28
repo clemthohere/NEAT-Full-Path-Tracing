@@ -707,6 +707,9 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
                     light += through * seen; break;
                 }
             }
+#if defined(GOING) && defined(SORTED)
+            dx::MaybeReorderThread(recordWord(h.record, 0) >> 22, 10u);
+#endif
             wanted(h, sharp, sharp);
             ends = meet(h, d, b, spread, through, light, behind);
         }
