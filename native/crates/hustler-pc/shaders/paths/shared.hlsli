@@ -342,10 +342,16 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define OFF_NEARBY (OFF_OWN + PIXELS * 4u)
 // What the way of each pixel's dull mirror found in this frame, for the pixels around as well ("glitter"), 16 bytes: which way it went (2 x 12 bits), above that how
 // rough the mirror is; the light, exposed (9 bits each and what they have in common); how far that was (half), and how likely it was to go right there if it went for
-// the spot it met (the binary logarithm, 16 bits); which way the mirror faces (16 bits), from bit 16 on which spot that is, GLITTER_SPOT: there is one, GLITTER_IS: there is a way.
+// the spot it met (the binary logarithm, 16 bits); which way the mirror faces (16 bits), from bit 16 on which spot that is, GLITTER_SPOT: it may have been sent there,
+// GLITTER_MET: that is what it met, GLITTER_IS: there is a way.
 #define OFF_GLITTER (OFF_NEARBY + (PIXELS / 64u + 1024u) * 64u)
 #define GLITTER_SPOT 0x10000000u
+#define GLITTER_MET 0x20000000u
 #define GLITTER_IS 0x80000000u
+// How much light of each spot that stands in a tile's mirrors gets to the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
+// each: which spot (12 bits) and whose turn it is there (3), for how many frames that stands (8, in 16ths), one more than the tick (9, of its last 8 bits); the light, exposed.
+#define OFF_FLUX (OFF_GLITTER + PIXELS * 16u)
+#define FLUX_TILES (PIXELS / 64u + 1024u)
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
 // reference has it, then what they mirror, the same two; what our mirrors' rays brought, and what the bound left of it; what of ours is lamps' highlights.
 // Then what each step of ours makes of the light that bounces: 8 what the rays find, 9 of it the sky, 10 what the bound leaves, 11 what is there after the ways
@@ -355,7 +361,7 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // How much light curtains, lampshades and awnings let through ("sheetSeen"), 8 bytes each: 24 bits of what it is, 7 of how much, 1 for the title's cloth; its material's number,
 // from bit 16 on how often it hangs in the air (8 bits).
 // Which way the surface of each pixel faces as it is drawn, 2 x 11 bits, and how rough it is, 10 bits, as "starts" finds them for all that come after it ("planeAt").
-#define OFF_PLANE (OFF_GLITTER + PIXELS * 16u)
+#define OFF_PLANE (OFF_FLUX + FLUX_TILES * 128u)
 #define OFF_SHEETS (OFF_PLANE + PIXELS * 4u)
 #define SHEETS 1024u
 // For the log: what glows by its rule, or is as bright as a lamp without one, beside what the last picture shows there ("glowTold"), 16 bytes for each material (its

@@ -15,7 +15,6 @@
 // half out there, and one answer for both is a lamp in the dark: behind the curtain of a bath there was three to five times the light there is. So who asks from a
 // place that has little of the day has cells of its own ("innerBy"): what these know is what the ways from in there meet. 1: that is so; 2: it is not; 0: nobody knows.
 static uint gInner = 0u;
-static bool gOtherSide = false; // of something thin: it has cells of its own, for a wall as thin as a cell has the light of the next room there; "cellsAim" looks for where that is
 float cellSize(float away, out uint level)
 {
     level = uint(clamp(ceil(log2(max(away, 1e-3) / CELL_NEAR)), 0.0, 15.0));

@@ -76,9 +76,9 @@ impl Size {
         let mist = 256 + columns * z as u64 * 36 + columns * 64 + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
         // What the engine is to keep at hand for our mirrors: twice 4 bytes for each of its 8192 things.
         let wanted = 8192 * 8;
-        // (And at the end 4 bytes a pixel: the light that stood in its mirror last; 64 for each tile: what glows that its ways go by; 16 a pixel: what its mirror found, 4 which way it faces;
+        // (And at the end 4 bytes a pixel: the light that stood in its mirror last; 192 for each tile: what glows that its ways go by, and its light there in this frame and the last; 16 a pixel: what its mirror found, 4 which way it faces;
         // what lets light through. Behind it, for the log, how what glows and how our light and the reference's compare.)
-        let own = n * 4 + (n / 64 + 1024) * 64 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 64 + 128;
+        let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 64 + 128;
         Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own }
     }
 }
@@ -244,8 +244,7 @@ const PARTS: [(&str, u32, bool, u32); 13] = [
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
     ("path_glitter", 1 << 29, false, 1),
-    // (Off: the road had less of its gleam with it.)
-    ("path_dots", DOTS, false, 0),
+    ("path_glints", 1 << 13, false, 1),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
     ("path_air", 1 << 28, false, 0),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
@@ -266,9 +265,6 @@ const THROUGH: u32 = 1 << 24;
 
 /// Glass colours the light that comes through it, and throws the sun about (one of [`PARTS`]).
 const TINTED: u32 = 1 << 26;
-
-/// The lone dots in rough mirrors are shared out among the pixels around (one of [`PARTS`]).
-const DOTS: u32 = 1 << 13;
 
 /// The haze has a finer grid of light, and the engine's lamps shine in it only as far as they get (one of [`PARTS`]).
 const FINE: u32 = 1 << 25;
@@ -904,7 +900,7 @@ mod tests {
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 64 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 64 + 128;
+            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 64 + 128;
             assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }

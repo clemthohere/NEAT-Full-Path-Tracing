@@ -43,7 +43,6 @@ stages mix mix
 people flesh flesh
 stages evenFind evenFind
 stages even even
-stages dots dots
 truth truth truth
 trace settings settings
 trace ready ready

@@ -33,7 +33,7 @@ cbuffer Settings : register(b0)
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
 #define SHADE (float((tune >> 8) & 31u) / 16.0)   // how much bounced light the shade outdoors gets, 1 as it is
-// (Bit 13: the lone dots in rough mirrors are shared out among the pixels around, "dots". Without it that program does not run.)
+#define GLINTS (tune & 0x2000u)       // each pixel has the light of all spots its tile knows in its mirror by a formula ("glints")
 #define NARROW (float((tune >> 16) & 31u) / 16.0) // how much the title's own measure of narrow places counts, but on persons
 #define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
@@ -1377,6 +1377,11 @@ float ownLight(Lamp o, float3 place)
     float away = gEyeWide > 0.02 ? distance(lampNear(o, place), place) : LENS_NEAR;
     return away < LENS_NEAR ? standsFor(o.i, gEye) * highlights(gEyeWide) * (1.0 - smoothstep(LAMP_ITSELF, LENS_NEAR, away)) : 0.0;
 }
+// The glass of a lamp and its shade let its light through, and hide none of it from the room: a ray to a lamp ends before what holds it ("gapOf"). So the room has that
+// light from the lamp, and what comes through its glass, a finger away from it, is the same once more: the ground below the lamps of an arcade had 1.15 of its light.
+// ("dist": how far the lamp is from the back of the glass, "l": which way.)
+bool ownGlass(Lamp o, float dist, float3 l) { return dist <= gapOf(o, l); }
+static bool gOtherSide = false; // of something thin: it has cells of its own (cache.hlsli), for a wall as thin as a cell has the light of the next room there; "cellsAim" looks for where that is
 // The same for a place whose light is known as a whole, of which "all_" comes straight: what of that to leave out.
 float3 ownLights(float3 place, float3 n, float near, float3 all_)
 {
@@ -1460,6 +1465,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         gLit |= 4u;
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         v *= 1.0 - ownLight(lamp, p);
+        if (gOtherSide && ownGlass(lamp, dist, l)) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
         if (clearToLamp(o, l, max(dist - gapOf(lamp, l), 0.01)))

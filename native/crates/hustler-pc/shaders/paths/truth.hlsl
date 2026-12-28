@@ -149,7 +149,7 @@ float clearOf(float3 p, float3 g)
 }
 // The light of all lamps on a place that a way has met, by one of them: each has its turn as often as "guess" says it may count there. The title has them shine by
 // their middle; how much of the lamp the place sees, a ray to any spot on it says.
-float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
+float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v, bool through = false) // ("through": of what lies behind something thin)
 {
     float total = 0.0, chosen = 0.0, u = rnd();
     uint pick = ~0u;
@@ -172,7 +172,7 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     float3 to = onThisLamp(pick, p, rnd2()) - from;
     float span = max(length(to), 1e-4);
     to /= span;
-    if (!(dot(to, g) > 0.0)) return 0.0;
+    if (!(dot(to, g) > 0.0) || (through && ownGlass(lampOf(pick), away, l))) return 0.0;
     gSkip = 0.004;
     return clearToLamp(from, to, max(span - gapOf(pick, to), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
@@ -351,7 +351,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         [branch] if (!leaf && sheet.through > 0.01)
         {
             Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
-            light += through * lampThere(o_, p, p - g * deep, -n, -g, v);
+            light += through * lampThere(o_, p, p - g * deep, -n, -g, v, true);
         }
         if (b == 0u) straight_ = light - before;
         // On from there: evenly, or off the varnish, each as often as it will count for much, and for as much more.

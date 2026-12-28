@@ -1315,15 +1315,20 @@ came from, and a cache of light by place.
   0.7 ms by day and 1.4 ms on a wet night (`cost15`, 28 December) for at most a quarter less noise. On the card that first one also took the light away: what the ways
   of a film of water found was not written down (they carry another number than those of the ground below), only that there had been a way. A wet road had 0.11 of the
   reference's light with it and 0.36 without, in thin broken lines, and by day squares stood on it where some tiles shared and others did not. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
-  *What is left of the dots is shared out* (`dots` in `stages.hlsl`, `path_dots` in a scene). The log of that road said 0.91 of the reference's gleam and the screen
-  showed 0.6 of it: lamps had no streaks in it where the reference has them, and right of the middle stood a black smooth spot without the road's grain (`cost15b`,
-  28 December, with the sharing above and without it), for there Ray Reconstruction had given up. So in tiles of 16 x 16 pixels, elsewhere in each frame, what a pixel's
-  mirror has beyond three times the mean goes to all of the same ground, the most to the middle of the tile. Only rough mirrors do so (`GLITTER_LEAST`), which blur about
-  as much. On a processor a mean of logarithms, as a denoiser's, keeps 0.81 of the light where one pixel in seventy has most of it, and kept 0.31; with tiles of 8 x 8
-  it was 0.69. The mean itself stays the same. On the card (`cost16`, 28 December) the denoiser did the opposite: beside the reference the street lamp's streak had 0.5 on
-  the screen and not the 0.66 it had without, the red hand's 0.4 and not 0.6, both as a smooth veil where the reference glitters. For the glitter is real: it is the grain of the
-  stone, the same in each frame, and that is what a denoiser keeps. So `dots` is off, and there to compare. What makes the glitter whole is that each pixel goes to what stood
-  in its own mirror ("One's own" below, which nobody read until that day). TO BE SEEN: `streak` in `docs/scenes/paths-glitter.txt`.
+  *What glows is mirrored without chance* (`glints` in `stages.hlsl`, `path_glints` in a scene). With each pixel's ways going to what stood in its own mirror ("One's own" below)
+  the raw light of that road was whole: 0.98 to 1.03 of the reference's, and 1.0 in the red hand's streak. On the screen that streak had 0.64 and the street lamp's 0.67 to 0.72
+  (`paths17a`, 28 December; 0.4 and 0.5 before). For the glitter is the grain of the stone, and in the reference it is the same in every frame; ours came and went by which pixel's way
+  had met the lamp, and Ray Reconstruction keeps the first and takes the second for noise. But all that has to be found by chance is how much light of a sign gets to the ground
+  there, and that is nearly the same for all of a tile: what differs from pixel to pixel is which way its grain faces, and that is known. So the ways of a tile tell together how much
+  comes from each of the eight spots it asks for, the tile remembers that for up to twelve frames (`OFF_FLUX`, 128 bytes a tile; taken along with the picture from the nine
+  tiles around), and each pixel has the light of all eight in its mirror by formula, the lobe taken for wider by an eighth of the spot's own width. `glitter` has only what is
+  left: ways that met no such spot. (Light by a formula and what hides it by rays: Heitz, Hill and McGuire 2018, "Combining analytic direct illumination and stochastic shadows".)
+  A mirror that shows what is on the sign, a puddle or a wet car, finds it by its rays as before (`FLUX_LEAST`). A tile keeps the spots it had, so that what is known of them stays;
+  where lights change it remembers less, and one that no ray has met for four frames is out. The same sums on a processor, with asphalt of roughness 0.15 to 0.35: a pixel strays by 0.03 to
+  0.08 of its light from one frame to the next and not by 1.2 to 2.8 times it, a mean of logarithms, as a denoiser's, keeps 0.96 to 0.99 and not 0.1 to 0.3, and the formula is within
+  0.02 of the integral, 0.12 where a sign is as wide as the lobe. TO BE SEEN: `streak` in `docs/scenes/paths-glitter.txt`.
+  Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the
+  card (`cost16`) it took the streaks from 0.66 to 0.5 and from 0.6 to 0.4 and made smooth veils of them. It is gone.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
@@ -1423,6 +1428,10 @@ came from, and a cache of light by place.
 - **Gaps in the rays' rooms** (`inGap`): a wall of the rays' scene may end below its ceiling where the picture has a moulding. What is seen in there had its rays begin in the gap,
   all of them found the sky, and a bright line a few pixels high ran along the ceiling, in the reference as well. The rays' scene has nothing right behind such a place and nothing
   for 3 m beyond, so its rays begin 12 cm before it, in the room (`paths-ceiling.txt`, `window`).
+- **A lamp's glass** (`ownGlass`): a ray to a lamp ends before what holds the lamp (`gapOf`), so its shade and its glass hide none of its light from the room. But a shade is a sheet as
+  well, whose other side has cells of its own, and those had the lamp a finger away: what came through went into the room once more. The ground below an arcade's ceiling lamps
+  had 1.15 of its light, and the light cache said 1.46 of their glass where the reference found 0.48 (`paths17a`, material 198). The other side of a sheet leaves out lamps
+  that are no farther from it than what holds them, in the reference too.
 - **By day who asks from in there has cells of its own** (`gInner`, `innerBy`): cells in a window's frame, on a door's sill or by a crack lie half in here and half out there,
   where there is a thousand times as much light, and one answer for both is a lamp in the dark. A bath by day had 1.7 times the light of the reference, and what its
   tiles mirrored was twice too light. The first mend was not to believe a cell that is as bright as the day (`asTheDay`: more than a hundredth of the sun and 16 times
@@ -1468,7 +1477,7 @@ came from, and a cache of light by place.
   what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
   light.)
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_fine`, `path_glitter`, `path_dots`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
+  `path_alike`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and

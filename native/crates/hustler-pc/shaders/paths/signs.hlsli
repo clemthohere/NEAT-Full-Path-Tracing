@@ -225,6 +225,7 @@ groupshared uint4 gsShownAt[TILE_SHOWN], gsShownIs[TILE_SHOWN];
 groupshared uint3 gsShownLean[TILE_SHOWN];
 uint ownAt(uint index) { return OFF_OWN + index * 4u; }
 uint glitterAt(uint index) { return OFF_GLITTER + index * 16u; }
+uint fluxAt(uint2 tile, uint wide, uint side) { return OFF_FLUX + (side * FLUX_TILES + tile.y * ((wide + 7u) >> 3) + tile.x) * 64u; }
 #define GLITTER_LEAST 0.02 // smoother mirrors find by themselves what stands in them ("mirrorSpread")
 #define GLITTER_BOUND 32.0 // times what one of its own may bring
 uint shownWhich(uint v) { return v & (SPOTS - 1u); }
@@ -425,6 +426,7 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     uint4 at_ = 0u, is_ = 0u;
     uint3 lean = 0u;
     float weight = 0.0, key = 0.0;
+    uint4 last0 = world.Load4(nearbyAt(tile) + 32u), last1 = world.Load4(nearbyAt(tile) + 48u);
     if (SIGNS && gsSpotHint[0] != NO_HINT)
     {
         float worth_ = -1.0, best = 0.0;
@@ -463,9 +465,12 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     gsShownWhich[lane] = weight > 0.0 ? which : SHOWN_NONE;
     if (lane < TILE_SHOWN) gsShown[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
-    // (Each of them once.)
+    // (Each of them once. Those the tile had in the last frame stay, but for ones that are worth more: what is known of them is kept, "glints".)
     if (weight > 0.0) { [loop] for (uint j = 0u; j < lane; j++) if (gsShownWhich[j] == which) { weight = 0.0; break; } }
-    if (weight > 0.0) key = weight * exp2(float(hash32(turn ^ (lane * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
+    if (weight > 0.0)
+    {
+        key = weight * (any((last0 & (SPOTS - 1u)) == shownWhich(which)) || any((last1 & (SPOTS - 1u)) == shownWhich(which)) ? 1.0 : exp2(float(hash32(turn ^ (lane * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0));
+    }
     gsSpotKey[lane] = key;
     GroupMemoryBarrierWithGroupSync();
     if (key > 0.0)
