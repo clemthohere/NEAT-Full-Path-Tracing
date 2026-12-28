@@ -22,7 +22,7 @@ film sign-rain 30
 set rain_vectors on
 wait 3
 film sign-title 30
-set rain_vectors alone
+set rain_vectors after
 wait 3
 film sign-rain-2 30
 shot sign-rain-shot
@@ -33,7 +33,7 @@ shot sign-title-shot
 set ray_reconstruction off
 wait 4
 film sign-dlss-title 30
-set rain_vectors alone
+set rain_vectors after
 wait 3
 film sign-dlss 30
 set ray_reconstruction on
@@ -44,7 +44,7 @@ film sign-paths 30
 set rain_vectors on
 wait 3
 film sign-paths-title 30
-set rain_vectors alone
+set rain_vectors after
 set path_tracing off
 weather sunny
 wait 12
