@@ -68,6 +68,7 @@ lamps lampsCopy lampsCopy
 lamps sky sky
 lamps skyFine skyFine
 lamps clouds clouds
+theirs theirHaze theirHaze
 instead putLight putLight -DLIGHT
 instead putWaves putWaves -DWAVES
 instead putGleam putGleam -DGLEAM -DTABLES
