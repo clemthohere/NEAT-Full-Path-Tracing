@@ -1210,16 +1210,16 @@ float2 counts(Pixel s, float3 d, bool one, out float lobe)
 // What the ways are chosen by: mostly the light, a little the mirror.
 float worth(float3 light, float2 c) { return lum(light) * (c.x + 0.25 * c.y); }
 
-// All the light of a pixel put together: "lit" what came from around, the lamps'
-// beside it, as the title's shading takes them.
-void together(uint index, Place o, bool known, float3 lit, float3 gleam, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top)
+// All the light of a pixel put together: "lit" what came from around, "other" what comes from behind or stands in the
+// layer on top, the lamps' beside it, as the title's shading takes them.
+void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top)
 {
     uint through = 0xffffffffu;
     if (known)
     {
         Pixel s = o.s, m = o.m;
         float power = gCam.exposure, rough = m.rough, nv = m.nv;
-        float3 other = unpack9(world.Load(OFF_THRU + index * 4u)) / gCam.exposure, light = lit;
+        float3 light = lit;
         // Skin spreads a single bright dot into a stain. Its light is smoothed
         // after this ("skin"); what it mirrors is only kept from standing out
         // of all that is mirrored around.

@@ -1216,11 +1216,9 @@ came from, and a cache of light by place.
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
   A spot's brightness is kept up to 65,000 times the picture's usual (`SPOT_MOST`). It was 4000 at first, enough for signals and neon. The glass of a headlight at night
   goes far beyond that, and the bound, which goes by it, took most of its glitter off the wet road before a car, where the beam itself no longer falls.
-  And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside those of its hint: one that a way of its
-  mirror met it remembers, and each frame it asks one of the pixels around, up to 13 away, for those that one has met itself; the two that stand out the most in its
-  own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint had eight then, for one of them: of a traffic light in wet asphalt a
-  third was left, and on paint it was single white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how
-  likely it was; what is old in it goes when ways find nothing there. After a cut it starts anew, for it is read by where the last picture had the place.
+  And *each pixel remembers the spot that its mirror's way met last* (`OFF_OWN`, 4 bytes a pixel), and the tiles around ask it for 32 frames. A curb, the side of a bus
+  and the blades of a lawn face many ways, and the hint has its spots for one of them: of a traffic light in wet asphalt a third was left, and on paint it was single
+  white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how likely it was.
   *For which pixel a hint keeps them.* Each frame another one says how the place mirrors, and wet asphalt faces a little everywhere: what stood in the mirror of one had
   no place in the next one's, so each frame put out what the ones before had found, and the wet road by a bus stop had 0.42 of what it should mirror. A spot counts for
   as much now as the best of the pixels had of it lately (`SHOWN_KEEP`, `nearBest`), there is room for 16 instead of 8, and a hint looks each frame at the list of
@@ -1231,9 +1229,20 @@ came from, and a cache of light by place.
   ways would go to spots, a rough pixel has a second way for its mirror in that frame, like a smooth one (`TWO_FROM`, `aim`, which leaves word of it in `OUT_TWO`).
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
   *Eight for a tile*: each pixel weighed the 24 spots of its hint for the light and 16 more for its mirror, in `aim` and again in `settle`, by day too, where one way in a hundred
-  goes to a spot. Now each tile of 8 x 8 pixels takes eight of both sorts for each of its two hints (`tileChosen`): those that give the most at one of its places, by chance
-  among those that are nearly alike, others in each frame, and none at all where all of them together would get no way. `aim` leaves word of them (`OFF_NEARBY`, half a
-  byte a pixel) and `settle` goes by the same, so a way still counts by how likely it was to be taken and the mean stays what it is.
+  goes to a spot. Now each tile of 8 x 8 pixels takes eight for each of its two hints for the light (`tileChosen`): those that give the most at one of its places, by chance
+  among those that are nearly alike, others in each frame, and none at all where all of them together would get no way. For its mirrors it takes eight in all
+  (`tileShown`), from those both hints keep for that and from what 32 pixels up to 13 away remember. `aim` leaves word of them (`OFF_NEARBY`, a byte a pixel) and `settle`
+  goes by the same, so a way still counts by how likely it was to be taken and the mean stays what it is.
+  *Neighbours share what their mirrors' ways found* (`glitter` in `stages.hlsl`, `path_glitter` in a scene). A lamp stands in rough wet asphalt as a long streak of glitter.
+  One way in tens finds it, and is then a hundred times as bright as the streak is. The light was there: the log had 0.7 to 0.9 of the reference's. But DLSS takes such lone dots
+  for noise and throws them out, and on the screen a wet road at night had a third to a half of its gleam. A denoiser's mean is closer to that of the logarithms, so
+  what counts is how even the light is that it gets. Now all pixels of a tile ask the same spots, each as often, whichever way they face; each writes down what one way of
+  its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of eight pixels up to 10 away (in a picture 720 high) beside its own. What a
+  way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely all nine together were to go there (Veach's rule). Those
+  not on the same surface are left out, and so are ends that are less than four times as far as the pixel is, where the one may see what is hidden from the other. Tried on a
+  processor with lamps, signals and headlights in wet asphalt: the same mean within 0.02, a third of the noise, and 0.78 to 0.89 of the light is left in a mean
+  such as a denoiser makes, where a lone way left 0.1 to 0.44. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
+  Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
@@ -1346,7 +1355,7 @@ came from, and a cache of light by place.
   back to each pixel in proportion to what is left of its own light. Only where more is cut than left, so where hardly any way finds the light, the rest goes to all
   by the way it came, as above.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
+  `path_alike`, `path_fine`, `path_glitter`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
@@ -1425,6 +1434,8 @@ player never meets it. The scene goes on once it has a frame (a new driver or bu
   Four more take the light that bounces step by step, each beside the reference's: what the rays find and what of it is the sky; what the bound leaves, and what is
   there once the ways were shared; what is given back, and what the measure of narrow places leaves; the lamps, and what the light cache says of the places that the
   reference's own first ways meet beside what it finds there itself. The first step that is off is the one to look at.
+  Two more follow: how much of what the reference mirrors is there once neighbours have shared their ways, and, for each material that the reference's first ways meet, what the
+  light cache says is sent on there of what comes straight and of what comes from around, beside what the reference finds of both (`said`).
 - **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
   `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
   ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels.

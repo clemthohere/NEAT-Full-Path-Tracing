@@ -334,20 +334,25 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define THINGS 8192u
 #define WANTED_FOR 32u // frames
 #define OFF_WANTED (OFF_MIST_AIR + MIST_AIR * 4u)
-// For each pixel two spots that stood in its mirror last (OFF_SPOTS; "ownPick", signs.hlsli), 16 bits each: the number and whose turn it is there, OWN_NONE for
-// none; OWN_FOUND: a way of this very pixel met it.
+// For each pixel the spot that its mirror's way met last (OFF_SPOTS; "tileShown", signs.hlsli): the number and whose turn it is there, 16 bits; the tick of that.
 #define OFF_OWN (OFF_WANTED + THINGS * 8u)
-// For each tile of 8 x 8 which spots its ways go by in this frame ("tileChosen", signs.hlsli), twice 16 bytes: one more than the hint's number, from bit 16 on how
-// many there are for mirrors; eight for light, 8 bits each, one more than their place at the hint, 0 for none; those for mirrors, 4 bits each.
+// For each tile of 8 x 8 which spots its ways go by in this frame ("tileChosen", signs.hlsli), twice 16 bytes: one more than the hint's number; eight for light,
+// 8 bits each, one more than their place at the hint, 0 for none. Behind them the eight that stand in its mirrors, 4 bytes each ("tileShown").
 #define OFF_NEARBY (OFF_OWN + PIXELS * 4u)
+// What the way of each pixel's dull mirror found in this frame, for the pixels around as well ("glitter"), 16 bytes: which way it went (2 x 12 bits), above that how
+// rough the mirror is; the light, exposed (9 bits each and what they have in common); how far that was (half), and how likely it was to go right there if it went for
+// the spot it met (the binary logarithm, 16 bits); which way the mirror faces (16 bits), from bit 16 on which spot that is, GLITTER_SPOT: there is one, GLITTER_IS: there is a way.
+#define OFF_GLITTER (OFF_NEARBY + (PIXELS / 64u + 1024u) * 64u)
+#define GLITTER_SPOT 0x10000000u
+#define GLITTER_IS 0x80000000u
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
 // reference has it, then what they mirror, the same two; what our mirrors' rays brought, and what the bound left of it; what of ours is lamps' highlights.
 // Then what each step of ours makes of the light that bounces: 8 what the rays find, 9 of it the sky, 10 what the bound leaves, 11 what is there after the ways
 // were shared, 12 what is given back, 13 the lamps, 14 what the title's measure of narrow places leaves of 11 and 12. And of the reference: 15 the sky by the
 // first way, 16 the lamps, 17 what the light cache says of the places its first ways meet, 18 what it finds there itself.
-// Exposed, in 32nds, of all frames since the last time (80 bytes).
+// 19 is ours again: what is mirrored once the pixels around have shared what their ways found ("glitter"). Exposed, in 32nds, of all frames since the last time (80 bytes).
 // How much light curtains, lampshades and awnings let through ("sheetSeen"), 8 bytes each: 24 bits of what it is, 7 of how much, 1 for the title's cloth; its material's number.
-#define OFF_SHEETS (OFF_NEARBY + (PIXELS / 64u + 1024u) * 32u)
+#define OFF_SHEETS (OFF_GLITTER + PIXELS * 16u)
 #define SHEETS 1024u
 // For the log: what glows by its rule, or is as bright as a lamp without one, beside what the last picture shows there ("glowTold"), 16 bytes for each material (its
 // number modulo GLOWN_N; those farther than GLOWN_FAR metres apart, behind the others): the number and one more, how many rays, the light of the rule and that of the
@@ -358,7 +363,11 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define OFF_PARTS (OFF_GLOWN + 2u * GLOWN_N * 16u)
 #define PARTS 48u
 #define PART_SIZE 80u
-#define OFF_END (OFF_PARTS + PARTS * PART_SIZE)
+// And the last two by what is met there, for some of the ways, 32 bytes for each material (its number modulo SAID_N): the number and one more, how many ways; what the
+// cache says is sent on there of what comes straight, the sun and lamps, and of all else; the same two as the reference finds them itself. Exposed, in 256ths.
+#define OFF_SAID (OFF_PARTS + PARTS * PART_SIZE)
+#define SAID_N 64u
+#define OFF_END (OFF_SAID + SAID_N * 32u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

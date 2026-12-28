@@ -8,7 +8,8 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = PARTS_END as u64 + super::GLOWN * 16;
+pub(super) const BYTES: u64 = SAID_AT as u64 + super::SAID * 32;
+const SAID_AT: usize = PARTS_END + super::GLOWN as usize * 16;
 const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
 fn every() -> u64 {
     if places().is_some() || super::referred() { 120 } else { 600 }
@@ -237,6 +238,10 @@ fn say(words: &[u32]) {
         tracing::info!(tick = word(0), ?bounded, ?shared, "path tracing: what the bound leaves of what they find; what is there of the reference's when the ways were shared");
         tracing::info!(tick = word(0), ?back, ?narrow, "path tracing: what is given back; what the measure of narrow places leaves of both");
         tracing::info!(tick = word(0), ?lamps, ?cells, "path tracing: the lamps; what the light cache says of the light its first ways meet");
+        let shared = compared(parts, |p| [p[19], p[4]]);
+        tracing::info!(tick = word(0), ?shared, "path tracing: how much of what the reference mirrors is there of rays once the pixels around have shared them");
+        let said = said(&words[SAID_AT / 4..SAID_AT / 4 + super::SAID as usize * 8]);
+        tracing::info!(tick = word(0), ?said, "path tracing: what the light cache says of what the reference's first ways meet, by material");
     }
     met(words);
 }
@@ -361,6 +366,18 @@ fn glows(rows: &[u32]) -> Vec<String> {
     let one = |(i, r): &(usize, &[u32])| {
         let mean = |sum: u32| f64::from(sum) / 16.0 / f64::from(r[1]);
         format!("{}{}: {:.2} by its rule, {:.2} in the picture, {} rays", r[0].wrapping_sub(1), if *i >= half { " far away" } else { "" }, mean(r[2]), mean(r[3]), r[1])
+    };
+    rows.iter().take(24).map(one).collect()
+}
+
+/// Of the materials the reference's ways meet first, those that send most light on: how much of that comes straight and how much from around, as the light cache says and
+/// as the reference finds (`OFF_SAID` of `shaders/paths/shared.hlsli`).
+fn said(rows: &[u32]) -> Vec<String> {
+    let mut rows: Vec<_> = rows.chunks_exact(8).filter(|r| r[1] != 0).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(u64::from(r[2]) + u64::from(r[3])));
+    let one = |r: &&[u32]| {
+        let mean = |sum: u32| f64::from(sum) / 256.0 / f64::from(r[1]);
+        format!("{}: {:.3} + {:.3} said, {:.3} + {:.3} found, {} ways", r[0].wrapping_sub(1), mean(r[2]), mean(r[3]), mean(r[4]), mean(r[5]), r[1])
     };
     rows.iter().take(24).map(one).collect()
 }

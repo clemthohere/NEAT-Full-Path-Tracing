@@ -179,11 +179,23 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
 // For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
 // is no such place.
 static float3 gSaid, gThere, gStraight;
+void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 foundRest)
+{
+    if (hash32(gSeed + 0x5851f42du) & 63u) return;
+    uint at = OFF_SAID + (number % SAID_N) * 32u, had;
+    float4 all_ = float4(lum(said), lum(saidRest), lum(found), lum(foundRest)) * gCam.exposure * 256.0;
+    if (!all(isfinite(all_))) return;
+    world.InterlockedCompareExchange(at, 0u, number + 1u, had);
+    if (had && had != number + 1u) return;
+    uint4 v = uint4(clamp(all_, 0.0, 12800.0) + 0.5);
+    world.InterlockedAdd(at + 4u, 1u); world.InterlockedAdd(at + 8u, v.x); world.InterlockedAdd(at + 12u, v.y); world.InterlockedAdd(at + 16u, v.z); world.InterlockedAdd(at + 20u, v.w);
+}
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
 float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float away)
 {
-    float3 light = 0.0, through = 1.0, before = 0.0;
+    float3 light = 0.0, through = 1.0, before = 0.0, straight_ = 0.0, saidRest = 0.0;
+    uint number = 0u;
     bool sharp = wide < 0.1, told = false, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
     away = 10000.0;
     gEye = o;
@@ -251,7 +263,12 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float2 u = float2(rnd(), rnd()) - 0.5;
             Lit l = cellLight(cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false));
             told = l.known; before = light;
-            if (told) gSaid = through * INV_PI * (m.dull * (max(l.all - l.rest, 0.0) * front + l.rest * (leaf ? 1.0 + passes : 1.0)) + (made ? even : m.shines ? m.f0 : 0.0) * l.rest);
+            number = recordWord(h.record, 0) >> 22;
+            if (told)
+            {
+                saidRest = through * INV_PI * (m.dull * (leaf ? 1.0 + passes : 1.0) + (made ? even : m.shines ? m.f0 : 0.0)) * l.rest;
+                gSaid = saidRest + through * INV_PI * m.dull * max(l.all - l.rest, 0.0) * front;
+            }
             [branch] if (told && !leaf && sheet.through > 0.01)
             {
                 Lit o_ = cellLight(cellAt(h.position + gCam.position, -g, size, level, false));
@@ -281,6 +298,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
             light += through * lampThere(o_, p, p - g * deep, -n, -g, v);
         }
+        if (b == 0u) straight_ = light - before;
         // On from there: evenly, or off the varnish, each as often as it will count for much, and for as much more.
         float nv = max(dot(n, v), 1e-3), gloss = 0.0;
         if (m.shines)
@@ -321,7 +339,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         if (!(most > 0.0)) break;
         o = from; start = 0.003;
     }
-    if (told) gThere = light - before;
+    if (told) { gThere = light - before; saidTold(number, gSaid - saidRest, saidRest, straight_, gThere - straight_); }
     return light;
 }
 
