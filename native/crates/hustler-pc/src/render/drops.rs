@@ -40,8 +40,10 @@ use super::rrdecode::{Kept, RecordError, texture};
 use super::textures::Tex;
 use crate::d3d::err;
 
-/// The pixel program that draws the rain among what can be seen through, before its colour.
+/// The pixel program that draws the rain among what can be seen through, before its colour: where the drops are, and how they move.
 const DROPS: u64 = 0x6497_4027_a11d_aa59;
+/// The one that draws the same drops again, into the scene's picture.
+const COLOURS: u64 = 0x89e9_ab13_95b5_d1c9;
 /// Where it takes that picture from: a table of the title's and the entry in it. (By the number in the table's words, not as a view of its own.)
 pub(super) const WRITES: (u8, u32) = (0, 246);
 
@@ -100,6 +102,12 @@ pub(super) enum Instead {
 #[inline]
 pub(super) fn drawn_by(pixel: Option<u64>) -> bool {
     pixel == Some(DROPS) && way() != Way::Titles && dlss::active()
+}
+
+/// Whether this one draws the drops into the scene's picture, and they are to be had apart.
+#[inline]
+pub(super) fn colours(pixel: Option<u64>) -> bool {
+    pixel == Some(COLOURS) && way() == Way::After && dlss::active()
 }
 
 /// So many of DLSS's pictures look for drops after some were drawn. (One would do, if nobody ever left one out.)
@@ -163,8 +171,8 @@ fn ours(size: [u32; 2]) -> Option<Ours> {
     Some(kept.keep(size, made, now))
 }
 
-/// The picture was copied since DLSS's last one: so large.
-static COPIED: Mutex<Option<[u32; 2]>> = Mutex::new(None);
+/// The picture that was copied last: how large it was, and in which frame.
+static COPIED: Mutex<Option<([u32; 2], u64)>> = Mutex::new(None);
 /// How large the picture was that DLSS was given last ([`packed`]; 0: there was none). It rains into others too.
 static RENDER: AtomicU64 = AtomicU64::new(0);
 
@@ -180,10 +188,18 @@ pub(super) fn size(picture: &Tex) -> Option<[u32; 2]> {
 pub(super) fn keep(list: &ID3D12GraphicsCommandList7, picture: &Tex) {
     static LAST: AtomicU64 = AtomicU64::new(u64::MAX);
     let Some(size) = size(picture) else { return };
+    if passes().is_none() || ![0, packed(size)].contains(&RENDER.load(Relaxed)) {
+        return;
+    }
     // (Its own size and kind, or the copy could not be made.)
     // SAFETY: a plain query.
     let of = unsafe { picture.resource.GetDesc() };
-    if way() != Way::After || passes().is_none() || ![0, packed(size)].contains(&RENDER.load(Relaxed)) || !floats(of.Format) || of.MipLevels != 1 || of.DepthOrArraySize != 1 || of.SampleDesc.Count != 1 {
+    if !floats(of.Format) || of.MipLevels != 1 || of.DepthOrArraySize != 1 || of.SampleDesc.Count != 1 || [of.Width, of.Height.into()] != size.map(u64::from) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            let (kind, levels, slices, samples) = (of.Format.0, of.MipLevels, of.DepthOrArraySize, of.SampleDesc.Count);
+            tracing::warn!("PC renderer: the drops cannot be had apart in a picture of {}x{}, format {kind}, {levels} levels, {slices} slices, {samples} samples (said once)", of.Width, of.Height);
+        });
         return;
     }
     let now = super::frames::now();
@@ -202,7 +218,7 @@ pub(super) fn keep(list: &ID3D12GraphicsCommandList7, picture: &Tex) {
     // SAFETY: an open list; two textures of one size and kind, ours at home, where copies go as well.
     unsafe { list.CopyTextureRegion(&place(&ours.before), 0, 0, 0, &place(&picture.resource), None) };
     turn(list, &[read.back()]);
-    *COPIED.lock().unwrap_or_else(PoisonError::into_inner) = Some(size);
+    *COPIED.lock().unwrap_or_else(PoisonError::into_inner) = Some((size, now));
 }
 
 /// Whether it is the format of [`PICTURE`], said or not.
@@ -392,7 +408,8 @@ pub(super) fn apart(list: &ID3D12GraphicsCommandList7, input: &Inputs, picture: 
     RENDER.store(packed(input.render), Relaxed);
     LOOK.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).ok()?;
     let (passes, ours, card) = (passes()?, ours(input.render)?, super::card::get()?);
-    let copied = COPIED.lock().unwrap_or_else(PoisonError::into_inner).take() == Some(input.render);
+    // (Several threads record a frame: this may be recorded before the copy that the card makes before it. The frame before speaks for it then.)
+    let copied = COPIED.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|(size, at)| size == input.render && super::frames::now().saturating_sub(at) <= 1);
     // SAFETY: a plain query.
     let dry = copied && falls && way() == Way::After && floats(unsafe { picture.resource.GetDesc() }.Format);
     let depth = input.depth_tex.as_ref().filter(|_| input.depth_format != 0).map(|tex| (tex.viewed(false, 0), DXGI_FORMAT(input.depth_format as i32)));
@@ -465,7 +482,7 @@ mod tests {
         }
         assert!(try_out("1").is_err() && way() == Way::After);
         // (There is no DLSS here, and the title's own way of smoothing knows what to do with the drops.)
-        assert!(!drawn_by(Some(DROPS)) && !drawn_by(Some(1)) && !drawn_by(None));
+        assert!(!drawn_by(Some(DROPS)) && !drawn_by(Some(1)) && !drawn_by(None) && !colours(Some(COLOURS)));
     }
 
     #[test]

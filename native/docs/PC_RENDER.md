@@ -981,7 +981,8 @@ them. The depth of clear things, by which the haze goes, still has them. `set ra
 *And DLSS does not see them any more* (`apart`, `fall`). A drop's streak is thinner than a pixel, so the drawing has it only where it goes through the middle of one: a row
 of dots, two pixels from one to the next. DLSS made a small ring of each, and on every picture of rain there were chains of rings before the sky and the houses (`r5-rain` to
 `r8-storm`, with and without path traced light). What the drops do is known to the last bit, though: the picture is copied before the frame's first drop is drawn into it, and
-where the drops' program says that it drew, the difference is theirs. DLSS is given the picture as it was, with the vectors of what is behind the drops, so nothing is noise
+where the drops' program says that it drew, the difference is theirs. (The title draws them twice: first how they move, with that program, then their colour, with another.
+The copy is made at the second.) DLSS is given the picture as it was, with the vectors of what is behind the drops, so nothing is noise
 and nothing begins anew. Into what it made the difference is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 8 pixels), as in a
 photograph taken with the shutter open for half of the time: the dots become the line whose light they are. The way is that of the drops in the 4 x 4 tiles around. Tiles whose
 other pixels are not what they were before the drops, for something came over them, go on as described above. It costs a copy of the small picture and two passes, the second

@@ -1446,10 +1446,10 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            let rains = drops::drawn_by(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
-            let falls_into = if rains { self.first_target() } else { None };
+            let pixel = self.program.as_ref().and_then(|(_, p)| p.of.pixel);
+            let (rains, coloured) = (drops::drawn_by(pixel), drops::colours(pixel));
             if rains {
-                self.rain = Some(falls_into.as_deref().and_then(drops::size).map_or(drops::Instead::Nothing, drops::instead));
+                self.rain = Some(self.first_target().as_deref().and_then(drops::size).map_or(drops::Instead::Nothing, drops::instead));
             }
             let set = self.arguments(&list, Pipe::Graphics, made, quad);
             self.rain = None;
@@ -1459,7 +1459,7 @@ impl Recorder {
                 return;
             }
             self.tracker.emit_for(&list, false);
-            if let Some(picture) = falls_into {
+            if let Some(picture) = coloured.then(|| self.first_target()).flatten() {
                 drops::keep(&list, &picture);
             }
             let counted = if listing::on() { listing::count(&list) } else { None };
