@@ -583,7 +583,7 @@ Sheet sheetOf(uint record)
 #ifdef HAZE
 #define BOUNCES min(bounces, 2u)
 #else
-#define BOUNCES bounces
+#define BOUNCES (TRIES(32u) ? min(bounces, 3u) : bounces)
 #endif
 #ifdef GOING
 #define FIRST(b) false
@@ -868,11 +868,18 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             else through *= panes();
             if (h.kind == 0u)
             {
-                if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
+                if (!FIRST(b)) light += through * (sharp ? skyFine(d) : aired(o, d, 10000.0, skyLight(d), 0.0));
+                else if (!gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
                 if (FIRST(b)) gMissed++;
                 break;
             }
             if (FIRST(b)) { away = h.t; face = h.normal; }
+            else if (!sharp)
+            {
+                float3 left, own;
+                airOn(o, d, h.t, false, 0.0, left, own);
+                light += through * own; through *= left;
+            }
             if (sharp)
             {
                 float3 seen;
@@ -920,7 +927,9 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
-    float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
+    // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
+    // and what that leaves is time.)
+    float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(min(float(budget), max(asked_ / 6.0, float(budget) / 3.0)) / asked_, 1.0);
     // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
     uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
     if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
@@ -1293,11 +1302,24 @@ float2 counts(Pixel s, float3 d, bool one, out float lobe)
 // What the ways are chosen by: mostly the light, a little the mirror.
 float worth(float3 light, float2 c) { return lum(light) * (c.x + 0.25 * c.y); }
 
+// What goes back into the picture of a pixel of ground once the denoiser has made it (OFF_SPARKS): "own" and "plain" what its stone mirrors and what ground without grain would.
+static uint2 gSparks;
+uint sparksAt(uint index) { return OFF_SPARKS + index * 8u; }
+uint2 sparksOf(float3 own, float3 plain, float as)
+{
+    float most = max(plain.x, max(plain.y, plain.z));
+    if (!(most * as > 1e-7) || !all(isfinite(own)) || !all(isfinite(plain * as))) return 0u;
+    // (Of a colour that there is next to nothing of, a red light's green, it is as of all together.)
+    float3 more = select(plain > 0.002 * most, own / max(plain, 1e-30), lum(own) / max(lum(plain), 1e-30));
+    return uint2(pack9(min(more, 1000.0)), pack9(plain * as));
+}
+
 // All the light of a pixel put together: "lit" what came from around, "other" what comes from behind or stands in the
 // layer on top, the lamps' beside it, as the title's shading takes them.
-void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top)
+void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top, bool sparked, float3 signs[2], float3 lamps[2])
 {
     uint through = 0xffffffffu;
+    gSparks = 0u;
     if (known)
     {
         Pixel s = o.s, m = o.m;
@@ -1345,7 +1367,10 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         }
         else if (s.person) through = pack9(lampLit * power);
         light *= power;
-        gleam *= power / (o.velvet ? 1.0 : whole(rough, nv));
+        float as = power / (o.velvet ? 1.0 : whole(rough, nv));
+        gleam *= as;
+        // (As much of the signs' as "gleam" and "third" have of it.)
+        if (sparked) { float part = o.coat ? lerp(1.0, shade, smoothstep(0.2, 0.55, o.c.rough)) : left; gSparks = sparksOf(signs[0] * part + lamps[0], signs[1] * part + lamps[1], as); }
         lit = light;
         InterlockedAdd(gsSum[2], uint(min(lum(light) / gLevel, 64.0) * 256.0));
         InterlockedAdd(gsSum[3], 1u);
@@ -1465,9 +1490,9 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (any(id >= uint3(FOG_X, FOG_Y, FOG_Z)) || gFull.x * gFull.y > PIXELS) return;
     uint side = gTick & 1u;
     // Where the title's own light in the haze reaches past the whole cell there is nothing to do.
-    if (all(id == 0u)) { world.Store(OFF_FOG + 4u * side, gTick); world.Store(OFF_FOG + 8u, TWICE); }
+    if (all(id == 0u)) world.Store(OFF_FOG + 4u * side, gTick);
     uint3 theirs = world.Load3(OFF_FOG + 16u);
-    if (!TWICE && gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
+    if (gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
     {
         world.Store2(fogCell(id, side), 0u);
         return;

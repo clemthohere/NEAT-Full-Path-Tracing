@@ -613,7 +613,6 @@ void fogLight(uint3 id : SV_DispatchThreadID)
     int2 cell = clamp(int2(floor(uv * float2(FOG_X, FOG_Y) - 0.5 + u.yx)), 0, int2(FOG_X, FOG_Y) - 1);
     float3 sum = 0, part = 0, before = 1.0, light = 0;
     float from = 0.0;
-    bool twice = world.Load(OFF_FOG + 8u) != 0u;
     float2 theirs = asfloat(farBuf.Load2(1024u + shift));
     [loop] for (uint k = 0u; k <= FOG_Z; k++)
     {
@@ -627,7 +626,7 @@ void fogLight(uint3 id : SV_DispatchThreadID)
         // (a cell that nothing is known of is as light as the one before it)
         float4 its = unpackHalf4(world.Load2(fogCell(uint3(cell, k > 0u ? k - 1u : 0u), side)));
         if (its.w > 0.0 && all(isfinite(its))) light = its.rgb;
-        float3 add = light * (before - t) * (twice ? 1.0 : oursInHaze(0.5 * (from + z), theirs));
+        float3 add = light * (before - t) * oursInHaze(0.5 * (from + z), theirs);
         sum += add;
         // (of the last cell before a clear thing only what lies before that)
         if (split) part += add * saturate((close - from) / max(z - from, 1e-4));
@@ -864,7 +863,7 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             if (its_.w > 0.0 && all(isfinite(its_))) { around += its_.rgb * part; total += part; }
         }
         if (total > 1e-3) { around *= is.exposure / (total * max(coarse.exposure, 1e-20)); known |= 1u; }
-        float ours = world.Load(OFF_FOG + 8u) != 0u ? 1.0 : oursInHaze(mid, asfloat(farBuf.Load2(1024u + shift)));
+        float ours = oursInHaze(mid, asfloat(farBuf.Load2(1024u + shift)));
         if (!(ours > 0.0)) { around = 0.0; known |= 1u; }
         around *= ours;
         if (!all(isfinite(glows + lamps + left))) known &= 1u;
@@ -935,7 +934,6 @@ void fogSlices(uint3 id : SV_DispatchThreadID)
     float2 at = (float2(id.xy) + 0.5) / float2(deep.xy) * float2(FOG_X, FOG_Y) - 0.5, f = frac(at);
     float3 sum = 0, before = 1.0, light = 0;
     float from = 0.0;
-    bool twice = world.Load(OFF_FOG + 8u) != 0u;
     float2 theirs = asfloat(farBuf.Load2(1024u + shift));
     [loop] for (i = 0u; i < deep.z; i++)
     {
@@ -956,7 +954,7 @@ void fogSlices(uint3 id : SV_DispatchThreadID)
                 if (its.w > 0.0 && all(isfinite(its))) all_ += float4(its.rgb, 1.0) * (share.x * share.y);
             }
             if (all_.w > 1e-3) light = all_.rgb / all_.w;
-            sum += light * (before - t) * saturate((FOG_FAR - from) / max(z - from, 1e-4)) * (twice ? 1.0 : oursInHaze(0.5 * (from + z), theirs));
+            sum += light * (before - t) * saturate((FOG_FAR - from) / max(z - from, 1e-4)) * oursInHaze(0.5 * (from + z), theirs);
         }
         if (any(sum > 0.0)) shone[uint3(id.xy, i)] += float4(sum * (FOG_AMOUNT * exposure), 0.0);
         before = t; from = z;

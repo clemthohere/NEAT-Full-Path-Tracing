@@ -33,6 +33,7 @@ cbuffer Settings : register(b0)
 // What a scene can switch off, to compare ("PARTS" of render/paths.rs):
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
+#define TRIES(n) (((samples >> 17) & (n)) != 0u) // to measure one way of doing a thing against another ("path_order", paths.rs)
 #define SHADE (float((tune >> 8) & 31u) / 16.0)   // how much bounced light the shade outdoors gets, 1 as it is
 #define GLINTS (tune & 0x2000u)       // each pixel has the light of all spots its tile knows in its mirror by a formula ("glints")
 #define NARROW (float((tune >> 16) & 31u) / 16.0) // how much the title's own measure of narrow places counts, but on persons
@@ -40,7 +41,7 @@ cbuffer Settings : register(b0)
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
 #define COVER (tune & 0x200000u)      // under cover less light comes from around, by the title's own rule ("cover")
-#define TWICE (tune & 0x10000000u)    // to compare: what walls and streets send into the haze is ours near by too, where the title has it already ("oursInHaze")
+#define AIRED (tune & 0x10000000u)    // the title's haze lies on the ways of light, too ("aired")
 // (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
 // that light all but them.
 #define ALIKE ((tune & 0x9000000u) == 0x9000000u)
@@ -886,6 +887,7 @@ float3 glow(Hit h, float3 d)
     return 0.0; // left to "shadeHeavy"
 #else
     uint number = recordWord(h.record, 0) >> 22;
+    if (!gKnown && number == 158u) return asfloat(uint3(recordWord(h.record, 28), recordWord(h.record, 32), recordWord(h.record, 36)));
     int row = gKnown ? glowRow(number) : -1;
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
@@ -1546,6 +1548,67 @@ float3 skyLight(float3 d)
     float3 v = unpackHalf4(world.Load2(OFF_SKY + (q.y * SKY_N + q.x) * 8u)).rgb;
     return d.z >= 0.0 ? v : v * 0.35;
 }
+// How much of its sky the title takes at a place near the camera.
+float skyNear(float3 o)
+{
+    uint2 said = world.Load2(OFF_THEIRS);
+    float2 near_ = asfloat(world.Load2(OFF_THEIRS + 64u));
+    if (!AIRED || said.y != 1u || gTick - said.x > 8u || !(near_.y > 0.0)) return 1.0;
+    return lerp(near_.x, 1.0, saturate(length(o) / near_.y));
+}
+// What haze the title lays on a way of light of "away" metres from o (from the camera), or to the sky ("up"), by its own rule ("theirHaze", theirs.hlsl): what is
+// left of the light from its end, and what the haze sends on of its own. In fog most of the sun's light comes from there, from a wide glow around it, and in rain walls get
+// little from low down, where the sky's picture, which has no haze in it, is several times as light as what is seen. "open": how much the place is outdoors: its haze is
+// that of the open air, and for a way within a room there is none. (Two steps, 200 m and all behind that, each by what is in the air half way.)
+void airOn(float3 o, float3 d, float away, bool up, float open, out float3 left, out float3 own)
+{
+    left = 1.0; own = 0.0;
+    uint2 said = world.Load2(OFF_THEIRS);
+    if (!AIRED || said.y != 1u || gTick - said.x > 8u) return;
+    float4 ends = asfloat(world.Load4(OFF_THEIRS + 16u)), ball = asfloat(world.Load4(OFF_THEIRS + 32u)), counts_ = asfloat(world.Load4(OFF_THEIRS + 48u));
+    float3 sun = asfloat(world.Load3(OFF_THEIRS + 80u)), at = o + gCam.position;
+    float far = up ? ball.z : away, much = saturate(far * counts_.x + counts_.y) * saturate(length(o) * counts_.z + counts_.w);
+    if (!up) much *= max(open, smoothstep(40.0, 120.0, away));
+    if (!(much > 0.0)) return;
+    // (Heights above the ball's face, without the difference of two large numbers.)
+    float3 v = float3(at.xy - ball.xy, at.z + ends.z);
+    float round_ = dot(v.xy, v.xy), h = at.z + round_ / (length(v) + v.z), b = dot(v, d), c = h * (h + 2.0 * ends.z);
+    float2 over = float2(h - ends.x, h - ends.y) * (h + ends.xy + 2.0 * ends.z), root = b * b - over;
+    root = float2(root.x > 0.0 ? sqrt(root.x) : 0.0, root.y > 0.0 ? sqrt(root.y) : 0.0);
+    float2 leaves = b > 0.0 ? -over / max(b + root, 1e-6) : root - b; // where the way gets out of either
+    if (up && d.z < 0.0) far = max((ball.w - at.z) / d.z, 1e-4);
+    if (b * b < over.y) leaves.y = 0.0;
+    float end = min(leaves.x, far);
+    if (h >= ends.x || !(end > 0.0)) return;
+    float first = min(ends.w, min(end, max(leaves.y, 0.0))), faces = clamp(dot(d, sun), -1.0, 1.0);
+    float2 long_ = float2(min(max(first / max(1.0, round(0.005 * first)), 1e-6), max(first, 0.01)), min(end - 200.0, max(first - 200.0, 0.01)));
+    float2 mid = min(float2(0.0, 200.0) + 0.5 * long_, first);
+    [unroll] for (uint i = 0u; i < 2u; i++)
+    {
+        if (!(long_[i] > 0.0)) break;
+        float away2 = c + mid[i] * (2.0 * b + mid[i]), its = away2 / (sqrt(max(away2 + ends.z * ends.z, 0.0)) + ends.z);
+        float place = sqrt(saturate(its / ends.x)) * float(THEIR_HEIGHTS - 1u), part = min(floor(place), float(THEIR_HEIGHTS - 2u));
+        uint row = OFF_THEIRS + 256u + (i * THEIR_HEIGHTS + uint(part)) * 48u;
+        float4 takes = lerp(asfloat(world.Load4(row)), asfloat(world.Load4(row + 48u)), place - part);
+        float3 bySun = lerp(asfloat(world.Load3(row + 16u)), asfloat(world.Load3(row + 64u)), place - part);
+        float3 byAll = lerp(asfloat(world.Load3(row + 32u)), asfloat(world.Load3(row + 80u)), place - part);
+        float g = takes.w, wide = max(1.0 + g * g - 2.0 * g * faces, 1e-4);
+        float3 lets = exp(-long_[i] * takes.rgb);
+        own += left * (1.0 - lets) * (bySun * (0.0795775 * (1.0 - g * g) / (wide * sqrt(wide))) + byAll) / max(takes.rgb, 1e-6);
+        left *= lets;
+    }
+    left = lerp(1.0, left, much); own *= much;
+    if (!all(isfinite(left + own))) { left = 1.0; own = 0.0; }
+}
+// The light at a place that looks along such a way. "away": 5000 is nothing at all, more the sky.
+float3 aired(float3 o, float3 d, float away, float3 light, float open)
+{
+    if (away == 5000.0) return light;
+    float3 left, own;
+    airOn(o, d, away, away > 5000.0, open, left, own);
+    if (away > 5000.0) light *= skyNear(o);
+    return light * left + own;
+}
 // What the title leaves of the light from around at a pixel's place ("noteCover", gather.hlsl): its last gather takes it off all of that, but not off what is mirrored
 // nor off its lamps. ("at": in the world. The numbers are of the frame the tick had just before this one.)
 float3 cover(uint2 id, float3 at, float z)
@@ -1909,6 +1972,15 @@ void notes()
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     [loop] for (uint t = 0; t < 2u * SAID_N + 14u; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
     [loop] for (uint n = 0; n < 2u * GLOWN_N; n++) { dump.Store4(5120u + PARTS * PART_SIZE + n * 16u, world.Load4(OFF_GLOWN + n * 16u)); world.Store4(OFF_GLOWN + n * 16u, 0u); }
+    uint haze = 5120u + PARTS * PART_SIZE + (2u * GLOWN_N + 2u * SAID_N + 14u) * 16u;
+    [loop] for (uint z = 0; z < 12u; z++) dump.Store4(haze + z * 16u, world.Load4(OFF_THEIRS + z * 16u));
+    header();
+    [loop] for (uint y = 0; y < 4u; y++)
+    {
+        float3 o = float3(0.0, y < 2u ? 10.0 : 60.0, 0.0), way = (y & 1u) ? float3(0.0, 0.0, 1.0) : normalize(float3(0.0, 1.0, 0.05)), left, own;
+        airOn(o, way, 10000.0, true, 1.0, left, own);
+        dump.Store4(haze + (12u + y) * 16u, asuint(float4(lum(left), lum(own), lum(skyLight(way)), skyNear(o))));
+    }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
     [loop] for (uint q = 0; q < PARTS * PART_SIZE / 4u; q += 4u) { dump.Store4(5120u + q * 4u, world.Load4(OFF_PARTS + q * 4u)); world.Store4(OFF_PARTS + q * 4u, 0u); }

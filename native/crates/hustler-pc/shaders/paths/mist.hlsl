@@ -168,10 +168,11 @@ float3 glowsIn(float3 p, float3 view, float g)
     float3 way = spotWay(o, v, row2(5u));
     float chance = spotChance(o, v, way);
     if (!(chance > 0.0) || !isfinite(chance)) return 0.0;
-    uint level, what;
+    uint what;
+    float distant = length(s.to);
     gRays++;
     // (Its shape lies in its box, or nearly.)
-    Hit h = beyond(p, way, 0.0, length(o.to) + spotSize(length(s.to), false, level));
+    Hit h = beyond(p, way, 0.0, length(o.to) + spotSize(distant > 640.0 ? 3u : distant > 160.0 ? 2u : distant > 20.0 ? 1u : 0u));
     if (h.kind == 0u || (spotHit(h) & 0x7fffu) != (s.which & 0x7fffu)) return 0.0;
     albedo(h, 0.004 + 0.05 * h.t, what);
     // How likely this way was: that this spot was among the 64, that it was taken of them, and this way of all to it.
