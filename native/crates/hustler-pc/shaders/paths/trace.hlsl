@@ -71,7 +71,7 @@ static float gLevel; // log average of the last frame's light, exposed
 static uint gTick, gRecordView, gRecordShift;
 static uint2 gFull;
 static Camera gCam;
-void materialHeader();
+void materialHeader(uint4 lists, uint4 looks, uint listed);
 // The title's tables hold numbers of its views. In the frames after a jump of the camera a thing's number and the table
 // that says what it is made of may be of different frames, and then such a number is any word: what is read by one is
 // looked at first (render/views.rs, `kinds`: above 8 bits what it is, below how far behind 16 bytes a buffer's begin).
@@ -105,11 +105,12 @@ bool looked(bool so, uint slot, uint as)
     return so;
 }
 // A buffer, and the shift of its bytes.
-uint2 bytesOf(uint handle, uint as)
+uint2 bytesBy(uint slot, uint k, uint as) // ("k": what "kinds" has of it)
 {
-    uint slot = viewOf(handle), k = kinds.Load(slot << 2);
-    return looked((k >> 8) == 1u, slot, as) ? uint2(slot, k & 255u) : uint2(NO_BYTES, 0u);
+    bool so = looked((k >> 8) == 1u, slot, as);
+    return uint2(select(so, slot, NO_BYTES), select(so, k & 255u, 0u));
 }
+uint2 bytesOf(uint handle, uint as) { uint slot = viewOf(handle); return bytesBy(slot, kinds.Load(slot << 2), as); }
 bool isFlat(uint slot, uint as) { uint k = kindOf(slot); return looked(k == 4u || k == 5u, slot, as); }
 uint flatOf(uint handle, uint as) { uint slot = viewOf(handle); return isFlat(slot, as) ? slot : NOTHING; }
 bool isRound(uint slot, uint as) { uint k = kindOf(slot); return looked(k == 9u || k == 10u, slot, as); }
@@ -122,6 +123,16 @@ bool stands(uint slot, uint since)
     if (slot > 606783u) return gTick - since <= 2u && !AGED;
     return slot > NOTHING || looked(kindOf(slot) == 1u, slot, IS_RECORDS);
 }
+// The same of four, asked of the card's memory all at once ("header").
+bool4 stand4(uint4 slots, uint since)
+{
+    uint4 at = min(slots, NOTHING) << 2;
+    uint4 k = uint4(kinds.Load(at.x), kinds.Load(at.y), kinds.Load(at.z), kinds.Load(at.w)) >> 8;
+    bool4 good = select(slots > 606783u, (bool4)(gTick - since <= 2u && !AGED), or(slots > NOTHING, k == 1u));
+    [branch] if (!all(or(good, slots > NOTHING)))
+        [unroll] for (uint i = 0u; i < 4u; i++) if (!good[i] && slots[i] <= NOTHING) looked(false, slots[i], IS_RECORDS);
+    return good;
+}
 
 Camera seenFrom(uint a)
 {
@@ -132,6 +143,15 @@ Camera seenFrom(uint a)
     return c;
 }
 Camera camera(uint parity) { return seenFrom(OFF_CAM + (parity & 1u) * 96u); }
+Camera eitherOf(bool first, Camera a, Camera b)
+{
+    Camera c;
+    c.x = select(first, a.x, b.x); c.y = select(first, a.y, b.y); c.z = select(first, a.z, b.z);
+    c.position = select(first, a.position, b.position); c.exposure = select(first, a.exposure, b.exposure);
+    return c;
+}
+static Camera gOld; // the last frame's
+static float gReach; // how far from the camera the near structure holds all there is ("isNear")
 // The records that the title's sun reads in this frame, if it has noted them. (The frame's own are
 // taken over later, by its probes: until then the last frame's do.)
 void sunsRecords()
@@ -140,16 +160,27 @@ void sunsRecords()
     uint2 r = world.Load2(776);
     gRecordView = r.x; gRecordShift = r.y;
 }
+// (Every program begins with this, for every pixel. The card waits for its memory longer than it takes to work out much: so a program asks for all it will need
+// of a thing at once, whether it turns out to need it or not, and not for each word behind the last one's "if". "&&", "||" and "?" are such ifs too.)
 void header()
 {
-    gTick = world.Load(0);
-    gFull = world.Load2(16);
+    uint4 first = world.Load4(0);
+    uint2 full = world.Load2(16);
     uint3 r = world.Load3(32);
-    if (!stands(r.x, r.z)) r = uint3(NO_BYTES, 0u, 0u);
-    gRecordView = r.x; gRecordShift = r.y;
-    gLevel = asfloat(world.Load(124));
-    if (!(gLevel > 1e-6)) gLevel = 0.05;
-    gCam = camera(gTick);
+    uint4 lists = world.Load4(944), looks = world.Load4(960);
+    uint listed = world.Load(976);
+    float level = asfloat(world.Load(124));
+    Camera even_ = camera(0u), odd = camera(1u);
+    gTick = first.x; gReach = asfloat(first.z);
+    gFull = full;
+    gLevel = select(level > 1e-6, level, 0.05);
+    bool turn = (gTick & 1u) != 0u;
+    gCam = eitherOf(turn, odd, even_); gOld = eitherOf(turn, even_, odd);
+    uint k = kinds.Load(min(r.x, NOTHING) << 2) >> 8;
+    materialHeader(lists, looks, listed);
+    bool there = select(r.x > 606783u, gTick - r.z <= 2u && !AGED, or(r.x > NOTHING, k == 1u));
+    [branch] if (!there && r.x <= NOTHING) looked(false, r.x, IS_RECORDS);
+    gRecordView = select(there, r.x, NO_BYTES); gRecordShift = select(there, r.y, 0u);
     if (EARLY)
     {
 #ifdef WATER
@@ -161,7 +192,6 @@ void header()
         // what it noted last may be long gone: the last frame's own does then.
         if (world.Load(40) != gTick) sunsRecords();
     }
-    materialHeader();
 }
 float3 viewRay(uint2 full)
 {
@@ -241,20 +271,37 @@ uint4 recordWord4(uint record, uint at)
     ByteAddressBuffer b = ResourceDescriptorHeap[gRecordView];
     return b.Load4(record + at + gRecordShift);
 }
+// What the record of a thing says of what it looks like, all at once.
+struct Thing
+{
+    uint4 head;  // what it is; how it casts shadows; ...; the list of its corners
+    uint verts;  // what stands at its corners
+    uint4 its;   // its picture, which cloth it is of, its row of colours, its material's list
+    float4 xform;
+    float least; // how much of its picture is there where there is no hole
+};
+Thing thingOf(uint record)
+{
+    ByteAddressBuffer b = ResourceDescriptorHeap[gRecordView];
+    uint at = record + gRecordShift;
+    Thing t;
+    t.head = b.Load4(at); t.verts = b.Load(at + 16u); t.its = b.Load4(at + 52u); t.xform = asfloat(b.Load4(at + 68u)); t.least = asfloat(b.Load(at + 84u));
+    return t;
+}
 // The numbers of a triangle's corners, in the order the rays know them by. ("head": the record's first
 // four words. Of some things the first corner and the last change places. Most lists are packed; that of some plants is
 // plain, three numbers a triangle, as the title's decals tell them apart: shaders/replace/1f1fbd86759b3da2.compute.hlsl.)
 #define TEXELS 12u // a buffer's texels, among the kinds of views (render/views.rs, `Kind`)
-uint3 corners(uint4 head, uint prim)
+uint3 cornersBy(uint4 head, uint prim, uint kind) // ("kind": what "kinds" has of their list)
 {
     uint plain = viewOf(head.w);
-    if (kindOf(plain) == TEXELS)
+    if ((kind >> 8) == TEXELS)
     {
         Buffer<uint> list = ResourceDescriptorHeap[NonUniformResourceIndex(plain)];
         uint3 w = uint3(list.Load(3u * prim), list.Load(3u * prim + 1u), list.Load(3u * prim + 2u));
         return (head.y & 64u) ? w.zyx : w;
     }
-    uint2 view = bytesOf(head.w, IS_CORNERS);
+    uint2 view = bytesBy(plain, kind, IS_CORNERS);
     uint slot = view.x, s = view.y;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint2 h = b.Load2(s);
@@ -271,33 +318,34 @@ uint3 corners(uint4 head, uint prim)
     }
     return (head.y & 64u) ? v.zyx : v;
 }
-void texcoords(uint slot, uint3 v, out float2 a, out float2 b, out float2 c, uint which = 12u)
+uint3 corners(uint4 head, uint prim) { return cornersBy(head, prim, kinds.Load(viewOf(head.w) << 2)); }
+// Two numbers of each corner: "said" is how they stand there, and their scale.
+uint2 formOf(uint2 view, uint which)
 {
-    uint2 view = bytesOf(slot, IS_VERTICES);
     ByteAddressBuffer buf = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
-    uint s = view.y, w = buf.Load(which + s);
-    uint3 at = ((w >> 3) & 60u) * v + ((w >> 7) & 0x1fffffcu) + s;
-    if ((w & 15u) == 2u)
-    {
-        a = asfloat(buf.Load2(at.x)); b = asfloat(buf.Load2(at.y)); c = asfloat(buf.Load2(at.z));
-    }
-    else
-    {
-        float scale = asfloat(buf.Load(124u + s));
-        int3 q = int3(buf.Load(at.x), buf.Load(at.y), buf.Load(at.z));
-        a = max(float2((q.x << 16) >> 16, q.x >> 16) / 32767.0, -1.0) * scale;
-        b = max(float2((q.y << 16) >> 16, q.y >> 16) / 32767.0, -1.0) * scale;
-        c = max(float2((q.z << 16) >> 16, q.z >> 16) / 32767.0, -1.0) * scale;
-    }
+    return uint2(buf.Load(which + view.y), buf.Load(124u + view.y));
+}
+void pairsBy(uint2 view, uint2 said, uint3 v, out float2 a, out float2 b, out float2 c)
+{
+    ByteAddressBuffer buf = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
+    uint3 at = ((said.x >> 3) & 60u) * v + ((said.x >> 7) & 0x1fffffcu) + view.y;
+    uint2 x = buf.Load2(at.x), y = buf.Load2(at.y), z = buf.Load2(at.z);
+    // (Two floats, or two steps of 16 bits in the first word.)
+    bool floats = (said.x & 15u) == 2u;
+    float scale = asfloat(said.y);
+    int3 q = int3(x.x, y.x, z.x);
+    a = select(floats, asfloat(x), max(float2((q.x << 16) >> 16, q.x >> 16) / 32767.0, -1.0) * scale);
+    b = select(floats, asfloat(y), max(float2((q.y << 16) >> 16, q.y >> 16) / 32767.0, -1.0) * scale);
+    c = select(floats, asfloat(z), max(float2((q.z << 16) >> 16, q.z >> 16) / 32767.0, -1.0) * scale);
 }
 // Twice the size of a triangle as it was made, by where its corners are in the
 // title's own list of them: three floats each (3), or steps of 24, 24 and 16 bits
 // (2) whose lengths stand at 112. 0: not known.
-float madeArea(uint slot, uint3 v)
+float madeBy(uint2 view, uint3 v)
 {
-    uint2 view = bytesOf(slot, IS_VERTICES);
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
     uint s = view.y, w = b.Load(s), form = w & 31u;
+    float3 far_ = asfloat(b.Load3(112u + s));
     uint3 at = ((w >> 3) & 60u) * v + ((w >> 7) & 0x1fffffcu) + s;
     float3 e, f;
     if (form == 3u)
@@ -309,7 +357,6 @@ float madeArea(uint slot, uint3 v)
     {
         uint2 p = b.Load2(at.x), q = b.Load2(at.y), r = b.Load2(at.z);
         int3 o = int3(p.x >> 8, (p.x & 255u) | ((p.y & 65535u) << 8), p.y >> 16);
-        float3 far_ = asfloat(b.Load3(112u + s));
         e = float3(int3(q.x >> 8, (q.x & 255u) | ((q.y & 65535u) << 8), q.y >> 16) - o) * far_;
         f = float3(int3(r.x >> 8, (r.x & 255u) | ((r.y & 65535u) << 8), r.y >> 16) - o) * far_;
     }
@@ -317,9 +364,10 @@ float madeArea(uint slot, uint3 v)
     float area = length(cross(e, f));
     return isfinite(area) ? area : 0.0;
 }
+float madeArea(uint slot, uint3 v) { return madeBy(bytesOf(slot, IS_VERTICES), v); }
 // Fences, grilles, railings: the title's rays take them for walls. Ours look
 // for the holes.
-bool cutOut(uint head, uint record) { return (head & 256u) && ((head & 7u) == 0u || (head & 7u) == 2u) && asfloat(recordWord(record, 84)) > 0.0; }
+bool cutOut(Thing t) { return (t.head.x & 256u) && ((t.head.x & 7u) == 0u || (t.head.x & 7u) == 2u) && t.least > 0.0; }
 // Panes, water and the like: light goes through.
 #define SEE_THROUGH (4096u | 2048u | 245760u | 512u)
 // Of these the ones the title's own rays keep to shade them as glass (its mirrors' any-hit programs). A ray that finds one on its way notes that, and
@@ -329,33 +377,39 @@ bool isPane(uint head) { return TINTED && (head & PANES) && !(head & (SEE_THROUG
 static bool gPane = false;
 struct Way { float3 o, d; float tmin, tmax; uint sees; };
 static Way gWay;
-bool holeless(uint4 head, uint record, uint prim, float2 bary)
+// Where on its picture a place of a thing is, and which picture that is. (A ray through a tree asks this for leaf after leaf: whatever does not wait for something
+// else is asked for together.)
+float2 onPicture(Thing t, uint prim, float2 bary, out uint picture)
 {
-    uint slot = viewOf(recordWord(record, 52));
-    if (slot == 0u) return true;
+    uint list = viewOf(t.head.w), verts = viewOf(t.verts), cut = viewOf(t.its.x);
+    uint listed = kinds.Load(list << 2), stood = kinds.Load(verts << 2), shown = kinds.Load(cut << 2) >> 8;
+    picture = select(looked(or(shown == 4u, shown == 5u), cut, IS_CUT), cut, NOTHING);
+    uint2 view = bytesBy(verts, stood, IS_VERTICES), said = formOf(view, 12u);
     float2 a, b, c;
-    texcoords(viewOf(recordWord(record, 16)), corners(head, prim), a, b, c);
-    float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
-    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(slot, IS_CUT))];
-    return !all(isfinite(uv)) || t.SampleLevel(wrapLinear, uv, 1.0).w >= max(asfloat(recordWord(record, 84)), 0.1);
+    pairsBy(view, said, cornersBy(t.head, prim, listed), a, b, c);
+    return a + (b - a) * bary.x + (c - a) * bary.y;
 }
+// Whether there is no hole. "leaf": its picture lies as the record says, and without a place on it there is nothing.
+bool filled(Thing t, uint prim, float2 bary, bool leaf, float level, float least)
+{
+    uint picture;
+    float2 uv = onPicture(t, prim, bary, picture);
+    uv = select(leaf, uv * t.xform.xy + t.xform.zw, uv);
+    Texture2D<float4> its = ResourceDescriptorHeap[NonUniformResourceIndex(picture)];
+    return or(its.SampleLevel(wrapLinear, uv, level).w >= least, and(!leaf, !all(isfinite(uv))));
+}
+bool holeless(Thing t, uint prim, float2 bary) { return viewOf(t.its.x) == 0u || filled(t, prim, bary, false, 1.0, max(t.least, 0.1)); }
 // The cut-out test of the title's own resolve: type 3, alpha at least 0.1.
-bool solid(uint record, uint prim, float2 bary)
+bool solidBy(Thing t, uint prim, float2 bary)
 {
-    uint4 head = recordWord4(record, 0);
-    if (head.x & SEE_THROUGH) { gPane = gPane || isPane(head.x); return false; }
-    if ((head.x & 7u) != 3u) return !cutOut(head.x, record) || holeless(head, record, prim, bary);
+    if (t.head.x & SEE_THROUGH) { gPane = gPane || isPane(t.head.x); return false; }
+    bool leaf = (t.head.x & 7u) == 3u, none = viewOf(t.its.x) == 0u;
+    if (!leaf && (none || !cutOut(t))) return true;
     // Trees far off, without a texture of their own: about half of them holes.
-    if (viewOf(recordWord(record, 52)) == 0u) return (hash32(prim * 0x9e3779b1u ^ uint(bary.x * 48.0) * 0x85ebca77u ^ uint(bary.y * 48.0) * 0xc2b2ae3du) & 255u) < 140u;
-    uint3 v = corners(head, prim);
-    float2 a, b, c;
-    texcoords(viewOf(recordWord(record, 16)), v, a, b, c);
-    float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
-    float4 xform = asfloat(recordWord4(record, 68));
-    uv = uv * xform.xy + xform.zw;
-    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(recordWord(record, 52), IS_CUT))];
-    return t.SampleLevel(wrapLinear, uv, 1.0).w >= 0.1;
+    if (none) return (hash32(prim * 0x9e3779b1u ^ uint(bary.x * 48.0) * 0x85ebca77u ^ uint(bary.y * 48.0) * 0xc2b2ae3du) & 255u) < 140u;
+    return filled(t, prim, bary, leaf, 1.0, leaf ? 0.1 : max(t.least, 0.1));
 }
+bool solid(uint record, uint prim, float2 bary) { return solidBy(thingOf(record), prim, bary); }
 struct Hit
 {
     uint kind;      // 0 sky, 1 hit
@@ -412,9 +466,8 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
     uint off = which ? instances1.Load(4u * q.CommittedInstanceIndex()) : instances.Load(4u * q.CommittedInstanceIndex());
     if (off == 0xffffffffu) return h;
     uint count = triangles.Load(off);
-    if (g >= count) return h;
     uint2 bounds = triangles.Load2(off + 4u * (g + 1u));
-    if (bounds.y <= bounds.x || h.prim >= bounds.y - bounds.x) return h;
+    if (g >= count || bounds.y <= bounds.x || h.prim >= bounds.y - bounds.x) return h;
     // The way it faces as it was made (rays.hlsl, "positions"); an area turns with
     // the cofactors of the matrix that turns its edges, and grows by how long that gets.
     uint facing = triangles.Load(off + 4u * (count + 2u) + 4u * (bounds.x + h.prim));
@@ -435,7 +488,7 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
 // one holds the same places as well, but as simply as they look from afar: a sheet of ground
 // without kerbs, walls without windows, a little beside the real ones. It counts from where a way
 // leaves what is near, as for the title's own rays.
-float nearReach() { return asfloat(world.Load(8)); }
+float nearReach() { return gReach; }
 bool isNear(float3 o) { float r = nearReach(); return TWO_SCENES && (!(r > 0.0) || dot(o, o) <= r * r); }
 float farFrom(float3 o, float3 d, float tmin)
 {
@@ -465,22 +518,23 @@ float3 cornerNormal(uint w, uint rule)
 }
 float3 rounded(Hit h, float3 d)
 {
-    uint4 place = recordWord4(h.record, 28); // first corner, step; where, step
+    uint4 place = recordWord4(h.record, 28), head = recordWord4(h.record, 0); // first corner, step; where, step
     uint2 form = recordWord4(h.record, 44).xy;
     uint apart = recordWord(h.record, 20) & 0x7ffffffu, slot = viewOf(recordWord(h.record, 16));
     bool own = form.y == 0u && apart != 0u;
     if (!h.shaped || (own ? place.y : place.w) == 0u || (!own && form.y == 0u && form.x == 1u)) return h.normal;
     uint rule = form.y != 0u ? 0u : (own ? (form.x == 2u ? 2u : 1u) : (form.x == 0u ? 0u : 2u));
-    uint3 v = corners(recordWord4(h.record, 0), h.prim), w;
+    uint from = own ? viewOf(apart) : slot, stood = kinds.Load(from << 2), listed = kinds.Load(viewOf(head.w) << 2);
+    uint3 v = cornersBy(head, h.prim, listed), w;
     if (own)
     {
-        if (!looked(kindOf(viewOf(apart)) == 12u, viewOf(apart), IS_NORMALS)) return h.normal;
+        if (!looked((stood >> 8) == 12u, from, IS_NORMALS)) return h.normal;
         Buffer<uint> b = ResourceDescriptorHeap[NonUniformResourceIndex(apart)];
         w = uint3(b[(place.x + v.x) * place.y], b[(place.x + v.y) * place.y], b[(place.x + v.z) * place.y]);
     }
     else
     {
-        uint2 view = bytesOf(slot, IS_VERTICES);
+        uint2 view = bytesBy(from, stood, IS_VERTICES);
         ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
         uint3 at = place.z + v * place.w + view.y;
         w = uint3(b.Load(at.x), b.Load(at.y), b.Load(at.z));
@@ -504,8 +558,8 @@ Hit beyond(float3 o, float3 d, float tmin, float tmax)
     {
         h = intersect(o, d, tmin, tmax);
         if (!h.kind || i == 3u) break;
-        uint4 head = recordWord4(h.record, 0);
-        if (!cutOut(head.x, h.record) || holeless(head, h.record, h.prim, h.bary)) break;
+        Thing t = thingOf(h.record);
+        if (!cutOut(t) || holeless(t, h.prim, h.bary)) break;
         tmin = h.t + 0.002;
     }
     gWay.tmax = h.kind ? h.t : tmax;
@@ -529,12 +583,13 @@ bool inShell(bool front, float t, uint record) { return t < SHELL && fromBehind(
 #define SUN_SEES 0xA0u
 #define LAMP_SEES 0xC0u
 float silhouette(uint instance, float3 p);
-bool pictures() { return world.Load(OFF_SILH) != 0u && world.Load(OFF_SILH + 8u) != 0u && gTick - world.Load(OFF_SILH + 16u) <= 2u && !AGED; }
+bool pictures() { uint4 v = world.Load4(OFF_SILH); uint when = world.Load(OFF_SILH + 16u); return v.x != 0u && v.z != 0u && gTick - when <= 2u && !AGED; }
 bool stops(uint record, uint prim, float2 bary, uint instance, float3 p)
 {
-    if (!(recordWord(record, 4) & 32u)) return solid(record, prim, bary);
+    Thing t = thingOf(record);
+    if (!(t.head.y & 32u)) return solidBy(t, prim, bary);
     float s = silhouette(instance, p);
-    return s >= 0.0 && s >= asfloat(recordWord(record, 84));
+    return s >= 0.0 && s >= t.least;
 }
 #define WALK_CLEAR(q) WALKS(q, 48u, stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
 #define BLOCKER(q) (((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u)
@@ -705,28 +760,30 @@ void bare(uint4 head, Hit h, float3 colour)
 float3 albedo(Hit h, float footprint, out uint what)
 {
     what = 0; gVarnish = false; gFinished = false; gOwn = 0.3;
-    uint4 head = recordWord4(h.record, 0);
-    gCut = cutOut(head.x, h.record) || (head.x & 7u) == 3u;
+    Thing its_ = thingOf(h.record);
+    uint4 head = its_.head;
+    gCut = cutOut(its_) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
     uint family = head.x & 7u;
     // (for "glow" too, that comes right after)
-    uint2 vb = bytesOf(recordWord(h.record, 16), IS_VERTICES);
+    uint stood = kinds.Load(viewOf(its_.verts) << 2), listed = kinds.Load(viewOf(head.w) << 2);
+    uint2 vb = bytesBy(viewOf(its_.verts), stood, IS_VERTICES);
     gVb = vb.x; gVs = vb.y;
-    gV = corners(head, h.prim);
+    gV = cornersBy(head, h.prim, listed);
     gW3 = float3(1.0 - h.bary.x - h.bary.y, h.bary);
     // A thing with a picture whose corners are nowhere, for the log: it has one colour all over. (Simplified trees have neither.)
-    uint list = kindOf(viewOf(head.w));
-    if (list != 1u && list != TEXELS && recordWord(h.record, 52) != 0u) world.Store2(OFF_WRONG + 72u, uint2(head.x, h.prim));
-    gArea = h.stretch * madeArea(gVb, gV); gFoot = footprint; gShaped = h.shaped && gArea > 0.0;
+    uint list = listed >> 8;
+    if (list != 1u && list != TEXELS && its_.its.x != 0u) world.Store2(OFF_WRONG + 72u, uint2(head.x, h.prim));
+    gArea = h.stretch * madeBy(vb, gV); gFoot = footprint; gShaped = h.shaped && gArea > 0.0;
     if (gKnown)
     {
         float3 own = 0.0;
         float u = float(hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0x85ebca6bu)) >> 8) * (1.0 / 16777216.0);
         gAmiss = 0u; gAmissOf = 0u; gReads = 16u;
         bool ruled = false;
-        [branch] if (recordWord(h.record, 64) != 0u || !byList(head.x >> 22) || carPart(head.x >> 22)) ruled = titleColour(head, h.record, h.instance, u, own);
+        [branch] if (its_.its.w != 0u || !byList(head.x >> 22) || carPart(head.x >> 22)) ruled = titleColour(head, h.record, h.instance, u, own);
 #ifdef HEAVY
-        [branch] if (recordWord(h.record, 64) == 0u) bare(head, h, ruled ? own : 0.0);
+        [branch] if (its_.its.w == 0u) bare(head, h, ruled ? own : 0.0);
 #endif
         if (gAmiss != 0u)
         {
@@ -735,8 +792,8 @@ float3 albedo(Hit h, float footprint, out uint what)
             uint at = OFF_AMISS + (head.x >> 22) % AMISS_N * 16u, times;
             world.InterlockedAdd(at, 1u, times);
             world.Store2(at + 4u, uint2(head.x, gAmiss));
-            world.InterlockedOr(at + 12u, gAmissOf | (recordWord(h.record, 64) ? 0u : 32u), times);
-            uint plain = kindOf(viewOf(recordWord(h.record, 52)));
+            world.InterlockedOr(at + 12u, gAmissOf | (its_.its.w ? 0u : 32u), times);
+            uint plain = kindOf(viewOf(its_.its.x));
             if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; }
         }
         if (ruled)
@@ -749,21 +806,20 @@ float3 albedo(Hit h, float footprint, out uint what)
         }
     }
     if (family == 2u) { what = 1; return 0.28; } // vehicles: a paint mask, not a colour
-    if (recordWord(h.record, 52) == 0u)          // far trees: impostors
+    if (its_.its.x == 0u)                        // far trees: impostors
     {
         if (family == 3u) { what = 1; return float3(0.09, 0.12, 0.04); }
         return 0.32;
     }
     float2 a, b, c;
-    texcoords(gVb, gV, a, b, c);
+    pairsBy(vb, formOf(vb, 12u), gV, a, b, c);
     float2 uv = a + (b - a) * h.bary.x + (c - a) * h.bary.y;
     if ((head.x & 7u) == 3u)
     {
-        float4 xform = asfloat(recordWord4(h.record, 68));
-        uv = uv * xform.xy + xform.zw;
+        uv = uv * its_.xform.xy + its_.xform.zw;
     }
     if (!all(isfinite(uv))) return 0.32;
-    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(recordWord(h.record, 52), IS_COLOUR))];
+    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(its_.its.x, IS_COLOUR))];
     float2 size; float mips;
     t.GetDimensions(0, size.x, size.y, mips);
     if (size.x < 1.0) return 0.32;
@@ -772,7 +828,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     float3 colour = t.SampleLevel(wrapLinear, uv, levelOf(density, footprint, mips)).rgb;
     if (family == 1u) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
     what = 1;
-    uint palette = recordWord(h.record, 60) & 0x7ffffffu;
+    uint palette = its_.its.z & 0x7ffffffu;
     if (generic && palette != 0u && isRow(viewOf(palette), IS_ROW))
     {
         Texture1D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(palette)];
@@ -832,12 +888,49 @@ uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines 
 // lies before the lit pane it stands behind ("lent"). (Its bits from 16 on: whether and how it throws shadows there, "lampsCopy".)
 #define LENT_FAR 2.5
 uint lampHeld(uint i) { return world.Load(readyAt(i) + 60u); }
-float gapOf(uint i, float3 l)
+// One of them as a whole: "lampOf" what "ready" has of it, "lampWhole" with what only its light itself takes.
+struct Lamp
 {
-    uint held = lampHeld(i);
-    float gap = max(LAMP_GAP, float(held & 65535u) * 0.001);
-    [branch] if (held >> 21) gap = max(gap, min(float(held >> 21) * 0.001 / max(-dot(l, lampB(i).xyz), 0.2), LENT_FAR));
-    return gap;
+    uint i, type, cone, clip, more, haze, held;
+    float3 at, axis;
+    float reach, bright, size, gleam; // 1/radius^2; brightness * size^2; its size; strength of its gleam, below 0 if the title keeps it
+    float3 rgb, side;
+    float r2;
+    uint4 e, g, beam, looks;
+    uint2 beam1;
+};
+Lamp lampOf(uint i)
+{
+    uint4 a = world.Load4(readyAt(i)), b = world.Load4(readyAt(i) + 16u), c = world.Load4(readyAt(i) + 32u), d = world.Load4(readyAt(i) + 48u);
+    Lamp o = (Lamp)0;
+    o.i = i; o.at = asfloat(a.xyz) + gLampMove; o.reach = asfloat(a.w); o.axis = asfloat(b.xyz); o.bright = asfloat(b.w);
+    o.cone = c.x; o.type = c.y; o.size = asfloat(c.z); o.gleam = asfloat(c.w); o.clip = d.x; o.more = d.y; o.haze = d.z; o.held = d.w;
+    return o;
+}
+Lamp lampWhole(uint i)
+{
+    uint at = OFF_LAMP + i * LAMP_SIZE;
+    uint3 rgb = world.Load3(at + 16u), side = world.Load3(at + 80u);
+    uint r2 = world.Load(at + 44u);
+    uint4 e = world.Load4(at + 48u), g = world.Load4(at + 64u), beam = world.Load4(OFF_BEAM + i * 32u), looks = world.Load4(OFF_CLIP + i * 256u + 192u);
+    uint2 beam1 = world.Load2(OFF_BEAM + i * 32u + 16u);
+    Lamp o = lampOf(i);
+    o.rgb = asfloat(rgb); o.side = asfloat(side); o.r2 = asfloat(r2); o.e = e; o.g = g; o.beam = beam; o.looks = looks; o.beam1 = beam1;
+    return o;
+}
+float gapOf(Lamp o, float3 l)
+{
+    float gap = max(LAMP_GAP, float(o.held & 65535u) * 0.001);
+    return o.held >> 21 ? max(gap, min(float(o.held >> 21) * 0.001 / max(-dot(l, o.axis), 0.2), LENT_FAR)) : gap;
+}
+float gapOf(uint i, float3 l) { return gapOf(lampOf(i), l); }
+// The lamp in place "j" of those near a place, whose words "low" and "high" are ("grid").
+uint lampHere(uint4 low, uint4 high, uint j)
+{
+    uint k = j + 1u;
+    uint4 v = select((k & 16u) != 0u, high, low);
+    uint2 w = select((k & 8u) != 0u, v.zw, v.xy);
+    return (select((k & 4u) != 0u, w.y, w.x) >> ((k & 3u) * 8u)) & 255u;
 }
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
@@ -947,81 +1040,93 @@ float window(float d2, float inv)
     return w * w;
 }
 // How much of the lamp its bounds let through at p.
-float clipped(uint i, float3 p)
+float clipped(Lamp o, float3 p)
 {
-    uint c = lampClip(i);
-    if ((c & 256u) == 0u && (c & 255u) == 0u) return 1.0;
-    float3 v = p - lampA(i).xyz;
+    uint c = o.clip, many = min(c & 255u, 11u);
+    if ((c & 511u) == 0u) return 1.0;
+    float3 v = p - o.at;
     float open = 1.0;
-    [loop] for (uint k = 0; k < min(c & 255u, 11u); k++)
+    // (Four planes at once.)
+    [loop] for (uint k = 0; k < many; k += 4u)
     {
-        float4 f = asfloat(world.Load4(OFF_CLIP + i * 256u + 16u + k * 16u));
-        float x = saturate(dot(v, f.xyz) + f.w);
-        open *= x * x;
+        uint at = OFF_CLIP + o.i * 256u + 16u + k * 16u;
+        float4 a = asfloat(world.Load4(at)), b = asfloat(world.Load4(at + 16u)), e = asfloat(world.Load4(at + 32u)), f = asfloat(world.Load4(at + 48u));
+        float4 x = saturate(float4(dot(v, a.xyz), dot(v, b.xyz), dot(v, e.xyz), dot(v, f.xyz)) + float4(a.w, b.w, e.w, f.w));
+        x = select(k + uint4(0u, 1u, 2u, 3u) < many, x, 1.0);
+        x *= x;
+        open *= x.x * x.y * (x.z * x.w);
     }
     return (c & 256u) ? 1.0 - open : open;
 }
 // A flat lamp's four doors: from its edges the light opens by their angle.
-float doors(uint i, float3 v, float3 axis)
+float doors(float3 side, uint half_, uint w28, uint w40, float3 v, float3 axis)
 {
-    uint a = OFF_LAMP + i * LAMP_SIZE, half_ = world.Load(a + 64), w28 = world.Load(a + 56), w40 = world.Load(OFF_BEAM + i * 32u + 16u);
-    float3 side = asfloat(world.Load3(a + 80)), up = cross(axis, side);
+    float3 up = cross(axis, side);
     float x = -dot(v, side), y = -dot(v, up), sx = x >= 0.0 ? 1.0 : -1.0, sy = y >= 0.0 ? 1.0 : -1.0;
     float3 e = -v - up * y - side * (sx * f16tof32(half_)), k = -v - side * x - up * (sy * f16tof32(half_ >> 16));
     float p = saturate(-sx * dot(side, e) * rsqrt(max(dot(e, e), 1e-12)) * f16tof32(w28) + f16tof32(w28 >> 16));
     float q = saturate(-sy * dot(up, k) * rsqrt(max(dot(k, k), 1e-12)) * f16tof32(w40) + f16tof32(w40 >> 16));
     return p * p * (3.0 - 2.0 * p) * q * q * (3.0 - 2.0 * q);
 }
+float doors(uint i, float3 v, float3 axis)
+{
+    uint a = OFF_LAMP + i * LAMP_SIZE;
+    return doors(asfloat(world.Load3(a + 80u)), world.Load(a + 64u), world.Load(a + 56u), world.Load(OFF_BEAM + i * 32u + 16u), v, axis);
+}
+float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v, o.axis); } // (of "lampWhole")
+float share(Lamp o) { return f16tof32(o.clip >> 16); }
 float share(uint i) { return f16tof32(lampClip(i) >> 16); }
 // Cheap bound used only to choose; the chosen light is evaluated in full.
-float guess(uint i, float3 p, float3 n)
+float guess(Lamp o, float3 p, float3 n)
 {
-    float3 v = lampA(i).xyz - p;
-    if (lampC(i).y == 2u) { float len = 0.5 * f16tof32(lampC(i).x >> 16); v += lampB(i).xyz * clamp(-dot(v, lampB(i).xyz), -len, len); }
-    float d2 = dot(v, v), w = window(d2, lampA(i).w);
+    float3 v = o.at - p;
+    if (o.type == 2u) { float len = 0.5 * f16tof32(o.cone >> 16); v += o.axis * clamp(-dot(v, o.axis), -len, len); }
+    float d2 = dot(v, v), w = window(d2, o.reach);
     if (w <= 0.0) return 0.0;
     v = lifted(v, n); d2 = dot(v, v);
     float3 l = v * rsqrt(max(d2, 1e-8));
-    float side = saturate(dot(n, l) + (lampC(i).y == 2u ? 0.3 : 0.0));
-    float value = lampB(i).w * w * side / (d2 + gClose);
-    if (lampC(i).y == 1u)
+    float side = saturate(dot(n, l) + (o.type == 2u ? 0.3 : 0.0));
+    float value = o.bright * w * side / (d2 + gClose);
+    if (o.type == 1u)
     {
-        float c = saturate(-dot(l, lampB(i).xyz) * f16tof32(lampC(i).x & 65535u) + f16tof32(lampC(i).x >> 16));
+        float c = saturate(-dot(l, o.axis) * f16tof32(o.cone & 65535u) + f16tof32(o.cone >> 16));
         value *= c * c;
     }
-    else if (lampC(i).y == 3u) { value *= saturate(-dot(l, lampB(i).xyz)); if (value > 0.0) value *= doors(i, v, lampB(i).xyz); }
-    return value > 0.0 ? value * clipped(i, p) : 0.0;
+    else if (o.type == 3u) { value *= saturate(-dot(l, o.axis)); if (value > 0.0) value *= doors(o.i, v, o.axis); }
+    return value > 0.0 ? value * clipped(o, p) : 0.0;
 }
+float guess(uint i, float3 p, float3 n) { return guess(lampOf(i), p, n); }
 // The same for three surfaces at one place that face different ways, each for itself.
-float3 guesses(uint i, float3 p, float3 n, float3 m, float3 c)
+float3 guesses(Lamp o, float3 p, float3 n, float3 m, float3 c)
 {
-    float3 v = lampA(i).xyz - p;
-    if (lampC(i).y == 2u) { float len = 0.5 * f16tof32(lampC(i).x >> 16); v += lampB(i).xyz * clamp(-dot(v, lampB(i).xyz), -len, len); }
-    float d2 = dot(v, v), w = window(d2, lampA(i).w);
+    float3 v = o.at - p;
+    if (o.type == 2u) { float len = 0.5 * f16tof32(o.cone >> 16); v += o.axis * clamp(-dot(v, o.axis), -len, len); }
+    float d2 = dot(v, v), w = window(d2, o.reach);
     if (w <= 0.0) return 0.0;
-    float3 l = v * rsqrt(max(d2, 1e-8)), side = saturate(float3(dot(n, l), dot(m, l), dot(c, l)) + (lampC(i).y == 2u ? 0.3 : 0.0));
+    float3 l = v * rsqrt(max(d2, 1e-8)), side = saturate(float3(dot(n, l), dot(m, l), dot(c, l)) + (o.type == 2u ? 0.3 : 0.0));
     if (!any(side > 0.0)) return 0.0;
-    float value = lampB(i).w * w / (d2 + gClose);
-    if (lampC(i).y == 1u)
+    float value = o.bright * w / (d2 + gClose);
+    if (o.type == 1u)
     {
-        float k = saturate(-dot(l, lampB(i).xyz) * f16tof32(lampC(i).x & 65535u) + f16tof32(lampC(i).x >> 16));
+        float k = saturate(-dot(l, o.axis) * f16tof32(o.cone & 65535u) + f16tof32(o.cone >> 16));
         value *= k * k;
     }
-    else if (lampC(i).y == 3u) { value *= saturate(-dot(l, lampB(i).xyz)); if (value > 0.0) value *= doors(i, v, lampB(i).xyz); }
-    return value > 0.0 ? side * (value * clipped(i, p)) : 0.0;
+    else if (o.type == 3u) { value *= saturate(-dot(l, o.axis)); if (value > 0.0) value *= doors(o.i, v, o.axis); }
+    return value > 0.0 ? side * (value * clipped(o, p)) : 0.0;
 }
 // The beam as its maker measured it: a picture all around the lamp, or across
 // a spot's cone, and a colour that turns with the distance.
-float3 beam(uint i, uint type, float3 axis, float3 v, float3 l, float d2)
+float3 beam(Lamp o, float3 v, float3 l, float d2)
 {
-    uint4 b = world.Load4(OFF_BEAM + i * 32u);
+    uint type = o.type;
+    uint4 b = o.beam;
     if (b.x == 0u || type == 3u) return 1.0;
-    float3 side = asfloat(world.Load3(OFF_LAMP + i * LAMP_SIZE + 80u)), across = cross(axis, side), t;
+    float3 axis = o.axis, side = o.side, across = cross(axis, side), t;
     uint slot = min(b.x, NOTHING);
     if (!(type == 1u ? isFlat(slot, IS_LAMP) : isRound(slot, IS_LAMP))) return 1.0;
     if (type == 1u)
     {
-        uint2 w = world.Load2(OFF_BEAM + i * 32u + 16u);
+        uint2 w = o.beam1;
         float along = dot(axis, v), scale = 0.5 * f16tof32(w.x & 65535u) / max(f16tof32(w.x >> 16), 1e-6);
         if (!(along < -1e-5)) return 0.0;
         float2 uv = scale * float2(f16tof32(w.y & 65535u) * dot(across, v), -f16tof32(w.y >> 16) * dot(side, v)) / along + 0.5;
@@ -1039,14 +1144,12 @@ float3 beam(uint i, uint type, float3 axis, float3 v, float3 l, float d2)
 }
 // "least": from there on it is worked out for surfaces that face it less, or not
 // at all, as if they did that much; "cosine" is how much they do.
-float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out float distance, out float cosine)
+float3 lampLight(Lamp o, float3 p, float3 n, float least, out float3 l, out float distance, out float cosine)
 {
-    uint a = OFF_LAMP + i * LAMP_SIZE;
-    float3 centre = lampA(i).xyz, axis = lampB(i).xyz;
-    float3 rgb = asfloat(world.Load3(a + 16));
-    float r2 = asfloat(world.Load(a + 44));
-    uint4 e = world.Load4(a + 48), g = world.Load4(a + 64);
-    uint type = lampC(i).y;
+    float3 centre = o.at, axis = o.axis, rgb = o.rgb;
+    float r2 = o.r2;
+    uint4 e = o.e, g = o.g;
+    uint type = o.type;
     float3 v = centre - p;
     if (type == 2u)
     {
@@ -1057,7 +1160,7 @@ float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out floa
     float d2 = dot(v, v);
     distance = sqrt(d2);
     l = v / max(distance, 1e-4);
-    float fade = saturate(d2 * asfloat(e.y) + asfloat(e.x)) * window(d2, lampA(i).w);
+    float fade = saturate(d2 * asfloat(e.y) + asfloat(e.x)) * window(d2, o.reach);
     // (The way to it stays what it is: a ray may ask along that.)
     float3 to = l;
     [branch] if (gNear > 0.0) { v = lifted(v, n); d2 = dot(v, v); to = v * rsqrt(max(d2, 1e-8)); }
@@ -1065,8 +1168,8 @@ float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out floa
     float faces = max(cosine, least), near = gClose, value = fade * faces * r2 / (d2 + near);
     if (type == 1u)
     {
-        float3 o = v + axis * (float(lampMore(i) >> 24) / 255.0);
-        value = fade * faces * r2 / (dot(o, o) + r2 + near);
+        float3 to_ = v + axis * (float(o.more >> 24) / 255.0);
+        value = fade * faces * r2 / (dot(to_, to_) + r2 + near);
         float c = saturate(-dot(to, axis) * f16tof32(e.z & 65535u) + f16tof32(e.z >> 16));
         float c2 = c * c;
         value *= c * (c2 * c2 * (3.0 - 2.0 * c2) + c - c2);
@@ -1081,32 +1184,33 @@ float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out floa
         // Solid angle of the rectangle, kept below a hemisphere.
         float facing = saturate(-dot(to, axis));
         value = fade * faces * min(r2 * facing / (d2 + 0.25 * r2 + near), 6.2831853) * INV_PI;
-        if (value > 0.0) value *= doors(i, v, axis);
+        value *= doors(o, v);
     }
     if (!(value > 0.0)) return 0.0;
-    value *= clipped(i, p);
+    value *= clipped(o, p);
     // In pools: only from below, and through the water.
-    if (lampClip(i) & 2048u) { float b = max(-l.z, 0.0); rgb *= b * b * b * exp(-float3(0.35, 0.07, 0.04) * distance); }
-    return rgb * value * max(beam(i, type, axis, v, to, d2), 0.0);
+    if (o.clip & 2048u) { float b = max(-l.z, 0.0); rgb *= b * b * b * exp(-float3(0.35, 0.07, 0.04) * distance); }
+    return rgb * value * max(beam(o, v, to, d2), 0.0);
 }
+float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out float distance, out float cosine) { return lampLight(lampWhole(i), p, n, least, l, distance, cosine); }
 // The place on the lamp nearest to a point.
-float3 lampNear(uint i, float3 p)
+float3 lampNear(Lamp o, float3 p)
 {
-    float3 c = lampA(i).xyz, a = lampB(i).xyz;
-    if (lampC(i).y != 2u) return c;
-    float len = 0.5 * f16tof32(lampC(i).x >> 16);
-    return c + a * clamp(dot(p - c, a), -len, len);
+    float len = o.type == 2u ? 0.5 * f16tof32(o.cone >> 16) : 0.0;
+    return o.at + o.axis * clamp(dot(p - o.at, o.axis), -len, len);
 }
-float3 lampLight(uint i, float3 p, float3 n, out float3 l, out float distance) { float cosine; return lampLight(i, p, n, 0.0, l, distance, cosine); }
+float3 lampNear(uint i, float3 p) { return lampNear(lampOf(i), p); }
+float3 lampLight(Lamp o, float3 p, float3 n, out float3 l, out float distance) { float cosine; return lampLight(o, p, n, 0.0, l, distance, cosine); }
+float3 lampLight(uint i, float3 p, float3 n, out float3 l, out float distance) { float cosine; return lampLight(lampWhole(i), p, n, 0.0, l, distance, cosine); }
 // How much of the sun the clouds let through at p, as the title's own passes
 // have it; p from the camera the lamps were copied with.
 float cloudAt(float3 p)
 {
     uint3 k = world.Load3(368);
+    float4 x = asfloat(world.Load4(320)), y = asfloat(world.Load4(336)), w = asfloat(world.Load4(352)), q = float4(p, 1.0);
     if (k.z == 0u) return 1.0;
-    float4 q = float4(p, 1.0);
-    float2 uv = float2(dot(asfloat(world.Load4(320)), q), dot(asfloat(world.Load4(336)), q));
-    float cz = dot(asfloat(world.Load4(352)), q), edge = 1.0;
+    float2 uv = float2(dot(x, q), dot(y, q));
+    float cz = dot(w, q), edge = 1.0;
     float3 s = 0;
     float2 side = abs(uv * 2.0 - 1.0);
     if (all(side <= 1.0))
@@ -1255,27 +1359,29 @@ float highlights(float spread_) { return smoothstep(0.02, 0.06, spread_); } // (
 // A lamp shines from its middle, and its holder and its shade, a finger away, get hundreds of times what it gives to the room, more than half of all its light. The
 // title's lamps are as bright as the whole thing is meant to be, and dull mirrors have that as the lamp's highlight. With what its holder sends on wet asphalt had
 // each street lamp twice, the second time as white dots.
-float ownLight(uint i, float3 place)
+float ownLight(Lamp o, float3 place)
 {
-    if (!(gEyeWide > 0.02)) return 0.0;
-    float away = distance(lampNear(i, place), place);
-    return away < LENS_NEAR ? standsFor(i, gEye) * highlights(gEyeWide) * (1.0 - smoothstep(LAMP_ITSELF, LENS_NEAR, away)) : 0.0;
+    float away = gEyeWide > 0.02 ? distance(lampNear(o, place), place) : LENS_NEAR;
+    return away < LENS_NEAR ? standsFor(o.i, gEye) * highlights(gEyeWide) * (1.0 - smoothstep(LAMP_ITSELF, LENS_NEAR, away)) : 0.0;
 }
 // The same for a place whose light is known as a whole, of which "all_" comes straight: what of that to leave out.
 float3 ownLights(float3 place, float3 n, float near, float3 all_)
 {
-    uint cell = gEyeWide > 0.02 ? gridAt(place) : 0u, count = cell ? min(world.Load(cell) & 255u, GRID_SURE) : 0u;
+    uint cell = gEyeWide > 0.02 ? gridAt(place) : 0u;
+    if (!cell) return 0.0;
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
+    uint count = min(low.x & 255u, GRID_SURE);
     float3 v = 0.0;
     [loop] for (uint j = 0u; j < count; j++)
     {
-        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
-        float3 to = lampNear(i, place) - place, l;
+        Lamp o = lampOf(lampHere(low, high, j));
+        float3 to = lampNear(o, place) - place, l;
         if (!(dot(to, to) < LENS_NEAR * LENS_NEAR) || !(dot(to, n) > 0.0)) continue;
         gNear = near;
         float away;
-        float3 its = lampLight(i, place, n, l, away) * share(i);
+        float3 its = lampLight(o.i, place, n, l, away) * share(o);
         gNear = 0.0;
-        if (all(isfinite(its))) v += its * ownLight(i, place);
+        if (all(isfinite(its))) v += its * ownLight(o, place);
     }
     return min(v, all_);
 }
@@ -1288,16 +1394,16 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     gClose = 1e-4; gNear = near + (gMirrored ? 1e-4 : 0.01);
     // Of many lamps some, each time others.
     uint count = min(gFarN, 256u), cell = gridAt(p);
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u), sun = world.Load4(48); // (outside of the blocks that is no lamp's, and not asked)
     float many = 1.0;
     if (cell)
     {
-        uint n = world.Load(cell) & 255u;
+        uint n = low.x & 255u;
         count = min(n, GRID_HELD);
         if (n > GRID_HELD) many = float(n - GRID_SURE) / float(GRID_HELD - GRID_SURE);
     }
     float3 e = 0;
     float3 o = p + n * 0.012;
-    uint4 sun = world.Load4(48);
     float3 s = asfloat(sun.xyz);
     float c = dot(n, s);
     if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
@@ -1311,35 +1417,43 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float total = 0.0, u[MOST], chosen[MOST], stands[MOST];
     uint pick[MOST], t;
     [unroll] for (t = 0u; t < MOST; t++) { pick[t] = 0xffffffffu; chosen[t] = 0.0; stands[t] = 1.0; u[t] = t < turns ? min((float(t) + rnd()) / float(turns), 0.99999994) : 1.0; }
-    for (uint j = 0u; j < count; j++)
+    // (Two at a time: the wait for what they are is one then.)
+    for (uint j = 0u; j < count; j += 2u)
     {
-        uint i = cell ? (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u : lampFar(j);
-        float for_ = j >= GRID_SURE ? many : 1.0, w = guess(i, p, n) * share(i) * for_; // how many it stands for
-        if (w <= 0.0) continue;
-        total += w;
-        float q = w / total;
-        [unroll] for (t = 0u; t < MOST; t++)
+        uint2 those = uint2(lampHere(low, high, j), lampHere(low, high, j + 1u));
+        [branch] if (!cell) those = uint2(lampFar(j), lampFar(j + 1u));
+        Lamp two[2] = { lampOf(min(those.x, 255u)), lampOf(min(those.y, 255u)) };
+        [unroll] for (uint half_ = 0u; half_ < 2u; half_++)
         {
-            if (u[t] < q) { pick[t] = i; chosen[t] = w; stands[t] = for_; u[t] = u[t] / q; }
-            else u[t] = (u[t] - q) / max(1.0 - q, 1e-6);
-            u[t] = min(u[t], 0.99999994);
+            if (j + half_ >= count) continue;
+            float for_ = j + half_ >= GRID_SURE ? many : 1.0, w = guess(two[half_], p, n) * share(two[half_]) * for_; // how many it stands for
+            if (w <= 0.0) continue;
+            total += w;
+            float q = w / total;
+            [unroll] for (t = 0u; t < MOST; t++)
+            {
+                if (u[t] < q) { pick[t] = two[half_].i; chosen[t] = w; stands[t] = for_; u[t] = u[t] / q; }
+                else u[t] = (u[t] - q) / max(1.0 - q, 1e-6);
+                u[t] = min(u[t], 0.99999994);
+            }
         }
     }
     [loop] for (t = 0u; t < min(turns, MOST); t++)
     {
         if (pick[t] == 0xffffffffu) continue;
         float3 l; float dist;
-        float3 v = lampLight(pick[t], p, n, l, dist) * (share(pick[t]) * total * stands[t] / (chosen[t] * float(turns)));
+        Lamp lamp = lampWhole(pick[t]);
+        float3 v = lampLight(lamp, p, n, l, dist) * (share(lamp) * total * stands[t] / (chosen[t] * float(turns)));
         gLit |= 4u;
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
-        v *= 1.0 - ownLight(pick[t], p);
+        v *= 1.0 - ownLight(lamp, p);
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - gapOf(pick[t], l), 0.01)))
+        if (clearToLamp(o, l, max(dist - gapOf(lamp, l), 0.01)))
         {
             v *= panes();
             e += v / often; gLit |= 2u;
-            if (gShine > 0.0) gGlints += v / often * glint(n, l, lampR(pick[t]).x / (3.0 * max(dist, 0.05)));
+            if (gShine > 0.0) gGlints += v / often * glint(n, l, lamp.size / (3.0 * max(dist, 0.05)));
         }
     }
     gNear = 0.0; gClose = close;
@@ -1351,12 +1465,15 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
 #define LENS_THROUGH 2.0 // what the title's shading makes of light through something thin at most is 2.9 ("throughOf")
 float3 lens(Hit h, float3 a)
 {
-    uint cell = gridAt(h.position), count = cell ? min(world.Load(cell) & 255u, GRID_SURE) : 0u;
+    uint cell = gridAt(h.position);
+    if (!cell) return 0.0;
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
+    uint count = min(low.x & 255u, GRID_SURE);
     float3 light = 0.0;
     float close = gClose;
     [loop] for (uint j = 0u; j < count; j++)
     {
-        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
+        uint i = lampHere(low, high, j);
         float3 to = lampNear(i, h.position) - h.position, l;
         float d2 = dot(to, to), away;
         if (!(d2 < LENS_NEAR * LENS_NEAR) || !(dot(to, h.normal) < -0.3 * sqrt(d2))) continue;
@@ -1376,11 +1493,14 @@ float3 lens(Hit h, float3 a)
 float highlightHas(float3 place, float3 n, float3 from, float spread_)
 {
     if (!(spread_ > 0.01)) return 0.0;
-    uint cell = gridAt(place), count = cell ? min(world.Load(cell) & 255u, GRID_SURE) : 0u;
+    uint cell = gridAt(place);
+    if (!cell) return 0.0;
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
+    uint count = min(low.x & 255u, GRID_SURE);
     float most = 0.0;
     [loop] for (uint j = 0u; j < count; j++)
     {
-        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
+        uint i = lampHere(low, high, j);
         float3 to = lampNear(i, place) - place;
         if (dot(to, to) < LENS_NEAR * LENS_NEAR && dot(to, n) < 0.0) most = max(most, standsFor(i, from));
     }
@@ -1479,32 +1599,28 @@ void settings()
 float silhouette(uint instance, float3 p)
 {
     uint4 v = world.Load4(OFF_SILH);
-    if (!pictures() || !stands(v.x, gTick) || !stands(v.z, gTick)) return -1.0;
+    if (!pictures() || !all(stand4(v.xzxz, gTick))) return -1.0;
     ByteAddressBuffer sorts = ResourceDescriptorHeap[v.x], rows = ResourceDescriptorHeap[v.z];
     uint sort = ((instance >> 10) & 8191u) * 68u + v.y;
-    uint row = ((sorts.Load(sort + 60u) >> 16) + (instance & 1023u)) * 32u + v.w;
-    float2 uv = float2(dot(asfloat(rows.Load4(row)), float4(p, 1.0)), dot(asfloat(rows.Load4(row + 16u)), float4(p, 1.0)));
+    uint row = ((sorts.Load(sort + 60u) >> 16) + (instance & 1023u)) * 32u + v.w, picture = sorts.Load(sort + 48u);
+    float4 x = asfloat(rows.Load4(row)), y = asfloat(rows.Load4(row + 16u));
+    picture = flatOf(picture, IS_CUT);
+    float2 uv = float2(dot(x, float4(p, 1.0)), dot(y, float4(p, 1.0)));
     if (!all(isfinite(uv))) return -1.0;
-    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(sorts.Load(sort + 48u), IS_CUT))];
+    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(picture)];
     return t.SampleLevel(wrapLinear, uv, 0.0).y;
 }
 // The title's own test of shadow casters: only cut-outs let light through.
 bool solidShadow(uint record, uint prim, float2 bary, uint instance, float3 p)
 {
-    uint4 head = recordWord4(record, 0);
-    if (head.y & 32u) { float s = silhouette(instance, p); return s >= 0.0 && s >= asfloat(recordWord(record, 84)); }
-    if (head.x & SEE_THROUGH) return false;
-    if ((head.x & 7u) != 3u) return !cutOut(head.x, record) || holeless(head, record, prim, bary);
+    Thing t = thingOf(record);
+    if (t.head.y & 32u) { float s = silhouette(instance, p); return s >= 0.0 && s >= t.least; }
+    if (t.head.x & SEE_THROUGH) return false;
+    bool leaf = (t.head.x & 7u) == 3u, none = viewOf(t.its.x) == 0u;
+    if (!leaf && (none || !cutOut(t))) return true;
     // Trees far off as the eye sees them: the ones above cast their shade.
-    if (viewOf(recordWord(record, 52)) == 0u) return false;
-    uint3 v = corners(head, prim);
-    float2 a, b, c;
-    texcoords(viewOf(recordWord(record, 16)), v, a, b, c);
-    float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
-    float4 xform = asfloat(recordWord4(record, 68));
-    uv = uv * xform.xy + xform.zw;
-    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(recordWord(record, 52), IS_CUT))];
-    return t.SampleLevel(wrapLinear, uv, 0.0).w >= max(asfloat(recordWord(record, 84)), 0.05);
+    if (none) return false;
+    return filled(t, prim, bary, leaf, leaf ? 0.0 : 1.0, max(t.least, leaf ? 0.05 : 0.1));
 }
 // What stops the sun's own rays is what stops the title's (its near trace of the sun, with the test of
 // sun_leaf_alpha.hlsli): of things that are not solid each casts the shade of its picture, leaves without
@@ -1512,21 +1628,15 @@ bool solidShadow(uint record, uint prim, float2 bary, uint instance, float3 p)
 static bool gSunRays; // these are asked for
 bool stopsSun(uint record, uint prim, float2 bary, bool front, uint instance, float3 p)
 {
-    uint4 head = recordWord4(record, 0);
-    float least = asfloat(recordWord(record, 84));
-    if (head.y & 32u) { float s = silhouette(instance, p); return s >= 0.0 && s >= least; }
-    bool leaf = (head.x & 7u) == 3u;
-    uint slot = viewOf(recordWord(record, 52));
-    if (slot == 0u || !isFlat(slot, IS_CUT)) return false;
-    if ((head.x & 245760u) || !(least > 0.0)) return leaf;
+    Thing t = thingOf(record);
+    if (t.head.y & 32u) { float s = silhouette(instance, p); return s >= 0.0 && s >= t.least; }
+    bool leaf = (t.head.x & 7u) == 3u;
+    uint slot = viewOf(t.its.x);
+    if (slot == 0u) return false;
+    if ((t.head.x & 245760u) || !(t.least > 0.0)) return leaf && isFlat(slot, IS_CUT);
     // (A sheet with one side only is there for those who look at it.)
-    if (!leaf && ((head.x & SEE_THROUGH) || !(front || (head.x & 256u)))) return false;
-    float2 a, b, c;
-    texcoords(viewOf(recordWord(record, 16)), corners(head, prim), a, b, c);
-    float4 xform = asfloat(recordWord4(record, 68));
-    float2 uv = (a + (b - a) * bary.x + (c - a) * bary.y) * xform.xy + xform.zw;
-    Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
-    return t.SampleLevel(wrapLinear, uv, 0.0).w >= least;
+    if (!leaf && ((t.head.x & SEE_THROUGH) || !(front || (t.head.x & 256u)))) return false;
+    return filled(t, prim, bary, true, 0.0, t.least); // (a picture that is none has nothing anywhere: that is less)
 }
 // Distance to the first thing on the way, or a negative number.
 static uint gBlocker; // its material record

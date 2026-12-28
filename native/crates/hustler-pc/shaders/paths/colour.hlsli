@@ -28,10 +28,11 @@ void unshone(uint number)
 
 static uint gListed; // the tick "materials" noted all of these in
 uint2 noted(uint at) { uint2 view = world.Load2(at); return stands(view.x, gListed) ? view : 0u; }
-void materialHeader()
+void materialHeader(uint4 lists, uint4 looks, uint listed) // (what stands at 944, 960 and 976)
 {
-    gListed = world.Load(976);
-    gLists = uint4(noted(944u), noted(952u)); gLooks = uint4(noted(960u), noted(968u));
+    gListed = listed;
+    bool4 good = stand4(uint4(lists.xz, looks.xz), listed);
+    gLists = select(good.xxyy, lists, 0u); gLooks = select(good.zzww, looks, 0u);
     gKnown = gListed != 0u && all(gLists.xz != 0u) && all(gLooks.xz != 0u);
 }
 uint rawWord(uint2 view, uint at) { ByteAddressBuffer b = ResourceDescriptorHeap[view.x]; return b.Load(at + view.y); }
@@ -60,7 +61,8 @@ struct Uv { float2 at, e, f; };
 Uv coordinates(uint header)
 {
     float2 a, b, c;
-    texcoords(gVb, gV, a, b, c, header);
+    uint2 view = uint2(gVb, gVs);
+    pairsBy(view, formOf(view, header), gV, a, b, c);
     Uv u; u.at = a * gW3.x + b * gW3.y + c * gW3.z; u.e = b - a; u.f = c - a;
     if (!all(isfinite(u.at))) { u.at = 0; u.e = 0; u.f = 0; }
     return u;

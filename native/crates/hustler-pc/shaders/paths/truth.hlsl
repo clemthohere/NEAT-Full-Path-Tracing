@@ -167,7 +167,7 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     }
     if (pick == ~0u) return 0.0;
     float3 l; float away;
-    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * (1.0 - ownLight(pick, p)) * total / chosen);
+    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * (1.0 - ownLight(lampOf(pick), p)) * total / chosen);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
     float3 to = onThisLamp(pick, p, rnd2()) - from;
     float span = max(length(to), 1e-4);
@@ -281,7 +281,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 t, k;
             frame(g, t, k);
             float2 u = float2(rnd(), rnd()) - 0.5;
-            gCellOf = cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false);
+            gCellOf = cellSeen(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level);
             gCellAt = h.position; gCellN = g;
             Lit l = cellLight(gCellOf);
             told = l.known; before = light;
@@ -294,7 +294,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             [branch] if (told && !leaf && sheet.through > 0.01)
             {
                 gOtherSide = true;
-                Lit o_ = cellLight(cellAt(h.position + gCam.position, -g, size, level, false));
+                Lit o_ = cellLight(cellSeen(h.position + gCam.position, -g, size, level));
                 gOtherSide = false;
                 if (o_.known) gSaid += through * INV_PI * m.dull * (max(o_.all - o_.rest, 0.0) * sheet.through + o_.rest * passes);
             }
@@ -385,7 +385,7 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
     [loop] for (uint i = 0u; i < min(gCount, 256u); i++)
     {
         if (lampR(i).y < 0.0 || leftOnes(left, i)) continue;
-        float w = weigh(i, s, v);
+        float w = weigh(lampOf(i), s, v);
         if (!(w > 0.0)) continue;
         total += w;
         float q = w / total;
@@ -408,7 +408,7 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
         float far = max(span - gapOf(pick[t], to), 0.01);
         bool shade = behind && inShade(from + to * span - s.p, rnd());
         if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        lampGives(pick[t], total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);
+        lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);
     }
 }
 

@@ -28,7 +28,7 @@ float3 slanted(float3 f0, float vh);
 float cloudAt(float3 p);
 float paneThrough(float c);
 
-bool sunHigh() { return world.Load(60) != 0u && lum(asfloat(world.Load3(64))) > SUN_LEAST; }
+bool sunHigh() { uint4 v = world.Load4(60); return v.x != 0u && lum(asfloat(v.yzw)) > SUN_LEAST; }
 // Two ways along a pane. (Not "frame": that turns over where a wall stands upright.)
 void along(float3 n, out float3 t, out float3 k) { t = normalize(abs(n.z) < 0.9 ? float3(-n.y, n.x, 0.0) : float3(0.0, -n.z, n.y)); k = cross(n, t); }
 // The way a triangle faces as it stands in the world, as "intersect1" has it, and by how much it is larger than it was made (0: not known).

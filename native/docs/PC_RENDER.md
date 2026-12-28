@@ -1104,6 +1104,12 @@ came from, and a cache of light by place.
   by what they met, the ways that go on anew at each place, `paths/sorted.rs`); the cells and the pixels take what was found;
   of ways and lamps some are chosen, then looked at, beside what comes through people from behind; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
   frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
+- **How the programs ask for what they need.** The programs that trace nothing take half of the time, far more than what they work out would: the card does hundreds
+  of steps while one word comes from its memory, and a word that is asked for only after another has come ends a wait and begins the next. In HLSL `&&`, `||` and `?:`
+  are such ends too, for what stands behind them is not looked at before the first part is known. So all that belongs to one thing is loaded together and chosen from
+  with `select`, `and` and `or`: what every program begins with (`header`), a lamp (`lampOf`, `lampWhole`), a thing's record and what its lists are (`thingOf`,
+  `onPicture`), a pixel's own words in `mix`, both places the light cache is asked for (`lightOn`), the eight places a short ray looks at (`among`). Longest rows of
+  loads one after the other, before and after: `mix` 129 and 40, `choose` 64 and 25, `aim` 73 and 44, `settle` 110 and 78, `starts` 93 and 71, `shade` 229 and 147.
 - **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
   compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
 - **Where they run**: beside dispatches of the engine's known by their hashes (`Role`). Before one, a program of ours runs with the tables of

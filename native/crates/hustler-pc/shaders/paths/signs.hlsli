@@ -89,8 +89,9 @@ uint spotOf(float3 p, float3 n, bool alone)
     uint level;
     float size = spotSize(length(p), alone, level);
     uint2 key = spotKey(spotBox(p + gCam.position, n, size), level);
-    [loop] for (uint i = 0u; i < 4u; i++) if (world.Load(spotAt(key.y + i)) == key.x) return (key.y + i) | (world.Load(spotAt(key.y + i) + 12u) & 7u) << 12;
-    return NO_SPOT;
+    uint found = NO_SPOT;
+    [unroll] for (uint i = 4u; i-- > 0u;) { uint4 v = world.Load4(spotAt(key.y + i)); found = select(v.x == key.x, (key.y + i) | (v.w & 7u) << 12, found); }
+    return found;
 }
 
 #ifdef TILE_SPOTS

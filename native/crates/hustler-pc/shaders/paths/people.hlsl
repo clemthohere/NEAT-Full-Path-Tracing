@@ -67,14 +67,17 @@ float3 oneLamp(Pixel s, float3 p, float3 n, float3 from, uint2 fit)
         count = min(held, GRID_HELD);
         if (held > GRID_HELD) many = float(held - GRID_SURE) / float(GRID_HELD - GRID_SURE);
     }
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
     float2 spot = rnd2();
     gClose = 1e-4;
     [loop] for (uint j = 0u; j < count; j++)
     {
-        uint i = cell ? (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u : lampFar(j);
-        if (i >= gCount || lampR(i).y < 0.0 || (lampClip(i) & notFor(true))) continue;
-        float3 l = normalize(lampA(i).xyz - p);
-        float w = guess(i, p, s.hair ? l : n);
+        uint i = lampHere(low, high, j);
+        [branch] if (!cell) i = min(lampFar(j), 255u);
+        Lamp o = lampOf(i);
+        if (i >= gCount || o.gleam < 0.0 || (o.clip & notFor(true))) continue;
+        float3 l = normalize(o.at - p);
+        float w = guess(o, p, s.hair ? l : n);
         if (w > 0.0 && s.hair) w *= lum(hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, 0.3)) + 1e-3;
         if (!(w > 0.0)) continue;
         float stands = cell && j >= GRID_SURE ? many : 1.0;
@@ -91,11 +94,12 @@ float3 oneLamp(Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     float dist, faces;
     float3 l;
     // Straight across its way for hair, which has no side that it faces with.
-    float3 e = lampLight(pick, p, s.hair ? normalize(lampA(pick).xyz - p) : n, 0.0, l, dist, faces);
+    Lamp lamp = lampWhole(pick);
+    float3 e = lampLight(lamp, p, s.hair ? normalize(lamp.at - p) : n, 0.0, l, dist, faces);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
-    float3 soft, sharp = inside(pick, s, 2.0 * s.nv * s.n - s.back, l, soft);
+    float3 soft, sharp = inside(lamp, s, 2.0 * s.nv * s.n - s.back, l, soft);
     e *= soft * (for_ * total / its);
-    if (s.hair) e *= hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, saturate(lampR(pick).x / max(dist, 0.05))) / max(faces, 0.2);
+    if (s.hair) e *= hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, saturate(lamp.size / max(dist, 0.05))) / max(faces, 0.2);
     // Too little to be seen: now and then a ray for all the times there was none.
     float often = min(lum(e) * gCam.exposure / max(0.01 * gLevel, 1e-20), 1.0);
     if (often < 1.0 && rnd() >= often) return 0.0;
@@ -104,7 +108,7 @@ float3 oneLamp(Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     to /= span;
     if (!s.hair && !(dot(to, n) > 0.0)) return 0.0;
     gSkip = 0.004;
-    if (!clearToLamp(from, to, max(span - gapOf(pick, to), 0.01))) return 0.0;
+    if (!clearToLamp(from, to, max(span - gapOf(lamp, to), 0.01))) return 0.0;
     e *= panes();
     if (s.hair) e *= hairLeaves(s.dye, hairOn(s.p, to, min(span, HEAD_WIDE)));
     return e / max(often, 1e-6);

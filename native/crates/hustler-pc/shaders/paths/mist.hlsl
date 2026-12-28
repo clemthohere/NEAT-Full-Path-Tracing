@@ -40,33 +40,32 @@ float2 lookAt(uint2 column, uint which) { return (float2(column) + (float2(which
 
 // How much one of the title's lamps lights the haze at a place, without its colour and its brightness, as its own passes over the haze have it: what its
 // fittings take of its beam is left to those. "to": to the lamp, from there.
-float hazeLit(uint i, float3 p, float3 view, float g, out float3 to)
+float hazeLit(Lamp i, float3 p, float3 view, float g, out float3 to)
 {
-    float4 a = lampA(i), b = lampB(i);
-    uint2 c = lampC(i);
-    to = a.xyz - p;
-    if (c.y == 2u) { float len = 0.5 * f16tof32(c.x >> 16); to += b.xyz * clamp(-dot(to, b.xyz), -len, len); }
-    float d2 = dot(to, to), lit = window(d2, a.w);
+    float3 b = i.axis;
+    uint2 c = uint2(i.cone, i.type);
+    to = i.at - p;
+    if (c.y == 2u) { float len = 0.5 * f16tof32(c.x >> 16); to += b * clamp(-dot(to, b), -len, len); }
+    float d2 = dot(to, to), lit = window(d2, i.reach);
     if (!(lit > 0.0)) return 0.0;
     float3 l = to * rsqrt(max(d2, 1e-8));
-    uint at = OFF_LAMP + i * LAMP_SIZE;
-    float r2 = asfloat(world.Load(at + 44u));
-    uint4 e = world.Load4(at + 48u);
+    float r2 = i.r2;
+    uint4 e = i.e;
     lit *= saturate(d2 * asfloat(e.y) + asfloat(e.x));
     if (c.y == 1u)
     {
-        float3 o = to + b.xyz * (float(lampMore(i) >> 24) / 255.0);
+        float3 o = to + b * (float(i.more >> 24) / 255.0);
         float s = saturate(-dot(l, b.xyz) * f16tof32(c.x & 65535u) + f16tof32(c.x >> 16)), s2 = s * s;
-        uint narrow = world.Load(at + 68u);
+        uint narrow = i.g.y;
         float along = -dot(to, b.xyz), t = saturate(max(0.0, along - f16tof32(e.w >> 16)) * f16tof32(e.w & 65535u));
         float x = saturate(lerp(f16tof32(narrow >> 16), f16tof32(narrow & 65535u), t * t * (3.0 - 2.0 * t)) * length(to + b.xyz * along));
         lit *= s * (s2 * s2 * (3.0 - 2.0 * s2) + s - s2) * (1.0 - x * x * (3.0 - 2.0 * x)) / (dot(o, o) + r2 + gClose);
     }
     // (Of a flat one it takes how large it is seen. That is no third of it, as on what is lit by it: so the title has it.)
-    else if (c.y == 3u) { lit *= min(saturate(-dot(l, b.xyz)) / (d2 + 0.25 * r2 + gClose), 6.2831853 / r2); if (lit > 0.0) lit *= doors(i, to, b.xyz); }
+    else if (c.y == 3u) { lit *= min(saturate(-dot(l, b.xyz)) / (d2 + 0.25 * r2 + gClose), 6.2831853 / r2); lit *= doors(i, to); }
     else lit /= d2 + gClose;
     if (!(lit > 0.0)) return 0.0;
-    uint own = lampHaze(i);
+    uint own = i.haze;
     lit *= clipped(i, p) * r2 * f16tof32(own & 65535u) * scattered(dot(l, view), g * (1.0 - float((own >> 16) & 127u) / 127.0));
     return isfinite(lit) ? max(lit, 0.0) : 0.0;
 }
@@ -74,16 +73,19 @@ float hazeLit(uint i, float3 p, float3 view, float g, out float3 to)
 void lampsIn(float3 p, float3 view, float g, out float3 all_, out float3 blocked)
 {
     all_ = 0.0; blocked = 0.0;
-    uint cell = gridAt(p), n = cell ? world.Load(cell) & 255u : 0u, count = min(n, GRID_HELD), pick = 0xffffffffu;
+    uint cell = gridAt(p);
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
+    uint n = cell ? low.x & 255u : 0u, count = min(n, GRID_HELD), pick = 0xffffffffu;
     float many = n > GRID_HELD ? float(n - GRID_SURE) / float(GRID_HELD - GRID_SURE) : 1.0, total = 0.0, u = row1(1u), its = 0.0;
     float3 way = 0.0, light = 0.0;
     [loop] for (uint j = 0u; j < count; j++)
     {
-        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
+        Lamp lamp = lampWhole(lampHere(low, high, j));
+        uint i = lamp.i;
         float3 to;
-        float lit = hazeLit(i, p, view, g, to) * (j >= GRID_SURE ? many : 1.0);
+        float lit = hazeLit(lamp, p, view, g, to) * (j >= GRID_SURE ? many : 1.0);
         if (!(lit > 0.0)) continue;
-        float3 e = asfloat(world.Load3(OFF_LAMP + i * LAMP_SIZE + 16u)) * lit;
+        float3 e = lamp.rgb * lit;
         float w = lum(e);
         if (!(w > 0.0) || !isfinite(w)) continue;
         all_ += e; total += w;
@@ -95,16 +97,17 @@ void lampsIn(float3 p, float3 view, float g, out float3 all_, out float3 blocked
     if (pick == 0xffffffffu || !(total * gCam.exposure > MIST_LEAST * gLevel)) return;
     light *= total / its;
     // To some place on it: its size makes the edge of its shadow soft.
-    float size = lampR(pick).x, away = length(way);
-    if (lampC(pick).y < 2u && size > 0.0 && away > 3.0 * size)
+    Lamp taken = lampOf(pick);
+    float size = taken.size, away = length(way);
+    if (taken.type < 2u && size > 0.0 && away > 3.0 * size)
     {
         float2 v = row2(2u);
         float up = 1.0 - 2.0 * v.x, r = sqrt(max(1.0 - up * up, 0.0)), phi = 6.28318530718 * v.y;
         way += float3(r * cos(phi), r * sin(phi), up) * size;
         away = length(way);
     }
-    uint own = lampHaze(pick);
-    float gap = (own & 0x800000u) ? CAR_GAP : gapOf(pick, way / max(away, 1e-4));
+    uint own = taken.haze;
+    float gap = (own & 0x800000u) ? CAR_GAP : gapOf(taken, way / max(away, 1e-4));
     if (away <= gap + 0.01 || clear(p, way / away, away - gap)) return;
     // Has it a shadow of its own there, the title has taken that part already.
     float takes = float(own >> 24) / 255.0;
