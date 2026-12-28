@@ -1393,7 +1393,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 
 ## Looking at it
 
-* Every `LARP_PC_RENDER_EVERY` frames (300) each part writes a line of counts. What was refused, and why, is in the first and the last line.
+* Every `LARP_PC_RENDER_EVERY` frames (300) each part writes a line of counts, one after each of the next 26 frames, so that no frame waits for all of them.
+  What was refused, and why, is in the first and the last line.
 * `LARP_PC_RENDER_TIMES=1`: the card's own time for each program, target and kind of work (`clock.rs`); `=2` names more.
 * `shot` also writes `<shot>-list.txt`: each draw and dispatch with its programs and what was bound, the order the lists ran in (`RAN`) and what was
   left out (`LEFT OUT`). `t2.5=` is entry 5 of the table in slot 2; `n2.5=` one a program takes by its number alone; `w6=` the engine's word 6 of a dispatch.
@@ -1454,6 +1455,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_MIP_BIAS=auto-soft`, `=<levels>` | textures one level softer than the engine asks for while the picture is enlarged; so many levels more or less. Without it they are as sharp as the engine asks for, which is what DLSS wants |
 | `LARP_SECONDARY_MIP_BIAS=0` | what the engine asks for while the picture is enlarged is not looked at (textures a level or two too soft) |
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
+| `LARP_PC_TEX_THREADS_FIRST=0` | the two threads that bring textures to the card have the engine's workers' importance, not one more |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
 | `LARP_RAIN_VECTORS=1`, `=0` | drops of rain leave their motion and depth for DLSS, as the title has it, or neither of them |

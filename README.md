@@ -96,7 +96,8 @@ What it costs is [measured below](#measured): 4.6 to 6.0 ms a frame at normal, a
 - **An even pace.** Pipelines are compiled before play and kept, so new places seldom stutter.
 
 DLSS upscaling, NVIDIA Reflex, HDR, mouse and keyboard, and pads are there as well. Frame generation is optional, and none of the numbers below
-use it. The launcher has every setting, a journal of how each session ran, and setups that can be shared as a short code.
+use it. The launcher has every setting, a journal of how each session ran, and setups that can be shared as a short code. `neat-launcher.exe --play` starts
+the game with the saved settings and without the launcher's window, for a shortcut or Steam.
 
 ## Measured
 
@@ -190,10 +191,15 @@ their code, see [NOTICE.md](NOTICE.md).
 - **[VIPT](https://github.com/noasden/VIPT)** 0.3.4, by noasden, is where the path traced light comes from. Only that part of it is used, read through and compiled from
   its sources.
 - **[Tequila](https://github.com/recompdev/tequila)**: several of the renderer's rules for barriers, textures and the end of a frame, the order and the errors
-  of mods (what a mod sees of the program's header is after Ememas07's), the launcher's Mods page, and how trophies are kept.
+  of mods (what a mod sees of the program's header is after Ememas07's), the launcher's Mods page, and how trophies are kept. From its 0.8: which outputs
+  are mixed for loudspeakers, low addresses kept before mods load, a free thread for urgent reads, a weather that no longer stands still after a cheat, and
+  starting the game with `--play`; and by Ememas07 there, cars and people in reflections from farther away, triggers at rest on the map, and
+  textures brought to the card sooner.
 - **larp-more-better**: the room for more moving objects among what rays can hit, how long a save waits, the phone camera's exposure, and parts of the Mods page.
 - **[VISE](https://github.com/letilav0/vise)**, by letilav0 (MIT): where the title keeps its things and how they are laid out, for a test switch that lists them.
-- **Darner**, by TrustNo1 and contributors: how the picture is sharpened beside lamps, decals without missing squares, and the list of trophies with
-  the place where the engine counts them.
+- **Darner**, by TrustNo1 and contributors: how the picture is sharpened beside lamps, decals without missing squares, the list of trophies with
+  the place where the engine counts them, and that no frame waits for a pipeline the driver is never done with.
+- **Beer**, by Beer-XOF: the setting for the game's yellow tint.
+- **Fidelity**, by 808squigg: how the memory of textures is counted that go before they were loaded.
 - **Whiskey**, by [@frizzynero](https://x.com/frizzynero): the launcher's foundation.
 - Everybody whose work is in the older layer is named in [docs/LAYER.md](docs/LAYER.md#license-and-credits), which a packaged build has as `licenses\LAYER.md`.

@@ -74,6 +74,9 @@ Warp, neural rendering, and two switches of the old one's Ray Reconstruction. Th
 One of the engine's is better than its own where the player says nothing, if the card has 16 GB: `imposter_quality` is `ultra`, so trees far off have finer
 leaves and twigs (465 MB on the card, no time that could be measured).
 
+`yellow_filter` is ours too: how much stays of the warm yellow-green tint the engine puts over its picture. A frame's colour temperature and tint are
+made that much smaller right before the function that reads them (`engine/color_filter.rs`); 100% is the engine's own look, and nothing is written.
+
 **While the game runs** the player changes them in the menu (F10, `src/panels/`). Ours change by themselves. For the engine's own, the function its
 keeper of settings is asked by once a frame, whether there is anything to do (+0x4F6C90), gets a step before it: a copy of what is current with the
 new values in it goes to the keeper's own function for that, the way the console's menus would do it, and it makes them current when it is time. It is
@@ -102,9 +105,10 @@ given one change at a time: while a former one still waits, the next one does to
 | `small` | the upscaler there is only on the console; a limit on how far the camera turns in a frame; how far reflected light reaches at the finest quality; the limit on how far apart the light's probes are, which the engine overwrote (after "ultra" every other quality was dark, dotted and slow); no more of those probes than the engine has numbers for (65,536: at 3840 x 2160 the finest quality wanted 129,600 and the lower half was without their light); the dark edges when aiming |
 | `budget` | room for the back buffers of this output |
 | `rain_range` | the ground's fog jumped in the rain |
-| `first_person`, `view_angle`, `crowds`, `effects` | what the player's settings ask for |
+| `first_person`, `view_angle`, `crowds`, `effects`, `color_filter` | what the player's settings ask for |
 | `phone`, `save_wait` | the exposure goes on while the phone's camera comes and goes; a save waits for its memory as long as on a console at every frame rate; on unless `LARP_PHONE_EXPOSURE=0`, `LARP_BUFFER_DEADLINE=0` say otherwise |
 | `ray_pool` | room for 1,024 moving objects among what rays can hit, not 384, on a card with 10 GiB or more; off with `LARP_BVH_LARGE_POOL=0` |
+| `far_objects` | cars and people come into the reflections from about 150 m on, not 75 to 100, at every quality; off with `LARP_RT_FAR_OBJECTS=0` |
 | `lamp_shadows` | every lamp throws shadows, of walls too, where the engine left them out (PC_RENDER.md, "Lamps behind walls"); off with `LARP_LAMP_SHADOWS=0` |
 | `weather`, `rain` | the weather of the seasons, and rain in the weathers that have it by name but were left dry, under a closed sky with the light of a grey day; both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` says otherwise |
 | `wet_ground` | rain wetted the ground only where the clouds above rain, so a street could stay dry in a downpour: the timecycle's least wetness and least puddles rise with how wet the world is, four times sooner than the engine's own count. What draws the puddles gets that least too, and the map of what is wet stays when a setting has the engine make its pictures anew |
@@ -248,6 +252,8 @@ never asked for.
   (1 : 4 : 16), and whoever has paid least is next. So music does not wait for scenery, and scenery is never forgotten.
   What was paid is forgotten whenever nothing waits: else a kind that had read much while the game started would stand behind the others until
   they had paid as much, also if it is the urgent one. The log's `files:` lines say how long the longest of each kind waited.
+  With three threads or more one is not given the least urgent reads until a quarter of a second after the last of the others came: the next
+  thing the player is about to see finds a thread that is not busy with a large piece of scenery (`LARP_PC_READ_FREE=0`: all take everything).
 - **What fails** because the file cannot be read just then (a drive wakes up, a cable was touched, Windows has no memory for the read) is tried again
   for two seconds, and for ten if the drive has gone. A handle to a drive that went stays dead though the drive is back, so the file is opened anew
   meanwhile, if it is still the same one. Bytes that make no sense are read once more. Then it is said with file and place, and its bytes are
@@ -330,7 +336,7 @@ asks for from Windows, its memory from the engine's heap, and its threads from u
 
 `crates/hustler-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
 the mouse are together, and the keyboard, all read once as a frame begins. Pads come through XInput, Sony's directly (triggers, light bar, touch pad,
-feel); of several of Sony's, the one something was pressed or moved on last plays and shakes. A report to one of those that did not go out is sent
+feel, none of it on the triggers while the map is open, which they zoom); of several of Sony's, the one something was pressed or moved on last plays and shakes. A report to one of those that did not go out is sent
 again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where the game can take them as they are (the camera, menus, the
 map, driving), it gets them so.
 
@@ -347,6 +353,9 @@ silent it decodes a frame itself. Every ten seconds the log says how many voices
 The engine plays on the output Windows names, if that has spatial sound (`endpoint.rs`). If it has none, or another program has it for itself, the others
 are tried, each also in plain stereo. The engine looks again only when Windows reports another output, so somebody here tells it to, every two seconds
 while there is no sound at all, and when the right output can be had again.
+
+The engine says of every output that it is worn on the head, and mixed two channels for headphones even where a receiver has six or eight. What Windows
+knows of the output decides now: its kind, and else its channels. `LARP_AUDIO_HEADPHONES=1` or `0` says that it is worn, or that it is not.
 
 ## Trophies
 
