@@ -25,7 +25,7 @@ cbuffer Settings : register(b0)
 #define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 #define AGED (tune & 32u)        // this light rested for a while just before: ticks do not say how old something is
 // What a scene can switch off, to compare ("PARTS" of render/paths.rs):
-#define SIGNS (tune & 64u)            // what glows is asked for directly, not only met by chance
+#define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
 #define SHADE (float((tune >> 8) & 255u) / 255.0)   // how much bounced light the shade outdoors gets, 1 as it is
 #define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but among plants and on persons
@@ -693,7 +693,9 @@ float3 glow(Hit h, float3 d)
 #ifdef LIGHT_ONES
     return 0.0; // left to "shadeHeavy"
 #else
-    int row = gKnown ? glowRow(recordWord(h.record, 0) >> 22) : -1;
+    uint number = recordWord(h.record, 0) >> 22;
+    int row = gKnown ? glowRow(number) : -1;
+    if (SIGNS && gKnown && shinyPaint(number)) return all(isfinite(gShines)) ? clamp(gShines, 0.0, 4.0) : 0.0;
     return row < 0 ? 0.0 : titleGlow(uint(row), h.record, h.instance, saturate(-dot(d, h.normal)));
 #endif
 }
@@ -1086,6 +1088,8 @@ void settings()
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
+    world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS)); // (for the log)
+    world.Store4(OFF_SPOTS, 0);
     // How much of the light around changed since the last frame, lamps that
     // blink or a sun that jumps, decides how long light may be remembered.
     uint2 lamps = world.Load2(984);

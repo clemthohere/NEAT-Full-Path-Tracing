@@ -20,6 +20,8 @@ stages tallyMore tallyMore
 stages cellsAim cellsAim
 stages cellsSettle cellsSettle
 stages hints hints
+stages signs signs
+stages signsNear signsNear
 stages starts starts
 stages aim aim
 stages shoot shoot

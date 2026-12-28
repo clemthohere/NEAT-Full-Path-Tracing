@@ -20,6 +20,7 @@
 #define CUT_STRAY 2.5
 #define CUT_LEAST 256.0
 #include "hints.hlsli"
+#include "signs.hlsli"
 
 #define KNOWN 0x10000000u
 #define OF_CELL 0x20000000u                    // not of a pixel: of a cell of the light cache, by its place in OFF_TODO
@@ -192,9 +193,15 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (sum_ > 1e-12 && isfinite(sum_)) { hinted = hint << 18 | asuint(sum_) >> 13; sum_ = hintTotal(hinted); }
     }
     world.Store(OFF_WENT + at * 4u, hinted);
+    Spots spots = (Spots)0;
+    float3 from = asfloat(world.Load3(OFF_FROM + at * 16u)) - gCam.position + c.n * CELL_OUT;
+    if (SIGNS && hinted) spots = spotsFor(hint, from, c.n);
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
         float2 u = rnd2();
+        // (The third and the fourth of a row of numbers go hand in hand from frame to frame: which sort of way it is
+        // said which one of that sort.)
+        if (SIGNS) gDimension = max(gDimension, 4u);
         float3 d;
         if (hinted && rnd() < CELL_SHARE)
         {
@@ -205,6 +212,12 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             d = hintWay(b, u);
         }
         else d = cosineSample(c.n, u);
+        if (spots.share > 0.0)
+        {
+            float pick = rnd();
+            u = rnd2();
+            if (pick < spots.share) spotTaken(hint, spots, from, c.n, pick / spots.share, u, d);
+        }
         world.Store2(rayAt(at * CELL_RAYS + i), uint2(at | i << 25 | OF_CELL, packNormal(d)));
     }
 }
@@ -226,18 +239,29 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // thousand times what is usual, and all places that wall lights went without it.
     float top = 8.0 * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     uint first = at * CELL_RAYS, hinted = world.Load(OFF_WENT + at * 4u);
+    SpotsMet met = (SpotsMet)0;
+    if (SIGNS && hinted) met = spotsMet(hinted >> 18, c.p + c.n * CELL_OUT, c.n, rayAt(first), CELL_RAYS);
+    float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share);
     gWorth = 0.5 * INV_PI * gCam.exposure / gLevel;
     sun = direct<4>(c.p, c.n, CELL_RAYS, min(0.09 * c.size * c.size, 1.0));
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
         float3 came = unpack9(world.Load(foundAt(first + i))) / gCam.exposure;
+        float room = 0.0;
         if (hinted)
         {
             float3 d = unpackNormal(world.Load(rayAt(first + i) + 4u));
             float even = max(dot(d, c.n), 0.0) * INV_PI;
-            came *= even / max(lerp(even, hintChance(hinted, d, c.n), CELL_SHARE), 1e-20);
+            float chance = lerp(even, hintChance(hinted, d, c.n), CELL_SHARE);
+            if (met.share > 0.0)
+            {
+                if (met.chance[i] > 0.0) spotTold(hinted >> 18, met.which[i], came, hash32(gSeed + i));
+                room = (1.0 - spotLeft(met, i, chance)) * spare;
+                chance = spotMixed(met, i, chance);
+            }
+            came *= even / max(chance, 1e-20);
         }
-        rest += bounded(came, top + 8.0 * INV_PI * lum(before1)) * PI;
+        rest += bounded(came, (top + 8.0 * INV_PI * lum(before1)) * wider + room) * PI;
     }
     rest /= turns;
     // What bounces is much the same on the cells beside: they share what they
@@ -400,6 +424,8 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (all_ > 1e-12 && isfinite(all_)) { hinted = gsHint[which] << 18 | asuint(all_) >> 13; all_ = hintTotal(hinted); }
         }
         world.Store(OFF_HINTED + index * 4u, hinted);
+        Spots spots = (Spots)0;
+        if (SIGNS && hinted && !rest) spots = spotsFor(hinted >> 18, s.from, s.n);
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
@@ -429,6 +455,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     [unroll] for (uint r = 0; r < 7u; r++) if (b == r * 8u && left >= rows[r]) { left -= rows[r]; b += 8u; }
                     [loop] for (end = b + 7u; b < end; b++) { float4 v = gsHintWay[which * 64u + b]; left -= v.w * hintFaces(v.xyz, s.n); if (left < 0.0) break; }
                     d = hintWay(b, u);
+                }
+                // Or to what glows ("signs.hlsli").
+                if (kind == 0u && spots.share > 0.0)
+                {
+                    float pick = rnd();
+                    u = rnd2();
+                    if (pick < spots.share) spotTaken(hinted >> 18, spots, s.from, s.n, pick / spots.share, u, d);
                 }
                 float nl = dot(d, s.n);
                 go = nl > 0.0 && dot(d, s.g) > (kind == 0u ? 0.0 : -0.02);
@@ -544,6 +577,9 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
 #endif
     {
         goes = !meet(h, s.way, 0u, s.spread, through, light, behind);
+#ifndef LIGHT_ONES
+        spotSeen(h.position, h.normal, gGlows, hash32(i ^ gTick * 0x9e3779b9u));
+#endif
         leaf = any(behind > 0.0);
         far = h.t; face = h.normal;
         if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(pack9(behind * gCam.exposure), pack9(through)));
@@ -775,7 +811,11 @@ void settle(uint3 id : SV_DispatchThreadID)
     if (!rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
     {
         taught = hintAt(s.p + gCam.position, unpackNormal(g.y), z, true);
-        if (taught != NO_HINT && world.Load(OFF_HINT + taught * 16u + 4u) != gTick) world.Store(OFF_HINT + taught * 16u + 4u, gTick);
+        if (taught != NO_HINT && world.Load(OFF_HINT + taught * 16u + 4u) != gTick)
+        {
+            world.Store(OFF_HINT + taught * 16u + 4u, gTick);
+            if (SIGNS) world.Store3(nearAt(taught), asuint(s.p + gCam.position)); // (for "signsNear")
+        }
     }
     // A place that is known has a bound of its own on what one ray may bring:
     // a few times what usually comes. What that cuts is given back in "mix".
@@ -787,6 +827,12 @@ void settle(uint3 id : SV_DispatchThreadID)
         limit = min(top, HINT_BOUND * hintUsual(world.Load(OFF_HINT + here * 16u + 8u)) * gLevel / max(gCam.exposure, 1e-20));
         if (cutKnown(here, unused_)) top = limit;
     }
+    // Some of the ways went to what glows: how likely that was for each of them, whether it did or not. The hints
+    // learn only what is left of the light then, or both would send their ways to the same.
+    SpotsMet met = (SpotsMet)0;
+    if (SIGNS && hinted && count) met = spotsMet(hinted >> 18, s.from, s.n, rayAt(first), count);
+    float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share); // (the others are fewer then, each for more)
+    uint toSpots = 0u;
     [loop] for (uint k = 0; k < count; k++)
     {
         uint2 ray = world.Load2(rayAt(first + k)), found = world.Load2(foundAt(first + k));
@@ -795,21 +841,40 @@ void settle(uint3 id : SV_DispatchThreadID)
         float dist = f16tof32(found.y & 32767u);
         // (Not from the picture: a lamp's own glass is in that, and the ways of light that
         // the hints are for have it from the lamp.)
-        if (taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE)) teach(taught, d, came);
-        if (taught != NO_HINT && kind < 2u && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
+        float left = 1.0, room = 0.0, mixed = 0.0;
+        if (met.share > 0.0 && kind != 2u)
+        {
+            float lobe_, even_ = max(dot(d, s.n), 0.0) * INV_PI;
+            counts(s, d, o.one, lobe_);
+            float others = hintedChance(hinted, d, s.n, o.one ? 0.5 * (even_ + lobe_) : even_);
+            uint luck = hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu);
+            left = spotLeft(met, k, others); room = (1.0 - left) * spare; mixed = spotMixed(met, k, others);
+            if (kind == 0u && met.chance[k] > 0.0)
+            {
+                toSpots++;
+                if (taught != NO_HINT) spotTold(hinted >> 18, met.which[k], came, luck);
+                // (As many of them as the others would have sent there.)
+                if (float(luck >> 16) >= left * 65536.0) left = -1.0;
+            }
+        }
+        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, s.from + d * dist, endFace(found.y >> 16), came);
+        if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * left);
+        if (taught != NO_HINT && kind < 2u && left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         // Outdoors all that the shade gets counts for less than it is.
         if (kind == 0u) came *= shaded;
         if (kind == 0u)
         {
             float lobe;
             float2 part = counts(s, d, o.one, lobe);
-            float even = max(dot(d, s.n), 0.0) * INV_PI, chance = hintedChance(hinted, d, s.n, o.one ? 0.5 * (even + lobe) : even), weight = part.x / max(chance, 1e-20), shiny = part.y / max(chance, 1e-20);
+            float even = max(dot(d, s.n), 0.0) * INV_PI, chance = hintedChance(hinted, d, s.n, o.one ? 0.5 * (even + lobe) : even);
+            if (met.share > 0.0) chance = mixed;
+            float weight = part.x / max(chance, 1e-20), shiny = part.y / max(chance, 1e-20);
             if (!(part.x > 0.0)) continue;
-            float3 seen = bounded(came * weight, s.person ? 0.4 * top : top);
-            if (all(isfinite(came * weight))) cut += max(came * weight - bounded(came * weight, s.person ? 0.4 * limit : limit), 0.0);
+            float3 seen = bounded(came * weight, (s.person ? 0.4 * top : top) * wider + room);
+            if (all(isfinite(came * weight))) cut += max(came * weight - bounded(came * weight, (s.person ? 0.4 * limit : limit) * wider + room), 0.0);
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
-            gleam += bounded(came * shiny, 4.0 * top); away += dist;
+            gleam += bounded(came * shiny, 4.0 * (top * wider + room)); away += dist;
             if (o.keep && value > 0.0)
             {
                 float3 whole_ = came * value;
@@ -823,12 +888,14 @@ void settle(uint3 id : SV_DispatchThreadID)
                 }
             }
         }
-        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(s, d), 4.0 * top); away += dist; }
-        else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * top); coatAway = dist; }
+        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(s, d), 4.0 * (top + room)); away += dist; }
+        else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * (top + room)); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
+    toSpots = WaveActiveSum(toSpots);
+    if (toSpots && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 28u, toSpots);
     light /= float(many); gleam /= float(many); away /= float(many);
     // (the hint is done with: its place tells "evenFind" what was found here)
     world.Store(OFF_HINTED + index * 4u, rest || s.person || !all(isfinite(light)) ? 0u : max(pack9(light * gCam.exposure), 1u));
@@ -844,7 +911,7 @@ void settle(uint3 id : SV_DispatchThreadID)
             float had_ = 0.0;
             if (stands > 0.0 && dot(way, s.g) > 0.0 && part.x > 0.0)
             {
-                stands = min(stands, 2.0 * top / max(lum(had) * part.x, 1e-20));
+                stands = min(stands, 2.0 * (top * wider + spare) / max(lum(had) * part.x, 1e-20));
                 had_ = age * stands * worth(had, part);
             }
             parts += age;

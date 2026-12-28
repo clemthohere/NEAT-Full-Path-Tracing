@@ -61,7 +61,7 @@ impl Size {
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
         let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 }
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR }
     }
 }
 
@@ -97,6 +97,10 @@ const CELLS_LIT: u64 = 1 << 17;
 const RAYS: u64 = 2;
 /// Places that are known by where their light comes from.
 const HINTS: u64 = 1 << 14;
+/// Places that glow (`shaders/paths/signs.hlsli`).
+const SPOTS: u64 = 1 << 12;
+/// What is kept of them for each place that is known (`NEAR_BYTES` of `shaders/paths/shared.hlsli`).
+const NEAR: u64 = 32 + 24 * 12;
 
 /// The buffer all of it lies in, and the numbers of groups the card works out for itself: of the picture's rays, of the glass and of the water.
 pub(crate) struct World {
@@ -196,7 +200,7 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1) and not on or off, and what they are for the player.
 const PARTS: [(&str, u32, bool, u32); 7] = [
-    ("path_signs", 1 << 6, false, 1),
+    ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0xff << 8, true, 255),
     ("path_narrow", 0xff << 16, true, 64),
@@ -711,6 +715,8 @@ const EARLY: u32 = 4;
 const SHOWN: u32 = 8;
 const OWN: u32 = 16;
 const AGED: u32 = 32;
+/// What glows is asked for (the first of [`PARTS`]).
+const SIGNS: u32 = 1 << 6;
 
 /// How many words the settings are.
 const WORDS: usize = 8;
@@ -766,7 +772,9 @@ mod tests {
             let a = size.areas();
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.end], [glass, rise, water, shown, shown + 96 + n * 8]);
+            let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
+            let end = near + 16384 * (32 + 24 * 12);
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.end], [glass, rise, water, shown, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }

@@ -984,7 +984,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 73 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
+noasden (`shaders/paths`, `compile.ps1` compiles them; 75 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
@@ -1056,13 +1056,25 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
+- **What glows** (`signs.hlsli`): neon, screens, lamps along a sign and lit panels light what is around them. One ray in thousands met such a thing and was then worth
+  thousands: noise, or, past the bound on what one ray may bring, light spread evenly over all the place. So what rays meet of it is kept: a spot is what glows in a
+  box of a metre (more farther away), as the ellipsoid that holds the places found on it. Each place that has a hint keeps the 24 spots that give the most there and
+  learns what really comes from each, so one behind a wall gets next to no ways; one that a way met by chance comes in at once. Up to half of the ways of a
+  pixel and of a cell go to spots, evenly through the ellipsoid as it is seen from there. No light is asked for by itself: such a way brings what it meets, as every
+  other, and counts by how likely all sorts of ways together were to take it. So nothing counts twice, what has gone, moved or gone out costs noise and never
+  light, what blinks is as bright as it is right then, and what no spot covers is found by chance as before. Only the first stretch of a way is sent so;
+  mirrors, the haze, glass and where ways go on do without. Tried with the programs' own code on a processor (a street of 96 signs, 72 of them behind walls): the
+  same mean, a ninth of the variance. The engine's lamps beside many signs shine as well, as they do for the engine's own bounced light.
+  `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are and how many ways went where one is.
+  Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
+  or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 421 MiB (931 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
+- **What it takes**: a buffer of 427 MiB (937 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
   game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
 **The reference** (`shaders/paths/truth.hlsl`) is what the light is measured against: the same picture worked out without any short way, frame after frame,

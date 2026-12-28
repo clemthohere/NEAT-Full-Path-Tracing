@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::Sorted;
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, HINTS, Size, WORDS, World};
+use super::{CELLS, CELLS_LIT, HINTS, SIGNS, SPOTS, Size, WORDS, World};
 use crate::d3d::err;
 use crate::render::micromaps;
 use crate::render::plan::Plan;
@@ -50,6 +50,9 @@ programs! {
     Settings "settings" None,
     Ready "ready" None,
     Hints "hints" None,
+    // What glows, and which of it counts where.
+    Signs "signs" None,
+    SignsNear "signsNear" None,
     Grid "grid" None,
     CellsFind "cellsFind" None,
     CellsAim "cellsAim" None,
@@ -453,9 +456,17 @@ impl<'a> Run<'a> {
             (self.mark)("paths: settle");
             self.beside(Program::CellsSettle, LIT);
             self.picture(Program::Settle);
+            // What glows is put in order beside the next two, for the next frame's ways.
+            let signs = self.words[7] & SIGNS != 0;
             (self.mark)("paths: choose");
+            if signs {
+                self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
+            }
             self.picture(Program::Choose);
             (self.mark)("paths: look");
+            if signs {
+                self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
+            }
             self.picture(Program::Look);
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");

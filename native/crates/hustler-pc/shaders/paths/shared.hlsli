@@ -235,7 +235,20 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
 // bytes: the light, exposed; how far away its surface is, 0 the sky.
 #define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
-#define OFF_END (OFF_SHOWN + 96u + PIXELS * 8u)
+// What glows ("signs", signs.hlsli). First how many spots there are, at 16 which they are (4 bytes each: the number, whose turn it is there above
+// its 12 bits). Then the spots, 256 bytes each: a key, the tick it was last met at, the key of one that comes in its place, whose turn it is; at 16 its
+// middle and how bright it is, squared, at 32 and 48 its ellipsoid, with which way it faces (16 bits), how much all of it does (8), and whose turn it
+// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
+// this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
+// that a way found by chance; at 32 those that give the most there (4 each), behind them for each what this frame's ways to it found (the sum of the squares, how many).
+#define SPOTS 4096u
+#define NEAR_SPOTS 24u
+#define NEAR_BYTES (32u + NEAR_SPOTS * 12u)
+#define OFF_SPOTS (OFF_SHOWN + 96u + PIXELS * 8u)
+#define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
+uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }
+uint nearAt(uint hint) { return OFF_NEAR + hint * NEAR_BYTES; }
+#define OFF_END (OFF_NEAR + HINTS * NEAR_BYTES)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the

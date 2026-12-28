@@ -239,6 +239,9 @@ void unruled(uint number)
 }
 static bool gVarnish = false; // it is painted: see "varnish"
 static float2 gFinish;        // how much of a metal it is, and how rough
+static float3 gShines;        // what its paint and its marks give off by themselves
+// Whose paint does: as the title's resolve programs of these two have it (of the other vehicles' none was read).
+bool shinyPaint(uint number) { return number == 58u || number == 156u; }
 // Stripes, signs and names over the paint, each in a frame of its own. The
 // title's: a picture that is the colour, or says where three colours go.
 void marked(uint2 rows, uint which, inout float3 colour)
@@ -255,7 +258,7 @@ void marked(uint2 rows, uint which, inout float3 colour)
     if (any(v.at <= 0.0) || any(v.at >= 1.0)) return;
     float4 c = tap(picture, v, 0.0);
     float much = c.a;
-    float3 its = c.rgb * c.a;
+    float3 its = c.rgb * c.a, shines = its * float(b.Load(at + 32u) & 255u) / 255.0;
     if (asfloat(b.Load(at + 48u)) != 0.0)
     {
         uint3 of = b.Load3(at + 20u);
@@ -263,7 +266,10 @@ void marked(uint2 rows, uint which, inout float3 colour)
         float3 k = c.rgb * float3(one.a, two.a, three.a);
         much = saturate((k.x + k.y + k.z) * c.a);
         its = saturate((one.rgb * k.x + two.rgb * k.y + three.rgb * k.z) * c.a);
+        k *= bytes4(b.Load(at + 32u)).xyz / 255.0;
+        shines = (one.rgb * k.x + two.rgb * k.y + three.rgb * k.z) * c.a;
     }
+    gShines = gShines * (1.0 - much) + max(shines, 0.0);
     colour = colour * (1.0 - much) + its * much;
 }
 bool carPart(uint number)
@@ -271,7 +277,9 @@ bool carPart(uint number)
     return number == 1u || number == 10u || number == 16u || number == 40u || number == 58u || number == 145u || number == 147u || number == 156u
         || number == 186u || number == 191u || number == 204u || number == 264u || number == 300u;
 }
-// Those that glow (the numbers of GLOWS below), a bit each.
+// Those that glow (the numbers of GLOWS below), a bit each. Others that were bright in pictures give off nothing by their own resolve programs: lamps
+// shine on them, or through them (31, 77, 98, 118, 120, 132, 150, 169, 216, 236, 278, 325). What is known to glow and is dark here: windows with a room behind them
+// (64, 178, 220, 288), whose light at night comes from a list by a number of the thing met that these programs do not have. Not read: 265, 80, 84, 138, 172, 315, 320.
 static const uint GLOWING[16] = { 0x0u, 0x2004u, 0x0u, 0x24100000u, 0x40000000u, 0x400080u, 0x0u, 0x4000u, 0x10002000u, 0x1000000u, 0x4u, 0x40u, 0x0u, 0x0u, 0x0u, 0x0u };
 bool glowing(uint number) { return number < 512u && ((GLOWING[number >> 5] >> (number & 31u)) & 1u); }
 // Materials whose colour takes long to find: vehicles, people, layers of paint,
@@ -284,9 +292,16 @@ bool heavy(uint head)
     uint kind = ruleOf(number) & 7u;
     return carPart(number) || glowing(number) || kind == 2u || kind == 3u || kind == 6u || (kind == 0u && (head & 7u) == 2u);
 }
+// One colour that goes over into a second and a third.
+float3 threeCoats(uint2 coats, uint coat, float along)
+{
+    return (bytes4(rawWord(coats, coat + 4u)).rgb * saturate(1.0 - 2.0 * along)
+          + bytes4(rawWord(coats, coat + 80u)).rgb * saturate(1.0 - 2.0 * abs(along - 0.5))
+          + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
+}
 bool painted(uint number, uint family, uint record, uint instance, out float3 colour)
 {
-    colour = 0.05;
+    colour = 0.05; gShines = 0.0;
     if (number == 16u || number == 147u) return true;                  // tyres
     bool rim = number == 156u || number == 40u || number == 186u, far = number == 10u;
     bool ours = rim || far || number == 1u || number == 58u || number == 300u || number == 264u || number == 145u || number == 191u || number == 204u;
@@ -317,9 +332,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     {
         colour = bytes4(rgb).rgb / 255.0;
         if (said.x != 0u && (rawWord(said, (first + paint) * 100u + 48u) & 0x10000000u))
-            colour = (bytes4(rawWord(coats, coat + 4u)).rgb * saturate(1.0 - 2.0 * along)
-                    + bytes4(rawWord(coats, coat + 80u)).rgb * saturate(1.0 - 2.0 * abs(along - 0.5))
-                    + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
+            colour = threeCoats(coats, coat, along);
     }
     else
     {
@@ -329,6 +342,15 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         // blurred the first one is, whole cars came out magenta.
         Texture2DArray<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(table)];
         colour = t.SampleLevel(wrapLinear, float3(clamp(along, 0.004, 0.996), (float(row & 255u) + 0.5) / 256.0, float((row >> 8) & 255u)), 0.0).rgb;
+    }
+    // Paint may shine by itself, evenly or as its picture has it: which of its colours do is said beside it, how much in the coat.
+    uint much = rawWord(coats, coat + 72u) >> 24, which_ = said.x != 0u ? rawWord(said, (first + paint) * 100u + 48u) : 0u;
+    if (SIGNS && much != 0u && shinyPaint(number))
+    {
+        if (which_ & 0x100u) gShines += bytes4(rgb).rgb / 255.0;
+        if (which_ & 0x40000000u) gShines += own.rgb;
+        if (which_ & 0x20000000u) gShines += threeCoats(coats, coat, along);
+        gShines *= float(much) / 255.0;
     }
     if (over != 255u) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
     // How much of a metal, and how rough: from, to, as a picture says; and how

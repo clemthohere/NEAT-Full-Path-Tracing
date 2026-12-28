@@ -410,6 +410,7 @@ static bool gCoarse = false;
 #else
 #define FIRST(b) ((b) == 0u)
 #endif
+static float3 gGlows; // what the last place met gives off by itself
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -417,7 +418,8 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     float3 a = albedo(h, foot, what), came = through;
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
-    light += through * glow(h, d);
+    gGlows = glow(h, d);
+    light += through * gGlows;
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
     // the cells do, it looks itself for the sun and the lamps and goes on.

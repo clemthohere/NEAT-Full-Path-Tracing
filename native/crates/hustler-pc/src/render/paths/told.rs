@@ -113,6 +113,8 @@ fn say(words: &[u32]) {
         looks = word(392),
         // (What mirrors met, and how much of it the last picture showed.)
         mirrored = ?[word(400), word(404)],
+        // (Spots of what glows, and how many of the picture's ways went where one is: OFF_CNT.)
+        glowing = ?[word(408), word(412)],
         cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
