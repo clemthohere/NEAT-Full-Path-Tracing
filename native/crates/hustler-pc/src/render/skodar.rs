@@ -1237,11 +1237,9 @@ impl Stuck {
     const POLLS: u32 = 3;
     const AGAIN: Duration = Duration::from_secs(15);
 
-    /// It showed `shown` for the last present. (Windows shows no more than that of a window that is not in `front`.) Whether to switch it off and on now.
+    /// It showed `shown` for a present. (Windows shows no more than that of a window that is not in `front`.) Whether to switch it off and on now.
     fn heard(&mut self, shown: u32, given: Given, front: bool, now: Instant) -> bool {
-        // (NVIDIA's guide has it count for each present, its header since the last question: as many as there were presents is none more either.)
-        let alone = shown <= 1 || (MOST_GENERATED + 2..=STATE_POLL_EVERY as u32).contains(&shown);
-        self.polls = if alone && given.mode == abi::DLSSG_ON && front { self.polls + 1 } else { 0 };
+        self.polls = if shown <= 1 && given.mode == abi::DLSSG_ON && front { self.polls + 1 } else { 0 };
         let now = (self.polls >= Self::POLLS && self.tried.is_none_or(|t| now - t >= Self::AGAIN)).then_some(now);
         if now.is_some() {
             *self = Stuck { polls: 0, tried: now };
@@ -1254,6 +1252,16 @@ static STUCK: Mutex<Stuck> = Mutex::new(Stuck { polls: 0, tried: None });
 /// The next present is to go without generated frames.
 static RESTS: AtomicBool = AtomicBool::new(false);
 
+/// Presents since the driver was last asked what it showed.
+static UNASKED: AtomicU32 = AtomicU32::new(0);
+
+/// How many frames it showed for a present, where it says `said` after `presents` of them. NVIDIA's guide has it say the count of the last present, its
+/// header the count since the last question: one present never has more than the title's frame and [`MOST_GENERATED`].
+fn each(said: u32, presents: u32) -> u32 {
+    let presents = presents.max(1);
+    if said <= MOST_GENERATED + 1 { said } else { ((said + presents / 2) / presents).min(MOST_GENERATED + 1) }
+}
+
 /// After the screen's present through Streamline's swap chain: what the
 /// driver showed for it, and a change of its status, for the log. Asked for
 /// only every [`STATE_POLL_EVERY`]th present (the first, and the first after
@@ -1261,6 +1269,7 @@ static RESTS: AtomicBool = AtomicBool::new(false);
 /// ([`super::screen`]'s `show`), where a Streamline call every present stalls it.
 pub(crate) fn presented() {
     let given = *given();
+    let unasked = UNASKED.fetch_add(1, Relaxed) + 1;
     if !ready() || given == OFF {
         return;
     }
@@ -1275,11 +1284,13 @@ pub(crate) fn presented() {
     if code != abi::RESULT_OK {
         return;
     }
-    SHOWN.store(state.num_frames_actually_presented, Relaxed);
+    UNASKED.store(0, Relaxed);
+    let shown = each(state.num_frames_actually_presented, unasked);
+    SHOWN.store(shown, Relaxed);
     // (More than it said before counts at the next present.)
     heard(&state);
     let front = crate::system::window::in_front();
-    if STUCK.lock().unwrap_or_else(PoisonError::into_inner).heard(state.num_frames_actually_presented, given, front, Instant::now()) {
+    if STUCK.lock().unwrap_or_else(PoisonError::into_inner).heard(shown, given, front, Instant::now()) {
         RESTS.store(true, Relaxed);
         tracing::warn!(status = format_args!("{:#x}", state.status), "Streamline frame generation: only the title's own frames are shown; it is switched off and on again");
     }
@@ -1681,9 +1692,16 @@ mod tests {
         // Behind another window, or where the driver picks the rate, one frame is no fault; nor is it once.
         assert!((0..9).all(|n| !heard(n, 1, on, false) && !heard(n, 1, Given { mode: abi::DLSSG_DYNAMIC, count: 1 }, true)));
         assert_eq!([1, 1, 2, 1, 1, 1].map(|shown| heard(10, shown, on, true)), [false, false, false, false, false, true]);
-        assert_eq!([30, 30, 60, 30, 30, 30].map(|shown| heard(30, shown, on, true)), [false, false, false, false, false, true]);
         // If that was of no use, not at once again.
-        assert_eq!([31, 32, 33, 44, 45, 46].map(|at| heard(at, 1, on, true)), [false, false, false, false, true, false]);
+        assert_eq!([11, 12, 13, 24, 25, 26].map(|at| heard(at, 1, on, true)), [false, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn what_is_shown_for_a_present_is_known_whatever_the_driver_counts() {
+        // Of the last present alone.
+        assert_eq!([(0, 30), (1, 30), (2, 30), (6, 30), (2, 1)].map(|(said, presents)| each(said, presents)), [0, 1, 2, 6, 2]);
+        // Since the last question. (One of the presents went without, or there were many while it was off.)
+        assert_eq!([(30, 30), (60, 30), (59, 30), (180, 30), (24, 12), (905, 900), (900, 0)].map(|(said, presents)| each(said, presents)), [1, 2, 2, 6, 2, 1, 6]);
     }
 
     /// A camera at `at`, turned by `yaw` about the world's third axis, from level.

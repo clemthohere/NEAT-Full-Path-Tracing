@@ -173,8 +173,6 @@ impl RrRawRoute {
     }
 }
 
-/// The Beer RR route as the player effectively set it.
-
 /// The upscaler, its mode or Ray Reconstruction was chosen again: what failed may do now (a card that was full at a larger size has room at this one),
 /// and says so again if not.
 pub(crate) fn chosen() {
@@ -182,6 +180,7 @@ pub(crate) fn chosen() {
     RR_BROKEN.store(false, Relaxed);
 }
 
+/// The Beer RR route as the player effectively set it.
 fn rr_raw_route() -> RrRawRoute {
     let on = |target: Target| crate::settings::wanted(target) == Some(1.0);
     RrRawRoute::from_effective(on(Target::BeerRr), on(Target::RrRaw), on(Target::RrRtBlend), on(Target::RtUltra))
