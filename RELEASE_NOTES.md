@@ -1,40 +1,50 @@
-# NEAT v0.2.0 · Pacing, streaming, shader & launcher overhaul
+# NEAT v0.15.0 · Version 15: real-time path tracing on native Direct3D 12
 
-**NEAT v0.2.0** builds on v0.1.6's RTX hardware ray-tracing reimplementation and raw-shadow DLSS Ray Reconstruction pipeline with a major pass across frame pacing, CPU/memory streaming, visual correctness, shader optimization, offline preparation speed, and launcher controls—independently audited end-to-end across all subsystems. Most of the ported improvements come from [`recompdev/tequila`](https://github.com/recompdev/tequila) v0.3.0, many of them originating in `larp-more-better` (GPL-3.0-or-later).
+The first download of the new NEAT. The compatibility layer of v0.2.0 is replaced by a **native Direct3D 12 renderer** based on Hustler, with **real-time path tracing** for global illumination, ambient occlusion, reflections, shadows, emissive light and volumetric haze.
 
-> **Upgrading from v0.1.6:** the shader translator changed, so the shader cache is rebuilt. Run **Prepare Shaders** once after upgrading. **Prepare Shaders** now defaults to **Fast** (shaders only); choose **Full** under Advanced → Shader Preparation Mode for v0.1.6's behaviour of also compiling every pipeline.
+**NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
 ## Highlights
 
-- **Frame pacing, Reflex, DLSS FG & DualSense 250 Hz:**
-  - Fixed DLSS Frame Generation output cap handling under frame-rate caps, split Reflex origin/submit markers, added an adaptive frame-limiter spin tail (1.5 ms start, 0.5–2 ms from measured sleep overshoot) & frame-limiter phase rebasing after a missed tick, and upgraded the **F9** HUD with gameplay-only 1%/0.1% lows (`StallFilter`) and a live frame-gen multiplier row.
-  - Eliminated 16–32 ms DualSense/DS4 AutoHid input latency with a dedicated 250 Hz waitable timer, exact center-stick neutrality, and clean lone-pad handling.
-- **Visual & shader stability:**
-  - Fixed black planar/interior mirrors under 3/4-way split lighting (`#22`, `#125`), alias-pool & bindless-slot flicker (exact-page tiling, compute-safe Enhanced Barriers, two-phase slot retirement, `BUFFER_SEQ` isolation), and direct `Dispatch` 65,535 TDR clamping.
-  - Added 6 verified `larp-shader` compiler passes (`LARP_VS_ROOT_PACK`, `LARP_PS_UNIFORM_SKIP`, `LARP_DEAD_CHAN_NARROW`, `LARP_F16_EXPAND`, `LARP_GFX10_IDIOMS`, `LARP_DEDUP_QUAD_LANES`), submerged volume column partitioning, exact D16/normalized buffer loads, rounded sun-shadow point sampling, Wave32 entry-barrier reconvergence, and derivative-safe foliage/terrain HLSL updates.
-  - Default `mip_bias` upgraded to `Stable` (crisp at native, non-stacking `log2(ratio)` while upscaling).
-  - The engine's default upscaler scale (DLSS/FSR/XeSS) is now Quality (2/3) on Series X too when `upscaler_mode` is unset or `default`; new launcher profiles and the Medium/High presets still choose Performance (Ultra uses Quality).
-- **Faster shader preparation, driver-keyed blobs & lower RAM/VRAM churn:**
-  - Multi-threaded ordered `prepare-shaders` with streaming cache keys (`CacheKey::for_version_parts`) while keeping NEAT's cache-cap pruning and standalone **Compile Pipelines**. **Prepare Shaders** now defaults to **Fast** (shaders only, no pipelines).
-  - Windows pipeline blobs are now keyed by GPU + user-mode driver version (`blobs-<vendor>-<device>-<umd>`) with automatic background pruning of superseded driver folders.
-  - Lock-free `ViewSlots`, parallel `watch`/`shadow` scans, background `pager` decommit, 64 MiB `wcdemand` LRU, off-lock `xmem` remaps, paced 48 MiB `mips` + idle trims, pooled parallel RT BLAS scratch, pressure-gated + post-startup DXCache trimming, and `passes`/`dlssfg`/`texevents` lifetime leak fixes—while keeping NEAT's 64 MiB octahedral RT normal pool, GPU detile default, and `UPLOAD_LIMIT = 8`.
-  - New defaults: XMA audio decoder threads run at `HIGHEST` instead of `TIME_CRITICAL` priority (`LARP_XMA_PRIORITY=time_critical` restores it), and parallel RT acceleration-structure builds (`LARP_RT_PARALLEL`) and D3D12 residency priorities (`LARP_RESIDENCY_PRIORITY`) are on (`=0` turns either off).
-- **Launcher upgrades:**
-  - New Advanced controls for **Shader Preparation Mode** (`Fast` / `Balanced` / `Full`), **Texture Mip Bias** (`Stable` / `Auto` / `Auto · Soft` / `Off`; an existing numeric bias is kept and shown as Custom, new numeric values can no longer be typed in), **Texture Memory Policy**, and **Quad Mask Prewarming**, plus experimental DLSS 5 Neural Rendering runtime support with symlink/junction safety guards and recursive `shader-replace/nvidia-od/` cleanup during updates.
+- **Path tracing** at four levels (`light`, `normal`, `high`, `max`). It is off at first: switch it on with F10 or in the launcher. It brings multi-bounce global illumination, ReSTIR, path guiding, a world-space radiance cache, emissive importance sampling with MIS, layered BSDFs, light through glass, skin, leaves and fabric, and froxel volumetrics.
+- **RTX hardware:** Shader Execution Reordering and Opacity Micromaps on RTX 40 and newer, and raw ray-traced shadows straight into DLSS Ray Reconstruction.
+- **Native renderer:** Enhanced Barriers, async compute, bindless resources, mesh shaders, and pipelines compiled before play.
+- **Weather:** rain, wet ground and puddles.
+- **Launcher:** Trophies and Mods pages, a performance journal, setups you can share, the options of the native renderer, and full gamepad control.
 
-## Install or upgrade
+The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/README.md) explains each technique. The [changelog](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/CHANGELOG.md) has the full list.
 
-> **Bring your own legally obtained game files.** This release contains no game data, saves, shader cache, or proprietary runtime downloads.
+## Speed
 
-1. Download **`neat-win64.zip`** below and extract the entire archive into a writable folder **outside** your game installation. Keep `neat.exe`, `neat-launcher.exe`, `shader-replace\`, and `shader-replace\raw\` together in the same folder.
-2. Run **`neat-launcher.exe`**. Existing launcher profiles from NEAT `v0.1.6` or recent VODKA (`v0.7.2+`) / Whiskey builds are migrated automatically. Shader caches from those builds are **not** reused: this release changes the shader translator.
-3. Click **Install Missing** on **Home** if you need Direct3D 12 Agility, SDL3, DLSS, DLSS Ray Reconstruction, or XeSS 3.0.2.
-4. Click **Prepare Shaders** before your first launch (also after upgrading), then **Play**. After your first session, use **Compile Pipelines** while the game is closed to pre-compile recorded pipelines offline.
+RTX 5080 Laptop at 2560 × 1440 with DLSS Performance and no Frame Generation, on a scripted drive along a city street without traffic (from the median frame time):
 
-## Downloads & verification
+| | Noon | Rainy night |
+| --- | ---: | ---: |
+| Path tracing `normal` | 37.4 fps | 33.9 fps |
+| Path tracing off | 47.1 fps | 46.2 fps |
 
-- **[neat-win64.zip](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/download/v0.2.0/neat-win64.zip)** — Portable Windows x64 package (`neat.exe`, `neat-launcher.exe`, replacement shaders including `raw/` and `nvidia-od/`, scripts, docs, and third-party notices)
-- **[SHA256SUMS.txt](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/download/v0.2.0/SHA256SUMS.txt)** — SHA-256 digest checked by the launcher updater
-- **Complete corresponding source** — Attached automatically by GitHub (`Source code (zip)` / `Source code (tar.gz)`) for tag `v0.2.0` under **GPL-3.0-or-later**.
+Version 15 has not been measured at 4K yet.
 
-*Windows executables are not Authenticode signed; verify `neat-win64.zip` against `SHA256SUMS.txt` if desired.*
+## Install
+
+1. Extract `neat-win64.zip` into a writable folder **outside** your game folder.
+2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing**.
+3. Click **Play**. NEAT first builds its program and shaders from your copy, which takes a few minutes.
+
+**The first session stutters** on a new installation, because pipelines are compiled as they appear, and path tracing can take some minutes to come on. The second start compiles everything before play: allow 10 to 15 minutes with 16 processor cores and more with fewer. After that, starts are quick.
+
+**You need** Windows 11 24H2 or newer, a processor with AVX2, 16 GB of RAM, an NVIDIA RTX card with a current driver and Resizable BAR on, about 20 GB of free storage for shaders, and a page file under Windows' control with room to grow.
+
+**Updating from v0.2.0:** the launcher offers this version by itself. The old launcher does not know the native renderer and leaves it out, so after the update a banner says that NEAT's native program is missing. Click **Install again & Restart** once. Until then, Play starts the older layer without path tracing, which is also the way to stay if your PC does not meet the requirements above. Your settings and saves stay.
+
+## Known issues
+
+- With path tracing: small tiled rooms are too bright in dark corners, reflections of lamps on wet asphalt are too weak, a thin bright line can appear where wall and ceiling meet by day, and distant fog is up to 18 % too bright at noon or too dark at dawn.
+- Without path tracing: thin letters on distant signs can flicker in rain at night.
+- HDR has not been checked on an HDR display, and NEAT has only been tested on a card with 16 GB.
+
+## About the download
+
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.15.0). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+
+NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/README.md#license-and-credits).
