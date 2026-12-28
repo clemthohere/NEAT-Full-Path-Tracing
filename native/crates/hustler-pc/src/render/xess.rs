@@ -154,7 +154,7 @@ pub(crate) fn why_not() -> Option<String> {
 }
 
 /// The value of the `xess` choice of the `frame_generator` setting, in
-/// `larp_game::settings`: `dlss` 1, `fsr` 2, `xess` 3, `skodar` 4.
+/// `larp_game::settings`: `dlss` 1, `xess` 3, `skodar` 4.
 pub(crate) const GENERATOR_XESS: f64 = 3.0;
 
 /// XeSS FG is the frame generator asked for now (`frame_generator = xess` in

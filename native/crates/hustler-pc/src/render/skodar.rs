@@ -79,7 +79,7 @@ const VIEWPORT: u32 = 0;
 pub(crate) const INPUT_STATE: u32 = 0x40;
 
 /// The value of the `skodar` choice of the `frame_generator` setting, in
-/// `larp_game::settings`: `dlss` 1, `fsr` 2, `xess` 3, `skodar` 4 in this
+/// `larp_game::settings`: `dlss` 1, `xess` 3, `skodar` 4 in this
 /// fork (the package's own numbering had two more generators before it).
 pub(crate) const GENERATOR_SKODAR: f64 = 4.0;
 /// The value of `dlss`, which is this too.

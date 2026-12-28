@@ -79,9 +79,15 @@ fn choice(of: &Setting, text: &str) -> Option<Option<usize>> {
     }
     let by_text = of.choices.iter().position(|c| c.text.eq_ignore_ascii_case(text));
     let by_number = || text.parse::<f64>().ok().and_then(|n| of.choices.iter().position(|c| (c.value - n).abs() < 1e-4));
-    // (Upscalers for other cards, which files of older versions still name. DLSS stands in their place; the line stays until the player chooses.)
+    // (Upscalers and a generator for other cards, which files of older versions still name. DLSS stands in their place; the line stays until the player
+    // chooses.)
     let gone = || {
-        let one = of.target == Target::Upscaler && ["fsr", "xess", "2", "3"].iter().any(|old| text.eq_ignore_ascii_case(old));
+        let old: &[&str] = match of.target {
+            Target::Upscaler => &["fsr", "xess", "2", "3"],
+            Target::FrameGenerator => &["fsr", "2"],
+            _ => &[],
+        };
+        let one = old.iter().any(|old| text.eq_ignore_ascii_case(old));
         one.then(|| of.choices.iter().position(|c| c.text == "dlss")).flatten()
     };
     by_text.or_else(by_number).or_else(gone).map(Some)
@@ -1328,6 +1334,11 @@ mod tests {
         }
         // (XeSS still makes pictures between two.)
         assert_eq!(meant(setting("frame_generator"), "xess"), Some(crate::render::xess::GENERATOR_XESS));
+        // (FSR never did here.)
+        for old in ["FSR", "2"] {
+            assert_eq!(effective(&opts(&format!("frame_generator = {old}\n")), Target::FrameGenerator), Some(crate::render::skodar::GENERATOR_DLSS), "{old}");
+        }
+        assert!(setting("frame_generator").choices.iter().all(|c| c.text != "fsr"));
         assert_eq!(choice(setting("upscaler"), "tsr"), None);
     }
 
