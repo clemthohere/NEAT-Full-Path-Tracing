@@ -314,7 +314,7 @@ fn unzip(source: &Path, name: &str, left: &mut Limits) -> Result<TempDir> {
     let mut seen = HashSet::new();
     for index in 0..archive.len() {
         let entry = archive.by_index_raw(index).with_context(not_opened)?;
-        let raw = entry.name().to_owned();
+        let raw = entry.name().with_context(not_opened)?.into_owned();
         ensure!(!entry.encrypted(), "{name} has a password. Extract it first");
         ensure!(!entry.is_symlink(), "{name} is not safe to install: it holds a link ({raw})");
         let is_dir = entry.is_dir() || raw.ends_with(['/', '\\']);

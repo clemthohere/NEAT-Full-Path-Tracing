@@ -696,15 +696,17 @@ void airKnown(uint lane : SV_GroupIndex)
     [loop] for (i = lane; i < AIR_UP * AIR_FAR; i += 64u)
     {
         // What this frame does not show, for the ground or for what stands there: as nearer
-        // by on such a way, or as on the next one that is known.
+        // by on such a way, or as on the next one that is known, there or nearer by. (Dense haze
+        // shows nothing that lies far, on no way: overhead it stayed as thin as before the rain.)
         float4 now = gsAir[i];
         uint far = i % AIR_FAR, up = i / AIR_FAR;
         [loop] for (k = 1u; k <= far && now.w == 0.0; k++) now = gsAir[i - k];
         [loop] for (k = 1u; k < AIR_UP && now.w == 0.0; k++)
-        {
-            if (up >= k) now = gsAir[i - k * AIR_FAR];
-            if (now.w == 0.0 && up + k < AIR_UP) now = gsAir[i + k * AIR_FAR];
-        }
+            [loop] for (uint j = 0u; j <= far && now.w == 0.0; j++)
+            {
+                if (up >= k) now = gsAir[i - k * AIR_FAR - j];
+                if (now.w == 0.0 && up + k < AIR_UP) now = gsAir[i + k * AIR_FAR - j];
+            }
         uint2 had = world.Load2(airAt(up, far));
         float4 was = float4(f16tof32(had.x), f16tof32(had.x >> 16), f16tof32(had.y), f16tof32(had.y >> 16));
         bool kept = tick - world.Load(OFF_AIR) < 8u && was.w == 1.0 && all(isfinite(was));

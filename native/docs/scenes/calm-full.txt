@@ -1,0 +1,53 @@
+# What it costs that rough things mirror what the rays of the pixels around brought (shaders/rr_decode.hlsl, calm_mirrored), and whether fewer looks show: as
+# in play and with all the looks of version 13 (`full`) by turns, on a wet street and in the motel's room at night, in a still world. Two and a half minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PC_RENDER_TIMES=1  LARP_SCENE_END=quit
+# Read: the time of Ray Reconstruction's decoding in the last five seconds before each "scene:" line that changes something, larp_rr_blocks with it.
+#   -on, -full   to be the same to the eye: streaks and glints on the ground, the paint of cars, the tube over the shop; the wall round the lamp, the ceiling
+#   -on-2        as -on: what differs between those two is the denoiser's own noise, and -full may differ from -on as much
+set path_tracing off
+clock 22:00
+weather rain
+set wet 1
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+player hide
+wait 20
+ready 60
+freeze on
+wait 10
+shot street-on
+set calm_mirrors full
+wait 10
+shot street-full
+set calm_mirrors on
+wait 10
+shot street-on-2
+set calm_mirrors full
+wait 10
+set calm_mirrors on
+freeze off
+player show
+weather sunny
+go room -5366.82 3487.82 65.85 119
+ready 60
+wait 6
+stick l 0 0.5
+wait 1.5
+stick l 0 0
+player hide
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 8
+ready 60
+freeze on
+wait 10
+shot room-on
+set calm_mirrors full
+wait 10
+shot room-full
+set calm_mirrors on
+wait 10
+shot room-on-2
+set calm_mirrors full
+wait 10
+set calm_mirrors on
+freeze off
