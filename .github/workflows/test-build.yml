@@ -2,24 +2,24 @@
 # Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 #
 # Builds what a version being worked on needs to be tried, on GitHub's own computers, so that nobody's PC has to compile for a quarter of an hour: the
-# programs of native/ as a release has them, and the renderer's tests, which run here as far as they need no graphics card. A push to a branch
-# hustler-<number> starts it. Nothing of this is a release: the files hang on the run for three days, and no pull request can start it.
+# programs of native/ as a release has them, the launcher, and the renderer's tests, which run here as far as they need no graphics card. A push to a
+# branch hustler-<number> starts it; one that comes meanwhile waits for it. Nothing of this is a release: the files hang on the run for three days, and no pull request can start it.
 name: Build to test
 on:
   push:
     branches: ['hustler-[0-9]*']
-    paths: ['native/**', 'third-party/**', '.github/workflows/test-build.yml']
+    paths: ['native/**', 'launcher/**', 'third-party/**', '.github/workflows/test-build.yml']
 permissions:
   contents: read
 concurrency:
   group: test-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        what: [programs, tests]
+        what: [programs, tests, launcher]
     name: ${{ matrix.what }}
     runs-on: windows-2025
     timeout-minutes: 90
@@ -59,6 +59,21 @@ jobs:
         run: |
           cargo test --profile quick --locked -p hustler-pc --lib --target x86_64-pc-windows-msvc --no-run
           cp "$(ls -t "$(cygpath -u "$CARGO_TARGET_DIR")"/x86_64-pc-windows-msvc/quick/deps/hustler_pc-*.exe | head -1)" "$(cygpath -u "$GITHUB_WORKSPACE")/out/hustler_pc-tests.exe"
+      - name: The launcher
+        if: matrix.what == 'launcher'
+        working-directory: launcher
+        env:
+          WHISKEY_UPDATE_REPO: ${{ github.repository }}
+        run: |
+          export WHISKEY_BUILD_ID="${GITHUB_SHA:0:12}-$(date -u +%Y%m%d%H%M%S)"
+          export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(cygpath -w "$HOME")=build"
+          npx --yes pnpm install --frozen-lockfile
+          npx --yes pnpm build
+          cd src-tauri
+          cargo build --release --locked
+          cp "$(cygpath -u "$CARGO_TARGET_DIR")/release/neat-launcher.exe" "$(cygpath -u "$GITHUB_WORKSPACE")/out/"
+          cargo test --release --locked --no-fail-fast 2>&1 | tee tests.txt | grep -E '^test .* FAILED|^test result|panicked' || true
+          ! grep -qE '^test .* FAILED|^error' tests.txt
       # (Some need a card, which there is none of here. So what fails is told and the file is there all the same.)
       - name: The tests that need no card
         if: matrix.what == 'tests'
