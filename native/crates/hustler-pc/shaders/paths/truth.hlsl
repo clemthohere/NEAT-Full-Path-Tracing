@@ -34,14 +34,14 @@
 #include "stages.hlsl"
 
 // In place of "dump": 256 bytes (twice 128, for this frame and the last: the tick, since which tick, the size of the picture; the camera, 4 x 16, and how light
-// the sun is; the way to it; as they were in the first of these frames), then for each pixel 56: the mean of its light, unexposed, of how many frames (16 bits)
+// the sun is; the way to it; as they were in the first of these frames), then for each pixel 72: the mean of its light, unexposed, of how many frames (16 bits)
 // and in how many its way met the sky (16); of what it mirrors, since which tick; of what lies under a varnish; how far the light of the frames was from their
-// mean (the sum of the squares); how far the surface is (half) and which layers it has; which way it faces.
+// mean (the sum of the squares); how far the surface is (half) and which layers it has; which way it faces; four parts of its light ("told").
 #define SUMS 256u
-#define SUM_SIZE 56u
+#define SUM_SIZE 72u
 #define SUM_MOST 65535u
 #define STILL 0.002 // metres the camera may move
-struct Sum { float3 light, gleam, under; uint many, sky; float stray, z; float3 n; uint layers; }; // ("layers": of "Place")
+struct Sum { float3 light, gleam, under; uint many, sky; float stray, z; float3 n; uint layers; float4 told; }; // ("layers": of "Place"; "told", for the log: OFF_PARTS, 15 to 18)
 uint sumAt(uint index) { return SUMS + min(index, PIXELS - 1u) * SUM_SIZE; }
 // False: there is nothing yet, or it is of another view.
 bool sumOf(uint index, uint since, out Sum m)
@@ -49,6 +49,7 @@ bool sumOf(uint index, uint since, out Sum m)
     uint a = sumAt(index);
     uint4 u = dump.Load4(a), v = dump.Load4(a + 16u), w = dump.Load4(a + 32u);
     uint2 x = dump.Load2(a + 48u);
+    m.told = asfloat(dump.Load4(a + 56u));
     m.light = asfloat(u.xyz); m.gleam = asfloat(v.xyz); m.under = asfloat(w.xyz);
     m.many = u.w & 65535u; m.sky = u.w >> 16;
     m.stray = asfloat(w.w); m.z = f16tof32(x.x & 65535u); m.n = unpackNormal(x.y); m.layers = x.x >> 16;
@@ -61,6 +62,7 @@ void keep(uint index, uint since, Sum m)
     dump.Store4(a + 16u, uint4(asuint(m.gleam), since));
     dump.Store4(a + 32u, uint4(asuint(m.under), asuint(m.stray)));
     dump.Store2(a + 48u, uint2(f32tof16(m.z) | m.layers << 16, packNormal(m.n)));
+    dump.Store4(a + 56u, asuint(m.told));
 }
 // Since which frame the sums hold: from this one on if there was none right before it, or if the camera or the sun moved since then. It is the first of these
 // frames that all others are held against, or a slow turn would never count. (The picture trembles by up to half a pixel each way, so the middle of the view may
@@ -174,14 +176,18 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     gSkip = 0.004;
     return clearToLamp(from, to, max(span - gapOf(pick, to), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
+// For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
+// is no such place.
+static float3 gSaid, gThere, gStraight;
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
 float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float away)
 {
-    float3 light = 0.0, through = 1.0;
-    bool sharp = wide < 0.1, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
+    float3 light = 0.0, through = 1.0, before = 0.0;
+    bool sharp = wide < 0.1, told = false, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
     away = 10000.0;
     gEye = o;
+    gSaid = 0.0; gThere = 0.0; gStraight = 0.0;
     [loop] for (uint b = 0u; b < bounces; b++)
     {
         gEyeWide = b == 0u && !gFromPlace && !behind ? wide : 0.0;
@@ -192,7 +198,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
         if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) return 0.0;
         through *= panes();
-        if (!h.kind) { light += through * (b == 0u && sharp ? skyFine(d) : skyLight(d)); break; } // (Haze: "throughHaze", lamps.hlsl.)
+        if (!h.kind) { light += through * (b == 0u && sharp ? skyFine(d) : skyLight(d)); if (b == 0u) gStraight = light; break; } // (Haze: "throughHaze", lamps.hlsl.)
         float3 g = h.normal;
         if (b == 0u) away = h.t;
         if (b == 0u && sharp)
@@ -210,6 +216,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         gAsks = false;
         bool made = gFinished && !gVarnish && !leaf;
         light += through * glow(h, d) * (b == 0u && !gFromPlace && !behind ? 1.0 - highlightHas(h.position, g, o, wide) : 1.0);
+        float3 even = 0.0;
         Made m = { a, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), gVarnish || made };
         if (m.shines)
         {
@@ -220,10 +227,21 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             {
                 // (Seen from the side as much goes into the mirror as "meet" takes off.)
                 m.f0 = glossOf(a, metal); m.alpha = max(rough * rough, 0.004);
-                float3 even = glossWhole(m.f0, sqrt(m.alpha), max(dot(h.normal, v), 0.02), m.more);
+                even = glossWhole(m.f0, sqrt(m.alpha), max(dot(h.normal, v), 0.02), m.more);
                 m.dull *= 1.0 - max(even.x, max(even.y, even.z));
             }
             else { m.f0 = lerp(0.04, a, metal); m.alpha = max(rough * rough, 0.02); }
+        }
+        [branch] if (b == 0u && gFromPlace)
+        {
+            uint level;
+            float size = cellSize(length(h.position), level);
+            float3 t, k;
+            frame(g, t, k);
+            float2 u = float2(rnd(), rnd()) - 0.5;
+            Lit l = cellLight(cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false));
+            told = l.known; before = light;
+            if (told) gSaid = through * INV_PI * (m.dull * l.all + (made ? even : m.shines ? m.f0 : 0.0) * l.rest);
         }
         Made s_ = m;
         if (asked && made && mirrorLike(h) && saturate(gFinish.y) < MIRROR_ROUGH) s_.shines = false;
@@ -275,6 +293,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         if (!(most > 0.0)) break;
         o = from; start = 0.003;
     }
+    if (told) gThere = light - before;
     return light;
 }
 
@@ -329,13 +348,14 @@ static uint gPart = 0u; // where the sums of this part of the picture are, for t
 void show(uint index, Sum m)
 {
     float4 both = float4(lum(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb), lum(m.light) * gCam.exposure, lum(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb), lum(m.gleam) * gCam.exposure);
-    uint4 told = uint4(WaveActiveSum(min(max(both, 0.0), 50.0)) * 32.0 + 0.5);
+    uint4 told = uint4(WaveActiveSum(min(max(both, 0.0), 50.0)) * 32.0 + 0.5), more = uint4(WaveActiveSum(min(max(m.told, 0.0) * gCam.exposure, 50.0)) * 32.0 + 0.5);
     uint many = WaveActiveCountBits(true), part = gPart;
     if (WaveIsFirstLane())
     {
         world.InterlockedAdd(part, many);
         world.InterlockedAdd(part + 4u, told.x); world.InterlockedAdd(part + 8u, told.y);
         world.InterlockedAdd(part + 12u, told.z); world.InterlockedAdd(part + 16u, told.w);
+        world.InterlockedAdd(part + 60u, more.x); world.InterlockedAdd(part + 64u, more.y); world.InterlockedAdd(part + 68u, more.z); world.InterlockedAdd(part + 72u, more.w);
     }
     uint far = world.Load(OFF_GLOW + index * 8u + 4u) & 0xffff0000u; // (how far away what is mirrored is stays the normal way's: the denoiser goes by it)
     world.Store2(OFF_LIGHT + index * 8u, packHalf4(m.light * gCam.exposure, 0.0));
@@ -384,6 +404,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     if (had && m.many >= SUM_MOST) { show(index, m); return; }
     if (!had) { m = (Sum)0; m.z = z; m.n = s.n; m.layers = o.layers; }
     float3 around = 0.0, mirrored = 0.0, over = 0.0, beyond_ = 0.0;
+    float4 parts = 0.0;
     float outdoors = m.many ? smoothstep(0.15, 0.4, float(m.sky) / float(m.many)) : 0.0; // (what "openThere" says, by this pixel's own ways)
     bool sky = false;
     [loop] for (uint turn = 0u; turn < ways * 4u; turn++)
@@ -435,7 +456,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         }
         else came = truly(from, d, begin, wide, kind == 2u, away);
         if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
-        if (kind == 0u) { around += came * weight; if (turn == 0u) sky = away > 5000.0; }
+        if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }
         else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
         else
         {
@@ -444,7 +465,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         }
     }
     float each = 1.0 / float(ways);
-    around *= each; mirrored *= each; over *= each; beyond_ *= each;
+    around *= each; mirrored *= each; over *= each; beyond_ *= each; parts *= each;
     float3 lit = 0.0, spots = 0.0, coatSpots = 0.0, back = 0.0;
     uint2 left = world.Load2(fitAt(group.xy, gFull.x));
     dice(index, 64u);
@@ -455,7 +476,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.
-    float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;
+    float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ * AROUND_THROUGH + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;
     if (o.swapped) under = (over + coatSpots) / whole(c.rough, c.nv); // (water on vehicles: the title's second mirror)
     else if (o.coat)
     {
@@ -470,6 +491,8 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         m.light += (light - m.light) * part;
         m.gleam += (gleam - m.gleam) * part;
         m.under += (under - m.under) * part;
+        parts.y = lum(lit * o.front);
+        if (all(isfinite(parts))) m.told += (parts - m.told) * part;
         m.stray += off * (lum(light) - lum(m.light));
         if (sky) m.sky++;
         keep(index, since, m);

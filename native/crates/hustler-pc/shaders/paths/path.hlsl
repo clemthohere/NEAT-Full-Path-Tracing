@@ -835,8 +835,14 @@ struct Mirrors
     Pixel m, c;
     float3 rm, rc;
     bool two, apart, free; // whether "c" is there; whether "m" is another than what spreads the light; whether each has its lamps by its own normal
+    float ahead;           // of the other side of something thin: how much a lamp's light keeps its way in it ("straightOn"), else 0
 };
 groupshared uint gsList[256], gsListed, gsZlo, gsZhi;
+float straightOn(float ahead, float eye)
+{
+    float a = ahead * ahead, b = max(1.0 + a + 2.0 * ahead * eye, 1e-4);
+    return (1.0 - 0.9204 * ahead) * (2.0 + (1.0 - a) / (b * sqrt(b))) / 3.0;
+}
 // How much a lamp counts at a place, unseen what stands between: the lamps are
 // chosen by it.
 float weigh(uint i, Pixel s, Mirrors v)
@@ -851,6 +857,7 @@ float weigh(uint i, Pixel s, Mirrors v)
     }
     float w = guess(i, s.p, s.n);
     if (w <= 0.0) return 0.0;
+    if (v.ahead > 0.0) w *= straightOn(v.ahead, dot(normalize(lampNear(i, s.p) - s.p), s.back));
     return w * (INV_PI + 0.3 * min(v.two ? max(shine(i, v.m, v.rm), shine(i, v.c, v.rc)) : shine(i, v.m, v.rm), 1000.0));
 }
 // What the last frames know of the lamps around this tile (OFF_SEEN): the light of
@@ -993,7 +1000,7 @@ struct Place
     bool coat, plant; // (leaves and grass)
     float thin;       // how much light comes through from behind; of cloth with a rule of its own ("throughCloth") 1
     float3 through;   // in which colour; how much of what shines on the front is left then
-    float front;
+    float front, ahead; // ("aheadOf")
     bool coatRay;     // whether what is on top mirrors sharply enough for a ray
     bool velvet;      // whether that is the sheen of cloth
     bool one;         // whether one way does for its light and its mirror
@@ -1024,6 +1031,13 @@ float throughOf(float thin)
     return thin > 0.0 ? 0.75 * e * (e * e + 3.0) : 0.0;
 }
 float frontOf(float thin) { return 1.0 - 0.6 * saturate(thin + thin); }
+// That is what a lamp right behind it gives if it lets light through evenly. What lets more of it through than half sends it on the way it came: seen against the
+// lamp it glows, and from everywhere else it is several times as dark ("straightOn", "eye": the cosine between the way to the lamp and the way to the eye). The
+// title has both so (2561af9577c47289).
+float aheadOf(float thin) { return 0.9 * saturate(thin + thin - 1.0); }
+// Of the light from all around behind it the title takes a third of that, near enough (940c2635dc1312f4: INV_PI of the mean of what is there): a leaf sends on about
+// as much as it throws back. With all of it bushes and trees in the shade shone three to four times too bright.
+#define AROUND_THROUGH INV_PI
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {
@@ -1090,6 +1104,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     bool cloth = o.thin > 0.0 && isCloth(stuff);
     o.through = cloth ? throughCloth(stuff) : throughOf(o.thin);
     o.front = cloth ? 1.0 : frontOf(o.thin);
+    o.ahead = cloth ? 0.0 : aheadOf(o.thin);
     o.plant = o.thin > 0.0 && isPlant(stuff);
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
@@ -1106,6 +1121,7 @@ Mirrors mirrorsOf(Place o, Pixel s, bool behind)
     v.m = s; v.c = o.c;
     v.two = o.coat && !behind; v.apart = o.apart && !behind; v.free = WET && (v.two || v.apart);
     if (v.apart) v.m = o.m;
+    v.ahead = behind ? o.ahead : 0.0;
     v.rm = 2.0 * v.m.nv * v.m.n - v.m.back; v.rc = 2.0 * v.c.nv * v.c.n - v.c.back;
     return v;
 }
@@ -1160,7 +1176,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {
-            light += (other * sqrt(shade) + lampBack) * o.through;
+            light += (other * (AROUND_THROUGH * sqrt(shade)) + lampBack) * o.through;
             lampLit *= o.front;
         }
         gleam = gleam * left + lampSpots;

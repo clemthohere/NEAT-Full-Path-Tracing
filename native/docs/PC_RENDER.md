@@ -1118,7 +1118,11 @@ came from, and a cache of light by place.
   showed the light of its underside in its place. What lets light through is told by the material's kind and a thickness (`matter.hlsl`): leaves and curtains (5, 27),
   lampshades, thin cloth, frosted glass. The light from behind belongs to the surface's own light, by the engine's formula (`throughOf`), and is asked for by a ray
   of its own and at the lamps on the other side. Leaves and curtains had none before. Cloth of kind 19 goes by a rule with a colour of its own: `cloth`
-  (`gather.hlsl`) notes it from the engine's gather, `throughCloth` goes by it.
+  (`gather.hlsl`) notes it from the engine's gather, `throughCloth` goes by it. The formula is that of an evenly lit lamp behind it. Of the light from all around the
+  engine's gather takes a third (`AROUND_THROUGH`): its probes hold the mean of what they see, not that times pi. With three times as much bushes, trees and weeds in
+  the shade shone three to four times as bright as in the engine's own picture at the same exposure, and the walls beside them were right. The reference had the same
+  mistake, so it could not show it. And what lets more than half of a lamp's light through sends it on the way it came (`straightOn`): against the lamp it glows, from
+  everywhere else it is up to eight times as dark as with the even rule.
 - **People** (`path_through` in a scene, `paths-people.txt`). The engine multiplies light and mirror on them by a drawn rim, so that they stand out: bright lines around faces
   and arms, whatever light there is. While ours runs, its light pass finds noughts in the place of that rim (`edges.rs`: nothing is recompiled, and without path tracing all
   is as it was). Its lamps that light nobody but people are left out too, and those that light all but them light them (`set path_alike off` for the engine's
@@ -1395,6 +1399,9 @@ player never meets it. The scene goes on once it has a frame (a new driver or bu
   mirrors, both before the exposure's curve. That is the number to go by. In a picture the curve and the 8 bits take light from a reference that is still
   grainy: a bath tub looked twice too light beside one of 361 frames. A second line says in the same parts what the bound on one ray leaves of all that
   mirrors' rays bring (little: they meet bright things by chance only, and no spot is known there), and how much of what ours mirror is lamps' highlights.
+  Four more take the light that bounces step by step, each beside the reference's: what the rays find and what of it is the sky; what the bound leaves, and what is
+  there once the ways were shared; what is given back, and what the measure of narrow places leaves; the lamps, and what the light cache says of the places that the
+  reference's own first ways meet beside what it finds there itself. The first step that is off is the one to look at.
 - **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
   `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
   ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels.

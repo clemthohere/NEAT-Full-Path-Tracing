@@ -8,7 +8,7 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = 5120 + super::COMPARED * 32;
+pub(super) const BYTES: u64 = 5120 + super::COMPARED * super::COMPARED_SIZE;
 fn every() -> u64 {
     if places().is_some() || super::referred() { 120 } else { 600 }
 }
@@ -211,10 +211,23 @@ fn say(words: &[u32]) {
             off_by = word(half) as f32 / (word(half + 4) as f32 * 256.0),
             "path tracing: the reference"
         );
-        let [light, mirrored, kept] = [[1, 2], [3, 4], [6, 5]].map(|of| compared(&words[5120 / 4..], of));
+        let parts = &words[5120 / 4..];
+        let [light, mirrored, kept, lamps] = [[1, 2], [3, 4], [6, 5], [7, 3]].map(|[a, b]| compared(parts, |p| [p[a], p[b]]));
         tracing::info!(tick = word(0), ?light, ?mirrored, "path tracing: how much of the reference's light ours has (and how much that is), in 8 x 6 parts of the picture");
-        let lamps = compared(&words[5120 / 4..], [7, 3]);
         tracing::info!(tick = word(0), ?kept, ?lamps, "path tracing: what the bound leaves of all that mirrors' rays bring, and how much of what ours mirror is lamps' highlights, in the same parts");
+        // (What bounces is all of the reference's light but the lamps'.)
+        let bounced = |p: &[f64]| (p[2] - p[16]).max(0.0);
+        let [found, sky, bounded, shared] = [[8, 2], [9, 15], [10, 8], [11, 2]].map(|[a, b]| compared(parts, |p| [p[a], if b == 2 { bounced(p) } else { p[b] }]));
+        let [back, narrow, lamps, cells] = [
+            compared(parts, |p| [p[12], bounced(p)]),
+            compared(parts, |p| [p[14], p[11] + p[12]]),
+            compared(parts, |p| [p[13], p[16]]),
+            compared(parts, |p| [p[17], p[18]]),
+        ];
+        tracing::info!(tick = word(0), ?found, ?sky, "path tracing: step by step in the same parts, all of the light that bounces: what our rays find of it, and of the sky that is met at once");
+        tracing::info!(tick = word(0), ?bounded, ?shared, "path tracing: what the bound leaves of what they find; what is there of the reference's when the ways were shared");
+        tracing::info!(tick = word(0), ?back, ?narrow, "path tracing: what is given back; what the measure of narrow places leaves of both");
+        tracing::info!(tick = word(0), ?lamps, ?cells, "path tracing: the lamps; what the light cache says of the light its first ways meet");
     }
     met(words);
 }
@@ -318,12 +331,17 @@ fn of_blue_alone(words: &[u32]) {
 
 /// Row by row how much one sum is of another in each part of the picture, and in brackets a pixel's part of that other, exposed (`OFF_PARTS` of
 /// `shaders/paths/shared.hlsli`: which sum is which).
-fn compared(words: &[u32], [ours, all]: [usize; 2]) -> Vec<String> {
-    let one = |p: &[u32]| match (p[0], p[ours], p[all]) {
-        (0, ..) => "-".to_owned(),
-        (many, a, b) => format!("{:.2} ({:.3})", f64::from(a) / f64::from(b.max(1)), f64::from(b) / 32.0 / f64::from(many)),
+fn compared(words: &[u32], of: impl Fn(&[f64]) -> [f64; 2]) -> Vec<String> {
+    const EACH: usize = super::COMPARED_SIZE as usize / 4;
+    let one = |p: &[u32]| {
+        if p[0] == 0 {
+            return "-".to_owned();
+        }
+        let p: Vec<f64> = p.iter().map(|&n| f64::from(n)).collect();
+        let [ours, all] = of(&p);
+        format!("{:.2} ({:.3})", ours / all.max(1.0), all / 32.0 / p[0])
     };
-    words.chunks_exact(8 * 8).map(|row| row.chunks_exact(8).map(one).collect::<Vec<_>>().join(", ")).collect()
+    words[..super::COMPARED as usize * EACH].chunks_exact(8 * EACH).map(|row| row.chunks_exact(EACH).map(one).collect::<Vec<_>>().join(", ")).collect()
 }
 
 /// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).
