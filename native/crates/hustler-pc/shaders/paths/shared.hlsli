@@ -75,8 +75,9 @@ uint lampMark(uint w12, uint w16, uint w24, uint w28, uint w44)
 // those of vehicles, how much its own shadow in the title's haze takes (8, 0: it has none); from 16 the
 // planes, from the lamp's place.
 #define OFF_CLIP (OFF_FINE + FINE_N * FINE_N * 8u)
-// The light in the haze: a header of 64 bytes (tick, which half is the newest,
-// strength), then twice FOG_X x FOG_Y x FOG_Z cells of 8 bytes, seen from the
+// The light in the haze: a header of 64 bytes (the tick each half was made at; at 8 whether
+// ours counts near by too; at 16 the title's rule for how far its own reaches, two numbers and
+// the tick they were seen at), then twice FOG_X x FOG_Y x FOG_Z cells of 8 bytes, seen from the
 // camera, in steps of distance that grow: light all around, its age.
 #define OFF_FOG (OFF_CLIP + 65536u)
 #define FOG_X 64u
@@ -86,6 +87,15 @@ uint lampMark(uint w12, uint w16, uint w24, uint w28, uint w44)
 #define FOG_NEAR 0.7
 #define FOG_FAR 140.0
 uint fogCell(uint3 c, uint side) { return OFF_FOG + 64u + (side * FOG_CELLS + (c.z * FOG_Y + c.y) * FOG_X + c.x) * 8u; }
+// How much of what walls and streets send into the haze is left to us so far away. The title
+// traces rays for that itself, from 32 x 16 x 64 places before the camera and with path tracing
+// too; only behind those its haze has the sky's light alone. Its own rule for where that begins.
+// (Ours stood there a second time: fog by day was a fifth to a third too light.)
+float oursInHaze(float z, float2 rule)
+{
+    float at = rule.x * log2(rule.y * z + 1.0);
+    return at < 1.0 ? saturate(20.0 * (at - 0.95)) : 1.0;
+}
 // Which of our lamps reach each block of the air around the camera, 32 bytes a
 // block: how many, then up to 31 of them. Bounced light asks only those.
 #define OFF_GRID (OFF_FOG + 64u + FOG_CELLS * 16u)

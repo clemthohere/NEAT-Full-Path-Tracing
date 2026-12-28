@@ -175,6 +175,8 @@ fn say(words: &[u32]) {
         haze_lamps = ?[800, 804, 808].map(|at| word(PATH + at) as f32 / (word(PATH + 812).max(1) as f32 * 4096.0)),
         // (How much more light it sends on than to the sides.)
         haze_forward = real(2216),
+        // (So many metres before the camera walls and streets shine in the haze by the engine's own rays, ours come behind that: "oursInHaze".)
+        haze_theirs = real(2220),
         sky_low = ?[real(PATH + 620), real(PATH + 624)],
         sky_high = ?[real(PATH + 628), real(PATH + 632)],
         materials_without_a_rule = ?numbers(PATH + 1088),

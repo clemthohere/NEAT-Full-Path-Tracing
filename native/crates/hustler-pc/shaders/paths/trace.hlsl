@@ -32,6 +32,7 @@ cbuffer Settings : register(b0)
 #define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
+#define TWICE (tune & 0x10000000u)    // to compare: what walls and streets send into the haze is ours near by too, where the title has it already ("oursInHaze")
 // (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
 // that light all but them.
 #define ALIKE ((tune & 0x9000000u) == 0x9000000u)
@@ -1455,7 +1456,9 @@ void notes()
     dump.Store4(2176u, world.Load4(OFF_CACHE));
     // What the air takes on a level way over 128 m and 1024 m, and how light the haze itself is.
     dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), world.Load(OFF_AIR + 4u)));
-    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), world.Load(OFF_AIR + 12u), 0u));
+    // (With it, so many metres before the camera the title has rays of its own for the light in the haze: "oursInHaze".)
+    float2 theirs = asfloat(world.Load2(OFF_FOG + 16u));
+    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), world.Load(OFF_AIR + 12u), asuint(all(theirs > 0.0) ? (exp2(0.95 / theirs.x) - 1.0) / theirs.y : 0.0)));
     // The numbers of the title's views it goes by, those of its own words among them.
     dump.Store4(2224u, uint4(world.Load(OFF_MOVES), world.Load(OFF_MOVES + 8u), world.Load(OFF_MOVES + 20u), world.Load(OFF_SILH + 16u)));
     dump.Store4(2240u, uint4(world.Load(OFF_WORN), world.Load(OFF_WORN + 8u), world.Load(OFF_WORN + 16u), world.Load(OFF_WORN + 32u)));
