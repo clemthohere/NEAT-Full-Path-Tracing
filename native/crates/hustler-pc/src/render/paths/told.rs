@@ -162,7 +162,7 @@ fn say(words: &[u32]) {
         water = ?[word(PATH + 460), word(PATH + 500)],
         air_near = ?air(2196),
         air_far = ?air(2208),
-        // ("behindHaze": the haze itself; the sky just over the horizon and overhead, each without the haze before it and with it.)
+        // ("behindHaze", "throughHaze": the haze itself; the sky just over the horizon, without the haze before it and as mirrors see it; overhead, and what of its light comes down.)
         haze_light = real(2204),
         sky_low = ?[real(PATH + 620), real(PATH + 624)],
         sky_high = ?[real(PATH + 628), real(PATH + 632)],
