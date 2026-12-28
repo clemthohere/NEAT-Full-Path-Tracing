@@ -176,6 +176,8 @@ fn set_up() -> Result<Option<usize>, String> {
         tracing::warn!("the game runs already, with what is in {}: it is in front now", at.data.display());
         return Ok(None);
     }
+    // (Those may leave no long stretch of low addresses.)
+    render::space::keep_low_addresses();
     // (Others' changes go into the program as it is, before ours.)
     mods::load_mods([own.info.size_of_image, own.info.entry_rva]);
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
