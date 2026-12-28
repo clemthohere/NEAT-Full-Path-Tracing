@@ -61,7 +61,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use larp_game::settings::Target;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIFactory2};
+use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
 use windows::core::Interface;
 
 use crate::d3d::err;
@@ -383,7 +383,8 @@ fn load_and_init() -> Result<(), String> {
     if code != abi::RESULT_OK {
         return Err(format!("slInit failed: {} ({code})", abi::result_name(code)));
     }
-    let luid = default_adapter_luid().ok_or("no graphics adapter")?;
+    // (The one the device is made on, which need not be the first that is plugged in.)
+    let luid = super::card::cards()?.first().ok_or("no graphics adapter")?.1.AdapterLuid;
     let supported = |feature: u32, name: &str| -> Result<(), String> {
         let info = abi::AdapterInfo {
             base: abi::BaseStructure::new(abi::ADAPTER_INFO, 1),
@@ -499,17 +500,6 @@ fn requirements(sl: &Sl, feature: u32) -> String {
         if r.flags & abi::REQUIRES_HARDWARE_SCHEDULING != 0 { ", hardware GPU scheduling" } else { "" },
         if r.flags & abi::REQUIRES_VSYNC_OFF != 0 { ", v-sync off" } else { "" },
     )
-}
-
-/// The adapter the card's device is made on (the first: `D3D12CreateDevice`
-/// with none named), by its LUID.
-fn default_adapter_luid() -> Option<windows::Win32::Foundation::LUID> {
-    // SAFETY: plain DXGI queries.
-    unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
-        let adapter = factory.EnumAdapters1(0).ok()?;
-        Some(adapter.GetDesc1().ok()?.AdapterLuid)
-    }
 }
 
 fn wide(path: &Path) -> Vec<u16> {
