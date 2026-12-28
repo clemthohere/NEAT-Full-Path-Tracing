@@ -1,0 +1,1 @@
+room | name=ours ; name=before off=light picture=raw

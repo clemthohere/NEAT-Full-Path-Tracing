@@ -1,0 +1,498 @@
+// NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+// Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+//
+// The path traced light in a small made-up scene, on Microsoft's software card: the programs of shaders/paths as they are, in the order of render/paths/passes.rs
+// ("Run::light"), with what the engine would have given them made up here. It says how far our light is from the reference's and how much it trembles.
+//   lab.exe PROGRAMS SCENE OUT [key=value ...]       (keys: see "main")
+#include <windows.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <initializer_list>
+#include <map>
+#include <string>
+#include <vector>
+#include "layout.h"
+#ifdef AGILITY
+extern "C" { __declspec(dllexport) extern const UINT D3D12SDKVersion = AGILITY; }
+extern "C" { __declspec(dllexport) extern const char* D3D12SDKPath = ".\\D3D12\\"; }
+#endif
+using std::string; using std::vector;
+typedef uint32_t u32; typedef uint64_t u64;
+static void must(HRESULT hr, const char* what) { if (FAILED(hr)) { printf("FAILED %s: %08lx\n", what, (unsigned long)hr); fflush(stdout); ExitProcess(2); } }
+#define MUST(x) must(x, #x)
+
+// ------------------------------------------------------------- numbers
+struct V { float x, y, z; };
+static V operator+(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+static V operator-(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+static V operator*(V a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+static V operator*(V a, V b) { return {a.x * b.x, a.y * b.y, a.z * b.z}; }
+static float dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+static V cross(V a, V b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+static V norm(V a) { return a * (1.0f / sqrtf(dot(a, a))); }
+static float lum(V a) { return dot(a, {0.2126f, 0.7152f, 0.0722f}); }
+static u32 bits(float f) { u32 u; memcpy(&u, &f, 4); return u; }
+static float real(u32 u) { float f; memcpy(&f, &u, 4); return f; }
+static u32 half(float f)
+{
+    u32 b = bits(f), s = (b >> 16) & 0x8000; int e = int((b >> 23) & 255) - 112; u32 m = b & 0x7fffff;
+    if (e <= 0) { if (e < -10) return s; m |= 0x800000; return s | (m >> (14 - e)); }
+    if (e >= 31) return s | 0x7bff;
+    return s | (e << 10) | (m >> 13);
+}
+static float unhalf(u32 h)
+{
+    u32 s = (h & 0x8000) << 16, e = (h >> 10) & 31, m = h & 1023;
+    if (e == 0) { float f = float(m) / 16777216.0f; return s ? -f : f; }
+    return real(s | ((e + 112) << 23) | (m << 13));
+}
+static float sat(float v) { return std::min(std::max(v, 0.0f), 1.0f); }
+static void oct(V n, float& x, float& y)
+{
+    n = n * (1.0f / (fabsf(n.x) + fabsf(n.y) + fabsf(n.z)));
+    x = n.x; y = n.y;
+    if (n.z < 0) { x = (1 - fabsf(n.y)) * (n.x >= 0 ? 1.f : -1.f); y = (1 - fabsf(n.x)) * (n.y >= 0 ? 1.f : -1.f); }
+}
+static V unoct(float u, float v)
+{
+    float x = u * 2 - 1, y = v * 2 - 1, z = 1 - fabsf(x) - fabsf(y), t = sat(-z);
+    x += x >= 0 ? -t : t; y += y >= 0 ? -t : t;
+    return norm({x, y, z});
+}
+static u32 packNormal(V n) { float x, y; oct(n, x, y); return u32(roundf(sat(x * .5f + .5f) * 65535)) | u32(roundf(sat(y * .5f + .5f) * 65535)) << 16; }
+static u32 pack9(V c)
+{
+    c = {std::min(std::max(c.x, 0.f), 65000.f), std::min(std::max(c.y, 0.f), 65000.f), std::min(std::max(c.z, 0.f), 65000.f)};
+    float m = std::max(1.52587891e-05f, std::max(c.x, std::max(c.y, c.z)));
+    u32 e = (bits(m) + 125845504u) & 2139095040u; float b = real(e);
+    return ((e << 4) + 268435456u) | (bits(b + c.z) << 18) | ((bits(b + c.y) & 511u) << 9) | (bits(b + c.x) & 511u);
+}
+
+// ------------------------------------------------------------- the scene
+enum { SEEN = 1, MET = 2 }; // in the picture, in the rays' scene
+struct Box { V lo, hi, colour; float rough, mirror; int where; };
+struct Light { V at, rgb; float size, radius; };
+struct Scene
+{
+    vector<Box> boxes; vector<Light> lights;
+    V eye, look; float fov = 65;
+    V sun = {0, 0, 1}, sunny = {0, 0, 0}, high = {0, 0, 0}, low = {0, 0, 0};
+    float exposure = 1;
+};
+static void wallWithHole(Scene& s, float x0, float x1, float y0, float y1, float z0, float z1, float hy0, float hy1, float hz0, float hz1, V c)
+{
+    s.boxes.push_back({{x0, y0, z0}, {x1, hy0, z1}, c, .8f, 0, 3}); s.boxes.push_back({{x0, hy1, z0}, {x1, y1, z1}, c, .8f, 0, 3});
+    s.boxes.push_back({{x0, hy0, z0}, {x1, hy1, hz0}, c, .8f, 0, 3}); s.boxes.push_back({{x0, hy0, hz1}, {x1, hy1, z1}, c, .8f, 0, 3});
+}
+static Scene sceneOf(const string& name)
+{
+    Scene s;
+    V white = {.62f, .6f, .56f}, red = {.5f, .12f, .08f}, wood = {.3f, .18f, .1f}, green = {.15f, .32f, .14f}, blue = {.1f, .16f, .4f};
+    if (name == "room" || name == "evening" || name == "gap")
+    {
+        // A room with a window, the sun through it; a glossy floor, a mirror, a bed, a cupboard; a lamp in the evening.
+        float t = .2f, lift = name == "gap" ? .012f : 0;
+        s.boxes.push_back({{-t, -t, -t}, {5 + t, 4 + t, 0}, wood, .22f, .04f, 3});
+        s.boxes.push_back({{-t, -t, 2.6f + lift}, {5 + t, 4 + t, 2.6f + t}, white, .9f, 0, name == "gap" ? 2 : 3});
+        if (name == "gap") s.boxes.push_back({{-t, -t, 2.6f}, {5 + t, 4 + t, 2.6f + t}, white, .9f, 0, 1});
+        s.boxes.push_back({{-t, 0, 0}, {0, 4, 2.6f}, white, .8f, 0, 3});
+        s.boxes.push_back({{-t, -t, 0}, {5 + t, 0, 2.6f}, red, .5f, .04f, 3});
+        s.boxes.push_back({{-t, 4, 0}, {5 + t, 4 + t, 2.6f}, white, .8f, 0, 3});
+        wallWithHole(s, 5, 5 + t, 0, 4, 0, 2.6f, 1.3f, 2.7f, .95f, 2.1f, white);
+        s.boxes.push_back({{2.6f, 2.5f, 0}, {4.4f, 4, .55f}, green, .9f, 0, 3});                  // bed
+        s.boxes.push_back({{2.6f, 3.6f, .55f}, {4.3f, 3.95f, .72f}, {.75f, .75f, .72f}, .9f, 0, 3}); // pillow
+        s.boxes.push_back({{0, .4f, 0}, {.6f, 1.5f, 2.0f}, wood, .35f, .04f, 3});                 // cupboard
+        s.boxes.push_back({{1.6f, 0, .9f}, {2.6f, .03f, 2.0f}, {.02f, .02f, .02f}, .02f, .9f, 3}); // mirror
+        s.boxes.push_back({{3.0f, .1f, 0}, {3.5f, .6f, .6f}, blue, .6f, .04f, 3});                // small table
+        s.boxes.push_back({{3.18f, .28f, .6f}, {3.3f, .4f, .62f}, {.8f, .7f, .5f}, .3f, .04f, 3});
+        s.boxes.push_back({{-60, -60, -.6f}, {80, 60, -.35f}, {.3f, .29f, .27f}, .8f, 0, 3});     // ground
+        s.boxes.push_back({{14, -12, -.35f}, {22, 16, 6}, {.55f, .42f, .33f}, .8f, 0, 3});       // the house opposite
+        s.eye = {.75f, 3.3f, 1.55f}; s.look = {3.7f, 1.3f, 1.05f}; s.fov = 78;
+        s.sun = norm({.62f, .12f, .52f}); s.sunny = {9, 8.2f, 7}; s.high = {.35f, .55f, 1.0f}; s.low = {.8f, .85f, .95f}; s.exposure = .8f;
+        if (name == "evening")
+        {
+            s.sunny = {0, 0, 0}; s.high = {.004f, .005f, .009f}; s.low = {.01f, .008f, .009f}; s.exposure = 6;
+            s.lights.push_back({{3.24f, .34f, .92f}, {60, 38, 18}, .04f, 12});
+            s.lights.push_back({{9.0f, 3.0f, 4.2f}, {240, 170, 90}, .08f, 30});
+        }
+    }
+    else // "street": outside by day, or by night with wet ground
+    {
+        bool night = name == "night";
+        s.boxes.push_back({{-80, -80, -.3f}, {80, 80, 0}, {.12f, .12f, .12f}, night ? .16f : .85f, night ? .04f : 0.f, 3});
+        s.boxes.push_back({{-80, 4, 0}, {80, 7, .14f}, {.35f, .34f, .32f}, night ? .3f : .85f, night ? .04f : 0.f, 3});
+        s.boxes.push_back({{-20, 7, 0}, {2, 18, 7}, {.55f, .4f, .3f}, .8f, 0, 3});
+        s.boxes.push_back({{5, 7, 0}, {24, 18, 5}, {.6f, .58f, .52f}, .8f, 0, 3});
+        s.boxes.push_back({{-20, -16, 0}, {24, -8, 6}, {.4f, .18f, .13f}, .8f, 0, 3});
+        s.boxes.push_back({{-2.5f, 6.2f, 2.6f}, {1.5f, 7, 2.72f}, green, .8f, 0, 3});            // awning
+        s.boxes.push_back({{6, 1.4f, .3f}, {10.2f, 3.2f, 1.0f}, blue, .2f, .05f, 3});            // a car
+        s.boxes.push_back({{7, 1.5f, 1.0f}, {9.2f, 3.1f, 1.5f}, {.05f, .05f, .05f}, .1f, .05f, 3});
+        for (float x : {6.3f, 9.2f}) for (float y : {1.42f, 3.0f}) s.boxes.push_back({{x, y, 0}, {x + .65f, y + .18f, .65f}, {.03f, .03f, .03f}, .8f, 0, 3});
+        s.boxes.push_back({{3.4f, 4.4f, .14f}, {3.55f, 4.55f, 4.2f}, {.2f, .2f, .2f}, .5f, .04f, 3}); // lamp post
+        s.boxes.push_back({{1.5f, 6.0f, .14f}, {2.1f, 6.6f, 1.2f}, {.2f, .3f, .25f}, .6f, .04f, 3});  // bin
+        s.eye = {-3.5f, -1.5f, 1.65f}; s.look = {5, 4.2f, 1.3f}; s.fov = 70;
+        s.sun = norm({-.45f, -.55f, .62f}); s.sunny = {9, 8.4f, 7.4f}; s.high = {.3f, .5f, .95f}; s.low = {.75f, .85f, 1.0f}; s.exposure = .3f;
+        if (night)
+        {
+            s.sunny = {0, 0, 0}; s.high = {.002f, .003f, .006f}; s.low = {.006f, .005f, .006f}; s.exposure = 5;
+            s.lights.push_back({{3.48f, 3.9f, 4.1f}, {900, 520, 200}, .1f, 40});
+            s.lights.push_back({{-.5f, 6.6f, 2.4f}, {120, 130, 150}, .05f, 15});
+            s.lights.push_back({{16, 6.0f, 3.6f}, {500, 460, 400}, .1f, 40});
+            s.lights.push_back({{6.0f, 2.3f, .7f}, {300, 280, 240}, .06f, 25});
+        }
+    }
+    return s;
+}
+struct Seen { int box = -1; float t = 1e30f; V n = {0, 0, 0}; };
+static Seen cast(const Scene& s, V o, V d, int whom, float from = 0)
+{
+    Seen best;
+    for (size_t i = 0; i < s.boxes.size(); i++)
+    {
+        const Box& b = s.boxes[i];
+        if (!(b.where & whom)) continue;
+        float t0 = -1e30f, t1 = 1e30f; int axis = 0;
+        const float *lo = &b.lo.x, *hi = &b.hi.x, *p = &o.x, *w = &d.x; bool out = false;
+        for (int k = 0; k < 3; k++)
+        {
+            if (fabsf(w[k]) < 1e-12f) { if (p[k] < lo[k] || p[k] > hi[k]) out = true; continue; }
+            float a = (lo[k] - p[k]) / w[k], c = (hi[k] - p[k]) / w[k]; if (a > c) std::swap(a, c);
+            if (a > t0) { t0 = a; axis = k; } t1 = std::min(t1, c);
+        }
+        if (out || t0 > t1 || t0 <= from || t0 >= best.t) continue;
+        best.box = int(i); best.t = t0; float n[3] = {0, 0, 0}; n[axis] = w[axis] > 0 ? -1.f : 1.f; best.n = {n[0], n[1], n[2]};
+    }
+    return best;
+}
+
+// ------------------------------------------------------------- the card
+static ID3D12Device5* dev; static ID3D12CommandQueue* queue; static ID3D12CommandAllocator* pool_; static ID3D12GraphicsCommandList4* list; static ID3D12Fence* fence; static u64 fenced;
+static ID3D12Resource* buffer(u64 bytes, D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON)
+{
+    D3D12_HEAP_PROPERTIES h = {}; h.Type = heap;
+    D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER; d.Width = bytes; d.Height = 1; d.DepthOrArraySize = 1; d.MipLevels = 1; d.SampleDesc.Count = 1; d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; d.Flags = flags;
+    if (heap == D3D12_HEAP_TYPE_UPLOAD) state = D3D12_RESOURCE_STATE_GENERIC_READ;
+    if (heap == D3D12_HEAP_TYPE_READBACK) state = D3D12_RESOURCE_STATE_COPY_DEST;
+    ID3D12Resource* r = nullptr; MUST(dev->CreateCommittedResource(&h, D3D12_HEAP_FLAG_NONE, &d, state, nullptr, IID_PPV_ARGS(&r))); return r;
+}
+static ID3D12Resource* own(u64 bytes) { return buffer(bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS); }
+static ID3D12Resource* filled(const void* p, u64 bytes) { ID3D12Resource* r = buffer(std::max<u64>(bytes, 256), D3D12_HEAP_TYPE_UPLOAD); void* m; MUST(r->Map(0, nullptr, &m)); memcpy(m, p, bytes); r->Unmap(0, nullptr); return r; }
+static void begin() { MUST(pool_->Reset()); MUST(list->Reset(pool_, nullptr)); }
+static void run()
+{
+    MUST(list->Close()); ID3D12CommandList* l = list; queue->ExecuteCommandLists(1, &l); MUST(queue->Signal(fence, ++fenced));
+    HANDLE e = CreateEventA(nullptr, FALSE, FALSE, nullptr); fence->SetEventOnCompletion(fenced, e); WaitForSingleObject(e, INFINITE); CloseHandle(e);
+    must(dev->GetDeviceRemovedReason(), "the card is there");
+}
+static void done() { D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV; list->ResourceBarrier(1, &b); }
+static void turn(ID3D12Resource* r, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) { D3D12_RESOURCE_BARRIER b = {}; b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition = {r, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, from, to}; list->ResourceBarrier(1, &b); }
+static vector<char> file(const string& path) { FILE* f = fopen(path.c_str(), "rb"); if (!f) { printf("FAILED no %s\n", path.c_str()); ExitProcess(2); } vector<char> v; char b[65536]; size_t n; while ((n = fread(b, 1, sizeof b, f)) > 0) v.insert(v.end(), b, b + n); fclose(f); return v; }
+
+static ID3D12Resource* structure(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS& in)
+{
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {}; dev->GetRaytracingAccelerationStructurePrebuildInfo(&in, &info);
+    ID3D12Resource* to = buffer(info.ResultDataMaxSizeInBytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+    ID3D12Resource* scratch = own(std::max<u64>(info.ScratchDataSizeInBytes, 256));
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d = {}; d.Inputs = in; d.DestAccelerationStructureData = to->GetGPUVirtualAddress(); d.ScratchAccelerationStructureData = scratch->GetGPUVirtualAddress();
+    begin(); list->BuildRaytracingAccelerationStructure(&d, 0, nullptr); done(); run(); scratch->Release();
+    return to;
+}
+
+int main(int argc, char** argv)
+{
+    setvbuf(stdout, nullptr, _IOLBF, 4096);
+    if (argc < 4) return 1;
+    string programs = argv[1], which = argv[2], out = argv[3];
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}};
+    for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
+    auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
+    const u32 W = num("w"), H = num("h"), N = W * H;
+    const std::map<string, u32> parts = {{"misty", 1}, {"half", 2}, {"shown", 8}, {"signs", 64}, {"glossy", 128}, {"glints", 1u << 13}, {"light", 1u << 15}, {"cover", 1u << 21}, {"through", 1u << 24}, {"alike", 1u << 27}, {"glitter", 1u << 29}, {"wet", 1u << 30}};
+    u32 tune = 1 | 8 | 64 | 128 | 16u << 8 | 1u << 13 | 1u << 15 | 1u << 27 | 1u << 29 | 1u << 30;
+    for (auto& p : parts) { if (("," + keys["off"] + ",").find("," + p.first + ",") != string::npos) tune &= ~p.second; if (("," + keys["on"] + ",").find("," + p.first + ",") != string::npos) tune |= p.second; }
+
+    IDXGIFactory4* factory; MUST(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
+    IDXGIAdapter1* card; MUST(factory->EnumWarpAdapter(IID_PPV_ARGS(&card)));
+    if (keys.count("debug")) { ID3D12Debug* g; if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&g)))) g->EnableDebugLayer(); }
+    MUST(D3D12CreateDevice(card, D3D_FEATURE_LEVEL_12_1, IID_PPV_ARGS(&dev)));
+    D3D12_COMMAND_QUEUE_DESC qd = {}; qd.Flags = D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT; MUST(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)));
+    MUST(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&pool_))); MUST(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, pool_, nullptr, IID_PPV_ARGS(&list))); MUST(list->Close());
+    MUST(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+
+    // The programs.
+    vector<char> first = file(programs + "/settings.dxil");
+    ID3D12RootSignature* root; MUST(dev->CreateRootSignature(0, first.data(), first.size(), IID_PPV_ARGS(&root)));
+    std::map<string, ID3D12PipelineState*> states;
+    u64 t0 = GetTickCount64();
+    for (const char* n : {"settings", "ready", "lent", "hints", "signs", "signsNear", "grid", "cellsFind", "cellsAim", "cellsSettle", "tally", "tallyMore", "starts", "aim", "shoot", "shade", "shadeHeavy", "leafSun", "goOn", "settle", "choose", "look", "mix", "evenFind", "even", "truth"})
+    {
+        vector<char> code = file(programs + "/" + n + ".dxil");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root; d.CS = {code.data(), code.size()};
+        u64 b = GetTickCount64(); must(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&states[n])), n);
+        if (GetTickCount64() - b > 5000) printf("%s took %llu ms\n", n, GetTickCount64() - b);
+    }
+    printf("programs: %.1f s\n", (GetTickCount64() - t0) / 1000.0);
+    D3D12_INDIRECT_ARGUMENT_DESC arg = {}; arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH; D3D12_COMMAND_SIGNATURE_DESC sd = {}; sd.ByteStride = 12; sd.NumArgumentDescs = 1; sd.pArgumentDescs = &arg;
+    ID3D12CommandSignature* indirect; MUST(dev->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(&indirect)));
+
+    // The scene: a structure for each box, in the camera's place.
+    Scene s = sceneOf(which);
+    V fwd = norm(s.look - s.eye), right = norm(cross(fwd, {0, 0, 1})), up = cross(right, fwd);
+    float tanx = tanf(s.fov * .5f * 3.14159265f / 180), tany = tanx * float(H) / float(W);
+    vector<D3D12_RAYTRACING_INSTANCE_DESC> things; vector<u32> pool, offsets, records;
+    vector<ID3D12Resource*> kept;
+    for (size_t i = 0; i < s.boxes.size(); i++)
+    {
+        const Box& b = s.boxes[i];
+        vector<V> at; vector<u32> facing;
+        for (int k = 0; k < 3; k++) for (int side = 0; side < 2; side++)
+        {
+            const float *lo = &b.lo.x, *hi = &b.hi.x; float c[4][3], n[3] = {0, 0, 0}; n[k] = side ? 1.f : -1.f;
+            int u = (k + 1) % 3, v = (k + 2) % 3;
+            for (int q = 0; q < 4; q++) { c[q][k] = side ? hi[k] : lo[k]; c[q][u] = (q & 1) ? hi[u] : lo[u]; c[q][v] = (q & 2) ? hi[v] : lo[v]; }
+            V p[4]; for (int q = 0; q < 4; q++) p[q] = {c[q][0], c[q][1], c[q][2]};
+            V m = {n[0], n[1], n[2]};
+            for (auto tri : {std::initializer_list<int>{0, 1, 2}, std::initializer_list<int>{1, 3, 2}})
+            {
+                const int* j = tri.begin(); V x = p[j[0]], y = p[j[1]], z = p[j[2]];
+                if (dot(cross(y - x, z - x), m) < 0) std::swap(y, z);
+                at.push_back(x); at.push_back(y); at.push_back(z);
+                float ox, oy; oct(m, ox, oy); facing.push_back(u32(uint16_t(int16_t(roundf(ox * 32767)))) | u32(uint16_t(int16_t(roundf(oy * 32767)))) << 16);
+            }
+        }
+        if (b.where & MET)
+        {
+            ID3D12Resource* corners = filled(at.data(), at.size() * 12);
+            D3D12_RAYTRACING_GEOMETRY_DESC g = {}; g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES; g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT; g.Triangles.VertexCount = UINT(at.size()); g.Triangles.VertexBuffer = {corners->GetGPUVirtualAddress(), 12};
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {}; in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL; in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE; in.NumDescs = 1; in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; in.pGeometryDescs = &g;
+            ID3D12Resource* body = structure(in); kept.push_back(body);
+            D3D12_RAYTRACING_INSTANCE_DESC t = {}; t.Transform[0][0] = t.Transform[1][1] = t.Transform[2][2] = 1; t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z;
+            t.InstanceID = UINT(i << 10); t.InstanceMask = 255; t.InstanceContributionToHitGroupIndex = UINT(i); t.AccelerationStructure = body->GetGPUVirtualAddress();
+            things.push_back(t); offsets.push_back(u32(pool.size() * 4));
+        }
+        pool.push_back(1); pool.push_back(0); pool.push_back(u32(facing.size())); pool.insert(pool.end(), facing.begin(), facing.end());
+        // Its record: a plain thing (family 0) of one colour, a picture of one pixel.
+        u32 r[29] = {}; r[0] = 5u << 22; r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
+    }
+    records.resize(records.size() + 29 * 32); // (some programs look at the first few whatever there is)
+    ID3D12Resource* named = filled(things.data(), things.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS tin = {}; tin.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL; tin.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE; tin.NumDescs = UINT(things.size()); tin.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; tin.InstanceDescs = named->GetGPUVirtualAddress();
+    ID3D12Resource* scene = structure(tin);
+    auto given = [&](const void* p, u64 bytes) { ID3D12Resource *from = filled(p, bytes), *to = own(std::max<u64>(bytes, 256)); begin(); list->CopyBufferRegion(to, 0, from, 0, bytes); run(); from->Release(); return to; };
+    ID3D12Resource *poolBuf = given(pool.data(), pool.size() * 4), *offsetBuf = given(offsets.data(), offsets.size() * 4), *recordBuf = given(records.data(), records.size() * 4);
+
+    // The views, and what each of them is.
+    const u32 SLOTS = 1000000; vector<u32> kinds(SLOTS, 0);
+    D3D12_DESCRIPTOR_HEAP_DESC hd = {}; hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; hd.NumDescriptors = SLOTS; hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    ID3D12DescriptorHeap* heap; MUST(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)));
+    u32 step = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto slot = [&](u32 i) { D3D12_CPU_DESCRIPTOR_HANDLE h = heap->GetCPUDescriptorHandleForHeapStart(); h.ptr += SIZE_T(i) * step; return h; };
+    auto raw = [&](u32 i, ID3D12Resource* r, u64 bytes) { D3D12_SHADER_RESOURCE_VIEW_DESC v = {}; v.Format = DXGI_FORMAT_R32_TYPELESS; v.ViewDimension = D3D12_SRV_DIMENSION_BUFFER; v.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; v.Buffer.NumElements = UINT(bytes / 4); v.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW; dev->CreateShaderResourceView(r, &v, slot(i)); };
+    D3D12_SHADER_RESOURCE_VIEW_DESC none = {}; none.Format = DXGI_FORMAT_R8G8B8A8_UNORM; none.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D; none.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; none.Texture2D.MipLevels = 1;
+    for (u32 i = 0; i < 1024; i++) dev->CreateShaderResourceView(nullptr, &none, slot(i));
+    for (u32 i = 606780; i < 606783; i++) dev->CreateShaderResourceView(nullptr, &none, slot(i));
+    for (u32 i = 606783; i < 606800; i++) raw(i, nullptr, 256);
+    const u32 RECORDS = 100; raw(RECORDS, recordBuf, records.size() * 4); kinds[RECORDS] = 1u << 8;
+    for (size_t i = 0; i < s.boxes.size(); i++)
+    {
+        D3D12_HEAP_PROPERTIES h = {}; h.Type = D3D12_HEAP_TYPE_DEFAULT; D3D12_RESOURCE_DESC d = {}; d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; d.Width = d.Height = 1; d.DepthOrArraySize = 1; d.MipLevels = 1; d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; d.SampleDesc.Count = 1;
+        ID3D12Resource* t; MUST(dev->CreateCommittedResource(&h, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&t)));
+        float px[4] = {s.boxes[i].colour.x, s.boxes[i].colour.y, s.boxes[i].colour.z, 1}; ID3D12Resource* from = filled(px, 16);
+        D3D12_TEXTURE_COPY_LOCATION a = {}, b = {}; a.pResource = t; a.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; b.pResource = from; b.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT; b.PlacedFootprint.Footprint = {DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 1, 1, 256};
+        begin(); list->CopyTextureRegion(&a, 0, 0, 0, &b, nullptr); turn(t, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE); run();
+        D3D12_SHADER_RESOURCE_VIEW_DESC v = none; v.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; dev->CreateShaderResourceView(t, &v, slot(200 + u32(i))); kinds[200 + i] = 4u << 8;
+    }
+    ID3D12Resource* kindBuf = given(kinds.data(), kinds.size() * 4);
+
+    ID3D12Resource *world = own(u64(OFF_END)), *orders = own(65536), *sums = own(256 + u64(PIXELS) * 72);
+    ID3D12Resource *upload = buffer(16u << 20, D3D12_HEAP_TYPE_UPLOAD), *back = buffer(16u << 20, D3D12_HEAP_TYPE_READBACK);
+    char* up_; MUST(upload->Map(0, nullptr, (void**)&up_)); u64 used = 0;
+    auto put = [&](u64 at, const void* p, u64 bytes) { memcpy(up_ + used, p, bytes); list->CopyBufferRegion(world, at, upload, used, bytes); used += (bytes + 15) & ~15ull; };
+    auto words = [&](u64 at, std::initializer_list<u32> w) { put(at, w.begin(), w.size() * 4); };
+
+    // What the picture shows: its surfaces, and the sun on them.
+    vector<u32> face(N * 4, 0); vector<int> what(N, -1); vector<float> deep(N, 0); vector<V> sunny(N, V{0, 0, 0});
+    float jx = 0, jy = 0; V zaxis = fwd;
+    auto look = [&]() {
+        zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
+        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+        {
+            float nx = (x + .5f) / W * 2 - 1, ny = 1 - (y + .5f) / H * 2; u32 i = y * W + x;
+            V d = right * (nx * tanx) + up * (ny * tany) + zaxis; Seen h = cast(s, s.eye, d, SEEN);
+            what[i] = h.box; deep[i] = h.box < 0 ? 0 : h.t; sunny[i] = {0, 0, 0};
+            face[i * 4] = face[i * 4 + 1] = face[i * 4 + 2] = face[i * 4 + 3] = 0;
+            if (h.box < 0) continue;
+            face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
+            float nl = dot(h.n, s.sun);
+            if (nl > 0 && lum(s.sunny) > 0 && cast(s, s.eye + d * h.t + h.n * 1e-3f, s.sun, MET).box < 0) sunny[i] = s.sunny * (nl / 3.14159265f);
+        }
+    };
+    look();
+    // The sky, twice.
+    auto sky = [&](V d) { float t = sqrtf(sat(d.z)); return s.low * (1 - t) + s.high * t; };
+    {
+        begin(); used = 0;
+        for (u32 side : {32u, 256u})
+        {
+            vector<u32> v(side * side * 2);
+            for (u32 y = 0; y < side; y++) for (u32 x = 0; x < side; x++) { V d = unoct((x + .5f) / side, (y + .5f) / side); d.z = std::max(d.z, .004f); V c = sky(norm(d)); v[(y * side + x) * 2] = half(c.x) | half(c.y) << 16; v[(y * side + x) * 2 + 1] = half(c.z); }
+            put(side == 32 ? OFF_SKY : OFF_FINE, v.data(), v.size() * 4);
+        }
+        for (u32 i = 0; i < s.lights.size(); i++)
+        {
+            const Light& l = s.lights[i]; V at = l.at - s.eye; float r2 = l.size * l.size;
+            // (Its light where it is is "rgb" times its size squared over the distance's: "rgb" here is what falls a metre away.)
+            V rgb = l.rgb * (1 / r2 / 20);
+            words(OFF_LAMP + i * LAMP_SIZE, {bits(at.x), bits(at.y), bits(at.z), bits(1 / (l.radius * l.radius)), bits(rgb.x), bits(rgb.y), bits(rgb.z), 0, bits(0), bits(0), bits(-1), bits(r2), bits(1), 0, 0, 0, half(l.size), 0, i, (0x1234567u * (i + 1)) & ~3u, bits(1), 0, 0, bits(lum(rgb) * r2)});
+            words(OFF_CLIP + i * 256u, {half(1) << 16, bits(1 / (lum(rgb) * r2)), half(l.size), 0});
+            words(OFF_CLIP + i * 256u + 208u, {30u});
+        }
+        run();
+    }
+    auto frame = [&](u32 tick, bool faces) {
+        begin(); used = 0;
+        words(0, {tick, MAGIC, bits(1000), 0, W, H, 0, bits(s.exposure), RECORDS, 0, tick, 0});
+        bool sun = lum(s.sunny) > 0;
+        words(48, {bits(s.sun.x), bits(s.sun.y), bits(s.sun.z), sun ? 1u : 0u, bits(s.sunny.x), bits(s.sunny.y), bits(s.sunny.z), u32(s.lights.size()), bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), tick, tick, 0, 0, 0});
+        V x = right * tanx, y = up * tany;
+        words(OFF_CAM + (tick & 1) * 96, {bits(x.x), bits(x.y), bits(x.z), bits(s.exposure), bits(y.x), bits(y.y), bits(y.z), 0, bits(zaxis.x), bits(zaxis.y), bits(zaxis.z), 0, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 0});
+        words(984, {0, 0}); words(OFF_GRID_OF, {tick});
+        if (faces) put(OFF_FG, face.data(), face.size() * 4);
+        run();
+    };
+    auto bind = [&](const u32* w) {
+        ID3D12DescriptorHeap* h = heap; list->SetDescriptorHeaps(1, &h); list->SetComputeRootSignature(root); list->SetComputeRoot32BitConstants(0, 8, w, 0);
+        u64 as = scene->GetGPUVirtualAddress(), off = offsetBuf->GetGPUVirtualAddress();
+        list->SetComputeRootUnorderedAccessView(1, world->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(2, off); list->SetComputeRootUnorderedAccessView(3, poolBuf->GetGPUVirtualAddress()); list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress());
+        list->SetComputeRootShaderResourceView(5, as); list->SetComputeRootShaderResourceView(6, kindBuf->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(7, as); list->SetComputeRootUnorderedAccessView(8, off); list->SetComputeRootShaderResourceView(9, as);
+    };
+    std::map<string, double> times;
+    auto go = [&](const char* name, u32 x, u32 y, u32 z) { list->SetPipelineState(states[name]); list->Dispatch(x, y, z); done(); };
+    // (Each alone on the card if they are timed.)
+    const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
+    bool timed = false;
+    auto light = [&]() {
+        LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); const char* last = nullptr;
+        auto next = [&](const char* name) { if (!timed) return; run(); QueryPerformanceCounter(&b); if (last) times[last] += double(b.QuadPart - a.QuadPart) / f.QuadPart; last = name; QueryPerformanceCounter(&a); begin(); bind(mode); };
+        auto one = [&](const char* name, u32 x, u32 y, u32 z) { next(name); go(name, x, y, z); };
+        auto counted = [&](const char* name, u32 at) { next(name); turn(orders, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); list->SetPipelineState(states[name]); list->ExecuteIndirect(indirect, 1, orders, at, nullptr, 0); turn(orders, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON); done(); };
+        u32 gx = (W + 7) / 8, gy = (H + 7) / 8;
+        begin(); bind(mode);
+        one("settings", 1, 1, 1); one("ready", 1, 1, 1); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
+        one("cellsAim", 64, TODO_MAX / 64 / 64, 1); one("aim", gx, gy, 1);
+        one("tally", 1, 1, 1); counted("shoot", 0); counted("shade", 48); one("tallyMore", 1, 1, 1); counted("goOn", 32); counted("shadeHeavy", 64); one("tallyMore", 1, 1, 1); counted("goOn", 32); counted("leafSun", 16);
+        one("cellsSettle", 64, TODO_MAX / 64 / 64, 1); one("settle", gx, gy, 1);
+        if (tune & 64) one("signs", SPOTS / 64, 1, 1);
+        one("choose", gx, gy, 1);
+        if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
+        one("look", gx, gy, 1); one("mix", gx, gy, 1); one("evenFind", gx, gy, 1); one("even", gx, gy, 1);
+        next("end"); run();
+    };
+    char* had; MUST(back->Map(0, nullptr, (void**)&had));
+    auto fetch = [&](vector<V>& lit, vector<V>& gleam) {
+        begin(); list->CopyBufferRegion(back, 0, world, OFF_LIGHT, N * 8); list->CopyBufferRegion(back, N * 8, world, OFF_GLOW, N * 8); list->CopyBufferRegion(back, N * 16, world, OFF_SHOWN + 92u, 4); list->CopyBufferRegion(back, N * 16 + 16, world, OFF_RAYS, 64); list->CopyBufferRegion(back, N * 16 + 96, world, OFF_WRONG, 128); run();
+        const u32* u = (const u32*)had; lit.resize(N); gleam.resize(N);
+        for (u32 i = 0; i < N; i++) { lit[i] = {unhalf(u[i * 2] & 65535), unhalf(u[i * 2] >> 16), unhalf(u[i * 2 + 1] & 65535)}; gleam[i] = {unhalf(u[(N + i) * 2] & 65535), unhalf(u[(N + i) * 2] >> 16), unhalf(u[(N + i) * 2 + 1] & 65535)}; }
+        return u + N * 4;
+    };
+    auto pictureOf = [&](const vector<V>& lit, const vector<V>& gleam) {
+        vector<V> p(N, V{0, 0, 0});
+        for (u32 i = 0; i < N; i++)
+        {
+            if (what[i] < 0) { u32 x = i % W, y = i / W; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis; p[i] = sky(norm(d)) * s.exposure; continue; }
+            const Box& b = s.boxes[what[i]]; p[i] = b.colour * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror;
+        }
+        return p;
+    };
+    auto save = [&](const string& name, const vector<V>& p, float gain) {
+        FILE* f = fopen((out + "/" + name + ".ppm").c_str(), "wb"); fprintf(f, "P6 %u %u 255\n", W, H);
+        for (V c : p) for (float v : {c.x, c.y, c.z}) { v = std::max(v * gain, 0.f); v = v / (1 + .4f * v); fputc(int(sat(powf(v, 1 / 2.2f)) * 255 + .5f), f); }
+        fclose(f);
+        f = fopen((out + "/" + name + ".bin").c_str(), "wb"); fwrite(p.data(), 12, p.size(), f); fclose(f);
+    };
+    // The last picture, for mirrors and light: as clean as if a denoiser had made it (a running mean), or as it is.
+    vector<V> cleanLit, cleanGleam;
+    auto showed = [&](u32 tick, const vector<V>& lit, const vector<V>& gleam) {
+        if (cleanLit.empty() || keys["picture"] == "raw") { cleanLit = lit; cleanGleam = gleam; }
+        for (u32 i = 0; i < N; i++) { cleanLit[i] = cleanLit[i] + (lit[i] - cleanLit[i]) * .12f; cleanGleam[i] = cleanGleam[i] + (gleam[i] - cleanGleam[i]) * .12f; }
+        vector<V> p = pictureOf(cleanLit, cleanGleam); vector<u32> v(N * 2);
+        for (u32 i = 0; i < N; i++) { bool matte = what[i] >= 0 && s.boxes[what[i]].rough > .5f; v[i * 2] = pack9(p[i]); v[i * 2 + 1] = (bits(deep[i]) & ~1u) | (matte ? 1u : 0u); }
+        V x = right * tanx, y = up * tany;
+        begin(); used = 0;
+        words(OFF_SHOWN, {bits(x.x), bits(x.y), bits(x.z), bits(s.exposure), bits(y.x), bits(y.y), bits(y.z), 0, bits(zaxis.x), bits(zaxis.y), bits(zaxis.z), 0, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 0, 0, tick, 0, 0, W, H, tick});
+        put(OFF_SHOWN + 96u, v.data(), v.size() * 4); run();
+    };
+    auto finite = [](V v) { return std::isfinite(v.x + v.y + v.z); };
+
+    // Ours.
+    u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0); vector<V> before;
+    u32 warm = num("warm"), frames = num("frames"); double answered = 0; t0 = GetTickCount64(); u32 bad = 0;
+    auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
+    for (u32 k = 0; k < warm + frames; k++)
+    {
+        tick++; bool moved = shake(); frame(tick, moved || k == 0);
+        timed = k + 4 >= warm + frames; light();
+        const u32* extra = fetch(lit, gleam);
+        for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
+        showed(tick, lit, gleam);
+        if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
+        if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
+        if (k < warm) continue;
+        answered += extra[0];
+        for (u32 i = 0; i < N; i++)
+        {
+            sumLit[i] = sumLit[i] + lit[i]; sumGleam[i] = sumGleam[i] + gleam[i]; double l = lum(lit[i]), g = lum(gleam[i]); sq[i] += l * l; sqGleam[i] += g * g;
+            if (!before.empty()) { double d = l - lum(before[i]); step2[i] += d * d; }
+        }
+        before = lit;
+    }
+    printf("%u frames %.1f s, by the picture %.0f ways a frame, %u no numbers\n", warm + frames, (GetTickCount64() - t0) / 1000.0, answered / frames, bad);
+    printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
+    for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); }
+
+    // And the reference, if nobody has it yet for this scene.
+    vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}); string kept_ = out + "/" + which + "-truth.bin", keptG = out + "/" + which + "-truthg.bin";
+    if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
+    else
+    {
+        t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
+        jx = jy = 0; if (keys["jitter"] != "0") look();
+        for (u32 k = 0; k < many; k++)
+        {
+            tick++; frame(tick, k == 0);
+            begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
+            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); run();
+        }
+        fetch(truth, truthGleam); save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
+        printf("reference: %u frames %.1f s\n", many, (GetTickCount64() - t0) / 1000.0);
+    }
+    string tag = which + "-" + (keys.count("name") ? keys["name"] : string("ours"));
+    save(tag, pictureOf(sumLit, sumGleam), 1); save(tag + "-one", pictureOf(lit, gleam), 1); save(tag + "-light", sumLit, .35f); save(tag + "-gleam", sumGleam, .35f);
+
+    // How they compare: all of it, each thing, each part of 8 x 6.
+    auto told = [&](const char* name, std::function<bool(u32)> of) {
+        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
+        for (u32 i = 0; i < N; i++)
+        {
+            if (what[i] < 0 || !of(i)) continue;
+            double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i];
+            var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t);
+        }
+        if (!n) return;
+        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
+               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
+    };
+    printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
+    told("all", [](u32) { return true; });
+    for (size_t b = 0; b < s.boxes.size(); b++) { char n[32]; snprintf(n, 32, "thing %zu", b); told(n, [&](u32 i) { return what[i] == int(b); }); }
+    printf("parts:\n"); for (u32 y = 0; y < 6; y++) { for (u32 x = 0; x < 8; x++) { double a = 0, b = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && (i % W) * 8 / W == x && (i / W) * 6 / H == y) { a += lum(sumLit[i]); b += lum(truth[i]); } if (b > 0) printf(" %.2f", a / b); else printf("  -- "); } printf("\n"); }
+    fflush(stdout); ExitProcess(0);
+}

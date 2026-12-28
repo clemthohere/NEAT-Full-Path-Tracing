@@ -1,39 +1,63 @@
 # NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
 # Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 #
-# Path tracing on GitHub's own computers, with Microsoft's software card: a branch for trying things out, not a version.
+# Path tracing on GitHub's own computers, with Microsoft's software card: a branch for trying things out, not a version. (.github/lab)
 name: Path tracing lab
 on:
   push:
-    branches: ['paths-lab']
+    branches: ['paths-lab', 'paths-lab-*']
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: paths-lab
-  cancel-in-progress: true
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
 jobs:
-  probe:
+  build:
     runs-on: windows-2025
-    timeout-minutes: 10
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 15
+    outputs:
+      runs: ${{ steps.runs.outputs.runs }}
     steps:
       - name: Get the source
         run: |
           git init --quiet . && git remote add origin "https://github.com/$GITHUB_REPOSITORY"
-          git config core.autocrlf false && git config core.sparseCheckout true && echo ".github/" > .git/info/sparse-checkout
+          git config core.autocrlf false && git config core.sparseCheckout true && printf '.github/\nnative/crates/hustler-pc/shaders/paths/*.hlsl\nnative/crates/hustler-pc/shaders/paths/*.hlsli\nnative/crates/hustler-pc/shaders/paths/compile.ps1\n' > .git/info/sparse-checkout
           git fetch --quiet --depth 1 --filter=blob:none origin "$GITHUB_SHA" && git checkout --quiet FETCH_HEAD
-      - name: Look
+      - name: Build
+        run: time bash .github/lab/build.sh out
+      - id: runs
+        run: echo "runs=$(grep -v '^#' .github/lab/runs.txt | tr -d '\r' | jq -Rnc '[inputs | select(length > 0)]')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: out
+          retention-days: 1
+  play:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.build.outputs.runs) }}
+    steps:
+      - name: Get the programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n build -D build
+      - name: Play
+        env:
+          RUN: ${{ matrix.run }}
         run: |
-          mkdir -p out/new/D3D12 && cd out
-          vs="$(cygpath -u "$("$(cygpath -u "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath 2>/dev/null || ls -d "/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe")")"
-          printf '@call "%s\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\r\ncl /nologo /EHsc /std:c++20 /Fe:old.exe ..\\.github\\lab\\probe.cpp\r\ncl /nologo /EHsc /std:c++20 /DAGILITY=620 /Fe:new\\new.exe ..\\.github\\lab\\probe.cpp\r\n' "$(cygpath -w "$vs")" > make.bat
-          cmd //c make.bat
-          echo "== what Windows has"; ./old.exe || true
-          curl -sSLo warp.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg
-          curl -sSLo agility.zip https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg
-          ls -la *.zip; 7z x -y -owarp warp.zip > /dev/null; 7z x -y -oagility agility.zip > /dev/null
-          find warp agility -name '*.dll' | head -20
-          cp warp/build/native/bin/x64/d3d10warp.dll new/ && cp agility/build/native/bin/x64/D3D12Core.dll new/D3D12/
-          echo "== the newest software card"; cd new && ./new.exe || true
+          mkdir pictures; scene="${RUN%%|*}"; scene="${scene// /}"
+          echo "${RUN#*|}" | tr ';' '\n' | while read -r args; do echo "== $scene $args"; ./build/new/lab.exe build/programs "$scene" pictures $args < /dev/null || echo "FAILED $?"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-${{ strategy.job-index }}
+          path: pictures
+          retention-days: 3
