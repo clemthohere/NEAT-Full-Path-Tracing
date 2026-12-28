@@ -412,12 +412,12 @@ impl Submission {
                     }
                     // (Without the one before it the textures are not where this one takes them up.)
                     if open.behind != 0 {
-                        return self.give_back(open.number);
+                        return self.waste(open);
                     }
                     // The one before ran, and what goes on from it never came. It is ended before a list that has nothing to do with it.
                     if let Err(why) = self.end_split(g) {
                         tracing::error!("PC renderer: could not end a split: {why}");
-                        return self.give_back(open.number);
+                        return self.waste(open);
                     }
                 }
                 super::dlss::goes(open.name);
@@ -951,7 +951,7 @@ impl Submission {
     /// A list of ours that will not run.
     fn lost(&self, open: Open, how: &AtomicU64) {
         how.fetch_add(1, Relaxed);
-        self.give_back(open.number);
+        self.waste(open);
     }
 
     /// What the engine's list had in it when it began anew.
@@ -1069,6 +1069,7 @@ impl Lists for Submission {
         }
     }
 
+    /// (What it was to bring back for the engine's processor never comes. The next list with its number must not be taken for the one that brings it.)
     fn waste(&self, open: Open) {
         super::rings::wasted(open.number);
         self.give_back(open.number);
