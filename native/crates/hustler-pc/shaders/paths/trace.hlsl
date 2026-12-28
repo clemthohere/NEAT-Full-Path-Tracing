@@ -886,6 +886,7 @@ float3 glow(Hit h, float3 d)
     return 0.0; // left to "shadeHeavy"
 #else
     uint number = recordWord(h.record, 0) >> 22;
+    if (!gKnown && number == 158u) return asfloat(uint3(recordWord(h.record, 28), recordWord(h.record, 32), recordWord(h.record, 36)));
     int row = gKnown ? glowRow(number) : -1;
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
