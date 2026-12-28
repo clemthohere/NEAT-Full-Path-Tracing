@@ -551,7 +551,7 @@ fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<
     texture(device, size, format, D3D12_BARRIER_LAYOUT_COMMON)
 }
 
-fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
+pub(super) fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size[0]),

@@ -682,8 +682,8 @@ impl Views {
         }
     }
 
-    /// A picture of nothing for programs that write it: that goes nowhere. (Two whole numbers in each pixel, which programs take for one of 64 bits.)
-    pub(crate) fn nothing_open(&self, slot: u32) {
+    /// A picture of ours for programs that write it, two whole numbers in each pixel, which programs take for one of 64 bits. None: what is written goes nowhere.
+    pub(crate) fn ours_open(&self, slot: u32, ours: Option<&ID3D12Resource>) {
         self.says(slot, Kind::Nothing, 0, 0, 0, 0);
         self.kind_of[slot as usize].store(D3D12_UAV_DIMENSION_TEXTURE2D.0 as u8, Relaxed);
         let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
@@ -692,8 +692,8 @@ impl Views {
             Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
         };
         for h in [&self.plain, &self.seen] {
-            // SAFETY: a view of nothing in our own heap.
-            unsafe { self.device.CreateUnorderedAccessView(None::<&ID3D12Resource>, None::<&ID3D12Resource>, Some(&desc), h.at(slot)) };
+            // SAFETY: a view in our own heap, of a texture of that format or of nothing.
+            unsafe { self.device.CreateUnorderedAccessView(ours, None::<&ID3D12Resource>, Some(&desc), h.at(slot)) };
         }
     }
 

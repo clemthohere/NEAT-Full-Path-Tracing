@@ -1294,7 +1294,7 @@ pub(super) struct Turn {
 }
 
 impl Turn {
-    fn back(&self) -> Turn {
+    pub(super) fn back(&self) -> Turn {
         Turn {
             resource: self.resource,
             from: self.to,

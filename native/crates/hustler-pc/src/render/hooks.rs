@@ -453,6 +453,10 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
     // SAFETY: the caller's; the list is ours, opened by `aside`, and the textures are at home in it.
     let ran = unsafe {
         r.aside(&textures, |list| {
+            // (Ours stays for some frames after nobody has asked for it.)
+            if let Some(with_rain) = super::drops::motion(list, &input, &vectors) {
+                input.vectors = with_rain.as_raw();
+            }
             evaluated = super::dlss::run(list, &input);
             if let Some(first) = first.as_ref().filter(|_| evaluated.is_ok()) {
                 super::sharpen::record(list, first, &output.resource);
