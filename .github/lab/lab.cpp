@@ -150,7 +150,7 @@ static Scene sceneOf(const string& name)
             float x = 12 + i * 12.5f, z = 3 + (i * 7 % 5) * .9f, side = i & 1 ? 8.97f : -8.99f; V c = i % 3 == 0 ? V{9, 5, 2} : i % 3 == 1 ? V{2, 6, 9} : V{8, 2, 5};
             lit({x, side, z}, {x + 1.2f, side + .02f, z + .5f}, c);
         }
-        s.eye = {-34, -1.5f, 2.6f}; s.look = {40, -1.5f, 3.2f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = 2;
+        s.eye = {6, -1.5f, 2.6f}; s.look = {80, -1.5f, 3.2f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = 2;
     }
     else // "street": outside by day, or by night with wet ground
     {
@@ -242,7 +242,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"by", ".67"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}};
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
     const u32 W = num("w"), H = num("h"), N = W * H;
@@ -462,12 +462,36 @@ int main(int argc, char** argv)
         for (u32 i = 0; i < N; i++) { lit[i] = {unhalf(u[i * 2] & 65535), unhalf(u[i * 2] >> 16), unhalf(u[i * 2 + 1] & 65535)}; gleam[i] = {unhalf(u[(N + i) * 2] & 65535), unhalf(u[(N + i) * 2] >> 16), unhalf(u[(N + i) * 2 + 1] & 65535)}; }
         return u + N * 4;
     };
+    // (What glows by how much of each pixel it covers, as a picture made of many frames has it: a tube thinner than a pixel is no row of dots there.)
+    auto shines = [&]() {
+        vector<V> p(N, V{0, 0, 0}); float one = 4 * tanx * tany / N; V shift = zaxis - fwd;
+        for (const Box& b : s.boxes)
+        {
+            if (!(lum(b.glow) > 0)) continue;
+            V mid = (b.lo + b.hi) * .5f - s.eye; float far_ = std::max(dot(mid, fwd), .1f), px = far_ * 2 * tanx / W;
+            for (int k = 0; k < 3; k++)
+            {
+                const float *lo = &b.lo.x, *hi = &b.hi.x, *o = &s.eye.x; int side = o[k] < lo[k] ? 0 : o[k] > hi[k] ? 1 : 2; if (side == 2) continue;
+                int u = (k + 1) % 3, v = (k + 2) % 3, nu = std::min(200, 2 + int(3 * (hi[u] - lo[u]) / px)), nv = std::min(200, 2 + int(3 * (hi[v] - lo[v]) / px)); float area = (hi[u] - lo[u]) * (hi[v] - lo[v]) / nu / nv;
+                for (int q = 0; q < nu * nv; q++)
+                {
+                    float c[3]; c[k] = side ? hi[k] : lo[k]; c[u] = lo[u] + (hi[u] - lo[u]) * ((q % nu) + .5f) / nu; c[v] = lo[v] + (hi[v] - lo[v]) * ((q / nu) + .5f) / nv;
+                    V to = V{c[0], c[1], c[2]} - s.eye; float z = dot(to, fwd); if (z < .05f) continue;
+                    V at = to * (1 / z) - shift; float x = (dot(at, right) / tanx * .5f + .5f) * W, y = (.5f - dot(at, up) / tany * .5f) * H;
+                    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+                    const float* w = &to.x; if (cast(s, s.eye, to * .9999f, SEEN).t < 1) continue;
+                    p[u32(y) * W + u32(x)] = p[u32(y) * W + u32(x)] + b.glow * (area * fabsf(w[k]) / (z * z * z) / one);
+                }
+            }
+        }
+        for (V& c : p) c = c * s.exposure; return p;
+    };
     auto pictureOf = [&](const vector<V>& lit, const vector<V>& gleam) {
-        vector<V> p(N, V{0, 0, 0});
+        vector<V> p = shines();
         for (u32 i = 0; i < N; i++)
         {
-            if (what[i] < 0) { u32 x = i % W, y = i / W; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis; p[i] = sky(norm(d)) * s.exposure; continue; }
-            const Box& b = s.boxes[what[i]]; p[i] = b.colour * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror + b.glow * s.exposure;
+            if (what[i] < 0) { u32 x = i % W, y = i / W; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis; p[i] = p[i] + sky(norm(d)) * s.exposure; continue; }
+            const Box& b = s.boxes[what[i]]; p[i] = p[i] + b.colour * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror;
         }
         return p;
     };
@@ -526,10 +550,10 @@ int main(int argc, char** argv)
     vector<V> worstOurs, worstTrue; double worstOf = -1;
     // How far that is from it: all in all, and of tiles of 8 x 8 the ones that are much too bright. (In a denoiser's mean lone dots are gone, and patches stay.)
     auto patches = [&](u32 k, const vector<V>& gleam) {
-        vector<V> t = mirrored(); double a = 0, b = 0, m = 0; u32 n = 0, many = 0, all = 0; vector<double> ta, tb;
-        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; q += lum(gleam[i]); w += lum(t[i]); } if (in) { ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
+        vector<V> t = mirrored(); double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0; vector<double> ta, tb;
+        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; else { ca = ca + gleam[i]; cb = cb + t[i]; } q += lum(gleam[i]); w += lum(t[i]); } if (in) { ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
         double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } m = std::max(m, off / mean); }
-        printf("k %u at %.1f: ratio %.3f, patches %u of %u with %.3f of the light, worst %.1f\n", k, s.eye.x, a / std::max(b, 1e-12), many, all, over / std::max(mean * n, 1e-12), m);
+        printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m);
         if (over > worstOf) { worstOf = over; worstOurs = gleam; worstTrue = t; }
     };
 
@@ -537,14 +561,19 @@ int main(int argc, char** argv)
     // Ours.
     u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
     u32 warm = num("warm"), frames = num("frames"); double answered = 0, asked = 0, went = 0, heavy = 0, cellsLit = 0, cellsAsked = 0; t0 = GetTickCount64(); u32 bad = 0;
+    // The camera comes from somewhere and stops at the scene's own place in frame "flies". What it sees in the first frames there against the mean of the last ones, when
+    // all is settled, by tiles of 8 x 8: patches and light that lags behind, which a denoiser leaves, and no lone dots, which it does not.
+    const V goal = s.eye; V from = {0, 0, 0}; sscanf(keys["from"].c_str(), "%f,%f,%f", &from.x, &from.y, &from.z);
+    std::map<u32, std::pair<vector<V>, vector<V>>> arrived;
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
     for (u32 k = 0; k < warm + frames; k++)
     {
-        tick++; flying = k > 0 && k <= num("flies"); if (flying) { s.eye.x += float(atof(keys["by"].c_str())); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
+        tick++; flying = num("flies") && k <= num("flies"); if (flying) { s.eye = goal + from * (1.f - float(k) / num("flies")); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
         timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
+        if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
         if (which == "neon" && k >= 8 && k % 2 == 0) patches(k, gleam);
         if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
         if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
@@ -564,6 +593,18 @@ int main(int argc, char** argv)
     printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
     for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); }
 
+    for (auto& [n, had] : arrived)
+    {
+        double sum[2] = {0, 0}, off[2] = {0, 0}, bias[2] = {0, 0}, far_[2] = {0, 0}; u32 tiles = 0;
+        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8)
+        {
+            double a[2] = {0, 0}, b[2] = {0, 0}; bool in = true; int first_ = what[y * W + x];
+            for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] < 0 || what[i] != first_) in = false; a[0] += lum(had.first[i]) / 64; b[0] += lum(sumLit[i]) / 64; a[1] += lum(had.second[i]) / 64; b[1] += lum(sumGleam[i]) / 64; }
+            if (!in) continue;
+            tiles++; for (int g = 0; g < 2; g++) { sum[g] += b[g]; bias[g] += a[g] - b[g]; double q = (a[g] - b[g]) / (b[g] + 1e-9); off[g] += (a[g] - b[g]) * (a[g] - b[g]); far_[g] += fabs(q) > .5 ? 1 : 0; }
+        }
+        printf("arrived +%u: light %.3f, tiles stray %.3f, %.1f %% of them by half; mirror %.3f, %.3f, %.1f %%\n", n, 1 + bias[0] / sum[0], sqrt(off[0] / tiles) / (sum[0] / tiles), 100 * far_[0] / tiles, 1 + bias[1] / std::max(sum[1], 1e-12), sqrt(off[1] / tiles) / std::max(sum[1] / tiles, 1e-12), 100 * far_[1] / tiles);
+    }
     { double a = 0, g = 0, v = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { double m = lum(sumLit[i]); a += m; g += lum(sumGleam[i]); v += std::max(sq[i] / frames - m * m, 0.0); n++; } printf("light %.4f noise %.3f mirror %.4f\n", a / n, sqrt(v / n) / (a / n), g / n); }
     // And the reference, if nobody has it yet for this scene.
     vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}); string base = keys.count("base") ? which + "-" + keys["base"] : which, kept_ = out + "/" + base + "-truth.bin", keptG = out + "/" + base + "-truthg.bin";
