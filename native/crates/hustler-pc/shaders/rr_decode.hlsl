@@ -34,6 +34,7 @@ cbuffer Constants : register(b0)
     float haze_reach;           // up to so many metres away; 0: it is not bound
     float near_mirrors;         // up to so many metres away what smooth things mirror gets its light from the picture (with_near_light), 0: not
     float quickness;            // without PATHS: how quickly the denoiser is to follow the picture, -1 to 1 (quick_out)
+    float haze_least;           // so much of a surface the guides tell of at the least, however thick the haze is (told_through)
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
@@ -1426,6 +1427,12 @@ float3 let_through(uint2 pixel, float z)
     return saturate(sum);
 }
 
+// The same for what the guides tell of the surface there.
+float3 told_through(float3 through)
+{
+    return lerp(haze_least, 1.0, through);
+}
+
 // The letters of a lit sign and the wires of a lamp are a pixel wide from afar, or less: each picture is shifted by a part of a pixel, and has one part of them or
 // another or none. Told of what is there in each picture, red paint, the sign's grey body and the bright house far behind it by turns, Ray Reconstruction let the
 // letters come and go as fast, for a minute at a time. Their light is their own whatever stands there. So around what glows and is narrow (GLOW_NARROW) all pixels
@@ -1501,7 +1508,7 @@ Beside beside_a_glow(int2 at, float3 ray)
                     weights += w;
                     [branch] if (z > 0.0)
                     {
-                        float3 through = let_through(uint2(q), z), s = specular_in.Load(int3(q, 0)).rgb;
+                        float3 through = told_through(let_through(uint2(q), z)), s = specular_in.Load(int3(q, 0)).rgb;
                         float4 m = mirrors_at(q);
                         float relief = saturate(2.0 * dot(through, 1.0 / 3.0));
                         s *= s;
@@ -1697,10 +1704,11 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     // too, and they turn to what the sky has: told of black glass where there is next to nothing but
     // haze, Ray Reconstruction took the haze for light on that glass and painted dark panes over it.
     // The relief stays until the haze is more than half of what is seen; then it turns to the eye.
-    float relief = saturate(2.0 * dot(through, 1.0 / 3.0));
+    float3 telling = told_through(through);
+    float relief = saturate(2.0 * dot(telling, 1.0 / 3.0));
     float3 facing = lerp(-ray, normal, relief);
     facing = dot(facing, facing) > 1e-4 ? normalize(facing) : normal;
-    float3 told_albedo = lerp((float3)0.5, alb, through), told_specular = specular * through, told_normal = relief < 1.0 ? facing : normal;
+    float3 told_albedo = lerp((float3)0.5, alb, telling), told_specular = specular * telling, told_normal = relief < 1.0 ? facing : normal;
     float told_rough = lerp(1.0, rough, relief);
     Beside beside = beside_a_glow(int2(id.xy), ray);
     [branch] if (beside.share > 0.0)

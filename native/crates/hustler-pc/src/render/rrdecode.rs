@@ -53,7 +53,7 @@ const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_F
 const INPUTS: usize = 18;
 /// Which of them is a volume.
 const HAZE: usize = 14;
-const WORDS: usize = 45;
+const WORDS: usize = 46;
 /// Sets of outputs kept, per render size: the current size and the one
 /// before it ([`Kept`]).
 const KEPT_SIZES: usize = 2;
@@ -826,6 +826,7 @@ pub(crate) fn record(
     }
     words[43] = near_now();
     words[44] = quickness().unwrap_or(0.0).to_bits();
+    words[45] = super::clear_air::least();
     say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
