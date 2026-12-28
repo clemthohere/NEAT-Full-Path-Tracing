@@ -56,6 +56,7 @@ fn reply<T>(result: Result<T>) -> Reply<T> {
 struct Bootstrap {
     app_version: String,
     updates_enabled: bool,
+    native_missing: bool,
     config: Config,
     config_path: PathBuf,
     default_launch: LaunchOptions,
@@ -72,6 +73,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         updates_enabled: !updater::REPO.is_empty(),
+        native_missing: updater::native_missing(),
         config,
         config_path: state.base.join("launcher-config.json"),
         default_launch: LaunchOptions::default(),

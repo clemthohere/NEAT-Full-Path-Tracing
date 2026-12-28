@@ -665,6 +665,14 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     if !crate::native::present(root) {
+        checks.push(Check::new(
+            "native",
+            "Native program",
+            Status::Bad,
+            "The folder 'native' beside neat.exe is missing or not whole: Play starts the older compatibility layer, without path tracing and with other settings. \
+             Check updates (at the bottom left) installs this version again, or extract the whole neat-win64.zip here. If it goes missing again, an antivirus \
+             takes it away: allow NEAT's folder there.",
+        ));
         checks.push(check_shader_replace(config, root));
     }
     checks.push(check_controllers(&procs));

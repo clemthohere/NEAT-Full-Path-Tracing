@@ -30,6 +30,8 @@ pub struct UpdateInfo {
     pub current_version: String,
     pub latest_version: String,
     pub update_available: bool,
+    /// The release that is installed is offered again, for it is not whole ([`native_missing`]).
+    pub repair: bool,
     pub release_name: String,
     pub release_url: String,
     pub notes: String,
@@ -239,6 +241,20 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// The launcher of this version knows of no folder `native`, and leaves it out when it installs a newer release.
+const LAST_WITHOUT_NATIVE: &str = "0.2.0";
+
+/// Whether this launcher is an installed one whose native program is missing or not whole: the update that brought the launcher left it out, or an
+/// antivirus took it away. Play would start the older layer.
+pub fn native_missing() -> bool {
+    std::env::current_exe().is_ok_and(|exe| lacks_native(&exe))
+}
+
+fn lacks_native(launcher: &Path) -> bool {
+    launcher.file_name().is_some_and(|name| name.eq_ignore_ascii_case("neat-launcher.exe"))
+        && launcher.parent().is_some_and(|root| root.join("neat.exe").is_file() && !crate::native::present(root))
+}
+
 /// Only the fork selected at build time can supply an update.
 pub fn check() -> Result<UpdateInfo> {
     ensure!(!REPO.is_empty(), "This build has no NEAT update repository configured.");
@@ -258,6 +274,7 @@ pub fn check() -> Result<UpdateInfo> {
             current_version: CURRENT_VERSION.to_owned(),
             latest_version: CURRENT_VERSION.to_owned(),
             update_available: false,
+            repair: false,
             release_name: "No release yet".to_owned(),
             release_url: format!("https://github.com/{REPO}"),
             notes: String::new(),
@@ -290,7 +307,9 @@ pub fn check() -> Result<UpdateInfo> {
         .assets
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case(CHECKSUMS_NAME));
-    let update_available = is_newer(CURRENT_VERSION, &latest_version);
+    let newer = is_newer(CURRENT_VERSION, &latest_version);
+    let repair = !newer && latest_version == CURRENT_VERSION && is_newer(LAST_WITHOUT_NATIVE, &latest_version) && native_missing();
+    let update_available = newer || repair;
     if update_available {
         for (file, entry) in [(ASSET_NAME, asset), (CHECKSUMS_NAME, checksums)] {
             ensure!(entry.is_some_and(|a| release_asset(REPO, &release.tag_name, file, &a.browser_download_url)),
@@ -309,6 +328,7 @@ pub fn check() -> Result<UpdateInfo> {
         current_version: CURRENT_VERSION.to_owned(),
         latest_version,
         update_available,
+        repair,
         release_name: release.name.filter(|n| !n.is_empty()).unwrap_or(release.tag_name),
         release_url: if !release.html_url.starts_with(&format!("https://github.com/{REPO}/releases/")) {
             format!("https://github.com/{REPO}/releases/latest")
@@ -1031,6 +1051,25 @@ mod tests {
         // User data untouched!
         assert_eq!(fs::read(&save_file).unwrap(), b"heat_haze=off\n");
         assert!(!dir.path().parent().unwrap().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn an_installation_without_its_native_program_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, launcher) = (dir.path(), dir.path().join("neat-launcher.exe"));
+        // (A launcher that is just built has nothing beside it: nothing is missing there.)
+        assert!(!lacks_native(&launcher));
+        fs::write(root.join("neat.exe"), b"").unwrap();
+        assert!(lacks_native(&launcher));
+        assert!(!lacks_native(&root.join("another.exe")));
+        fs::create_dir(root.join("native")).unwrap();
+        for file in ["hustler.exe", "pack-builder.exe"] {
+            fs::write(root.join("native").join(file), b"").unwrap();
+        }
+        // (As an antivirus leaves it.)
+        assert!(lacks_native(&launcher));
+        fs::write(root.join("native").join("hustler_game.dll"), b"").unwrap();
+        assert!(!lacks_native(&launcher));
     }
 
     #[test]

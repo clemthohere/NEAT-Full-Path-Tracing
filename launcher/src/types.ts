@@ -106,6 +106,8 @@ export interface Definition {
 
 export interface Bootstrap {
   appVersion: string
+  /** This installation lacks its native program: Play starts the older layer. */
+  nativeMissing: boolean
   updatesEnabled: boolean
   config: Config
   configPath: string
@@ -147,6 +149,8 @@ export interface UpdateInfo {
   currentVersion: string
   latestVersion: string
   updateAvailable: boolean
+  /** The version that is installed, offered again: its native program is missing. */
+  repair: boolean
   releaseName: string
   releaseUrl: string
   notes: string

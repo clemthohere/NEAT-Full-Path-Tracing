@@ -853,7 +853,9 @@ function getPageTitleHtml(): string {
 function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
-      return ready
+      return ready && boot.nativeMissing
+        ? "NEAT's native program is missing here: Play starts the older compatibility layer. PC Setup says how to get it back."
+        : ready
         ? 'A native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
         : 'Two steps: point NEAT at the game and at neat.exe. Everything else is set up for you.'
     case 'Setup':
@@ -4818,8 +4820,10 @@ function drawUpdateUi(): void {
     } else if (updateChecking) {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">Checking…</span>`
     } else if (updateInfo?.updateAvailable) {
-      railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">Update v${esc(updateInfo.latestVersion)}</span>`
-      railBtn.title = `NEAT v${updateInfo.latestVersion} is available — click to install`
+      railBtn.innerHTML = `<span class="dot live"></span><span class="rail-update-label">${updateInfo.repair ? 'Install again' : `Update v${esc(updateInfo.latestVersion)}`}</span>`
+      railBtn.title = updateInfo.repair
+        ? "NEAT's native program is missing — click to install this version again"
+        : `NEAT v${updateInfo.latestVersion} is available — click to install`
     } else {
       railBtn.innerHTML = `<span class="rail-update-ver">v${esc(version)}</span><span class="rail-update-label">Check updates</span>`
       railBtn.title = `NEAT v${version} — check for updates (GitHub)`
@@ -4862,13 +4866,13 @@ function drawUpdateUi(): void {
     banner.innerHTML = `
       <div class="update-banner-head">
         <div class="update-banner-copy">
-          <strong>NEAT v${esc(updateInfo.latestVersion)} is available</strong>
-          <small>Installed v${esc(updateInfo.currentVersion)}${esc(sizeText)} · Verified with SHA-256 from ${esc(updateInfo.source ?? 'GitHub')}</small>
+          <strong>${updateInfo.repair ? "NEAT's native program is missing" : `NEAT v${esc(updateInfo.latestVersion)} is available`}</strong>
+          <small>${updateInfo.repair ? 'Without it Play starts the older compatibility layer. Install this version again: ' : ''}Installed v${esc(updateInfo.currentVersion)}${esc(sizeText)} · Verified with SHA-256 from ${esc(updateInfo.source ?? 'GitHub')}</small>
         </div>
         <div class="update-banner-actions">
           <button type="button" class="btn sm ghost" data-action="dismiss-update">Later</button>
           <button type="button" class="btn sm primary" data-action="install-update"${busy ? ' disabled' : ''}>
-            <span>Update &amp; Restart</span>
+            <span>${updateInfo.repair ? 'Install again' : 'Update'} &amp; Restart</span>
           </button>
         </div>
       </div>`
@@ -4889,7 +4893,7 @@ async function checkForUpdates(manual: boolean): Promise<void> {
     updateInfo = info
     if (info.updateAvailable) {
       updateDismissed = false
-      if (!manual && autoUpdateEnabled() && !isBusyProcess() && !runtimeBusy &&
+      if (!manual && !info.repair && autoUpdateEnabled() && !isBusyProcess() && !runtimeBusy &&
           !setupBusy && !savingCount && !Object.keys(pendingSettingWrites).length &&
           tab === 'Play' && !paletteOpen) {
         await installUpdate()
