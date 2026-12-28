@@ -1088,6 +1088,10 @@ came from, and a cache of light by place.
   picture, the sky or the light cache; what is duller takes how light it is there. One thing is not true: nothing is taken for smoother than the way that found it
   is wide, or matte walls would get white dots from a lamp seen in some chrome. The light cache holds light that is spread and is lit as before. Materials whose
   program is not known stay matte; the log names those met (`materials_taken_for_matte`). `set path_glossy off` leaves it out (`paths-glossy.txt`).
+- **Hints on round things**: a hint holds for a box of space, half a metre wide near the camera, and one of its six sides, and what the bound on single rays cuts comes
+  back to all that share the hint. Each place had that of the side its normal is nearest to, so where a round thing turns from one side to the next its light changed from
+  one pixel to the next: a straight edge down the wall of a bathtub, two shades on the foot of a washbasin. There it is now by chance the one and the other, by how
+  near each is (`hintSide`), as with the boxes beside. `docs/scenes/rounds.txt` shows it.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).

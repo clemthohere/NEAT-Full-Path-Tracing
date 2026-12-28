@@ -175,7 +175,7 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     gSeed = hash32(c.cell * 0x9e3779b1u + 0x3c6ef372u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
-    uint hint = hintAt(asfloat(world.Load3(OFF_FROM + at * 16u)), c.n, length(c.p), false);
+    uint hint = hintAt(asfloat(world.Load3(OFF_FROM + at * 16u)), c.n, hintSide(c.n, hash32(c.cell) + gTick), length(c.p), false);
     if (hint != NO_HINT && !(hintKnows(world.Load(OFF_HINT + hint * 16u + 8u)) >= HINT_LEAST)) hint = NO_HINT;
     // Which way is taken: as in "aim", the row of eight first, then the one in it.
     float rows[8] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }, sum_ = 0.0;
@@ -813,7 +813,8 @@ void settle(uint3 id : SV_DispatchThreadID)
     uint taught = NO_HINT;
     if (!rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
     {
-        taught = hintAt(s.p + gCam.position, unpackNormal(g.y), z, true);
+        float3 its = unpackNormal(g.y);
+        taught = hintAt(s.p + gCam.position, its, hintSide(its, index * 0x85ebca77u + gTick), z, true);
         if (taught != NO_HINT && world.Load(OFF_HINT + taught * 16u + 4u) != gTick)
         {
             world.Store(OFF_HINT + taught * 16u + 4u, gTick);

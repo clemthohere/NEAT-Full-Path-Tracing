@@ -21,11 +21,20 @@ uint packCut(float soon, float ways, float waysSoon) { return cutLog(soon, -20.0
 float cutWays(uint v) { return ((v >> 12) & 1023u) ? exp2(float((v >> 12) & 1023u) / 42.0) : 0.0; }
 float2 cutSoon(uint v) { return float2((v & 4095u) ? exp2(float(v & 4095u) / 128.0 - 20.0) : 0.0, v >> 22 ? exp2(float(v >> 22) / 42.0) : 0.0); }
 float3 sideWay(uint side) { float s = side & 1u ? -1.0 : 1.0; return side < 2u ? float3(s, 0, 0) : side < 4u ? float3(0, s, 0) : float3(0, 0, s); }
-uint3 hintKey(float3 at, float3 n, float size, uint level)
+// The side a place is of: that of the axis its normal is nearest to. Where a round thing turns from one axis to the next
+// it is by chance now the one and now the other, by how near each is, as "hintNear" takes the boxes beside: when it went
+// over from one pixel to the next, so did what is given back of the light that was cut, and there was a straight edge
+// down the wall of a bathtub where it turns into the end. "turn": a number that has nothing to do with the place.
+#define HINT_LEAN 0.3 // (a wall more than 12 degrees off the middle between two axes is of one side)
+uint hintSide(float3 n, uint turn)
+{
+    float3 a = abs(n), w = saturate(1.0 - (max(a.x, max(a.y, a.z)) - a) / HINT_LEAN);
+    float pick = float(hash32(turn + 0x7f4a7c15u) >> 8) / 16777216.0 * (w.x + w.y + w.z);
+    return pick < w.x ? (n.x > 0.0 ? 0u : 1u) : pick < w.x + w.y ? (n.y > 0.0 ? 2u : 3u) : n.z > 0.0 ? 4u : 5u;
+}
+uint3 hintKey(float3 at, float3 n, uint side, float size, uint level)
 {
     int3 c = int3(floor((at + n * (0.13 * size)) / size));
-    float3 a = abs(n);
-    uint side = a.x > a.y && a.x > a.z ? (n.x > 0.0 ? 0u : 1u) : a.y > a.z ? (n.y > 0.0 ? 2u : 3u) : n.z > 0.0 ? 4u : 5u;
     uint h = hash32(uint(c.x) ^ hash32(uint(c.y) ^ hash32(uint(c.z) ^ hash32((level | side << 4) + 0x2545f491u))));
     return uint3(hash32(h ^ (uint(c.x) * 0x9e3779b1u + uint(c.y) * 0x85ebca77u + uint(c.z) * 0xc2b2ae3du + side)) | 1u, h & (HINTS - 4u), side);
 }
@@ -38,12 +47,12 @@ uint hintFind(uint3 k)
 #ifndef HINT_HEIR
 #define HINT_HEIR 4096.0
 #endif
-uint hintAt(float3 at, float3 n, float away, bool make)
+uint hintAt(float3 at, float3 n, uint side, float away, bool make)
 {
     uint level;
     float size = 4.0 * cellSize(away, level);
-    uint3 its_ = hintKey(at, n, size, level);
-    uint key = its_.x, first = its_.y, side = its_.z, i;
+    uint3 its_ = hintKey(at, n, side, size, level);
+    uint key = its_.x, first = its_.y, i;
     uint keys[4], used[4];
     [unroll] for (i = 0; i < 4u; i++) { uint2 v = world.Load2(OFF_HINT + (first + i) * 16u); keys[i] = v.x; used[i] = v.y; }
     [unroll] for (i = 0; i < 4u; i++) if (keys[i] == key) return first + i;
@@ -57,8 +66,8 @@ uint hintAt(float3 at, float3 n, float away, bool make)
     if (old != keys[best]) return NO_HINT;
     // The boxes grow and shrink as the camera goes: what the one there until now knew
     // goes on. With none, what another place knew goes when it is next worked out.
-    uint from = hintFind(hintKey(at, n, size * 2.0, level + 1u)), to = first + best;
-    if (from == NO_HINT && level > 0u) from = hintFind(hintKey(at, n, size * 0.5, level - 1u));
+    uint from = hintFind(hintKey(at, n, side, size * 2.0, level + 1u)), to = first + best;
+    if (from == NO_HINT && level > 0u) from = hintFind(hintKey(at, n, side, size * 0.5, level - 1u));
     uint2 knew = from == NO_HINT ? uint2(HINT_NEW | side, 0u) : world.Load2(OFF_HINT + from * 16u + 8u);
     if (hintKnows(knew.x) >= HINT_LEAST)
     {
@@ -85,10 +94,10 @@ uint hintAt(float3 at, float3 n, float away, bool make)
 uint hintNear(float3 p, float3 n, float away, uint turn)
 {
     float3 t, k; frame(n, t, k);
-    uint level;
+    uint level, side = hintSide(n, turn);
     float2 u = (float2(turn & 65535u, turn >> 16) / 65536.0 - 0.5) * (4.0 * cellSize(away, level));
-    uint hint = hintAt(p + gCam.position + t * u.x + k * u.y, n, away, false);
-    if (hint == NO_HINT) hint = hintAt(p + gCam.position, n, away, false);
+    uint hint = hintAt(p + gCam.position + t * u.x + k * u.y, n, side, away, false);
+    if (hint == NO_HINT) hint = hintAt(p + gCam.position, n, side, away, false);
     return hint != NO_HINT && hintKnows(world.Load(OFF_HINT + hint * 16u + 8u)) >= HINT_LEAST ? hint : NO_HINT;
 }
 uint hintBin(float3 d) { uint2 q = min(uint2(octEncode(d) * 8.0), 7u); return q.y * 8u + q.x; }
