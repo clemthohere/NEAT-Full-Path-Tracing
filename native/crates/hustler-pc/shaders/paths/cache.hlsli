@@ -99,6 +99,7 @@ Lit cellLight(uint cell)
 }
 // The light on a place (from the camera) as the cache has it. The first to ask
 // in a frame leaves the place behind, for the light the cell gets next.
+static bool gOtherSide = false; // of something thin: "cellsAim" looks for where that is
 Lit lightOn(float3 p, float3 n, float size, uint level)
 {
     float3 at = p + gCam.position, t, k;
@@ -107,7 +108,7 @@ Lit lightOn(float3 p, float3 n, float size, uint level)
     {
         uint old;
         world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old);
-        if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4(asuint(at), packNormal(n)));
+        if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), asuint(at.yz), packNormal(n)));
     }
     // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
     // floors are never near that.)

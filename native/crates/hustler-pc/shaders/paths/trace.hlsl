@@ -1722,6 +1722,14 @@ void notes()
     dump.Store4(2256u, uint4(world.Load(OFF_WORN + 40u), world.Load(OFF_WORN + 48u), world.Load(OFF_SILH), world.Load(OFF_SILH + 8u)));
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
+    // What lets light through, of those that are known (24 of them): the material and how much.
+    uint sheets = 0u;
+    [loop] for (uint h = 0; h < SHEETS && sheets < 24u; h++)
+    {
+        uint2 v = world.Load2(OFF_SHEETS + h * 8u);
+        if (v.x) dump.Store(2448u + sheets++ * 4u, v.y << 16 | (v.x & 255u) | 0x80000000u);
+    }
+    [loop] for (; sheets < 24u; sheets++) dump.Store(2448u + sheets * 4u, 0u);
     [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store4(OFF_AMISS + m * 16u, 0u); }
     [loop] for (uint b = 0; b < BARE_N * 4u; b++) { dump.Store4(3648u + b * 16u, world.Load4(OFF_BARE + b * 16u)); world.Store4(OFF_BARE + b * 16u, 0u); }
     [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }

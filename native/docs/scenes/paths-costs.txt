@@ -1,0 +1,62 @@
+# What each part of the path traced light costs the card: each left out by itself, by day and at night in the rain, for as long as the clock needs to say it twice.
+# The streets are empty and the camera stands still, so that only the part itself differs. Some six minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PC_RENDER_TIMES=3  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Read: the last "time per frame" line before each "scene:" line that changes something; the programs run alone there, so they add up to more than in play.
+#   day     the street of the test route at noon
+#   night   the same at 22:00 in the rain, lamps and signs lit
+empty on
+player hide
+set path_tracing normal
+clock 12:00
+weather sunny
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+wait 20
+shot day
+set path_signs off
+wait 18
+set path_signs usual
+set path_glossy off
+wait 18
+set path_glossy usual
+set path_through off
+wait 18
+set path_through usual
+set path_alike off
+wait 18
+set path_alike usual
+set path_fine off
+wait 18
+set path_fine usual
+set path_tinted off
+wait 18
+set path_tinted usual
+clock 22:00
+weather rain
+wait 25
+ready 60
+wait 20
+shot night
+set path_signs off
+wait 18
+set path_signs usual
+set path_glossy off
+wait 18
+set path_glossy usual
+set path_through off
+wait 18
+set path_through usual
+set path_alike off
+wait 18
+set path_alike usual
+set path_fine off
+wait 18
+set path_fine usual
+set path_tinted off
+wait 18
+set path_tinted usual
+wait 18
+set path_tracing off
+wait 18

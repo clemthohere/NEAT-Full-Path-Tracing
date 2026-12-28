@@ -214,7 +214,16 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         float3 a = albedo(h, b == 0u && sharp ? 0.0015 + wide * h.t : 0.004 + 0.01 * h.t, what), v = -d;
         bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
         gAsks = false;
-        float thin = leaf ? leafThin() : 0.0, front = leaf ? frontOf(thin) : 1.0, passes = leaf ? AROUND_THROUGH * throughOf(thin) : 0.0;
+        // (What lets light through: a leaf, or a curtain. If that lies on a wall nothing comes through.)
+        Sheet sheet = noSheet();
+        if (leaf) sheet = sheetAs(leafThin()); else if (!gVarnish) sheet = sheetOf(h.record);
+        float deep = CELL_OUT;
+        [branch] if (!leaf && sheet.through > 0.01)
+        {
+            deep = behindThin(h.position, g, CELL_OUT, false);
+            if (buried(h.position, -g, deep, 0.5, false)) sheet = noSheet();
+        }
+        float front = sheet.front, passes = AROUND_THROUGH * sheet.through;
         bool made = gFinished && !gVarnish && !leaf;
         light += through * glow(h, d) * (b == 0u && !gFromPlace && !behind ? 1.0 - highlightHas(h.position, g, o, wide) : 1.0);
         float3 even = 0.0;
@@ -242,7 +251,12 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float2 u = float2(rnd(), rnd()) - 0.5;
             Lit l = cellLight(cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false));
             told = l.known; before = light;
-            if (told) gSaid = through * INV_PI * (m.dull * (leaf ? max(l.all - l.rest, 0.0) * front + l.rest * (1.0 + passes) : l.all) + (made ? even : m.shines ? m.f0 : 0.0) * l.rest);
+            if (told) gSaid = through * INV_PI * (m.dull * (max(l.all - l.rest, 0.0) * front + l.rest * (leaf ? 1.0 + passes : 1.0)) + (made ? even : m.shines ? m.f0 : 0.0) * l.rest);
+            [branch] if (told && !leaf && sheet.through > 0.01)
+            {
+                Lit o_ = cellLight(cellAt(h.position + gCam.position, -g, size, level, false));
+                if (o_.known) gSaid += through * INV_PI * m.dull * (max(o_.all - o_.rest, 0.0) * sheet.through + o_.rest * passes);
+            }
         }
         Made s_ = m;
         s_.dull *= front;
@@ -256,11 +270,17 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float nl = dot(n, l);
             gSkip = 0.004;
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
-            else if (leaf && sunny(p - g * CELL_OUT, l)) light += through * e * panes() * a * float3(0.9, 1.0, 0.5) * (-nl * INV_PI * throughOf(thin) * straightOn(aheadOf(thin), dot(l, v)));
+            else if (sheet.through > 0.01 && sunny(p - g * deep, l))
+                light += through * e * panes() * (leaf ? a * float3(0.9, 1.0, 0.5) : m.dull) * (-nl * INV_PI * sheet.through * straightOn(sheet.ahead, dot(l, v)));
         }
         Made f_ = m;
         f_.dull *= front;
         light += through * (lampThere(f_, p, from, n, g, v) + f_.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS));
+        [branch] if (!leaf && sheet.through > 0.01)
+        {
+            Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
+            light += through * lampThere(o_, p, p - g * deep, -n, -g, v);
+        }
         // On from there: evenly, or off the varnish, each as often as it will count for much, and for as much more.
         float nv = max(dot(n, v), 1e-3), gloss = 0.0;
         if (m.shines)
@@ -282,13 +302,13 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         }
         else
         {
-            // (What comes from around behind a leaf goes through it.)
+            // (What comes from around behind a leaf or a curtain goes through it.)
             bool over = passes > 0.0 && rnd() * (1.0 + passes) < passes;
             float side = over ? -1.0 : 1.0;
             d = cosineSample(n * side, rnd2());
             if (!(dot(d, n) * side > 0.0) || !(dot(d, g) * side > 0.0)) break;
             through *= m.dull * ((1.0 + passes) / (1.0 - gloss));
-            if (over) { from = p - g * CELL_OUT; asked = false; }
+            if (over) { from = p - g * deep; asked = false; }
         }
         // (No bound, no guess at what is left: what goes on stands for what does not.)
         float most = max(through.x, max(through.y, through.z));

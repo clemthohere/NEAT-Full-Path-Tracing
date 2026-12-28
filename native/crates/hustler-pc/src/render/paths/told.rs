@@ -135,6 +135,8 @@ fn say(words: &[u32]) {
         trees = ?[word(2264), word(2268), word(2236)],
         // (How thin the plants in the picture are on the whole: OFF_LEAVES.)
         leaves_thin = real(1024 + 584),
+        // (Curtains and the like, by their material and what lets how much through: OFF_SHEETS.)
+        sheets = ?sheets(&words[2448 / 4..2448 / 4 + 24]),
         of_the_sun_and_lamps = ?[word(868), word(872)],
         "path tracing: views of the engine's"
     );
@@ -344,6 +346,17 @@ fn compared(words: &[u32], of: impl Fn(&[f64]) -> [f64; 2]) -> Vec<String> {
         format!("{:.2} ({:.3})", ours / all.max(1.0), all / 32.0 / p[0])
     };
     words[..super::COMPARED as usize * EACH].chunks_exact(8 * EACH).map(|row| row.chunks_exact(EACH).map(one).collect::<Vec<_>>().join(", ")).collect()
+}
+
+/// What lets light through, as `notes` of `shaders/paths/trace.hlsl` packs it: the material, how thin it is, whether it is the engine's cloth (that says how much
+/// comes through, and not how thin it is).
+fn sheets(rows: &[u32]) -> Vec<String> {
+    let one = |v: &u32| {
+        let part = (v >> 1 & 127) as f32 / 127.0;
+        let number = v >> 16 & 1023;
+        if v & 1 != 0 { format!("{number}: cloth {:.2}", 3.0 * part) } else { format!("{number}: {part:.2}") }
+    };
+    rows.iter().filter(|v| **v != 0).map(one).collect()
 }
 
 /// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).

@@ -33,6 +33,8 @@ uint hitAt(uint i) { return i < PIXELS ? pathAt(i, gTick & 1u) : OFF_LIGHT + (i 
 #define GOES 0x80000000u
 #define APART 0x20000000u   // of one of these: "gSunApart"
 #define LEAFY 0x10000000u   // of one of these: it is at a leaf ("gLeaf")
+#define FRONT_AT 24u        // from this bit on, 4 of them: how much less comes back from the front of what lets light through ("gSheet")
+#define FRONT_STEPS 25.0
 #define GLOSSED 0x40000000u // of one that goes on: it is at something that shines, and "hitAt" has how in place of the sun behind a leaf ("packGloss")
 uint heavies() { return min(world.Load(OFF_RAYS + 32u), RAYS); }
 uint goings() { return min(world.Load(OFF_RAYS + 20u), RAYS - heavies() + PIXELS); }
@@ -139,6 +141,7 @@ void tallyMore()
 // rays go in one row with those of the picture. What they find is on the cells for
 // the next frame: a run of rays of their own before the picture's cost four times
 // as much, and what a new cell takes over from the one before it hides the wait.
+#define NOWHERE 0x7fc00000u // in place of where one is: nothing gets there
 struct Cell { float count; uint cell; // "count": for how many turns these rays stand
     float3 p, n; float size, sure; uint4 was, was1; };
 bool cellAsked(uint at, bool aimed, out Cell c)
@@ -148,6 +151,7 @@ bool cellAsked(uint at, bool aimed, out Cell c)
     c.cell = world.Load(OFF_TODO + at * 4u);
     uint4 where = world.Load4(aimed ? OFF_FROM + at * 16u : OFF_PLACE + c.cell * 16u);
     if (!aimed) world.Store4(OFF_FROM + at * 16u, where);
+    else if (where.x == NOWHERE) return false;
     c.was = world.Load4(OFF_LIT + c.cell * 32u); c.was1 = world.Load4(OFF_LIT + c.cell * 32u + 16u);
     c.p = asfloat(where.xyz) - gCam.position; c.n = unpackNormal(where.w);
     uint level;
@@ -177,7 +181,19 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     // Its rays start a little out from it, but not beyond what is right before it: from the underside of
     // what stands on a floor they began below that floor, and floors mirrored a bin that glowed with the sky.
-    if (isNear(c.p))
+    // (On the other side of something thin they start behind its folds, as "look" has it for lamps. If it lies on a wall nothing comes through.)
+    [branch] if (world.Load(OFF_FROM + at * 16u) & 1u)
+    {
+        float deep = behindThin(c.p, -c.n, CELL_OUT, false);
+        if (buried(c.p, c.n, deep, 0.5, false))
+        {
+            world.Store(OFF_FROM + at * 16u, NOWHERE);
+            [unroll] for (uint e = 0; e < CELL_RAYS; e++) world.Store2(rayAt(at * CELL_RAYS + e), uint2(at | OF_CELL | KNOWN, 0u));
+            return;
+        }
+        world.Store3(OFF_FROM + at * 16u, asuint(c.p + gCam.position + c.n * (deep - CELL_OUT)));
+    }
+    else if (isNear(c.p))
     {
         float gap = block(1u, LIGHT_SEES & 0x7Fu, c.p + c.n * 0.001, c.n, 0.0, 2.0 * CELL_OUT);
         if (gap >= 0.0) world.Store3(OFF_FROM + at * 16u, asuint(asfloat(world.Load3(OFF_FROM + at * 16u)) - c.n * (CELL_OUT - 0.5 * gap)));
@@ -384,7 +400,12 @@ void starts(uint3 id : SV_DispatchThreadID)
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
     float3 p = viewRay(id.xy) * z, n = plane(int2(id.xy), p, z, unpackNormal(g.y));
-    world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outside(p, n, -normalize(p), z)));
+    Outer outer = outside(p, n, -normalize(p), z);
+    world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
+    // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
+    uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));
+    float thin = (dice & 63u) || outer.person || isPlant(stuff) || isHair(stuff, gTick) ? 0.0 : thinAt(index);
+    [branch] if (thinEnough(thin) && isNear(p) && block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.06) >= 0.0) sheetSeen(gBlocker, stuff, thin, float(dice >> 8) * 0x1p-24);
 }
 groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];
@@ -692,7 +713,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     float3 light = 0.0, through = 1.0, behind = 0.0, face = -s.way;
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
-    gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = 0.0;
+    gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = false; gSheet = noSheet();
     gEye = s.from; gEyeWide = !gCoarse && (s.kind & 1u) ? s.spread : 0.0;
 #ifndef HEAVY
     if (!h.kind && h.prim) far = 5000.0;
@@ -720,7 +741,7 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     leaf = leaf && !goes;
     uint a = listed(OFF_RAYS + 16u, leaf), b = listed(OFF_RAYS + 20u, goes), sky = WaveActiveCountBits(missed), unused;
     if (leaf && a < PIXELS) world.Store(leafAt(a), i);
-    uint entry = i | GOES | (goes && gLeaf > 0.0 ? LEAFY : 0u) | (goes && gGloss.on ? GLOSSED | (gSunApart ? APART : 0u) : 0u);
+    uint entry = i | GOES | (goes && gLeaf ? LEAFY : uint((1.0 - gSheet.front) * FRONT_STEPS + 0.5) << FRONT_AT) | (goes && gGloss.on ? GLOSSED | (gSunApart ? APART : 0u) : 0u);
 #ifdef HEAVY
     if (goes) world.Store(goingAt(b), entry);
 #else
@@ -904,7 +925,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (rowOf(group, 0u) >= many) return;
 #endif
     loadLamps();
-    uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~(GLOSSED | APART | LEAFY)) ^ GOES;
+    uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~(GLOSSED | APART | LEAFY | 15u << FRONT_AT)) ^ GOES;
     if (i < RAYS)
     {
         uint2 ray = world.Load2(rayAt(i)), left = world.Load2(hitAt(i) + 8u);
@@ -914,7 +935,9 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         seedFor(ray, 0x60e50000u);
         if (entry & GLOSSED) { unpackGloss(left.x, -s.way); left.x = 0u; }
         gSunApart = (entry & APART) != 0u;
-        gLeaf = entry & LEAFY ? leafThin() : 0.0;
+        gLeaf = (entry & LEAFY) != 0u;
+        gSheet = noSheet();
+        if (gLeaf) gSheet = sheetAs(leafThin()); else gSheet.front = 1.0 - float((entry >> FRONT_AT) & 15u) / FRONT_STEPS;
         gEye = s.from; gEyeWide = !(ray.x & OF_CELL) && (s.kind & 1u) ? s.spread : 0.0;
         float away; float3 face;
         float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.003, s.spread, away, face) * gGlaze;

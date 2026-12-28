@@ -346,7 +346,10 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // were shared, 12 what is given back, 13 the lamps, 14 what the title's measure of narrow places leaves of 11 and 12. And of the reference: 15 the sky by the
 // first way, 16 the lamps, 17 what the light cache says of the places its first ways meet, 18 what it finds there itself.
 // Exposed, in 32nds, of all frames since the last time (80 bytes).
-#define OFF_PARTS (OFF_NEARBY + (PIXELS / 64u + 1024u) * 32u)
+// How much light curtains, lampshades and awnings let through ("sheetSeen"), 8 bytes each: 24 bits of what it is, 7 of how much, 1 for the title's cloth; its material's number.
+#define OFF_SHEETS (OFF_NEARBY + (PIXELS / 64u + 1024u) * 32u)
+#define SHEETS 1024u
+#define OFF_PARTS (OFF_SHEETS + SHEETS * 8u)
 #define PARTS 48u
 #define PART_SIZE 80u
 #define OFF_END (OFF_PARTS + PARTS * PART_SIZE)
