@@ -4,7 +4,7 @@
 # the wall and brought in the sky and the lamps next door ("outside", shaders/paths/trace.hlsl). What must be gone:
 #   ceiling, bath       the ceiling mottled blue and white
 #   room                bright lines round the bathroom's door (the green gleam on the ceiling before it is the garden's light through that window)
-#   window              blue blotches on the room's door at the right, a turquoise gleam at its foot
+#   window              blue blotches on the room's door at the right, a turquoise gleam at its foot, a bright line between the ceiling and the dark moulding
 #   night-bath          bright ledges in the dark: the tub's edge at the left, the shelf, the edge behind the tub
 empty on
 go motel -5362.524 3485.619 66.743 -

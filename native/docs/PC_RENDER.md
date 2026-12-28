@@ -1374,6 +1374,9 @@ came from, and a cache of light by place.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
+- **Gaps in the rays' rooms** (`inGap`): a wall of the rays' scene may end below its ceiling where the picture has a moulding. What is seen in there had its rays begin in the gap,
+  all of them found the sky, and a bright line a few pixels high ran along the ceiling, in the reference as well. The rays' scene has nothing right behind such a place and nothing
+  for 3 m beyond, so its rays begin 12 cm before it, in the room (`paths-ceiling.txt`, `window`).
 - **By day who asks from in there has cells of its own** (`gInner`, `innerBy`): cells in a window's frame, on a door's sill or by a crack lie half in here and half out there,
   where there is a thousand times as much light, and one answer for both is a lamp in the dark. A bath by day had 1.7 times the light of the reference, and what its
   tiles mirrored was twice too light. The first mend was not to believe a cell that is as bright as the day (`asTheDay`: more than a hundredth of the sun and 16 times
