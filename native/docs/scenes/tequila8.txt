@@ -1,0 +1,41 @@
+# What came from Tequila 0.8 and can be seen: cars and people in reflections from farther away, and the yellow filter. Some two minutes, the player from behind.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+# Two runs, the second with LARP_RT_FAR_OBJECTS=0.
+#   wet-film, wet-paths     a car that comes down the street has its image in the wet ground from about 150 m on, not only from 75 to 100. With path tracing too.
+#                           To compare between the runs: the card's time for the structures of the rays, and the frames a second
+#   yellow-100 to yellow-0  the still street loses its warm yellow-green tint: half of it, then all. White walls are white in yellow-0, and nothing gets darker
+#   yellow-back             is yellow-100 again, to the texel or nearly
+# In the log at the start: "rays can hit what moves from 1 degree on", "MiB of low addresses", and nothing of "stays as it is" or "stay".
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+set path_tracing off
+clock 21:00
+weather rain
+wait 25
+ready 60
+shot wet
+film wet-film 60 4
+set path_tracing normal
+ready 60
+wait 8
+shot wet-paths
+set path_tracing off
+clock 12:00
+weather sunny
+wait 15
+ready 60
+freeze on
+wait 3
+set yellow_filter 100%
+wait 2
+shot yellow-100
+set yellow_filter 50%
+wait 2
+shot yellow-50
+set yellow_filter 0%
+wait 2
+shot yellow-0
+set yellow_filter 100%
+wait 2
+shot yellow-back
+freeze off

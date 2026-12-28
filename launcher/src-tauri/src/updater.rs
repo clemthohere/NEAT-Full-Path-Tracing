@@ -650,7 +650,7 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<Vec<u8>> {
         if member.is_dir() {
             continue;
         }
-        let Some(rel) = allowed_release_entry(member.name()) else {
+        let Some(rel) = allowed_release_entry(&member.name().context("Reading a ZIP entry's name")?) else {
             continue;
         };
         ensure!(

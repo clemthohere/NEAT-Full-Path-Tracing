@@ -55,7 +55,7 @@ pub(crate) const ARENA: u32 = 606_783;
 /// t252..t255 of every root signature.
 pub(crate) const SYSTEM: u32 = 606_784;
 /// Among them a buffer of nothing: [`NULL`] is a picture's, and the card finds an address in whatever is read as a buffer's bytes.
-const NO_BYTES: u32 = SYSTEM + 2;
+pub(crate) const NO_BYTES: u32 = SYSTEM + 2;
 /// What path traced light tells the engine's rays to its lamps (`shaders/replace/raw/taken_lamps.hlsli`), raw; behind it the same for writing. The
 /// buffer is there from the start, and full of nothing as long as the light is the engine's.
 pub(super) const TOLD: u32 = SYSTEM + 4;
@@ -679,6 +679,21 @@ impl Views {
         for h in [&self.plain, &self.seen] {
             // SAFETY: a view of a live buffer in our own heap.
             unsafe { self.device.CreateUnorderedAccessView(buffer, None, Some(&desc), h.at(slot)) };
+        }
+    }
+
+    /// A picture of ours for programs that write it, two whole numbers in each pixel, which programs take for one of 64 bits. None: what is written goes nowhere.
+    pub(crate) fn ours_open(&self, slot: u32, ours: Option<&ID3D12Resource>) {
+        self.says(slot, Kind::Nothing, 0, 0, 0, 0);
+        self.kind_of[slot as usize].store(D3D12_UAV_DIMENSION_TEXTURE2D.0 as u8, Relaxed);
+        let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R32G32_UINT,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+        };
+        for h in [&self.plain, &self.seen] {
+            // SAFETY: a view in our own heap, of a texture of that format or of nothing.
+            unsafe { self.device.CreateUnorderedAccessView(ours, None::<&ID3D12Resource>, Some(&desc), h.at(slot)) };
         }
     }
 
@@ -1369,17 +1384,22 @@ impl Views {
     pub(crate) fn became_ours(&self, object: usize, address: u64) -> usize {
         let mut n = 0;
         for shard in &self.shows {
-            let slots: Vec<(u32, Says)> = {
+            let slots: Vec<(u32, u32, Says)> = {
                 let mut shard = shard.lock().unwrap_or_else(|e| e.into_inner());
                 // (Slots that show something else by now are forgotten on the way.)
                 shard.retain(|&slot, s| s.turn.wrapping_sub(self.turns[slot as usize].load(Relaxed)) < 1 << 31);
-                shard.iter().filter(|(_, s)| s.what != 0 && (s.what == object as u64 || s.what == address)).map(|(&slot, s)| (slot, s.says.clone())).collect()
+                let of = shard.iter().filter(|(_, s)| s.what != 0 && (s.what == object as u64 || s.what == address));
+                of.map(|(&slot, s)| (slot, s.turn, s.says.clone())).collect()
             };
-            n += slots.len();
-            for (slot, r) in &slots {
+            for (slot, turn, r) in &slots {
                 {
                     let _making = self.places.making(*slot);
+                    // (The engine may have written another view into it since: that one stays. From Tequila 0.8, by Ememas07.)
+                    if !self.there(*slot, *turn) {
+                        continue;
+                    }
                     self.describe(*slot, r);
+                    n += 1;
                 }
                 self.tell_borrowers(*slot);
             }
@@ -2433,6 +2453,19 @@ mod tests {
         assert_eq!((v.is_coming(54), counts()), (true, [2, 0]));
         files.settle();
         assert_eq!((v.is_coming(54), reads(54)), (false, row(0)));
+        // It becomes ours while the engine writes another view into a slot that shows it: the engine's stays.
+        let other = brought(2);
+        files.settle();
+        v.describe(55, &record(at, 0));
+        let ours = std::thread::scope(|s| {
+            let making = v.places.making(55);
+            let ours = s.spawn(|| v.became_ours(0, at));
+            std::thread::sleep(Duration::from_millis(50));
+            v.describe(55, &record(other, 2));
+            drop(making);
+            ours.join().expect("he goes on")
+        });
+        assert_eq!((ours, reads(55)), (1, row(2)), "the other slot that showed it, and not this one");
         assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
 

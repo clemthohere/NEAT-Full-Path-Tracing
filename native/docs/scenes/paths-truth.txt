@@ -1,0 +1,185 @@
+# Path traced light beside its reference: the same frozen picture by the normal way, and worked out without any short way ("The reference" in PC_RENDER.md).
+# Five places, some fifteen minutes. The card is at its limit all the time, a frame of the reference takes a tenth of a second or so.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Of each place:
+#   NAME        the normal way
+#   NAME-was    its shade as dark as it was once: bounced light outdoors for three quarters, the title's measure of narrow places for half
+#   NAME-bare   without what glows being asked for, gloss behind the first place, light through hair, the haze's finer grid and glass that colours
+#   NAME-truth  the reference after a minute
+# The places:
+#   shade              bicycles in the shade of a building by day
+#   car                a waiting car from near by day: chrome and paint. car-truth-rays: the reference with mirrors that never ask the last picture
+#   neon               the street of the test route at night, signs and lamps
+#   room, night-room   a motel room to the back, at noon and at night
+# To judge it: python native/tools/truth.py --folder FOLDER says for each picture how far it is from its reference, and paints where. In the log the lines
+# "path tracing: the reference" have how many frames are in it and how far chance may still put it off ("off_by"): below 0.03 it is good enough for that.
+# The world stands still while the ways change, so all pictures of a place have the same exposure.
+go street -652.87 -182.82 2.39 0
+player hide
+clock 12:00
+weather sunny
+set path_tracing normal
+camera -657 -172.5 3.7 -12 335 50
+wait 15
+ready 90
+wait 8
+freeze on
+wait 6
+shot shade
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot shade-was
+set path_shade usual
+set path_narrow usual
+set path_signs off
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+wait 6
+shot shade-bare
+set path_signs on
+set path_glossy on
+set path_through on
+set path_fine on
+set path_tinted on
+set path_reference on
+wait 80
+shot shade-truth
+set path_reference off
+freeze off
+camera -662.3 -175.5 3.9 -12 42 50
+wait 6
+ready 60
+wait 8
+freeze on
+wait 6
+shot car
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot car-was
+set path_shade usual
+set path_narrow usual
+set path_signs off
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+wait 6
+shot car-bare
+set path_signs on
+set path_glossy on
+set path_through on
+set path_fine on
+set path_tinted on
+set path_reference on
+wait 65
+shot car-truth
+set path_reference off
+# (Off and on again: what is added up begins anew.)
+set mirrors_ask_picture off
+wait 2
+set path_reference on
+wait 65
+shot car-truth-rays
+set path_reference off
+set mirrors_ask_picture on
+freeze off
+clock 22:00
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+wait 8
+freeze on
+wait 6
+shot neon
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot neon-was
+set path_shade usual
+set path_narrow usual
+set path_signs off
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+wait 6
+shot neon-bare
+set path_signs on
+set path_glossy on
+set path_through on
+set path_fine on
+set path_tinted on
+set path_reference on
+wait 65
+shot neon-truth
+set path_reference off
+freeze off
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+clock 12:00
+weather sunny
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 15
+ready 90
+wait 8
+freeze on
+wait 6
+shot room
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot room-was
+set path_shade usual
+set path_narrow usual
+set path_signs off
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+wait 6
+shot room-bare
+set path_signs on
+set path_glossy on
+set path_through on
+set path_fine on
+set path_tinted on
+set path_reference on
+wait 65
+shot room-truth
+set path_reference off
+freeze off
+clock 22:00
+wait 15
+ready 60
+wait 8
+freeze on
+wait 6
+shot night-room
+set path_shade 0.75
+set path_narrow 0.55
+wait 6
+shot night-room-was
+set path_shade usual
+set path_narrow usual
+set path_signs off
+set path_glossy off
+set path_through off
+set path_fine off
+set path_tinted off
+wait 6
+shot night-room-bare
+set path_signs on
+set path_glossy on
+set path_through on
+set path_fine on
+set path_tinted on
+set path_reference on
+wait 65
+shot night-room-truth
+set path_reference off
+freeze off

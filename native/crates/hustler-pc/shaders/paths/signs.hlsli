@@ -1,0 +1,411 @@
+// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Changed for NEAT: this file is new and stands on its hints and its light cache.
+// What glows, neon, screens, lit panels, sends light to all around it. A ray finds a small bright one once in thousands
+// and is then worth thousands: noise, or nothing. So the rays that do meet something that glows leave its place behind,
+// and a part of all ways is sent there from then on.
+//  - A spot is what glows in a box of the world of a metre, larger farther away: the smallest ellipsoid, or nearly
+//    ("SPOT_WIDE"), that holds the places found on it. A tube makes a stick of it, a sign a flat disc.
+//  - Each hint (hints.hlsli) keeps the two dozen spots that give the most there, and learns what really comes from each:
+//    one behind a wall soon gets next to no ways.
+//  - A way to a spot goes evenly through all of its ellipsoid as it is seen from there. How likely that is for any way is
+//    known exactly, so a way counts by how likely all the sorts of ways together were to take it, whichever it was of,
+//    and brings whatever it meets. No light is asked for by itself, so none can be counted twice; what is wrong or old
+//    in a spot costs noise, never light; what no spot covers is found by chance as ever.
+// (Several sorts of ways weighed together: Veach and Guibas 1995. Even samples of an ellipsoid, by a cone in the space where it
+// is a ball: a linear change of space turns a solid angle by |det M| / |M d|^3.)
+#define SPOT_LEAST 0.5     // what glows less than this many times the picture's usual light is no spot: it is found soon enough
+#define SPOT_WIDE 2.5      // how many deviations an ellipsoid reaches: the corners of a rectangle lie at 2.45
+#define SPOT_THIN 0.012    // half as thick as this at the least, in metres,
+#define SPOT_FINE 0.0006   // and as this for each metre it is away
+#define SPOT_BOX 8.0       // how large its box is, in cells of the light cache
+#define SPOT_OFF 0.13      // and how far before a surface it is looked for, of that
+#define SPOT_LONG 192.0    // how many finds a spot remembers
+#define SPOT_OLD 240u      // for how many frames one stays that nothing met
+#define SPOT_OUT 1.2       // from this near its ellipsoid on (squared, 1 is its skin) no ways are sent there
+#define SPOT_SHARE 0.5     // the most of all ways that go to spots
+#define SPOT_FAINT 0.1     // so much light from them, of the picture's usual, sends half of that
+#define SPOT_BOUND 4.0     // how many times what is usual one way there may bring
+#define NO_SPOT 0xffffffffu
+
+float spotSize(float away, out uint level) { return SPOT_BOX * cellSize(away, level); }
+uint2 spotKey(int3 c, uint level)
+{
+    uint h = hash32(uint(c.x) ^ hash32(uint(c.y) ^ hash32(uint(c.z) ^ hash32(level + 0x7d0e5a31u))));
+    return uint2(hash32(h ^ (uint(c.x) * 0x9e3779b1u + uint(c.y) * 0x85ebca77u + uint(c.z) * 0xc2b2ae3du + level)) | 1u, h & (SPOTS - 4u));
+}
+// How bright light is for all this: by how much more than the picture's usual, as the eye sees its noise.
+float spotBright(float3 light) { float v = felt(light) * gCam.exposure / gLevel; return isfinite(v) ? min(v, 4000.0) : 0.0; }
+// The box of a place (absolute) that faces that way.
+int3 spotBox(float3 at, float3 n, float size) { return int3(floor((at + n * (SPOT_OFF * size)) / size)); } // (what lies between two is always in the same)
+// A ray met something that glows. New spots, and what is found of the others, wait beside what is known until "signs"
+// takes them in at the end of the frame: until then no spot changes, or "aim" and "settle" would not mean the same ones.
+void spotSeen(float3 p, float3 n, float3 light, uint turn)
+{
+    float bright = spotBright(light);
+    if (!SIGNS || !(bright > SPOT_LEAST)) return;
+    uint level, spot = NO_SPOT, seen = 0u, best = 4u, age = 8u, i;
+    float3 at = p + gCam.position;
+    float size = spotSize(length(p), level);
+    int3 c = spotBox(at, n, size);
+    uint2 key = spotKey(c, level);
+    [loop] for (i = 0u; i < 4u; i++)
+    {
+        uint3 v = world.Load3(spotAt(key.y + i));
+        if ((v.z ? v.z : v.x) == key.x) { spot = key.y + i; seen = v.y; break; }
+        uint its = v.x == 0u ? 0xffffffffu : gTick - v.y;
+        if (v.z == 0u && its > age) { age = its; best = i; }
+    }
+    if (spot == NO_SPOT)
+    {
+        if (best == 4u) return;
+        uint old;
+        spot = key.y + best; seen = gTick - 1u;
+        world.InterlockedCompareExchange(spotAt(spot) + 8u, 0u, key.x, old);
+        if (old != 0u && old != key.x) return;
+        if (old == 0u) world.Store4(spotAt(spot) + 112u, uint4(asuint(c), level));
+    }
+    // (Of many rays that meet the same one some do, or they would stand in line for it.)
+    if (seen == gTick && (turn & 7u)) return;
+    if (seen != gTick) world.Store(spotAt(spot) + 4u, gTick);
+    uint3 q = min(uint3(saturate(((at - float3(c) * size) / size + SPOT_OFF) / (1.0 + 2.0 * SPOT_OFF)) * 1024.0), 1023u);
+    world.Store2(spotAt(spot) + 128u + ((turn >> 3) & 15u) * 8u, uint2(0x80000000u | q.x | q.y << 10 | q.z << 20, packEnd(n) | f32tof16(bright) << 16));
+}
+
+// The spot a place belongs to, with whose turn it is above its number.
+uint spotOf(float3 p, float3 n)
+{
+    uint level;
+    float size = spotSize(length(p), level);
+    uint2 key = spotKey(spotBox(p + gCam.position, n, size), level);
+    [loop] for (uint i = 0u; i < 4u; i++) if (world.Load(spotAt(key.y + i)) == key.x) return (key.y + i) | (world.Load(spotAt(key.y + i) + 12u) & 7u) << 12;
+    return NO_SPOT;
+}
+
+#ifdef TILE_SPOTS
+groupshared uint gsSpotHint[2], gsSpotRow[2u * NEAR_SPOTS]; // which hints, what they keep of their spots, and the spots
+groupshared uint4 gsSpotAt[2u * NEAR_SPOTS], gsSpotIs[2u * NEAR_SPOTS];
+groupshared uint3 gsSpotLean[2u * NEAR_SPOTS];
+#endif
+// A spot as it is seen from a place. "i", "l": the ellipsoid, as the triangle of a matrix that makes it of a ball: what
+// is on its diagonal, turned over, and the three below that.
+struct Spot { bool there; float3 to, i, l, face; float worth; };
+Spot spotFrom(uint which, uint4 a, uint4 b, uint3 c, float3 from)
+{
+    Spot s;
+    s.there = b.w >> 24 == (0x80u | ((which >> 12) & 7u));
+    s.to = asfloat(a.xyz) - gCam.position - from; s.worth = asfloat(a.w);
+    s.i = asfloat(b.xyz); s.l = asfloat(c);
+    s.face = endFace(b.w & 65535u) * (float((b.w >> 16) & 255u) / 255.0);
+    return s;
+}
+Spot spotFrom(uint which, float3 from)
+{
+    uint at = spotAt(which & (SPOTS - 1u));
+    return spotFrom(which, world.Load4(at + 16u), world.Load4(at + 32u), world.Load3(at + 48u), from);
+}
+float3 ballOf(Spot s, float3 v)
+{
+    float x = v.x * s.i.x, y = (v.y - s.l.x * x) * s.i.y;
+    return float3(x, y, (v.z - s.l.y * x - s.l.z * y) * s.i.z);
+}
+float3 outOfBall(Spot s, float3 v) { return float3(v.x / s.i.x, s.l.x * v.x + v.y / s.i.y, s.l.y * v.x + s.l.z * v.y + v.z / s.i.z); }
+// The cone around a ball of 1 that is so far away (squared): 1 less its cosine.
+float ballCone(float v2) { float s2 = 1.0 / v2; return s2 / (1.0 + sqrt(max(1.0 - s2, 0.0))); }
+// How much light it may send there: what is known to come from it, squared ("worth"), by how large it is seen and how much
+// before the surface it lies. "v": where its middle is for its ball. "lean": the surface may lean by so much, and be near it.
+float spotWeight(Spot s, float worth_, float3 n, float lean, out float3 v)
+{
+    v = ballOf(s, s.to);
+    float v2 = dot(v, v), d2 = dot(s.to, s.to), wide = PI;
+    if (!s.there || !(d2 > 1e-8) || !isfinite(v2)) return 0.0;
+    if (v2 > SPOT_OUT) { float k2 = v2 / d2; wide = min(6.28318530718 * ballCone(v2) * k2 * sqrt(k2) / (s.i.x * s.i.y * s.i.z), 6.28318530718); }
+    else if (lean == 0.0) return 0.0;
+    float3 l = s.to * rsqrt(d2);
+    float r = min(sqrt(wide * INV_PI), 1.0) + lean;
+    // (What faces one way sends nothing behind it. A tube has no such way: its is short.)
+    float before = saturate((dot(n, l) + r) / (1.0 + r)) * saturate((1.0 - length(s.face) - dot(s.face, l) + 0.5 * lean) * 8.0 + 0.2);
+    float w = sqrt(worth_) * wide * before;
+    return isfinite(w) ? w : 0.0;
+}
+// How likely a way to it is this one, if all to it are as likely.
+float spotChance(Spot s, float3 v, float3 d)
+{
+    float3 u = ballOf(s, d), c = cross(u, v);
+    float u2 = dot(u, u);
+    if (!(dot(u, v) > 0.0) || !(dot(c, c) <= u2)) return 0.0;
+    return s.i.x * s.i.y * s.i.z / (6.28318530718 * ballCone(dot(v, v)) * u2 * sqrt(u2));
+}
+float3 spotWay(Spot s, float3 v, float2 u)
+{
+    float v2 = dot(v, v), h = u.x * ballCone(v2), r = sqrt(max(h * (2.0 - h), 0.0)), phi = 6.28318530718 * u.y;
+    float3 m = v * rsqrt(v2), t, k;
+    frame(m, t, k);
+    return normalize(outOfBall(s, m * (1.0 - h) + (t * cos(phi) + k * sin(phi)) * r));
+}
+
+// What a hint keeps of a spot: which (12 bits) and whose turn it was there (3), what came from it on the mean, squared (11, 0:
+// nothing is kept here), from how many ways (6).
+uint nearPack(uint which, float worth_, float ways) { return (which & 0x7fffu) | uint(clamp((log2(max(worth_, 1e-20)) + 16.0) * 51.0 + 0.5, 1.0, 2047.0)) << 15 | uint(clamp(ways, 0.0, 63.0)) << 26; }
+bool nearHas(uint e) { return ((e >> 15) & 2047u) != 0u; }
+float nearWorth(uint e) { return exp2(float((e >> 15) & 2047u) / 51.0 - 16.0); }
+uint nearRow(uint hint, uint j) { return nearAt(hint) + 32u + j * 4u; }
+uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + NEAR_SPOTS * 4u + j * 8u; }
+// How many of all ways go to spots, by what comes from them and what else there is.
+float spotShare(uint hint, float sum)
+{
+    float x = sum * INV_PI, share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)));
+    return share > 0.02 ? share : 0.0;
+}
+// One of a hint's spots, and what the hint keeps of it (false: it has no more). The pixels of a tile go by two hints at the most ("aim"), so what those have
+// is read once for all 64 ("tileSpots") and not 24 spots by each of them.
+bool nearSpot(bool tile, uint hint, uint j, float3 from, out uint e, out Spot s)
+{
+    s = (Spot)0;
+#ifdef TILE_SPOTS
+    [branch] if (tile)
+    {
+        uint i = j + (hint == gsSpotHint[0] ? 0u : NEAR_SPOTS);
+        e = gsSpotRow[i];
+        if (!nearHas(e)) return false;
+        s = spotFrom(e, gsSpotAt[i], gsSpotIs[i], gsSpotLean[i], from);
+        return true;
+    }
+#endif
+    e = world.Load(nearRow(hint, j));
+    if (!nearHas(e)) return false;
+    s = spotFrom(e, from);
+    return true;
+}
+#ifdef TILE_SPOTS
+void tileSpots(uint lane)
+{
+    if (lane >= 2u * NEAR_SPOTS) return;
+    uint hint = gsSpotHint[lane / NEAR_SPOTS], e = gsSpotHint[0] == NO_HINT || hint == NO_HINT ? 0u : world.Load(nearRow(hint, lane % NEAR_SPOTS));
+    gsSpotRow[lane] = e;
+    if (!nearHas(e)) return;
+    uint at = spotAt(e & (SPOTS - 1u));
+    gsSpotAt[lane] = world.Load4(at + 16u); gsSpotIs[lane] = world.Load4(at + 32u); gsSpotLean[lane] = world.Load3(at + 48u);
+}
+#endif
+// For who sends ways out: what each of a hint's spots weighs at a place. ("from": where the rays start.)
+struct Spots { float weight[NEAR_SPOTS]; float sum, share; };
+Spots spotsFor(bool tile, uint hint, float3 from, float3 n)
+{
+    Spots o = (Spots)0;
+    [loop] for (uint j = 0u; j < NEAR_SPOTS; j++)
+    {
+        uint e; Spot s;
+        if (!nearSpot(tile, hint, j, from, e, s)) break;
+        float3 v;
+        o.weight[j] = spotWeight(s, nearWorth(e), n, 0.0, v);
+        o.sum += o.weight[j];
+    }
+    o.share = spotShare(hint, o.sum);
+    return o;
+}
+// A way to one of them (false: none, and the way is the other sorts').
+bool spotTaken(uint hint, Spots o, float3 from, float3 n, float pick, float2 u, inout float3 d)
+{
+    float left = pick * o.sum;
+    uint j = 0u, last = 0u;
+    [loop] for (; j < NEAR_SPOTS; j++) if (o.weight[j] > 0.0) { last = j; left -= o.weight[j]; if (left < 0.0) break; }
+    uint e = world.Load(nearRow(hint, last));
+    Spot s = spotFrom(e, from);
+    float3 v;
+    if (!(spotWeight(s, nearWorth(e), n, 0.0, v) > 0.0)) return false;
+    // (As the row of rays keeps it. One that this puts out of the ellipsoid would count as a way of the other sorts.)
+    float3 way = unpackNormal(packNormal(spotWay(s, v, u)));
+    if (!(spotChance(s, v, way) > 0.0)) return false;
+    d = way;
+    return true;
+}
+// For who takes in what the ways found, "count" of them from ray "first" on: how likely ways to spots were to go each one's
+// way, and which of them that would have been.
+#define SPOT_WAYS 9u
+struct SpotsMet { float chance[SPOT_WAYS]; uint which[SPOT_WAYS]; float sum, share; };
+SpotsMet spotsMet(bool tile, uint hint, float3 from, float3 n, uint firstWay, uint count)
+{
+    SpotsMet o = (SpotsMet)0;
+    float3 d[SPOT_WAYS];
+    float most[SPOT_WAYS];
+    uint k;
+    count = min(count, SPOT_WAYS);
+    [unroll] for (k = 0u; k < SPOT_WAYS; k++) { d[k] = 0.0; most[k] = 0.0; }
+    [loop] for (k = 0u; k < count; k++) d[k] = unpackNormal(world.Load(firstWay + k * 8u + 4u));
+    [loop] for (uint j = 0u; j < NEAR_SPOTS; j++)
+    {
+        uint e; Spot s;
+        if (!nearSpot(tile, hint, j, from, e, s)) break;
+        float3 v;
+        float w = spotWeight(s, nearWorth(e), n, 0.0, v);
+        if (!(w > 0.0)) continue;
+        o.sum += w;
+        [loop] for (k = 0u; k < count; k++)
+        {
+            float its = w * spotChance(s, v, d[k]);
+            o.chance[k] += its;
+            if (its > most[k]) { most[k] = its; o.which[k] = j; }
+        }
+    }
+    o.share = spotShare(hint, o.sum);
+    [loop] for (k = 0u; k < count; k++) o.chance[k] = o.share > 0.0 && isfinite(o.chance[k]) ? o.chance[k] / o.sum : 0.0;
+    return o;
+}
+// Of a way there and the others together: how likely it was. Then how much of that is the others', and what
+// a way of that kind may bring on top of the bound the others have (by hints that know nothing of what it goes for).
+float spotMixed(SpotsMet o, uint k, float others) { return (1.0 - o.share) * others + o.share * o.chance[k]; }
+float spotLeft(SpotsMet o, uint k, float others) { return o.share > 0.0 && o.chance[k] > 0.0 ? saturate((1.0 - o.share) * others / spotMixed(o, k, others)) : 1.0; }
+float spotSpare(SpotsMet o) { return o.share > 0.0 ? SPOT_BOUND * o.sum * INV_PI / o.share * gLevel / max(gCam.exposure, 1e-20) : 0.0; }
+// What one way to a spot found, for the hint it went by: by how bright the spot is, in 1024 parts, no more than 16 times that. (A whole wall may
+// ask one hint, and the sum has to hold.)
+void spotTold(uint hint, uint j, float3 came, uint turn)
+{
+    uint at = nearTold(hint, j), old;
+    float its = asfloat(world.Load(spotAt(world.Load(nearRow(hint, j)) & (SPOTS - 1u)) + 28u));
+    world.InterlockedAdd(at, uint(min(sq(spotBright(came)) / max(its, 1e-6), 16.0) * 1024.0 + float(turn & 0xffffu) / 65536.0), old);
+    world.InterlockedAdd(at + 4u, 1u, old);
+}
+
+// A way that did not go by them met something bright: if that is a spot, the hint should have it, for it is seen from there.
+void spotMissed(uint hint, float3 p, float3 n, float3 came)
+{
+    if (!(spotBright(came) > SPOT_LEAST)) return;
+    uint which = spotOf(p, n);
+    if (which != NO_SPOT) world.Store(nearAt(hint) + 16u, which | 0x80000000u);
+}
+
+// Once a frame, when all rays are through: what was found goes into the spots.
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void signs(uint spot : SV_DispatchThreadID)
+{
+    header();
+    if (spot >= SPOTS) return;
+    uint at = spotAt(spot), k;
+    uint4 head = world.Load4(at);
+    bool anew = head.z != 0u;
+    if (anew) head = uint4(head.z, gTick, 0u, head.w + 1u);
+    else if (head.x == 0u) return;
+    float3 mean = 0.0, squares = 0.0, mixed = 0.0, face = 0.0;
+    float found = 0.0, bright = 0.0;
+    [loop] for (k = 0u; k < 16u; k++)
+    {
+        uint2 v = world.Load2(at + 128u + k * 8u);
+        if (!(v.x >> 31)) continue;
+        float3 p = (float3(v.x & 1023u, (v.x >> 10) & 1023u, (v.x >> 20) & 1023u) + 0.5) / 1024.0 * (1.0 + 2.0 * SPOT_OFF) - SPOT_OFF - 0.5;
+        found += 1.0; mean += p; squares += p * p; mixed += p.xxy * p.yzz; face += endFace(v.y & 65535u); bright += sq(f16tof32(v.y >> 16));
+    }
+    if (found > 0.0) [unroll] for (k = 0u; k < 8u; k++) world.Store4(at + 128u + k * 16u, 0u);
+    if (anew ? found == 0.0 : gTick - head.y > SPOT_OLD)
+    {
+        // Nothing meets it any more: it is off, or gone.
+        world.Store4(at, uint4(0u, 0u, 0u, head.w)); world.Store(at + 44u, 0u);
+        return;
+    }
+    if (found > 0.0)
+    {
+        uint4 where = world.Load4(at + 112u);
+        float had = 0.0;
+        mean /= found; squares /= found; mixed /= found; face /= found; bright /= found;
+        if (!anew)
+        {
+            uint4 a = world.Load4(at + 64u);
+            uint b = world.Load(at + 44u);
+            had = min(asfloat(a.x), SPOT_LONG);
+            float part = found / (had + found);
+            mean = lerp(asfloat(a.yzw), mean, part);
+            squares = lerp(asfloat(world.Load3(at + 80u)), squares, part); mixed = lerp(asfloat(world.Load3(at + 96u)), mixed, part);
+            face = lerp(endFace(b & 65535u) * (float((b >> 16) & 255u) / 255.0), face, part);
+            bright = lerp(asfloat(world.Load(at + 28u)), bright, part);
+        }
+        had += found;
+        world.Store4(at + 64u, uint4(asuint(had), asuint(mean)));
+        world.Store3(at + 80u, asuint(squares)); world.Store3(at + 96u, asuint(mixed));
+        // The ellipsoid of all that: as a matrix that is a triangle (Cholesky). Few finds say little of how large it is.
+        float size = CELL_M * SPOT_BOX * float(1u << min(where.w, 15u)), doubt = 0.5 / had;
+        float3 middle = (float3(asint(where.xyz)) + 0.5 + mean) * size;
+        float thin = sq(max(SPOT_THIN, SPOT_FINE * distance(middle, gCam.position)) / size), wide = SPOT_WIDE * SPOT_WIDE;
+        float3 x = wide * (max(squares - mean * mean, 0.0) + doubt * doubt / 12.0) + thin, y = wide * (mixed - mean.xxy * mean.yzz);
+        float3 d, l;
+        d.x = sqrt(x.x); l.x = y.x / d.x; l.y = y.y / d.x;
+        d.y = sqrt(max(x.y - l.x * l.x, 0.25 * thin)); l.z = (y.z - l.x * l.y) / d.y;
+        d.z = sqrt(max(x.z - l.y * l.y - l.z * l.z, 0.25 * thin));
+        float straight = length(face);
+        bool good = all(isfinite(middle)) && all(isfinite(d)) && all(isfinite(l)) && isfinite(bright) && isfinite(straight);
+        if (!good) { world.Store4(at, uint4(0u, 0u, 0u, head.w)); world.Store(at + 44u, 0u); return; }
+        world.Store4(at + 16u, uint4(asuint(middle), asuint(bright)));
+        world.Store4(at + 32u, uint4(asuint(1.0 / (d * size)), packEnd(straight > 1e-3 ? face / straight : float3(0.0, 0.0, 1.0)) | uint(min(straight, 1.0) * 255.0) << 16 | (0x80u | (head.w & 7u)) << 24));
+        world.Store3(at + 48u, asuint(l * size));
+        if (anew) world.Store4(at, head);
+    }
+    uint row;
+    world.InterlockedAdd(OFF_SPOTS, 1u, row);
+    if (row < SPOTS) world.Store(OFF_SPOTS + 16u + row * 4u, spot | (head.w & 7u) << 12);
+}
+// And behind it, which spots count for each hint that somebody asks: those that gave the most there, and the best of some
+// others, each frame others.
+#define NEAR_LOOKS 64u
+#define NEAR_LEAN 0.4
+#define NEAR_LEAST 0.002 // a spot that gives nothing there is asked again now and then: doors open
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void signsNear(uint hint : SV_DispatchThreadID)
+{
+    header();
+    if (hint >= HINTS) return;
+    uint4 head = world.Load4(OFF_HINT + hint * 16u), place = world.Load4(nearAt(hint));
+    if (head.x == 0u || gTick - head.y > 1u || all(place.xyz == 0u)) return;
+    float3 n = sideWay(head.z >= HINT_NEW ? head.z & 7u : head.z >> 29), from = asfloat(place.xyz) - gCam.position, v;
+    // How much of what new ones promise does come: in a room with a street of signs outside next to nothing.
+    float comes = f16tof32(place.w & 65535u), sure = f16tof32(place.w >> 16), got = 0.0, tries = 0.0;
+    if (!(sure > 0.0) || !isfinite(comes)) { comes = 0.3; sure = 8.0; }
+    uint own[NEAR_SPOTS], have = 0u, least = 0u, j;
+    float gives[NEAR_SPOTS];
+    [unroll] for (j = 0u; j < NEAR_SPOTS; j++) { own[j] = 0u; gives[j] = 0.0; }
+    [loop] for (j = 0u; j < NEAR_SPOTS; j++)
+    {
+        uint e = world.Load(nearRow(hint, j)), at = nearTold(hint, j);
+        uint2 told = world.Load2(at);
+        if (told.y) world.Store2(at, 0u);
+        if (!nearHas(e)) continue;
+        Spot s = spotFrom(e, from);
+        if (!s.there) continue;
+        float worth_ = nearWorth(e), ways = float(e >> 26), new_ = float(told.y);
+        if (ways == 0.0) worth_ = comes * s.worth;
+        if (told.y)
+        {
+            float mean = float(told.x) / 1024.0 / new_ * s.worth;
+            if (ways < 32.0) { got += new_ * min(mean / max(s.worth, 1e-6), 2.0); tries += new_; }
+            float old = clamp(ways, 4.0, 48.0);
+            worth_ = (worth_ * old + mean * new_) / (old + new_);
+            ways = min(ways + new_, 63.0);
+        }
+        worth_ = max(worth_, NEAR_LEAST * s.worth);
+        // (One that was tried and gave nothing makes room for any other.)
+        gives[have] = ways > 8.0 && worth_ < 4.0 * NEAR_LEAST * s.worth ? 0.0 : spotWeight(s, worth_, n, NEAR_LEAN, v);
+        own[have] = nearPack(e, worth_, ways);
+        have++;
+    }
+    if (tries > 0.0) { sure = min(sure, 256.0); comes = (comes * sure + got) / (sure + tries); sure += tries; }
+    comes = clamp(comes, 0.001, 1.0);
+    uint many = min(world.Load(OFF_SPOTS), SPOTS), looks = min(many, NEAR_LOOKS), start = hash32(hint ^ hash32(gTick));
+    if (have == NEAR_SPOTS) [loop] for (j = 1u; j < NEAR_SPOTS; j++) if (gives[j] < gives[least]) least = j;
+    uint missed = world.Load(nearAt(hint) + 16u);
+    [loop] for (uint k = missed ? 0u : 1u; k <= looks; k++)
+    {
+        // (First the one that a way found by chance: nothing stands before that.)
+        uint which = k == 0u ? missed & 0x7fffu : world.Load(OFF_SPOTS + 16u + ((start % many + k) % many) * 4u);
+        Spot s = spotFrom(which, from);
+        float promise = (k == 0u ? 1.0 : comes) * s.worth, its = spotWeight(s, promise, n, NEAR_LEAN, v);
+        // (By a little more, or two that are alike would take turns.)
+        if (!(its > 0.0) || (have == NEAR_SPOTS && !(its > 1.2 * gives[least]))) continue;
+        bool known = false;
+        [loop] for (j = 0u; j < have; j++) if (((own[j] ^ which) & 0x7fffu) == 0u) { known = true; break; }
+        if (known) continue;
+        uint to = have < NEAR_SPOTS ? have++ : least;
+        own[to] = nearPack(which, promise, k == 0u ? 32.0 : 0.0); gives[to] = its;
+        if (have == NEAR_SPOTS) { least = 0u; [loop] for (j = 1u; j < NEAR_SPOTS; j++) if (gives[j] < gives[least]) least = j; }
+    }
+    [unroll] for (j = 0u; j < NEAR_SPOTS / 4u; j++) world.Store4(nearRow(hint, 4u * j), uint4(own[4u * j], own[4u * j + 1u], own[4u * j + 2u], own[4u * j + 3u]));
+    world.Store2(nearAt(hint) + 12u, uint2(f32tof16(comes) | f32tof16(min(sure, 60000.0)) << 16, 0u));
+}

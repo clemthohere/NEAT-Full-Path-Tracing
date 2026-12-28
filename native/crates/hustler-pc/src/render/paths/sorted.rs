@@ -37,7 +37,12 @@ fn asked() -> &'static str {
 
 /// The compute programs have their turn in this frame, though the card can sort.
 pub(crate) fn others_turn() -> bool {
-    asked() == "turns" && frames::now() & 1 != 0
+    both_ways() && frames::now() & 1 != 0
+}
+
+/// Both ways are compared, so both are needed.
+pub(super) fn both_ways() -> bool {
+    asked() == "turns"
 }
 
 /// Whether this card really does it, and its driver takes such programs.
@@ -66,7 +71,7 @@ pub(super) fn sorts(device: &ID3D12Device) -> bool {
     }
 }
 
-fn library(size: Size, heavy: bool) -> &'static [u8] {
+pub(super) fn library(size: Size, heavy: bool) -> &'static [u8] {
     match (size, heavy) {
         (Size::Usual, false) => include_bytes!("../../../shaders/paths/usual/shadeSorted.dxil"),
         (Size::Usual, true) => include_bytes!("../../../shaders/paths/usual/heavySorted.dxil"),
@@ -75,8 +80,10 @@ fn library(size: Size, heavy: bool) -> &'static [u8] {
     }
 }
 
-/// A pipeline with the one program of a library.
-fn object(device: &ID3D12Device5, root: &ID3D12RootSignature, code: &[u8]) -> Result<ID3D12StateObject, String> {
+/// A pipeline with the one program of a library: the first pass over the hits, or the one over the heavy ones.
+pub(super) fn object(device: &ID3D12Device, root: &ID3D12RootSignature, size: Size, heavy: bool) -> Result<ID3D12StateObject, String> {
+    let device: ID3D12Device5 = device.cast().map_err(err("the device is no ID3D12Device5"))?;
+    let code = library(size, heavy);
     let library = D3D12_DXIL_LIBRARY_DESC {
         DXILLibrary: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
         ..Default::default()
@@ -99,18 +106,9 @@ fn object(device: &ID3D12Device5, root: &ID3D12RootSignature, code: &[u8]) -> Re
 }
 
 impl Sorted {
-    /// None: this card does not put threads in order.
-    pub(super) fn new(device: &ID3D12Device, root: &ID3D12RootSignature, size: Size) -> Option<Sorted> {
-        if !sorts(device) {
-            return None;
-        }
-        Sorted::made(device, root, size).inspect_err(|why| tracing::warn!(why, "path tracing: the card sorts, but not our rays")).ok()
-    }
-
-    pub(super) fn made(device: &ID3D12Device, root: &ID3D12RootSignature, size: Size) -> Result<Sorted, String> {
+    /// Of both [`object`]s.
+    pub(super) fn new(device: &ID3D12Device, objects: [ID3D12StateObject; 2]) -> Result<Sorted, String> {
         const RECORD: usize = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT as usize;
-        let rays: ID3D12Device5 = device.cast().map_err(err("the device is no ID3D12Device5"))?;
-        let objects = [object(&rays, root, library(size, false))?, object(&rays, root, library(size, true))?];
         let table = upload(device, (2 * RECORD + 2 * WIDTH) as u64)?;
         let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS, ..Default::default() };
         let desc = D3D12_COMMAND_SIGNATURE_DESC {

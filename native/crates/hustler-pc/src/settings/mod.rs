@@ -10,7 +10,7 @@
 mod file;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -111,6 +111,7 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Field { .. } => text.parse::<u32>().ok().filter(|n| (1..=1000).contains(n)).map(f64::from),
         Target::DrawScale => part(text, 0.2, 1.5),
         Target::CrowdDensity | Target::TrafficDensity => part(text, 0.0, 1.5),
+        Target::ColorFilter => part(text, 0.0, 1.0),
         Target::DisplayMode => match word.as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => Some(1.0),
@@ -272,6 +273,7 @@ fn tell(o: &Opt) {
         Target::FirstPersonFov => engine::view_angle::set(value.map(|v| v as f32).filter(|&v| v > 0.0)),
         Target::CrowdDensity => engine::crowds::set_people(value.map(|v| v as f32)),
         Target::TrafficDensity => engine::crowds::set_cars(value.map(|v| v as f32)),
+        Target::ColorFilter => engine::color_filter::set(value.map(|v| v as f32)),
         Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
         Target::RainFix => engine::rain::set(value.map(|v| v != 0.0)),
         Target::ExitGameMenu => engine::exit_game::set(value != Some(0.0)),
@@ -955,6 +957,15 @@ unsafe fn hand_over(manager: usize, m: &SettingsManager) {
     tracing::info!("settings: the engine {}: {given}", if took { "changes" } else { "has already" });
 }
 
+/// How long the engine's settings want a frame to be, in microseconds; none if they leave it open. (What it tells its device is a change behind:
+/// [`SettingsManager::frame_length`].)
+pub(crate) fn frame_length() -> Option<u32> {
+    let at = BASE.get()? + engine::places().ok()?.settings.as_ref()?.frame_length;
+    // SAFETY: a number of the program of this build, which is mapped at `BASE` for good.
+    let length = unsafe { (at as *const AtomicU32).as_ref()? }.load(Relaxed);
+    (length > 1000).then_some(length)
+}
+
 /// Puts [`applying`] before the engine's own function that makes settings current, and [`asked`] before the one that says whether there are new ones.
 ///
 /// # Safety
@@ -1017,6 +1028,9 @@ mod tests {
             ("traffic_density", "75%", Some(0.75)),
             ("traffic_density", "0.5", Some(0.5)),
             ("traffic_density", "9", None),
+            ("yellow_filter", "35%", Some(0.35)),
+            ("yellow_filter", "0", Some(0.0)),
+            ("yellow_filter", "110%", None),
             ("display_mode", " Windowed ", Some(0.0)),
             ("display_mode", "fullscreen", Some(1.0)),
             ("resolution", "2560x1440", Some(size(2560, 1440))),

@@ -1,14 +1,15 @@
-# A far red sign seen edge-on, a line one pixel wide at x 1344 y 96: in rain pieces of it come and go, the same ones every fourth frame, as the shifts of less than
-# a pixel hit or miss it, with path tracing and without. In fog it stands still. (28 December, wet-film and fog-night-film of short.txt.) So in rain Ray
-# Reconstruction does not carry it over from the frames before. One film for each thing that could be why; two minutes and a half with the start.
-#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit   (one shot, with its sheets: the title's two masks at the sign, there and in fog)
-#   sign-rain       as in play
-#   sign-no-mask    without the title's masks, which tell Ray Reconstruction to show a pixel as it is
-#   sign-no-dots    without what holds single bright pixels down (rr_decode.hlsl; `dots on` leaves them in, `off` is as in play)
-#   sign-dlss       DLSS without Ray Reconstruction
-#   sign-dry-air    no drops in the air, the ground as wet as before
-#   sign-fog        as it should be
-# To compare: how far the reddest pixel of one row of the sign lies above green and blue, frame by frame. Steady (fog had 29 to 39): that was it.
+# A far red sign seen edge-on, a line one pixel wide at x 1344 y 96: in rain pieces of it came and went, the same ones every fourth frame, as the shifts of less
+# than a pixel hit or miss it, with path tracing and without. The drops in the air had left their own motion for DLSS, and their neighbours looked for their
+# past at the wrong place (render/drops.rs; found on 28 December: with no drops, or in fog, it stood still, and nothing else that was tried changed it).
+# One film differs from the next by how the rain just falls, so there are two of each. Two minutes and a half with the start.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+#   sign-rain, -2          as in play
+#   sign-title, -2         the drops' motion and depth as the title has them (set rain_vectors on)
+#   sign-dlss, -title      the same two, DLSS without Ray Reconstruction
+#   sign-paths, -title     the same two with path tracing
+#   sign-dry-air           no drops in the air, the ground as wet as before: as it should be
+# To compare: how far the reddest pixel of one row of the sign lies above green and blue, frame by frame (dry: 35 to 44; before the mend 0 to 84, from frame to
+# frame 10 to 26 on average over the sign's rows, dry 1.4). And the rain itself, before the lamps and the dark houses: as many streaks, as long and as bright as in -title.
 clock 22:00
 weather rain
 set wet 1
@@ -18,24 +19,33 @@ camera -652.87 -185.7 3.9 -6 0
 wait 12
 ready 60
 film sign-rain 30
-set bright_mask none
-wait 2
-film sign-no-mask 30
-set bright_mask off
-set dots on
-wait 2
-film sign-no-dots 30
-set dots off
+set rain_vectors on
+wait 3
+film sign-title 30
+set rain_vectors alone
+wait 3
+film sign-rain-2 30
+shot sign-rain-shot
+set rain_vectors on
+wait 3
+film sign-title-2 30
+shot sign-title-shot
 set ray_reconstruction off
 wait 4
+film sign-dlss-title 30
+set rain_vectors alone
+wait 3
 film sign-dlss 30
 set ray_reconstruction on
+set path_tracing normal
+ready 60
+wait 6
+film sign-paths 30
+set rain_vectors on
 wait 3
-shot sign-rain-shot
+film sign-paths-title 30
+set rain_vectors alone
+set path_tracing off
 weather sunny
 wait 12
 film sign-dry-air 30
-weather fog
-wait 12
-film sign-fog 30
-shot sign-fog-shot

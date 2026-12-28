@@ -38,6 +38,8 @@ void materials()
     // How the pictures of moving signs, and the cells of sheets of pictures, lie.
     world.Store2(OFF_MOVES, bufferOf(47u));
     world.Store(OFF_MOVES + 16u, scene.Load(1544u + hour.y));
+    // What its shading makes of how rough and how dark things are.
+    world.Store3(OFF_GLOSS, uint3(scene.Load(1588u + hour.y), scene.Load2(1728u + hour.y)));
     world.Store(976, world.Load(0));
 }
 // The same on standard_inst:CS_RaytracingResolve (008f3e09ac72b1e0), which alone of

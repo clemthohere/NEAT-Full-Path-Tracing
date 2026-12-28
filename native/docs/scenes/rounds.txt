@@ -1,0 +1,31 @@
+# Round and narrow things in the motel at noon, in some two minutes with the start: edges of light where there are none.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   rods                    without path tracing: the two thin chrome rods by the bathroom's window, the shower's rail and the tap: no short bright streaks that
+#                           come and go, no rows of dots (rods-film in tools/films.py)
+#   ceiling                 the same: no small white patch with a smooth edge on the ceiling before the kitchen (x 1780, y 120)
+#   tub, pedestal           with path tracing: the light in the tub right of the drain (x 1445 to 1490, y 600 to 970) and on the foot of the washbasin (x 440 to 460,
+#                           y 1200 to 1440) changes little by little from bluish to grey, without a straight edge; pedestal-film: no more noise there than beside
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+clock 12:00
+weather sunny
+set path_tracing off
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 15
+ready 60
+wait 6
+shot rods
+film rods-film 40
+camera -5366.32 3487.71 67.51 -10 124 50
+wait 6
+shot ceiling
+set path_tracing normal
+camera -5371.75 3484.93 67.41 -30 214 30
+ready 60
+wait 12
+shot tub
+camera -5371.2 3484.4 67.3 -12 40 65
+wait 6
+shot pedestal
+film pedestal-film 24

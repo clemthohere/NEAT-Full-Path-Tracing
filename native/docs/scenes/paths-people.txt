@@ -1,0 +1,120 @@
+# Path traced light on people: the player from near, before the sun, before a window and among lamps at night. The world stands still for each set of pictures,
+# so that only the light differs in them. Some five minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+#   noon            the face in the light of noon
+#   evening         the face before the low sun: the ears have to glow red at their edge, and the hair around the head
+#   back            the hair from behind, with the sun on the far side of the head: bright at its outline, dark in the middle
+#   window          in the room, before the window by day
+#   night-*         in the street at night from four sides: hair and ears before a lamp
+# Each as it is and as (what is off is in the name):
+#   -plain          `path_through off`: bright edges of the title's own on people, no light through ears and hair, hair as matte as cardboard
+#   -staged         `path_alike off`: with the title's lamps that light nobody but people
+#   -title          without path tracing: must look as it always did, bright edges and all
+# To look for: no bright line around faces and arms with the light in front; no ear and no nose that glows where nothing is lit behind it; the glow is soft and red at
+# most, not orange, and has no grain. Hair gets no lighter than what is behind it. Nobody is lit by a lamp that is not to be seen on the ground beside them; if a face
+# is too dark at night now, `path_alike off` shows whether that is why.
+empty on
+go noon -652.87 -182.82 2.39 0
+set path_tracing normal
+clock 12:00
+weather sunny
+camera near 0 1.0 0.65 0 180 35
+wait 15
+ready 90
+wait 6
+freeze on
+wait 3
+shot noon
+set path_through off
+wait 3
+shot noon-plain
+set path_through on
+set path_tracing off
+wait 5
+shot noon-title
+set path_tracing normal
+freeze off
+go evening -652.87 -182.82 2.39 270
+clock 16:45
+camera near 1.0 0 0.65 0 90 35
+wait 12
+clock 16:45
+wait 4
+freeze on
+wait 3
+shot evening
+set path_through off
+wait 3
+shot evening-plain
+set path_through on
+set path_tracing off
+wait 5
+shot evening-title
+set path_tracing normal
+wait 5
+camera near 1.6 0 0.75 -4 90 20
+wait 4
+shot evening-near
+freeze off
+go back -652.87 -182.82 2.39 90
+clock 16:45
+camera near 1.2 0 0.7 0 90 35
+wait 8
+clock 16:45
+wait 4
+freeze on
+wait 3
+shot back
+set path_through off
+wait 3
+shot back-plain
+set path_through on
+wait 3
+film back-film 40
+freeze off
+go window -5366.82 3487.82 65.85 148
+clock 12:00
+camera near -0.53 -0.85 0.65 0 328 40
+wait 15
+ready 60
+freeze on
+wait 4
+shot window
+set path_through off
+wait 3
+shot window-plain
+set path_through on
+set path_alike off
+wait 3
+shot window-staged
+set path_alike on
+freeze off
+go night -652.87 -182.82 2.39 0
+clock 22:00
+camera near 0 1.1 0.65 0 180 40
+wait 15
+ready 60
+freeze on
+wait 4
+shot night-south
+set path_alike off
+wait 3
+shot night-south-staged
+set path_alike on
+set path_through off
+wait 3
+shot night-south-plain
+set path_through on
+camera near 1.1 0 0.65 0 90 40
+wait 5
+shot night-west
+camera near 0 -1.1 0.65 0 0 40
+wait 5
+shot night-north
+camera near -1.1 0 0.65 0 270 40
+wait 5
+shot night-east
+film night-film 40
+set path_tracing off
+wait 5
+shot night-east-title

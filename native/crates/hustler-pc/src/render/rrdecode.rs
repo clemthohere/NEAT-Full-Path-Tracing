@@ -34,7 +34,9 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface as _;
 
 use super::clear_air::Rule;
+use super::compiled::{self, NAMELESS};
 use super::hlsl;
+use super::ours::Ours;
 use super::paths::{Guides, Size};
 use crate::d3d::err;
 
@@ -43,17 +45,17 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it (the old renderer's heap ring).
 const HEAPS: usize = 16;
-/// Views in a heap: the seventeen inputs (the three guides, the hit snapshot, the depth, the motion
-/// vectors, the water and glass layers with their rays, the picture, what the haze lets through, what the reflections' rays brought and what they went by),
-/// then the six outputs, a seventh while the light is path traced, and last the two textures of [`Outputs::blocks`].
-const VIEWS: u32 = 26;
-const BLOCKS: usize = 24;
+/// Views in a heap: the eighteen inputs (the three guides, the hit snapshot, the depth, the motion
+/// vectors, the water and glass layers with their rays, the picture, what the haze lets through, what the reflections' rays brought, what they went by and what glows),
+/// then the seven outputs, and last the two textures of [`Outputs::blocks`].
+const VIEWS: u32 = 27;
+const BLOCKS: usize = 25;
 const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_UINT];
 /// The inputs among them, and the words of the shader's constants.
-const INPUTS: usize = 17;
+const INPUTS: usize = 18;
 /// Which of them is a volume.
 const HAZE: usize = 14;
-const WORDS: usize = 44;
+const WORDS: usize = 46;
 /// Sets of outputs kept, per render size: the current size and the one
 /// before it ([`Kept`]).
 const KEPT_SIZES: usize = 2;
@@ -234,6 +236,74 @@ fn calm_now() -> u32 {
     if wanted { CALM.load(Relaxed) } else { 0 }
 }
 
+/// How quickly Ray Reconstruction is to follow the picture where the light is not path traced ([`Outputs::quick`]), from -1 to 1, in bits. No number: it is
+/// not told.
+const NOT_SAID: u32 = u32::MAX;
+static QUICKNESS: AtomicU32 = AtomicU32::new(NOT_SAID);
+
+pub(crate) fn quickness() -> Option<f32> {
+    Some(QUICKNESS.load(Relaxed)).filter(|&q| q != NOT_SAID).map(f32::from_bits)
+}
+
+/// For a scene: `off` (as in play) or a number from -1 to 1.
+pub(crate) fn try_quickness(value: &str) -> Result<(), String> {
+    let bits = match value {
+        "off" => NOT_SAID,
+        _ => value.parse().ok().filter(|q: &f32| (-1.0..=1.0).contains(q)).ok_or("it is off or a number from -1 to 1")?.to_bits(),
+    };
+    QUICKNESS.store(bits, Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: how quickly it is to follow the picture: {value}");
+    Ok(())
+}
+
+/// What a scene keeps from Ray Reconstruction, to find out what it goes by: how far the reflections' rays went, how what is mirrored moves, the water and
+/// the glass in front of a surface, and all that is known of the surfaces.
+pub(crate) const DISTANCES: u32 = 1;
+pub(crate) const MOTION: u32 = 1 << 1;
+pub(crate) const LAYERS: u32 = 1 << 2;
+const GUIDES: u32 = 1 << 3;
+/// Of what is known of the surfaces only one thing.
+const ALBEDO: u32 = 1 << 4;
+const SPECULAR: u32 = 1 << 5;
+const NORMALS: u32 = 1 << 6;
+const ROUGHNESS: u32 = 1 << 7;
+/// What glows: its paint is told of as any other's then.
+pub(crate) const GLOW: u32 = 1 << 8;
+
+/// The shader's words for these: `LAYER_NO_GUIDES` and those behind it.
+fn not_told() -> u32 {
+    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
+}
+static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
+
+pub(crate) fn left_out(what: u32) -> bool {
+    LEFT_OUT.load(Relaxed) & what != 0
+}
+
+/// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers`, `glow` and `guides`, or of the last only `albedo`, `specular`,
+/// `normals` or `roughness`, with commas.
+pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
+    let mut without = 0;
+    for word in value.split(',').map(str::trim) {
+        without |= match word {
+            "all" => 0,
+            "distances" => DISTANCES,
+            "motion" => MOTION,
+            "layers" => LAYERS,
+            "glow" => GLOW,
+            "guides" => GUIDES,
+            "albedo" => ALBEDO,
+            "specular" => SPECULAR,
+            "normals" => NORMALS,
+            "roughness" => ROUGHNESS,
+            _ => return Err("it is all, or what is kept back: distances, motion, layers, glow, guides, albedo, specular, normals, roughness, with commas between".into()),
+        };
+    }
+    LEFT_OUT.store(without, Relaxed);
+    tracing::info!("DLSS Ray Reconstruction: what is kept from it: {value}");
+    Ok(())
+}
+
 /// The compiled pass: its root signature and pipeline state, made once on a
 /// thread of its own (the old renderer's way), so a first dispatch is not
 /// held by a compile. Until it is made the caller falls back to Super
@@ -274,6 +344,26 @@ pub(crate) fn prepare_paths(size: Size) {
     }
 }
 
+/// The passes for the step before play, that for path traced light in both sizes.
+pub(super) fn ahead() -> Vec<Ours> {
+    let of_paths = [Size::Usual, Size::Large].map(|size| (paths_source(size), PATHS_ENTRIES[size as usize], true));
+    let all = [(SOURCE.to_owned(), ENTRY, false)].into_iter().chain(of_paths);
+    all.filter_map(|(source, entry, paths)| {
+        let root = root_bytes(paths).inspect_err(|why| tracing::warn!(why, "DLSS Ray Reconstruction: the guide decode pass is not made before play")).ok()?;
+        let lacks = [(&*source, entry), (SOURCE, BLOCKS_ENTRY)].iter().any(|(source, entry)| !hlsl::is_kept(source, entry, TARGET));
+        Some(Ours {
+            what: format!("Ray Reconstruction: {entry}"),
+            // (The other program of the pass is in the same source.)
+            name: [entry.as_bytes(), source.as_bytes(), &root].into_iter().fold(NAMELESS, compiled::name),
+            // (Windows' compiler takes 8 to 10 seconds.)
+            work: if lacks { 10_000 } else { 1000 },
+            lacks,
+            make: Box::new(move || make(&source, entry, paths).map(drop).ok_or_else(|| "it was not made".into())),
+        })
+    })
+    .collect()
+}
+
 /// Whether it is there.
 pub(crate) fn paths_ready(size: Size) -> bool {
     matches!(OF_PATHS[size as usize].get(), Some(Some(_)))
@@ -286,6 +376,8 @@ fn paths_source(size: Size) -> String {
         ("FACE_AT", at.face),
         ("GLOW_AT", at.mirrored),
         ("STUFF_AT", at.stuff),
+        ("LAYER_AT", at.dye),
+        ("PATH_LOOKS", super::paths::LOOKS),
         ("RAISE_LIGHT", at.light),
         ("RAISE_SUN", at.sun),
         ("RAISE_FROM", at.rise),
@@ -357,9 +449,15 @@ impl RecordError {
 
 /// The root signature ([`ROOT`] in the old renderer, widened as
 /// LarpSandwich Native's `guides.hlsl` widens it, and by four words and a view for the haze): [`WORDS`] root constants
-/// at `b0`, one table of SRV `t0..t16`, UAV `u0..u5` and at [`BLOCKS`] `u8..u9`. `paths`: `u6` too, and at `u7` the buffer of the
+/// at `b0`, one table of SRV `t0..t17`, UAV `u0..u6` and at [`BLOCKS`] `u8..u9`. `paths`: at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
+    let bytes = root_bytes(paths)?;
+    // SAFETY: the bytes were made for this.
+    unsafe { device.CreateRootSignature(0, &bytes) }.map_err(err("the guide decode root signature"))
+}
+
+fn root_bytes(paths: bool) -> Result<Vec<u8>, String> {
     let ranges = [
         D3D12_DESCRIPTOR_RANGE1 {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -371,7 +469,7 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
         },
         D3D12_DESCRIPTOR_RANGE1 {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
-            NumDescriptors: if paths { 7 } else { 6 },
+            NumDescriptors: 7,
             BaseShaderRegister: 0,
             RegisterSpace: 0,
             Flags: D3D12_DESCRIPTOR_RANGE_FLAG_NONE,
@@ -426,8 +524,7 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
         let mut blob: Option<ID3DBlob> = None;
         D3D12SerializeVersionedRootSignature(&desc, &mut blob, None).map_err(err("the guide decode root signature"))?;
         let blob = blob.ok_or("the guide decode root signature: no blob")?;
-        let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        device.CreateRootSignature(0, bytes).map_err(err("the guide decode root signature"))
+        Ok(std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec())
     }
 }
 
@@ -476,8 +573,8 @@ pub(crate) struct Outputs {
     pub(crate) hit_distance: ID3D12Resource,
     pub(crate) specular_mv: ID3D12Resource,
     pub(crate) colour: ID3D12Resource,
-    /// While the light is path traced: how quickly the denoiser is to follow it (R8).
-    pub(crate) quick: Option<ID3D12Resource>,
+    /// How quickly the denoiser is to follow the picture: R8 while the light is path traced, else R16F, for it may be less than nothing.
+    pub(crate) quick: ID3D12Resource,
     /// What the reflections' rays brought to blocks of 4 x 4 and of 8 x 8 pixels side by side, and where those are (`keep_block` in the shader). Only
     /// this pass writes and reads them: they stay in unordered access for good.
     blocks: [ID3D12Resource; 2],
@@ -491,11 +588,15 @@ unsafe impl Sync for Outputs {}
 /// By their size, and whether path traced light has its own among them.
 static OUTPUTS: Mutex<Kept<([u32; 2], bool), Arc<Outputs>>> = Mutex::new(Kept::new());
 
+fn quick_format(paths: bool) -> DXGI_FORMAT {
+    if paths { DXGI_FORMAT_R8_UNORM } else { DXGI_FORMAT_R16_FLOAT }
+}
+
 fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<ID3D12Resource, RecordError> {
     texture(device, size, format, D3D12_BARRIER_LAYOUT_COMMON)
 }
 
-fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
+pub(super) fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size[0]),
@@ -545,7 +646,7 @@ pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) ->
         hit_distance: output(device, size, DXGI_FORMAT_R16_FLOAT)?,
         specular_mv: output(device, size, DXGI_FORMAT_R16G16_FLOAT)?,
         colour: output(device, size, DXGI_FORMAT_R16G16B16A16_FLOAT)?,
-        quick: if paths { Some(output(device, size, DXGI_FORMAT_R8_UNORM)?) } else { None },
+        quick: output(device, size, quick_format(paths))?,
         blocks: [
             texture(device, blocks, BLOCKS_FORMATS[0], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
             texture(device, blocks, BLOCKS_FORMATS[1], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
@@ -651,6 +752,8 @@ pub(crate) struct Extra<'a> {
     pub light: Option<Input<'a>>,
     /// What the title sends those rays by: the normal and the roughness of what mirrors.
     pub films: Option<Input<'a>>,
+    /// What glows by itself: the title's sixth picture of the surfaces.
+    pub glow: Option<Input<'a>>,
     pub vectors: Option<Input<'a>>,
     pub water: Option<(Input<'a>, Input<'a>, Input<'a>)>,
     pub water_rays: Option<Input<'a>>,
@@ -701,7 +804,8 @@ pub(crate) fn record(
     camera: &[[[f32; 4]; 4]; 2],
     paths: Option<&Guides>,
 ) -> Result<(), RecordError> {
-    let paths = paths.and_then(|p| Some((p, OF_PATHS[p.world.size as usize].get()?.as_ref()?, outputs.quick.as_ref()?)));
+    let of_paths = paths.is_some();
+    let paths = paths.and_then(|p| Some((p, OF_PATHS[p.world.size as usize].get()?.as_ref()?)));
     let pass = paths.as_ref().map(|p| p.1).or_else(pass).ok_or_else(|| {
         if failed() {
             RecordError::Permanent("the guide decode pass failed to compile")
@@ -744,12 +848,14 @@ pub(crate) fn record(
     if let Some(spec_mv) = spec_mv {
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
     }
-    (words[36], words[37]) = (layers, extra.bias.to_bits());
+    (words[36], words[37]) = (layers | not_told(), extra.bias.to_bits());
     (words[38], words[39], words[19]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed), TRIED[2].load(Relaxed));
     if let Some((_, rule)) = &extra.haze {
         words[40..43].copy_from_slice(&[rule.slices[0], rule.slices[1], rule.reach].map(f32::to_bits));
     }
     words[43] = near_now();
+    words[44] = quickness().unwrap_or(0.0).to_bits();
+    words[45] = super::clear_air::least();
     say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
@@ -769,7 +875,7 @@ pub(crate) fn record(
         }
     };
     // (What is not there reads as nought, in a format of the kind the program declares.)
-    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26, 87];
+    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26, 87, 28];
     let depth_input = depth.map(|(resource, format)| Input { resource, format });
     let slots: [Option<Input<'_>>; INPUTS] = [
         Some(inputs[0]),
@@ -789,6 +895,7 @@ pub(crate) fn record(
         extra.haze.map(|h| h.0),
         extra.light,
         extra.films,
+        extra.glow,
     ];
     // SAFETY: an open list of ours; views of live textures in a heap no
     // frame in flight reads (taken in turn); the inputs are in shader
@@ -803,7 +910,6 @@ pub(crate) fn record(
                 None => device.CreateShaderResourceView(None::<&ID3D12Resource>, Some(&srv(i, NONE[i])), at(i)),
             }
         }
-        let quick = paths.as_ref().map(|p| (p.2, DXGI_FORMAT_R8_UNORM));
         let outs = [
             (&outputs.albedo, DXGI_FORMAT_R16G16B16A16_FLOAT),
             (&outputs.normal_roughness, DXGI_FORMAT_R16G16B16A16_FLOAT),
@@ -811,9 +917,10 @@ pub(crate) fn record(
             (&outputs.hit_distance, DXGI_FORMAT_R16_FLOAT),
             (&outputs.specular_mv, DXGI_FORMAT_R16G16_FLOAT),
             (&outputs.colour, DXGI_FORMAT_R16G16B16A16_FLOAT),
+            (&outputs.quick, quick_format(of_paths)),
         ];
         let blocks = outputs.blocks.iter().zip(BLOCKS_FORMATS);
-        for (i, (out, format)) in outs.iter().chain(&quick).copied().enumerate().chain(blocks.enumerate().map(|(i, b)| (BLOCKS - INPUTS + i, b))) {
+        for (i, (out, format)) in outs.iter().copied().enumerate().chain(blocks.enumerate().map(|(i, b)| (BLOCKS - INPUTS + i, b))) {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
@@ -911,6 +1018,18 @@ mod tests {
         assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
         assert_eq!(["on", "walls", "below", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0), None]);
+    }
+
+    #[test]
+    fn a_scene_says_what_ray_reconstruction_is_told() {
+        assert!(quickness().is_none() && !left_out(!0));
+        assert!(try_quickness("-0.5").is_ok() && quickness() == Some(-0.5));
+        assert!(["", "2", "nan", "on"].iter().all(|v| try_quickness(v).is_err()) && quickness() == Some(-0.5));
+        assert!(try_quickness("off").is_ok() && quickness().is_none());
+        assert!(try_inputs("motion, layers").is_ok() && left_out(MOTION) && left_out(LAYERS) && !left_out(DISTANCES | GUIDES));
+        assert!(try_inputs("albedo,roughness").is_ok() && not_told() == 0x240 && try_inputs("guides").is_ok() && not_told() == 32);
+        assert!(try_inputs("glow").is_ok() && not_told() == 0 && left_out(GLOW));
+        assert!(try_inputs("some").is_err() && try_inputs("all").is_ok() && !left_out(!0));
     }
 
     #[test]

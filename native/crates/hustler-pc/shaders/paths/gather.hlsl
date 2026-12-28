@@ -79,6 +79,7 @@ void begin()
     world.Store(OFF_PATH + 396u, 0u);
     world.Store(OFF_PATH + 636u, 0u); // tiles that show a bulb
     world.Store(OFF_PATH + 512u, 0u);
+    world.Store(OFF_PATH + 596u, 0u);
     world.Store3(OFF_PATH + 528u, world.Load3(OFF_PATH + 516u)); // the haze, for the log
     world.Store3(OFF_PATH + 516u, 0u);
     world.Store2(OFF_PATH + 548u, world.Load2(OFF_PATH + 540u)); // what is woven, and velvet
@@ -110,7 +111,9 @@ void gbufferFull(uint3 id : SV_DispatchThreadID)
 #ifdef PAINT
 // Car paint and wet things have two surfaces: the normals' picture is of what
 // lies under (its last channel: 7 bits of roughness), "layer" of the varnish,
-// the water or the sheen of cloth on it. The title marks them with 8.
+// the water or the sheen of cloth on it. The title marks them with 8, and says
+// with 16 and 32 which of them it is: 0 the thing itself (water is the other then:
+// "secondLayer"), 1 the sheen, 2 the varnish, 3 the water.
 #ifdef GATHER_B
 Texture2D<uint4> kinds : register(t20, space2);
 Texture2D<float4> layer : register(t22, space2);
@@ -123,15 +126,26 @@ void paint(uint3 id : SV_DispatchThreadID)
 {
     uint2 f = world.Load2(16);
     if (any(id.xy >= f.xy) || f.x * f.y > PIXELS) return;
-    if ((kinds.Load(int3(id.xy, 0)).y & 8u) == 0u) return;
+    uint said = kinds.Load(int3(id.xy, 0)).y;
+    if ((said & 8u) == 0u) return;
     float4 t = layer.Load(int3(id.xy, 0));
     uint3 n = uint3(255.0 * t.xyz + 0.5);
-    uint at = OFF_FG + (id.y * f.x + id.x) * 16u + 8u;
+    uint index = id.y * f.x + id.x, at = OFF_FG + index * 16u + 8u;
     uint2 v = world.Load2(at);
-    v.x = (v.x & 255u) | n.x << 8 | n.y << 16 | n.z << 24;
+    // Whether water is one of the two, and OFF_DYE says of the other what fits. (A pixel whose dice fell otherwise there, by a rounding, has nothing in it.)
+    uint which = (said >> 4) & 3u, other = 0u;
+    bool hair = isHair(world.Load(stuffAt(index)), world.Load(0));
+    if (!hair) other = world.Load(OFF_DYE + index * 4u) >> 30;
+    if (which == 3u && (other == 1u || other == 2u)) { world.Store(OFF_DYE + index * 4u, 0u); other = 0u; }
+    bool water = which == 3u || (which == 0u && (other == 1u || other == 2u));
+    v.x = (v.x & 127u) | (water ? 128u : 0u) | n.x << 8 | n.y << 16 | n.z << 24;
     v.y = (v.y & 0xffffffu) | uint(saturate(t.w) * 127.0 + 0.5) << 24 | 0x80000000u;
     world.Store2(at, v);
-    if (all((id.xy & 7u) == 3u)) world.InterlockedAdd(OFF_PATH + 512u, 1u);
+    if (all((id.xy & 7u) == 3u))
+    {
+        world.InterlockedAdd(OFF_PATH + 512u, 1u);
+        if (water && other) world.InterlockedAdd(OFF_PATH + 596u, other == 3u ? 65536u : 1u);
+    }
 }
 #endif
 

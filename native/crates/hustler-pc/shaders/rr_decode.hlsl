@@ -33,11 +33,18 @@ cbuffer Constants : register(b0)
     float2 haze_slices;         // where in haze_in a distance lies (let_through),
     float haze_reach;           // up to so many metres away; 0: it is not bound
     float near_mirrors;         // up to so many metres away what smooth things mirror gets its light from the picture (with_near_light), 0: not
+    float quickness;            // without PATHS: how quickly the denoiser is to follow the picture, -1 to 1 (quick_out)
+    float haze_least;           // so much of a surface the guides tell of at the least, however thick the haze is (told_through)
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
 #define LAYER_GLASS 4u      // glass_in and glass_hit_in are bound
 #define LAYER_GLASS_RAYS 8u // with LAYER_GLASS: glass_rays_in too
+#define LAYER_NO_GUIDES 32u // every pixel is told of as if no surface were there (a scene's `set rr_inputs`)
+#define LAYER_NO_ALBEDO 64u // of the surfaces one of these is not told: the same is said of every pixel
+#define LAYER_NO_SPECULAR 128u
+#define LAYER_NO_NORMALS 256u
+#define LAYER_NO_ROUGHNESS 512u
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -68,12 +75,16 @@ Texture3D<float4> haze_in : register(t14);
 Texture2D<float4> mirrored_in : register(t15);
 // What the title sends those rays by: the normal of what mirrors at each pixel and in alpha how rough it is (mirrors_at).
 Texture2D<float4> films_in : register(t16);
+// The sixth of the title's pictures of the surfaces. Of a glowing one it is the light's colour and in alpha how strong it is; of other kinds it is something
+// else, as the sheen of cloth or a second normal (beside_a_glow).
+Texture2D<float4> glow_in : register(t17);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
 RWTexture2D<float4> specular_out : register(u2);
 RWTexture2D<float> hit_distance_out : register(u3);
 RWTexture2D<float2> specular_mv_out : register(u4);
 RWTexture2D<float4> color_out : register(u5);
+RWTexture2D<float> quick_out : register(u6);
 // What the reflections' rays brought to blocks of pixels (larp_rr_blocks), for calm_mirrored.
 RWTexture2D<float4> blocks_light : register(u8);
 RWTexture2D<uint2> blocks_place : register(u9);
@@ -82,7 +93,6 @@ RWTexture2D<uint2> blocks_place : register(u9);
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
 // mirrors goes to the guides. From noasden's VIPT (rr/convert.rs), GPL-3.0-or-later. Where things
 // lie in its buffer the lines in front of this file say (render/rrdecode.rs).
-RWTexture2D<float> quick_out : register(u6);
 RWByteAddressBuffer paths : register(u7);
 #define RAISE paths
 #define RAISE_FACE FACE_AT
@@ -522,7 +532,27 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
     [branch] if ((over.y >> 31) != 0u)
     {
         float second = float((over.y >> 24) & 127u) / 127.0;
-        if (velvet)
+        // Water on it, and what else mirrors there ("filmAt" of paths/path.hlsl; not of people's hair).
+        uint film = 0u;
+        if ((over.x & 128u) != 0u && (paths.Load(PATH_LOOKS) & 32u) != 0u && ((stuff & 0xfc7f0000u) != 0x4000000u || ((stuff >> 23) & 7u) != (paths.Load(0) & 7u)))
+        {
+            film = paths.Load(LAYER_AT + index_of(pixel) * 4u);
+            film = (film >> 30) != 0u ? film : 1u;
+        }
+        [branch] if ((film >> 30) == 1u || (film >> 30) == 2u)
+        {
+            // On vehicles the water is beside the thing itself. Whichever mirrors more is the one that is seen, and how far away what it mirrors is they say.
+            float3 wet = oct_bits(film);
+            float left = float((film >> 24) & 63u) / 63.0 * float(over.x & 127u) / 127.0;
+            float3 sheen = environment_brdf((float3)0.02, left * left, dot(wet, -ray));
+            specular = specular * (1.0 - sheen) + sheen;
+            if ((film >> 30) == 2u && left < rough)
+            {
+                normal = wet;
+                rough = left;
+            }
+        }
+        else if (velvet && film == 0u)
         {
             // Velvet has no varnish: taken for one, its fibres were smoothed away.
             float3 tint = ((stuff >> 16) & 63u) == 32u ? float3(stuff & 31u, (stuff >> 5) & 63u, (stuff >> 11) & 31u) / float3(31.0, 63.0, 31.0) : (float3)0.1;
@@ -534,7 +564,7 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
         {
             // Car paint and wet things: what mirrors is the varnish or the water on them, smoother than
             // the surface the normals' picture is of.
-            float3 sheen = environment_brdf((float3)0.04, second * second, nov);
+            float3 sheen = environment_brdf((float3)(film != 0u ? 0.02 : 0.04), second * second, nov);
             specular = specular * (1.0 - sheen) + sheen;
             if (second < rough)
             {
@@ -1328,8 +1358,13 @@ float4 with_near_light(int2 at, float3 raw)
 // door were rows of dots, bright where a ray happened to meet the window. What such a pixel shows is all that the edge mirrors within it, and the pixels
 // along the edge have looked at that too. So where the normal turns fast to both sides (RIM_TURN, as the distance of two unit vectors; a flat face right
 // beside an edge turns to one side only) it has the mean of the rays within RIM_REACH pixels whose normals are no farther off than it turns from pixel to pixel.
+// No ray may carry that mean. Of a rougher edge one ray in a hundred brings fifty times what the others do, another one each frame: Ray Reconstruction holds
+// a single bright pixel, but as a plain mean it lit all pixels within reach, and chrome rods at a window had short bright streaks that jumped about. So each
+// of the four brightest looks counts for no more than RIM_MOST times what all the others come to: over 200 frames of such rays the mean is then as steady as
+// the pixels are without it, seen from near and from afar. (With the mean of the roots it was not.) Of few looks fewer are held, or nothing would be left.
 #define RIM_TURN float2(0.12, 0.3)
 #define RIM_REACH 5
+#define RIM_MOST 2.0
 #define RIM_FAR 40.0 // metres
 
 // How far the normal of pixel q is off, or 9 if q shows something else or it is farther off than `most`.
@@ -1358,8 +1393,13 @@ float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
                      turns_by(turned_to(at - int2(0, 1), z, normal, 8.0), turned_to(at + int2(0, 1), z, normal, 8.0)));
     if (!(turn > RIM_TURN.x))
         return float4(raw, 0.0);
-    float wide = min(0.5 * turn, 0.5), weights = 1.0;
-    float3 sum = raw;
+    float wide = min(0.5 * turn, 0.5), looks = 1.0;
+    Found found;
+    found.light = raw;
+    found.weights = 1.0;
+    found.squares = 0.0;
+    found.typical = most_of(raw); // (the sum of the brightest channels here: looks of several colours come to more than their sum shows)
+    found.tops = float4(most_of(raw), 0.0, 0.0, 0.0);
     [loop] for (int y = -RIM_REACH; y <= RIM_REACH; ++y)
         [loop] for (int x = -RIM_REACH; x <= RIM_REACH; ++x)
         {
@@ -1370,13 +1410,17 @@ float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
                 float off = turned_to(q, z, normal, 3.0 * wide) / wide;
                 [branch] if (off < 3.0)
                 {
+                    float3 light = brought(q);
                     float weight = exp(-0.5 * off * off - away);
-                    sum += weight * brought(q);
-                    weights += weight;
+                    add_to(found, light, weight, 0.0, weight * most_of(light));
+                    looks += 1.0;
                 }
             }
         }
-    return float4(sum / weights, smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(weights - 1.5));
+    float4 tops = found.tops * float4(1.0, looks >= 8.0, looks >= 12.0, looks >= 16.0);
+    float others = max(found.typical - dot(tops, 1.0), 0.0);
+    float held = others + dot(min(tops, RIM_MOST * others / found.weights), 1.0);
+    return float4(found.light / found.weights * (held / max(found.typical, 1e-12)), smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(found.weights - 1.5));
 }
 
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:
@@ -1403,6 +1447,120 @@ float3 let_through(uint2 pixel, float z)
     return saturate(sum);
 }
 
+// The same for what the guides tell of the surface there.
+float3 told_through(float3 through)
+{
+    return lerp(haze_least, 1.0, through);
+}
+
+// The letters of a lit sign and the wires of a lamp are a pixel wide from afar, or less: each picture is shifted by a part of a pixel, and has one part of them or
+// another or none. Told of what is there in each picture, red paint, the sign's grey body and the bright house far behind it by turns, Ray Reconstruction let the
+// letters come and go as fast, for a minute at a time. Their light is their own whatever stands there. So around what glows and is narrow (GLOW_NARROW) all pixels
+// are told of the same, softly: the mean of what does not glow there, as it would be told. As much so as that light is more than its paint would give back of the
+// light around it. The rims of what is wide, a lit window or a screen, stay as sharp as they are.
+#define GLOW_KIND 4u      // the G-buffer's word for what a glowing surface is made of
+#define GLOW_LEAST 0.002
+#define GLOW_NARROW 2     // so many pixels away on both sides nothing glows
+#define GLOW_AROUND 2     // so far from it they are told of the same
+#define GLOW_MEAN 3       // and so far around each the mean is taken,
+#define GLOW_SOFT 4.5     // over the square of this distance falling to a third
+#define GLOW_RIM 0.6      // how much of it counts in the outermost ring
+#define GLOW_HELD 3       // so far from it the denoiser is to follow the picture as little as it can (quick_out), for in some pictures no part of a letter is hit
+#define GLOW_STILL float2(0.25, 1.0) // where nothing moves so many pixels a frame, wholly and not at all (tail lights, a flying camera)
+struct Beside
+{
+    float share;
+    float held;
+    float3 albedo;
+    float3 specular;
+    float3 normal;
+    float rough;
+};
+
+bool glows(int2 q)
+{
+    float4 g = glow_in.Load(int3(q, 0));
+    bool on = g.a * most_of(g.rgb) > GLOW_LEAST;
+    [branch] if (on)
+        on = (uint(albedo_in.Load(int3(q, 0)).a * 255.0 + 0.5) & 31u) == GLOW_KIND;
+    return on;
+}
+
+bool narrow_glow(int2 q)
+{
+    bool narrow = glows(q);
+    [branch] if (narrow)
+    {
+        int2 x = int2(GLOW_NARROW, 0), y = int2(0, GLOW_NARROW);
+        bool across = glows(q - x) || glows(q + x), along = glows(q - y) || glows(q + y);
+        narrow = !(across && along);
+    }
+    return narrow;
+}
+
+Beside beside_a_glow(int2 at, float3 ray)
+{
+    Beside b = (Beside)0;
+    float nearest = 1e3, seen = 0.0, paint = 0.0;
+    int x, y;
+    [loop] for (y = -GLOW_HELD; y <= GLOW_HELD; ++y)
+    {
+        [loop] for (x = -GLOW_HELD; x <= GLOW_HELD; ++x)
+        {
+            int2 q = at + int2(x, y);
+            [branch] if (narrow_glow(q))
+            {
+                float v = most_of(light_at(q));
+                nearest = min(nearest, float(max(abs(x), abs(y))));
+                paint = v > seen ? gives_back(q) : paint;
+                seen = max(seen, v);
+            }
+        }
+    }
+    [branch] if (nearest < 100.0)
+    {
+        float weights = 0.0, solid = 0.0, light = 0.0;
+        [loop] for (y = -GLOW_MEAN; y <= GLOW_MEAN; ++y)
+        {
+            [loop] for (x = -GLOW_MEAN; x <= GLOW_MEAN; ++x)
+            {
+                int2 q = at + int2(x, y);
+                [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height) && !glows(q))
+                {
+                    float w = exp(-float(x * x + y * y) / GLOW_SOFT), z = linear_depth(depth_in.Load(int3(q, 0)));
+                    weights += w;
+                    [branch] if (z > 0.0)
+                    {
+                        float3 through = told_through(let_through(uint2(q), z)), s = specular_in.Load(int3(q, 0)).rgb;
+                        float4 m = mirrors_at(q);
+                        float relief = saturate(2.0 * dot(through, 1.0 / 3.0));
+                        s *= s;
+                        b.albedo += w * lerp((float3)0.5, albedo_in.Load(int3(q, 0)).rgb, through);
+                        b.specular += w * through * environment_brdf(s * (2.0 - s), m.w * m.w, dot(m.xyz, -ray));
+                        b.normal += w * lerp(-ray, m.xyz, relief);
+                        b.rough += w * lerp(1.0, m.w, relief);
+                        light += w * most_of(light_at(q)) / gives_back(q);
+                        solid += w;
+                    }
+                    else // (The sky, as it is told of.)
+                        b.albedo += w * 0.5;
+                }
+            }
+        }
+        [branch] if (weights > 0.0)
+        {
+            float painted = solid > 0.0 ? light / solid * paint : 0.0;
+            b.held = saturate(2.0 - 2.0 * painted / max(seen, 1e-6));
+            b.share = b.held * (nearest < float(GLOW_AROUND) ? 1.0 : nearest > float(GLOW_AROUND) ? 0.0 : GLOW_RIM);
+            b.albedo /= weights;
+            b.specular /= weights;
+            b.normal = dot(b.normal, b.normal) > 1e-4 ? normalize(b.normal) : -ray;
+            b.rough = solid > 0.0 ? b.rough / solid : 1.0;
+        }
+    }
+    return b;
+}
+
 [numthreads(8, 8, 1)]
 void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 {
@@ -1422,6 +1580,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         color_out[id.xy] = float4(left, 1.0);
         remember(id.xy, left);
     }
+#else
+    quick_out[id.xy] = quickness;
 #endif
     bool smv = (flags & 32u) != 0u;
     bool mirror = (flags & 64u) != 0u;
@@ -1448,7 +1608,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         marked = !layer.on ? 1.0 : layer.glass ? 0.5 : 0.0;
         layer = no_layer(0.0);
     }
-    if ((sky || clear) && !layer.on)
+    if (((sky || clear) && !layer.on) || (layers & LAYER_NO_GUIDES) != 0u)
     {
         // A clear texel has no surface. Use neutral diffuse albedo and no
         // specular or normal guide, also when these textures were used last frame.
@@ -1568,12 +1728,42 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     // too, and they turn to what the sky has: told of black glass where there is next to nothing but
     // haze, Ray Reconstruction took the haze for light on that glass and painted dark panes over it.
     // The relief stays until the haze is more than half of what is seen; then it turns to the eye.
-    float relief = saturate(2.0 * dot(through, 1.0 / 3.0));
+    float3 telling = told_through(through);
+    float relief = saturate(2.0 * dot(telling, 1.0 / 3.0));
     float3 facing = lerp(-ray, normal, relief);
     facing = dot(facing, facing) > 1e-4 ? normalize(facing) : normal;
-    albedo_out[id.xy] = float4(lerp((float3)0.5, alb, through), marked);
-    normal_roughness_out[id.xy] = float4(relief < 1.0 ? facing : normal, lerp(1.0, rough, relief));
-    specular_out[id.xy] = float4(specular * through, 1.0);
+    float3 told_albedo = lerp((float3)0.5, alb, telling), told_specular = specular * telling, told_normal = relief < 1.0 ? facing : normal;
+    float told_rough = lerp(1.0, rough, relief);
+    Beside beside = beside_a_glow(int2(id.xy), ray);
+#ifndef PATHS
+    // (Told of the same it still let them come and go in some spells, and with -0.75 as well. With path traced light it does not.)
+    [branch] if (beside.held > 0.0)
+        quick_out[id.xy] = lerp(quickness, -1.0, saturate(2.0 * beside.held) * (1.0 - smoothstep(GLOW_STILL.x, GLOW_STILL.y, length(vectors_in.Load(int3(id.xy, 0)).xy * mv_scale))));
+#endif
+    [branch] if (beside.share > 0.0)
+    {
+        told_albedo = lerp(told_albedo, beside.albedo, beside.share);
+        // (Of water or glass in front of it the rest is the pane's.)
+        [branch] if (!layer.on)
+        {
+            float3 between = lerp(told_normal, beside.normal, beside.share);
+            told_normal = dot(between, between) > 1e-4 ? normalize(between) : told_normal;
+            told_rough = lerp(told_rough, beside.rough, beside.share);
+            told_specular = lerp(told_specular, beside.specular, beside.share);
+            rough = lerp(rough, beside.rough, beside.share);
+        }
+    }
+    albedo_out[id.xy] = float4(told_albedo, marked);
+    normal_roughness_out[id.xy] = float4(told_normal, told_rough);
+    specular_out[id.xy] = float4(told_specular, 1.0);
+    [branch] if ((layers & (LAYER_NO_ALBEDO | LAYER_NO_SPECULAR | LAYER_NO_NORMALS | LAYER_NO_ROUGHNESS)) != 0u)
+    {
+        if ((layers & LAYER_NO_ALBEDO) != 0u)
+            albedo_out[id.xy] = float4(0.5, 0.5, 0.5, marked);
+        if ((layers & LAYER_NO_SPECULAR) != 0u)
+            specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
+        normal_roughness_out[id.xy] = float4((layers & LAYER_NO_NORMALS) != 0u ? -ray : told_normal, (layers & LAYER_NO_ROUGHNESS) != 0u ? 1.0 : told_rough);
+    }
 
     // The hit distance (after rickestrickster/larp's `DLSSD.SpecularHitDistance` fill, GPL-3.0) and,
     // with it, the mean the specular motion vectors take unfaded. A layer takes its own rays' distance,

@@ -1,0 +1,74 @@
+# The far red sign of sign.txt with Ray Reconstruction and without path tracing. Its letters are a pixel wide there, and with each picture's shift another part of
+# them is in it: so was what Ray Reconstruction is told of the place, and it let the letters come and go as fast (28 December). Now around what is narrow and
+# glows all pixels are told of the same (rr_decode.hlsl, beside_a_glow). It flickers in spells of about a minute that begin and end by themselves, so one film says
+# nothing: the three take turns six times. Two minutes and a half.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+#   still-play, -2 to -6     as in play
+#   still-each, -2 to -6     each pixel by its own surface (set rr_inputs glow), as it was
+#   still-none, -2 to -6     nothing told of the surfaces: always calm
+#   still-off                no upscaler: how bright and how red the letters are to be
+# To compare: as in sign.txt; and the letters' mean colour over a film with that of still-off.
+clock 22:00
+weather rain
+set wet 1
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+film still-play 30
+set rr_inputs glow
+wait 3
+film still-each 30
+set rr_inputs guides
+wait 3
+film still-none 30
+set rr_inputs all
+wait 3
+film still-play-2 30
+set rr_inputs glow
+wait 3
+film still-each-2 30
+set rr_inputs guides
+wait 3
+film still-none-2 30
+set rr_inputs all
+wait 3
+film still-play-3 30
+set rr_inputs glow
+wait 3
+film still-each-3 30
+set rr_inputs guides
+wait 3
+film still-none-3 30
+set rr_inputs all
+wait 3
+film still-play-4 30
+set rr_inputs glow
+wait 3
+film still-each-4 30
+set rr_inputs guides
+wait 3
+film still-none-4 30
+set rr_inputs all
+wait 3
+film still-play-5 30
+set rr_inputs glow
+wait 3
+film still-each-5 30
+set rr_inputs guides
+wait 3
+film still-none-5 30
+set rr_inputs all
+wait 3
+film still-play-6 30
+set rr_inputs glow
+wait 3
+film still-each-6 30
+set rr_inputs guides
+wait 3
+film still-none-6 30
+set rr_inputs all
+set upscaler off
+wait 4
+film still-off 30

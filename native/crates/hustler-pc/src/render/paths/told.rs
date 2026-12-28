@@ -10,7 +10,7 @@ use crate::render::sheet;
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
 pub(super) const BYTES: u64 = 5120;
 fn every() -> u64 {
-    if places().is_some() { 120 } else { 600 }
+    if places().is_some() || super::referred() { 120 } else { 600 }
 }
 
 struct Notes {
@@ -113,6 +113,11 @@ fn say(words: &[u32]) {
         looks = word(392),
         // (What mirrors met, and how much of it the last picture showed.)
         mirrored = ?[word(400), word(404)],
+        // (Spots of what glows, and how many of the picture's ways went where one is: OFF_CNT.)
+        glowing = ?[word(408), word(412)],
+        // (Rays that came through glass; panes that throw the sun about, and how many pixels asked one: OFF_CNT.)
+        through_glass = word(416),
+        thrown = ?[word(424), word(420)],
         cells = ?[word(2176), word(2180)],
         "path tracing: a frame"
     );
@@ -136,8 +141,13 @@ fn say(words: &[u32]) {
         tracing::info!(tick = word(0), wrong = ?wrong, "path tracing: views of another kind than they are read as");
     }
     if word(2368 + 72) != 0 {
-        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing without a list of corners");
+        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing with a picture, but without a list of corners");
     }
+    let amiss = amiss(&words[2560 / 4..2560 / 4 + 48 * 4]);
+    if !amiss.is_empty() {
+        tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
+    }
+    of_one_colour(words);
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
@@ -155,6 +165,8 @@ fn say(words: &[u32]) {
         mirrored_theirs = mean(476),
         mirrored_ours = mean(480),
         paint = word(PATH + 512),
+        // (Of those: where water is the second layer, and where a varnish under water is.)
+        wet = ?[word(PATH + 596) & 0xffff, word(PATH + 596) >> 16],
         woven = word(PATH + 548),
         velvet = word(PATH + 552),
         see_through = word(PATH + 564),
@@ -162,15 +174,38 @@ fn say(words: &[u32]) {
         water = ?[word(PATH + 460), word(PATH + 500)],
         air_near = ?air(2196),
         air_far = ?air(2208),
-        // ("behindHaze": the haze itself; the sky just over the horizon and overhead, each without the haze before it and with it.)
+        // ("behindHaze", "throughHaze": the haze itself; the sky just over the horizon, without the haze before it and as mirrors see it; overhead, and what of its light comes down.)
         haze_light = real(2204),
+        // (OFF_HAZY: of the engine's lamps in its haze, what of that is taken away for what stands before them, and what ours adds; with "path_fine" alone.)
+        haze_lamps = ?[800, 804, 808].map(|at| word(PATH + at) as f32 / (word(PATH + 812).max(1) as f32 * 4096.0)),
+        // (How much more light it sends on than to the sides.)
+        haze_forward = real(2216),
+        // (So many metres before the camera walls and streets shine in the haze by the engine's own rays, ours come behind that: "oursInHaze".)
+        haze_theirs = real(2220),
         sky_low = ?[real(PATH + 620), real(PATH + 624)],
         sky_high = ?[real(PATH + 628), real(PATH + 632)],
         materials_without_a_rule = ?numbers(PATH + 1088),
         // (OFF_SHINES: in the last picture, where a mirror asked it.)
         materials_that_shone = ?numbers(2304),
+        // (OFF_GLOSS: met in a mirror or by light, and taken for matte.)
+        materials_taken_for_matte = ?numbers(3584),
         "path tracing: what it found"
     );
+    // (OFF_TRUTH: of this frame or, with the other tick, the last one.)
+    let half = PATH + 1024 + 32 * (word(0) as usize & 1);
+    if word(half + 16) == word(0) && word(half + 4) != 0 {
+        tracing::info!(
+            tick = word(0),
+            frames = word(half + 12),
+            // (To a pixel, of each kind of way it has; the lamps are asked twice a frame.)
+            ways = word(half + 12) * word(half + 20),
+            pixels = word(half + 4),
+            rays = word(half + 8),
+            // (What chance alone may still make of the mean pixel's light, one time in three more than that.)
+            off_by = word(half) as f32 / (word(half + 4) as f32 * 256.0),
+            "path tracing: the reference"
+        );
+    }
     met(words);
 }
 
@@ -179,6 +214,11 @@ fn say(words: &[u32]) {
 /// A scene names others with `set ask_light`.
 pub(super) fn places() -> Option<[[u32; 2]; 2]> {
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether anybody may ask that while this runs: only then is there a program for it.
+pub(super) fn may_be_asked() -> bool {
+    ["LARP_SCENE", "LARP_PATH_ASK"].iter().any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
 }
 
 static ASKED: LazyLock<Mutex<Option<[[u32; 2]; 2]>>> = LazyLock::new(|| Mutex::new(std::env::var("LARP_PATH_ASK").ok().and_then(|said| parts(&said))));
@@ -198,6 +238,81 @@ fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
     let mut parts = said.split(';');
     let first = one(parts.next()?)?;
     Some([first, parts.next().map_or(Some(first), one)?])
+}
+
+/// The strongest light of nearly one colour alone since the last time: of the lamps, of the light cache and of the haze (`OFF_PURE` of
+/// `shaders/paths/shared.hlsli`, which lies at 3328 here).
+fn of_one_colour(words: &[u32]) {
+    let word = |at: usize| words[(3328 + at) / 4];
+    let real = |at: usize| f32::from_bits(word(at));
+    let three = |at: usize| [real(at), real(at + 4), real(at + 8)];
+    // (Many write at a time, and what one said may lie beside what another did.)
+    let whole = |key: usize, again: usize| word(key) == word(again);
+    if word(0) != 0 {
+        tracing::info!(
+            tick = word(4),
+            strength = real(0),
+            number = word(12),
+            kind = word(8) >> 30,
+            of_a_vehicle = word(8) & 0xC2_0000 != 0,
+            word = format_args!("{:#x}", word(8)),
+            light = ?three(16),
+            size = real(28).max(0.0).sqrt(),
+            at = ?three(32),
+            bounces = real(44),
+            "path tracing: the strongest lamp of one colour, since the last time"
+        );
+    }
+    if word(48) != 0 {
+        tracing::info!(
+            tick = word(52),
+            strength = real(48),
+            // (As the picture shows it, by its usual light.)
+            of_the_usual = real(48) * real(76) / real(92) / std::f32::consts::PI,
+            sure = real(56),
+            cell = real(60),
+            straight = ?three(64),
+            else_ = ?three(80),
+            at = ?three(96),
+            whole = whole(48, 108),
+            "path tracing: the strongest light of one colour on a place, since the last time"
+        );
+    }
+    if word(112) != 0 {
+        let from = ["nothing", "what glows", "what the cache has there", "the sun or a lamp"];
+        tracing::info!(
+            tick = word(120),
+            // (Of the most one way may bring.)
+            of_the_bound = real(112),
+            // (Cells, each time they got light.)
+            above_half = word(116),
+            light = ?three(128),
+            age = real(140),
+            usual = real(156),
+            exposure = real(172),
+            at = ?three(160),
+            way_brought = ?three(144),
+            from = from[(word(124) & 3) as usize],
+            material = word(124) >> 8,
+            ended = ?three(176),
+            whole = whole(112, 188),
+            cache_straight = real(192),
+            cache_else = real(196),
+            "path tracing: the strongest light of one colour in the haze, since the last time"
+        );
+    }
+}
+
+/// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).
+fn amiss(rows: &[u32]) -> Vec<String> {
+    let mut rows: Vec<_> = rows.chunks_exact(4).filter(|r| r[0] != 0).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r[0]));
+    let one = |r: &&[u32]| {
+        let (slot, kind) = (r[2] & 0xff_ffff, r[2] >> 24);
+        let shows = if kind == 255 { "that cannot be".to_owned() } else { format!("of kind {kind}") };
+        format!("{} rays to material {} (family {}, {:#x}), the last read {slot} {shows}, its list at {}", r[0], r[1] >> 22, r[1] & 7, r[1], r[3])
+    };
+    rows.iter().take(8).map(one).collect()
 }
 
 /// What `ask` of `shaders/paths/stages.hlsl` found, a line for each place.

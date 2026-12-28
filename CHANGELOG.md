@@ -8,6 +8,8 @@ the older layer stays available beside it.
 - **Path tracing** (off, light, normal, high, max): bounced light, reflections, lamps, sun shadows, glass, water and haze from real rays.
 - **Reflections** meet real trees four times as far away and show textures as sharp as the finished picture. Leaves and fences keep their holes in them.
 - **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change. By day it is grey daylight, not dusk.
+- **Path tracing is there at once:** its programs are compiled before play with the game's. Until now the first minute after turning it on had the game's own
+  light, with every version that changed them and again at a larger picture.
 - **Pace:** pipelines are compiled before play and kept, and the engine's threads are spread over the processor's cores by their work.
 - **Less wear on the drive:** compiled pipelines that are the same are kept once, the files that grow get their room in large pieces, so Windows does not have to
   tidy them up, and what Windows kept of an older version's programs goes when a new version makes it useless. A lower limit for unpacked textures frees the room
@@ -20,6 +22,17 @@ the older layer stays available beside it.
 - **Trophies:** the game's 54 are kept on the PC, with a notice and a chime when you get one. The launcher's Trophies page and a page in the F10 menu show how far
   you are with each.
 - **Mods:** the launcher has a Mods page: drop a .zip, a folder or a file on it, set the order, turn single mods off, and read why one cannot load.
+- **Farther reflections:** cars and people show in reflections from about 150 m on, not 75 to 100.
+- **Yellow filter:** a setting takes away as much of the game's warm yellow-green tint as you like. It is untouched at 100%.
+- **5.1 and 7.1 sound:** a receiver with loudspeakers gets all of its channels. Until now every output was mixed for headphones.
+- **Smoother:** textures you are about to see no longer wait behind scenery, and no frame waits for the log, for old memory to go, or for a pipeline the
+  graphics driver is stuck with. Upload memory goes back to Windows while you play.
+- **The weather** no longer stands still in a session in which a cheat was used, and a PlayStation controller's triggers are free on the map.
+- **`neat-launcher.exe --play`** starts the game with the saved settings and without the launcher's window, for a shortcut or Steam. PC Setup no longer says
+  that GPU scheduling is off where Windows 11 has it on by default.
+- What stands from "Farther reflections" to here came by way of [Tequila](https://github.com/recompdev/tequila) 0.8. The farther reflections, textures sooner on the card and the
+  triggers on the map are by Ememas07 there, the yellow filter is from Beer by Beer-XOF, that no frame waits for a stuck pipeline is from Darner by TrustNo1,
+  and how the memory of textures is counted is from Fidelity by 808squigg.
 - **The launcher's journal** shows how each session ran, from the game's own log: frame rate, 1% lows, memory, how busy the card was, what was changed since
   the session before and what that brought, with suggestions to apply in one click. The log no longer grows without end.
 - **Setups** keep all graphics settings under a name and share them as a short code. A street that the launcher draws shows texture filtering and sharpness

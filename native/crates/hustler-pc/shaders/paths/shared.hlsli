@@ -70,11 +70,14 @@ uint lampMark(uint w12, uint w16, uint w24, uint w28, uint w44)
 // for outside of them only, 512 for all but people, 1024 for people only, 2048
 // under water, its share in bounced light (half) above; 4: what makes its
 // highlight of its light; 8: how large it is for that (half), how much it
-// roughens (8 bits), how far its cone starts behind it (8 bits); from 16 the
+// roughens (8 bits), how far its cone starts behind it (8 bits); 12: how it shines
+// in the haze (half), how much more evenly than the haze has it (7 bits), 0x800000 for
+// those of vehicles, how much its own shadow in the title's haze takes (8, 0: it has none); from 16 the
 // planes, from the lamp's place.
 #define OFF_CLIP (OFF_FINE + FINE_N * FINE_N * 8u)
-// The light in the haze: a header of 64 bytes (tick, which half is the newest,
-// strength), then twice FOG_X x FOG_Y x FOG_Z cells of 8 bytes, seen from the
+// The light in the haze: a header of 64 bytes (the tick each half was made at; at 8 whether
+// ours counts near by too; at 16 the title's rule for how far its own reaches, two numbers and
+// the tick they were seen at), then twice FOG_X x FOG_Y x FOG_Z cells of 8 bytes, seen from the
 // camera, in steps of distance that grow: light all around, its age.
 #define OFF_FOG (OFF_CLIP + 65536u)
 #define FOG_X 64u
@@ -84,6 +87,15 @@ uint lampMark(uint w12, uint w16, uint w24, uint w28, uint w44)
 #define FOG_NEAR 0.7
 #define FOG_FAR 140.0
 uint fogCell(uint3 c, uint side) { return OFF_FOG + 64u + (side * FOG_CELLS + (c.z * FOG_Y + c.y) * FOG_X + c.x) * 8u; }
+// How much of what walls and streets send into the haze is left to us so far away. The title
+// traces rays for that itself, from 32 x 16 x 64 places before the camera and with path tracing
+// too; only behind those its haze has the sky's light alone. Its own rule for where that begins.
+// (Ours stood there a second time: fog by day was a fifth to a third too light.)
+float oursInHaze(float z, float2 rule)
+{
+    float at = rule.x * log2(rule.y * z + 1.0);
+    return at < 1.0 ? saturate(20.0 * (at - 0.95)) : 1.0;
+}
 // Which of our lamps reach each block of the air around the camera, 32 bytes a
 // block: how many, then up to 31 of them. Bounced light asks only those.
 #define OFF_GRID (OFF_FOG + 64u + FOG_CELLS * 16u)
@@ -152,6 +164,9 @@ uint foundAt(uint i) { return OFF_RAYS + 64u + (RAYS + i) * 8u; }
 #define STUFF_CLOTH 0x10000u
 #define STUFF_PLANT 0xffffu
 uint stuffAt(uint index) { return OFF_STUFF + index * 4u; }
+// Somebody's hair: the way it runs in place of the threads', and a mark nothing else has. Its colour is in OFF_DYE.
+#define STUFF_HAIR 0x4000000u
+bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR && ((stuff >> 23) & 7u) == (tick & 7u); }
 // From where light comes, place by place (hints.hlsli): 16 bytes each (its key,
 // the tick it was last taught at, how much it knows, how open it is to the sky:
 // 8 bits, below them how many rays of this frame got there); for each of its 64 ways 8
@@ -179,11 +194,19 @@ uint seenAt(uint2 tile, uint width, uint side) { return OFF_SEEN + 256u + ((tile
 #define OFF_EVEN (OFF_SEEN + 256u + PIXELS / 4u * SEEN_N + 16384u * SEEN_N)
 uint evenAt(uint2 tile, uint width, uint part) { return OFF_EVEN + ((tile.y * ((width + 7u) >> 3) + tile.x) * 3u + part) * 16u; }
 // The lamps, close together for whoever looks through them ("ready"): 64 bytes
-// each, then how many, how many bounce, and those that bounce. At OFF_GRID_OF how
+// each, the last 8 of them what OFF_CLIP has at 12, and nothing), then how many, how many bounce, and those that bounce. At OFF_GRID_OF how
 // often the lamps were copied, and 16 bytes behind it for which copy and which place
 // of the camera OFF_GRID was made.
 #define OFF_READY (OFF_EVEN + PIXELS / 4u * 3u + 49152u)
 #define OFF_GRID_OF (OFF_READY + 17424u)
+// For the log, and only while that is written (at 204 the tick it was read at last, "notes"): the strongest light of nearly one colour alone since then,
+// each with how strong it was at 0 ("purest").
+//   0 of the lamps: the tick, its word at 24, its number; its light, how large it is (squared); where, how much bounces
+//  48 of the light cache: the tick, how sure, how large the cell is; what comes there straight, the exposure; the rest, the picture's usual light; where, 0 again
+// 112 of the haze, against its bound: how often it was above half of that, the tick, what the last way met (1 what glows, 2 the cache, 3 the sun or a
+//     lamp; the material's number << 8); what the cell has, its age; what the way brought, the usual light; where the cell is, the exposure; where the way
+//     ended, 0 again; what the cache had there straight, and else, and how far from the camera that was
+#define OFF_PURE (OFF_READY + 17456u)
 // Where water lies around the camera, whatever the picture shows of it now: 128 x 128
 // places a metre wide, 8 bytes each (which stretch of the world, the frame it was
 // last seen in, how much sun gets there, how often seen, a byte each; how high it
@@ -222,7 +245,8 @@ uint fitAt(uint2 tile, uint width) { return OFF_FIT + (tile.y * ((width + 7u) >>
 #define OFF_FROM (OFF_WATER + 256u + PIXELS * 16u)
 #define OFF_WENT (OFF_FROM + TODO_MAX * 16u)
 // How much the air takes of light on its way ("airKnown", instead.hlsl; "hazed", path.hlsl): 16
-// bytes (the tick, how light the haze itself is, the tick when that was seen last), then for
+// bytes (the tick, how light the haze itself is, the tick when that was seen last, how much more
+// light it sends on than to the sides, "forward"), then for
 // AIR_UP ways that rise, a tenth from one to the next, and for AIR_FAR distances, half as long
 // again from two to two, 8 bytes: what a kilometre takes (halves, red, green and blue), 1 if known.
 #define OFF_AIR (OFF_WENT + TODO_MAX * 4u)
@@ -235,8 +259,69 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // camera, as OFF_CAM has them; at 80 its size and in which frame it was made), then for each pixel 8
 // bytes: the light, exposed; how far away its surface is, 0 the sky.
 #define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
-#define OFF_END (OFF_SHOWN + 96u + PIXELS * 8u)
+// What glows ("signs", signs.hlsli). First how many spots there are, at 16 which they are (4 bytes each: the number, whose turn it is there above
+// its 12 bits). Then the spots, 256 bytes each: a key, the tick it was last met at, the key of one that comes in its place, whose turn it is; at 16 its
+// middle and how bright it is, squared, at 32 and 48 its ellipsoid, with which way it faces (16 bits), how much all of it does (8), and whose turn it
+// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
+// this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
+// that a way found by chance; at 32 those that give the most there (4 each), behind them for each what this frame's ways to it found (the sum of the squares, how many).
+#define SPOTS 4096u
+#define NEAR_SPOTS 24u
+#define NEAR_BYTES (32u + NEAR_SPOTS * 12u)
+#define OFF_SPOTS (OFF_SHOWN + 96u + PIXELS * 8u)
+#define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
+uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }
+uint nearAt(uint hint) { return OFF_NEAR + hint * NEAR_BYTES; }
+// The colour of somebody's hair, 4 bytes: the roots of red, green and blue, and how rough it is ("matter"). Of all else what mirrors there beside
+// what the title's own picture has, where water is about ("secondLayer", matter.hlsl); which counts where "paint" says so: bit 7 of the third word of OFF_FG.
+#define OFF_DYE (OFF_NEAR + HINTS * NEAR_BYTES)
+#define FILM_ALONE 1u // no such word: water on the thing itself
+// Panes that throw the sun about (suns.hlsli). First how many there are, and in the last frame; at 16 which they are, 4 bytes each. Then the panes,
+// 128 bytes each: a key, the tick it was last met at, the material (9 bits; 512: light goes through it), how often it was met in this frame, smooth and
+// dull (2 x 16); at 16 its box, and what was found last: which way it faces; at 32 its bounds on its plane (4 numbers that only grow); at 48 how far that
+// is from the middle of the box, what it mirrors and how rough it is (4 x 8), how often it was asked for the sun and how often that came;
+// at 64 the means of these: the way, how far, at 80 what it mirrors, how rough; at 96 the share of it that is smooth, how much it counts yet, how often
+// the sun came, for how many frames it is known. Then for each pixel what they give, 4 bytes, exposed.
+#define SUNS 512u
+#define OFF_SUNS (OFF_DYE + PIXELS * 4u)
+uint sunAt(uint i) { return OFF_SUNS + 16u + SUNS * 4u + i * 128u; }
+#define OFF_SUNLIT (OFF_SUNS + 16u + SUNS * 132u)
+// The light in the haze once more, finer (mist.hlsli; "mist", mist.hlsl; "mistSums", "fogLight", "mistLamps", instead.hlsl). A header of 256 bytes: its tick,
+// which half is the newest, the tick the sums were made at, what became of the cells in this frame; at 16 the tick at which what the title's picture of the
+// haze had was kept, its width and height; at 64 the camera of each half, as OFF_CAM has them, at 192 the one the title went through its haze with. Then
+// twice MIST_CELLS cells of 12 bytes, a column's one behind the other: what glows around, exposed as that camera is; the light of the title's lamps as the title has it there, exposed; how much of that
+// really gets there (3 x 8 bits, MIST_LEFT), how often it was looked at (8: 0 never, 1 only for the lamps).
+// Then the sums from the eye to the far end of each cell, by how much the haze takes on its way, 12 bytes: the light the title lacks, that of its lamps, and
+// what of that is there.
+#ifdef BIG
+#define MIST_X 240u
+#define MIST_Y 108u
+#else
+#define MIST_X 160u
+#define MIST_Y 90u
+#endif
+#define MIST_Z 64u
+#define MIST_NEAR 0.5
+#define MIST_CELLS (MIST_X * MIST_Y * MIST_Z)
+#define OFF_MIST (OFF_SUNLIT + PIXELS * 4u)
+#define OFF_MIST_SUM (OFF_MIST + 256u + MIST_CELLS * 24u)
+// For each column the MIST_SPOTS spots (OFF_SPOTS) that shine the most into it, 4 bytes each: one more than its number and whose turn it is there, 0 for none.
+#define MIST_SPOTS 16u
+#define OFF_MIST_COLUMN (OFF_MIST_SUM + MIST_CELLS * 12u)
+// What the title had before its lamps, for each pixel of its picture of the haze (half as wide and high as the picture) 8 bytes, all of the way and that before
+// the nearest clear thing; then of its volume the first MIST_DEEP slices, 4 bytes each: behind them is nothing of ours.
+#define OFF_MIST_HAD (OFF_MIST_COLUMN + MIST_X * MIST_Y * 64u)
+#define MIST_HAD (PIXELS / 4u + 4096u)
+#define MIST_DEEP 32u
+#define OFF_MIST_AIR (OFF_MIST_HAD + MIST_HAD * 8u)
+#define MIST_AIR ((PIXELS / 256u + 512u) * MIST_DEEP)
+uint mistColumn(uint2 c) { return OFF_MIST_COLUMN + (c.y * MIST_X + c.x) * 64u; }
+uint mistCell(uint3 c, uint side) { return OFF_MIST + 256u + (side * MIST_CELLS + (c.y * MIST_X + c.x) * MIST_Z + c.z) * 12u; }
+uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c.z) * 12u; }
+#define OFF_END (OFF_MIST_AIR + MIST_AIR * 4u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
+float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
+float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the
 // passes run; 9608 whether this way is on; 9612 lamps matched, 9616 tick of the
@@ -249,6 +334,12 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 #define MARK(k) { uint at_; world.InterlockedAdd(OFF_PATH + 128u, 1u, at_); world.Store(OFF_PATH + 132u + (at_ & 63u) * 4u, (world.Load(0) << 8) | (k)); }
 // What the lamps are like, for the log: 2 counts, and at 16 the near ones by why they throw no shadow (32).
 #define OFF_LOOK 9856u
+// For the log: the light of the haze in one of 64 of its pixels ("fogLight"): what the title's lamps give, how much of that is taken away, what ours adds, all three exposed
+// and in 4096ths, of how many pixels; behind these four the same of the last frame.
+#define OFF_HAZY 10000u
+// For the log: how good the reference is by now ("truth", truth.hlsl), twice 32 bytes, for this frame and the last or next one: the sum of how far the light of
+// each pixel may still be off, in 256ths of it; of how many pixels; how many stretches of ways went out; how many frames are in it; the tick; ways a frame.
+#define OFF_TRUTH 10240u
 // One bit for each number of a material met that no rule is known for (16 x 32).
 #define OFF_UNKNOWN 10304u
 // Tables of the title's ("materials"): what people wear, of which cloths, and
@@ -270,12 +361,22 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // How light gets through cloth of the title's kind 19 ("cloth", gather.hlsl): for each of the two sorts there can be at a time
 // 32 bytes, the colour that is left and how thickness counts.
 #define OFF_CLOTH 14032u
+// What the title's shading adds to all roughness, and from which to which lightness of its colour a thing begins to mirror (12, "materials");
+// at 16 one bit for each number of a material met of which is not known how it shines, for the log (16 x 32).
+#define OFF_GLOSS 15360u
+// For the log: things a picture of which was none ("amiss", trace.hlsl), each at its material's number modulo AMISS_N, 16 bytes: how many rays came to it
+// since the last time, the first word of its record, what the last one read (slot, kind << 24), and where its list of pictures begins.
+#define OFF_AMISS 15488u
+#define AMISS_N 48u
 #define SKY_N 32u
 #define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;
 static const float INV_PI = 0.318309886;
 
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
+float most(float3 c) { return max(c.x, max(c.y, c.z)); }
+// How strong a light of nearly one colour alone is; 0: it has more than one.
+float pureOf(float3 c) { float m = most(c); return max(min(c.x, c.y), min(max(c.x, c.y), c.z)) < 0.25 * m && isfinite(m) ? m : 0.0; }
 // How much a coloured light counts when some are chosen: the eye sees the noise of
 // a blue or a red one well, however dark it is.
 float felt(float3 c) { return sqrt(dot(c * c, float3(0.3, 0.5, 0.2))); }

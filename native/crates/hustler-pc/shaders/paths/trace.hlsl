@@ -24,18 +24,33 @@ cbuffer Settings : register(b0)
 #define SHOWN (tune & 8u)        // mirrors ask the last picture first ("shownThen")
 #define OWN (tune & 16u)         // the title's own structure for rays to its lamps is there
 #define AGED (tune & 32u)        // this light rested for a while just before: ticks do not say how old something is
+// What a scene can switch off, to compare ("PARTS" of render/paths.rs):
+#define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
+#define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
+#define SHADE (float((tune >> 8) & 255u) / 255.0)   // how much bounced light the shade outdoors gets, 1 as it is
+#define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but on persons
+#define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
+#define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
+#define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
+#define TWICE (tune & 0x10000000u)    // to compare: what walls and streets send into the haze is ours near by too, where the title has it already ("oursInHaze")
+// (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
+// that light all but them.
+#define ALIKE ((tune & 0x9000000u) == 0x9000000u)
+#define WET (tune & 0x40000000u)      // of two layers that mirror each is the one the title takes it for, and has its lamps by its own normal ("filmAt")
+#define PAINTED (tune & 0x80000000u)  // for a look at what the title does with its two mirrors: the first is all red, the second all green, and there is no other light
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define SHADE 0.75            // how much light the shade outdoors gets, 1 as it is
-#define NARROW 0.55           // how much the title's own measure of narrow places counts, but among plants
+#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
+                              // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
 RWByteAddressBuffer worldBytes : register(u0);
 #include "bounds.hlsli"
+#include "mist.hlsli"
 RWByteAddressBuffer instances : register(u1);
 RWByteAddressBuffer triangles : register(u2);
 RWByteAddressBuffer dump : register(u3);
@@ -69,9 +84,11 @@ uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 #define IS_ROW 6u
 #define IS_LAMP 7u    // what a lamp throws, and how it looks in a mirror
 #define IS_LIST 8u    // a list of a thing's own: paints, marks, colours
+static uint gAmiss = 0u; // the last that was not, for "albedo": slot, kind << 24
 bool looked(bool so, uint slot, uint as)
 {
     // (The first ones are the title's own views of nothing, of each kind one: it names them where a thing has none.)
+    if (!so && slot >= 16u) gAmiss = slot | kindOf(slot) << 24;
     if (!so && slot >= 16u && slot < NOTHING)
     {
         uint times;
@@ -231,7 +248,6 @@ uint3 corners(uint4 head, uint prim)
         return (head.y & 64u) ? w.zyx : w;
     }
     uint2 view = bytesOf(head.w, IS_CORNERS);
-    if (view.x == NO_BYTES) world.Store2(OFF_WRONG + 72u, uint2(head.x, prim)); // whose has none, for the log
     uint slot = view.x, s = view.y;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint2 h = b.Load2(s);
@@ -299,6 +315,13 @@ float madeArea(uint slot, uint3 v)
 bool cutOut(uint head, uint record) { return (head & 256u) && ((head & 7u) == 0u || (head & 7u) == 2u) && asfloat(recordWord(record, 84)) > 0.0; }
 // Panes, water and the like: light goes through.
 #define SEE_THROUGH (4096u | 2048u | 245760u | 512u)
+// Of these the ones the title's own rays keep to shade them as glass (its mirrors' any-hit programs). A ray that finds one on its way notes that, and
+// "panes" says what they all leave of its light (tint.hlsli).
+#define PANES 245760u
+bool isPane(uint head) { return TINTED && (head & PANES) && !(head & (SEE_THROUGH & ~PANES)); }
+static bool gPane = false;
+struct Way { float3 o, d; float tmin, tmax; uint sees; };
+static Way gWay;
 bool holeless(uint4 head, uint record, uint prim, float2 bary)
 {
     uint slot = viewOf(recordWord(record, 52));
@@ -313,7 +336,7 @@ bool holeless(uint4 head, uint record, uint prim, float2 bary)
 bool solid(uint record, uint prim, float2 bary)
 {
     uint4 head = recordWord4(record, 0);
-    if (head.x & SEE_THROUGH) return false;
+    if (head.x & SEE_THROUGH) { gPane = gPane || isPane(head.x); return false; }
     if ((head.x & 7u) != 3u) return !cutOut(head.x, record) || holeless(head, record, prim, bary);
     // Trees far off, without a texture of their own: about half of them holes.
     if (viewOf(recordWord(record, 52)) == 0u) return (hash32(prim * 0x9e3779b1u ^ uint(bary.x * 48.0) * 0x85ebca77u ^ uint(bary.y * 48.0) * 0xc2b2ae3du) & 255u) < 140u;
@@ -468,6 +491,8 @@ float3 rounded(Hit h, float3 d)
 Hit beyond(float3 o, float3 d, float tmin, float tmax)
 {
     Hit h;
+    gPane = false;
+    gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.sees = gSees;
     [loop] for (uint i = 0; i < 4u; i++)
     {
         h = intersect(o, d, tmin, tmax);
@@ -476,6 +501,7 @@ Hit beyond(float3 o, float3 d, float tmin, float tmax)
         if (!cutOut(head.x, h.record) || holeless(head, h.record, h.prim, h.bary)) break;
         tmin = h.t + 0.002;
     }
+    gWay.tmax = h.kind ? h.t : tmax;
     return h;
 }
 static float gSkip = 0.004;
@@ -545,6 +571,8 @@ bool clearOfOwn(float3 o, float3 d, float tmin, float tmax, uint which = RAY_FLA
 bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
 {
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
+    gPane = false;
+    gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.tmax = tmax; gWay.sees = sees;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
 }
 // The way to a lamp.
@@ -603,13 +631,15 @@ float3 inSun(float3 s)
 }
 static bool gMirrored = false; // whether the place is seen in a mirror
 #include "colour.hlsli"
+#include "suns.hlsli"
+#include "tint.hlsli"
 // The title's generic GI colour: diffuse texture times the tint palette row
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
 float3 albedo(Hit h, float footprint, out uint what)
 {
-    what = 0; gVarnish = false;
+    what = 0; gVarnish = false; gFinished = false;
     uint4 head = recordWord4(h.record, 0);
     gCut = cutOut(head.x, h.record) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
@@ -619,14 +649,30 @@ float3 albedo(Hit h, float footprint, out uint what)
     gVb = vb.x; gVs = vb.y;
     gV = corners(head, h.prim);
     gW3 = float3(1.0 - h.bary.x - h.bary.y, h.bary);
+    // A thing with a picture whose corners are nowhere, for the log: it has one colour all over. (Simplified trees have neither.)
+    uint list = kindOf(viewOf(head.w));
+    if (list != 1u && list != TEXELS && recordWord(h.record, 52) != 0u) world.Store2(OFF_WRONG + 72u, uint2(head.x, h.prim));
     gArea = h.stretch * madeArea(gVb, gV); gFoot = footprint; gShaped = h.shaped && gArea > 0.0;
     if (gKnown)
     {
         float3 own;
         float u = float(hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0x85ebca6bu)) >> 8) * (1.0 / 16777216.0);
-        if (titleColour(head, h.record, h.instance, u, own))
+        gAmiss = 0u;
+        bool ruled = titleColour(head, h.record, h.instance, u, own);
+        if (gAmiss != 0u)
+        {
+            // One of its pictures is none, and white or grey stood in for it. The title's own rays know a thing by one picture and one row of colours, which
+            // stand in its record itself: that is what it looks like, if they are there. (Not vehicles and people: there these are masks.)
+            uint at = OFF_AMISS + (head.x >> 22) % AMISS_N * 16u, times;
+            world.InterlockedAdd(at, 1u, times);
+            world.Store3(at + 4u, uint3(head.x, gAmiss, recordWord(h.record, 64)));
+            uint plain = kindOf(viewOf(recordWord(h.record, 52)));
+            if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; }
+        }
+        if (ruled)
         {
             what = 2;
+            if (gAsks && !gFinished) unshone(head.x >> 22);
             if (all(isfinite(own))) return clamp(own, 0.01, 0.9);
             what = 3;
             return 0.32;
@@ -686,7 +732,9 @@ float3 glow(Hit h, float3 d)
 #ifdef LIGHT_ONES
     return 0.0; // left to "shadeHeavy"
 #else
-    int row = gKnown ? glowRow(recordWord(h.record, 0) >> 22) : -1;
+    uint number = recordWord(h.record, 0) >> 22;
+    int row = gKnown ? glowRow(number) : -1;
+    if (SIGNS && gKnown && shinyPaint(number)) return all(isfinite(gShines)) ? clamp(gShines, 0.0, 4.0) : 0.0;
     return row < 0 ? 0.0 : titleGlow(uint(row), h.record, h.instance, saturate(-dot(d, h.normal)));
 #endif
 }
@@ -702,7 +750,9 @@ float4 lampB(uint i) { return asfloat(world.Load4(readyAt(i) + 16u)); } // direc
 uint2 lampC(uint i) { return world.Load2(readyAt(i) + 32u); } // cone, type
 float2 lampR(uint i) { return asfloat(world.Load2(readyAt(i) + 40u)); } // size; strength of its gleam, below 0 if the title keeps it
 uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may shine, OFF_CLIP
+uint notFor(bool person) { return person && !ALIKE ? 512u : 1024u; } // of its bits the one that says it is not for them, or for them alone (as light falls on all alike, the latter shine on nobody)
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
+uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines in the haze
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
 {
@@ -728,12 +778,12 @@ void ready(uint lane : SV_GroupIndex)
         float3 rgb = asfloat(c.xyz);
         uint type = c.w, half_ = e.x, flags = e.w;
         world.Store(OFF_SLOT + (e.z & 255u) * 4u, i);
-        uint3 own = world.Load3(OFF_CLIP + i * 256u);
+        uint4 own = world.Load4(OFF_CLIP + i * 256u);
         float gleam = (flags & 3u) ? -1.0 : max(asfloat(own.y), 0.0);
         world.Store4(to, p);
         world.Store4(to + 16u, uint4(d.xyz, asuint(asfloat(world.Load(a + 92)) * felt(rgb) / max(lum(rgb), 1e-12))));
         world.Store4(to + 32u, uint4(type == 2u ? half_ : world.Load(a + 56), type, asuint(f16tof32(half_)), asuint(gleam)));
-        world.Store4(to + 48u, uint4(own.x, own.z, 0u, 0u));
+        world.Store4(to + 48u, uint4(own.x, own.z, own.w, 0u));
         if (!(own.x >> 16)) continue;
         uint at;
         InterlockedAdd(gsFarSoFar, 1u, at);
@@ -797,6 +847,24 @@ float guess(uint i, float3 p, float3 n)
     }
     else if (lampC(i).y == 3u) { value *= saturate(-dot(l, lampB(i).xyz)); if (value > 0.0) value *= doors(i, v, lampB(i).xyz); }
     return value > 0.0 ? value * clipped(i, p) : 0.0;
+}
+// The same for three surfaces at one place that face different ways, each for itself.
+float3 guesses(uint i, float3 p, float3 n, float3 m, float3 c)
+{
+    float3 v = lampA(i).xyz - p;
+    if (lampC(i).y == 2u) { float len = 0.5 * f16tof32(lampC(i).x >> 16); v += lampB(i).xyz * clamp(-dot(v, lampB(i).xyz), -len, len); }
+    float d2 = dot(v, v), w = window(d2, lampA(i).w);
+    if (w <= 0.0) return 0.0;
+    float3 l = v * rsqrt(max(d2, 1e-8)), side = saturate(float3(dot(n, l), dot(m, l), dot(c, l)) + (lampC(i).y == 2u ? 0.3 : 0.0));
+    if (!any(side > 0.0)) return 0.0;
+    float value = lampB(i).w * w / (d2 + gClose + gNear);
+    if (lampC(i).y == 1u)
+    {
+        float k = saturate(-dot(l, lampB(i).xyz) * f16tof32(lampC(i).x & 65535u) + f16tof32(lampC(i).x >> 16));
+        value *= k * k;
+    }
+    else if (lampC(i).y == 3u) { value *= saturate(-dot(l, lampB(i).xyz)); if (value > 0.0) value *= doors(i, v, lampB(i).xyz); }
+    return value > 0.0 ? side * (value * clipped(i, p)) : 0.0;
 }
 // The beam as its maker measured it: a picture all around the lamp, or across
 // a spot's cone, and a colour that turns with the distance.
@@ -997,6 +1065,24 @@ void grid(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 // always. WORTH_LEAST of the picture's usual light is far below one step of it.
 static float gWorth = 0.0;
 #define WORTH_LEAST 0.004
+// Metal and gloss send the sun and the lamps on as highlights as well. For who asks (gShine: how rough, squared, above 0),
+// "direct" makes them of its own rays, beside the light that is spread: as GGX has it, with Smith's shadowing of both ways and
+// Schlick's Fresnel. "wide": the light's own size, taken for more roughness (Karis 2013). No light may count more than
+// GLINT_MOST times what comes: a path that finds the sun in chrome would be a white dot.
+#define GLINT_MOST 8.0
+static float gShine = 0.0;
+static float3 gShineTo, gShineF0, gGlints;
+static bool gSunApart = false; // the sun in it is asked for by itself (suns.hlsli)
+// What a mirror is at a slant: white. (Whatever mirrors less than 2 % is dark for being hidden, and stays so.)
+float3 slanted(float3 f0, float vh) { return f0 + (max(saturate(50.0 * max(f0.x, max(f0.y, f0.z))), f0) - f0) * pow(1.0 - vh, 5.0); }
+float3 glint(float3 n, float3 l, float wide)
+{
+    float3 h = normalize(l + gShineTo);
+    float a = min(gShine + wide, 1.0), a2 = a * a, nh = saturate(dot(n, h)), nl = saturate(dot(n, l)), nv = max(dot(n, gShineTo), 1e-3), e = nh * nh * (a2 - 1.0) + 1.0;
+    float both = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
+    float3 v = slanted(gShineF0, saturate(dot(l, h))) * min(a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(both, 1e-4), GLINT_MOST);
+    return all(isfinite(v)) ? v : 0.0;
+}
 // MOST: no more lamps than so many are asked for ("turns").
 template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
 {
@@ -1017,7 +1103,9 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float c = dot(n, s);
     if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
     {
-        e += asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+        float3 v = asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80)))) * panes();
+        e += v;
+        if (gShine > 0.0 && !gSunApart) gGlints += v * glint(n, s, 0.0);
         gLit |= 1u;
     }
     // All that are asked for are picked in one walk over the lamps.
@@ -1047,7 +1135,12 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01))) { e += v / often; gLit |= 2u; }
+        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01)))
+        {
+            v *= panes();
+            e += v / often; gLit |= 2u;
+            if (gShine > 0.0) gGlints += v / often * glint(n, l, lampR(pick[t]).x / (3.0 * max(dist, 0.05)));
+        }
     }
     gNear = 0.0;
     return e;
@@ -1061,13 +1154,37 @@ float3 skyLight(float3 d)
 }
 
 // ------------------------------------------------------------ once per frame
+// Whether the finer grid of the haze's light stays where it is in this frame ("mist"): half a cell is what it may be off, for what lies some metres away.
+void mistKept()
+{
+    uint4 had = world.Load4(OFF_MIST);
+    uint side = had.y & 1u, how = MIST_STAYS;
+    MistCamera is = mistPictures(gTick), was = mistFrom(mistCameraAt(side));
+    float turned = max(length(is.x - was.x) / length(is.x), max(length(is.y - was.y) / length(is.y), length(is.z - was.z) / length(is.z)));
+    if (had.x + 1u != gTick || AGED || !(was.exposure > 0.0) || !(turned < 0.5) || !(distance(is.position, was.position) < 5.0)) how = MIST_ANEW;
+    else [loop] for (uint i = 0u; i < 18u && how == MIST_STAYS; i++)
+    {
+        float2 uv = float2(i % 3u, (i / 3u) % 3u) * 0.5;
+        float deep = i < 9u ? 6.0 : 60.0;
+        float3 off = mistPlace(was, mistWay(is, uv) * deep + (is.position - was.position)) - float3(uv * float2(MIST_X, MIST_Y), mistSlice(deep));
+        if (!all(abs(off) < 0.5)) how = MIST_MOVED;
+    }
+    if (how != MIST_STAYS)
+    {
+        side ^= 1u;
+        uint from = OFF_CAM + (gTick & 1u) * 96u, to = mistCameraAt(side);
+        [unroll] for (uint k = 0u; k < 4u; k++) world.Store4(to + k * 16u, world.Load4(from + k * 16u));
+    }
+    world.Store4(OFF_MIST, uint4(gTick, side, had.z, how));
+}
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void settings()
 {
     header();
+    if (FINE) mistKept();
     world.Store(380, asuint(cloudAt(0.0)));
-    world.Store(OFF_PATH + 392u, 15u);
+    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u));
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
     world.Store(OFF_PATH + 480u, world.Load(OFF_PATH + 456u));
     world.Store4(OFF_PATH + 440u, 0);
@@ -1079,6 +1196,10 @@ void settings()
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
+    world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS)); // (for the log)
+    world.Store4(OFF_SPOTS, 0);
+    world.Store2(OFF_SUNS, uint2(0u, world.Load(OFF_SUNS)));
+    world.Store(OFF_CNT + 40u, world.Load(OFF_SUNS + 4u)); // (for the log)
     // How much of the light around changed since the last frame, lamps that
     // blink or a sun that jumps, decides how long light may be remembered.
     uint2 lamps = world.Load2(984);
@@ -1351,14 +1472,20 @@ void notes()
     dump.Store4(2176u, world.Load4(OFF_CACHE));
     // What the air takes on a level way over 128 m and 1024 m, and how light the haze itself is.
     dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), world.Load(OFF_AIR + 4u)));
-    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), 0u, 0u));
+    // (With it, so many metres before the camera the title has rays of its own for the light in the haze: "oursInHaze".)
+    float2 theirs = asfloat(world.Load2(OFF_FOG + 16u));
+    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), world.Load(OFF_AIR + 12u), asuint(all(theirs > 0.0) ? (exp2(0.95 / theirs.x) - 1.0) / theirs.y : 0.0)));
     // The numbers of the title's views it goes by, those of its own words among them.
     dump.Store4(2224u, uint4(world.Load(OFF_MOVES), world.Load(OFF_MOVES + 8u), world.Load(OFF_MOVES + 20u), world.Load(OFF_SILH + 16u)));
     dump.Store4(2240u, uint4(world.Load(OFF_WORN), world.Load(OFF_WORN + 8u), world.Load(OFF_WORN + 16u), world.Load(OFF_WORN + 32u)));
     dump.Store4(2256u, uint4(world.Load(OFF_WORN + 40u), world.Load(OFF_WORN + 48u), world.Load(OFF_SILH), world.Load(OFF_SILH + 8u)));
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
+    [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store(OFF_AMISS + m * 16u, 0u); }
+    [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }
+    world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
+    [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
     [loop] for (uint c = 0; c < 16u; c++) world.Store(OFF_MET + c * 64u, 0u);
