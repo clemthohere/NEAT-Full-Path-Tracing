@@ -3,7 +3,7 @@
   python things.py LOG [LOG ...] [--model 0123456789abcdef] [--bytes]
 
 For each log: how many things each shot of the scene had, those that one shot of a place lacks and another one of it has, what is known of these (when they
-came, relative to the scene's last `go`), the title's room there, and which of its stores ran full before the first shot. With several logs also what the
+came, relative to the scene's last `go`), the title's room there, since when it knew the models of LARP_SCENE_THINGS_MODEL and had their files, and which of its stores ran full before the first shot. With several logs also what the
 first shots of some have and those of others do not, and the stores that were fullest in those that lack something. --model says all lines about one model;
 --bytes also where the bytes of the same thing differ between the logs' first shots, for one that is there and yet not shown.
 """
@@ -15,6 +15,7 @@ MADE = re.compile(r"made in (\d+)")
 SHOT = re.compile(r"things: shot ([^,]+), within")
 STORE = re.compile(r"things: store: (title\+0x[0-9a-f]+) has (\d+) of (\d+), (\d+) at most, of (0x[0-9a-f]+) bytes")
 FULL = re.compile(r"things: the store (title\+0x[0-9a-f]+) is full: (\d+)")
+MODEL = re.compile(r"things: model ([0-9a-f]{16}): (.+?)(?:, [0-9a-f]{64,})?, title frame")
 GO = re.compile(r"scene: go [^:]+: teleport started")
 RAW = re.compile(r", ([0-9a-f]{64,}), title frame")
 
@@ -24,11 +25,12 @@ class Log:
         self.name = path.stem
         self.shots: dict[str, dict] = {}
         self.events: list[tuple[int, str, str, tuple]] = []
-        self.full, self.rooms, self.stores, self.gos = [], [], {}, []
-        shot = None
+        self.full, self.rooms, self.stores, self.gos, self.models = [], [], {}, [], []
+        shot, last = None, 0
         for line in path.read_text("utf-8", "replace").splitlines():
             frame = FRAME.search(line)
             frame = int(frame[1]) if frame else 0
+            last = frame or last
             if m := THING.search(line):
                 # (To a decimetre: a thing that lies there may have been nudged.)
                 thing = (m[2], tuple(round(float(v), 1) for v in m.groups()[2:5]))
@@ -45,8 +47,15 @@ class Log:
                 self.stores.setdefault(m[1], (int(m[4]), int(m[3]), m[5]))
             elif m := FULL.search(line):
                 self.full.append((frame, m[1], int(m[2]), not self.shots))
-            elif "things: room " in line:
+            elif m := MODEL.search(line):
+                # (With each shot it is told again, changed or not.)
+                if "asked" in m[2] or m[2] != next((what for _, model, what in reversed(self.models) if model == m[1] and "asked" not in what), None):
+                    self.models.append((frame, m[1], m[2]))
+            elif "things: room " in line or "things: interior " in line or "things: models set aside" in line or "things: aside: " in line or "things: requests: " in line:
                 self.rooms.append((frame, line.split("things: ", 1)[1].rsplit(", title frame", 1)[0]))
+            elif "the engine: the model " in line:
+                # (From LARP_MODEL_WAITS, which names no frame.)
+                self.rooms.append((last, line.split("the engine: ", 1)[1].rstrip()))
             elif GO.search(line) and frame:
                 self.gos.append(frame)
         self.first = next(iter(self.shots), None)
@@ -92,6 +101,8 @@ def main():
                         wanted.add(model)
         for frame, room in log.rooms:
             print(f"  {room}: {log.since(frame)}")
+        for frame, model, what in log.models:
+            print(f"  model {model} {what}: {log.since(frame)}")
         for frame, store, size, before in log.full:
             print(f"  {store} ran full at {size}: {log.since(frame)}{'' if before else ', behind the first shot'}")
     logs = [log for log in logs if log.first]

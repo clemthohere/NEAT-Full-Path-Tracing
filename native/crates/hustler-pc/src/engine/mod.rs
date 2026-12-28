@@ -11,15 +11,19 @@ mod batch_contexts;
 mod beside;
 pub(crate) mod beside_shared;
 pub mod budget;
+pub mod color_filter;
 pub mod crowds;
 pub mod effects;
 pub mod exit_game;
+mod far_objects;
 pub mod first_person;
 mod hair;
 pub(crate) mod job_trace;
 pub(crate) mod jobs;
-mod lamp_shadows;
+pub(crate) mod lamp_shadows;
 pub(crate) mod mirror_trees;
+pub(crate) mod model_waits;
+mod more_workers;
 mod occlusion;
 pub(crate) mod order;
 mod phone;
@@ -145,12 +149,15 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         order::install(base, hooks)?;
         ray_scene::install(base)?;
         ray_pool::install(base, crate::render::card_memory());
+        far_objects::install(base);
         phone::install(base)?;
         save_wait::install(base)?;
+        model_waits::install(base)?;
         effects::install(base)?;
         first_person::install(base, hooks)?;
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
+        color_filter::install(base);
         rain_range::install(base, hooks)?;
         // (Exit Game. Optional and on unless asked off in the settings: it steps aside for its standalone mod when that mod, loaded from
         // bin\mods first, has already done the same change, and it does not stop the start when this build's code is not as expected.)

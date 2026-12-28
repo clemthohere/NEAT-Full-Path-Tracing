@@ -1,0 +1,66 @@
+# The lamps' own fixtures in the way of their light, without path tracing: over the snack shop's door at night a dark soft square lies left of the word "Snack"
+# (x 390 to 440, y 145 to 185 of 2560x1440), where nothing stands that could throw it. The world stands still, only the lamps differ. Three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   -map     lamps' own things throw shadows unless the map says they do not, as it was: the square is there
+#   -own     as in play: they throw none where the lamp gets walls, or what moves, from us
+#   -any     no lamp's own things throw any
+#   -near    as in -map, but the rays of every lamp end 35 cm before it
+#   -wide    both, as for our own light: no square (28 December)
+#   -maps    the engine's shadow maps in place of rays: does the square stand there too?
+#   lamp-... the same in the motel's room with a lamp lit: the shade's edge on wall and ceiling, and the light under the bedside table and along the wall
+#            must be alike in all of them. What differs is light that comes through the shade, the table or the wall
+# The log names the lamps within 25 m of the camera ("lamp shadows: lamp at"), with their records.
+empty on
+go street -652.87 -182.82 2.39 0
+player hide
+clock 22:00
+set path_tracing off
+set wet 0
+weather sunny
+camera -662.3 -175.5 3.9 -12 42 50
+wait 20
+ready 60
+wait 4
+freeze on
+set lamp_housing map
+wait 5
+shot tube-map
+set lamp_housing own
+wait 5
+shot tube-own
+set lamp_housing any
+wait 5
+shot tube-any
+set lamp_housing near
+wait 5
+shot tube-near
+set lamp_housing wide
+wait 5
+shot tube-wide
+set lamp_housing own
+set rt_dynamic_shadows off
+wait 5
+shot tube-maps
+set rt_dynamic_shadows on
+freeze off
+go room -5366.82 3487.82 65.85 119
+camera -5367.92 3482.14 67.41 -5 328 65
+wait 15
+ready 60
+wait 4
+freeze on
+set lamp_housing map
+wait 5
+shot lamp-map
+set lamp_housing own
+wait 5
+shot lamp-own
+set lamp_housing any
+wait 5
+shot lamp-any
+set lamp_housing near
+wait 5
+shot lamp-near
+set lamp_housing wide
+wait 5
+shot lamp-wide

@@ -13,7 +13,8 @@ use std::sync::{Mutex, PoisonError};
 use super::compiled::{HEAD, Name};
 use super::driver::Place;
 
-const TAG: &[u8; 8] = b"HPCDONE1";
+// (2: what was compiled from nothing no longer counts, `Recipe::keep`; the lists before had all of it.)
+const TAG: &[u8; 8] = b"HPCDONE2";
 const EACH: usize = size_of::<Name>();
 
 /// See the module.

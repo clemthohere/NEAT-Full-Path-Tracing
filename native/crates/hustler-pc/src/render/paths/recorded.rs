@@ -20,12 +20,25 @@ pub(super) struct Done {
     water: bool,
     /// Which of the engine's lamps are ours is known, and told to its own rays to them.
     told: bool,
+    /// What the haze had without the engine's lamps is kept.
+    hazed: bool,
+    /// The engine was told what our mirrors show.
+    wanted: bool,
+}
+
+impl Done {
+    /// Nothing of ours runs beside this one: its first of a kind had it.
+    pub(super) fn nothing_for(self, role: Role) -> bool {
+        role == Role::HazeLamps && (self.hazed || !paths::fine())
+    }
 }
 
 /// A program of ours, and its groups.
 type Step = (Program, [u32; 3]);
 
 const ONCE: [u32; 3] = [1; 3];
+/// Of `tellWanted`: 128 each of the 32768 things that can stand somewhere.
+const TELL: [u32; 3] = [256, 1, 1];
 
 fn every([w, h]: [u32; 2]) -> [u32; 3] {
     [w, h, 1]
@@ -38,6 +51,9 @@ impl Recorder {
     /// See [`Recorder::begin`]; a list is open.
     pub(super) unsafe fn before(&mut self, list: &List, pipe: Pipe, role: Role) {
         use Program::*;
+        if self.done.nothing_for(role) {
+            return;
+        }
         let Some((world, own)) = paths::there() else { return };
         let Some(picture) = paths::picture() else { return };
         self.ours();
@@ -69,6 +85,9 @@ impl Recorder {
                     }
                 }
                 Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)]),
+                Role::HazeLamps | Role::Haze if paths::running() && paths::fine() && !std::mem::replace(&mut self.done.hazed, true) => {
+                    self.beside_theirs(list, pipe, &world, own, &[(MistBefore, full)]);
+                }
                 Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)]),
                 Role::GatherA | Role::GatherB if !std::mem::replace(&mut self.done.gathered, true) => {
                     let Some(scenes) = self.scenes() else {
@@ -121,6 +140,9 @@ impl Recorder {
             Role::Glass => self.done.glass = false,
             Role::Water => self.done.water = false,
             Role::LampTiles => self.done.told = false,
+            Role::Haze => self.done.hazed = false,
+            Role::MirrorRays | Role::MirrorRaysUnsorted => self.done.wanted = true,
+            Role::HazeLamps => return,
             _ => {}
         }
         if !paths::running() {
@@ -130,6 +152,9 @@ impl Recorder {
         let Some(picture) = paths::picture() else { return };
         self.ours();
         let full = every(groups(picture, 8));
+        // (The volume has a column for 16 x 16 pixels: 120 x 68 for a picture of 1920 x 1088. Past its edges the programs return at once.)
+        let volume = every(groups(picture, 128));
+        let [x, y, _] = world.size.mist();
         let steps: &[Step] = match role {
             Role::SunLast if done.sunlit => {
                 if let Some(scenes) = self.scenes() {
@@ -138,9 +163,10 @@ impl Recorder {
                 }
                 return;
             }
+            Role::Haze if paths::fine() => &[(FogLight, full), (MistLamps, volume), (AirKnown, ONCE)],
+            Role::HazeSlices if paths::fine() => &[(MistSums, [x, y, 1]), (FogSlices, volume)],
             Role::Haze => &[(FogLight, full), (AirKnown, ONCE)],
-            // (The volume has a column for 16 x 16 pixels: 120 x 68 for a picture of 1920 x 1088. Past its edges the program returns at once.)
-            Role::HazeSlices => &[(FogSlices, every(groups(picture, 128)))],
+            Role::HazeSlices => &[(FogSlices, volume)],
             Role::Light => &[(PutLight, full), (PutWaves, every(groups(picture, 16)))],
             Role::Matter => &[(Matter, full)],
             Role::Gleam => &[(PutGleam, full)],
@@ -148,6 +174,10 @@ impl Recorder {
             Role::Cones => &[(WideCone, full)],
             Role::ProbePlaces if Role::OfProbes.skipped() => &[(NoProbes, [64, 32, 1])],
             Role::MirrorTiles if Role::OfMirrors.skipped() => &[(NoTiles, ONCE)],
+            Role::PaneTiles if Role::OfMirrors.skipped() => &[(NoPanes, ONCE)],
+            // (Once is enough: it has these rays for the glass and the water too.)
+            Role::MirrorRays if !done.wanted => &[(TellWanted, TELL)],
+            Role::MirrorRaysUnsorted if !done.wanted => &[(TellWantedUnsorted, TELL)],
             Role::Glass if done.glass => &[(GlassPut, full)],
             Role::Water if done.water => &[(WaterPut, full)],
             Role::LampTiles if done.told => &[(LampsTaken, every(groups(picture, 64)))],
@@ -203,7 +233,7 @@ impl Recorder {
             match what {
                 Frame::Light => {
                     paths::made(crate::render::frames::now());
-                    let run = run.light();
+                    let mut run = run.light();
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);
                         told::fetch(list);

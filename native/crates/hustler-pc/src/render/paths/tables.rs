@@ -30,11 +30,14 @@ pub(crate) enum Kit {
     Cones,
     ProbePlaces,
     MirrorTiles,
+    MirrorRays,
+    MirrorRaysUnsorted,
     LampRays,
     LampTiles,
     Haze,
     HazeSlices,
     GlassPut,
+    PaneTiles,
 }
 
 /// Shapes of views as the programs' data numbers them.
@@ -103,11 +106,14 @@ impl Kit {
             Cones,
             ProbePlaces,
             MirrorTiles,
+            MirrorRays,
+            MirrorRaysUnsorted,
             LampRays,
             LampTiles,
             Haze,
             HazeSlices,
             GlassPut,
+            PaneTiles,
         ]
     };
 
@@ -190,8 +196,13 @@ impl Kit {
                 ..none()
             },
             Kit::Matter => Reads {
+                words: vec![shifts(7)],
+                count: 8,
+                constants: &[(130, (0, 172))],
+                raws: &[(129, (0, 22)), (130, (0, 24))],
                 views: vec![
                     view(6, (0, 73), PLANE),
+                    view(7, (0, 109), PLANE),
                     view(10, (0, 146), PLANE),
                     view(11, (0, 94), PLANE),
                     view(12, (0, 54), PLANE),
@@ -206,6 +217,23 @@ impl Kit {
             Kit::Cones => Reads { writes: vec![view(0, (1, 7), PLANE)], ..none() },
             Kit::ProbePlaces => Reads { words: vec![shifts(6)], count: 12, constants: &[(129, (1, 8))], writes: vec![raw(0, (1, 5), 11)], ..none() },
             Kit::MirrorTiles => Reads { words: vec![shifts(10)], count: 12, writes: vec![raw(0, (1, 4), 15), raw(1, (1, 10), 14)], ..none() },
+            // (The rays that are not put in order first have one thing less in their table.)
+            Kit::MirrorRays => Reads {
+                words: vec![shifts(10)],
+                count: 12,
+                constants: &[(128, (0, 129))],
+                views: vec![raw(0, (0, 1), 14), raw(1, (1, 0), 13), raw(2, (1, 5), 12)],
+                writes: vec![raw(0, (1, 13), 15)],
+                ..none()
+            },
+            Kit::MirrorRaysUnsorted => Reads {
+                words: vec![shifts(10)],
+                count: 12,
+                constants: &[(128, (0, 129))],
+                views: vec![raw(0, (0, 1), 14), raw(1, (1, 0), 13), raw(2, (1, 4), 12)],
+                writes: vec![raw(0, (1, 12), 15)],
+                ..none()
+            },
             // (Its list of the lamps by the same register and the same bits as below: the programs of both are the same.)
             Kit::LampRays => Reads { words: vec![FIRST, shifts(7)], count: 12, views: vec![raw(0, (0, 27), 15)], numbers: &[(0, 24)], lists: true, ..none() },
             Kit::LampTiles => Reads { words: vec![SECOND, shifts(7)], count: 12, views: vec![raw(0, (0, 27), 15)], numbers: &[(1, 1)], lists: true, ..none() },
@@ -215,17 +243,19 @@ impl Kit {
                 constants: &[(128, (0, 101))],
                 raws: &[(128, (0, 8))],
                 views: vec![view(9, (1, 3), SPACE), view(15, (1, 4), PLANE), view(18, (1, 7), PLANE)],
-                writes: vec![view(1, (1, 10), PLANE), view(2, (1, 12), PLANE)],
+                writes: vec![view(0, (1, 9), SPACE), view(1, (1, 10), PLANE), view(2, (1, 12), PLANE)],
                 ..none()
             },
             Kit::HazeSlices => Reads {
                 words: vec![shifts(8)],
                 count: 12,
-                raws: &[(128, (0, 8)), (129, (0, 6))],
+                constants: &[(128, (1, 20))],
+                raws: &[(128, (0, 8)), (129, (0, 6)), (130, (1, 2))],
                 writes: vec![view(1, (1, 11), SPACE), view(2, (1, 12), SPACE)],
                 ..none()
             },
             Kit::GlassPut => Reads { count: 12, constants: &[(128, (0, 129))], writes: vec![view(0, (1, 17), PLANE), view(1, (1, 19), PLANE)], ..none() },
+            Kit::PaneTiles => Reads { words: vec![shifts(10)], count: 12, writes: vec![raw(0, (1, 4), 15)], ..none() },
         }
         .bindings()
     }
@@ -233,8 +263,8 @@ impl Kit {
 
 impl Reads<'_> {
     fn bindings(self) -> Bindings {
-        // Trilinear between pixels, the nearest picture, held at the edges.
-        let sampler = StaticSampler { filter: 20, address: [3; 3], lod_bias: 0.0, max_anisotropy: 1, comparison: 8, border: 0, min_lod: 0.0, max_lod: f32::MAX };
+        // Trilinear between pixels, the nearest picture, held at the edges. (One of `sampler_places`.)
+        let sampler = StaticSampler { filter: 20, address: [3; 3], lod_bias: 0.0, max_anisotropy: 1, comparison: 1, border: 0, min_lod: 0.0, max_lod: 12.0 };
         let mut words = self.words;
         if self.count > 0 && words.iter().all(|w| w.0 != self.count - 1) {
             words.push((self.count - 1, Source::Zero));
@@ -279,6 +309,7 @@ mod tests {
             bits.sort_unstable();
             assert!(bits.windows(2).all(|w| w[0] < w[1]), "{kit:?}: {bits:?}");
             assert_eq!(bits.is_empty(), b.words.iter().all(|w| w.1 != Source::RawShifts), "{kit:?}");
+            assert!(crate::render::sampler_places::lasting(&b.static_samplers), "{kit:?}: a sampler without a lasting place");
             let made = rootsig::build(&[(Stage::Compute, &b)], false).unwrap_or_else(|why| panic!("{kit:?}: {why}"));
             assert_eq!(made.plan.stages.len(), 1);
         }

@@ -1,0 +1,42 @@
+# Two spots in the country where path tracing looks unlike the title, beside the reference: which of them is right? Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The world stands still for each set, so only the light differs. NAME as a player has it, NAME-off without path tracing, NAME-truth the reference after 45 seconds.
+#   ring      night. The moon's shadow of the bush at the right was black in version 13, and soft and light without path tracing. As dark as in -truth is right
+#   forest    morning. The leaves were bright green in version 13, and brownish without path tracing. As green as in -truth is right
+# Then `python native/tools/truth.py --folder FOLDER`.
+empty on
+player hide
+set path_tracing normal
+clock 22:00
+weather sunny
+go ring -1000.2 2599.5 8.93 90
+camera near 0 0 3 -5 90 60
+ready 90
+wait 12
+freeze on
+wait 5
+shot ring
+set path_reference on
+wait 45
+shot ring-truth
+set path_reference off
+set path_tracing off
+wait 8
+shot ring-off
+set path_tracing normal
+freeze off
+clock 7:00
+go forest -5600 1800 air:250 0
+camera near 0 0 3 -3 0 60
+ready 90
+wait 12
+freeze on
+wait 5
+shot forest
+set path_reference on
+wait 45
+shot forest-truth
+set path_reference off
+set path_tracing off
+wait 8
+shot forest-off

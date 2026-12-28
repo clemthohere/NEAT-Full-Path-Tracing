@@ -599,7 +599,7 @@ export const sections: FieldSection[] = [
   {
     tab: 'graphics',
     title: 'Post-Processing & Screen Effects',
-    words: 'Post processing screen effects blur',
+    words: 'Post processing screen effects blur yellow tint color',
     keys: [
       'motion_blur',
       'motion_blur_limit',
@@ -609,6 +609,7 @@ export const sections: FieldSection[] = [
       'aim_vignette',
       'dark_edges',
       'heat_haze',
+      'yellow_filter',
     ],
   },
   {
@@ -736,6 +737,7 @@ export const friendlyDescriptions: Record<string, string> = {
   aim_vignette: 'Darkens the edges while you aim or move fast (game build 1.0.2.1).',
   dark_edges: 'Darkens the top, the bottom and the sides of the picture.',
   heat_haze: 'Air shimmers over hot ground.',
+  yellow_filter: "How much of the game's warm yellow-green tint stays. 100% is the game's own look, 0% takes it all away.",
   taa: "The game's own edge smoothing. An upscaler takes its place.",
   first_person: "Shows the game through the character's eyes, on foot and while driving. F7 changes it anytime (game build 1.0.2.1).",
   first_person_fov: 'How wide the first-person view is. Zooming in still works.',

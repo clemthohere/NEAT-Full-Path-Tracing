@@ -30,6 +30,9 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface;
 
 use super::decode::{self, BufferView, Form, Why};
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use super::fast::Map;
 use super::files::{self, FileTexture, Files, Seen, Shows};
 use super::micromaps_bake::RECORD;
@@ -55,7 +58,7 @@ pub(crate) const ARENA: u32 = 606_783;
 /// t252..t255 of every root signature.
 pub(crate) const SYSTEM: u32 = 606_784;
 /// Among them a buffer of nothing: [`NULL`] is a picture's, and the card finds an address in whatever is read as a buffer's bytes.
-const NO_BYTES: u32 = SYSTEM + 2;
+pub(crate) const NO_BYTES: u32 = SYSTEM + 2;
 /// What path traced light tells the engine's rays to its lamps (`shaders/replace/raw/taken_lamps.hlsli`), raw; behind it the same for writing. The
 /// buffer is there from the start, and full of nothing as long as the light is the engine's.
 pub(super) const TOLD: u32 = SYSTEM + 4;
@@ -73,8 +76,6 @@ const LISTED: u32 = 1 << 21;
 pub(crate) const SAMPLERS: u32 = 128;
 /// Samplers of ours: programs name them by number too, some with a number of up to eleven bits.
 const SAMPLER_SLOTS: u32 = 2048;
-/// Frames after which no list reads a view that was written over, or a place that was given back.
-pub(super) const FRAMES: u64 = 6;
 /// The same for a block of the ring. (The engine lets the card fall two frames behind at most: it has its ready tables twice.)
 const RING_FRAMES: usize = 4;
 /// Frames in which every persistent slot is looked at once ([`Views::look_through`]).
@@ -272,7 +273,7 @@ impl Copies {
     }
 
     fn frame(&mut self, now: u64) {
-        while self.old.front().is_some_and(|(since, ..)| since + FRAMES <= now) {
+        while self.old.front().is_some_and(|(since, ..)| since + kept() <= now) {
             let (_, class, at) = self.old.pop_front().expect("just seen");
             self.free[class].push(at);
         }
@@ -457,8 +458,8 @@ pub(crate) struct Views {
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
-    /// Textures nobody keeps any more, until no slot of the ring shows them ([`Views::forget`]).
-    left: Mutex<Vec<textures::Left>>,
+    /// Textures nobody keeps any more, and since which frame, until no slot of the ring shows them ([`Views::forget`]).
+    left: Mutex<Vec<(u64, textures::Left)>>,
     frame: AtomicU64,
     /// [`Views::let_go_of`].
     went: AtomicU64,
@@ -525,7 +526,7 @@ impl Views {
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             old: Mutex::new(VecDeque::new()),
-            left: Mutex::new(textures::left(|_| true)),
+            left: Mutex::new(textures::left(|_| true).into_iter().map(|l| (0, l)).collect()),
             frame: AtomicU64::new(0),
             went: AtomicU64::new(0),
             blocks: Blocks::new(u64::from((SLOTS - 1 - RING) / BLOCK)),
@@ -1140,12 +1141,12 @@ impl Views {
         unsafe { self.record(place, record) };
     }
 
-    /// The own slots of places that have borrowed another's for [`FRAMES`] show nothing from now on, and their textures go.
+    /// The own slots of places that have borrowed another's for [`kept`] frames show nothing from now on, and their textures go.
     fn vacate(&self, now: u64) {
         let mut done = Vec::new();
         {
             let mut vacant = self.vacant.lock().unwrap_or_else(|e| e.into_inner());
-            while vacant.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+            while vacant.front().is_some_and(|(since, _)| since + kept() <= now) {
                 done.extend(vacant.pop_front().map(|(_, place)| place));
             }
         }
@@ -1384,17 +1385,22 @@ impl Views {
     pub(crate) fn became_ours(&self, object: usize, address: u64) -> usize {
         let mut n = 0;
         for shard in &self.shows {
-            let slots: Vec<(u32, Says)> = {
+            let slots: Vec<(u32, u32, Says)> = {
                 let mut shard = shard.lock().unwrap_or_else(|e| e.into_inner());
                 // (Slots that show something else by now are forgotten on the way.)
                 shard.retain(|&slot, s| s.turn.wrapping_sub(self.turns[slot as usize].load(Relaxed)) < 1 << 31);
-                shard.iter().filter(|(_, s)| s.what != 0 && (s.what == object as u64 || s.what == address)).map(|(&slot, s)| (slot, s.says.clone())).collect()
+                let of = shard.iter().filter(|(_, s)| s.what != 0 && (s.what == object as u64 || s.what == address));
+                of.map(|(&slot, s)| (slot, s.turn, s.says.clone())).collect()
             };
-            n += slots.len();
-            for (slot, r) in &slots {
+            for (slot, turn, r) in &slots {
                 {
                     let _making = self.places.making(*slot);
+                    // (The engine may have written another view into it since: that one stays. From Tequila 0.8, by Ememas07.)
+                    if !self.there(*slot, *turn) {
+                        continue;
+                    }
                     self.describe(*slot, r);
+                    n += 1;
                 }
                 self.tell_borrowers(*slot);
             }
@@ -1802,17 +1808,20 @@ impl Views {
         }
     }
 
-    /// Textures that nobody keeps any more go for good as soon as no slot of the ring shows them. A view made for a draw is written over some frames
-    /// later, when its block comes round again, and only where something else needs room there: until then whoever has its number reads what was there,
-    /// and the card is lost if that is gone.
-    fn forget(&self) {
+    /// Textures that nobody keeps any more (`came`: those since the last frame) go for good as soon as no slot of the ring shows them. A view made for a
+    /// draw is written over some frames later, when its block comes round again, and only where something else needs room there: until then whoever has
+    /// its number reads what was there, and the card is lost if that is gone. And not before [`kept`] frames: a list may name one itself, as a target or
+    /// for a copy, and whoever let go of it last may have done so with that list just written.
+    fn forget(&self, now: u64, came: Vec<textures::Left>) {
         let mut left = self.left.lock().unwrap_or_else(|e| e.into_inner());
-        left.extend(textures::left(|_| true));
-        if left.is_empty() {
+        left.extend(came.into_iter().map(|l| (now, l)));
+        let over = |since: u64| since + kept() <= now;
+        let these: Vec<u32> = left.iter().filter(|(since, _)| over(*since)).map(|(_, l)| l.id).collect();
+        if these.is_empty() {
             return;
         }
-        let shown = self.empty(&left.iter().map(|l| l.id).collect::<Vec<_>>(), false);
-        let (stay, go): (Vec<_>, Vec<_>) = left.drain(..).partition(|l| shown.contains(&l.id));
+        let shown = self.empty(&these, false);
+        let (stay, go): (Vec<_>, Vec<_>) = left.drain(..).partition(|(since, l)| !over(*since) || shown.contains(&l.id));
         *left = stay;
         // (Released outside the lock.)
         drop(left);
@@ -1858,13 +1867,13 @@ impl Views {
         let mut done = Vec::new();
         {
             let mut old = self.old.lock().unwrap_or_else(|e| e.into_inner());
-            while old.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+            while old.front().is_some_and(|(since, _)| since + kept() <= now) {
                 done.extend(old.pop_front());
             }
         }
         // (Released outside the lock: the last holder of a texture frees it.)
         drop(done);
-        self.forget();
+        self.forget(now, textures::left(|_| true));
         self.files.frame();
     }
 
@@ -2229,6 +2238,28 @@ mod tests {
         unsafe { gpu.device.GetDeviceRemovedReason() }.expect("the card is there");
     }
 
+    /// A texture whose last holder lets go of it with a list just written that names it: no slot shows it, and it stays for the frames all the same. After
+    /// them it stays as long as a slot of the ring shows it.
+    #[test]
+    fn what_nobody_keeps_any_more_stays_for_its_frames() {
+        let (_, _, _, v) = on_paper();
+        let there = |id: u32| v.left.lock().unwrap().iter().any(|(_, l)| l.id == id);
+        // (Numbers no texture of another test has.)
+        let [one, other] = [70_001, 70_002];
+        let slot = Views::ring_slot(1, 0);
+        v.texture_of[slot as usize].store(other, Relaxed);
+        v.forget(100, vec![textures::Left::of(one), textures::Left::of(other)]);
+        for now in 101..100 + FRAMES {
+            v.forget(now, vec![]);
+            assert!(there(one) && there(other), "gone in frame {now}");
+        }
+        v.forget(100 + FRAMES, vec![]);
+        assert!(!there(one) && there(other));
+        v.texture_of[slot as usize].store(0, Relaxed);
+        v.forget(101 + FRAMES, vec![]);
+        assert!(!there(other));
+    }
+
     /// The engine gives up all its pictures and makes others in one frame: the old ones go first, though places still show them and frames would
     /// have to pass, if the card is through with the lists that may use them.
     #[test]
@@ -2448,6 +2479,19 @@ mod tests {
         assert_eq!((v.is_coming(54), counts()), (true, [2, 0]));
         files.settle();
         assert_eq!((v.is_coming(54), reads(54)), (false, row(0)));
+        // It becomes ours while the engine writes another view into a slot that shows it: the engine's stays.
+        let other = brought(2);
+        files.settle();
+        v.describe(55, &record(at, 0));
+        let ours = std::thread::scope(|s| {
+            let making = v.places.making(55);
+            let ours = s.spawn(|| v.became_ours(0, at));
+            std::thread::sleep(Duration::from_millis(50));
+            v.describe(55, &record(other, 2));
+            drop(making);
+            ours.join().expect("he goes on")
+        });
+        assert_eq!((ours, reads(55)), (1, row(2)), "the other slot that showed it, and not this one");
         assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
 

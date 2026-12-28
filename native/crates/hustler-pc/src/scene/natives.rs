@@ -84,14 +84,15 @@ pub(super) enum Native {
     IsInteriorReady,
     GetEntityPopulationType,
     GetEntityScript,
+    RequestModel,
 }
 
 /// Each native: its slot, its name, the id its handler registers (`mov rcx,
 /// id`), and the handler's offset in the image. The last four of the engine's
 /// own teleport were read in their handlers, which have the usual shape. The last
-/// [`FOR_THINGS`] are only for `things.rs`; what they take is from VISE's
+/// [`FOR_THINGS`] are only for `things.rs` and `models.rs`; what they take is from VISE's
 /// documents (docs/re-deep and docs/re-shards), and a scene runs without them.
-const NATIVES: [(Native, &str, u64, usize); 37] = [
+const NATIVES: [(Native, &str, u64, usize); 38] = [
     (Native::PlayerPedId, "PLAYER_PED_ID", 0x6471_F11F_F69D_8A77, 0x450_4480),
     (Native::GetEntityCoords, "GET_ENTITY_COORDS", 0x6C66_0BB2_5792_A0F9, 0x3c0_9d00),
     (Native::RequestCollisionAtCoord, "REQUEST_COLLISION_AT_COORD", 0x9D5F_CC36_F5C8_DF0E, 0x446_9e80),
@@ -144,13 +145,24 @@ const NATIVES: [(Native, &str, u64, usize); 37] = [
     (Native::IsInteriorReady, "IS_INTERIOR_READY", 0x2BA2_4037_6BEA_9F2D, 0x3E8_BDF0),
     (Native::GetEntityPopulationType, "GET_ENTITY_POPULATION_TYPE", 0x4928_47A4_521D_779D, 0x3C0_A5A0),
     (Native::GetEntityScript, "GET_ENTITY_SCRIPT", 0x5B4D_4934_A2E4_9B9E, 0x3C0_A820),
+    (Native::RequestModel, "REQUEST_MODEL", 0x9DB9_03CF_05D7_01C5, 0x446_1060),
 ];
-const FOR_THINGS: usize = 4;
+const FOR_THINGS: usize = 5;
 
 /// `f(thing, name, 2)` writes the two cells by which scripts know one of the
 /// title's things; zeros if no script has asked for it yet (what 2 is for).
 /// From VISE's documents, as those four.
 const NAME_OF_THING: usize = 0x2A_6520;
+/// `f(number, whole)`: the whole number for a model's file, out of that in its description; [`NO_FILE`] if it has none. `f(whole)`: it is in memory.
+/// (What HAS_MODEL_LOADED calls. That itself says no for a model that is set aside.)
+const FILE_OF_MODEL: usize = 0x4F4_3730;
+const IS_IN_MEMORY: usize = 0x4E5_1F40;
+const NO_FILE: u32 = 0xFFF_FFFF;
+/// `f(description + 0x10, kind)`: a model's addition of that kind; and where the title has the number of the kind that sets a model aside.
+const ADDITION: usize = 0x4E8_F430;
+const SETS_ASIDE: usize = 0x999_E6CC;
+/// `f()`: where the title has what it streams from.
+const STREAMS: usize = 0x4D9_EDA0;
 
 /// The offsets `i` in `code` where `48 B9 <8-byte id>` (`mov rcx, id`) starts,
 /// in order, with the id inside `code`.
@@ -278,6 +290,40 @@ impl Natives<'_> {
         f(thing, name.0.as_mut_ptr(), 2);
         let name = [name.0[0], name.0[1]];
         (name != [0; 2]).then_some(name)
+    }
+
+    /// The file of a model is in memory, by the number in its description.
+    pub(super) fn file_there(&self, number: u32) -> Option<bool> {
+        let mut whole = NO_FILE;
+        // SAFETY: two functions of this exact build (`install`) that only read, called on the title's script thread as HAS_MODEL_LOADED does.
+        let (file, there): (extern "system" fn(u32, *mut u32), extern "system" fn(u32) -> u8) =
+            unsafe { (std::mem::transmute::<usize, _>(self.0.base + FILE_OF_MODEL), std::mem::transmute::<usize, _>(self.0.base + IS_IN_MEMORY)) };
+        file(number, &mut whole);
+        (whole != NO_FILE).then(|| there(whole) != 0)
+    }
+
+    /// The addition that sets the model aside that is described there.
+    pub(super) fn addition(&self, described: u64) -> Option<u64> {
+        // SAFETY: a variable and a function of this exact build (`install`), which looks the additions of a living description through. Called on the
+        // title's script thread.
+        let addition = unsafe {
+            let kind = ((self.0.base + SETS_ASIDE) as *const u32).read_volatile();
+            std::mem::transmute::<usize, extern "system" fn(u64, u32) -> u64>(self.0.base + ADDITION)(described + 0x10, kind)
+        };
+        (addition != 0).then_some(addition)
+    }
+
+    /// The file that describes the model of this name.
+    pub(super) fn described_by(&self, model: u64) -> Option<crate::engine::model_waits::File> {
+        // SAFETY: the title of this exact build (`install`), on its script thread, where its natives look models up too.
+        unsafe { crate::engine::model_waits::described_by(self.0.base, model) }
+    }
+
+    /// Where the title has what it streams from.
+    pub(super) fn streams(&self) -> Option<u64> {
+        // SAFETY: a function of this exact build (`install`) that gives an address, called by all of its threads.
+        let streams = unsafe { std::mem::transmute::<usize, extern "system" fn() -> u64>(self.0.base + STREAMS)() };
+        (streams != 0).then_some(streams)
     }
 
     /// Calls the title's handler of `native` with `argc` argument cells and

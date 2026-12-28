@@ -34,7 +34,9 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface as _;
 
 use super::clear_air::Rule;
+use super::compiled::{self, NAMELESS};
 use super::hlsl;
+use super::ours::Ours;
 use super::paths::{Guides, Size};
 use crate::d3d::err;
 
@@ -181,18 +183,23 @@ const NEAR_MIRRORS: f32 = 1.5;
 /// The same as a scene's `set near_mirrors` has it, in bits.
 static NEAR: AtomicU32 = AtomicU32::new(NEAR_MIRRORS.to_bits());
 
-/// What `set near_mirrors` says: `on` as in play, `off` for the title's own light, or metres.
+/// `set near_mirrors full`: as many looks as before version 14, whatever the first ones say, for the difference in time and in the picture.
+static NEAR_ALL: AtomicBool = AtomicBool::new(false);
+const NEAR_FULL: u32 = 1 << 12;
+
+/// What `set near_mirrors` says: `on` as in play, `full` the same with as many looks as before version 14, `off` for the title's own light, or metres.
 pub(crate) fn near_mirrors(value: &str) -> Option<f32> {
     match value {
-        "on" => Some(NEAR_MIRRORS),
+        "on" | "full" => Some(NEAR_MIRRORS),
         "off" => Some(0.0),
         _ => value.parse().ok().filter(|m| (0.1..=100.0).contains(m)),
     }
 }
 
 pub(crate) fn try_near_mirrors(value: &str) -> Result<(), String> {
-    let metres = near_mirrors(value).ok_or("it is on, off, or up to how many metres away, from 0.1 to 100")?;
+    let metres = near_mirrors(value).ok_or("it is on, full, off, or up to how many metres away, from 0.1 to 100")?;
     NEAR.store(metres.to_bits(), Relaxed);
+    NEAR_ALL.store(value == "full", Relaxed);
     tracing::info!("DLSS Ray Reconstruction: what is mirrored from near has the picture's light: {value}");
     Ok(())
 }
@@ -208,22 +215,25 @@ const CALM_WALLS: u32 = 1 << 8;
 const CALM_GROUND: u32 = 1 << 9;
 /// What mirrors is the film of water or the varnish on a surface, where the title's rays go by one (`mirrors_at`).
 const FILMS: u32 = 1 << 10;
+/// As many looks as before version 14, whatever the first ones say: for the difference in time and in the picture.
+const CALM_FULL: u32 = 1 << 11;
 static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS | CALM_GROUND | FILMS);
 
 /// What `set calm_mirrors` says: `on` as in play; `walls` on walls and ceilings, but not on the ground; `below` for what lies below water and varnish, as if
-/// nothing were known of them; `off` for the rays as they are, and that too.
+/// nothing were known of them; `full` with as many looks as before version 14; `off` for the rays as they are, and as `below`.
 pub(crate) fn calm_mirrors(value: &str) -> Option<u32> {
     match value {
         "on" => Some(CALM_WALLS | CALM_GROUND | FILMS),
         "walls" => Some(CALM_WALLS | FILMS),
         "below" => Some(CALM_WALLS | CALM_GROUND),
+        "full" => Some(CALM_WALLS | CALM_GROUND | FILMS | CALM_FULL),
         "off" => Some(0),
         _ => None,
     }
 }
 
 pub(crate) fn try_calm_mirrors(value: &str) -> Result<(), String> {
-    CALM.store(calm_mirrors(value).ok_or("it is on, walls, below or off")?, Relaxed);
+    CALM.store(calm_mirrors(value).ok_or("it is on, walls, below, full or off")?, Relaxed);
     tracing::info!("DLSS Ray Reconstruction: what rough things mirror comes from the pixels around too: {value}");
     Ok(())
 }
@@ -342,6 +352,26 @@ pub(crate) fn prepare_paths(size: Size) {
     }
 }
 
+/// The passes for the step before play, that for path traced light in both sizes.
+pub(super) fn ahead() -> Vec<Ours> {
+    let of_paths = [Size::Usual, Size::Large].map(|size| (paths_source(size), PATHS_ENTRIES[size as usize], true));
+    let all = [(SOURCE.to_owned(), ENTRY, false)].into_iter().chain(of_paths);
+    all.filter_map(|(source, entry, paths)| {
+        let root = root_bytes(paths).inspect_err(|why| tracing::warn!(why, "DLSS Ray Reconstruction: the guide decode pass is not made before play")).ok()?;
+        let lacks = [(&*source, entry), (SOURCE, BLOCKS_ENTRY)].iter().any(|(source, entry)| !hlsl::is_kept(source, entry, TARGET));
+        Some(Ours {
+            what: format!("Ray Reconstruction: {entry}"),
+            // (The other program of the pass is in the same source.)
+            name: [entry.as_bytes(), source.as_bytes(), &root].into_iter().fold(NAMELESS, compiled::name),
+            // (Windows' compiler takes 8 to 10 seconds.)
+            work: if lacks { 10_000 } else { 1000 },
+            lacks,
+            make: Box::new(move || make(&source, entry, paths).map(drop).ok_or_else(|| "it was not made".into())),
+        })
+    })
+    .collect()
+}
+
 /// Whether it is there.
 pub(crate) fn paths_ready(size: Size) -> bool {
     matches!(OF_PATHS[size as usize].get(), Some(Some(_)))
@@ -354,6 +384,8 @@ fn paths_source(size: Size) -> String {
         ("FACE_AT", at.face),
         ("GLOW_AT", at.mirrored),
         ("STUFF_AT", at.stuff),
+        ("LAYER_AT", at.dye),
+        ("PATH_LOOKS", super::paths::LOOKS),
         ("RAISE_LIGHT", at.light),
         ("RAISE_SUN", at.sun),
         ("RAISE_FROM", at.rise),
@@ -428,6 +460,12 @@ impl RecordError {
 /// at `b0`, one table of SRV `t0..t17`, UAV `u0..u6` and at [`BLOCKS`] `u8..u9`. `paths`: at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
+    let bytes = root_bytes(paths)?;
+    // SAFETY: the bytes were made for this.
+    unsafe { device.CreateRootSignature(0, &bytes) }.map_err(err("the guide decode root signature"))
+}
+
+fn root_bytes(paths: bool) -> Result<Vec<u8>, String> {
     let ranges = [
         D3D12_DESCRIPTOR_RANGE1 {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -494,8 +532,7 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
         let mut blob: Option<ID3DBlob> = None;
         D3D12SerializeVersionedRootSignature(&desc, &mut blob, None).map_err(err("the guide decode root signature"))?;
         let blob = blob.ok_or("the guide decode root signature: no blob")?;
-        let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        device.CreateRootSignature(0, bytes).map_err(err("the guide decode root signature"))
+        Ok(std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec())
     }
 }
 
@@ -798,6 +835,7 @@ pub(crate) fn record(
         | (u32::from(spec_mv.is_some()) << 5)
         | (u32::from(extra.mirror && hit_bound) << 6)
         | (u32::from(extra.light.is_some()) << 7)
+        | if NEAR_ALL.load(Relaxed) { NEAR_FULL } else { 0 }
         // (Path traced light has a way of its own.)
         | if paths.is_some() { 0 } else { calm_now() & if extra.films.is_some() { !0 } else { !FILMS } };
     // What the shader asks for before it calms anything: distances, a depth and the light. The blocks are for that alone.
@@ -986,9 +1024,9 @@ mod tests {
 
     #[test]
     fn a_scene_says_how_near_a_mirrored_place_is() {
-        assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
+        assert_eq!(["on", "full", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
-        assert_eq!(["on", "walls", "below", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0), None]);
+        assert_eq!(["on", "walls", "below", "full", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0xf00), Some(0), None]);
     }
 
     #[test]

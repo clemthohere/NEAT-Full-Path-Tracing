@@ -37,7 +37,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -47,6 +47,9 @@ use windows::core::{HSTRING, Interface};
 
 use super::cached::Cached;
 use super::card;
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use super::files;
 use super::mapper::{Mapper, Row};
 use super::slow::{self, On};
@@ -75,8 +78,6 @@ const SPARE: usize = 12;
 const SHOWS: usize = 4096;
 /// How much is taken at the most until two kinds of memory lie in a row.
 const TRIED: u64 = 3 << 30;
-/// Frames after which no list reads what was let go any more.
-const FRAMES: u64 = 6;
 /// In [`Part::shown_at`]: nobody needs the title's own memory there (any more).
 const LOOSE: u16 = 1 << 15;
 /// Likewise: nobody but those who had an address alone ([`Wants::Always`]). A buffer of the card's may take the place of either.
@@ -207,10 +208,10 @@ impl Leaving {
         self.since.remove(&granule);
     }
 
-    /// One that nobody has held for [`FRAMES`] frames.
+    /// One that nobody has held for [`kept`] frames.
     fn next(&mut self, now: u64) -> Option<u64> {
         while let Some(&(frame, granule)) = self.order.front()
-            && frame + FRAMES <= now
+            && frame + kept() <= now
         {
             self.order.pop_front();
             if self.since.get(&granule) == Some(&frame) {
@@ -414,8 +415,28 @@ pub(super) fn buffer_desc(bytes: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESO
     }
 }
 
-/// Takes a stretch of low addresses out of the process: nobody else is given them as long as it lives.
+/// The low addresses taken before anything of others' was loaded, until the space takes them over.
+static EARLY: Mutex<Option<Second>> = Mutex::new(None);
+
+/// Before the first mod is loaded: those that load others, like VISE, take memory all over the low addresses, and no stretch long enough is left behind
+/// them. (From Tequila 0.8.)
+pub(crate) fn keep_low_addresses() {
+    let mut early = EARLY.lock().unwrap_or_else(PoisonError::into_inner);
+    *early = early.take().or_else(low_addresses);
+    match &*early {
+        Some(kept) => tracing::info!("PC renderer: {} MiB of low addresses at {:#x} are kept for the card", u64::from(kept.granules) * GRANULE >> 20, kept.from),
+        None => tracing::warn!("PC renderer: no low addresses are to be had; the renderer asks for them again"),
+    }
+}
+
+/// Those that were kept, which are given away once; else what there is now.
 fn second() -> Option<Second> {
+    let early = EARLY.lock().unwrap_or_else(PoisonError::into_inner).take();
+    early.or_else(low_addresses)
+}
+
+/// Takes a stretch of low addresses out of the process: nobody else is given them as long as it lives.
+fn low_addresses() -> Option<Second> {
     for bytes in SECOND {
         let mut within =
             MEM_ADDRESS_REQUIREMENTS { LowestStartingAddress: (256 << 20) as *mut _, HighestEndingAddress: (SHORT - 1) as *mut _, Alignment: 0 };
@@ -1151,7 +1172,7 @@ impl Space {
         self.frame.load(Relaxed)
     }
 
-    /// A frame ended: memory nobody has held for [`FRAMES`] of them is free for others.
+    /// A frame ended: memory nobody has held for [`kept`] of them is free for others.
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         let mut b = self.lock();

@@ -3,6 +3,7 @@
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
+use super::super::testpaper::Paper;
 use super::*;
 
 /// A tape with a player of its own that stops when told to.
@@ -142,4 +143,39 @@ fn there_is_only_so_much_room() {
     t.tape.settle();
     assert_eq!(done.load(Relaxed), 5);
     key.join().unwrap();
+}
+
+/// Two lists have a program of ours set for the first time at the same moment, one of them by its player: one goes after the other, for a pipeline as for
+/// a state object, and later nobody waits.
+#[test]
+fn the_first_list_to_have_a_program_set_goes_alone() {
+    let paper = Paper::new();
+    let list = || {
+        // SAFETY: plain creations, on paper.
+        let list: ID3D12GraphicsCommandList = unsafe {
+            let memory: ID3D12CommandAllocator = paper.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            paper.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &memory, None).unwrap()
+        };
+        list.cast::<Api>().unwrap()
+    };
+    let (program, object) = (paper.program::<ID3D12PipelineState>(), paper.program::<ID3D12StateObject>());
+    let (one, other) = (list(), list());
+    let t = Played::new();
+    let its = other.clone();
+    // SAFETY: the tape's list, on the thread that records.
+    unsafe { t.tape.put(&[], move |on: &mut Option<Api>, _: &[u64]| *on = Some(its), true) };
+    // SAFETY: lists that are open, and a tape of this thread's that has the list on it.
+    let [one, other] = unsafe { [List::new(&one, None), List::new(&other, Some(t.tape))] };
+    for _ in 0..2 {
+        // SAFETY: programs that stay.
+        unsafe {
+            other.SetPipelineState(&program);
+            other.SetPipelineState1(&object);
+            t.tape.tell();
+            one.SetPipelineState(&program);
+            one.SetPipelineState1(&object);
+        }
+        other.settle();
+    }
+    assert!(!Paper::two_at_once(&program) && !Paper::two_at_once(&object));
 }

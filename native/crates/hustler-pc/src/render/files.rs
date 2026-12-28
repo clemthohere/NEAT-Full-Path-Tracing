@@ -24,8 +24,11 @@ use std::time::{Duration, Instant};
 use larp_formats::texture::Layout;
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
 
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use super::fast::Map;
 use super::files_card::{Card, Done, Job, Made, Tex, Upload, Worker};
 use super::files_tiles::{self as tiles, Key, Read, Rows};
@@ -34,8 +37,6 @@ use super::handles::{self, Content, CpuImage, HANDLE, Kind, Loaded, Range};
 /// Whether the engine has a handle where it had an address.
 pub(crate) use super::handles::is_handle;
 
-/// Frames after which no list reads a slot any more that belonged to a handle the engine gave up.
-const FRAMES: u64 = 6;
 /// Of the card's memory, what textures nobody shows leave to everybody else.
 const RESERVE: u64 = 1 << 30;
 /// The same if Windows does not say how much there is: bytes of such textures.
@@ -268,8 +269,15 @@ impl Store {
         let Some(s) = self.named.get_mut(&name).filter(|s| Arc::ptr_eq(&s.tex, tex)) else { return };
         s.users -= 1;
         if s.users == 0 {
+            // (The last one can go before there is a texture on the card, or there never is one. Kept with no bytes, what it takes later would count for
+            // nothing: whoever still fills it has it by itself. From Fidelity by 808squigg, GPL-3.0-or-later, by way of Tequila 0.8.)
+            let bytes = tex.bytes();
+            if bytes == 0 {
+                self.named.remove(&name);
+                return;
+            }
             self.times += 1;
-            (s.since, s.bytes) = (self.times, tex.bytes());
+            (s.since, s.bytes) = (self.times, bytes);
             self.kept.insert(s.since, name);
             self.kept_bytes += s.bytes;
         }
@@ -641,6 +649,16 @@ fn with_copy<R>(address: u64, bytes: usize, look: impl FnOnce(Option<(u64, &[u8]
         }
         r
     })
+}
+
+/// The calling thread does little, but a frame may wait for it: it goes before the engine's workers. They spin while they wait, and where there are more
+/// of them than processors, whoever has the same rank stands aside until Windows takes one of them off: up to 90 ms. `LARP_PC_TEX_THREADS_FIRST=0`: it
+/// does not. (From Tequila 0.8, by Ememas07.)
+fn goes_first() {
+    if !std::env::var("LARP_PC_TEX_THREADS_FIRST").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false" | "no")) {
+        // SAFETY: this thread's own.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+    }
 }
 
 /// What a texture shows with a view's words.
@@ -1160,6 +1178,7 @@ impl Files {
 
     /// Sends textures to the card and shows them when they are there, until the process ends.
     pub(crate) fn work(&self) {
+        goes_first();
         let mut worker = Worker::default();
         loop {
             if worker.turn(&self.card, &mut |d| self.done(d)) {
@@ -1219,6 +1238,7 @@ impl Files {
 
     /// Lays loaded textures and those in the title's memory out, and looks after the latter, until the process ends.
     pub(crate) fn work_loads(&self) {
+        goes_first();
         loop {
             let load = {
                 let mut all = lock(&self.loads.0);
@@ -1350,7 +1370,7 @@ impl Files {
         let mut gone = Vec::new();
         {
             let mut books = self.books();
-            while books.leaving.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+            while books.leaving.front().is_some_and(|(since, _)| since + kept() <= now) {
                 gone.extend(books.leaving.pop_front().expect("just seen").1);
             }
         }

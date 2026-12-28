@@ -7,7 +7,8 @@
 //! - a store of the title's that has run full, once, at that moment;
 //! - with every `shot`, a list of all things there with their raw bytes (from +0x28 on), who holds them, and how full every store is and was.
 //!
-//! Two runs, one with the thing and one without, then tell whether it was never made, made late, or made and not shown.
+//! Two runs, one with the thing and one without, then tell whether it was never made, made late, or made and not shown. What the title knew of its
+//! model meanwhile is told by `models.rs`, and how far it was with the rooms by `rooms.rs`.
 //!
 //! The title keeps its peds, cars and things in stores of one kind ("pools"): places of one size, and a word for each place that says whether it
 //! is taken and how often it was. The one for things is known by its address. The others are found once, on a thread of their own, by the shape of
@@ -29,7 +30,7 @@ const HEAD: usize = 0x34;
 /// As much of a thing as [`Thing::of`] reads.
 const THING: usize = 0x80;
 /// In what a thing's model is described by: the model's number.
-const MODEL: u64 = 0x60;
+pub(super) const MODEL: u64 = 0x60;
 /// Metres along the side of the squares that positions are counted from.
 const SQUARE: f32 = 32.0;
 /// A thing is looked at every so many frames; in its first [`YOUNG`] frames, while the title still puts it in its place, oftener.
@@ -69,24 +70,24 @@ pub(super) struct Held {
     pub(super) script: u32,
 }
 
-fn dword(of: &[u8], at: usize) -> u32 {
+pub(super) fn dword(of: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(of[at..at + 4].try_into().unwrap_or_default())
 }
 
-fn qword(of: &[u8], at: usize) -> u64 {
+pub(super) fn qword(of: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(of[at..at + 8].try_into().unwrap_or_default())
 }
 
 /// Could be the address of something the title has made.
-fn address(of: u64) -> bool {
+pub(super) fn address(of: u64) -> bool {
     (0x1_0000..0x7FFF_FFFF_0000).contains(&of) && of % 8 == 0
 }
 
 /// The head of a store.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Head {
+pub(super) struct Head {
     places: u64,
-    size: u32,
+    pub(super) size: u32,
     count: u32,
     used: u32,
     words: u64,
@@ -108,23 +109,23 @@ impl Head {
         fits.then_some(head)
     }
 
-    fn read(memory: &impl Memory, at: u64) -> Option<Head> {
+    pub(super) fn read(memory: &impl Memory, at: u64) -> Option<Head> {
         let mut bytes = [0; HEAD];
         if memory.read(at, &mut bytes) { Head::of(&bytes) } else { None }
     }
 
     /// The word of each place.
-    fn words(&self, memory: &impl Memory) -> Option<Vec<u32>> {
+    pub(super) fn words(&self, memory: &impl Memory) -> Option<Vec<u32>> {
         let mut bytes = vec![0; self.count as usize * 4];
         memory.read(self.words, &mut bytes).then(|| bytes.chunks_exact(4).map(|w| dword(w, 0)).collect())
     }
 
     /// The word is that of a place with something in it. (That of an empty one has the next empty place there.)
-    fn taken(&self, word: u32) -> bool {
+    pub(super) fn taken(&self, word: u32) -> bool {
         word & self.mask == self.mask
     }
 
-    fn place(&self, n: usize) -> u64 {
+    pub(super) fn place(&self, n: usize) -> u64 {
         self.places + n as u64 * u64::from(self.size)
     }
 }
@@ -387,22 +388,22 @@ fn look(memory: &impl Memory, head: &Head, seen: &mut [Seen], frame: u32, at: [f
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::rc::Rc;
 
     use super::*;
 
-    const BASE: usize = 0x1_4000_0000;
+    pub(in super::super) const BASE: usize = 0x1_4000_0000;
     const DATA: usize = 0x5000;
 
     /// Memory in pieces, by where each begins.
     #[derive(Clone, Default)]
-    struct Pieces(Rc<RefCell<BTreeMap<u64, Vec<u8>>>>);
+    pub(in super::super) struct Pieces(Rc<RefCell<BTreeMap<u64, Vec<u8>>>>);
 
     impl Pieces {
-        fn put(&self, at: u64, bytes: &[u8]) {
+        pub(in super::super) fn put(&self, at: u64, bytes: &[u8]) {
             let mut all = self.0.borrow_mut();
             if let Some((from, piece)) = all.range_mut(..=at).next_back()
                 && let Some(to) = piece.get_mut((at - from) as usize..(at - from) as usize + bytes.len())
@@ -411,10 +412,10 @@ mod tests {
             }
             all.insert(at, bytes.to_vec());
         }
-        fn word(&self, at: u64, word: u64) {
+        pub(in super::super) fn word(&self, at: u64, word: u64) {
             self.put(at, &word.to_le_bytes());
         }
-        fn dword(&self, at: u64, word: u32) {
+        pub(in super::super) fn dword(&self, at: u64, word: u32) {
             self.put(at, &word.to_le_bytes());
         }
         /// An empty store of eight places of 0x110 bytes, its head at `at`.

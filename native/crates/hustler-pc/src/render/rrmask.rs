@@ -32,7 +32,9 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface as _;
 
+use super::compiled::{self, NAMELESS};
 use super::hlsl;
+use super::ours::Ours;
 use super::rrdecode::{Kept, RecordError};
 use crate::d3d::err;
 
@@ -120,6 +122,19 @@ pub(crate) fn prepare() {
     let _ = pass();
 }
 
+/// The pass for the step before play.
+pub(super) fn ahead() -> Option<Ours> {
+    let root = root_bytes().inspect_err(|why| tracing::warn!(why, "DLSS Ray Reconstruction: the mask combiner is not made before play")).ok()?;
+    let lacks = !hlsl::is_kept(SOURCE, ENTRY, TARGET);
+    Some(Ours {
+        what: format!("Ray Reconstruction: {ENTRY}"),
+        name: [ENTRY.as_bytes(), SOURCE.as_bytes(), &root].into_iter().fold(NAMELESS, compiled::name),
+        work: if lacks { 2000 } else { 500 },
+        lacks,
+        make: Box::new(|| make().map(drop).ok_or_else(|| "it was not made".into())),
+    })
+}
+
 /// Whether the pass is made.
 pub(crate) fn ready() -> bool {
     pass().is_some()
@@ -133,6 +148,12 @@ pub(crate) fn failed() -> bool {
 /// The root signature: nine root constants at `b0`, one table of SRV
 /// `t0..t2` and UAV `u0..u1`.
 fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, String> {
+    let bytes = root_bytes()?;
+    // SAFETY: the bytes were made for this.
+    unsafe { device.CreateRootSignature(0, &bytes) }.map_err(err("the mask combine root signature"))
+}
+
+fn root_bytes() -> Result<Vec<u8>, String> {
     let ranges = [
         D3D12_DESCRIPTOR_RANGE1 {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -183,8 +204,7 @@ fn root_signature(device: &ID3D12Device) -> Result<ID3D12RootSignature, String> 
         let mut blob: Option<ID3DBlob> = None;
         D3D12SerializeVersionedRootSignature(&desc, &mut blob, None).map_err(err("the mask combine root signature"))?;
         let blob = blob.ok_or("the mask combine root signature: no blob")?;
-        let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        device.CreateRootSignature(0, bytes).map_err(err("the mask combine root signature"))
+        Ok(std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec())
     }
 }
 

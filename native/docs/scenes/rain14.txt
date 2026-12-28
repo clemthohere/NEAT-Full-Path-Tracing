@@ -1,0 +1,63 @@
+# Do walls and what stands under an awning get the right light in rain by day with path tracing? In version 14's first run they had twice as much of it, and the
+# exposure made the whole picture darker for that: the sky had 0.88 of its light in rain, 0.6 in a hurricane. Some five minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The world stands still for each set, so only the light differs. NAME-off without path tracing, NAME with it, NAME-truth the reference after 40 seconds.
+#   dry          overcast and dry: the haze takes no part in it
+#   rain, storm  plain rain, then a hurricane
+# Measure wall, door frame and paving against the sky half way up of the same picture, for the exposure differs. Without path tracing the first run had for wall,
+# door and paving 0.51, 0.14 and 0.37 in rain, 0.88, 0.32 and 0.61 in the storm. With it wall and door may have 1.4 times that, as in the shade on a dry day: rays
+# find what the engine's probes miss. And the red hand of the walking signal, which makes its own light, must be as light in both: then the exposure is the same.
+# The log's sky_high has the sky's light overhead and what comes down of it: 0.9 to 1 of it in rain, about 0.6 in the storm, all of it when dry.
+# Then `python native/tools/truth.py --folder FOLDER`.
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 12:00
+set path_tracing off
+weather overcast
+wait 45
+ready 90
+freeze on
+wait 5
+shot dry-off
+set path_tracing normal
+ready 180
+wait 15
+shot dry
+set path_reference on
+wait 40
+shot dry-truth
+set path_reference off
+set path_tracing off
+freeze off
+weather rain
+wait 25
+ready 90
+freeze on
+wait 5
+shot rain-off
+set path_tracing normal
+ready 60
+wait 15
+shot rain
+set path_reference on
+wait 40
+shot rain-truth
+set path_reference off
+freeze off
+weather hurricane
+wait 10
+set path_tracing off
+wait 20
+ready 90
+freeze on
+wait 5
+shot storm-off
+set path_tracing normal
+ready 60
+wait 15
+shot storm
+set path_reference on
+wait 40
+shot storm-truth

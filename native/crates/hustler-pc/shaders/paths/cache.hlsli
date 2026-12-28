@@ -9,6 +9,7 @@
 #define CELL_NEAR 10.0
 #define CELL_SURE 3.0    // from so many turns of light on a cell is believed
 #define CELL_OLD 7.0    // and no more than so many are remembered
+#define FACING_SOFT 0.25  // how much a way it faces is blurred where it is asked
 #define NO_CELL 0xffffffffu
 float cellSize(float away, out uint level)
 {
@@ -108,10 +109,11 @@ Lit lightOn(float3 p, float3 n, float size, uint level)
         world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old);
         if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4(asuint(at), packNormal(n)));
     }
-    // One of the cells around, by how near they are: no edge of a cell shows.
+    // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
+    // floors are never near that.)
     frame(n, t, k);
     float2 u = float2(rnd(), rnd()) - 0.5;
-    Lit l = cellLight(cellAt(at + (t * u.x + k * u.y) * size, n, size, level, false));
+    Lit l = cellLight(cellAt(at + (t * u.x + k * u.y) * size, n + FACING_SOFT * float3(u.y, -u.x, u.x + u.y), size, level, false));
     if (!l.known) l = cellLight(own);
     return l;
 }

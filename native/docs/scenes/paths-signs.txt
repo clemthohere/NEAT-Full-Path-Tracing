@@ -1,0 +1,47 @@
+# What glows lights what is around it, with path tracing: a bus shelter's lit poster and the lamps around the big sign of the test route's street, at night, each
+# with our light sent to what glows ("path_signs", the usual), without (-chance: found by chance, as it was) and again (-2). Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+# What to look for:
+#   shelter   the pavement, the bench and the glass beside the poster: as light in all three, but even and at rest with it, blotched and restless without
+#   sign      the pavement, the wall and the hoarding under the frame of lamps, the posts' undersides; no light on what the sign does not see
+#   film      (tools/films.py) time runs in them: less that boils in the -film than in the -chance-film, and no single white dots in either
+#   fly       signs come into sight: their light is there within some frames, and nothing blinks as the boxes they are kept in change with the distance
+# As light in both: the mean of a flat piece of pavement may differ by a few hundredths, not more. In the log `glowing` has how many spots there are and how
+# many of the picture's ways went where one is (0 and 0 with "off"). `card:` has the times: TO BE MEASURED, sign against sign-chance.
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+set path_tracing normal
+clock 22:00
+weather sunny
+camera -662.3 -175.5 3.9 -12 42 50
+wait 20
+ready 60
+wait 8
+shot shelter
+film shelter-film 60
+set path_signs off
+wait 8
+shot shelter-chance
+film shelter-chance-film 60
+set path_signs usual
+wait 8
+shot shelter-2
+camera -659 -109 3.9 -4 0
+wait 12
+shot sign
+film sign-film 60
+set path_signs off
+wait 8
+shot sign-chance
+film sign-chance-film 60
+set path_signs usual
+wait 8
+shot sign-2
+camera -663 -173.7 3.9 -3 0
+wait 8
+fly -663 -100 3.9 -3 0 5
+wait 1
+film sign-fly-film 90
+wait 4
+shot sign-3

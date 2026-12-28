@@ -146,6 +146,20 @@ impl Default for WatchdogState {
     }
 }
 
+impl WatchdogState {
+    /// Notes the game clock's second of the day; true while it has moved within
+    /// `CLOCK_RUNNING_WINDOW`. Only its movement tells: the title's byte at 0x7F0_28B3 is
+    /// `bCheatHasBeenActivated`, which stays set for the session, and not a paused clock (#108).
+    fn see_clock(&mut self, sec_key: i32, now: Instant) -> bool {
+        if sec_key != self.last_clock_sec_key {
+            self.last_clock_sec_key = sec_key;
+            self.last_clock_adv_at = Some(now);
+        }
+        self.last_clock_adv_at
+            .is_some_and(|t0| now.saturating_duration_since(t0) < CLOCK_RUNNING_WINDOW)
+    }
+}
+
 static WATCHDOG: OnceLock<Mutex<WatchdogState>> = OnceLock::new();
 
 fn watchdog() -> &'static Mutex<WatchdogState> {
@@ -443,6 +457,14 @@ impl WindowClock {
         }
         (state & 0xff00_0000) | (night.wrapping_add_signed(self.offset) & 0x00ff_ffff)
     }
+}
+
+/// Whether the clock went from one look at it to the next as it never runs by itself: by more than ten minutes of the day, or back by more than one.
+/// (Two seconds or so are a minute there, and it is looked at once a frame. The date alone changes nothing one sees.)
+fn jumps(before: &DateTime, now: &DateTime) -> bool {
+    let minute = |c: &DateTime| c.hour * 60 + c.minute;
+    let on = (minute(now) - minute(before)).rem_euclid(24 * 60);
+    (11..24 * 60 - 1).contains(&on)
 }
 
 fn clock_is_valid(c: &DateTime) -> bool {
@@ -1093,6 +1115,10 @@ extern "system" fn hook_update_dynamic() {
         // Follow the displayed date, independent of the seasonal weather
         // offsets (larp-more-better #437): the night-window word for the
         // window programs, and the globe lamps' dusk blend.
+        static BEFORE: Mutex<Option<DateTime>> = Mutex::new(None);
+        if BEFORE.lock().unwrap_or_else(|e| e.into_inner()).replace(clk).is_some_and(|before| jumps(&before, &clk)) {
+            crate::render::dlss::clock_jumped();
+        }
         static CLOCK: Mutex<WindowClock> = Mutex::new(WindowClock { previous: None, offset: 0 });
         let sample = CLOCK.lock().unwrap_or_else(|e| e.into_inner()).sample(&clk);
         set_window_night(sample);
@@ -1104,7 +1130,6 @@ extern "system" fn hook_update_dynamic() {
         let now = Instant::now();
         let on_mission = get::<u8>(t.g(g.on_mission_flag));
         let active_presets = get_active_preset_count(t);
-        let clock_paused = get::<u8>(t.g(g.clock_paused_flag));
         let force_type = get::<i32>(t.g(g.force_type_idx));
         let over_type = get::<i32>(t.g(g.over_type_idx));
         let pers_after = get::<u8>(t.g(g.persist_after_over));
@@ -1130,15 +1155,7 @@ extern "system" fn hook_update_dynamic() {
                 .unwrap_or(0.0);
             wd.last_tick_at = Some(now);
 
-            let sec_key = clk.hour * 3600 + clk.minute * 60 + clk.second;
-            if sec_key != wd.last_clock_sec_key {
-                wd.last_clock_sec_key = sec_key;
-                wd.last_clock_adv_at = Some(now);
-            }
-            let clock_running = clock_paused == 0
-                && wd
-                    .last_clock_adv_at
-                    .is_some_and(|t0| now.saturating_duration_since(t0) < CLOCK_RUNNING_WINDOW);
+            let clock_running = wd.see_clock(clk.hour * 3600 + clk.minute * 60 + clk.second, now);
 
             if (wd.prev_on_mission != 0 && on_mission == 0)
                 || (wd.prev_active_presets > 0 && active_presets == 0)
@@ -1426,7 +1443,38 @@ pub(super) fn install(base: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AT, AtomicUsize, Ordering, install_all_atomic, parse_enabled};
+    use super::{AT, AtomicUsize, CLOCK_RUNNING_WINDOW, Duration, Instant, Ordering, WatchdogState, install_all_atomic, parse_enabled};
+
+    /// Tequila #108: a session in which a cheat was used has a clock that moves like any other, and that is all the watchdog goes by.
+    #[test]
+    fn a_moving_clock_counts_also_after_a_cheat() {
+        let start = Instant::now();
+        let mut wd = WatchdogState::default();
+        // Over midnight, where the second of the day goes back to 0.
+        for sec in 0..600 {
+            assert!(wd.see_clock((86_390 + sec) % 86_400, start + Duration::from_secs(sec as u64)), "the clock moved at {sec} s");
+        }
+    }
+
+    #[test]
+    fn a_clock_that_stands_still_is_paused_until_it_moves() {
+        let start = Instant::now();
+        let mut wd = WatchdogState::default();
+        assert!(wd.see_clock(100, start));
+        assert!(wd.see_clock(100, start + CLOCK_RUNNING_WINDOW - Duration::from_millis(1)));
+        for sec in 0..600 {
+            assert!(!wd.see_clock(100, start + CLOCK_RUNNING_WINDOW + Duration::from_secs(sec)));
+        }
+        assert!(wd.see_clock(101, start + CLOCK_RUNNING_WINDOW + Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn a_clock_that_was_put_on_is_known_from_one_that_runs() {
+        let at = |hour, minute| super::DateTime { year: 2026, month: 11, day: 10, hour, minute, ..Default::default() };
+        let jumps = |a: (i32, i32), b: (i32, i32)| super::jumps(&at(a.0, a.1), &at(b.0, b.1));
+        assert!(!jumps((12, 0), (12, 0)) && !jumps((12, 0), (12, 1)) && !jumps((23, 59), (0, 0)) && !jumps((23, 55), (0, 5)) && !jumps((12, 1), (12, 0)));
+        assert!(jumps((12, 0), (18, 20)) && jumps((18, 20), (18, 50)) && jumps((18, 20), (6, 0)) && jumps((12, 30), (12, 0)));
+    }
 
     // Night windows (larp-more-better #437), ported with the clock above.
     #[test]

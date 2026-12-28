@@ -156,7 +156,10 @@ impl Targets {
         let known = &mut self.known[usize::from(depth)];
         if known.get(&handle).is_none_or(|t| t.shows != shows || t.of != tex.id) {
             let heap = if depth { &mut self.depth } else { &mut self.colour };
-            debug_assert!(heap.next < heap.count, "room() was not asked for");
+            // (Behind its end lies other memory of this process, and nothing would say that it was written over.)
+            if heap.next >= heap.count {
+                return Err(format!("no room for a view of a target: {} are there", heap.count));
+            }
             let at = heap.at(heap.next);
             let (words, part) = tex
                 .target_view(shows.words.as_ref(), depth)
@@ -187,5 +190,46 @@ impl Targets {
 impl Drop for Targets {
     fn drop(&mut self) {
         tape::caught_up();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::resources::tests as api;
+    use crate::render::testpaper::Paper;
+
+    /// Behind the end of our heaps lies other memory: who asks for one view more than there is room for is refused, and goes on once there is room again.
+    #[test]
+    fn a_view_too_many_is_refused() {
+        let device = Paper::new().device;
+        let textures = Textures::new(&device).expect("textures");
+        let shape = [3, 0, 0, 0, 8, 0, 8, 1 | 1 << 16, 28, 1, 0, 0, 1, 0];
+        let object = api::plain(shape, 0);
+        // (Views of the engine's one behind the other: 0x28 bytes, and 128 for what the device writes.)
+        let of = |n: u32| {
+            let record = Box::leak(Box::new([0u64; 16])).as_mut_ptr() as u64;
+            let mut view = Box::new([0u64; 5]);
+            view[4] = record;
+            // SAFETY: the room there is for one.
+            unsafe { write(record, false, object, Some(&[28 + n % 2, 4, 0, 0, 0, 0])) };
+            Box::leak(view).as_ptr() as usize
+        };
+        let mut targets = Targets::new(&device).expect("targets");
+        // SAFETY: views as the engine has them, here and below.
+        let get = |targets: &mut Targets, view: usize| unsafe { targets.get(&textures, view, false).map(|(_, t)| t.at.ptr) };
+        let views: Vec<usize> = (0..COLOURS).map(of).collect();
+        assert!(views.iter().all(|&v| get(&mut targets, v).is_ok()));
+        let more = of(COLOURS);
+        assert!(get(&mut targets, more).is_err() && targets.colour.next == COLOURS);
+        // Those that are there are found all the same.
+        assert!(get(&mut targets, views[7]).is_ok());
+        // SAFETY: plain creations, on paper.
+        let list: ID3D12GraphicsCommandList = unsafe {
+            let memory: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &memory, None).unwrap()
+        };
+        targets.room(&List::from(&windows::core::Interface::cast::<ID3D12GraphicsCommandList7>(&list).unwrap()));
+        assert!(get(&mut targets, more).is_ok() && targets.colour.next == 1);
     }
 }

@@ -15,7 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hasher;
 use std::ops::Not;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, mpsc};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
@@ -366,6 +366,20 @@ pub(crate) struct Rays {
 unsafe impl Send for Rays {}
 // SAFETY: as above.
 unsafe impl Sync for Rays {}
+
+/// Windows can take long to have a big buffer's memory back, and the thread that ends the frame is not to wait for that: another lets go of them. (From
+/// Tequila.)
+fn let_go(over: Vec<(u64, ID3D12Resource)>) {
+    static GOES: LazyLock<mpsc::Sender<Vec<(u64, ID3D12Resource)>>> = LazyLock::new(|| {
+        let (send, old) = mpsc::channel();
+        if let Err(why) = std::thread::Builder::new().name("pc-rays-old".into()).spawn(move || old.into_iter().for_each(drop)) {
+            tracing::warn!("PC renderer: no thread lets go of old buffers of structures: {why}");
+        }
+        send
+    });
+    // (Without that thread they come back, and go here.)
+    drop(GOES.send(over));
+}
 
 /// What reads and writes structures, and what builds them, waits for what did before.
 pub(super) fn barrier<'a>(list: impl Into<List<'a>>) {
@@ -873,7 +887,10 @@ impl Rays {
         self.structures.frame(now);
         self.pool.frame(now);
         self.micromaps.iter().for_each(|m| m.frame(now));
-        self.old.lock().unwrap_or_else(|e| e.into_inner()).retain(|(since, _)| since + super::field::FRAMES > now);
+        let over: Vec<_> = self.old.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |(since, _)| *since + super::ends::kept() <= now).collect();
+        if !over.is_empty() {
+            let_go(over);
+        }
     }
 
     /// The buffers programs look a hit's triangle up in, for files: what their names end in, and the bytes that are used.

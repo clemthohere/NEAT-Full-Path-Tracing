@@ -24,7 +24,7 @@
 #   clock H:MM                  the world clock
 #   weather NAME                a weather by the title's name, like sunny (not am_sunny)
 #   wait SECONDS                nothing for that long
-#   ready SECONDS               until the PC renderer has every pipeline it asked for, and path tracing its programs if it is on, at most that long
+#   ready SECONDS               until the PC renderer has every pipeline it asked for, and path tracing its programs if it is on, at most that long (and up to 4 minutes more for the latter)
 #   shot NAME                   a frame shown from now on, written in full size to NAME.png in the shots folder
 #   film NAME FRAMES [EVERY]    so many frames one behind the other, none left out (2 to 120), at half the size: NAME.png has the first
 #                               row of each, then the second row of each, and NAME.rays what rays could hit in them (render/pictures.rs).
@@ -44,17 +44,22 @@
 #                               whether the ground and walls show the single pixels that a ray of theirs made bright; off in play, which lets one be
 #                               4 times as bright as those around it, up to 40 metres away; on walls nearer than 8 metres a third as far above them, twice.
 #                               SHARE, 0 to 1: how much of what clusters of them had more those around may get (shaders/rr_decode.hlsl)
-#   set near_mirrors on|off|METRES
-#                               what smooth things mirror from up to 1.5 metres away gets its light from the picture, or stays as the title lights it
-#                               (shaders/rr_decode.hlsl, with_near_light)
-#   set calm_mirrors on|walls|below|off
+#   set near_mirrors on|full|off|METRES
+#                               what smooth things mirror from up to 1.5 metres away gets its light from the picture, or stays as the title lights it;
+#                               and rims, the mean of what they mirror. full: with as many looks as before version 14
+#                               (shaders/rr_decode.hlsl, with_near_light and along_a_rim)
+#   set calm_mirrors on|walls|below|full|off
 #                               what rough things mirror comes from the rays of the pixels around as well; walls: not on the ground; below: on wet
-#                               ground and varnish by the surface below them (shaders/rr_decode.hlsl, calm_mirrored and mirrors_at)
+#                               ground and varnish by the surface below them; full: with as many looks as before version 14
+#                               (shaders/rr_decode.hlsl, calm_mirrored and mirrors_at)
 #   set bright_mask on|off|none pixels far brighter than those around them are kept from Ray Reconstruction, which then shows them raw; off in play
 #   set raw_shadows on|sun|off|leaves-whole
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
 #                               that throw the shadow of their whole triangles
 #   set lamp_rays on|off        lamps' rays go through the structure of their room, of what moves or of a character, or hit nothing there
+#   set lamp_housing own|map|any|near|wide
+#                               a lamp's own fixture is not in the way of its light where the lamp gets walls or what moves from us, only where the map says so,
+#                               for no lamp; nor what is within 35 cm of a lamp; or both. The log then names the lamps near the camera
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
 #   set rain_vectors alone|off|on   drops of rain leave their motion for DLSS on their own pixels, as in play; nowhere; or with their depth,
 #                               as the title has it (render/drops.rs)
@@ -79,6 +84,8 @@
 #   set LARP_SCENE_THINGS=<metres> the log also says what the title makes and gives up so near to the scene's place, and lists all that is there with each
 #                                  shot (src/scene/things.rs): for a thing that is missing although nothing of ours is at fault. things.txt uses it,
 #                                  and tools/things.py reads it
+#   set LARP_SCENE_THINGS_MODEL=<number>[,...] with it: since when the title knows these models and has their files (src/scene/models.rs)
+#   set LARP_SCENE_THINGS_ASK=1    and asks for them from the first frame on: is what is missing in some starts then there in all?
 #   set LARP_SCENE_PACE=<frames>   no more than so many frames a second from the start on, as on a console with 30: for what depends on how fast frames go by
 # The log's "scene:" lines say each step, and the player's place at the end of the run.
 #

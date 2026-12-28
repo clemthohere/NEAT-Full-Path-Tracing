@@ -1,0 +1,43 @@
+# What sends so much blue at night? Some two minutes. In fog the log named a place far down the street that a blue 325 times the picture's usual light came to, from
+# something that glows. Is that a sign as strong in the engine's own picture, or do we read it wrong? And the crossing where the haze stood deep blue twice.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   east, south    from the street towards that place, from two sides; -off without path tracing. What glows must be as strong in both, and what stands around
+#                  it lit by it in its colour, no farther than in -truth
+#   crossing       the drives' way ends here. Nothing blue behind the courthouse on the left
+# In the log "the strongest ... of blue alone": the material and the lamp that send it.
+empty on
+player hide
+go street -655 -318 2.39 0
+set path_tracing normal
+clock 22:00
+weather fog
+camera -655 -318 4 6 270
+wait 15
+ready 90
+wait 6
+freeze on
+wait 5
+shot east
+set path_reference on
+wait 30
+shot east-truth
+set path_reference off
+camera -655 -300 4 6 225
+wait 8
+shot south
+set path_tracing off
+wait 6
+shot south-off
+camera -655 -318 4 6 270
+wait 6
+shot east-off
+set path_tracing normal
+freeze off
+go street -652.87 -182.82 2.39 0
+weather rain
+camera -663 -115 3.9 -3 0
+wait 15
+ready 90
+wait 6
+shot crossing
+wait 12

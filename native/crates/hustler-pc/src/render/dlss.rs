@@ -124,6 +124,36 @@ fn begins_anew(seen: &mut Option<Instant>, now: Instant) -> bool {
     seen.replace(now).is_none_or(|t| now.duration_since(t) > PAUSED)
 }
 
+/// The title's clock was put on or back, by sleep, a story or a scene, and not by its own running.
+static CLOCK_JUMPED: Mutex<Option<Jump>> = Mutex::new(None);
+
+struct Jump {
+    since: Instant,
+    /// So many times the history has begun anew since then.
+    times: usize,
+}
+
+/// So long after it the history begins anew: at once and again when the new sky and its clouds are there. Ray Reconstruction kept the old sky for good, as wide
+/// dark bands across the new one.
+const AFTER_A_JUMP: [Duration; 3] = [Duration::ZERO, Duration::from_secs(1), Duration::from_secs(4)];
+
+pub(crate) fn clock_jumped() {
+    *CLOCK_JUMPED.lock().unwrap_or_else(PoisonError::into_inner) = Some(Jump { since: Instant::now(), times: 0 });
+    tracing::info!("the title's clock jumped: DLSS forgets the pictures before");
+}
+
+fn begins_anew_after_a_jump(jumped: &mut Option<Jump>, now: Instant) -> bool {
+    let Some(jump) = jumped else { return false };
+    let due = AFTER_A_JUMP[jump.times] <= now.saturating_duration_since(jump.since);
+    if due {
+        jump.times += 1;
+        if jump.times == AFTER_A_JUMP.len() {
+            *jumped = None;
+        }
+    }
+    due
+}
+
 /// DLSS failed once: the pick goes back to the title's own upscaler (see the module's).
 static BROKEN: AtomicBool = AtomicBool::new(false);
 
@@ -1127,7 +1157,9 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let quality = sr_quality(render, upscale);
     let by_itself = sr_auto_exposure(quality);
     let exposure_given = exposure != 0;
-    let paused = begins_anew(&mut ctx.seen.lock().unwrap_or_else(PoisonError::into_inner), Instant::now());
+    let now = Instant::now();
+    let paused = begins_anew(&mut ctx.seen.lock().unwrap_or_else(PoisonError::into_inner), now);
+    let jumped = begins_anew_after_a_jump(&mut CLOCK_JUMPED.lock().unwrap_or_else(PoisonError::into_inner), now);
     let ask = Ask {
         color,
         depth,
@@ -1140,7 +1172,7 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
         upscale,
         pre_exposure,
         frame_ms,
-        reset: read::<u8>(desc, 0x198) != 0 || paused,
+        reset: read::<u8>(desc, 0x198) != 0 || paused || jumped,
         flags: ctx.flags,
         max_render: ctx.max_render,
         bind_exposure: exposure_given && !by_itself,
@@ -2143,6 +2175,15 @@ mod tests {
             reset
         });
         assert_eq!(resets, [true, false, true, false, true, true, false]);
+    }
+
+    #[test]
+    fn the_old_sky_is_forgotten_when_the_clock_jumps() {
+        let start = Instant::now();
+        let mut jumped = Some(Jump { since: start, times: 0 });
+        let mut at = |ms| begins_anew_after_a_jump(&mut jumped, start + Duration::from_millis(ms));
+        assert_eq!([at(0), at(16), at(1005), at(1021), at(3990), at(4010), at(4026), at(9000)], [true, false, true, false, false, true, false, false]);
+        assert!(jumped.is_none());
     }
 
     #[test]

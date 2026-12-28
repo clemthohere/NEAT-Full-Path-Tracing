@@ -29,6 +29,7 @@ void materials()
     world.Store2(OFF_PATH + 568u, bufferOf(80u)); // and what is said of each
     world.Store4(OFF_WORN, uint4(bufferOf(38u), bufferOf(22u))); // what people wear, and of which cloths
     world.Store2(OFF_WORN + 16u, bufferOf(14u)); // the same of weapons
+    world.Store(OFF_WORN + 60u, bufferOf(6u).x); // the colours of those far away ("farOne")
     uint2 plain = bufferOf(26u);
     ByteAddressBuffer paints = ResourceDescriptorHeap[plain.x];
     world.Store2(OFF_WORN + 24u, paints.Load2(56u + plain.y)); // the paints and marks of vehicles that have none of their own
@@ -38,6 +39,8 @@ void materials()
     // How the pictures of moving signs, and the cells of sheets of pictures, lie.
     world.Store2(OFF_MOVES, bufferOf(47u));
     world.Store(OFF_MOVES + 16u, scene.Load(1544u + hour.y));
+    // What its shading makes of how rough and how dark things are.
+    world.Store3(OFF_GLOSS, uint3(scene.Load(1588u + hour.y), scene.Load2(1728u + hour.y)));
     world.Store(976, world.Load(0));
 }
 // The same on standard_inst:CS_RaytracingResolve (008f3e09ac72b1e0), which alone of

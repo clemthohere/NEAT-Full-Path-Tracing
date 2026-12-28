@@ -1,0 +1,96 @@
+# Metal and gloss as mirrors and bounced light meet them, with path tracing: as they are (-gloss) and taken for matte, as they were (-matte). Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+# Mirrors take what they show from the last picture where that has it, and there metal always was metal. So these ask their rays alone
+# ("mirrors_ask_picture off"); -asked is with the picture's help and what the other two are to come near.
+#   doors, doors-night       a shop's glass doors by day and on a wet road at night, and what of the street stands in them
+#   cars                     a waiting car from near, and what its paint and chrome show
+#   tap, bath, bath-night    the motel's bathroom: the tap mirrors the tiles and the fittings around it; the light that tiles and chrome send on
+# What to look for: in -gloss, mirrored metal shows what is around it, and tiles, glass and wet floors shine where in -matte they are like plaster; near metal
+#   the light has its colour and lies to one side. No white dots that come and go, no mirrored thing blacker than it is in the picture itself.
+#   Whatever is still like plaster in -gloss: the line "path tracing: what it found" of the log has the numbers of the materials it does not know how to
+#   treat (`materials_taken_for_matte`).
+# TO BE MEASURED: the frames' times at doors-gloss and doors-matte, then the same at tap.
+go street -652.87 -182.82 2.39 0
+player hide
+clock 12:00
+weather sunny
+set path_tracing normal
+camera -650.6 -181 3.9 -3 310 50
+wait 15
+ready 90
+freeze on
+wait 5
+shot doors-asked
+set mirrors_ask_picture off
+wait 5
+shot doors-gloss
+set path_glossy off
+wait 5
+shot doors-matte
+camera -662.3 -175.5 3.9 -12 42 50
+wait 5
+shot cars-matte
+set path_glossy on
+wait 5
+shot cars-gloss
+set mirrors_ask_picture on
+wait 5
+shot cars-asked
+freeze off
+clock 22:00
+weather rain
+set wet 1
+camera -650.6 -181 3.9 -3 310 50
+wait 12
+ready 60
+freeze on
+wait 5
+shot doors-night-asked
+set mirrors_ask_picture off
+wait 5
+shot doors-night-gloss
+set path_glossy off
+wait 5
+shot doors-night-matte
+set path_glossy on
+freeze off
+set wet 0
+empty on
+go motel -5362.524 3485.619 66.743 -
+player hide
+clock 12:00
+weather sunny
+camera -5371.75 3484.93 67.41 -30 214 30
+wait 15
+ready 60
+freeze on
+wait 5
+shot tap-gloss
+set path_glossy off
+wait 5
+shot tap-matte
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 5
+shot bath-matte
+set path_glossy on
+wait 5
+shot bath-gloss
+set mirrors_ask_picture on
+wait 5
+shot bath-asked
+camera -5371.75 3484.93 67.41 -30 214 30
+wait 5
+shot tap-asked
+freeze off
+clock 22:00
+camera -5371.75 3484.93 67.41 -9 178 65
+wait 12
+ready 60
+freeze on
+wait 5
+shot bath-night-gloss
+set path_glossy off
+wait 5
+shot bath-night-matte
+set path_glossy on
+freeze off

@@ -44,6 +44,8 @@ const CHUNK: u64 = 16 << 20;
 const CHUNKS: usize = 16;
 /// Buffers for rows that nobody has used for a while go, but for these.
 const CHUNKS_KEPT: usize = 2;
+/// More than those stay for so long after they were last wanted. (While one plays something is always loaded: a pause would never come.)
+const CHUNK_RESTS: Duration = Duration::from_secs(30);
 /// Bytes of rows the card gets in one go.
 const AT_ONCE: u64 = 64 << 20;
 /// Where the card wants a level's rows to begin.
@@ -318,6 +320,8 @@ struct Chunk {
     resource: ID3D12Resource,
     cpu: usize,
     bytes: u64,
+    /// When rows were begun in it last.
+    taken: Mutex<Instant>,
 }
 
 #[derive(Default)]
@@ -588,7 +592,7 @@ impl Card {
             self.device.CreateCommittedResource(&props, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made).map_err(err("room for rows"))?;
             let resource = made.ok_or("no room for rows")?;
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;
-            Ok(Arc::new(Chunk { resource, cpu: cpu as usize, bytes }))
+            Ok(Arc::new(Chunk { resource, cpu: cpu as usize, bytes, taken: Mutex::new(Instant::now()) }))
         }
     }
 
@@ -623,6 +627,7 @@ impl Card {
                     None => None,
                 };
                 if let Some(c) = next {
+                    *lock(&c.taken) = Instant::now();
                     room.now = Some((c.clone(), bytes));
                     return Ok((c, 0));
                 }
@@ -1002,16 +1007,20 @@ impl Worker {
         card.choose();
         let chunks = {
             let mut room = lock(&card.room);
-            if room.used.is_some_and(|u| u.elapsed() >= KEPT) && room.all.len() > CHUNKS_KEPT {
+            if room.used.is_some_and(|u| u.elapsed() >= KEPT) {
                 room.now = None;
-                let (free, held): (Vec<_>, Vec<_>) = room.all.drain(..).partition(|c| Arc::strong_count(c) == 1);
-                let mut free = free.into_iter();
-                room.all = held;
-                room.all.extend(free.by_ref().take(CHUNKS_KEPT));
-                free.collect()
-            } else {
-                Vec::new()
             }
+            // (Rows go into the first that is free, so it is the last ones that rest. From Tequila 0.8, by Ememas07.)
+            let mut spare = room.all.len().saturating_sub(CHUNKS_KEPT);
+            let mut gone = Vec::new();
+            for n in (0..room.all.len()).rev() {
+                let c = &room.all[n];
+                if spare > 0 && Arc::strong_count(c) == 1 && lock(&c.taken).elapsed() >= CHUNK_RESTS {
+                    gone.push(room.all.remove(n));
+                    spare -= 1;
+                }
+            }
+            gone
         };
         // (Outside the locks: it takes a while.)
         drop((gone, chunks));
@@ -1188,6 +1197,32 @@ mod tests {
             }
         }
         assert_eq!((gpu.complaints(), card.counts.failed.load(Relaxed)), (Vec::new(), 0));
+    }
+
+    /// While one plays something is always on its way, so what a rush of loading took has to go without a pause.
+    #[test]
+    fn buffers_of_a_rush_go_back_while_others_are_in_use() {
+        let Some(gpu) = Gpu::get() else { return };
+        let card = Card::new(&gpu.device).expect("the card");
+        let count = || lock(&card.room).all.len();
+        let one = || card.room(CHUNK / 2, false).expect("room").0;
+        let rush: Vec<_> = (0..12).map(|_| one()).collect();
+        assert_eq!(count(), 6);
+        // The rush is over: they stay for a while, in case there is another.
+        drop(rush);
+        Worker::tidy(&card);
+        assert_eq!(count(), 6);
+        let long_ago = || lock(&card.room).all.iter().for_each(|c| *lock(&c.taken) -= CHUNK_RESTS);
+        long_ago();
+        // Something goes on being loaded, and somebody holds one of the last.
+        let held = lock(&card.room).all[4].clone();
+        let busy = [one(), one(), one()];
+        Worker::tidy(&card);
+        assert!(count() == 3 && lock(&card.room).all.iter().any(|c| Arc::ptr_eq(c, &held)));
+        drop((held, busy));
+        long_ago();
+        Worker::tidy(&card);
+        assert_eq!(count(), CHUNKS_KEPT);
     }
 
     /// Of an sRGB texture and one without a kind of numbers, views of every kind its bits are read as.

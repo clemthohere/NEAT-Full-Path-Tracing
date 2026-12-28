@@ -3,6 +3,7 @@
 //! of is ours.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::time::Duration;
 
 use super::files::GameFile;
@@ -203,7 +204,17 @@ extern "system" fn reads_for(_device: usize, _stream: *mut Stream, file: *const 
 extern "system" fn hand_in(_device: usize, this: *mut Stream) -> u64 {
     // SAFETY: the engine's stream.
     let stream = unsafe { stream(this) };
-    if stream.count != 0 {
+    // (Its count is nought as well if somebody was told that all was there while these were put in. They were left out then, and the next question had
+    // "all is there" for an answer, with nothing read and nothing said.)
+    if stream.count != 0 || !stream.new.is_empty() {
+        if stream.count == 0 {
+            static SAID: AtomicU32 = AtomicU32::new(0);
+            if SAID.fetch_add(1, Relaxed) < 32 {
+                let from: Vec<String> = stream.new.iter().take(4).map(Underway::from).collect();
+                let (n, urgent, memory) = (stream.new.len(), stream.urgent, stream.memory);
+                tracing::warn!("files: {n} reads of a stream that counted as empty are handed in all the same (urgent {urgent}, from memory {memory}): {}", from.join(", "));
+            }
+        }
         let new = std::mem::take(&mut stream.new);
         stream.left.add(new.len());
         if !new.is_empty() {
@@ -221,6 +232,14 @@ extern "system" fn done(_device: usize, this: *mut Stream) -> u8 {
     let stream = unsafe { stream(this) };
     if !stream.handed_in || !stream.left.none() {
         return 0;
+    }
+    // (Yes for those before. Whoever asks because of these goes on without them.)
+    if !stream.new.is_empty() {
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        if SAID.fetch_add(1, Relaxed) < 32 {
+            let (n, urgent, memory) = (stream.new.len(), stream.urgent, stream.memory);
+            tracing::warn!("files: a stream is said to be done while {n} new reads are in it (urgent {urgent}, from memory {memory})");
+        }
     }
     stream.reset();
     1

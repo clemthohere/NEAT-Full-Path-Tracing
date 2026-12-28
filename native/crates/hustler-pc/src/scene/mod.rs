@@ -9,7 +9,8 @@
 //! The pieces: `natives.rs` (the title's script natives and the tick they run
 //! on), `world.rs` (what a scene asks of the world), `hold.rs` (the world held
 //! still), `go.rs` (one `go`), `camera.rs` (a camera that stands where the
-//! scene says), `things.rs` (what the title makes there, and when).
+//! scene says), `things.rs` (what the title makes there, and when), `models.rs` (what it knows of a model, and since when),
+//! `rooms.rs` (how far it is with the rooms).
 //!
 //! A shot is asked for here on the script tick and taken from a frame the window shows a little later
 //! ([`crate::render::pictures`]), at full size; the scene waits for the file before its next step, so a
@@ -25,6 +26,8 @@
 //! scene's holds.
 //!
 //! `LARP_SCENE_THINGS=<metres>` also writes to the log what the title makes and gives up within so many metres of the scene's place (`things.rs`).
+//! `LARP_SCENE_THINGS_MODEL=<number>[,...]` besides says since when the title knows these models and has their files, and `LARP_SCENE_THINGS_ASK=1` asks for
+//! them from the first frame on (`models.rs`).
 //!
 //! `LARP_SCENE_PACE=<frames a second>` lets the title have no more frames than that, from its start on: what it gives up after so many frames, and
 //! not after so much time, it gives up as late as on a console with 30.
@@ -39,7 +42,9 @@
 mod camera;
 mod go;
 mod hold;
+mod models;
 mod natives;
+mod rooms;
 mod things;
 mod world;
 
@@ -51,12 +56,18 @@ use std::time::Duration;
 use camera::Pose;
 use go::{CAMERA_M, Go, Height, Stop};
 use hold::Hold;
+use models::Models;
+use rooms::Rooms;
 use things::{Process, Things};
 use world::{World, camera_away};
 
 /// A shot not written in this long loses the run: the presenter stopped
 /// presenting, or the picture was never read back.
 const SHOT_MOST_MS: u128 = 30_000;
+/// So much longer than a scene says it waits for path tracing's programs.
+const OURS_MOST_MS: u128 = 240_000;
+/// The reference of path tracing has its first frame by then, or the run is lost: a picture without one would be ours under its name.
+const REFERENCE_MOST_MS: u128 = 180_000;
 /// A film has one frame of so many at the least: with 120 frames it is over in time then, at 30 a second too.
 const FILM_EVERY: u32 = 6;
 /// No pipeline may be asked for in this long before the PC renderer counts as ready.
@@ -113,6 +124,7 @@ const BRIGHT_MASK: &str = "bright_mask";
 const CALM_MIRRORS: &str = "calm_mirrors";
 const RAW_SHADOWS: &str = "raw_shadows";
 const LAMP_RAYS: &str = "lamp_rays";
+const LAMP_HOUSING: &str = "lamp_housing";
 const CHECK: &str = "check";
 const STEADY_LIGHT: &str = "steady_light";
 const RAIN_VECTORS: &str = "rain_vectors";
@@ -449,6 +461,8 @@ enum Doing {
     /// Until the PC renderer has every pipeline it asked for, and path tracing its programs if it is on, for [`STILL_MS`] together (`since_ms`),
     /// or that long.
     Ready { until_ms: u128, since_ms: Option<u128> },
+    /// Until path tracing's reference, just asked for, has a frame.
+    Reference { since_ms: u128 },
     Shot { name: String, path: PathBuf, since_ms: u128 },
     Film { name: String, path: PathBuf, since_ms: u128 },
     /// The picture is there, its contact sheet not yet.
@@ -581,6 +595,7 @@ impl Scene {
             let _ = crate::render::rrhit::try_out("off");
             let _ = crate::render::paths::try_out("on");
             let _ = crate::render::paths::ask("off");
+            crate::render::paths::as_usual();
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
@@ -612,8 +627,8 @@ impl Scene {
             return;
         }
         match self.doing {
-            Doing::Wait { .. } | Doing::Ready { .. } if self.place.is_some() => self.next -= 1,
-            Doing::Next | Doing::Wait { .. } | Doing::Ready { .. } => {}
+            Doing::Wait { .. } | Doing::Ready { .. } | Doing::Reference { .. } if self.place.is_some() => self.next -= 1,
+            Doing::Next | Doing::Wait { .. } | Doing::Ready { .. } | Doing::Reference { .. } => {}
             // (A `go` under way is done first, and a picture.)
             _ => return,
         }
@@ -708,6 +723,7 @@ impl Scene {
                                 CALM_MIRRORS => crate::render::rrdecode::try_calm_mirrors(&value),
                                 RAW_SHADOWS => crate::render::raw_shadows::try_out(&value),
                                 LAMP_RAYS => crate::render::views::structures::try_out(&value),
+                                LAMP_HOUSING => crate::engine::lamp_shadows::try_out(&value),
                                 CHECK => crate::render::whole::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
                                 RAIN_VECTORS => crate::render::drops::try_out(&value),
@@ -719,10 +735,13 @@ impl Scene {
                                 FIRST_FRAMES => crate::render::rrhit::try_out(&value),
                                 MIRRORS_ASK => crate::render::paths::try_out(&value),
                                 ASK_LIGHT => crate::render::paths::ask(&value),
-                                _ => crate::settings::try_out(&key, &value),
+                                _ => crate::render::paths::try_part(&key, &value).unwrap_or_else(|| crate::settings::try_out(&key, &value)),
                             };
                             if let Err(why) = tried {
                                 return Some(End::Lost(format!("set {key} {value}: {why}")));
+                            }
+                            if crate::render::paths::reference_frames() == Some(0) {
+                                self.doing = Doing::Reference { since_ms: now };
                             }
                         }
                         Step::Clock(h, m) => {
@@ -799,21 +818,37 @@ impl Scene {
                     self.doing = Doing::Next;
                 }
                 Doing::Ready { until_ms, since_ms } => {
-                    let (now, waiting) = ((self.ms)(), crate::render::pipelines_waiting() + u64::from(crate::render::paths::being_made()));
+                    let ours = crate::render::paths::being_made();
+                    let (now, waiting) = ((self.ms)(), crate::render::pipelines_waiting() + u64::from(ours));
                     let since = if waiting == 0 { *since_ms.get_or_insert(now) } else { now };
                     if waiting != 0 {
                         *since_ms = None;
                     }
-                    if now < *until_ms && now - since < STILL_MS {
+                    // (Path tracing's own programs take a new build or driver two minutes: a picture before that has the title's light, whatever it is called.)
+                    if now < *until_ms + if ours { OURS_MOST_MS } else { 0 } && now - since < STILL_MS {
                         return None;
                     }
                     tracing::info!("scene: {waiting} pipelines still to be made, {}", stamp(frame));
+                    self.doing = Doing::Next;
+                }
+                Doing::Reference { since_ms } => {
+                    let ms = (self.ms)().saturating_sub(*since_ms);
+                    if crate::render::paths::reference_frames() == Some(0) {
+                        if ms >= REFERENCE_MOST_MS {
+                            return Some(End::Lost(format!("the reference has no frame after {} s", REFERENCE_MOST_MS / 1000)));
+                        }
+                        return None;
+                    }
+                    tracing::info!("scene: the reference began after {ms} ms, {}", stamp(frame));
                     self.doing = Doing::Next;
                 }
                 Doing::Shot { name, path, since_ms } => match self.pictures.answer(path) {
                     Some(Ok(())) => {
                         tracing::info!("scene: shot {name} written to {}, {}", path.display(), stamp(frame));
                         tracing::info!("scene: shot {name}: {}", crate::render::detail());
+                        if let Some(frames) = crate::render::paths::reference_frames() {
+                            tracing::info!("scene: shot {name}: the reference, of {frames} frames");
+                        }
                         // (Not before: the sheet holds the frame up for a second or two. After a second DLSS begins anew, and a picture of the first
                         // frames after that has half the detail.)
                         self.pictures.sheet(&path.with_extension(""));
@@ -855,6 +890,27 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// What `LARP_SCENE_THINGS` asks for: the image's base, the parts of it the title writes to, and how many metres.
 static WATCH: std::sync::OnceLock<(usize, Vec<(usize, usize)>, f32)> = std::sync::OnceLock::new();
 static THINGS: Mutex<Option<Things<Process>>> = Mutex::new(None);
+/// The models `LARP_SCENE_THINGS_MODEL` names.
+static MODELS: Mutex<Option<Models>> = Mutex::new(None);
+static ROOMS: Mutex<Option<Rooms>> = Mutex::new(None);
+
+impl models::Title for &dyn World {
+    fn there(&self, streamed: u32) -> Option<bool> {
+        self.model_there(streamed)
+    }
+    fn addition(&self, described: u64) -> Option<u64> {
+        self.sets_aside(described)
+    }
+    fn described_by(&self, model: u64) -> Option<models::File> {
+        World::described_by(*self, model)
+    }
+    fn streams(&self) -> Option<u64> {
+        World::streams(*self)
+    }
+    fn ask_for(&self, model: u64) {
+        self.ask_for_model(model);
+    }
+}
 
 /// One frame of the watch on the title's things ([`things`]).
 fn watch(frame: u32, scene: &mut Scene, world: &dyn World) {
@@ -864,6 +920,14 @@ fn watch(frame: u32, scene: &mut Scene, world: &dyn World) {
     let player = world.coords(world.player());
     let at = scene.place.as_ref().map_or(player, |to| [to.x, to.y, if let Height::Feet(z) = to.z { z } else { player[2] }]);
     let tell = |lines: Vec<String>| lines.iter().for_each(|line| tracing::info!("things: {line}, {}", stamp(frame)));
+    if let Ok(mut models) = MODELS.try_lock()
+        && let Some(models) = models.as_mut()
+    {
+        tell(models.tick(&Process, frame, &world, scene.list.is_some()));
+    }
+    if let Ok(mut rooms) = ROOMS.try_lock() {
+        tell(rooms.get_or_insert_with(|| Rooms::new(*base)).tick(&Process, frame, at));
+    }
     tell(things.tick(frame, at, world.room(at)));
     if let Some(shot) = scene.list.take() {
         tracing::info!("things: shot {shot}, within {metres} m of {at:.2?}, {}", stamp(frame));
@@ -976,6 +1040,12 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
     if let Some(metres) = std::env::var("LARP_SCENE_THINGS").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|&m| m > 0.0) {
         let _ = WATCH.set((base, written(info), metres));
         tracing::info!("scene: what the title makes within {metres} m of each place is told (LARP_SCENE_THINGS)");
+        let models = models::numbers(&std::env::var("LARP_SCENE_THINGS_MODEL").unwrap_or_default());
+        if !models.is_empty() {
+            let ask = std::env::var("LARP_SCENE_THINGS_ASK").is_ok_and(|v| v.trim() == "1");
+            tracing::info!("scene: {} model(s) are watched{} (LARP_SCENE_THINGS_MODEL)", models.len(), if ask { " and asked for from the start" } else { "" });
+            *MODELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Models::new(base, &models, ask));
+        }
     }
     if let Some(frame) = std::env::var("LARP_SCENE_PACE").ok().as_deref().and_then(frame_time) {
         let _ = PACE.set(frame);
@@ -1458,6 +1528,7 @@ mod tests {
                     Step::Set(key, value) if key == RAW_SHADOWS => crate::render::raw_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == CHECK => crate::render::whole::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LAMP_RAYS => crate::render::views::structures::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == LAMP_HOUSING => crate::engine::lamp_shadows::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == RAIN_VECTORS => crate::render::drops::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == QUICKNESS => crate::render::rrdecode::try_quickness(value).err().map(|why| format!("{}: {why}", file.display())),
@@ -1467,6 +1538,9 @@ mod tests {
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == FIRST_FRAMES => crate::render::rrhit::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == MIRRORS_ASK => crate::render::paths::asks(value).is_none().then(|| format!("{}: {value}", file.display())),
+                    Step::Set(key, value) if crate::render::paths::part(key, value).is_some() => {
+                        crate::render::paths::part(key, value).and_then(Result::err).map(|why| format!("{}: {key}: {why}", file.display()))
+                    }
                     Step::Set(key, value) if key == ASK_LIGHT => crate::render::paths::ask(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == BRIGHT_MASK => crate::render::rrmask::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == CALM_MIRRORS => crate::render::rrdecode::calm_mirrors(value).is_none().then(|| format!("{}: {value}", file.display())),

@@ -95,6 +95,24 @@ pub(super) trait World {
     fn held(&self, _thing: u64) -> Option<Held> {
         None
     }
+    /// The file of a model is in memory, by the number in the title's description of it.
+    fn model_there(&self, _number: u32) -> Option<bool> {
+        None
+    }
+    /// The addition that sets the model aside that the title describes there.
+    fn sets_aside(&self, _described: u64) -> Option<u64> {
+        None
+    }
+    /// The file that describes the model of this name.
+    fn described_by(&self, _model: u64) -> Option<super::models::File> {
+        None
+    }
+    /// Where the title has what it streams from.
+    fn streams(&self) -> Option<u64> {
+        None
+    }
+    /// Asks the title for a model's file, as its scripts do: it stays until the script that runs in this tick ends.
+    fn ask_for_model(&self, _model: u64) {}
 }
 
 /// How far the picture's camera is from the player, in metres.
@@ -242,6 +260,23 @@ impl World for Natives<'_> {
         let name = self.name_of(thing)?;
         let of = |native| if self.has(native) { self.call(native, &mut cells(&name), 2, 1).0[0] as u32 } else { 0 };
         Some(Held { population: of(Native::GetEntityPopulationType), script: of(Native::GetEntityScript) })
+    }
+    fn model_there(&self, number: u32) -> Option<bool> {
+        self.file_there(number)
+    }
+    fn sets_aside(&self, described: u64) -> Option<u64> {
+        self.addition(described)
+    }
+    fn described_by(&self, model: u64) -> Option<super::models::File> {
+        Natives::described_by(self, model).map(|file| super::models::File { number: file.number, in_memory: file.in_memory, loaded: file.loaded })
+    }
+    fn streams(&self) -> Option<u64> {
+        Natives::streams(self)
+    }
+    fn ask_for_model(&self, model: u64) {
+        if self.has(Native::RequestModel) {
+            self.call(Native::RequestModel, &mut cells(&[model]), 1, 0);
+        }
     }
 }
 

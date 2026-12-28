@@ -1,31 +1,65 @@
 //! The shading of path traced hits on cards that put threads in order by themselves (shader execution reordering: RTX 40 and later).
 //!
 //! What rays meet is of many materials, and a card that has to run them all by turns is slow. The compute programs put 256 rays at a time in order;
-//! here the card does it over all it has at once, as ray generation programs (`shadeSorted` of `shaders/paths/stages.hlsl`). Everything else is the
-//! same: the same lists before and behind them. `LARP_PATH_SORT=0` leaves it to the compute programs, `=turns` in every other frame: then the card's
+//! here the card does it over all it has at once, as ray generation programs (`shadeSorted` of `shaders/paths/stages.hlsl`). The ways that go on from
+//! there are not put in order at all by the compute program: `goOnSorted` has it done anew at each place they come to. Everything else is the same: the
+//! same lists before and behind them. `LARP_PATH_SORT=0` leaves it to the compute programs, `=turns` in every other frame: then the card's
 //! clock has the light's passes twice, those of such frames with `(unsorted)` behind their names, and both ways can be compared in one run.
 use std::mem::ManuallyDrop;
 use std::sync::OnceLock;
 
 use windows::Win32::Graphics::Direct3D12::*;
-use windows::core::{BOOL, Interface, w};
+use windows::core::{BOOL, Interface, PCWSTR, w};
 
+use super::passes::Program;
 use super::{Size, World};
 use crate::d3d::err;
 use crate::render::frames;
 use crate::render::tape::List;
 
-/// Where the descriptions of the two runs lie in the numbers of groups, and where their widths, which `tally` and `tallyMore` write
-/// (`SORTED_SHADE`, `SORTED_HEAVY`).
-const DESCRIBED: [u64; 2] = [128, 256];
+/// What the card puts in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Which {
+    /// The first pass over the hits.
+    Hits,
+    /// The one over the heavy ones.
+    Heavy,
+    /// The ways that go on.
+    On,
+}
+
+impl Which {
+    pub(super) const ALL: [Which; 3] = [Which::Hits, Which::Heavy, Which::On];
+
+    /// The compute program that does the same.
+    pub(super) fn unsorted(self) -> Program {
+        match self {
+            Which::Hits => Program::Shade,
+            Which::Heavy => Program::ShadeHeavy,
+            Which::On => Program::GoOn,
+        }
+    }
+
+    /// What it is called in its library.
+    fn entry(self) -> PCWSTR {
+        match self {
+            Which::Hits | Which::Heavy => w!("shadeSorted"),
+            Which::On => w!("goOnSorted"),
+        }
+    }
+}
+
+/// Where the descriptions of the runs lie in the numbers of groups, and where their widths, which `tally` and `tallyMore` write
+/// (`SORTED_SHADE`, `SORTED_HEAVY`, `SORTED_ON`).
+const DESCRIBED: [u64; 3] = [128, 256, 384];
 const WIDTH: usize = std::mem::offset_of!(D3D12_DISPATCH_RAYS_DESC, Width);
 /// Bytes of the buffer with all of that.
 pub(super) const ORDERS: u64 = 512;
 
 pub(super) struct Sorted {
-    /// The first passes over the hits, and those over the heavy ones.
-    objects: [ID3D12StateObject; 2],
-    /// The two shader records, then the two descriptions but for their widths.
+    /// By [`Which`].
+    objects: [ID3D12StateObject; 3],
+    /// The shader records, then the descriptions but for their widths.
     table: ID3D12Resource,
     command: ID3D12CommandSignature,
 }
@@ -37,7 +71,12 @@ fn asked() -> &'static str {
 
 /// The compute programs have their turn in this frame, though the card can sort.
 pub(crate) fn others_turn() -> bool {
-    asked() == "turns" && frames::now() & 1 != 0
+    both_ways() && frames::now() & 1 != 0
+}
+
+/// Both ways are compared, so both are needed.
+pub(super) fn both_ways() -> bool {
+    asked() == "turns"
 }
 
 /// Whether this card really does it, and its driver takes such programs.
@@ -66,17 +105,21 @@ pub(super) fn sorts(device: &ID3D12Device) -> bool {
     }
 }
 
-fn library(size: Size, heavy: bool) -> &'static [u8] {
-    match (size, heavy) {
-        (Size::Usual, false) => include_bytes!("../../../shaders/paths/usual/shadeSorted.dxil"),
-        (Size::Usual, true) => include_bytes!("../../../shaders/paths/usual/heavySorted.dxil"),
-        (Size::Large, false) => include_bytes!("../../../shaders/paths/large/shadeSorted.dxil"),
-        (Size::Large, true) => include_bytes!("../../../shaders/paths/large/heavySorted.dxil"),
+pub(super) fn library(size: Size, which: Which) -> &'static [u8] {
+    match (size, which) {
+        (Size::Usual, Which::Hits) => include_bytes!("../../../shaders/paths/usual/shadeSorted.dxil"),
+        (Size::Usual, Which::Heavy) => include_bytes!("../../../shaders/paths/usual/heavySorted.dxil"),
+        (Size::Usual, Which::On) => include_bytes!("../../../shaders/paths/usual/goOnSorted.dxil"),
+        (Size::Large, Which::Hits) => include_bytes!("../../../shaders/paths/large/shadeSorted.dxil"),
+        (Size::Large, Which::Heavy) => include_bytes!("../../../shaders/paths/large/heavySorted.dxil"),
+        (Size::Large, Which::On) => include_bytes!("../../../shaders/paths/large/goOnSorted.dxil"),
     }
 }
 
 /// A pipeline with the one program of a library.
-fn object(device: &ID3D12Device5, root: &ID3D12RootSignature, code: &[u8]) -> Result<ID3D12StateObject, String> {
+pub(super) fn object(device: &ID3D12Device, root: &ID3D12RootSignature, size: Size, which: Which) -> Result<ID3D12StateObject, String> {
+    let device: ID3D12Device5 = device.cast().map_err(err("the device is no ID3D12Device5"))?;
+    let code = library(size, which);
     let library = D3D12_DXIL_LIBRARY_DESC {
         DXILLibrary: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
         ..Default::default()
@@ -99,19 +142,10 @@ fn object(device: &ID3D12Device5, root: &ID3D12RootSignature, code: &[u8]) -> Re
 }
 
 impl Sorted {
-    /// None: this card does not put threads in order.
-    pub(super) fn new(device: &ID3D12Device, root: &ID3D12RootSignature, size: Size) -> Option<Sorted> {
-        if !sorts(device) {
-            return None;
-        }
-        Sorted::made(device, root, size).inspect_err(|why| tracing::warn!(why, "path tracing: the card sorts, but not our rays")).ok()
-    }
-
-    pub(super) fn made(device: &ID3D12Device, root: &ID3D12RootSignature, size: Size) -> Result<Sorted, String> {
+    /// Of the [`object`]s of all [`Which`].
+    pub(super) fn new(device: &ID3D12Device, objects: [ID3D12StateObject; 3]) -> Result<Sorted, String> {
         const RECORD: usize = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT as usize;
-        let rays: ID3D12Device5 = device.cast().map_err(err("the device is no ID3D12Device5"))?;
-        let objects = [object(&rays, root, library(size, false))?, object(&rays, root, library(size, true))?];
-        let table = upload(device, (2 * RECORD + 2 * WIDTH) as u64)?;
+        let table = upload(device, (3 * RECORD + 3 * WIDTH) as u64)?;
         let argument = D3D12_INDIRECT_ARGUMENT_DESC { Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_RAYS, ..Default::default() };
         let desc = D3D12_COMMAND_SIGNATURE_DESC {
             ByteStride: size_of::<D3D12_DISPATCH_RAYS_DESC>() as u32,
@@ -127,9 +161,9 @@ impl Sorted {
             let mut at = std::ptr::null_mut();
             table.Map(0, None, Some(&mut at)).map_err(err("the table of the sorted programs"))?;
             let at = at.cast::<u8>();
-            for (i, object) in objects.iter().enumerate() {
+            for (i, (object, which)) in objects.iter().zip(Which::ALL).enumerate() {
                 let properties: ID3D12StateObjectProperties = object.cast().map_err(err("a sorted program's properties"))?;
-                let name = properties.GetShaderIdentifier(w!("shadeSorted")).cast::<u8>();
+                let name = properties.GetShaderIdentifier(which.entry()).cast::<u8>();
                 if name.is_null() {
                     return Err("a sorted program without a name".into());
                 }
@@ -139,14 +173,14 @@ impl Sorted {
                     RayGenerationShaderRecord: D3D12_GPU_VIRTUAL_ADDRESS_RANGE { StartAddress: va + (i * RECORD) as u64, SizeInBytes: name_bytes as u64 },
                     ..Default::default()
                 };
-                at.add(2 * RECORD + i * WIDTH).copy_from_nonoverlapping((&raw const whole).cast::<u8>(), WIDTH);
+                at.add(3 * RECORD + i * WIDTH).copy_from_nonoverlapping((&raw const whole).cast::<u8>(), WIDTH);
             }
             table.Unmap(0, None);
         }
         Ok(Sorted { objects, table, command: command.ok_or("no command for rays")? })
     }
 
-    /// Writes what is always the same of the two descriptions into the numbers of groups of this frame.
+    /// Writes what is always the same of the descriptions into the numbers of groups of this frame.
     ///
     /// # Safety
     /// The list is open, and nothing in it is at work with them.
@@ -165,22 +199,22 @@ impl Sorted {
         };
         super::passes::put(list, &[COPIES]);
         for (i, to) in DESCRIBED.into_iter().enumerate() {
-            let from = 2 * u64::from(D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT) + (i * WIDTH) as u64;
+            let from = 3 * u64::from(D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT) + (i * WIDTH) as u64;
             // SAFETY: the caller's; both ranges are inside of their buffers.
             unsafe { list.CopyBufferRegion(&world.orders[0].0, to, &self.table, from, WIDTH as u64) };
         }
         super::passes::put(list, &[BACK]);
     }
 
-    /// Shades the hits, or the heavy ones: as many as were counted.
+    /// Runs one: as many of it as were counted.
     ///
     /// # Safety
     /// The rays' root signature is set, and the widths were written in this list.
-    pub(super) unsafe fn run(&self, list: &List, world: &World, heavy: bool) {
+    pub(super) unsafe fn run(&self, list: &List, world: &World, which: Which) {
         // SAFETY: the caller's.
         unsafe {
-            list.SetPipelineState1(&self.objects[usize::from(heavy)]);
-            list.ExecuteIndirect(&self.command, 1, &world.orders[0].0, DESCRIBED[usize::from(heavy)]);
+            list.SetPipelineState1(&self.objects[which as usize]);
+            list.ExecuteIndirect(&self.command, 1, &world.orders[0].0, DESCRIBED[which as usize]);
         }
     }
 }
@@ -212,7 +246,7 @@ mod tests {
     fn the_widths_are_where_the_programs_write_them() {
         assert_eq!((WIDTH, size_of::<D3D12_DISPATCH_RAYS_DESC>()), (88, 104));
         let text = include_str!("../../../shaders/paths/stages.hlsl");
-        for (name, at) in [("SORTED_SHADE", DESCRIBED[0]), ("SORTED_HEAVY", DESCRIBED[1])] {
+        for (name, at) in [("SORTED_SHADE", DESCRIBED[0]), ("SORTED_HEAVY", DESCRIBED[1]), ("SORTED_ON", DESCRIBED[2])] {
             assert!(text.contains(&format!("#define {name} ({at}u + {WIDTH}u)")), "{name}");
             assert!(at + size_of::<D3D12_DISPATCH_RAYS_DESC>() as u64 <= ORDERS);
         }

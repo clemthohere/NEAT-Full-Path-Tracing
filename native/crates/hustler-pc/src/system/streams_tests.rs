@@ -45,6 +45,23 @@ fn a_stream_goes_round_as_the_engine_has_it() {
     end(0, std::ptr::null_mut());
 }
 
+/// Somebody asks about what was handed in before while the next reads are put in: these are read all the same.
+#[test]
+fn reads_put_in_while_it_counts_as_done_are_not_lost() {
+    threads();
+    let folder = Folder::new("stream-between");
+    let says = bytes(4096, 7);
+    let file = folder.file("a.bin", &says);
+    let s = make(0, 0x100, 0, 2, 0);
+    let mut out = vec![0xCCu8; says.len()];
+    assert_eq!((hand_in(0, s), done(0, s)), (1, 1));
+    assert_eq!(read_file(0, s, file, 0, out.as_mut_ptr() as usize, 0, says.len() as u64), 1);
+    assert_eq!((done(0, s), count(s)), (1, (0, true)));
+    assert_eq!((hand_in(0, s), wait(0, s), count(s)), (1, 1, (0, false)));
+    assert!(out == says);
+    end(0, s);
+}
+
 /// The word that describes a piece of kind 2, 3 or 4.
 fn word(kind: u8, piece: Piece) -> u64 {
     let unused = u64::from(piece.step - piece.stored);

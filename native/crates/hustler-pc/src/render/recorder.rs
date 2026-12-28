@@ -27,6 +27,7 @@ use windows::core::Interface;
 use super::tape::{self, Later, List, Tape};
 use super::bindings::EVERY_ENTRY;
 use super::drops;
+use super::edges;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
 use super::fast::Map;
@@ -51,7 +52,7 @@ use super::space::{Space, Wants};
 use super::targets::Targets;
 use super::textures::{COMPUTE, Shape, Tex, Textures};
 use super::waits::{self, Wait};
-use super::views::{BLOCK, Blocks, Mapped, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
+use super::views::{BLOCK, Blocks, Mapped, NO_BYTES, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
 use crate::d3d::err;
 use crate::title::get;
 
@@ -275,13 +276,6 @@ counts! {
     changes,
     entered,
     handed,
-    /// Dispatches that went ahead of the barriers that waited, and those that did not ([`super::spared::Why`]).
-    ahead,
-    held_all,
-    held_others,
-    held_layout,
-    held_meets,
-    held_unsaid,
     draws,
     dispatches,
     indirect,
@@ -544,20 +538,7 @@ impl Renderer {
             n(&c.entered),
             n(&c.handed),
             tape::line()
-        ) + &if waits::ahead() {
-            format!(
-                "; {} dispatches went ahead of barriers that were not theirs, and in front of others these stayed: {} times because everything waited, {} for draws or copies, {} for a \
-                 layout, {} because something before touched the same, {} because nobody knows what they touch",
-                n(&c.ahead),
-                n(&c.held_all),
-                n(&c.held_others),
-                n(&c.held_layout),
-                n(&c.held_meets),
-                n(&c.held_unsaid),
-            )
-        } else {
-            String::new()
-        }
+        )
     }
 }
 
@@ -711,10 +692,10 @@ pub(crate) struct Recorder {
     done: recorded::Done,
     world: u64,
     program: Option<(usize, Arc<Program>)>,
+    /// The draw being recorded lights people without the title's bright edges ([`edges`]).
+    plain: bool,
     /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
     runs: Map<(usize, [u64; 4]), (u32, u32)>,
-    /// What programs are given by their tables, by plan and the tables' stamps, for this list ([`accesses`]). `None`: nobody knows.
-    touches: Map<(usize, [u64; 4]), Option<Arc<super::spared::Access>>>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
     copies: Map<Box<[u32]>, u32>,
     /// How often textures went from under the views so far ([`Views::let_go_of`]): copies from before that may show one.
@@ -762,8 +743,6 @@ use transfer::{Asking, Queries, Uploads};
 mod structures;
 #[path = "micromaps_lists.rs"]
 mod micromaps_lists;
-#[path = "accesses.rs"]
-mod accesses;
 #[path = "paths/recorded.rs"]
 mod recorded;
 
@@ -822,7 +801,7 @@ impl Recorder {
             calls: 0,
             inbox,
             worked: false,
-            tracker: Tracker::new(!compute_queue && waits::ahead()),
+            tracker: Tracker::default(),
             tally: Tally::default(),
             sets: Default::default(),
             tables: Default::default(),
@@ -841,8 +820,8 @@ impl Recorder {
             done: Default::default(),
             world: 0,
             program: None,
+            plain: false,
             runs: Map::default(),
-            touches: Map::default(),
             copies: Map::default(),
             went: 0,
             frame: 0,
@@ -898,11 +877,6 @@ impl Recorder {
         self.tally.changes += c.textures;
         self.tally.entered += c.entered;
         self.tally.handed += c.handed;
-        self.tally.ahead += c.ahead;
-        let t = &mut self.tally;
-        for (all, held) in [&mut t.held_all, &mut t.held_others, &mut t.held_layout, &mut t.held_meets, &mut t.held_unsaid].into_iter().zip(c.held) {
-            *all += held;
-        }
         self.r.counts.take(&mut self.tally);
     }
 
@@ -978,7 +952,6 @@ impl Recorder {
         self.state = 0;
         self.targets_of = None;
         self.runs.clear();
-        self.touches.clear();
         self.beside.clear();
         self.narrow = None;
         // What is left of a piece or a block goes with its frame: some frames on it is another recorder's. (Each of the engine's: a copy shows what a
@@ -1466,6 +1439,7 @@ impl Recorder {
                 return;
             }
             let (made, quad) = made;
+            self.plain = edges::left_out(self.hashes()[1]);
             self.mark_draw();
             let Some(work) = self.fixed_state(&list, made, work) else {
                 r.counts.left_out.fetch_add(1, Relaxed);
@@ -1600,17 +1574,10 @@ impl Recorder {
             if hash == COUNTS_BRIGHTNESS {
                 self.wait(Wait::REWRITTEN);
             }
+            self.tracker.emit_for(&list, true);
             // (The window culling's ordering barriers, #437: behind the
             // barriers above, in front of its dispatch, and behind it below.)
             let window_cull = hash == WINDOW_CULL;
-            if self.tracker.spares() {
-                let what = if skipped { None } else { self.accesses(pipe, &made.plan) };
-                // (Those we do something for ourselves stay where they are.)
-                let may = role.is_none() && in_parts.is_none() && !window_cull && hash != COUNTS_BRIGHTNESS && layouts::known(hash).is_none();
-                self.tracker.emit_or_not(&list, what.as_deref(), indirect.map(|address| self.numbers_at(address)), may);
-            } else {
-                self.tracker.emit_for(&list, true);
-            }
             if window_cull {
                 window_cull_barrier(&list, true);
             }
@@ -1679,7 +1646,7 @@ impl Recorder {
             && let Some(open) = &mut self.open
         {
             let mut kind = DefaultHasher::new();
-            let by_program = clock::wanted() > 1;
+            let by_program = clock::wanted() == 2;
             (self.targets_of, by_program.then_some(self.object)).hash(&mut kind);
             let (bound, program) = (&self.bound, &self.program);
             // SAFETY: as in [`Self::list`].
@@ -2758,6 +2725,15 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.looks_up(n, i, std::ptr::from_ref(plan) as usize, every.then_some(plan.writes_any), [numbers, halves], &copies) };
         }
+        // (Unless it is something else that is shown there.)
+        if n == 0
+            && self.plain
+            && let Some(e) = edges::numbered(title_slot, numbers)
+            // SAFETY: the caller's.
+            && unsafe { self.cell(n, i, e) }.va != 0
+        {
+            copies.push((e, NO_BYTES));
+        }
         if self.rain.is_some() && title_slot == drops::WRITES.0 {
             if numbers.binary_search(&drops::WRITES).is_ok() {
                 let slot = self.ring_slots(1);
@@ -2844,6 +2820,7 @@ impl Recorder {
             let mut shifts = 0u32;
             for v in &stage.raw_srvs {
                 let va = match roots.table_at(v.slot) {
+                    Some(_) if n == 0 && self.plain && edges::at(v.slot, v.entry) => 0,
                     Some(i) => self.bytes_of(n, i, v.entry),
                     None => 0,
                 };
@@ -3017,6 +2994,7 @@ impl Recorder {
                 && halves.binary_search(&(v.slot, v.entry)).is_err()
             {
                 return match roots.table_at(v.slot) {
+                    Some(_) if n == 0 && self.plain && edges::shown_by(v) => (NO_BYTES, 0),
                     Some(i) => {
                         let mut slot = self.slot_of(n, i, v.entry);
                         self.bring(slot);
@@ -3030,7 +3008,9 @@ impl Recorder {
                 };
             }
             let stamps = [0, 1, 2, 3].map(|i| self.tables[n][i].stamp);
-            let key = (std::ptr::from_ref(run) as usize, stamps);
+            // (An address is even: the bit is free.)
+            let plain = n == 0 && self.plain && run.views.iter().any(|(_, v)| edges::shown_by(v));
+            let key = (std::ptr::from_ref(run) as usize | usize::from(plain), stamps);
             if let Some(&known) = self.runs.get(&key) {
                 self.tally.runs_kept += 1;
                 return known;
@@ -3048,6 +3028,12 @@ impl Recorder {
             let mut shifts = 0;
             for (place, v) in &run.views {
                 let Some(i) = roots.table_at(v.slot) else { continue };
+                if plain && edges::shown_by(v) {
+                    if let Some(f) = from.get_mut(*place as usize) {
+                        *f = NO_BYTES;
+                    }
+                    continue;
+                }
                 let mut slot = self.slot_of(n, i, v.entry);
                 self.bring(slot);
                 if halves.binary_search(&(v.slot, v.entry)).is_ok() {

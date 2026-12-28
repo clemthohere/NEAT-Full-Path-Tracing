@@ -149,6 +149,16 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     world.Store3(clip, uint3(planes | ((w24 & 0x9000000u) == 0x9000000u ? 256u : 0u) | ((w24 & 0x4000000u) ? 512u : 0u)
                              | ((w24 & 0x20000u) ? 1024u : 0u) | ((w24 & 0x40000u) ? 2048u : 0u) | (f32tof16(min(bounce, 1000.0)) << 16),
                              asuint(1.0 / max(power * r2, 1e-12)), (w72 >> 16) | ((w76 >> 24) << 16) | (w64 & 0xff000000u)));
+    float pure = pureOf(rgb) * r2 / (dot(pos, pos) + 9.0) * max(bounce, 0.01); // (First of all those whose light bounces.)
+    [branch] if (pureAsked() && purest(0u, pure))
+    {
+        world.Store3(OFF_PURE + 4u, uint3(world.Load(0), w24, bit - 8u));
+        world.Store4(OFF_PURE + 16u, asuint(float4(rgb, r2)));
+        world.Store4(OFF_PURE + 32u, asuint(float4(whole, bounce)));
+    }
+    // How it shines in the haze ("mist", mist.hlsl), as the title's own passes over it have that.
+    world.Store(clip + 12u, (32736u & (w16 >> 17)) | (lightWord(at + 52) >> 25) << 16 | ((w24 & 0xC20000u) ? 0x800000u : 0u)
+                            | (((w16 >> 9) & 511u) != 511u ? lightWord(at + 96) & 0xff000000u : 0u));
     // The picture of what shines in it, seen in its highlight: which, how much
     // the light itself takes of it, how many sizes of it; where it lies on it.
     uint seen = w76 & 0xffffffu;
@@ -160,13 +170,13 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     // its shadows are to take nothing away (8). (16: its rays go through a structure of its own.)
     if (w24 & 0x20000u) world.InterlockedAdd(OFF_LOOK, 1u);
     if (w24 & 0x4000000u) world.InterlockedAdd(OFF_LOOK + 4u, 1u);
-    if (dot(pos, pos) < 400.0)
-    {
-        uint why = ((lightWord(at + 84) & 511u) == 511u ? 1u : 0u) | ((w24 & 0x10000000u) ? 0u : 2u)
-                 | ((lightWord(at + 108) & 0x200000u) ? 0u : 4u) | ((lightWord(at + 96) >> 24) ? 0u : 8u)
-                 | ((lightWord(at + 96) & 0xffffffu) ? 16u : 0u);
-        world.InterlockedAdd(OFF_LOOK + 16u + why * 4u, 1u);
-    }
+    uint why = ((lightWord(at + 84) & 511u) == 511u ? 1u : 0u) | ((w24 & 0x10000000u) ? 0u : 2u)
+             | ((lightWord(at + 108) & 0x200000u) ? 0u : 4u) | ((lightWord(at + 96) >> 24) ? 0u : 8u)
+             | ((lightWord(at + 96) & 0xffffffu) ? 16u : 0u);
+    if (dot(pos, pos) < 400.0) world.InterlockedAdd(OFF_LOOK + 16u + why * 4u, 1u);
+    // How near it the title's own rays to it end: what holds it is no farther. ("gapOf")
+    float gap = f16tof32(lightWord(at + 104) & 65535u);
+    world.Store(clip + 208u, (isfinite(gap) ? uint(clamp(gap, 0.0, 2.0) * 1000.0 + 0.5) : 0u) | why << 16);
 }
 
 // The sky a ray that leaves the scene finds. The title has two pictures of it:
@@ -203,9 +213,10 @@ float3 behindHaze(float3 v, float3 d)
     return v * lerp(1.0, min(1.0, glow / max(lum(v), 1e-20)), (1.0 - exp(-deep)) * hazeCounts(deep));
 }
 // And the light that comes down through it on what does not mirror. Haze takes next to none of that: it sends it on, from everywhere to everywhere, and only what
-// goes back up is lost. That is the usual rule for thick clouds; drops of water send on most of it nearly straight ahead (0.85). So the light comes from all sides
-// alike, as light as the haze is seen, but never more than the sky has nor less than the rule leaves of it. (With what mirrors see in place of this, walls and all
-// that stands under a roof had half the light they should have in rain by day.)
+// goes back up is lost. That is the usual rule for thick clouds; drops of water send on most of it nearly straight ahead (0.85). What has been sent on so often
+// comes from high up more than from low down: the sky of an overcast day has three times the light overhead that it has over the horizon (Moon and Spencer 1942,
+// the CIE's standard sky), 3 / 7 of its mean there. But low down it is at least as light as the haze is seen, up to what the sky has. (With what mirrors see in
+// place of this, walls had half the light they should have in rain by day. With as much from low down as from above they had twice as much, the ground was right.)
 float3 throughHaze(float3 v, float3 d)
 {
     float deep = hazeBefore(d), high = hazeBefore(float3(0.0, 0.0, 1.0)), counts = hazeCounts(deep);
@@ -216,9 +227,9 @@ float3 throughHaze(float3 v, float3 d)
         float up = (float(i) + 0.5) / 128.0, turn = 2.399963 * float(i);
         all_ += skyFrom(float3(sqrt(1.0 - up) * float2(cos(turn), sin(turn)), sqrt(up))) / 128.0;
     }
-    float glow = asfloat(world.Load(OFF_AIR + 4u)), least = 1.0 / (1.0 + 0.75 * (1.0 - 0.85) * high);
-    all_ *= clamp(isfinite(glow) ? glow / max(lum(all_), 1e-20) : 0.0, least, 1.0);
-    return lerp(v, lerp(all_, v, exp(-deep)), counts);
+    float glow = asfloat(world.Load(OFF_AIR + 4u)), seen = isfinite(glow) ? saturate(glow / max(lum(all_), 1e-20)) : 0.0;
+    float comes = (3.0 + 6.0 * saturate(d.z)) / 7.0 / (1.0 + 0.75 * (1.0 - 0.85) * high);
+    return lerp(v, lerp(all_ * max(comes, seen), v, exp(-deep)), counts);
 }
 
 // Fine enough for a mirror.

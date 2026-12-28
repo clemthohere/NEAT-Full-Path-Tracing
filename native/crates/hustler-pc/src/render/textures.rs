@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::{HSTRING, Interface};
 
 use super::decode::{self, Part, family, members, pc_format, typeless};
+use super::ends::kept;
 use super::fast::Map;
 use super::resources::{self, Name, Way, What};
 use super::space::{Space, Wants};
@@ -29,14 +30,6 @@ pub(crate) const DEPTH: u32 = 2;
 pub(crate) const UNORDERED: u32 = 4;
 /// `D3D12_RESOURCE_FLAGS` the PC knows of the title's.
 const PC_FLAGS: u32 = 0xf;
-/// Frames after which no list uses a texture that was let go.
-const FRAMES: u64 = 6;
-
-/// The same as `LARP_PC_RENDER_KEEP=<frames>` has it: whether a card that is lost was reading a picture that went is seen by keeping them longer.
-fn frames() -> u64 {
-    static ASKED: OnceLock<u64> = OnceLock::new();
-    *ASKED.get_or_init(|| std::env::var("LARP_PC_RENDER_KEEP").ok().and_then(|v| v.trim().parse().ok()).map_or(FRAMES, |n: u64| n.max(FRAMES)))
-}
 /// Of so many MiB made or given up in one frame the log hears.
 const MANY: u64 = 64;
 /// When so many bytes wait for their frames to pass, they go before the engine makes others ([`Textures::make_room`]).
@@ -208,7 +201,8 @@ pub(crate) struct Tex {
 }
 
 /// What textures of ours were made of that nobody keeps any more. The views that lists were given for one draw keep nothing and are not written over
-/// when it is done: until none of them shows it, it stays here ([`super::views::Views::frame`]). (A card that is told to read what is gone is lost.)
+/// when it is done: until none of them shows it, it stays here ([`super::views::Views::frame`]), and for as many frames as all that lists may still
+/// name: who had it last need not have been [`Textures::frame`]. (A card that is told to read what is gone is lost.)
 static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
 /// Somebody looks after that. (Without views nothing shows a texture.)
 static LOOKED_AFTER: AtomicBool = AtomicBool::new(false);
@@ -224,6 +218,14 @@ pub(super) struct Left {
 pub(super) fn left(which: impl Fn(u32) -> bool) -> Vec<Left> {
     LOOKED_AFTER.store(true, Relaxed);
     LEFT.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |l| which(l.id)).collect()
+}
+
+#[cfg(test)]
+impl Left {
+    /// Of a texture with this number, of nothing.
+    pub(super) fn of(id: u32) -> Left {
+        Left { id, _resources: Default::default() }
+    }
 }
 
 impl Drop for Tex {
@@ -1031,13 +1033,13 @@ impl Textures {
         self.get(object).map(|_| object)
     }
 
-    /// A frame ended: what was released [`FRAMES`] ago is used by no list.
+    /// A frame ended: what was released [`kept`] frames ago is used by no list.
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         let mut done = Vec::new();
         {
             let mut gone = self.gone.lock().unwrap_or_else(|e| e.into_inner());
-            while gone.front().is_some_and(|g| g.frame + frames() <= now) {
+            while gone.front().is_some_and(|g| g.frame + kept() <= now) {
                 done.extend(gone.pop_front());
             }
         }

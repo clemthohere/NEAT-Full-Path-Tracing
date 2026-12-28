@@ -21,7 +21,7 @@ fn memory_goes_to_who_gives_it_back() {
     assert!(r.given_back(a, "") && !r.given_back(0x1234_5600, ""));
     assert_eq!(r.at(a), None);
     assert_ne!(r.take(1000).unwrap(), a);
-    (0..=super::super::field::FRAMES).for_each(|_| r.frame());
+    (0..=super::super::ends::FRAMES).for_each(|_| r.frame());
     assert_eq!(r.take(1000).unwrap(), a);
 
     // A stretch the engine deals out: pieces are its own to give back, the whole is ours.
@@ -40,7 +40,7 @@ fn memory_goes_to_who_gives_it_back() {
     for at in [b, a] {
         r.given_back(at, "");
     }
-    (0..=super::super::field::FRAMES).for_each(|_| r.frame());
+    (0..=super::super::ends::FRAMES).for_each(|_| r.frame());
     // (The second thousand is still taken.)
     assert_eq!(r.structures.bytes().0, quiet + 1024, "{}", r.line());
     let said = gpu.complaints();

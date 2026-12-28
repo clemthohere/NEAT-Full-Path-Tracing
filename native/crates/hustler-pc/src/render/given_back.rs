@@ -3,12 +3,14 @@
 //! The engine keeps a pool of places for single views, chained by number: the first word of a free one's record names the next. Its function for
 //! giving one back puts it in front, and the next view that is made gets it. That does no harm on the console, where the card is a frame behind
 //! at most. Here it is up to two, and lists still being recorded may name the place too: a view written there now would be read by all of them.
-//! So a place goes back once no list reads what it showed, as a view that is written over is kept ([`FRAMES`]).
+//! So a place goes back once no list reads what it showed, as a view that is written over is kept ([`kept`]).
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
 
-use super::views::FRAMES;
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use crate::title::get;
 
 /// Places held at the most. The engine's pool has 327,680 of them, and nobody who takes one looks whether there is any.
@@ -60,7 +62,7 @@ impl GivenBack {
         let mut done = Vec::new();
         {
             let mut held = self.held();
-            while held.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+            while held.front().is_some_and(|(since, _)| since + kept() <= now) {
                 done.extend(held.pop_front().map(|(_, record)| record));
             }
         }
