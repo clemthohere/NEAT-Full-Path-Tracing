@@ -210,22 +210,25 @@ const CALM_WALLS: u32 = 1 << 8;
 const CALM_GROUND: u32 = 1 << 9;
 /// What mirrors is the film of water or the varnish on a surface, where the title's rays go by one (`mirrors_at`).
 const FILMS: u32 = 1 << 10;
+/// As many looks as before version 14, whatever the first ones say: for the difference in time and in the picture.
+const CALM_FULL: u32 = 1 << 11;
 static CALM: AtomicU32 = AtomicU32::new(CALM_WALLS | CALM_GROUND | FILMS);
 
 /// What `set calm_mirrors` says: `on` as in play; `walls` on walls and ceilings, but not on the ground; `below` for what lies below water and varnish, as if
-/// nothing were known of them; `off` for the rays as they are, and that too.
+/// nothing were known of them; `full` with as many looks as before version 14; `off` for the rays as they are, and as `below`.
 pub(crate) fn calm_mirrors(value: &str) -> Option<u32> {
     match value {
         "on" => Some(CALM_WALLS | CALM_GROUND | FILMS),
         "walls" => Some(CALM_WALLS | FILMS),
         "below" => Some(CALM_WALLS | CALM_GROUND),
+        "full" => Some(CALM_WALLS | CALM_GROUND | FILMS | CALM_FULL),
         "off" => Some(0),
         _ => None,
     }
 }
 
 pub(crate) fn try_calm_mirrors(value: &str) -> Result<(), String> {
-    CALM.store(calm_mirrors(value).ok_or("it is on, walls, below or off")?, Relaxed);
+    CALM.store(calm_mirrors(value).ok_or("it is on, walls, below, full or off")?, Relaxed);
     tracing::info!("DLSS Ray Reconstruction: what rough things mirror comes from the pixels around too: {value}");
     Ok(())
 }
@@ -1017,7 +1020,7 @@ mod tests {
     fn a_scene_says_how_near_a_mirrored_place_is() {
         assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
-        assert_eq!(["on", "walls", "below", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0), None]);
+        assert_eq!(["on", "walls", "below", "full", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0xf00), Some(0), None]);
     }
 
     #[test]

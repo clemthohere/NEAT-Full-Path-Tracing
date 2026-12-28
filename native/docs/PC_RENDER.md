@@ -920,10 +920,10 @@ shadows are not touched.
 
 One ray in some hundreds meets the window at a room's other end, so that a ceiling needs a thousand of them. Before the decoding a pass of its own
 (`larp_rr_blocks`) sums up the rays of each 4 x 4 and 8 x 8 pixels that are of one surface: their light, the mean of its squares, where they lie and point to.
-Then up to 24 of those blocks within a 24th of the picture's height are 1500 rays, and the first 8 will do where all of them brought the same or nobody would
+Then up to 24 of those blocks within a 24th of the picture's height are 1500 rays, and the first 8 or 16 will do where all of them brought the same or nobody would
 see the difference. A block counts if it lies on the plane of the block the pixel is in and points the same way: in the creases of a curtain less than half
 do, and the pixels themselves are asked, or the blocks would show as squares. So they are where the ellipse is narrower than a block (streaks on wet ground,
-smooth tiles): 48 of them, up to 144 where few rays bring all the light, or 8 if the blocks around say that there is nothing to find. What is still from fewer
+smooth tiles): 32 of them, up to 64 where few rays bring all the light, or 8 if the blocks around say that there is nothing to find. What is still from fewer
 than eight rays of the same strength (four on the ground) is held back: spread out, one lone ray would draw a disc.
 
 In the game (`docs/scenes/sparks-walk.txt`, walking, still without the blocks) the wall of a motel's room round its lamp had 360 and 450 white points and has some
@@ -931,6 +931,15 @@ In the game (`docs/scenes/sparks-walk.txt`, walking, still without the blocks) t
 Reckoned on made-up rays (`GGX`), against how it was without them: a ceiling of roughness 0.6 has 0.9 of its sheen instead of 0.4 and is uneven by 5 in 100
 instead of 15; a wet street of roughness 0.3 keeps 0.7 of the streak of a lamp 15 m away instead of 0.17, of a red light's at 10 m 0.7 instead of 0.25, as
 wide as they should be; and a pixel reads 41, 37 and 77 times from the pictures (the ceiling, the street, a bathroom) instead of 170, 95 and 137.
+
+Until version 14 it was 48 of the pixels and up to 144, and on the wet street of `wet-look.txt` that took 1.0 to 1.1 ms at 2560x1440. A pixel read 66 times there, but
+the card shades 32 pixels at a time and is done with the last of them, and the one of 32 that reads most did 171 times. Most of that came from single pixels among
+others the blocks were enough for: at edges, and all over the ground, whose roughness changes from stone to stone and with the water between them. So now the
+roughness of the ground may differ by 0.45 within one surface instead of 0.2; a pixel stops after each 8 looks once the doubt that is left is less than a tenth of
+its light; a look that is not on the surface by its depth alone reads nothing else; and there are fewer looks, on the ground never more than 32. That makes 37 reads
+(68 for the longest of 32) on the street, and in the bathroom of `tap-look` 46 (87) instead of 71 (159). In those two pictures a pixel differs from the one with all
+looks by 0.5 to 3 in 100, about as much as two casts of the same looks do, a few pixels together by 1 in 100 at most, and no part is darker by more than that and a half.
+`set calm_mirrors full` in a scene takes all the looks, and `docs/scenes/calm-full.txt` compares the two by turns, in time and in the picture.
 
 `docs/scenes/wet-walk.txt` is for the real street. `set calm_mirrors off` in a scene leaves the rays as they are, `walls` leaves the ground to `without_dot`,
 `LARP_CALM_MIRRORS=0` is off always.
