@@ -1,9 +1,11 @@
-# The street of the test route by day with its people and cars, the camera still, while seven ways take three turns each: how many workers the engine
-# has for its jobs, and where the added ones run. What a frame of each took is in the log ("threads: <way>: ..."), all of it from one start, so a quick
-# build will do. About five minutes.
-#   LARP_SCENE_END=quit
-#   LARP_PC_TURNS=10+60:usual/workers=11x5/workers=13x5/workers=16x5/workers=13x5,more=apart/workers=16x5,more=apart/workers=13x5,chips=any
-# No LARP_PC_RENDER_TIMES: the clocks make recording longer. The seven pictures at the end are one of each way.
+# The street of the test route by day with its people and cars, the camera still, while six ways take turns: how many workers the engine has for its
+# jobs, where the added ones run, and what it brings that the engine computes some passes beside its drawing. First as in play (the processor is the
+# limit), then drawn at full size (the card is, as at 4K). About six minutes, one start, so a quick build will do.
+#   LARP_SCENE_END=quit  LARP_PC_BESIDE_SHARED=1
+#   LARP_PC_TURNS=8+60:beside=off/workers=13x5,beside=off/workers=16x5,beside=off/workers=13x5,more=apart,beside=off/workers=16x5,more=apart,beside=off/usual
+#   `beside=off` alone is how it is in play, `usual` is that and the passes beside the drawing.
+# No LARP_PC_RENDER_TIMES: the clocks make recording longer. What a frame of each took is in the log ("threads: <way>: ..."), added up since the start:
+# the second part is what came after "set upscaler_mode native". The six pictures at the end are one of each way.
 go street -652.87 -182.82 2.39 0
 clock 12:00
 weather sunny
@@ -11,17 +13,20 @@ wait 15
 camera -652.87 -185.7 3.9 -6 0
 wait 4
 ready 60
-wait 212
+wait 150
+shot workers-play
+set upscaler_mode native
+wait 58
 shot workers-1
-wait 10
+wait 8
 shot workers-2
-wait 10
+wait 8
 shot workers-3
-wait 10
+wait 8
 shot workers-4
-wait 10
+wait 8
 shot workers-5
-wait 10
+wait 8
 shot workers-6
-wait 10
-shot workers-7
+wait 6
+set upscaler_mode quality
