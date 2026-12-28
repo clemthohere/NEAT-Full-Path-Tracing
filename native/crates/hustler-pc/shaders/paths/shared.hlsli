@@ -199,10 +199,11 @@ uint evenAt(uint2 tile, uint width, uint part) { return OFF_EVEN + ((tile.y * ((
 // of the camera OFF_GRID was made.
 #define OFF_READY (OFF_EVEN + PIXELS / 4u * 3u + 49152u)
 #define OFF_GRID_OF (OFF_READY + 17424u)
-// For the log, and only while that is written (at 204 the tick it was read at last, "notes"): the strongest light of nearly one colour alone since then,
-// each with how strong it was at 0 ("purest").
+// For the log, and only while that is written (at 204 the tick it was read at last, "notes"): the strongest light of nearly nothing but blue since then,
+// each with how strong it was at 0 ("purest"). (Red and green alone are what every traffic light has.)
 //   0 of the lamps: the tick, its word at 24, its number; its light, how large it is (squared); where, how much bounces
-//  48 of the light cache: the tick, how sure, how large the cell is; what comes there straight, the exposure; the rest, the picture's usual light; where, 0 again
+//  48 of the light cache: the tick, how sure and how far away what the brightest way met is (halves), that thing's material (none: 1023); what comes there
+//     straight, how much that counts in the picture; the rest, which way that was; where, 0 again
 // 112 of the haze, against its bound: how often it was above half of that, the tick, what the last way met (1 what glows, 2 the cache, 3 the sun or a
 //     lamp; the material's number << 8); what the cell has, its age; what the way brought, the usual light; where the cell is, the exposure; where the way
 //     ended, 0 again; what the cache had there straight, and else, and how far from the camera that was
@@ -375,8 +376,8 @@ static const float INV_PI = 0.318309886;
 
 float lum(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 float most(float3 c) { return max(c.x, max(c.y, c.z)); }
-// How strong a light of nearly one colour alone is; 0: it has more than one.
-float pureOf(float3 c) { float m = most(c); return max(min(c.x, c.y), min(max(c.x, c.y), c.z)) < 0.25 * m && isfinite(m) ? m : 0.0; }
+// How strong a light of nearly nothing but blue is; 0: it is another.
+float pureOf(float3 c) { return max(c.x, c.y) < 0.1 * c.z && isfinite(c.z) ? c.z : 0.0; }
 // How much a coloured light counts when some are chosen: the eye sees the noise of
 // a blue or a red one well, however dark it is.
 float felt(float3 c) { return sqrt(dot(c * c, float3(0.3, 0.5, 0.2))); }

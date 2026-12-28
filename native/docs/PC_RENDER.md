@@ -365,8 +365,8 @@ materials ("things whose pictures are none, since the last time").
 **What light in the haze is bounded by.** One way of light a cell of the haze gets may bring eight times the picture's usual light and no more, or rare bright
 finds would stand in it as spots. That was measured by how light a colour looks, and blue alone looks fourteen times darker than white: twice in the tests of
 version 13 a wall of pure blue stood in the haze at night for a second or two, at that bound all over. Now the strongest of the three colours counts. What had
-sent that much blue is not known: so the log names the strongest light of one colour alone since the last time, of the lamps, on a place and in the haze (three
-lines "the strongest ... of one colour"), with what it came from.
+sent that much blue is not known: so the log names the strongest light of blue alone since the last time, of the lamps, on a place and in the haze (three lines
+"the strongest ... of blue alone"), with what it came from. (Of any colour alone they named traffic lights, and signs that are as strong as that.)
 
 **A number of the ring is good for its own frame.** Its slots are written over when their block comes round again, and only where something else needs
 room there. What our programs noted of the engine's views they therefore take for two frames at most if it lies there (`stands`), and textures that nobody

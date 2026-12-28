@@ -149,7 +149,7 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     world.Store3(clip, uint3(planes | ((w24 & 0x9000000u) == 0x9000000u ? 256u : 0u) | ((w24 & 0x4000000u) ? 512u : 0u)
                              | ((w24 & 0x20000u) ? 1024u : 0u) | ((w24 & 0x40000u) ? 2048u : 0u) | (f32tof16(min(bounce, 1000.0)) << 16),
                              asuint(1.0 / max(power * r2, 1e-12)), (w72 >> 16) | ((w76 >> 24) << 16) | (w64 & 0xff000000u)));
-    float pure = pureOf(rgb) * r2 / (dot(pos, pos) + 9.0);
+    float pure = pureOf(rgb) * r2 / (dot(pos, pos) + 9.0) * max(bounce, 0.01); // (First of all those whose light bounces.)
     [branch] if (pureAsked() && purest(0u, pure))
     {
         world.Store3(OFF_PURE + 4u, uint3(world.Load(0), w24, bit - 8u));

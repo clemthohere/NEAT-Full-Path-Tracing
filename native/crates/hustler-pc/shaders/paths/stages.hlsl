@@ -248,7 +248,8 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint first = at * CELL_RAYS, hinted = world.Load(OFF_WENT + at * 4u);
     SpotsMet met = (SpotsMet)0;
     if (SIGNS && hinted) met = spotsMet(false, hinted >> 18, c.p + c.n * CELL_OUT, c.n, rayAt(first), CELL_RAYS);
-    float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share);
+    float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share), bright = 0.0;
+    uint brightest = 0u; // (for the log)
     gWorth = 0.5 * INV_PI * gCam.exposure / gLevel;
     sun = direct<4>(c.p, c.n, CELL_RAYS, min(0.09 * c.size * c.size, 1.0));
     // (The panes the last frame knew: those of this one are put in order later.)
@@ -270,6 +271,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             }
             came *= even / max(chance, 1e-20);
         }
+        if (most(came) > bright) { bright = most(came); brightest = i; }
         rest += bounded(came, (top + 8.0 * INV_PI * lum(before1)) * wider + room) * PI;
     }
     rest /= turns;
@@ -294,9 +296,11 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float pure = pureOf(sun + rest);
     [branch] if (pureAsked() && purest(48u, pure))
     {
-        world.Store3(OFF_PURE + 52u, uint3(gTick, asuint(sure), asuint(c.size)));
-        world.Store4(OFF_PURE + 64u, asuint(float4(sun, gCam.exposure)));
-        world.Store4(OFF_PURE + 80u, asuint(float4(rest, gLevel)));
+        uint way = world.Load(rayAt(first + brightest) + 4u);
+        Hit h = beyond(c.p + c.n * CELL_OUT, unpackNormal(way), 0.003, reach);
+        world.Store3(OFF_PURE + 52u, uint3(gTick, f32tof16(sure) | f32tof16(h.kind ? h.t : 0.0) << 16, h.kind ? recordWord(h.record, 0) >> 22 : 1023u));
+        world.Store4(OFF_PURE + 64u, asuint(float4(sun, gCam.exposure / gLevel)));
+        world.Store4(OFF_PURE + 80u, uint4(asuint(rest), way));
         world.Store4(OFF_PURE + 96u, asuint(float4(c.p + gCam.position, pure)));
     }
     // Lately other than for long, by more than chance: a lamp or a door. Less

@@ -147,7 +147,7 @@ fn say(words: &[u32]) {
     if !amiss.is_empty() {
         tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
     }
-    of_one_colour(words);
+    of_blue_alone(words);
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
@@ -240,9 +240,9 @@ fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
     Some([first, parts.next().map_or(Some(first), one)?])
 }
 
-/// The strongest light of nearly one colour alone since the last time: of the lamps, of the light cache and of the haze (`OFF_PURE` of
+/// The strongest light of nearly nothing but blue since the last time: of the lamps, of the light cache and of the haze (`OFF_PURE` of
 /// `shaders/paths/shared.hlsli`, which lies at 3328 here).
-fn of_one_colour(words: &[u32]) {
+fn of_blue_alone(words: &[u32]) {
     let word = |at: usize| words[(3328 + at) / 4];
     let real = |at: usize| f32::from_bits(word(at));
     let three = |at: usize| [real(at), real(at + 4), real(at + 8)];
@@ -260,7 +260,7 @@ fn of_one_colour(words: &[u32]) {
             size = real(28).max(0.0).sqrt(),
             at = ?three(32),
             bounces = real(44),
-            "path tracing: the strongest lamp of one colour, since the last time"
+            "path tracing: the strongest lamp of blue alone, since the last time"
         );
     }
     if word(48) != 0 {
@@ -268,14 +268,17 @@ fn of_one_colour(words: &[u32]) {
             tick = word(52),
             strength = real(48),
             // (As the picture shows it, by its usual light.)
-            of_the_usual = real(48) * real(76) / real(92) / std::f32::consts::PI,
-            sure = real(56),
-            cell = real(60),
+            of_the_usual = real(48) * real(76) / std::f32::consts::PI,
+            sure = half(word(56) as u16),
+            // (Where the brightest way from there ended: 1023 the sky.)
+            material = word(60),
+            away = half((word(56) >> 16) as u16),
+            way = format_args!("{:#x}", word(92)),
             straight = ?three(64),
             else_ = ?three(80),
             at = ?three(96),
             whole = whole(48, 108),
-            "path tracing: the strongest light of one colour on a place, since the last time"
+            "path tracing: the strongest light of blue alone on a place, since the last time"
         );
     }
     if word(112) != 0 {
@@ -298,7 +301,7 @@ fn of_one_colour(words: &[u32]) {
             whole = whole(112, 188),
             cache_straight = real(192),
             cache_else = real(196),
-            "path tracing: the strongest light of one colour in the haze, since the last time"
+            "path tracing: the strongest light of blue alone in the haze, since the last time"
         );
     }
 }
