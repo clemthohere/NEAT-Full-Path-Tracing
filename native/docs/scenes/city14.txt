@@ -1,0 +1,72 @@
+# Parts of the city away from the test route, each beside the reference: is the path traced light right there too? Some six minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The world stands still for each pair, so only the light differs. NAME as a player has it, NAME-truth the reference after 35 seconds. The places are those of
+# survey.txt; the player falls to them from the air, and the camera stands near them.
+#   towers      night, rain: high-rises and a motorway junction. The wet road mirrors its lamps as in -truth, as wide and as bright
+#   underpass   night, dry: under motorway bridges
+#   palms       low evening sun: a wide road with traffic and palms
+#   site        noon: a raised road, a building site, industry
+# Then `python native/tools/truth.py --folder FOLDER`.
+empty on
+player hide
+set path_tracing normal
+clock 22:00
+weather rain
+set wet 1
+go towers -652 400 air:250 0
+camera near 0 0 4 2 0 60
+ready 90
+wait 12
+freeze on
+wait 5
+shot towers
+set path_reference on
+wait 35
+shot towers-truth
+set path_reference off
+freeze off
+clock 22:00
+weather sunny
+set wet 0
+go underpass -1500 -1800 air:250 0
+camera near 0 0 3 0 0 60
+ready 90
+wait 12
+freeze on
+wait 5
+shot underpass
+set path_reference on
+wait 35
+shot underpass-truth
+set path_reference off
+freeze off
+clock 17:30
+weather sunny
+set wet 0
+go palms -2600 0 air:250 90
+camera near 0 0 3 -3 270 60
+ready 90
+wait 12
+freeze on
+wait 5
+shot palms
+set path_reference on
+wait 35
+shot palms-truth
+set path_reference off
+freeze off
+clock 12:00
+weather sunny
+set wet 0
+go site -1800 300 air:250 90
+camera near 0 0 4 -4 90 60
+ready 90
+wait 12
+freeze on
+wait 5
+shot site
+set path_reference on
+wait 35
+shot site-truth
+set path_reference off
+freeze off
