@@ -143,7 +143,7 @@ fn presets_set_what_there_is() {
     }
 }
 
-/// The console presets here are the ones of the menu in the game. (It has one for Series S as well, which the launcher leaves out: NEAT runs as Series X.)
+/// The console presets here are the ones of the menu in the game.
 #[test]
 fn console_presets_are_the_programs() {
     let text = controls();
@@ -159,7 +159,6 @@ fn console_presets_are_the_programs() {
             sweep.iter().map(|&key| (key, if key == "vrs_enabled" { "off" } else { "default" })).collect();
         theirs.extend(words.chunks(2).map(|pair| (pair[0], pair[1])));
         assert_eq!(ours[quoted("name").as_str()], theirs, "{name}");
-        assert_eq!(quoted("console"), "series-x", "{name}");
     }
 }
 

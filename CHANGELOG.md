@@ -12,8 +12,8 @@ the older layer stays available beside it.
 - **Less wear on the drive:** compiled pipelines that are the same are kept once, the files that grow get their room in large pieces, so Windows does not have to
   tidy them up, and what Windows kept of an older version's programs goes when a new version makes it useless. A lower limit for unpacked textures frees the room
   at the next start, and those of files that have changed go.
-- **Always Xbox Series X:** the launcher no longer offers Series S, neither as the console nor as a preset. Profiles, setups and codes that said Series S run
-  as Series X and keep all their other settings. For cards with 8 to 10 GB, PC Setup recommends textures one level down in its place.
+- **Always Xbox Series X:** the launcher no longer offers Series S as the console, and neither it nor the F10 menu has a preset for it. Profiles, setups and codes
+  that said Series S run as Series X and keep all their other settings. For cards with 8 to 10 GB, PC Setup recommends textures one level down in its place.
 - **The launcher** has every option of the native program: anisotropic filtering, texture sharpness, trees in mirrors, lamp shadows, first person, HDR grading,
   Ray Reconstruction's model, shadows, steady light, hair, chrome and haze, render scale, game language, controller and mod options, and presets of the
   consoles. Options that did nothing are gone, the Cache page shows what the native program keeps, and an About has the version, the license and the credits.

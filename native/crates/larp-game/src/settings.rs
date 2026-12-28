@@ -112,7 +112,7 @@ pub enum Target {
     /// (`larp_gpu::overlay::ask_panel_side`): 0 left, 1 right.
     PanelSide,
     /// A console graphics preset, applied as a bundle by the runner when
-    /// chosen: 0 off (no preset), 1 PS5 Pro, 2 Series X, 3 Series S.
+    /// chosen: 0 off (no preset), 1 PS5 Pro, 2 Series X. (3 was Series S.)
     GraphicsPreset,
     /// The pause menu's Exit Game item shown, ending the title (built-in,
     /// from the Exit Game mod, skuza-oss/vodka#2857): 0 off, 1 on.
@@ -769,7 +769,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_mode",
         page: Page::Picture,
         label: "Upscaler mode",
-        about: "Native uses DLAA with DLSS. Series S supports up to 2560x1440 (experimental). At 1920x1080, Quality renders at 1280x720.",
+        about: "Native uses DLAA with DLSS. At 1920x1080, Quality renders at 1280x720.",
         target: Target::UpscalerScale,
         choices: &[
             c("native", 1.0),
@@ -888,9 +888,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "graphics_preset",
         page: Page::Picture,
         label: "Graphics preset",
-        about: "Console graphics (PS5 Pro, Series X, Series S) in one choice: applied at once; the console model itself changes at the next start.",
+        about: "Console graphics (PS5 Pro, Series X) in one choice, applied at once. The game always runs as Xbox Series X.",
         target: Target::GraphicsPreset,
-        choices: &[c("off", 0.0), c("ps5-pro", 1.0), c("series-x", 2.0), c("series-s", 3.0)],
+        choices: &[c("off", 0.0), c("ps5-pro", 1.0), c("series-x", 2.0)],
         when: When::Now,
         env: None,
     },
@@ -1352,13 +1352,10 @@ mod tests {
     }
 
     #[test]
-    fn native_mode_and_series_s_help_fit_the_menu() {
+    fn native_mode_help_fits_the_menu() {
         let mode = SETTINGS.iter().find(|s| s.key == "upscaler_mode").unwrap();
         assert!(lines(mode.about, 74) <= 2);
-        for size in ["1920x1080", "2560x1440"] {
-            assert!(mode.about.contains(size));
-            assert!(output_choice(size).is_some());
-        }
+        assert!(mode.about.contains("1920x1080") && output_choice("1920x1080").is_some());
         assert!(mode.choices.iter().any(|c| c.text == "native" && c.value == 1.0));
         assert!(mode.choices.iter().any(|c| c.text == "quality" && c.value == 2.0 / 3.0));
     }
@@ -1516,7 +1513,7 @@ mod tests {
         assert_eq!(def.label, "Graphics preset");
         assert_eq!(def.env, None);
         let choices: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
-        assert_eq!(choices, [("off", 0.0), ("ps5-pro", 1.0), ("series-x", 2.0), ("series-s", 3.0)]);
+        assert_eq!(choices, [("off", 0.0), ("ps5-pro", 1.0), ("series-x", 2.0)]);
         assert_eq!(def.target.layer_default(), Some("off"));
         assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
         assert_eq!(def.when, When::Now);
