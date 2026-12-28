@@ -1710,7 +1710,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
                                 continue;
                             if (!any(tq) && !any(albedo_in.Load(int3(dq, 0)).rgb) && !any(specular_in.Load(int3(dq, 0)).rgb))
                                 continue;
-                            if (dot(normal, oct24(tq)) < 0.90)
+                            // (What mirrors there, as at the pixel itself: a film is turned otherwise than the stones below it.)
+                            if (dot(normal, mirrors_at(dq).xyz) < 0.90)
                                 continue;
                             [branch] if (mirror)
                             {
