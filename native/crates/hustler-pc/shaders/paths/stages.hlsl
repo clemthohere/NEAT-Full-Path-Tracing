@@ -909,7 +909,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // Until it is known how much that is nothing is cut, only counted.
     // (On people a dot shows most, where no other frames help: less is let through. With THROUGH no longer: it left their faces darker than what is
     // around them, and "skin" takes the dots off.)
-    float limit = top, least = s.person && !THROUGH ? 0.4 : 1.0;
+    // (What a mirror's way finds has no such thing given back. It may bring as much as is known to come from where it goes, "hintFrom": a room by day had its window
+    // in no dull mirror, by a few times what usually comes all was cut, and the wall across from it was half as light as it is and brown.)
+    float limit = top, all_ = top, least = s.person && !THROUGH ? 0.4 : 1.0;
     if (here != NO_HINT)
     {
         float3 unused_;
@@ -948,17 +950,17 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             }
         }
         // Some of a mirror's went to what glows too.
-        float its_ = 1.0, own = 1.0, spare_ = 0.0;
+        float its_ = 1.0, own = 1.0, spare_ = here != NO_HINT && kind != 2u ? 2.0 * hintFrom(here, d) : 0.0;
         if (SIGNS && (kind == 3u || (kind == 1u && !s.person)))
         {
             uint which = NO_SPOT;
             Pixel by = o.m;
             if (kind == 3u) by = c;
             // (Next to each other all ways of a smooth one find the lamp that stands in it: it is as bright there as it is.)
-            if (!dull_(by)) { if (found.y & OF_PICTURE) spare_ = lum(came); }
+            if (!dull_(by)) { if (found.y & OF_PICTURE) spare_ = max(spare_, lum(came)); }
             else if (hinted)
             {
-                if (shownAny(hinted >> 18)) its_ = lobeMet(hinted >> 18, s.from, lobeOf(by), d, own, spare_, which);
+                if (shownAny(hinted >> 18)) { float glows; its_ = lobeMet(hinted >> 18, s.from, lobeOf(by), d, own, glows, which); spare_ = max(spare_, glows); }
                 if (which != NO_SPOT)
                 {
                     toSpots++;
@@ -985,7 +987,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             if (all(isfinite(came * weight))) cut += max(came * weight - bounded(came * weight, least * limit * wider + room), 0.0);
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
-            gleam += bounded(came * shiny, 4.0 * (top * wider + room)); away += dist;
+            gleam += bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny)); away += dist; // ("mix" gives back what is cut for both)
             if (o.keep && value > 0.0)
             {
                 float3 whole_ = came * value;
@@ -1002,7 +1004,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * (shadowing(o.m, d) * its_), 4.0 * (top + room + spare_)); away += dist; }
         else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * (shadowing(c, d) * its_), 4.0 * (top + room + spare_)); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
-        else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
+        else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
     toSpots = WaveActiveSum(toSpots);
@@ -2154,7 +2156,11 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         // Of this place or the next, each pixel by itself, as in "settle".
         uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
         float3 back;
-        if (here != NO_HINT && cutKnown(here, back)) { lit += back; cameFrom(s.n, s.n, back); }
+        if (here != NO_HINT && cutKnown(here, back))
+        {
+            lit += back; cameFrom(s.n, s.n, back);
+            if (o.one) gleam += back * whole(s.rough, s.nv); // (one way did for both)
+        }
         shade_ = opened(int2(id.xy), s.n, wide, open);
         shade_ = pow(max(shade_, 0.02), s.person ? NARROW_SKIN : NARROW);
         float3 ahead = 0.0;

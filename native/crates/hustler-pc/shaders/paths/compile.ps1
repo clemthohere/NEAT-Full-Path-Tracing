@@ -101,12 +101,36 @@ glass waterTrace waterTrace -DWATER
 glass waterMix waterMix -DWATER
 '@ -split "`r?`n" | Where-Object { $_ } | ForEach-Object { , ($_ -split ' ') }
 
+# made.txt has a mark for each program, of its line above and of all lines of its sources that are not only a comment. A test (`passes.rs`) works them out again:
+# a program that is older than its sources, or was left out where two branches met, does not pass.
+$written = @{}
+function Get-Lines([string]$file, $seen) {
+    if (!$seen.Add($file)) { return }
+    if (!$written.ContainsKey($file)) {
+        $written[$file] = @([IO.File]::ReadAllLines((Join-Path $PSScriptRoot $file)) | ForEach-Object { ($_ -replace '//.*').TrimEnd() } | Where-Object { $_ })
+    }
+    $written[$file]
+    foreach ($line in $written[$file]) { if ($line -match '^#include "(.*)"') { Get-Lines $Matches[1] $seen } }
+}
+$sha = [Security.Cryptography.SHA1]::Create()
+function Get-Mark($job) {
+    $lines = @($job -join ' ') + @(Get-Lines "$($job[0]).hlsl" (New-Object 'Collections.Generic.HashSet[string]'))
+    -join ($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($lines -join "`n")) | ForEach-Object { $_.ToString('x2') })
+}
+$list = Join-Path $PSScriptRoot 'made.txt'
+$had = @{}
+if (Test-Path $list) { foreach ($line in [IO.File]::ReadAllLines($list)) { $name, $mark = $line -split ' '; $had[$name] = $mark } }
+$names = @($all | ForEach-Object { $_[2] })
+
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if ($Only.Count) { $all = @($all | Where-Object { $Only -contains $_[2] }) }
 $jobs = foreach ($size in 'usual', 'large') {
     New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot $size) | Out-Null
     foreach ($job in $all) { @{ size = $size; job = $job } }
 }
+
+$marks = @{} # (of what is there now: who changes a file meanwhile has it compiled again)
+foreach ($job in $all) { $marks[$job[2]] = Get-Mark $job }
 
 $running = @()
 foreach ($each in $jobs) {
@@ -128,9 +152,12 @@ foreach ($one in $running) {
     $one.process.WaitForExit()
     if ($one.process.ExitCode) {
         $bad++
+        $marks.Remove(($one.name -split '\\')[1])
         Write-Output "FAILED $($one.name)"
         if ($bad -le 6) { $one.said.Result -split "`n" | Select-Object -First 8 | Write-Output }
     }
 }
+foreach ($name in $marks.Keys) { $had[$name] = $marks[$name] }
+[IO.File]::WriteAllText($list, (-join ($names | Where-Object { $had[$_] } | ForEach-Object { "$_ $($had[$_])`n" })))
 Write-Output "$(@($jobs).Count - $bad) of $(@($jobs).Count) programs"
 exit $bad

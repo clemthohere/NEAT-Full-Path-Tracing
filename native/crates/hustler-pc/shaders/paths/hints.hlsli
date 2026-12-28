@@ -109,6 +109,8 @@ uint hintBin(float3 d) { uint2 q = min(uint2(octEncode(d) * 8.0), 7u); return q.
 float3 hintWay(uint bin, float2 u) { return octDecode((float2(bin & 7u, bin >> 3) + u) / 8.0); }
 // How much of a table's way lies before a surface.
 float hintFaces(float3 way, float3 n) { return saturate((dot(way, n) + 0.2) / 1.2); }
+// How bright what comes from that way is there, by the mean of the squares ("teach"): what fills a 64th of a table's way by an eighth of its light.
+float hintFrom(uint hint, float3 d) { return asfloat(world.Load(OFF_HINT_WAY + hint * 512u + hintBin(d) * 8u)) * gLevel / max(gCam.exposure, 1e-20); }
 float hintTotal(uint packed) { return asfloat((packed & 0x3ffffu) << 13); }
 // How likely the hint a pixel took was to send a ray that way.
 float hintChance(uint packed, float3 d, float3 n)

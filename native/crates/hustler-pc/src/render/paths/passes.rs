@@ -756,6 +756,72 @@ mod tests {
         }
     }
 
+    /// Whoever changes a source and not all programs made of it, or merges two branches that both did, plays with light that no source says. `compile.ps1`
+    /// leaves a mark for each program in `made.txt`; this works them out from the sources as it does.
+    #[test]
+    fn no_program_is_older_than_its_sources() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders/paths");
+        let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap_or_else(|e| panic!("{name}: {e}")).replace('\r', "");
+        fn lines(file: &str, read: &dyn Fn(&str) -> String, seen: &mut Vec<String>, all: &mut Vec<String>) {
+            if seen.iter().any(|had| had == file) {
+                return;
+            }
+            seen.push(file.to_owned());
+            let text = read(file);
+            let own: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap().trim_end()).filter(|line| !line.is_empty()).collect();
+            all.extend(own.iter().map(|&line| line.to_owned()));
+            for line in own {
+                if let Some(other) = line.strip_prefix("#include \"").and_then(|rest| rest.strip_suffix('"')) {
+                    lines(other, read, seen, all);
+                }
+            }
+        }
+        let (script, made) = (read("compile.ps1"), read("made.txt"));
+        let jobs = script.split("@'\n").nth(1).unwrap().split("\n'@").next().unwrap();
+        let mut old = Vec::new();
+        for job in jobs.lines() {
+            let mut words = job.split(' ');
+            let (source, name) = (words.next().unwrap(), words.nth(1).unwrap());
+            let mut all = vec![job.to_owned()];
+            lines(&format!("{source}.hlsl"), &read, &mut Vec::new(), &mut all);
+            let mark: String = sha1(all.join("\n").as_bytes()).iter().map(|word| format!("{word:08x}")).collect();
+            if !made.lines().any(|line| line.split_once(' ') == Some((name, &mark))) {
+                old.push(name);
+            }
+        }
+        assert!(old.is_empty(), "their sources changed since, or their marks were lost: compile.ps1 -Only {}", old.join(","));
+        assert_eq!(made.lines().count(), jobs.lines().count(), "made.txt has programs that compile.ps1 does not");
+    }
+
+    /// (What the script finds in .NET.)
+    fn sha1(bytes: &[u8]) -> [u32; 5] {
+        let mut all = bytes.to_vec();
+        all.push(0x80);
+        all.resize((all.len() + 8).next_multiple_of(64) - 8, 0);
+        all.extend((bytes.len() as u64 * 8).to_be_bytes());
+        let mut state = [0x67452301u32, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0];
+        for block in all.chunks_exact(64) {
+            let mut words: Vec<u32> = block.chunks_exact(4).map(|four| u32::from_be_bytes(four.try_into().unwrap())).collect();
+            for i in 16..80 {
+                words.push((words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16]).rotate_left(1));
+            }
+            let [mut a, mut b, mut c, mut d, mut e] = state;
+            for (i, word) in words.iter().enumerate() {
+                let (f, k) = match i / 20 {
+                    0 => (b & c | !b & d, 0x5a827999),
+                    1 => (b ^ c ^ d, 0x6ed9eba1),
+                    2 => (b & c | b & d | c & d, 0x8f1bbcdc),
+                    _ => (b ^ c ^ d, 0xca62c1d6u32),
+                };
+                (a, b, c, d, e) = (a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*word), a, b.rotate_left(30), c, d);
+            }
+            for (had, new) in state.iter_mut().zip([a, b, c, d, e]) {
+                *had = had.wrapping_add(new);
+            }
+        }
+        state
+    }
+
     #[test]
     fn what_nobody_runs_is_not_compiled() {
         let all = |sorts, both, asks| Piece::all(sorts, both, asks, Size::Usual);
