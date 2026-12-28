@@ -323,6 +323,8 @@ pub(crate) struct Inputs {
     /// The dispatch's colour texture itself, for the mask combiner's
     /// firefly term.
     pub(crate) color_tex: Option<Arc<Tex>>,
+    /// The picture without the drops of rain, which `color` is then as well, and what they did to it ([`super::drops`]). Each has four halves.
+    pub(crate) dry: Option<[ID3D12Resource; 2]>,
     /// What a fresh frame left of its reflections for the guide decode
     /// ([`super::rrhit::find`], resolved in [`super::hooks`]): the hit
     /// snapshot, the motion vectors, the water and glass layers. `None`
@@ -1396,6 +1398,19 @@ pub(super) fn srv_turn(resource: *mut c_void, to_srv: bool) -> Turn {
     }
 }
 
+/// The turn of a target in the middle of its drawing, to be copied from.
+pub(super) fn target_turn(resource: *mut c_void) -> Turn {
+    Turn {
+        resource,
+        from: D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+        to: D3D12_BARRIER_LAYOUT_COPY_SOURCE,
+        before: D3D12_BARRIER_ACCESS_RENDER_TARGET,
+        after: D3D12_BARRIER_ACCESS_COPY_SOURCE,
+        sync_before: D3D12_BARRIER_SYNC_RENDER_TARGET,
+        sync_after: D3D12_BARRIER_SYNC_COPY,
+    }
+}
+
 /// The output's turn, to unordered access and back.
 pub(super) fn uav_turn(resource: *mut c_void, to_uav: bool) -> Turn {
     const WRITTEN: D3D12_BARRIER_SYNC = D3D12_BARRIER_SYNC(D3D12_BARRIER_SYNC_ALL_SHADING.0 | D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW.0);
@@ -1817,7 +1832,10 @@ fn rr_dispatches(
     let hit_bound = (extra.hit.is_some() || stuff.paths.is_some()) && !left_out(DISTANCES);
     let colour_tex = input.color_tex.as_ref().expect("hooks resolves the dispatch's colour");
     let colour_format = colour_tex.view(None, false).map(|(words, _)| words[0]).filter(|&f| f != 0).unwrap_or(colour_tex.format);
-    let colour = super::rrdecode::Input { resource: colour_tex.viewed(false, 0), format: colour_format };
+    let colour = match &input.dry {
+        Some([dry, _]) => super::rrdecode::Input { resource: dry, format: DXGI_FORMAT_R16G16B16A16_FLOAT.0 as u32 },
+        None => super::rrdecode::Input { resource: colour_tex.viewed(false, 0), format: colour_format },
+    };
     // (The specular motion vectors, where this frame's motion is at the drawn size and there is a
     // frame before this one: [`super::rrhit::spec_mv_words`] keeps this dispatch's camera either way.)
     let spec_mv = super::rrhit::spec_mv_words(
@@ -1858,14 +1876,20 @@ fn rr_dispatches(
                 input.transparency.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
             // (Bright pixels are noise as others are, whether the light is path traced or the reflections are rays: not past the denoiser for that. Where a scene
             // asks for it: the colour as the decode left it, without the single ones it took out.)
-            let colour = (stuff.paths.is_none() && super::rrmask::keeps_spikes()).then(|| turn_uav_to_srv(stuff.decoded.colour.as_raw()));
+            // And where drops of rain were taken out of the picture nothing is to be shown as it is.
+            let fallen = input.dry.as_ref().map(|[_, fallen]| fallen);
+            let colour = match fallen {
+                Some(fallen) => Some(srv_turn(fallen.as_raw(), true)),
+                None => (stuff.paths.is_none() && super::rrmask::keeps_spikes()).then(|| turn_uav_to_srv(stuff.decoded.colour.as_raw())),
+            };
             colour.iter().for_each(|t| turn(list, std::slice::from_ref(t)));
             let recorded = super::rrmask::record(
                 list,
                 device,
                 reactive,
                 transparency,
-                colour.as_ref().map(|_| super::rrmask::Input { resource: &stuff.decoded.colour, format: DXGI_FORMAT_R16G16B16A16_FLOAT.0 as u32 }),
+                colour.as_ref().map(|_| super::rrmask::Input { resource: fallen.unwrap_or(&stuff.decoded.colour), format: DXGI_FORMAT_R16G16B16A16_FLOAT.0 as u32 }),
+                fallen.is_some(),
                 &mask.resource,
                 input.render,
             );

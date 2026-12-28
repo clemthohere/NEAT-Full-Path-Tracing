@@ -586,7 +586,7 @@ impl Scene {
             let _ = crate::render::raw_shadows::try_out("on");
             let _ = crate::render::views::structures::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
-            let _ = crate::render::drops::try_out("alone");
+            let _ = crate::render::drops::try_out("after");
             let _ = crate::render::rrdecode::try_quickness("off");
             let _ = crate::render::rrdecode::try_inputs("all");
             let _ = crate::render::clear_air::try_out("on");

@@ -421,12 +421,13 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
         depth_format,
         depth_tex: Some(depth.clone()),
         color_tex: Some(color.clone()),
+        dry: None,
         extras,
     };
     if super::crash::watched() {
         tell_of_inputs([Some(&color), Some(&depth), Some(&vectors), exposure.as_ref(), Some(&output), reactive.as_ref(), transparency.as_ref()]);
     }
-    let mut textures = vec![color, depth.clone(), vectors.clone(), output.clone()];
+    let mut textures = vec![color.clone(), depth.clone(), vectors.clone(), output.clone()];
     textures.extend(exposure.clone());
     if let Some(g) = &input.guides {
         textures.extend(g.targets.iter().cloned());
@@ -454,12 +455,19 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
     let ran = unsafe {
         r.aside(&textures, |list| {
             // (Ours stays for some frames after nobody has asked for it.)
-            if let Some(with_rain) = super::drops::motion(list, &input, &vectors) {
-                input.vectors = with_rain.as_raw();
+            let rain = super::drops::apart(list, &input, &color, &vectors, super::drops::may_fall_into(format));
+            if let Some(rain) = &rain {
+                input.vectors = rain.vectors.as_raw();
+                if let Some(dry) = &rain.dry {
+                    (input.color, input.dry) = (dry[0].as_raw(), Some(dry.clone()));
+                }
             }
             evaluated = super::dlss::run(list, &input);
             if let Some(first) = first.as_ref().filter(|_| evaluated.is_ok()) {
                 super::sharpen::record(list, first, &output.resource);
+            }
+            if let Some(rain) = rain.filter(|_| evaluated.is_ok()) {
+                rain.fall(list, &input, &output.resource);
             }
         })
     };
