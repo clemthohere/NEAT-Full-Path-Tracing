@@ -106,6 +106,14 @@ pub(super) fn sorts(device: &ID3D12Device) -> bool {
 }
 
 pub(super) fn library(size: Size, which: Which) -> &'static [u8] {
+    let name = match which {
+        Which::Hits => "shadeSorted",
+        Which::Heavy => "heavySorted",
+        Which::On => "goOnSorted",
+    };
+    if let Some(other) = super::passes::instead(name, size) {
+        return other;
+    }
     match (size, which) {
         (Size::Usual, Which::Hits) => include_bytes!("../../../shaders/paths/usual/shadeSorted.dxil"),
         (Size::Usual, Which::Heavy) => include_bytes!("../../../shaders/paths/usual/heavySorted.dxil"),

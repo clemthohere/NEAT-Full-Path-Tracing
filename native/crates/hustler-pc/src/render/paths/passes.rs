@@ -4,8 +4,9 @@
 //! the step before play has them compiled with the engine's ([`ahead`]), and when the light is asked for the first time they are there in two seconds. Threads
 //! of their own make them then: whoever plays without that step has the game's own light meanwhile.
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -22,6 +23,22 @@ use crate::render::pipelines::mark;
 use crate::render::plan::Plan;
 use crate::render::rootsig;
 use crate::render::tape::List;
+
+/// The program to run instead of ours of that name: `usual/<name>.dxil` (or `large/`) in the folder that `LARP_PATH_PROGRAMS` names, if there is one. To try and
+/// measure one without another build.
+pub(super) fn instead(name: &str, size: Size) -> Option<&'static [u8]> {
+    static FOLDER: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    static READ: Mutex<BTreeMap<std::path::PathBuf, Option<&'static [u8]>>> = Mutex::new(BTreeMap::new());
+    let folder = FOLDER.get_or_init(|| std::env::var_os("LARP_PATH_PROGRAMS").filter(|v| !v.is_empty()).map(Into::into)).as_ref()?;
+    let file = folder.join(if size == Size::Usual { "usual" } else { "large" }).join(name).with_extension("dxil");
+    // (It is asked for more than once, and has to be the same each time.)
+    let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
+    *read.entry(file).or_insert_with_key(|file| {
+        let bytes = std::fs::read(file).ok()?;
+        tracing::warn!(?file, bytes = bytes.len(), "path tracing: a program from there, not ours (LARP_PATH_PROGRAMS)");
+        Some(bytes.leak())
+    })
+}
 
 macro_rules! programs {
     ($($program:ident $file:literal $kit:expr,)*) => {
@@ -42,6 +59,9 @@ macro_rules! programs {
             }
 
             fn code(self, size: Size) -> &'static [u8] {
+                if let Some(other) = instead(self.name(), size) {
+                    return other;
+                }
                 match size {
                     Size::Usual => match self { $(Program::$program => include_bytes!(concat!("../../../shaders/paths/usual/", $file, ".dxil")),)* },
                     Size::Large => match self { $(Program::$program => include_bytes!(concat!("../../../shaders/paths/large/", $file, ".dxil")),)* },
