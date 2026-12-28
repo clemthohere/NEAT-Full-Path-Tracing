@@ -46,7 +46,6 @@ pub struct Paths {
 // named mip-bias modes into a single wire key (`mipBias`).
 #[serde(remote = "Self", default, rename_all = "camelCase")]
 pub struct LaunchOptions {
-    pub console: String,
     pub resolution: String,
     pub skip_intro: bool,
     pub close_on_launch: bool,
@@ -199,7 +198,6 @@ impl LaunchOptions {
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
-            console: "series-x".into(),
             resolution: DEFAULT.into(),
             skip_intro: true,
             close_on_launch: true,
@@ -417,10 +415,6 @@ impl Config {
 
     pub fn validate(&self) -> Result<()> {
         let options = &self.launch;
-        ensure!(
-            matches!(options.console.as_str(), "series-x" | "series-s"),
-            "Choose a console"
-        );
         ensure!(
             options.resolution == DEFAULT || settings::offers_size(&options.resolution),
             "Choose a supported resolution"
@@ -818,7 +812,6 @@ mod tests {
     #[test]
     fn default_launch_options_match_get27_defaults_and_preserve_existing_profiles() {
         let mut config: Config = serde_json::from_str(r#"{"launch":{}}"#).unwrap();
-        assert_eq!(config.launch.console, "series-x");
         assert!(config.launch.close_on_launch);
         assert!(!config.launch.ultimate_edition && !config.launch.vice_city_pack, "an add-on is owned only when the player ticks it");
         assert_eq!(config.launch.subrender_workers, 0);
@@ -832,9 +825,10 @@ mod tests {
             config.launch.subrender_workers = n;
             assert_eq!(config.validate().is_ok(), matches!(n, 0 | 5..=8));
         }
+        // (A profile from when there was a Series S to choose loses that, and nothing else.)
         let existing: Config = serde_json::from_str(r#"{"launch":{"subrenderWorkers":8,"console":"series-s"}}"#).unwrap();
         assert_eq!(existing.launch.subrender_workers, 8);
-        assert_eq!(existing.launch.console, "series-s");
+        assert!(!serde_json::to_string(&existing).unwrap().contains("series-s"));
     }
 
     #[test]
@@ -957,7 +951,7 @@ mod tests {
         let mut old_cfg = Config::default();
         old_cfg.paths.data_dir = old_base.clone();
         old_cfg.paths.cache_dir = old_cache.clone();
-        old_cfg.launch.console = "series-s".into();
+        old_cfg.launch.skip_intro = !old_cfg.launch.skip_intro;
         old_cfg.save(&old_base).unwrap();
 
         assert!(migrate_legacy_base(&new_base, Some(&old_base)).unwrap());
@@ -965,7 +959,7 @@ mod tests {
         assert!(!migrate_legacy_base(&new_base, Some(&old_base)).unwrap());
 
         let migrated = Config::load(&new_base).unwrap();
-        assert_eq!(migrated.launch.console, "series-s");
+        assert_eq!(migrated.launch.skip_intro, old_cfg.launch.skip_intro);
         assert_eq!(migrated.paths.data_dir, new_base);
         // Existing cache dir stays in place instead of duplicating GBs of blobs.
         assert_eq!(migrated.paths.cache_dir, old_cache);

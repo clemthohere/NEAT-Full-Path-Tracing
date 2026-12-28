@@ -22,7 +22,6 @@ export interface Paths {
 export type ShownPath = Exclude<keyof Paths, 'shaderReplace'>
 
 export interface LaunchOptions {
-  console: string
   resolution: string
   skipIntro: boolean
   closeOnLaunch: boolean

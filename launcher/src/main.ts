@@ -16,6 +16,7 @@ import {
   launchFields,
   offeredChoice,
   offeredChoices,
+  onlyConsole,
   pathFields,
   programKeys,
   promptStyleOptions,
@@ -566,9 +567,6 @@ function refineFailureNotice(raw: string): { text: string; actions: NoticeAction
     if (settingValue('upscaler') !== 'off' && ['default', 'native', 'ultra quality', 'quality'].includes(mode)) {
       tips.push('lower Upscaler Mode to Balanced or Performance')
     }
-    if (config.launch.console === 'series-x') {
-      tips.push('try Series S profile to cut VRAM usage')
-    }
     if (warnings.length > 0) {
       tips.push(`check ${warnings.map(w => w.title).join(', ')} in PC Setup`)
     }
@@ -857,7 +855,7 @@ function getTopbarSubtitle(): string {
       return ready && boot.nativeMissing
         ? "NEAT's native program is missing here: Play starts the older compatibility layer. PC Setup says how to get it back."
         : ready
-        ? 'A native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
+        ? 'The Xbox Series X version as a native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
         : 'Two steps: point NEAT at the game and at neat.exe. Everything else is set up for you.'
     case 'Setup':
       return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
@@ -932,7 +930,7 @@ function updatePaletteTrigger(): void {
 
 /** What Play starts with, in a few words: "Series X · DLSS Perf · 2× DLSS FG · 60 FPS". */
 function loadoutSummary(): string {
-  const parts = [isSeriesS() ? 'Series S' : 'Series X']
+  const parts = ['Series X']
   const up = settingValue('upscaler')
   if (up === 'off') {
     parts.push('Native res')
@@ -1146,16 +1144,14 @@ function formatSliderReadout(
 }
 
 /** Without a size of the player's the game keeps the console's, whatever the screen has. */
-function consoleOutput(): string {
-  return isSeriesS() ? "Console's own" : "Console's own (4K)"
-}
+const consoleOutput = "Console's own (4K)"
 
 function renderResolutionSelectHtml(id: string): string {
   const resDef = definitions.get('resolution')
   const choices = resDef?.choices ?? ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160']
   const current = config.launch.resolution
   const opts: [string, string][] = [
-    ['default', consoleOutput()],
+    ['default', consoleOutput],
     ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
   ]
   return `
@@ -1167,28 +1163,11 @@ function renderResolutionSelectHtml(id: string): string {
     </div>`
 }
 
-/** The game asserts at a native render size on Series S, so Native / DLAA is Series X only. */
-function isSeriesS(): boolean {
-  return config.launch.console === 'series-s'
-}
-
-/** A setting's choices as this console can take them. */
-function choicesFor(key: string, choices: string[]): string[] {
-  return key === 'upscaler_mode' && isSeriesS() ? choices.filter(c => c !== 'native') : choices
-}
-
-/** On Series S a saved Native / DLAA becomes Quality. */
-function dropNativeOnSeriesS(): void {
-  if (isSeriesS() && settingValue('upscaler_mode') === 'native') {
-    saveTitleSetting('upscaler_mode', 'quality', 'Upscaler Mode (Native is Series X only)')
-  }
-}
-
 function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const def = definitions.get('upscaler_mode')
-  const choices = choicesFor('upscaler_mode', def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance'])
+  const choices = def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance']
   const raw = settingValue('upscaler_mode')
-  // Unset/'default' is the engine's own scale: Quality (2/3) on Series X and Series S (dlss.rs scale_of).
+  // Unset/'default' is the engine's own scale: Quality (2/3) (dlss.rs scale_of).
   const current = raw === 'default' ? 'quality' : raw
   const opts: [string, string][] = choices.map(c => [c, formatChoiceLabel(c)] as [string, string])
   return `
@@ -1437,12 +1416,9 @@ function renderQuickGraphicsInner(): string {
   return `
     <div class="quick-grid">
       ${row(
-        'Console profile',
-        'Series S uses less GPU power.',
-        renderSegmentedHtml('option', 'console', config.launch.console, [
-          { value: 'series-s', label: 'Series S' },
-          { value: 'series-x', label: 'Series X' },
-        ]),
+        onlyConsole.label,
+        'NEAT always runs the game as Xbox Series X.',
+        onlyConsoleHtml(),
       )}
       ${row('Resolution', 'Size of the finished picture. More than your screen has is slower.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
@@ -1669,7 +1645,7 @@ function renderTitleSettingRow(def: Definition): string {
     )
   } else {
     cellClass += ' wide'
-    const choices = choicesFor(def.key, def.choices)
+    const choices = def.choices
     const concrete = !isRes ? defaultChoice(def.key) : undefined
     const selectedVal = concrete && current === 'default' ? concrete : current
     const consoleVal = !isRes ? consoleDefaults[def.key] : undefined
@@ -1679,7 +1655,7 @@ function renderTitleSettingRow(def: Definition): string {
           [
             'default',
             isRes
-              ? consoleOutput()
+              ? consoleOutput
               : def.defaultDetail
                 ? formatChoiceLabel(def.defaultDetail)
                 : consoleVal
@@ -1817,7 +1793,24 @@ function renderPathSettingRow(key: ShownPath): string {
     </div>`
 }
 
+/** What stands where a choice would be: there is one console, and it is this. */
+function onlyConsoleHtml(): string {
+  return `<div class="only-choice">${icons.check}<span>${onlyConsole.name}</span></div>`
+}
+
+function renderOnlyConsoleRow(): string {
+  return `
+    <div class="setting-row" data-row-key="${onlyConsole.key}">
+      <div class="setting-info">
+        <div class="setting-label-row"><span class="setting-label">${onlyConsole.label}</span></div>
+        <p class="setting-desc">${onlyConsole.description}</p>
+      </div>
+      <div class="setting-control-cell">${onlyConsoleHtml()}</div>
+    </div>`
+}
+
 function renderFieldByKey(key: string): string {
+  if (key === onlyConsole.key) return renderOnlyConsoleRow()
   const def = definitions.get(key)
   if (def) return renderTitleSettingRow(def)
   const lf = launchFields.find(f => f.key === key)
@@ -2618,6 +2611,9 @@ function renderFilteredSettingsView(): string {
         if (lf && matches(key, groupLabel, key, lf.label, lf.description, ...(lf.choices?.map(c => c[1]) ?? []))) {
           return renderLaunchFieldRow(lf)
         }
+        if (key === onlyConsole.key && matches(key, groupLabel, key, onlyConsole.label, onlyConsole.description, 'Series S')) {
+          return renderOnlyConsoleRow()
+        }
         return ''
       })
       .join('')
@@ -2677,7 +2673,6 @@ function presetSettings(preset: QualityPreset): Record<string, string> {
 
 function activeQualityPreset(): QualityPreset | undefined {
   return qualityPresets.find(preset => {
-    if (config.launch.console !== preset.launch.console) return false
     for (const [key, target] of Object.entries(presetSettings(preset))) {
       if (effectiveTitleValue(key, settingValue(key)) !== effectiveTitleValue(key, target)) {
         return false
@@ -2774,7 +2769,6 @@ function fitFrameGeneration(): void {
 }
 
 async function saveAfterApply(said: string, undo = true): Promise<void> {
-  dropNativeOnSeriesS()
   fitFrameGeneration()
   await saveConfig()
   await flushSettingWrites(said)
@@ -2858,7 +2852,6 @@ async function readPastedCode(code: string): Promise<void> {
         launch: (key, value) => {
           const field = launchFields.find(field => field.key === key)
           if (!keys.launch.includes(key as keyof LaunchOptions)) return false
-          if (key === 'console') return value === 'series-x' || value === 'series-s'
           if (!field) return false
           return field.control === 'toggle' ? typeof value === 'boolean' : field.choices?.some(([choice]) => choice === String(value)) === true && typeof value === typeof boot.defaultLaunch[key as keyof LaunchOptions]
         },
@@ -2877,7 +2870,7 @@ async function readPastedCode(code: string): Promise<void> {
 }
 
 function settingLabel(key: string): string {
-  if (key === 'console') return 'Console'
+  if (key === onlyConsole.key) return onlyConsole.label
   if (key === 'resolution') return 'Resolution'
   return launchFields.find(field => field.key === key)?.label ?? definitions.get(key)?.label ?? key
 }
@@ -2893,14 +2886,15 @@ function journalHost(): JournalHost {
       const choice = field?.choices?.find(([v]) => v === text)
       if (choice) return choice[1]
       if (typeof value === 'boolean') return value ? 'On' : 'Off'
-      if (key === 'console') return text === 'series-s' ? 'Series S' : 'Series X'
+      // (A session from when there was a choice may have been one of Series S.)
+      if (key === onlyConsole.key) return text === 'series-s' ? 'Series S' : 'Series X'
       return formatChoiceLabel(text)
     },
     value: key => effectiveTitleValue(key, settingValue(key)),
     effective: effectiveTitleValue,
     choices: key => definitions.get(key)?.choices ?? [],
     now: () => ({ settings: values, launch: config.launch as unknown as Record<string, unknown> }),
-    defaultLaunch: key => boot.defaultLaunch[key as keyof LaunchOptions],
+    defaultLaunch: key => (key === onlyConsole.key ? 'series-x' : boot.defaultLaunch[key as keyof LaunchOptions]),
     dlssFrames: hasDlssFrameGeneration(),
   }
 }
@@ -2938,12 +2932,6 @@ async function applyQualityPreset(id: QualityPresetId): Promise<void> {
   const preset = qualityPresets.find(entry => entry.id === id)
   if (!preset) return
 
-  let launchChanged = false
-  if (config.launch.console !== preset.launch.console) {
-    config.launch.console = preset.launch.console
-    launchChanged = true
-  }
-
   for (const [key, target] of Object.entries(presetSettings(preset))) {
     const writeVal =
       defaultTitleValue(key) === 'default' && target === defaultChoice(key) ? 'default' : target
@@ -2954,7 +2942,6 @@ async function applyQualityPreset(id: QualityPresetId): Promise<void> {
 
   drawSettingsTabContent()
   if (tab === 'Play') updateQuickGraphics()
-  if (launchChanged) await saveConfig(`${preset.label} preset applied`)
   await flushSettingWrites(`${preset.label} preset applied`)
 }
 
@@ -4168,7 +4155,6 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
   // A button or a list gives its value as text, also where it is a number.
   if (typeof value === 'string' && typeof boot.defaultLaunch[key] === 'number') value = Number(value)
   Object.assign(config.launch, { [key]: value })
-  if (key === 'console') dropNativeOnSeriesS()
   const field = launchFields.find(f => f.key === key)
   const label = key === 'resolution' ? 'Resolution' : field?.label ?? key
   const choice = field?.choices?.find(([v]) => v === String(value))
@@ -4303,12 +4289,12 @@ let setupResults: Record<string, string> = {}
 let saveSources: SaveSource[] | null = null
 let savesExtra: string | null = null
 
-/** Mirrors `pcsetup::recommended_preset` (Rust): console and texture detail by VRAM. */
-function recommendedPreset(): { console: string; texture: string } | null {
+/** Mirrors `pcsetup::recommended_texture` (Rust): texture detail by VRAM. */
+function recommendedTexture(): string | null {
   const gb = (hardware?.vramBytes ?? 0) / 2 ** 30
   if (gb <= 0) return null
-  if (gb < 7) return { console: 'series-s', texture: '2 levels down' }
-  if (gb < 11) return { console: 'series-s', texture: 'default' }
+  if (gb < 7) return '2 levels down'
+  if (gb < 11) return '1 level down'
   return null
 }
 
@@ -4320,7 +4306,6 @@ async function refreshSetup(): Promise<void> {
     const [checks, saves] = await Promise.all([
       invoke<SetupCheck[]>('pc_checks', {
         config,
-        console: config.launch.console,
         texture: settingValue('texture_detail'),
       }),
       config.paths.dataDir
@@ -4353,17 +4338,10 @@ async function applySetupFix(id: string): Promise<boolean> {
   if (tab === 'Setup') renderPane()
   try {
     if (id === 'preset') {
-      const preset = recommendedPreset()
-      if (preset) {
-        if (config.launch.console !== preset.console) {
-          config.launch.console = preset.console
-          await saveConfig('Console: Series S')
-        }
-        dropNativeOnSeriesS()
-        if (preset.texture !== 'default' && settingValue('texture_detail') !== preset.texture) {
-          saveTitleSetting('texture_detail', preset.texture, 'Texture Detail')
-          await flushSettingWrites('Recommended settings')
-        }
+      const texture = recommendedTexture()
+      if (texture && settingValue('texture_detail') !== texture) {
+        saveTitleSetting('texture_detail', texture, 'Texture Detail')
+        await flushSettingWrites('Recommended settings')
       }
       setupResults[id] = 'Recommended settings applied.'
     } else if (id === 'driver') {
@@ -5689,7 +5667,7 @@ async function main(): Promise<void> {
   void refreshSettings()
   void refreshSessions()
   void invoke<Setup[]>('load_setups').then(all => {
-    setups = (all ?? []).map(setup => ({ ...setup, settings: offeredChoices(setup.settings) }))
+    setups = (all ?? []).map(({ launch: { [onlyConsole.key]: _, ...launch }, ...setup }) => ({ ...setup, launch, settings: offeredChoices(setup.settings) }))
   }).catch(error => setNotice(error, true))
   void refreshBindings()
   if (config.paths.larpExe) {
