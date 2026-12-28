@@ -26,6 +26,9 @@ use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
 
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use super::fast::Map;
 use super::files_card::{Card, Done, Job, Made, Tex, Upload, Worker};
 use super::files_tiles::{self as tiles, Key, Read, Rows};
@@ -34,8 +37,6 @@ use super::handles::{self, Content, CpuImage, HANDLE, Kind, Loaded, Range};
 /// Whether the engine has a handle where it had an address.
 pub(crate) use super::handles::is_handle;
 
-/// Frames after which no list reads a slot any more that belonged to a handle the engine gave up.
-const FRAMES: u64 = 6;
 /// Of the card's memory, what textures nobody shows leave to everybody else.
 const RESERVE: u64 = 1 << 30;
 /// The same if Windows does not say how much there is: bytes of such textures.
@@ -1369,7 +1370,7 @@ impl Files {
         let mut gone = Vec::new();
         {
             let mut books = self.books();
-            while books.leaving.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+            while books.leaving.front().is_some_and(|(since, _)| since + kept() <= now) {
                 gone.extend(books.leaving.pop_front().expect("just seen").1);
             }
         }

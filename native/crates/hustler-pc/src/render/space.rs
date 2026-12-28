@@ -47,6 +47,9 @@ use windows::core::{HSTRING, Interface};
 
 use super::cached::Cached;
 use super::card;
+#[cfg(test)]
+use super::ends::FRAMES;
+use super::ends::kept;
 use super::files;
 use super::mapper::{Mapper, Row};
 use super::slow::{self, On};
@@ -75,8 +78,6 @@ const SPARE: usize = 12;
 const SHOWS: usize = 4096;
 /// How much is taken at the most until two kinds of memory lie in a row.
 const TRIED: u64 = 3 << 30;
-/// Frames after which no list reads what was let go any more.
-const FRAMES: u64 = 6;
 /// In [`Part::shown_at`]: nobody needs the title's own memory there (any more).
 const LOOSE: u16 = 1 << 15;
 /// Likewise: nobody but those who had an address alone ([`Wants::Always`]). A buffer of the card's may take the place of either.
@@ -207,10 +208,10 @@ impl Leaving {
         self.since.remove(&granule);
     }
 
-    /// One that nobody has held for [`FRAMES`] frames.
+    /// One that nobody has held for [`kept`] frames.
     fn next(&mut self, now: u64) -> Option<u64> {
         while let Some(&(frame, granule)) = self.order.front()
-            && frame + FRAMES <= now
+            && frame + kept() <= now
         {
             self.order.pop_front();
             if self.since.get(&granule) == Some(&frame) {
@@ -1171,7 +1172,7 @@ impl Space {
         self.frame.load(Relaxed)
     }
 
-    /// A frame ended: memory nobody has held for [`FRAMES`] of them is free for others.
+    /// A frame ended: memory nobody has held for [`kept`] of them is free for others.
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         let mut b = self.lock();

@@ -5,7 +5,7 @@
 //! list, and one list may keep the card longer than six such frames. So a frame counts only once the card is through with what was begun some
 //! frames before it. Until then the one that is there goes on, however often the engine ends one, and nothing goes back.
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,21 @@ const BEHIND: usize = 3;
 /// After so long, and so many frames of the engine's, they count all the same: there is a list that does not end, and memory runs out.
 const LONGEST: Duration = Duration::from_secs(10);
 const MANY: u64 = 100;
+
+/// What nobody wants any more goes after so many frames that count.
+pub(super) const FRAMES: u64 = 6;
+
+/// The same as `LARP_PC_RENDER_KEEP=<frames>` has it, for all that goes that way: whether the card or the driver was still at something that went is seen
+/// by keeping everything longer.
+pub(super) fn kept() -> u64 {
+    static ASKED: OnceLock<u64> = OnceLock::new();
+    *ASKED.get_or_init(|| kept_for(std::env::var("LARP_PC_RENDER_KEEP").ok().as_deref()))
+}
+
+/// (Never shorter than it has to be. 0 is for the pipelines on disk alone, [`super::start`].)
+fn kept_for(asked: Option<&str>) -> u64 {
+    asked.and_then(|v| v.trim().parse().ok()).map_or(FRAMES, |n: u64| n.clamp(FRAMES, 10_000))
+}
 
 #[derive(Default)]
 struct Books {
@@ -93,6 +108,12 @@ mod tests {
             self.0.set(self.0.get() + Duration::from_millis(4));
             self.0.get()
         }
+    }
+
+    #[test]
+    fn everything_is_kept_longer_when_asked_and_never_shorter() {
+        let asked = [None, Some("0"), Some("3"), Some("60"), Some(" 600 "), Some("long"), Some("18446744073709551615")];
+        assert_eq!(asked.map(kept_for), [FRAMES, FRAMES, FRAMES, 60, 600, FRAMES, 10_000]);
     }
 
     #[test]
