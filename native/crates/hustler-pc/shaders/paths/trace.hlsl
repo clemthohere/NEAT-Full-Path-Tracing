@@ -5,7 +5,7 @@
 
 // (The sampler is written out as one the driver has a place for before all others, src/render/sampler_places.rs: it compiles that place into the program.)
 #define RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants=8,b0), " \
-    "UAV(u0), UAV(u1), UAV(u2), UAV(u3), SRV(t0), SRV(t1), SRV(t2), UAV(u4), SRV(t3), " \
+    "UAV(u0), SRV(t5), SRV(t6), UAV(u3), SRV(t0), SRV(t1), SRV(t2), SRV(t7), SRV(t3), SRV(t4, flags = DATA_VOLATILE), CBV(b1), " \
     "StaticSampler(s0,filter=FILTER_MIN_MAG_MIP_LINEAR,addressU=TEXTURE_ADDRESS_WRAP,addressV=TEXTURE_ADDRESS_WRAP,addressW=TEXTURE_ADDRESS_WRAP," \
     "mipLODBias=0,maxAnisotropy=1,comparisonFunc=COMPARISON_NEVER,borderColor=STATIC_BORDER_COLOR_TRANSPARENT_BLACK,minLOD=0,maxLOD=12)"
 
@@ -33,6 +33,7 @@ cbuffer Settings : register(b0)
 // What a scene can switch off, to compare ("PARTS" of render/paths.rs):
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
+#define TRIES(n) (((samples >> 17) & (n)) != 0u) // to measure one way of doing a thing against another ("path_order", paths.rs)
 #define SHADE (float((tune >> 8) & 31u) / 16.0)   // how much bounced light the shade outdoors gets, 1 as it is
 #define GLINTS (tune & 0x2000u)       // each pixel has the light of all spots its tile knows in its mirror by a formula ("glints")
 #define NARROW (float((tune >> 16) & 31u) / 16.0) // how much the title's own measure of narrow places counts, but on persons
@@ -40,7 +41,7 @@ cbuffer Settings : register(b0)
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
 #define COVER (tune & 0x200000u)      // under cover less light comes from around, by the title's own rule ("cover")
-#define TWICE (tune & 0x10000000u)    // to compare: what walls and streets send into the haze is ours near by too, where the title has it already ("oursInHaze")
+#define AIRED (tune & 0x10000000u)    // the title's haze lies on the ways of light, too ("aired")
 // (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
 // that light all but them.
 #define ALIKE ((tune & 0x9000000u) == 0x9000000u)
@@ -60,12 +61,14 @@ cbuffer Settings : register(b0)
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
 RWByteAddressBuffer worldBytes : register(u0);
+ByteAddressBuffer seenBytes : register(t4); // the same buffer, for what the program at work only reads
 #include "bounds.hlsli"
 #include "mist.hlsli"
-RWByteAddressBuffer instances : register(u1);
-RWByteAddressBuffer triangles : register(u2);
+#include "air.hlsli"
+ByteAddressBuffer instances : register(t5);
+ByteAddressBuffer triangles : register(t6);
 RWByteAddressBuffer dump : register(u3);
-RWByteAddressBuffer instances1 : register(u4);
+ByteAddressBuffer instances1 : register(t7);
 RaytracingAccelerationStructure scene : register(t0);  // what is far, made simply ("farFrom")
 RaytracingAccelerationStructure scene1 : register(t2); // all that is near, if there is one
 RaytracingAccelerationStructure ofLamps : register(t3); // what the title's own rays to its lamps go through
@@ -77,6 +80,7 @@ static uint gTick, gRecordView, gRecordShift;
 static uint2 gFull;
 static Camera gCam;
 void materialHeader(uint4 lists, uint4 looks, uint listed);
+void materialFacts();
 // The title's tables hold numbers of its views. In the frames after a jump of the camera a thing's number and the table
 // that says what it is made of may be of different frames, and then such a number is any word: what is read by one is
 // looked at first (render/views.rs, `kinds`: above 8 bits what it is, below how far behind 16 bytes a buffer's begin).
@@ -157,6 +161,14 @@ Camera seenFrom(uint a)
     c.y = asfloat(v1.xyz); c.z = asfloat(v2.xyz); c.position = asfloat(v3.xyz);
     return c;
 }
+// (The same out of the constants.)
+Camera factCamera(uint a)
+{
+    Camera c;
+    c.x = asfloat(facts.Load3(a)); c.exposure = asfloat(facts.Load(a + 12u));
+    c.y = asfloat(facts.Load3(a + 16u)); c.z = asfloat(facts.Load3(a + 32u)); c.position = asfloat(facts.Load3(a + 48u));
+    return c;
+}
 Camera camera(uint parity) { return seenFrom(OFF_CAM + (parity & 1u) * 96u); }
 Camera eitherOf(bool first, Camera a, Camera b)
 {
@@ -171,20 +183,28 @@ static float gReach; // how far from the camera the near structure holds all the
 // taken over later, by its probes: until then the last frame's do.)
 void sunsRecords()
 {
-    if (world.Load(OFF_SILH + 16u) != gTick) return;
-    uint2 r = world.Load2(776);
+    if (facts.Load(OFF_SILH + 16u) != gTick) return;
+    uint2 r = facts.Load2(776);
     gRecordView = r.x; gRecordShift = r.y;
 }
-// (Every program begins with this, for every pixel. The card waits for its memory longer than it takes to work out much: so a program asks for all it will need
-// of a thing at once, whether it turns out to need it or not, and not for each word behind the last one's "if". "&&", "||" and "?" are such ifs too.)
+// (Every program begins with this, for every pixel: with FACTS it is there, made once for all of them by "tellFacts". For what is not: the card waits for its
+// memory longer than it takes to work out much, so a program asks for all it will need of a thing at once, whether it turns out to need it or not, and not for
+// each word behind the last one's "if". "&&", "||" and "?" are such ifs too.)
 void header()
 {
-    uint4 first = world.Load4(0);
-    uint2 full = world.Load2(16);
-    uint3 r = world.Load3(32);
-    uint4 lists = world.Load4(944), looks = world.Load4(960);
-    uint listed = world.Load(976);
-    float level = asfloat(world.Load(124));
+#ifdef FACTS
+    gTick = facts.Load(0); gFull = facts.Load2(16);
+    gLevel = asfloat(facts.Load(FACT_HEAD)); gReach = asfloat(facts.Load(FACT_HEAD + 4u));
+    materialFacts();
+    gRecordView = facts.Load(FACT_HEAD + 48u); gRecordShift = facts.Load(FACT_HEAD + 52u);
+    gCam = factCamera(FACT_CAM); gOld = factCamera(FACT_OLD);
+#else
+    uint4 first = facts.Load4(0);
+    uint2 full = facts.Load2(16);
+    uint3 r = facts.Load3(32);
+    uint4 lists = facts.Load4(944), looks = facts.Load4(960);
+    uint listed = facts.Load(976);
+    float level = asfloat(facts.Load(124));
     Camera even_ = camera(0u), odd = camera(1u);
     gTick = first.x; gReach = asfloat(first.z);
     gFull = full;
@@ -205,8 +225,9 @@ void header()
 #endif
         // What the title's sun pass noted in this frame; at night there is none, and
         // what it noted last may be long gone: the last frame's own does then.
-        if (world.Load(40) != gTick) sunsRecords();
+        if (facts.Load(40) != gTick) sunsRecords();
     }
+#endif
 }
 float3 viewRay(uint2 full)
 {
@@ -607,7 +628,7 @@ bool inShell(bool front, float t, uint record) { return t < SHELL && fromBehind(
 #define SUN_SEES 0xA0u
 #define LAMP_SEES 0xC0u
 float silhouette(uint instance, float3 p);
-bool pictures() { uint4 v = world.Load4(OFF_SILH); uint when = world.Load(OFF_SILH + 16u); return v.x != 0u && v.z != 0u && gTick - when <= 2u && !AGED; }
+bool pictures() { uint4 v = facts.Load4(OFF_SILH); uint when = facts.Load(OFF_SILH + 16u); return v.x != 0u && v.z != 0u && gTick - when <= 2u && !AGED; }
 bool stops(uint record, uint prim, float2 bary, uint instance, float3 p)
 {
     Thing t = thingOf(record);
@@ -707,14 +728,14 @@ bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? SUN_SEES
 // cast no shadow then. How wide it gets is the title's ("sunRecords").
 float sunDisc(float through)
 {
-    float2 wide = asfloat(world.Load2(928));
+    float2 wide = asfloat(facts.Load2(928));
     return sqrt(SUN_DISC * SUN_DISC + max(wide.y - wide.x, 0.0) * saturate(1.0 - through));
 }
 float3 inSun(float3 s)
 {
     float3 side = normalize(cross(abs(s.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), s)), up = cross(s, side);
     float2 u = rnd2();
-    float r = sunDisc(asfloat(world.Load(380))) * sqrt(u.x), a = 6.2831853 * u.y;
+    float r = sunDisc(asfloat(facts.Load(380))) * sqrt(u.x), a = 6.2831853 * u.y;
     return normalize(s + side * (r * cos(a)) + up * (r * sin(a)));
 }
 static bool gMirrored = false; // whether the place is seen in a mirror
@@ -886,6 +907,7 @@ float3 glow(Hit h, float3 d)
     return 0.0; // left to "shadeHeavy"
 #else
     uint number = recordWord(h.record, 0) >> 22;
+    if (!gKnown && number == 158u) return asfloat(uint3(recordWord(h.record, 28), recordWord(h.record, 32), recordWord(h.record, 36)));
     int row = gKnown ? glowRow(number) : -1;
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
@@ -938,10 +960,16 @@ Lamp lampWhole(uint i)
     uint at = OFF_LAMP + i * LAMP_SIZE;
     uint3 rgb = world.Load3(at + 16u), side = world.Load3(at + 80u);
     uint r2 = world.Load(at + 44u);
-    uint4 e = world.Load4(at + 48u), g = world.Load4(at + 64u), beam = world.Load4(OFF_BEAM + i * 32u), looks = world.Load4(OFF_CLIP + i * 256u + 192u);
+    uint4 e = world.Load4(at + 48u), g = world.Load4(at + 64u);
+#ifndef SORTED // (those load what the beam takes where it is asked for: "beam", "doors")
+    uint4 beam = world.Load4(OFF_BEAM + i * 32u), looks = world.Load4(OFF_CLIP + i * 256u + 192u);
     uint2 beam1 = world.Load2(OFF_BEAM + i * 32u + 16u);
+#endif
     Lamp o = lampOf(i);
-    o.rgb = asfloat(rgb); o.side = asfloat(side); o.r2 = asfloat(r2); o.e = e; o.g = g; o.beam = beam; o.looks = looks; o.beam1 = beam1;
+    o.rgb = asfloat(rgb); o.side = asfloat(side); o.r2 = asfloat(r2); o.e = e; o.g = g;
+#ifndef SORTED
+    o.beam = beam; o.looks = looks; o.beam1 = beam1;
+#endif
     return o;
 }
 float gapOf(Lamp o, float3 l)
@@ -961,9 +989,14 @@ uint lampHere(uint4 low, uint4 high, uint j)
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
 {
+#ifdef FACTS
+    gCount = facts.Load(FACT_LAMPS); gFarN = facts.Load(FACT_LAMPS + 4u);
+    gLampMove = asfloat(facts.Load3(FACT_LAMPS + 16u));
+#else
     uint2 v = world.Load2(OFF_READY + 16384u);
     gCount = v.x; gFarN = v.y;
-    gLampMove = asfloat(world.Load3(80)) - gCam.position;
+    gLampMove = asfloat(facts.Load3(80)) - gCam.position;
+#endif
 }
 // A lit poster, a shop's window ("lent"): the title has them shine by a lamp that stands up to a metre behind them, and has it throw no shadow at all. To ours the poster
 // and its box were in its way, and who waits beside it stood in the dark. How far before a lamp the farthest such pane is, along its axis: what glows itself and turns its back
@@ -1000,7 +1033,7 @@ void ready(uint lane : SV_GroupIndex)
     [unroll] for (uint none = 0u; none < 4u; none++) world.Store(OFF_SLOT + (lane + 64u * none) * 4u, 0xffffffffu);
     AllMemoryBarrierWithGroupSync();
     // (What is made ready for glass and water, and then for the light of the same frame, is one copy of the title's lamps: "lent" does for both.)
-    uint known = min(world.Load(76), 256u), copy = world.Load(OFF_GRID_OF);
+    uint known = min(facts.Load(76), 256u), copy = world.Load(OFF_GRID_OF);
     bool had = world.Load(OFF_READY + 16392u) == copy;
     [loop] for (uint k = 0; k < 4; k++)
     {
@@ -1025,6 +1058,39 @@ void ready(uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u) world.Store4(OFF_READY + 16384u, uint4(known, gsFarSoFar, copy, had ? 1u : 0u));
 }
+#ifndef FACTS
+// Behind "settings" and "ready": what is the same for all pixels of the frame, for all programs that come ("facts.hlsli"). "dump" is that buffer here.
+void factsOf(uint to, uint from, uint rows) { [unroll] for (uint i = 0u; i < rows; i++) dump.Store4(to + i * 16u, world.Load4(from + i * 16u)); }
+void factsFrom(uint to, Camera c)
+{
+    float3 yz = cross(c.y, c.z), zx = cross(c.z, c.x), xy = cross(c.x, c.y);
+    float det = 1.0 / dot(c.x, yz);
+    dump.Store4(to, asuint(float4(c.x, c.exposure))); dump.Store4(to + 16u, asuint(float4(c.y, 0.0)));
+    dump.Store4(to + 32u, asuint(float4(c.z, 0.0))); dump.Store4(to + 48u, asuint(float4(c.position, 0.0)));
+    dump.Store4(to + 64u, asuint(float4(yz * det, 0.0))); dump.Store4(to + 80u, asuint(float4(zx * det, 0.0))); dump.Store4(to + 96u, asuint(float4(xy * det, 0.0)));
+}
+_Static_assert(FACT_ROWS * 16u <= 17408u, "FACTS of src/render/paths/passes.rs");
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void tellFacts(uint lane : SV_GroupIndex)
+{
+    [loop] for (uint i = lane * 16u; i < FACT_SAME / 16u; i += 64u * 16u) factsOf(i * 16u, i * 16u, 16u);
+    DeviceMemoryBarrierWithGroupSync();
+    if (lane != 0u) return;
+    header(); loadLamps();
+    // (Lists that the title may have thrown away since are none: "noted".)
+    static const uint lists[] = { OFF_WORN, OFF_WORN + 8u, OFF_WORN + 16u, OFF_WORN + 32u, OFF_WORN + 40u, OFF_PATH + 484u, OFF_PATH + 568u };
+    [unroll] for (uint l = 0u; l < 7u; l++) dump.Store2(lists[l], noted(lists[l]));
+    factsOf(FACT_THEIRS, OFF_THEIRS, 6u); factsOf(FACT_SHOWN, OFF_SHOWN, 6u); factsOf(FACT_AIR, OFF_AIR, 1u); factsOf(FACT_SUNS, OFF_SUNS, 1u);
+    factsOf(FACT_SPOTS, OFF_SPOTS, 1u); factsOf(FACT_MIST, OFF_MIST, 1u); factsOf(FACT_LEAVES, OFF_LEAVES, 1u); factsOf(FACT_PURE, OFF_PURE + 192u, 1u);
+    dump.Store4(FACT_HEAD, uint4(asuint(gLevel), asuint(gReach), gKnown ? 1u : 0u, 0u));
+    dump.Store4(FACT_HEAD + 16u, gLists); dump.Store4(FACT_HEAD + 32u, gLooks);
+    dump.Store4(FACT_HEAD + 48u, uint4(gRecordView, gRecordShift, gListed, 0u));
+    factsFrom(FACT_CAM, gCam); factsFrom(FACT_OLD, gOld);
+    dump.Store4(FACT_LAMPS, uint4(gCount, gFarN, 0u, 0u)); dump.Store4(FACT_LAMPS + 16u, asuint(float4(gLampMove, 0.0)));
+    tellWrong();
+}
+#endif
 // How far before each of the lamps the pane it is lent to is: the ways of one lamp beside each other, five lamps a group. (One after another, in "ready",
 // they took four tenths of a millisecond in a street with a few such lamps, and that twice a frame: hundreds of rays, each waiting for the last.)
 groupshared uint gsLent[5], gsPane[5];
@@ -1037,10 +1103,10 @@ void lent(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     uint2 has = world.Load2(OFF_READY + 16392u);
     // (Those alone that the title marks as throwing no shadow.)
-    [branch] if (!has.y && i < min(world.Load(76), 256u) && (lampHeld(i) & 0x20000u) && (world.Load(a + 28u) & 1u))
+    [branch] if (!has.y && i < min(facts.Load(76), 256u) && (lampHeld(i) & 0x20000u) && (world.Load(a + 28u) & 1u))
     {
         header();
-        float3 from = asfloat(world.Load3(a)) + asfloat(world.Load3(80)) - gCam.position;
+        float3 from = asfloat(world.Load3(a)) + asfloat(facts.Load3(80)) - gCam.position;
         float found = lentBy(lane % LENT_WAYS, from, asfloat(world.Load3(a + 32u)), world.Load(a + 28u), world.Load(a + 56u));
         if (found > 0.0) { InterlockedAdd(gsLent[which], 1u); InterlockedMax(gsPane[which], uint((found + 0.02) * 1000.0)); }
     }
@@ -1073,6 +1139,18 @@ float clipped(Lamp o, float3 p)
     if ((c & 511u) == 0u) return 1.0;
     float3 v = p - o.at;
     float open = 1.0;
+#ifdef SORTED
+    // (Two planes at once: these programs hold more than the card has room for anyway, and here they held the most.)
+    [loop] for (uint k = 0; k < many; k += 2u)
+    {
+        uint at = OFF_CLIP + o.i * 256u + 16u + k * 16u;
+        float4 a = asfloat(world.Load4(at)), b = asfloat(world.Load4(at + 16u));
+        float2 x = saturate(float2(dot(v, a.xyz) + a.w, dot(v, b.xyz) + b.w));
+        x = select(k + uint2(0u, 1u) < many, x, 1.0);
+        x *= x;
+        open *= x.x * x.y;
+    }
+#else
     // (Four planes at once.)
     [loop] for (uint k = 0; k < many; k += 4u)
     {
@@ -1083,6 +1161,7 @@ float clipped(Lamp o, float3 p)
         x *= x;
         open *= x.x * x.y * (x.z * x.w);
     }
+#endif
     return (c & 256u) ? 1.0 - open : open;
 }
 // A flat lamp's four doors: from its edges the light opens by their angle.
@@ -1100,7 +1179,12 @@ float doors(uint i, float3 v, float3 axis)
     uint a = OFF_LAMP + i * LAMP_SIZE;
     return doors(asfloat(world.Load3(a + 80u)), world.Load(a + 64u), world.Load(a + 56u), world.Load(OFF_BEAM + i * 32u + 16u), v, axis);
 }
-float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v, o.axis); } // (of "lampWhole")
+// (Of "lampWhole".)
+#ifdef SORTED
+float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, world.Load(OFF_BEAM + o.i * 32u + 16u), v, o.axis); }
+#else
+float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v, o.axis); }
+#endif
 float share(Lamp o) { return f16tof32(o.clip >> 16); }
 float share(uint i) { return f16tof32(lampClip(i) >> 16); }
 // Cheap bound used only to choose; the chosen light is evaluated in full.
@@ -1146,14 +1230,22 @@ float3 guesses(Lamp o, float3 p, float3 n, float3 m, float3 c)
 float3 beam(Lamp o, float3 v, float3 l, float d2)
 {
     uint type = o.type;
+#ifdef SORTED
+    uint4 b = world.Load4(OFF_BEAM + o.i * 32u);
+#else
     uint4 b = o.beam;
+#endif
     if (b.x == 0u || type == 3u) return 1.0;
     float3 axis = o.axis, side = o.side, across = cross(axis, side), t;
     uint slot = min(b.x, NOTHING);
     if (!(type == 1u ? isFlat(slot, IS_LAMP) : isRound(slot, IS_LAMP))) return 1.0;
     if (type == 1u)
     {
+#ifdef SORTED
+        uint2 w = world.Load2(OFF_BEAM + o.i * 32u + 16u);
+#else
         uint2 w = o.beam1;
+#endif
         float along = dot(axis, v), scale = 0.5 * f16tof32(w.x & 65535u) / max(f16tof32(w.x >> 16), 1e-6);
         if (!(along < -1e-5)) return 0.0;
         float2 uv = scale * float2(f16tof32(w.y & 65535u) * dot(across, v), -f16tof32(w.y >> 16) * dot(side, v)) / along + 0.5;
@@ -1233,8 +1325,8 @@ float3 lampLight(uint i, float3 p, float3 n, out float3 l, out float distance) {
 // have it; p from the camera the lamps were copied with.
 float cloudAt(float3 p)
 {
-    uint3 k = world.Load3(368);
-    float4 x = asfloat(world.Load4(320)), y = asfloat(world.Load4(336)), w = asfloat(world.Load4(352)), q = float4(p, 1.0);
+    uint3 k = facts.Load3(368);
+    float4 x = asfloat(facts.Load4(320)), y = asfloat(facts.Load4(336)), w = asfloat(facts.Load4(352)), q = float4(p, 1.0);
     if (k.z == 0u) return 1.0;
     float2 uv = float2(dot(x, q), dot(y, q));
     float cz = dot(w, q), edge = 1.0;
@@ -1409,11 +1501,12 @@ float3 ownLights(float3 place, float3 n, float near, float3 all_)
         Lamp o = lampOf(lampHere(low, high, j));
         float3 to = lampNear(o, place) - place, l;
         if (!(dot(to, to) < LENS_NEAR * LENS_NEAR) || !(dot(to, n) > 0.0)) continue;
+        float part = share(o) * ownLight(o, place), away;
+        if (!(part > 0.0)) continue;
         gNear = near;
-        float away;
-        float3 its = lampLight(o.i, place, n, l, away) * share(o);
+        float3 its = lampLight(o.i, place, n, l, away) * part;
         gNear = 0.0;
-        if (all(isfinite(its))) v += its * ownLight(o, place);
+        if (all(isfinite(its))) v += its;
     }
     return min(v, all_);
 }
@@ -1426,7 +1519,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     gClose = 1e-4; gNear = near + (gMirrored ? 1e-4 : 0.01);
     // Of many lamps some, each time others.
     uint count = min(gFarN, 256u), cell = gridAt(p);
-    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u), sun = world.Load4(48); // (outside of the blocks that is no lamp's, and not asked)
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u), sun = facts.Load4(48); // (outside of the blocks that is no lamp's, and not asked)
     float many = 1.0;
     if (cell)
     {
@@ -1440,7 +1533,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float c = dot(n, s);
     if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
     {
-        float3 v = asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80)))) * panes();
+        float3 v = asfloat(facts.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(facts.Load3(80)))) * panes();
         e += v;
         if (gShine > 0.0 && !gSunApart) gGlints += v * glint(n, s, 0.0);
         gLit |= 1u;
@@ -1473,12 +1566,12 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     [loop] for (t = 0u; t < min(turns, MOST); t++)
     {
         if (pick[t] == 0xffffffffu) continue;
-        float3 l; float dist;
+        float3 l; float dist, left = 1.0 - ownLight(lampOf(pick[t]), p); // (before the whole of it is loaded)
         Lamp lamp = lampWhole(pick[t]);
         float3 v = lampLight(lamp, p, n, l, dist) * (share(lamp) * total * stands[t] / (chosen[t] * float(turns)));
         gLit |= 4u;
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
-        v *= 1.0 - ownLight(lamp, p);
+        v *= left;
         if (gOtherSide && ownGlass(lamp, dist, l)) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
@@ -1546,18 +1639,50 @@ float3 skyLight(float3 d)
     float3 v = unpackHalf4(world.Load2(OFF_SKY + (q.y * SKY_N + q.x) * 8u)).rgb;
     return d.z >= 0.0 ? v : v * 0.35;
 }
+// How much of its sky the title takes at a place near the camera.
+float skyNear(float3 o)
+{
+    uint2 said = facts.Load2(OFF_THEIRS);
+    float2 near_ = asfloat(facts.Load2(OFF_THEIRS + 64u));
+    if (!AIRED || said.y != 1u || gTick - said.x > 8u || !(near_.y > 0.0)) return 1.0;
+    return lerp(near_.x, 1.0, saturate(length(o) / near_.y));
+}
+// What haze the title lays on a way of light of "away" metres from o (from the camera), or to the sky ("up"), by its own rule ("theirHaze", theirs.hlsl): what is
+// left of the light from its end, and what the haze sends on of its own. In fog most of the sun's light comes from there, from a wide glow around it, and in rain walls get
+// little from low down, where the sky's picture, which has no haze in it, is several times as light as what is seen. "open": how much the place is outdoors: its haze is
+// that of the open air, and for a way within a room there is none.
+void airOn(float3 o, float3 d, float away, bool up, float open, out float3 left, out float3 own)
+{
+    left = 1.0; own = 0.0;
+    if (!AIRED || !airThere(gTick)) return;
+    float4 counts_ = asfloat(facts.Load4(OFF_THEIRS + 48u));
+    float much = saturate((up ? asfloat(facts.Load(OFF_THEIRS + 40u)) : away) * counts_.x + counts_.y) * saturate(length(o) * counts_.z + counts_.w);
+    if (!up) much *= max(open, smoothstep(40.0, 120.0, away));
+    if (!(much > 0.0)) return;
+    airWay(o + gCam.position, d, away, up, left, own);
+    left = lerp(1.0, left, much); own *= much;
+}
+// The light at a place that looks along such a way. "away": 5000 is nothing at all, more the sky.
+float3 aired(float3 o, float3 d, float away, float3 light, float open)
+{
+    if (away == 5000.0) return light;
+    float3 left, own;
+    airOn(o, d, away, away > 5000.0, open, left, own);
+    if (away > 5000.0) light *= skyNear(o);
+    return light * left + own;
+}
 // What the title leaves of the light from around at a pixel's place ("noteCover", gather.hlsl): its last gather takes it off all of that, but not off what is mirrored
 // nor off its lamps. ("at": in the world. The numbers are of the frame the tick had just before this one.)
 float3 cover(uint2 id, float3 at, float z)
 {
-    uint4 its = world.Load4(OFF_COVER);
+    uint4 its = facts.Load4(OFF_COVER);
     uint high = viewOf(its.y), mask = viewOf(its.z), marks = viewOf(its.w);
     if (!COVER || gTick - its.x > 2u || !(flatBy(high, kindOf(high), IS_ROW) && flatBy(mask, kindOf(mask), IS_ROW) && flatBy(marks, kindOf(marks), IS_ROW))) return 1.0;
     Texture2D<float4> heights = ResourceDescriptorHeap[high], covered = ResourceDescriptorHeap[mask];
     Texture2D<uint2> marked = ResourceDescriptorHeap[marks];
-    float4 rule = asfloat(world.Load4(OFF_COVER + 16u)), far_ = asfloat(world.Load4(OFF_COVER + 32u)), to = asfloat(world.Load4(OFF_COVER + 64u));
-    float3 near_ = asfloat(world.Load3(OFF_COVER + 48u));
-    float2 uv = saturate(at.xy * to.xy + to.zw), ground = asfloat(world.Load2(OFF_COVER + 80u));
+    float4 rule = asfloat(facts.Load4(OFF_COVER + 16u)), far_ = asfloat(facts.Load4(OFF_COVER + 32u)), to = asfloat(facts.Load4(OFF_COVER + 64u));
+    float3 near_ = asfloat(facts.Load3(OFF_COVER + 48u));
+    float2 uv = saturate(at.xy * to.xy + to.zw), ground = asfloat(facts.Load2(OFF_COVER + 80u));
     float there = covered.SampleLevel(wrapLinear, uv, 0.0).x, above = at.z - lerp(ground.x, ground.y, heights.SampleLevel(wrapLinear, uv, 0.0).x) - far_.w;
     float open_ = saturate(above / rule.z - there), strong = saturate(there * rule.w);
     float near = saturate(1.0 - float((marked.Load(int3(id, 0)).y >> 3) & 1u) - saturate(z * rule.x + rule.y));
@@ -1569,7 +1694,7 @@ float3 cover(uint2 id, float3 at, float z)
 // Whether the finer grid of the haze's light stays where it is in this frame ("mist"): half a cell is what it may be off, for what lies some metres away.
 void mistKept()
 {
-    uint4 had = world.Load4(OFF_MIST);
+    uint4 had = facts.Load4(OFF_MIST);
     uint side = had.y & 1u, how = MIST_STAYS;
     MistCamera is = mistPictures(gTick), was = mistFrom(mistCameraAt(side));
     float turned = max(length(is.x - was.x) / length(is.x), max(length(is.y - was.y) / length(is.y), length(is.z - was.z) / length(is.z)));
@@ -1611,12 +1736,12 @@ void settings()
     world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS) | world.Load(OFF_SPOTS + 4u) << 16); // (for the log)
     world.Store4(OFF_SPOTS, uint4(0u, 0u, world.Load2(OFF_SPOTS)));
     world.Store2(OFF_SUNS, uint2(0u, world.Load(OFF_SUNS)));
-    world.Store(OFF_CNT + 40u, world.Load(OFF_SUNS + 4u)); // (for the log)
+    world.Store(OFF_CNT + 40u, facts.Load(OFF_SUNS + 4u)); // (for the log)
     world.Store(OFF_SHOWN + 92u, 0u); // ("shownOf")
     // How much of the light around changed since the last frame, lamps that
     // blink or a sun that jumps, decides how long light may be remembered.
     uint2 lamps = world.Load2(984);
-    float change = lamps.y > 0u ? float(lamps.x) / float(lamps.y) : 0.0, before = asfloat(world.Load(992));
+    float change = lamps.y > 0u ? float(lamps.x) / float(lamps.y) : 0.0, before = asfloat(facts.Load(992));
     // One near lamp that never stops flickering is no reason to forget all the
     // light there is, frame after frame: what counts is more change than usual.
     // Around the lamp itself each cell sees for itself that its light changed.
@@ -1624,8 +1749,8 @@ void settings()
     if (!(usual >= 0.0) || usual > 1.0) usual = 0.0;
     world.Store(OFF_CACHE + 64u, asuint(lerp(usual, change, 1.0 / 24.0)));
     change = max(change - 1.5 * usual, 0.0);
-    uint4 sun = world.Load4(48), old = world.Load4(OFF_CACHE + 32u);
-    float3 rgb = sun.w ? asfloat(world.Load3(64)) : 0.0, was = old.w ? asfloat(world.Load3(OFF_CACHE + 48u)) : 0.0;
+    uint4 sun = facts.Load4(48), old = world.Load4(OFF_CACHE + 32u);
+    float3 rgb = sun.w ? asfloat(facts.Load3(64)) : 0.0, was = old.w ? asfloat(world.Load3(OFF_CACHE + 48u)) : 0.0;
     float most = lum(max(rgb, was)), jump = most > 0.0 ? lum(abs(rgb - was)) / most : 0.0;
     if (sun.w && old.w) jump = max(jump, 8.0 * distance(asfloat(sun.xyz), asfloat(old.xyz)));
     if (jump > 0.05) change = max(change, saturate(jump));
@@ -1651,7 +1776,7 @@ void settings()
 // picture as the sun sees it. Below 0: not known.
 float silhouette(uint instance, float3 p)
 {
-    uint4 v = world.Load4(OFF_SILH);
+    uint4 v = facts.Load4(OFF_SILH);
     if (!pictures() || !all(stand4(v.xzxz, gTick))) return -1.0;
     ByteAddressBuffer sorts = ResourceDescriptorHeap[v.x], rows = ResourceDescriptorHeap[v.z];
     uint sort = ((instance >> 10) & 8191u) * 68u + v.y;
@@ -1866,10 +1991,10 @@ bool unpackOuter(uint v, out Outer o)
 [numthreads(8, 8, 1)]
 void sunKept(uint3 id : SV_DispatchThreadID)
 {
-    uint2 size = world.Load2(800);
+    uint2 size = facts.Load2(800);
     if (any(id.xy >= size) || size.x * size.y > PIXELS) return;
     if (all(id.xy == 0u)) MARK(2u)
-    RWTexture2D<float4> shade = ResourceDescriptorHeap[world.Load(872)];
+    RWTexture2D<float4> shade = ResourceDescriptorHeap[facts.Load(872)];
     world.Store(OFF_SUN + (id.y * size.x + id.x) * 4u, uint(round(saturate(shade[id.xy].x) * 255.0)));
 }
 
@@ -1882,14 +2007,14 @@ void notes()
     [loop] for (uint j = 0; j < 72u; j++) dump.Store4(1024u + j * 16u, world.Load4(OFF_PATH + j * 16u));
     dump.Store4(2176u, world.Load4(OFF_CACHE));
     // What the air takes on a level way over 128 m and 1024 m, and how light the haze itself is.
-    dump.Store4(2192u, uint4(world.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), world.Load(OFF_AIR + 4u)));
+    dump.Store4(2192u, uint4(facts.Load(OFF_AIR), world.Load2(airAt(1u, 8u)), facts.Load(OFF_AIR + 4u)));
     // (With it, so many metres before the camera the title has rays of its own for the light in the haze: "oursInHaze".)
     float2 theirs = asfloat(world.Load2(OFF_FOG + 16u));
-    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), world.Load(OFF_AIR + 12u), asuint(all(theirs > 0.0) ? (exp2(0.95 / theirs.x) - 1.0) / theirs.y : 0.0)));
+    dump.Store4(2208u, uint4(world.Load2(airAt(1u, 14u)), facts.Load(OFF_AIR + 12u), asuint(all(theirs > 0.0) ? (exp2(0.95 / theirs.x) - 1.0) / theirs.y : 0.0)));
     // The numbers of the title's views it goes by, those of its own words among them.
-    dump.Store4(2224u, uint4(world.Load(OFF_MOVES), world.Load(OFF_MOVES + 8u), world.Load(OFF_MOVES + 20u), world.Load(OFF_SILH + 16u)));
-    dump.Store4(2240u, uint4(world.Load(OFF_WORN), world.Load(OFF_WORN + 8u), world.Load(OFF_WORN + 16u), world.Load(OFF_WORN + 32u)));
-    dump.Store4(2256u, uint4(world.Load(OFF_WORN + 40u), world.Load(OFF_WORN + 48u), world.Load(OFF_SILH), world.Load(OFF_SILH + 8u)));
+    dump.Store4(2224u, uint4(facts.Load(OFF_MOVES), facts.Load(OFF_MOVES + 8u), facts.Load(OFF_MOVES + 20u), facts.Load(OFF_SILH + 16u)));
+    dump.Store4(2240u, uint4(facts.Load(OFF_WORN), facts.Load(OFF_WORN + 8u), facts.Load(OFF_WORN + 16u), facts.Load(OFF_WORN + 32u)));
+    dump.Store4(2256u, uint4(facts.Load(OFF_WORN + 40u), facts.Load(OFF_WORN + 48u), facts.Load(OFF_SILH), facts.Load(OFF_SILH + 8u)));
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
     // What lets light through, of those that are known (24 of them): the material and how much.
@@ -1904,11 +2029,20 @@ void notes()
     [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store4(OFF_AMISS + m * 16u, 0u); }
     [loop] for (uint b = 0; b < BARE_N * 4u; b++) { dump.Store4(3648u + b * 16u, world.Load4(OFF_BARE + b * 16u)); world.Store4(OFF_BARE + b * 16u, 0u); }
     [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }
-    world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));
+    world.Store(OFF_PURE + 204u, max(facts.Load(0), 1u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     [loop] for (uint t = 0; t < 2u * SAID_N + 14u; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
     [loop] for (uint n = 0; n < 2u * GLOWN_N; n++) { dump.Store4(5120u + PARTS * PART_SIZE + n * 16u, world.Load4(OFF_GLOWN + n * 16u)); world.Store4(OFF_GLOWN + n * 16u, 0u); }
+    uint haze = 5120u + PARTS * PART_SIZE + (2u * GLOWN_N + 2u * SAID_N + 14u) * 16u;
+    [loop] for (uint z = 0; z < 12u; z++) dump.Store4(haze + z * 16u, world.Load4(OFF_THEIRS + z * 16u));
+    header();
+    [loop] for (uint y = 0; y < 4u; y++)
+    {
+        float3 o = float3(0.0, y < 2u ? 10.0 : 60.0, 0.0), way = (y & 1u) ? float3(0.0, 0.0, 1.0) : normalize(float3(0.0, 1.0, 0.05)), left, own;
+        airOn(o, way, 10000.0, true, 1.0, left, own);
+        dump.Store4(haze + (12u + y) * 16u, asuint(float4(lum(left), lum(own), lum(skyLight(way)), skyNear(o))));
+    }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
     [loop] for (uint q = 0; q < PARTS * PART_SIZE / 4u; q += 4u) { dump.Store4(5120u + q * 4u, world.Load4(OFF_PARTS + q * 4u)); world.Store4(OFF_PARTS + q * 4u, 0u); }
