@@ -42,7 +42,8 @@ On an RTX 5080 Laptop at 4K output with DLSS Performance, `normal` path tracing 
 - **Local light shadow casting (even with path tracing off):** Practical lamps that omit shadow maps in the stock engine cast shadows against walls and pillars (excluding vehicle headlights).
 - **Spatially stabilized rough reflections:** Neighbor-aware reflection filtering eliminates specular fireflies and shimmer on rough walls and floors.
 - **Dynamic weather & wet-surface response:** Rain renders under natural overcast daylight, dynamically wets ground roughness, and forms reflective puddles that persist across graphics setting changes.
-- **Smooth frame pacing & SSD-friendly caching:** Pipeline State Objects (PSOs) are precompiled ahead of play and deduplicated on disk, engine threads are scheduled across CPU cores by workload, growing cache files pre-allocate in large chunks, and stale GPU driver shader caches are pruned automatically.
+- **Smooth frame pacing:** Pipeline State Objects (PSOs) are precompiled ahead of play to minimize shader-compilation stutter, and engine threads are scheduled across CPU cores by workload.
+- **Gentle on SSDs and HDDs:** Identical compiled PSOs are deduplicated and written once, growing cache files pre-allocate in large contiguous chunks to reduce SSD write amplification and HDD fragmentation, superseded Windows/driver shader caches are pruned automatically, lowered texture-cache caps reclaim space on next launch, and session logs stay bounded.
 - **PC display & input features:** DLSS Super Resolution, NVIDIA Reflex, optional Frame Generation (DLSS FG / XeSS FG — disabled in all benchmarks below), HDR tone mapping, anisotropic filtering, configurable mip bias, full mouse/keyboard and gamepad support, and an instant **first-person camera toggle (F7)**.
 
 ---
@@ -83,6 +84,7 @@ On an RTX 5080 Laptop at 4K output with DLSS Performance, `normal` path tracing 
 | Dynamic TLAS ray-tracing instance budget | 384 (1,024 at max RT quality) | 1,024 |
 | Unshadowed local lights (path tracing off) | Bleed through walls and pillars | Cast shadows (excluding vehicle headlights) |
 | Dynamic rain & wet surfaces | Off unless forced | Enabled, with wet roughness and puddles |
+| Storage wear (SSD & HDD) | Standard unpruned caches | Deduplicated PSOs, chunked pre-allocation, auto-pruned stale caches & bounded logs |
 
 *\*Reflex numbers are single runs on 26 December test builds; the first two still used Hustler's wait.*
 
