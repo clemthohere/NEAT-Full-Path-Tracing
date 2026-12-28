@@ -270,7 +270,8 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // What glows ("signs", signs.hlsli). First how many spots there are, at 16 which they are (4 bytes each: the number, whose turn it is there above
 // its 12 bits). Then the spots, 256 bytes each: a key, the tick it was last met at, the key of one that comes in its place, whose turn it is; at 16 its
 // middle and how bright it is, squared, at 32 and 48 its ellipsoid, with which way it faces (16 bits), how much all of it does (8), and whose turn it
-// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
+// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box, at 92 and 108 its colour ("spotHue"),
+// of many finds and of the last few, with how far finds stray from that and how many there were; at 112 its box; at 128 what
 // this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
 // that a way found by chance, how the place mirrors (which way it faces, how rough it is), how much comes of what is promised to its mirror, and a spot that a
 // mirror's way found; at 32 those that give the most there (4 each), then those that stand out the most in its mirror, and how much of each of these the best of
@@ -401,7 +402,10 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // Which lamps a pixel looks at in this frame and for how much each stands ("packLamp", stages.hlsl), "slots" words for each of its sides.
 #define OFF_ASKS (OFF_SHARP + 33554432u)
 #define ASKS_SIZE 20u
-#define OFF_END (OFF_ASKS + PIXELS * ASKS_SIZE)
+// For each spot (OFF_SPOTS) what all tiles together found of it, 16 bytes: how much of its light a way there brings on the mean, for how many ways that stands;
+// then this frame's sums of both, in 4096ths ("fluxTold" adds to them, "signs" takes them in).
+#define OFF_POOL (OFF_ASKS + PIXELS * ASKS_SIZE)
+#define OFF_END (OFF_POOL + SPOTS * 16u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

@@ -1407,6 +1407,21 @@ came from, and a cache of light by place.
   as bright as the road is on the mean. It has 1.09 to 1.14 now, with a twentieth in patches (rays alone: 1.08 to 1.12). A tile on new ground, whose hints know nothing yet, goes on with the signs
   it had: it asked for none before, and 18 tiles of the first picture there had a hole in the light for a frame. TO BE SEEN on the
   card: `p15-neon`, `d3-night-paths-16s`.
+  *What all tiles know* (`OFF_POOL`, 64 KB). Twelve ways are soon together where a tile sends every fifth to a sign, but one that sends one in a hundred, for there is little of that
+  sign's light there, never had them while the camera drove. It was left to the mirrors' own ways, and the lone pixel whose way did meet the sign had a hundred times the light: a green
+  dot, of which Ray Reconstruction made a cloudy patch 20 to 40 pixels wide on the near road (`p15-neon` on r76). But all tiles together send hundreds of ways to each sign in each frame. How much a way
+  brings on the mean is kept for each spot, and a tile goes by that until it has found some six times itself what there is (`FLUX_FINDS`); from then on by its own, so what stands
+  between is noticed. The word of the hints (how many of all ways to a sign saw it) was tried for this first and was up to three times too bright on new ground. In the
+  street with the neon signs, crossed at four metres a frame, lone dots went from 1683 to 899 pixels of a million and from 0.07 to 0.03 of the light, patches from 1.1 to 0.2 a picture; at one metre a frame dots went from
+  1204 to 905, and the light is 0.95 to 1.05 of the exact in all of them.
+  *A signal that changes* (`spotHue`, `signs`). All lenses of a signal are one spot, and what the tiles know of it forgets half in twelve frames and more: after a change from red to green the
+  road under it was brown for a second. Each spot keeps the colour of its last ten finds now beside that of the last sixty. If the two are farther apart than its finds stray by
+  themselves, which they do on a sign of many colours, it has changed, and every tile hears of it in that frame: how much of the spot's light comes there stays, the colour and how bright it is
+  are the new ones, and it counts for little against what is found from then on. In the
+  lab red and green of all signs change places in one frame: before, red still had 1.23, 1.19, 1.16 and 1.18 of its light in the four frames after that; now 1.18, 1.08, 1.03 and 1.04.
+  *A sign that comes nearer* (`gsFluxIs`). Spots have larger boxes farther away, so a sign that comes nearer than 20 m (or 160, or 640) is another spot from that frame on. For as long as the
+  tiles remembered the one it had been they had it twice: the road of that street was up to 1.47 times as bright as it should be for eight frames when the camera passed there. Now a spot of a size that is not
+  right any more there and that nothing meets is out at once, and its heir, which knows whose it is, has all that was known of it.
   *And of a sign each pixel gets what the nine around it mirror together* (`stonesAt`, `STONES`). On the card that road still had 0.35 to 0.5 of the red hands' light and 0.7 of the street
   lamps' on the screen (`p12b`, 28 December), while the rays' own sum was 0.8 to 1.0 of the reference's. With the ways' chance gone the grain of the stone itself is what is left: each pixel of
   asphalt leans another way, one in ten has the light of ten, and which one that is changes with each picture's shift, so Ray Reconstruction still takes it for noise. The reference

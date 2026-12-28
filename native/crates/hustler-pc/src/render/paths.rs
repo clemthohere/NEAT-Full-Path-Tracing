@@ -80,7 +80,7 @@ impl Size {
         // what lets light through. Behind it, for the log, how what glows and how our light and the reference's compare.)
         let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128 + 8192;
         let sharp = dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, sharp, end: sharp + SHARP * 4 + n * ASKS }
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, sharp, end: sharp + SHARP * 4 + n * ASKS + POOL }
     }
 }
 
@@ -125,6 +125,8 @@ const COMPARED_SIZE: u64 = 80;
 pub(super) const SHARP: u64 = 1 << 23;
 /// What each pixel has of the lamps it looks at (`ASKS_SIZE`): 42 MB in the usual size.
 const ASKS: u64 = 20;
+/// What all tiles together know of each spot that glows (`OFF_POOL`).
+const POOL: u64 = SPOTS * 16;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -921,7 +923,7 @@ mod tests {
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
             let sharp = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128 + 8192;
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.sharp, a.end], [glass, rise, water, shown, dye, sharp, sharp + 4 * 8_388_608 + n * 20]);
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.sharp, a.end], [glass, rise, water, shown, dye, sharp, sharp + 4 * 8_388_608 + n * 20 + 65_536]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }
