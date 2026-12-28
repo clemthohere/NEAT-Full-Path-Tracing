@@ -908,6 +908,13 @@ let go any more, and the paint that is told changes by 0.001 at the most where i
 nothing trails by more than two or three; so does a light that has gone out, as soon as a picture shows it dark, and everything with a cut of the camera or a
 reset. `set rr_inputs beside` tells nothing at all of the surfaces there, as another way to the same end.
 
+That held it at the first of four places of the camera and not at the others, some centimetres beside: 5 of 8 films broke up there, with every second picture half as
+red as the one before it, and those that told nothing of the surfaces as badly. So it is the light itself: where a letter lies badly on the pixels, pictures with a
+part of it and pictures without take turns, and Ray Reconstruction follows. Where the place is remembered and nothing moves, the light it is given is now the mean of a
+round of shifts (`steady_light`, a 32nd of each new picture; what it was given last is still in the output). On the drawn sign the letters' red was off by all of it
+from one picture to the next, and is by 2 in 100. Boards on which words run in dots are left alone: around them more than half of what could glow does not
+(`Beside::steady`). `set rr_inputs mean` leaves this out.
+
 ### The sky after the clock has jumped
 
 The sky has no surface, so Ray Reconstruction is told that nothing is there, and it kept what it had seen: from noon to dusk in one step, wide dark bands of the old
