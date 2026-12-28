@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// The pixel program that draws the rain among what can be seen through, before its colour.
 const DROPS: u64 = 0x6497_4027_a11d_aa59;
+/// Where it takes that picture from: a table of the title's and the entry in it. (By the number in the table's words, not as a view of its own.)
+pub(super) const WRITES: (u8, u32) = (0, 246);
 
 /// A scene has it as the title does.
 static TITLES: AtomicBool = AtomicBool::new(false);

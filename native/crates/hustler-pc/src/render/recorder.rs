@@ -26,6 +26,7 @@ use windows::core::Interface;
 
 use super::tape::{self, Later, List, Tape};
 use super::bindings::EVERY_ENTRY;
+use super::drops;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
 use super::fast::Map;
@@ -702,7 +703,7 @@ pub(crate) struct Recorder {
     sun: [(u32, u32); 2],
     /// The first group of the part of a dispatch that is about to run ([`parts`]).
     first_group: u32,
-    /// What the draw in progress writes, but for its targets, goes nowhere ([`super::drops`]).
+    /// What the draw in progress writes, but for its targets, goes nowhere ([`drops`]).
     in_vain: bool,
     /// How the shadows go that the list in progress makes.
     chains: super::raw_shadows::Chains,
@@ -1471,7 +1472,7 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            self.in_vain = super::drops::in_vain(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
+            self.in_vain = drops::in_vain(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
             let set = self.arguments(&list, Pipe::Graphics, made, quad);
             self.in_vain = false;
             if !set {
@@ -2742,6 +2743,16 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.looks_up(n, i, std::ptr::from_ref(plan) as usize, every.then_some(plan.writes_any), [numbers, halves], &copies) };
         }
+        if self.in_vain && title_slot == drops::WRITES.0 {
+            if numbers.binary_search(&drops::WRITES).is_ok() {
+                let nothing = self.ring_slots(1);
+                r.views.nothing_open(nothing);
+                copies.retain(|c| c.0 != drops::WRITES.1);
+                copies.push((drops::WRITES.1, nothing));
+            } else {
+                r.why("the drops of rain do not write where they did: they leave their motion for DLSS");
+            }
+        }
         let special = every
             || if run != NONE {
                 !halves.is_empty() || numbers.iter().any(|&(_, e)| run + e < TITLE && r.views.is_short(r.views.of(run + e)))
@@ -2984,11 +2995,6 @@ impl Recorder {
     unsafe fn run_of(&mut self, n: usize, roots: &Roots, run: &Run, halves: &[(u8, u32)], unordered: bool, given: &mut Vec<(u32, overlap::Instead)>) -> (u32, u32) {
         let r = self.shared();
         let shift = |v: &super::plan::TableView, slot: u32| if v.shift_index < 16 { r.views.shift(slot) << (2 * v.shift_index) } else { 0 };
-        if unordered && self.in_vain {
-            let first = self.ring_slots(run.count);
-            (first..first + run.count).for_each(|slot| r.views.nothing_open(slot));
-            return (first, 0);
-        }
         // SAFETY: the caller's.
         unsafe {
             if let (1, [(0, v)]) = (run.count, &run.views[..])
