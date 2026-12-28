@@ -11,6 +11,7 @@ mod batch_contexts;
 mod beside;
 pub(crate) mod beside_shared;
 pub mod budget;
+pub mod color_filter;
 pub mod crowds;
 pub mod effects;
 pub mod exit_game;
@@ -154,6 +155,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         first_person::install(base, hooks)?;
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
+        color_filter::install(base);
         rain_range::install(base, hooks)?;
         // (Exit Game. Optional and on unless asked off in the settings: it steps aside for its standalone mod when that mod, loaded from
         // bin\mods first, has already done the same change, and it does not stop the start when this build's code is not as expected.)
