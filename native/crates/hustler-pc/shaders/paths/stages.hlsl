@@ -447,10 +447,11 @@ bool inGap(float3 p, float3 back)
 // is seen, and it gets the light that the ceiling has before that wall. (Below 0: it is no such place.)
 #define SLIT_LOW 0.06  // so much lower
 #define SLIT_FAR 0.4   // so far to the eye
+#define SLIT_OUT 0.03  // so far before that wall: it goes on from the ceiling right beside it (from farther out it was a lighter line)
 float inSlit(float3 p, float3 n, float3 back)
 {
     float t = block(1u, LIGHT_SEES, p + back * SLIT_FAR + n * SLIT_LOW, -back, 0.0, SLIT_FAR);
-    return t < 0.0 ? 0.0 : SLIT_FAR - t + GAP_OUT;
+    return t < 0.0 ? 0.0 : SLIT_FAR - t + SLIT_OUT;
 }
 // How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
