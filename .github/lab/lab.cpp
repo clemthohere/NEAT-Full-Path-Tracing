@@ -465,7 +465,7 @@ int main(int argc, char** argv)
 
     doing = "light";
     // Ours.
-    u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0); vector<V> before;
+    u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
     u32 warm = num("warm"), frames = num("frames"); double answered = 0, asked = 0, went = 0, heavy = 0; t0 = GetTickCount64(); u32 bad = 0;
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
     for (u32 k = 0; k < warm + frames; k++)
@@ -485,6 +485,9 @@ int main(int argc, char** argv)
             if (!before.empty()) { double d = l - lum(before[i]); step2[i] += d * d; }
         }
         before = lit;
+        // (What a denoiser with a memory of some frames has left of the noise: how far the means of eight frames stray.)
+        for (u32 i = 0; i < N; i++) block[i] += lum(lit[i]);
+        if (++inBlock == 8) { inBlock = 0; manyBlocks++; for (u32 i = 0; i < N; i++) { double b = block[i] / 8; blocks[i] += b * b; block[i] = 0; } }
     }
     printf("%u frames %.1f s, a frame: %.0f rays of pixels, %.0f heavy, %.0f went on, %.0f by the picture; %u no numbers\n", warm + frames, (GetTickCount64() - t0) / 1000.0, asked / frames, heavy / frames, went / frames, answered / frames, bad);
     printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
@@ -521,16 +524,16 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
 
     // How they compare: all of it, each thing, each part of 8 x 6.
     auto told = [&](const char* name, std::function<bool(u32)> of) {
-        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
+        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0, slow = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
         for (u32 i = 0; i < N; i++)
         {
             if (what[i] < 0 || !of(i)) continue;
             double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i];
-            var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t); { double all1 = t + lum(sunny[i]) * s.exposure; shows += std::max(sq[i] / frames - m * m, 0.0) / std::max(all1 * all1, 1e-12); }
+            var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t); { double all1 = t + lum(sunny[i]) * s.exposure; shows += std::max(sq[i] / frames - m * m, 0.0) / std::max(all1 * all1, 1e-12); slow += std::max(blocks[i] / std::max(manyBlocks, 1u) - m * m, 0.0) / std::max(all1 * all1, 1e-12); }
         }
         if (!n) return;
-        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
-               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
+        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
+               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
     };
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
     told("all", [](u32) { return true; });
