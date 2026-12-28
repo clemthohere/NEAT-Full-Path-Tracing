@@ -1352,7 +1352,7 @@ from a measurement. `set path_layers on` is for that measurement: it paints the 
 
 **The reference** (`shaders/paths/truth.hlsl`) is what the light is measured against: the same picture worked out without any short way, frame after frame,
 while the camera and the world stand still. `set path_reference on` in a scene asks for it (`off`, and the end of the scene, end it); no setting does, and a
-player never meets it. It runs behind all of the normal way and writes over what that found. `docs/scenes/paths-truth.txt` takes five places both ways, and
+player never meets it. The scene goes on once it has a frame (a new driver or build takes up to a minute to make its program), and says of each shot how many it has. It runs behind all of the normal way and writes over what that found. `docs/scenes/paths-truth.txt` takes five places both ways, and
 `python native/tools/truth.py --folder FOLDER` says how far each picture is from its reference, in which tiles most, and paints it.
 
 - **What it leaves out** is what makes the normal way fast and can make it wrong: the light cache, the hints, what is taken over from other frames and pixels,

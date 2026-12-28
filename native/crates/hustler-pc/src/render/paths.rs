@@ -265,6 +265,8 @@ pub(super) fn fine() -> bool {
 /// way over many frames, to measure ours against (`shaders/paths/truth.hlsl`). For scenes alone: a frame takes a tenth of a second.
 const REFERENCE: &str = "path_reference";
 static REFERRED: AtomicBool = AtomicBool::new(false);
+/// So many frames it has added up since it was last asked for.
+static REFERENCE_FRAMES: AtomicU32 = AtomicU32::new(0);
 
 /// How many places a way of the reference goes to at most.
 const REFERENCE_BOUNCES: u32 = 12;
@@ -291,6 +293,12 @@ fn refer(device: &ID3D12Device, world: &World) {
     if let Some(own) = passes::own(world.size) {
         own.prepare_reference(device, world.size);
     }
+}
+
+/// How many frames the picture is made of while a scene asks for the reference. With none it is still ours: a driver that has never seen the program works on it
+/// for up to a minute.
+pub(crate) fn reference_frames() -> Option<u32> {
+    (referred() && on()).then(|| REFERENCE_FRAMES.load(Relaxed))
 }
 
 fn referred() -> bool {
@@ -342,6 +350,7 @@ pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>>
 pub(crate) fn try_part(key: &str, value: &str) -> Option<Result<(), String>> {
     Some(part(key, value)?.map(|(bits, to)| {
         if key == REFERENCE {
+            REFERENCE_FRAMES.store(0, Relaxed);
             REFERRED.store(value == "on", Relaxed);
         }
         // (Only the scene's thread sets them.)

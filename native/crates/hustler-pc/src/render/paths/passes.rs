@@ -663,6 +663,7 @@ impl<'a> Run<'a> {
                 self.list.SetComputeRootUnorderedAccessView(4, sums);
                 self.list.SetPipelineState(truth);
                 self.list.Dispatch(self.full[0], self.full[1], 1);
+                super::REFERENCE_FRAMES.fetch_add(1, Relaxed);
                 done(self.list);
                 self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[Orders::Rays as usize].1);
                 self.list.SetComputeRoot32BitConstants(0, &self.words, 0);

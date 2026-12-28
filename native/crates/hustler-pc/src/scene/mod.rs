@@ -64,6 +64,8 @@ use world::{World, camera_away};
 /// A shot not written in this long loses the run: the presenter stopped
 /// presenting, or the picture was never read back.
 const SHOT_MOST_MS: u128 = 30_000;
+/// The reference of path tracing has its first frame by then, or the run is lost: a picture without one would be ours under its name.
+const REFERENCE_MOST_MS: u128 = 180_000;
 /// A film has one frame of so many at the least: with 120 frames it is over in time then, at 30 a second too.
 const FILM_EVERY: u32 = 6;
 /// No pipeline may be asked for in this long before the PC renderer counts as ready.
@@ -457,6 +459,8 @@ enum Doing {
     /// Until the PC renderer has every pipeline it asked for, and path tracing its programs if it is on, for [`STILL_MS`] together (`since_ms`),
     /// or that long.
     Ready { until_ms: u128, since_ms: Option<u128> },
+    /// Until path tracing's reference, just asked for, has a frame.
+    Reference { since_ms: u128 },
     Shot { name: String, path: PathBuf, since_ms: u128 },
     Film { name: String, path: PathBuf, since_ms: u128 },
     /// The picture is there, its contact sheet not yet.
@@ -621,8 +625,8 @@ impl Scene {
             return;
         }
         match self.doing {
-            Doing::Wait { .. } | Doing::Ready { .. } if self.place.is_some() => self.next -= 1,
-            Doing::Next | Doing::Wait { .. } | Doing::Ready { .. } => {}
+            Doing::Wait { .. } | Doing::Ready { .. } | Doing::Reference { .. } if self.place.is_some() => self.next -= 1,
+            Doing::Next | Doing::Wait { .. } | Doing::Ready { .. } | Doing::Reference { .. } => {}
             // (A `go` under way is done first, and a picture.)
             _ => return,
         }
@@ -734,6 +738,9 @@ impl Scene {
                             if let Err(why) = tried {
                                 return Some(End::Lost(format!("set {key} {value}: {why}")));
                             }
+                            if crate::render::paths::reference_frames() == Some(0) {
+                                self.doing = Doing::Reference { since_ms: now };
+                            }
                         }
                         Step::Clock(h, m) => {
                             world.set_clock(h, m);
@@ -820,10 +827,24 @@ impl Scene {
                     tracing::info!("scene: {waiting} pipelines still to be made, {}", stamp(frame));
                     self.doing = Doing::Next;
                 }
+                Doing::Reference { since_ms } => {
+                    let ms = (self.ms)().saturating_sub(*since_ms);
+                    if crate::render::paths::reference_frames() == Some(0) {
+                        if ms >= REFERENCE_MOST_MS {
+                            return Some(End::Lost(format!("the reference has no frame after {} s", REFERENCE_MOST_MS / 1000)));
+                        }
+                        return None;
+                    }
+                    tracing::info!("scene: the reference began after {ms} ms, {}", stamp(frame));
+                    self.doing = Doing::Next;
+                }
                 Doing::Shot { name, path, since_ms } => match self.pictures.answer(path) {
                     Some(Ok(())) => {
                         tracing::info!("scene: shot {name} written to {}, {}", path.display(), stamp(frame));
                         tracing::info!("scene: shot {name}: {}", crate::render::detail());
+                        if let Some(frames) = crate::render::paths::reference_frames() {
+                            tracing::info!("scene: shot {name}: the reference, of {frames} frames");
+                        }
                         // (Not before: the sheet holds the frame up for a second or two. After a second DLSS begins anew, and a picture of the first
                         // frames after that has half the detail.)
                         self.pictures.sheet(&path.with_extension(""));
