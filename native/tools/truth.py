@@ -12,7 +12,7 @@ For each picture a line, in linear light (the pictures' sRGB undone):
   stray           the same without the sign: what is too dark here and too bright there does not make up for itself
   noise           how far single pixels are from their reference beside what their tile is, for its light
   tiles           how many of the tiles are off by more than a quarter of a stop
-Then its worst tiles, with their place in the window's pixels. PICTURE-off.png has where: blue is darker than the reference, orange brighter, the full colour
+Then its worst tiles, with their place in the window's pixels. PICTURE-from-truth.png has where: blue is darker than the reference, orange brighter, the full colour
 one stop and more, grey as it should be; the worst tiles are framed.
 Left out is what either picture has as white (nobody knows how much more it is) or next to black. A window's picture has the title's tone curve in it, which
 is not undone: where it is bright, what is off by a stop looks like less. --even takes one factor for all of the picture out first, for pictures of another
@@ -26,6 +26,7 @@ GREY = np.array([0.2126, 0.7152, 0.0722], np.float32)
 WHITE, BLACK = 250, 0.0015  # from this byte on it may be cut off; linear light below which the bytes have hardly any steps
 TILE_LEAST = 0.25           # of a tile so much has to be known
 QUARTER = 0.25
+PAINTED = "-from-truth"      # what is painted here is called so (scenes have a NAME-off.png of their own: NAME without path tracing)
 DARKER, BRIGHTER, SAME = np.array([33, 102, 214], np.float32), np.array([230, 97, 1], np.float32), np.array([128, 128, 128], np.float32)
 
 
@@ -109,7 +110,7 @@ def pairs(folder: pathlib.Path) -> list[tuple[pathlib.Path, list[pathlib.Path]]]
     found: dict[str, list[pathlib.Path]] = {name: [] for name in names}
     for path in sorted(folder.glob("*.png")):
         place = next((n for n in names if path.stem == n or path.stem.startswith(n + "-")), None)
-        if place is not None and path.stem != place + "-truth" and not path.stem.endswith("-off"):
+        if place is not None and path.stem != place + "-truth" and not path.stem.endswith(PAINTED):
             found[place].append(path)
     return [(folder / f"{name}-truth.png", found[name]) for name in sorted(names)]
 
@@ -148,7 +149,7 @@ def main() -> None:
             worst = [(x + origin[0], y + origin[1], *rest) for x, y, *rest in worst]
             for i, (x, y, by, had, should) in enumerate(worst, 1):
                 print(f"    {i:2} at {x:4},{y:4}: {by:+5.2f} stops, {had:.4f} for {should:.4f}")
-            paint(off, truth, worst, given.tile, origin).save((given.out or path.parent) / f"{path.stem}-off.png")
+            paint(off, truth, worst, given.tile, origin).save((given.out or path.parent) / f"{path.stem}{PAINTED}.png")
 
 
 if __name__ == "__main__":
