@@ -636,7 +636,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         wanted(h, s.kind & 1u, s.spread < 0.1);
         goes = !meet(h, s.way, 0u, s.spread, through, light, behind);
 #ifndef LIGHT_ONES
-        spotSeen(h.position, h.normal, gGlows, false, hash32(i ^ gTick * 0x9e3779b9u));
+        if (!gRoom) spotSeen(h.position, h.normal, gGlows, false, hash32(i ^ gTick * 0x9e3779b9u));
         // (A lamp that shines beside what glows: in a dull mirror its highlight stands for that.)
         if ((s.kind & 1u) && !gCoarse && any(gGlows > 0.0)) light = max(light - gGlows * highlightHas(h.position, h.normal, s.from, s.spread), 0.0);
 #endif
@@ -678,7 +678,8 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     if (SIGNS && spotBright(light) > SPOT_SHOWN)
     {
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
-        spotSeen(h.position, h.normal, light, !glowing(headOf(world.Load(hitAt(i) + 8u)) >> 22), hash32(i ^ gTick * 0x9e3779b9u));
+        uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22;
+        spotSeen(h.position, h.normal, light, !glowing(number) || roomy(number), hash32(i ^ gTick * 0x9e3779b9u));
         light *= 1.0 - highlightHas(h.position, h.normal, s.from, s.spread);
     }
     light *= gGlaze;
@@ -1658,7 +1659,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
     uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
     // Every other time the brightest of some around there: what shines where nothing should is often small.
-    if (second && (hash32(gTick) >> 2) & 1u)
+    if (TWO_SCENES && (hash32(gTick) >> 2) & 1u)
     {
         float bright = -1.0;
         gSeed = hash32(gTick ^ (id.x + 1u) * 0x9e3779b1u); gDimension = 0u;
@@ -1674,7 +1675,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     w[1] = at.x | at.y << 16;
-    if (second && z > 0.0 && z < FAR_FADE && gFull.x * gFull.y <= PIXELS)
+    if (TWO_SCENES && z > 0.0 && z < FAR_FADE && gFull.x * gFull.y <= PIXELS)
     {
         float3 way = viewRay(at), p = way * z, n = unpackNormal(g.y), back = -normalize(p), s = asfloat(world.Load3(48));
         bool sun = world.Load(60) != 0u;

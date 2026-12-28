@@ -13,10 +13,12 @@ cbuffer Settings : register(b0)
     uint picks;   // how many lamps each place in the picture asks
     uint budget;  // how many cells of the light cache are lit anew each frame
     uint leftOut; // what of the title's own is left out: the first bits as "bare" of instead.hlsl has them
-    uint second;  // there is a structure of what is near
+    uint second;  // whether there is a structure of what is near, and which night it is ("WINDOWS_NIGHT")
     float reach;  // how far rays go
     uint tune;
 };
+#define TWO_SCENES (second & 1u)
+#define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":
 #define MISTY (tune & 1u)        // what is mirrored lies in the haze too
 #define HALF_OF_THEM (tune & 2u) // every other pixel rests while it still knows a way
@@ -429,11 +431,11 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
 // without kerbs, walls without windows, a little beside the real ones. It counts from where a way
 // leaves what is near, as for the title's own rays.
 float nearReach() { return asfloat(world.Load(8)); }
-bool isNear(float3 o) { float r = nearReach(); return second && (!(r > 0.0) || dot(o, o) <= r * r); }
+bool isNear(float3 o) { float r = nearReach(); return TWO_SCENES && (!(r > 0.0) || dot(o, o) <= r * r); }
 float farFrom(float3 o, float3 d, float tmin)
 {
     float r = nearReach(), along = dot(o, d), left = r * r - dot(o, o);
-    return second && r > 0.0 && left > 0.0 ? max(tmin, sqrt(along * along + left) - along) : tmin;
+    return TWO_SCENES && r > 0.0 && left > 0.0 ? max(tmin, sqrt(along * along + left) - along) : tmin;
 }
 Hit intersect(float3 o, float3 d, float tmin, float tmax)
 {
@@ -631,11 +633,15 @@ float3 inSun(float3 s)
 }
 static bool gMirrored = false; // whether the place is seen in a mirror
 #include "colour.hlsli"
+#ifndef LIGHT_ONES
+#include "rooms.hlsli"
+#endif
 #include "suns.hlsli"
 #include "tint.hlsli"
 // The title's generic GI colour: diffuse texture times the tint palette row
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
+static float3 gOwn; // its own colour, for what shines through it ("lookIn")
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
 // Has the title keep what a thing looks like that the camera does not see (OFF_WANTED): what a mirror shows, by its own rule for that, and what shines,
 // for its light comes from behind the camera too.
@@ -693,7 +699,7 @@ void bare(uint4 head, Hit h, float3 colour)
 #endif
 float3 albedo(Hit h, float footprint, out uint what)
 {
-    what = 0; gVarnish = false; gFinished = false;
+    what = 0; gVarnish = false; gFinished = false; gOwn = 0.3;
     uint4 head = recordWord4(h.record, 0);
     gCut = cutOut(head.x, h.record) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
@@ -731,7 +737,7 @@ float3 albedo(Hit h, float footprint, out uint what)
         {
             what = 2;
             if (gAsks && !gFinished) unshone(head.x >> 22);
-            if (all(isfinite(own))) return clamp(own, 0.01, 0.9);
+            if (all(isfinite(own))) return gOwn = clamp(own, 0.01, 0.9);
             what = 3;
             return 0.32;
         }
@@ -785,6 +791,7 @@ float3 albedo(Hit h, float footprint, out uint what)
 }
 
 // What a surface gives off by itself, before the exposure. Right after "albedo" of the same hit.
+static bool gRoom = false; // it is a window with a room behind it: large and faint, so no way has to be sent there ("spotSeen")
 float3 glow(Hit h, float3 d)
 {
 #ifdef LIGHT_ONES
@@ -792,6 +799,8 @@ float3 glow(Hit h, float3 d)
 #else
     uint number = recordWord(h.record, 0) >> 22;
     int row = gKnown ? glowRow(number) : -1;
+    gRoom = gKnown && roomy(number);
+    [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
     if (SIGNS && gKnown && shinyPaint(number)) return all(isfinite(gShines)) ? clamp(gShines, 0.0, 4.0) : 0.0;
     return row < 0 ? 0.0 : titleGlow(uint(row), h.record, h.instance, saturate(-dot(d, h.normal)));
 #endif
@@ -1511,7 +1520,7 @@ float leftBehind(float3 o, float3 d, float most)
 Outer outside(float3 p, float3 n, float3 back, float z)
 {
     Outer o = (Outer)0;
-    if (!second || z > 40.0) return o;
+    if (!TWO_SCENES || z > 40.0) return o;
     float r = 0.1 + 0.001 * z, eye = OUT_EYE + 0.001 * z, t = block(1u, LIGHT_SEES, p + back * eye, -back, 0.0, eye + r);
     if (t >= 0.0)
     {

@@ -1186,7 +1186,14 @@ came from, and a cache of light by place.
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
-  or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
+  or are not known).
+  *Windows with a room behind them* (materials 64, 178, 220 and 288; `rooms.hlsli`) were black for the rays: a shop front in a bus window, or behind the camera, was
+  dark. There is no room. The engine's programs send the look on through a box behind the pane, whose size the corners of the pane say, and take what it meets there from
+  a picture of a room for all directions, and the room's light from another one like it; ours do now what they do, with the flat people behind the glass, curtains, frames
+  and the tint of the pane. Which rooms are lit, how strongly and in which colour is the choice that the main picture's programs make
+  (`larp-shader/src/emit/window_rooms.rs`, from larp-more-better #437 and crsN/crsn-nightlight-fix), by the same numbers, so that a mirror shows the same rooms lit; the
+  evening's date for it comes with the settings. (The engine's own rays have another one, by lamps that only its rays meet.)
+  Left out are how a thick pane bends the look, letters and frost before it, and daylight that falls in.
 - **The haze's light from walls and streets** is the engine's own near by. It sends rays from 32 x 16 x 64 places before the camera, with path tracing on or off
   (`36f04a4ed0ad1d9b` and `b80cd30e37e3fa05`), and its march through the haze takes the light around each place from there; only behind them it has the sky's alone. Ours
   (`fog`) was added everywhere, as if there were none: fog by day and at dawn was a fifth to a third lighter with path tracing than without. Now it counts only behind
