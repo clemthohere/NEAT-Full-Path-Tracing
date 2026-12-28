@@ -751,7 +751,11 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     gEye = s.from; gEyeWide = !gCoarse && (s.kind & 1u) ? s.spread : 0.0;
 #ifndef HEAVY
     if (!h.kind && h.prim) far = 5000.0;
-    else if (!h.kind) { light = s.spread < 0.1 ? skyFine(s.way) : skyLight(s.way); missed = true; }
+    else if (!h.kind)
+    {
+        // (What is mirrored, however rough, is the sky as it is seen: "behindHaze", lamps.hlsl.)
+        light = s.spread < 0.1 || (s.kind & 1u) ? skyFine(s.way) : skyLight(s.way); missed = true;
+    }
     else
 #endif
     {
@@ -1043,7 +1047,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // show as a square ("mix" asks the same).
     uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
     float sky_ = here != NO_HINT ? openThere(here) : 0.0, outdoors = smoothstep(0.15, 0.4, sky_);
-    float shaded = lerp(1.0, SHADE, smoothstep(0.03, 0.12, sky_) * daylight());
+    float3 shaded = lerp(1.0, SHADE, smoothstep(0.03, 0.12, sky_) * daylight()), covered = cover(id.xy, s.p + gCam.position, z);
+    shaded *= covered;
+    if (all((id.xy & 15u) == 7u)) { uint unused; world.InterlockedAdd(OFF_COVER + 88u, uint(lum(covered) * 4096.0 + 0.5), unused); world.InterlockedAdd(OFF_COVER + 92u, 1u, unused); }
     float tried = 0.0, sentFar = 0.0;
     float3 cut = 0.0, lean = 0.0; float stays = 0.0; // ("teachCut")
     float3 sentWay = s.n, sentLight = 0.0, sentFace = -s.n;
@@ -1175,8 +1181,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, own));
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
-        // Outdoors all that the shade gets counts for less than it is.
+        // All that the shade outdoors gets can count for less than it is, and what is under cover does.
         if (kind == 0u) came *= shaded;
+        else if (kind == 2u) came *= covered;
         if (kind == 0u)
         {
             float lobe;

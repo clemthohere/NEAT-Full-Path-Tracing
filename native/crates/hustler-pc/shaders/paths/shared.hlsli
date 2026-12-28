@@ -408,6 +408,11 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // For the log: the light of the haze in one of 64 of its pixels ("fogLight"): what the title's lamps give, how much of that is taken away, what ours adds, all three exposed
 // and in 4096ths, of how many pixels; behind these four the same of the last frame.
 #define OFF_HAZY 10000u
+// How dark it is under cover by the title's own rule ("noteCover", gather.hlsl; "cover", trace.hlsl), 112 bytes: the tick; the numbers of its picture of the ground's
+// height, of the mask of what is covered and of the picture's marks; how far away the rule turns to its second colour (a factor, what is added), how high it reaches,
+// how strong it is; that colour, how far above the ground it begins; the colour near by; a place's uv in both pictures (factor, what is added); the ground's least
+// and greatest height; at 88, for the log, how much the pixels of this frame keep, one in 256 of them (in 4096ths, and how many).
+#define OFF_COVER 10032u
 // For the log: how good the reference is by now ("truth", truth.hlsl), twice 32 bytes, for this frame and the last or next one: the sum of how far the light of
 // each pixel may still be off, in 256ths of it; of how many pixels; how many stretches of ways went out; how many frames are in it; the tick; ways a frame.
 #define OFF_TRUTH 10240u

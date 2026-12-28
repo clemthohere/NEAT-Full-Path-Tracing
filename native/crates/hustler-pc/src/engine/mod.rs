@@ -15,6 +15,7 @@ pub mod color_filter;
 pub mod crowds;
 pub mod effects;
 pub mod exit_game;
+pub(crate) mod driver_threads;
 mod far_objects;
 pub mod first_person;
 mod hair;

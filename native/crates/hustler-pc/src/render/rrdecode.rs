@@ -1133,9 +1133,15 @@ mod tests {
             [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0; 4]],
             [[1.2, 0.0, 0.0, 0.0], [0.0, 1.2, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
         ];
+        // (Where a white light of 90 stands in the picture, as sixteen bits have it.)
+        let drop_at = std::cell::Cell::new(None::<usize>);
         // How quickly the denoiser is to follow the picture, a pixel each, the paint it is told of, and the light it gets.
         let picture = |n: usize, lit: bool, anew: bool| -> [Vec<f32>; 3] {
-            for ((into, format), bytes) in inputs.iter().zip(FORMATS).zip(sign(n, lit)) {
+            let mut all = sign(n, lit);
+            if let Some(at) = drop_at.get() {
+                all[4][8 * at..8 * at + 6].copy_from_slice(&[0x55a0_u16; 3].map(u16::to_le_bytes).concat());
+            }
+            for ((into, format), bytes) in inputs.iter().zip(FORMATS).zip(all) {
                 put(&gpu, into, format, &bytes);
             }
             gpu.run(|list| {
@@ -1181,6 +1187,15 @@ mod tests {
         let spread = |of: &[f32], mean: f32| of.iter().fold(0.0, |most: f32, v| most.max((v / mean - 1.0).abs()));
         println!("red of the letters: {mean} on average and off by {} at the most, given: {given} and {}", spread(&had, mean), spread(settled, given));
         assert!(spread(settled, given) < 0.05 && spread(&had, mean) > 0.5 && (0.7..1.15).contains(&(given / mean)), "{settled:?} of {mean}");
+        // A drop of rain in front of a letter that shines a thousand times as bright, in one picture: some pictures later nobody can tell.
+        let place = ever.iter().copied().find(|&i| i / SIDE == 17).unwrap();
+        drop_at.set(Some(place));
+        picture(5 * ROUND / 2, true, false);
+        drop_at.set(None);
+        let [_, _, light] = picture(5 * ROUND / 2 + 1, true, false);
+        println!("behind a drop of 90 the place has {} of red, one letter {}", light[4 * place], 0.09);
+        assert!(light[4 * place] < 0.12 && light[4 * place + 1] < 0.12, "{:?}", &light[4 * place..4 * place + 3]);
+        (2..8).for_each(|n| drop(picture(5 * ROUND / 2 + n, true, false)));
         // Out: most is let go with the first picture that has a dark letter there, and the last of it a round later. And of another view nothing is
         // remembered from its first picture on.
         let held = |[quick, ..]: &[Vec<f32>; 3]| quick.iter().filter(|&&q| q != 0.0).count();
