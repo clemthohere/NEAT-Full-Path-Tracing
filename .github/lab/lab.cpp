@@ -614,13 +614,19 @@ int main(int argc, char** argv)
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
     for (u32 k = 0; k < warm + frames; k++)
     {
+        // (All that glows turns another colour: red is green from then on.)
+        if (keys.count("swap") && k == num("swap"))
+        {
+            for (size_t i = 0; i < s.boxes.size(); i++) { V& g = s.boxes[i].glow; std::swap(g.x, g.y); records[i * 29 + 7] = bits(g.x); records[i * 29 + 8] = bits(g.y); }
+            ID3D12Resource* other = filled(records.data(), records.size() * 4); begin(); list->CopyBufferRegion(recordBuf, 0, other, 0, records.size() * 4); run(); other->Release();
+        }
         tick++; flying = num("flies") && k <= num("flies"); if (flying) { s.eye = goal + from * (1.f - float(k) / num("flies")); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
         timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
-        if (which == "neon" && k >= 8 && k % 2 == 0) patches(k, gleam);
+        if (which == "neon" && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
         if (k >= 8) flash(k, lit, gleam);
         // What of it is left to who takes the mean of logarithms, as the eye sees it, of 8 x 8 pixels over all these frames: a denoiser that learned on pictures does about that.
         if (which == "neon" && k >= warm)
