@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
 };
@@ -620,6 +621,9 @@ pub fn compile_in_another(threads: usize) -> Option<Result<(), String>> {
 /// Compiles everything that is missing. This is all such a process does; behind [`super::card`].
 pub fn compile_everything(places: &Places, threads: usize) -> Result<(), String> {
     filling::watch(Memory::is_too_much);
+    // SAFETY: a plain call. (A crash of the driver's compiler is expected here, and whoever started this goes on from it: a window about it would keep this
+    // process from ending, and a report takes seconds and is written to the disk.)
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     hlsl::keep_in(own(places));
     let (compiled, _, drawn) = kept(device, graphics, folder(places).as_deref());
