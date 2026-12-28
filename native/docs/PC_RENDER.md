@@ -74,7 +74,8 @@ engine lets go of its object (`Hears::gone`), and no thread has to look for thos
 
 `pace.rs`. The engine tells its device how long a frame is to be and waits for events: the beginning of a frame, which it only looks at, and the
 turn of the picture, for which it does wait before each present. One clock stands for both. It ticks once in the length of a frame, counted from
-its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
+its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. How long a
+frame is comes from where the engine puts it with new settings (`settings::frame_length`): what it tells the device is always a change of the rate behind. The
 engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`LARP_FRAME_RATE`) says.
 
 ### Reflex
@@ -832,13 +833,19 @@ on one or did last frame. A block with no pixel the lamp can light has the word 
 
 ### What glows, for Ray Reconstruction
 
-A far red sign came and went while Ray Reconstruction made the picture without path traced light: from frame to frame its rows changed by 25 of 255, and by
-4 without its paint told (`set rr_inputs albedo`). Its letters are a pixel wide there or less, so with each picture's shift another part of them is hit, or none.
-Their light is their own, but the albedo jumped with them, from red paint to the sign's grey body and back, and Ray Reconstruction goes by it. The title keeps
-what glows in the sixth of its pictures of the surfaces, a colour and how strongly. Where that is not 0, `beside_a_glow` in `rr_decode.hlsl` tells of the surface
-beside it: the albedo, the normal, the roughness and what it mirrors, from those of the 24 pixels around that do not glow, first of all those as far away. It does
-so by as much as the pixel is brighter than its paint would be in the light around it, so by day the paint counts again, and not in the middle of something
-wide that glows. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films both by turns.
+A far red sign, seen edge-on, came and went while Ray Reconstruction made the picture without path traced light. Its letters are a pixel wide there or less, so
+with each picture's shift another part of them is hit, or none, and what Ray Reconstruction is told of the place jumps as well: from red paint to the sign's grey
+body and to the bright house a mile behind it. In spells of about a minute that begin and end by themselves its rows changed by 20 to 27 of 255 from frame to
+frame, and by 1 to 8 between them; told nothing of the surfaces it was calm at once in the middle of a spell (`set rr_inputs guides`), and nearly so
+without the albedo alone. (So one calm film says nothing: what is tried has to take turns with how it is, several times.) The light of the letters is their own
+whatever stands there. The title keeps what glows in the sixth of its pictures of the surfaces, a colour and how strongly, where the kind of surface (the
+albedo's alpha) is 4; other kinds have their sheen or a second normal there. Around what glows and has pixels that do not on both sides within two,
+`beside_a_glow` in `rr_decode.hlsl` tells of the same everywhere: the mean of what does not glow within three pixels, softly weighted, as it would be told
+through the haze. It does so where the light is more than the paint would give back of the light around, so by day the paint counts again. The rim of a lit window
+is not narrow and stays sharp. That alone halved the spells. Told as well to follow the picture as little as it can (`DLSSD.ResponsivityMask` -1), Ray Reconstruction
+was calm in all of them, with -0.75 in most, and with 0.5 never. So the decode writes that mask with -1 within three pixels of such things where nothing moves
+there, and 0 everywhere else. Path traced light has a mask of its own and never had the fault. `set rr_inputs glow` in a scene leaves both out;
+`docs/scenes/sign-still.txt` films it by turns.
 
 ### Hair's noise for Ray Reconstruction
 
@@ -1082,10 +1089,14 @@ came from, and a cache of light by place.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
 - **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
   than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
-  darkens the sky for the paths by it, never the other way: at night the haze is lit by the lamps around, not everywhere. Near by, mirrored haze is as light as
-  the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the
-  last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is that light (0:
-  nothing dense enough was seen), `sky_low` and `sky_high` the sky without and with the haze before it. `docs/scenes/fog.txt` shows fog by day, at dawn and at night.
+  darkens the sky that mirrors see by it, never the other way: at night the haze is lit by the lamps around, not everywhere. The light that comes down on all
+  else is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), so it comes
+  from all sides alike. With what is seen in its place, walls had half the light they should have in rain by day, less under a roof, and shade in fog was blue
+  as the clear sky overhead. Near by, mirrored haze is as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps
+  glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their
+  rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` the sky low down without the haze before it and as mirrors
+  see it, `sky_high` the sky overhead and what of its light comes down. `docs/scenes/fog.txt` shows fog by day, at dawn and at night, `rain-and-fog.txt` rain and a
+  hurricane by day.
 - **What mirrors show** is mostly in the picture too, and that knows best how it looks: lamps whose glass their own bulb lights, windows of rooms far away, every
   material whose glow is not known to `colour.hlsli`. On a wet road at night these are nearly all there is to see, and they were missing. The decode for Ray
   Reconstruction keeps what the denoiser is given (`remember`); a mirror's ray says what it met and how far that is, and `shownThen` (`path.hlsl`) takes the light
@@ -1104,6 +1115,11 @@ came from, and a cache of light by place.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
+- **The haze's light from walls and streets** is the engine's own near by. It sends rays from 32 x 16 x 64 places before the camera, with path tracing on or off
+  (`36f04a4ed0ad1d9b` and `b80cd30e37e3fa05`), and its march through the haze takes the light around each place from there; only behind them it has the sky's alone. Ours
+  (`fog`) was added everywhere, as if there were none: fog by day and at dawn was a fifth to a third lighter with path tracing than without. Now it counts only behind
+  the engine's own (`oursInHaze`, by the engine's own two numbers for where that ends), and nearer cells send no rays. `haze_theirs` in the log says how many metres that
+  is, `set path_air on` in a scene has both as before (`docs/scenes/paths-air.txt`).
 - **Light in the haze, finely** (`mist.hlsl`, `mist.hlsli`, the last part of `instead.hlsl`). What the engine has of the light in its haze, it has well: it marches through
   it for every fourth pixel, with the sun's cascaded shadow maps at each step, the clouds' shadow, the sky, and each lamp's beam, picture and noise. The sun's shafts stay
   its own for that: no grid of ours is as fine. But next to none of its lamps has a shadow map, so they shine in the haze through walls, cars and people, and what
@@ -1163,7 +1179,8 @@ came from, and a cache of light by place.
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror.
+  `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
+  `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far

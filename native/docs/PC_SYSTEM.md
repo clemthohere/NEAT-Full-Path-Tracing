@@ -66,8 +66,7 @@ Whoever has it open just then is waited for, up to three seconds; if it cannot b
 
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
 about to make current, the first one included; one that only counts from the next start on goes in as the first had it. Some are ours: `frame_rate`
-also sets how long a frame takes (`render/frames.rs`) and goes into the settings that are still current as well, for the engine reckons its frame's length
-from those (`rate_ahead`), `display_mode` the window, `texture_detail`, `first_person` (F7), the people and cars in the
+also sets how long a frame takes (`render/frames.rs`), `display_mode` the window, `texture_detail`, `first_person` (F7), the people and cars in the
 streets, and the four effects of the screen that the engine has no setting for. The rest belong to things this program does not have: Frame
 Warp, neural rendering, and two switches of the old one's Ray Reconstruction. The menu leaves them out, and the log names those that are set.
 

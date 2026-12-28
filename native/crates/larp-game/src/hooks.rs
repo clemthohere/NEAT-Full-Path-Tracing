@@ -688,6 +688,13 @@ pub struct SettingsManager {
     /// block otherwise. The title's menu pages change a setting so: a copy
     /// of the current block, the field changed, this call.
     pub set_slot: usize,
+    /// Where `apply` puts the length of a frame by the frame-rate cap, in
+    /// microseconds (a dword; 1000 where there is no cap), from the image's
+    /// start. The device is told another number: from a table, by an
+    /// interval that is worked out at the first present after an apply,
+    /// from the rate a frame begun before it carries. So that one is always
+    /// a change behind.
+    pub frame_length: usize,
 }
 
 /// The streaming pager's entry points, which the layer's allocator
@@ -1831,6 +1838,7 @@ const HOOKS: &[Hooks] = &[Hooks {
         pending_flag_at: 0x2488,
         restart_flag_at: 0x248B,
         set_slot: 0x40,
+        frame_length: 0x98F_84AC,
     }),
     copy_back: Some(CopyBack {
         // push rsi, rdi, rbx; sub rsp, 20h.

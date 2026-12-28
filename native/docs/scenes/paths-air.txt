@@ -1,0 +1,72 @@
+# Is fog as light with path tracing as without? By day and at dawn it was a fifth to a third lighter: what walls and streets send into it was there twice, the
+# engine's own and ours. Some three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_PC_RENDER_TIMES=1  LARP_SCENE_END=quit
+#   NAME-off      without path tracing: what the others are measured by
+#   NAME          with it, as it is played
+#   NAME-twice    `path_air on`: ours near by too, as it was
+#   NAME-coarse   `path_fine off`: what glows gives the haze nothing of ours, and lamps shine through walls. The haze is all the engine's near by
+# Measure where nothing but fog is seen: the end of the street, the sky beside the tower, beside the street lamp. By day and at dawn NAME and NAME-off must be within
+# five hundredths, NAME-twice above. At night NAME may differ where a lamp's glow ends at a wall. sign: how much lighter the fog before the sign is in "sign" than
+# in "sign-coarse" and "sign-off" says if the engine's own rays find what glows: if "sign-off" has a glow of the sign's colour that "sign-coarse" has too, ours is
+# there twice.
+# In the log `haze_theirs` is how far the engine's own reaches, in metres; "paths: haze and mix" beside NAME and NAME-twice what is saved.
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+set path_tracing off
+clock 12:00
+weather fog
+set wet 0
+camera -652.87 -185.7 3.9 -6 0
+wait 20
+ready 60
+shot day-off
+set path_tracing normal
+ready 60
+wait 8
+shot day
+set path_air on
+wait 6
+shot day-twice
+set path_air usual
+set path_fine off
+wait 6
+shot day-coarse
+set path_fine usual
+clock 6:30
+wait 15
+shot dawn
+set path_air on
+wait 6
+shot dawn-twice
+set path_air usual
+set path_tracing off
+wait 8
+shot dawn-off
+clock 22:00
+camera -659 -109 3.9 -4 0
+wait 15
+ready 60
+shot sign-off
+set path_tracing normal
+ready 60
+wait 8
+shot sign
+set path_air on
+wait 6
+shot sign-twice
+set path_air usual
+set path_fine off
+wait 6
+shot sign-coarse
+set path_fine usual
+camera -652.87 -185.7 3.9 -6 0
+wait 10
+shot night
+set path_air on
+wait 6
+shot night-twice
+set path_air usual
+set path_tracing off
+wait 8
+shot night-off

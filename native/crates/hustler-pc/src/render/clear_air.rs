@@ -10,7 +10,7 @@
 //! `fogLight` in `shaders/paths/instead.hlsl`.)
 //!
 //! `LARP_RR_HAZE=0`: the guides say nothing of the haze. `set haze_guides off` in a scene does the same, to compare.
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError, Weak};
 
 use super::rrhit::{Given, Read};
@@ -50,6 +50,14 @@ struct Noted {
 static NOTE: Mutex<Option<Noted>> = Mutex::new(None);
 /// A scene has the guides without it.
 static LEFT: AtomicBool = AtomicBool::new(false);
+/// How much of a surface the guides tell of at the least, however thick the haze before it is.
+const LEAST: f32 = 0.0;
+static TRIED: AtomicU32 = AtomicU32::new(LEAST.to_bits());
+
+/// [`LEAST`], or what a scene tries, as the shader's word.
+pub(super) fn least() -> u32 {
+    TRIED.load(Relaxed)
+}
 
 fn wanted() -> bool {
     static WANTED: OnceLock<bool> = OnceLock::new();
@@ -94,16 +102,14 @@ pub(super) fn find(now: u64) -> Option<(Read, Rule)> {
     Some((read?, n.rule))
 }
 
-/// For a scene: `on` (as in play) or `off`.
+/// For a scene: `on` (as in play), `off`, or from 0 to 1 the least of a surface that is told of ([`LEAST`]).
 pub(crate) fn try_out(value: &str) -> Result<(), String> {
-    LEFT.store(
-        match value {
-            "on" => false,
-            "off" => true,
-            _ => return Err("it is on or off".into()),
-        },
-        Relaxed,
-    );
+    let least = match value {
+        "on" | "off" => LEAST,
+        _ => value.parse().ok().filter(|v| (0.0..=1.0).contains(v)).ok_or("it is on, off or a number from 0 to 1")?,
+    };
+    LEFT.store(value == "off", Relaxed);
+    TRIED.store(least.to_bits(), Relaxed);
     Ok(())
 }
 
@@ -132,6 +138,7 @@ mod tests {
     #[test]
     fn a_scene_turns_it_off_and_on() {
         assert!(try_out("off").is_ok() && !wanted());
-        assert!(try_out("on").is_ok() && try_out("1").is_err());
+        assert!(try_out("0.4").is_ok() && wanted() && least() == 0.4f32.to_bits());
+        assert!(try_out("on").is_ok() && least() == LEAST.to_bits() && ["", "2", "nan", "-0.1"].iter().all(|v| try_out(v).is_err()));
     }
 }

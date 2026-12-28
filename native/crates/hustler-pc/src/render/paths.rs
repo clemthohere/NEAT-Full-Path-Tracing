@@ -218,7 +218,7 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 10] = [
+const PARTS: [(&str, u32, bool, u32); 11] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0xff << 8, true, 255),
@@ -228,6 +228,8 @@ const PARTS: [(&str, u32, bool, u32); 10] = [
     ("path_tinted", TINTED, false, 1),
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
+    // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)
+    ("path_air", 1 << 28, false, 0),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
     ("path_layers", 1 << 31, false, 0),
 ];

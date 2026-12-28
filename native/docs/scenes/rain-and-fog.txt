@@ -1,0 +1,57 @@
+# What rain, a hurricane, a thunderstorm and fog make of the street, with path tracing (-paths) and without: the pairs no other scene has. Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# Time runs in all of them: where it stands still, drops are dots. So people and cars differ within a pair, the light should not.
+#   rain-day                plain rain at noon: single puddles with mirror images and soft edges, not one sheet of water. rain-day-film: no drop near the camera
+#                           is a dark splinter with hard edges
+#   hurricane               a puddle is no lighter than the sky beside the tower, in "-paths" too (it had 3.2 times the light), and haze and towers are as light in
+#                           both. The log's sky_low says the sky's light without and with the haze before it, haze_light that of the haze
+#                           Walls and what stands under the awning are as light with path tracing as without, within a fifth or so: "what light meets" in the log
+#                           has the white wall and the door frame
+#   fog-wet, fog-wet-night  fog over ground that is still wet (`set wet` alone wets nothing before it has rained): what the ground mirrors fades with the distance as
+#                           the street above it does, neither black nor glowing; shade by day is grey, not blue
+#   storm-night             the lamps in the wet ground; no shadow or gleam of a flash of lightning that stays
+empty on
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 12:00
+weather rain
+set wet 1
+set ask_light 0.087,0.08,0.118,0.167;0.786,0.236,0.99,0.259
+set path_tracing off
+wait 20
+ready 60
+wait 3
+shot rain-day
+film rain-day-film 40
+set path_tracing normal
+ready 60
+wait 8
+shot rain-day-paths
+weather hurricane
+wait 20
+shot hurricane-paths
+set path_tracing off
+wait 8
+shot hurricane
+weather fog
+wait 15
+shot fog-wet
+set path_tracing normal
+ready 60
+wait 8
+shot fog-wet-paths
+clock 22:00
+wait 15
+shot fog-wet-night-paths
+set path_tracing off
+wait 8
+shot fog-wet-night
+weather thunderstorm
+wait 15
+shot storm-night
+set path_tracing normal
+ready 60
+wait 8
+shot storm-night-paths
+set path_tracing off
+set ask_light off

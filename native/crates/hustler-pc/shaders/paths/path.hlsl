@@ -1159,7 +1159,8 @@ void skin(uint3 id : SV_DispatchThreadID)
 // ---------------------------------------------------------------------- haze
 // What light there is in the air before the camera, but for what comes there
 // straight from the sun, the sky and the lamps, which the title has: what
-// walls, streets and signs send into it. "fogLight" shows it.
+// walls, streets and signs send into it, as far away as the title has no rays
+// of its own for that ("oursInHaze"). "fogLight" shows it.
 #ifdef HAZE
 #include "hints.hlsli"
 #include "signs.hlsli"
@@ -1198,6 +1199,14 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     loadLamps();
     if (any(id >= uint3(FOG_X, FOG_Y, FOG_Z)) || gFull.x * gFull.y > PIXELS) return;
     uint side = gTick & 1u;
+    // Where the title's own light in the haze reaches past the whole cell there is nothing to do.
+    if (all(id == 0u)) { world.Store(OFF_FOG + 4u * side, gTick); world.Store(OFF_FOG + 8u, TWICE); }
+    uint3 theirs = world.Load3(OFF_FOG + 16u);
+    if (!TWICE && gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
+    {
+        world.Store2(fogCell(id, side), 0u);
+        return;
+    }
     // What this place had in the last frame.
     float4 past = 0.0;
     Camera old = camera(side ^ 1u);
@@ -1283,5 +1292,4 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         now = float4(lerp(past.rgb, came, 1.0 / age), age);
     }
     world.Store2(fogCell(id, side), packHalf4(now.rgb, now.w));
-    if (all(id == 0u)) world.Store(OFF_FOG + 4u * side, gTick);
 }
