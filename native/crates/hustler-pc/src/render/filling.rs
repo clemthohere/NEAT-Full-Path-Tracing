@@ -5,7 +5,11 @@
 //! one that crashed does when most of the PC's memory is its own and little is left. Whoever started it goes on from there ([`super::broken`]): what was
 //! in hand is made alone, and what does it again alone is left out from then on.
 //!
-//! From Darner by TrustNo1 (GPL-3.0-or-later), by way of Tequila 0.8.1.
+//! Many threads take much without any fault, and the driver gives nothing back while its process lives: 30 threads had 9.8 GB for the whole list, and 7.8
+//! behind a quarter of it. So long before that end the process begins nothing more, ends what it has in hand, and has another one go on
+//! ([`Memory::is_filling`]). Only a compiler that finds no end is still at work when it comes to the other rule, and it is alone in hand then.
+//!
+//! The end is from Darner by TrustNo1 (GPL-3.0-or-later), by way of Tequila 0.8.1.
 use std::time::Duration;
 
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
@@ -19,7 +23,7 @@ const NO_MEMORY: u32 = 0xc000_0017;
 const LOOK: Duration = Duration::from_millis(100);
 /// With less than this to give (memory and page file), Windows soon refuses it to everybody.
 const PROMISE: u64 = 2 << 30;
-/// This much is a compiler that finds no end, however much the PC has: 4,000 of the engine's pipelines on 14 threads take 1.2 GB at the most.
+/// This much is a compiler that finds no end, however much the PC has.
 const ENDLESS: u64 = 16 << 30;
 
 /// Bytes.
@@ -52,7 +56,16 @@ impl Memory {
     /// This process has far more than it ever needs, or it fills the PC and that is nearly full. (Where others fill it, an end of this one would not
     /// help for long.)
     pub(super) fn is_too_much(&self) -> bool {
-        self.own >= ENDLESS || self.own >= self.all / 2 && (self.free < self.all / 8 || self.promise < PROMISE)
+        self.own >= ENDLESS || self.own >= self.all / 4 * 3 && self.is_scarce() || self.own >= self.all / 2 && self.promise < PROMISE
+    }
+
+    /// It is on its way there, with nothing wrong: time for another process that begins with nothing.
+    pub(super) fn is_filling(&self) -> bool {
+        self.own >= ENDLESS / 4 * 3 || self.own >= self.all / 2 && self.is_scarce()
+    }
+
+    fn is_scarce(&self) -> bool {
+        self.free < self.all / 8
     }
 }
 
@@ -85,7 +98,7 @@ mod tests {
     fn it_ends_only_where_it_fills_the_pc_itself() {
         const GB: u64 = 1 << 30;
         let too_much = |own, free, promise| Memory { own: own * GB, all: 16 * GB, free: free * GB, promise: promise * GB }.is_too_much();
-        assert!(too_much(12, 1, 8) && too_much(8, 1, 8));
+        assert!(too_much(12, 1, 8) && !too_much(11, 1, 8));
         // There is room left, for the PC and in the page file.
         assert!(!too_much(12, 3, 8) && !too_much(9, 2, 2));
         // The page file is as good as full, whatever is free now.
@@ -95,6 +108,19 @@ mod tests {
         // A PC with much more is not filled first.
         let large = |own| Memory { own: own * GB, all: 128 * GB, free: 90 * GB, promise: 100 * GB }.is_too_much();
         assert!(large(16) && !large(15));
+    }
+
+    #[test]
+    fn another_goes_on_long_before_that() {
+        const GB: u64 = 1 << 30;
+        let of = |own, all, free| Memory { own: own * GB, all: all * GB, free: free * GB, promise: 30 * GB };
+        // What 30 threads had of a PC with 16 GB behind a quarter of the list: no fault of anybody's.
+        let healthy = of(8, 16, 1);
+        assert!(healthy.is_filling() && !healthy.is_too_much());
+        // With room, or where another program has it, it goes on.
+        assert!(!of(9, 16, 3).is_filling() && !of(7, 16, 0).is_filling());
+        // However much there is, it does not come near the end by itself.
+        assert!(of(12, 128, 90).is_filling() && !of(11, 128, 90).is_filling());
     }
 
     #[test]

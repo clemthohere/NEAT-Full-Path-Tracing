@@ -15,7 +15,7 @@
 //! another name. So a second process makes everything once more from our half, as a game does ([`Came::halves`]), which takes a fifth of the time at most.
 //!
 //! A driver's compiler may crash on a pipeline, or take memory over it without end. Then another process goes on ([`Runs`]), and that pipeline is left out
-//! ([`super::broken`], [`super::filling`]). A process that somebody started by hand, or the launcher, does as a game does here ([`compile_in_another`]).
+//! ([`super::broken`], [`super::filling`]). Another one also goes on when nothing is wrong, but so much was compiled that the PC's memory gets short. A process that somebody started by hand, or the launcher, does as a game does here ([`compile_in_another`]).
 //!
 //! Whether something is missing takes two seconds to find out. So once nothing is, that is written down with all it depends on ([`Ready`]).
 use std::cell::Cell;
@@ -26,7 +26,7 @@ use std::ops::Deref;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -207,6 +207,8 @@ struct Sheet {
     whole: AtomicU32,
     /// But some of it is not finished ([`Came::halves`]).
     halves: AtomicU32,
+    /// It ended because the PC's memory got short ([`Memory::is_filling`]): the next one goes on.
+    full: AtomicU32,
     /// The files the driver and Windows keep something of it in: so many bytes, a line for each.
     len: AtomicU32,
     text: [AtomicU8; 16 << 10],
@@ -430,10 +432,12 @@ struct Came {
 #[derive(Default)]
 struct Runs {
     crashes: u32,
+    /// So many ended for another to go on, and nothing was wrong.
+    handed_on: u32,
     /// So many of them one after another that made nothing and found nothing out.
     idle: u32,
     listed: u32,
-    /// What those that crashed had made, and the same by what it costs.
+    /// What those before this one had made, and the same by what it costs.
     made: u32,
     done: u32,
     shown: Far,
@@ -448,7 +452,7 @@ impl Runs {
     fn far(&mut self, now: Far, over: bool) -> Far {
         let Far { looked, missing, made, work, done } = now;
         // (While another one looks for what is missing, it stays as it was.)
-        if self.crashes == 0 || missing > 0 || over && looked > 0 {
+        if self.crashes + self.handed_on == 0 || missing > 0 || over && looked > 0 {
             self.shown = Far { looked, missing: self.made + missing, made: self.made + made, work: self.done + work, done: self.done + done };
         }
         self.shown
@@ -458,8 +462,19 @@ impl Runs {
     fn again(&mut self, now: Far, listed: u32) -> bool {
         self.crashes += 1;
         self.idle = if now.made > 0 || listed > self.listed { 0 } else { self.idle + 1 };
-        (self.listed, self.made, self.done) = (listed, self.made + now.made, self.done + now.done);
+        self.listed = listed;
+        self.behind(now);
         self.crashes < Self::MOST && self.idle < Self::IDLE
+    }
+
+    /// One that was so far ended for another to go on. (It has made something: [`all`].)
+    fn hands_on(&mut self, now: Far) {
+        (self.handed_on, self.idle) = (self.handed_on + 1, 0);
+        self.behind(now);
+    }
+
+    fn behind(&mut self, now: Far) {
+        (self.made, self.done) = (self.made + now.made, self.done + now.done);
     }
 }
 
@@ -492,6 +507,14 @@ fn by_another(mut other: Command, look: &mut dyn FnMut(Far) -> bool) -> Result<C
                     break ended;
                 }
                 tracing::warn!("PC renderer: the process that compiles crashed ({ended}) when it had made {} of {}; another one goes on", far.made, far.missing);
+                sheet.is(Far::default());
+                (heard, last) = (Instant::now(), Far::default());
+                other = start()?;
+            }
+            Ok(Some(ended)) if stopped.is_none() && !hung && ended.success() && sheet.full.swap(0, AcqRel) != 0 => {
+                let far = sheet.far();
+                runs.hands_on(far);
+                tracing::info!("PC renderer: the process that compiles made {} of {}, and another one goes on with memory of its own", far.made, far.missing);
                 sheet.is(Far::default());
                 (heard, last) = (Instant::now(), Far::default());
                 other = start()?;
@@ -653,18 +676,20 @@ fn finished(device: &ID3D12Device, folder: Option<&Path>) -> Option<Finished> {
     opened.inspect_err(|why| tracing::warn!(why, "PC renderer: what is finished cannot be written down")).ok()
 }
 
-/// How [`all`] ended: in words, whether it came to its end, and whether something is left for the next process ([`Came::halves`]).
+/// How [`all`] ended: in words, whether it came to its end, whether something is left for the next process ([`Came::halves`]), and whether that one is to go
+/// on because the PC's memory got short.
 struct Ended {
     said: String,
     whole: bool,
     halves: bool,
+    full: bool,
 }
 
 fn work(pipelines: Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Ours], threads: usize, game: Option<ByGame>) -> Result<(), String> {
     let hand = game.as_ref().map(|game| &game.sheet.hand);
     let suspects = game.as_ref().map_or_else(HashMap::new, |game| after_a_crash(&pipelines, &game.sheet));
     let look = |far| game.as_ref().is_none_or(|game| game.goes_on(far));
-    let Ended { said, whole, halves } = all(&pipelines, lists, drawn, ours, threads, hand, &suspects, &look)?;
+    let Ended { said, whole, halves, full } = all(&pipelines, lists, drawn, ours, threads, hand, &suspects, &look)?;
     // (While they are open.)
     let files = driver::files();
     // Behind this all of it is on disk.
@@ -673,11 +698,13 @@ fn work(pipelines: Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Our
         game.sheet.write(&files);
         game.sheet.halves.store(halves.into(), Release);
         game.sheet.whole.store(whole.into(), Release);
+        game.sheet.full.store(full.into(), Release);
     }
     tracing::info!("PC renderer: the driver and Windows have something of it in: {}", files.join("; "));
     let end = match (whole, halves) {
         (true, false) => "every pipeline is compiled and there is nothing else to do",
         (true, true) => "every pipeline is compiled, and the next start finishes them",
+        (false, _) if full => "the PC's memory gets short, so another process goes on",
         (false, _) => "not every pipeline is compiled",
     };
     tracing::info!("PC renderer: {end}: {said}; at most {} MiB of memory", most_memory() >> 20);
@@ -792,15 +819,19 @@ fn all(
             failed.first().map_or(String::new(), |f| format!("; the first that cannot be: {f}"))
         )
     };
-    let (mut last, mut at) = (Instant::now(), 0);
+    let (mut last, mut at, full) = (Instant::now(), 0, Cell::new(false));
     let mut looks = |made: usize| {
         at = made;
+        // (Somebody has to be there to start the next one, which would come no further than this one if nothing is made yet.)
+        if hand.is_some() && made > 0 && !full.get() {
+            full.set(Memory::now().is_some_and(|now| now.is_filling()));
+        }
         if last.elapsed() >= SAID {
             last = Instant::now();
             tracing::info!("PC renderer: compiling before play: {}", said(made));
         }
         let far = Far { looked: wanted.len() as u32, missing: total as u32, made: made as u32, work, done: done.load(Relaxed) };
-        look(far) && pipelines.not_kept() < LOST
+        look(far) && !full.get() && pipelines.not_kept() < LOST
     };
     let longest = Mutex::new((0, ""));
     // Tells where the next process can read it what is made now, before the driver gets it.
@@ -855,15 +886,16 @@ fn all(
     if ms > 0 {
         tracing::info!(ms, what, "PC renderer: {} programs of ours were to be compiled, and this one took longest", ours.len());
     }
-    if whole && total > 0 {
+    let full = full.get() && !whole;
+    if whole && total > 0 || full {
         // (What it gives Windows it betters behind everybody's back.)
         let since = Instant::now();
-        driver::quiet(&mut |_| since.elapsed() < BETTERED && looks(total));
+        driver::quiet(&mut |_| since.elapsed() < BETTERED && (full || looks(total)));
     }
     if pipelines.not_kept() >= LOST {
         tracing::warn!("PC renderer: what is compiled cannot be written: is the disk full?");
     }
-    Ok(Ended { said: said(at), whole, halves })
+    Ok(Ended { said: said(at), whole, halves, full })
 }
 
 /// Whether so many of `all` are no reason to wonder: this PC's own list may have a pipeline of a program the pack does not have.

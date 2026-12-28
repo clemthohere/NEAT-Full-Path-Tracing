@@ -317,6 +317,12 @@ fn the_next_process_goes_on_where_one_crashed() {
     // Three that brought nothing are the last; one that found a pipeline out in between is none of them.
     let nothing = far(100, 7, 0, 70, 0);
     assert_eq!([1, 1, 2, 2, 2, 2].map(|listed| runs.again(nothing, listed)), [true, true, true, true, true, false]);
+    // One that hands on because the memory gets short is no crash, however many do.
+    let mut runs = Runs::default();
+    (0..100).for_each(|_| runs.hands_on(far(100, 90, 3, 900, 30)));
+    assert_eq!(runs.far(far(40, 0, 0, 0, 0), false), Far::default());
+    assert_eq!(runs.far(far(100, 7, 1, 70, 10), false), far(100, 307, 301, 3070, 3010));
+    assert!(runs.again(far(100, 7, 1, 70, 10), 0));
     let mut runs = Runs::default();
     assert_eq!((0..).take_while(|_| runs.again(far(9, 9, 1, 9, 1), 0)).count() as u32, Runs::MOST - 1);
     use std::os::windows::process::ExitStatusExt;
@@ -329,6 +335,7 @@ fn the_next_process_goes_on_where_one_crashed() {
 fn a_process_that_crashes_has_one_behind_it() {
     use crate::render::broken::tests::{CRASHES, ONCE, crash_on_purpose};
     const OF: &str = "HUSTLER_TEST_CRASHING_ALONE";
+    const FEW: &str = "HUSTLER_TEST_HANDS_ON";
     let read = |file: &Path| -> Vec<Name> { std::fs::read_to_string(file).unwrap_or_default().lines().map(|line| line.parse().unwrap()).collect() };
     if let Some(folder) = std::env::var_os(OF).map(PathBuf::from) {
         let game = ByGame::handed().expect("somebody started this");
@@ -358,22 +365,26 @@ fn a_process_that_crashes_has_one_behind_it() {
         let far = |made: usize| Far { looked: 20, missing: left.len() as u32, made: made as u32, work: left.len() as u32, done: made as u32 };
         let alone = suspects.len();
         each(alone, 1, &mut |made| game.goes_on(far(made)), &make);
-        each(left.len() - alone, 4, &mut |made| game.goes_on(far(alone + made)), &|n| make(alone + n));
-        game.sheet.whole.store(1, Release);
+        // (As one whose memory gets short.)
+        let few = std::env::var(FEW).unwrap().parse().unwrap();
+        let n = (left.len() - alone).min(few);
+        each(n, 4, &mut |made| game.goes_on(far(alone + made)), &|n| make(alone + n));
+        game.sheet.full.store((alone + n < left.len()).into(), Release);
+        game.sheet.whole.store((alone + n == left.len()).into(), Release);
         gone(0);
     }
     let folder = test_folder("crashing-alone");
     std::fs::create_dir_all(&folder).unwrap();
-    let start = |crashes: &str| {
+    let start = |crashes: &str, few: usize| {
         let mut other = Command::new(std::env::current_exe().unwrap());
         other.args(["--exact", "render::prepare::tests::a_process_that_crashes_has_one_behind_it", "--test-threads=1"]);
-        other.env(OF, &folder).env(CRASHES, crashes).env(ONCE, folder.join("crashed")).stdout(std::process::Stdio::null());
+        other.env(OF, &folder).env(CRASHES, crashes).env(ONCE, folder.join("crashed")).env(FEW, few.to_string()).stdout(std::process::Stdio::null());
         let mut all = Vec::new();
         let came = by_another(other, &mut |far| (all.push(far), true).1);
         assert!(all.is_sorted_by_key(|far| far.done), "{all:?}");
         (came.map(|came| came.whole), *all.last().unwrap())
     };
-    let (came, far) = start("number 3.,number 11.,number 7.?");
+    let (came, far) = start("number 3.,number 11.,number 7.?", 20);
     assert_eq!((came, far.made, far.missing), (Ok(true), 18, 18));
     let sorted = |file: &str| {
         let mut all = read(&folder.join(file));
@@ -381,10 +392,15 @@ fn a_process_that_crashes_has_one_behind_it() {
         all
     };
     assert_eq!((sorted("broken"), sorted("made")), (vec![3, 11], (1..=20).filter(|n| ![3, 11].contains(n)).collect()));
+    // One after another makes no more than six and hands on; the one crash in between is found out as before.
+    ["broken", "made", "crashed"].iter().for_each(|file| drop(std::fs::remove_file(folder.join(file))));
+    let (came, far) = start("number 11.", 6);
+    assert_eq!((came, far.made, far.missing), (Ok(true), 19, 19));
+    assert_eq!((sorted("broken"), sorted("made")), (vec![11], (1..=20).filter(|n| *n != 11).collect()));
     // Where it crashes whatever it does it is over after a few, and says so.
-    let (came, _) = start("the start");
+    let (came, _) = start("the start", 20);
     assert!(came.is_err_and(|why| why.contains("ended with")));
-    assert_eq!(sorted("broken").len(), 2);
+    assert_eq!(sorted("broken").len(), 1);
     let _ = std::fs::remove_dir_all(&folder);
 }
 

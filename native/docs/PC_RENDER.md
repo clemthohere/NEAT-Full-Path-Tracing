@@ -580,8 +580,11 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     start. The list is for one card, driver and build of Direct3D: with another one all of them are tried again, and also when the launcher's Cache page clears the
     compiled pipelines. After 30 crashes, or three in a row that brought nothing, the step gives up as it did before.
   * **Compiling does not take all of the PC's memory** (`filling.rs`, from the same). A compiler can take memory over one program until Windows puts away
-    everybody else's and nothing answers any more. So the process looks at itself ten times a second and ends as after a crash when it has 16 GB, or half of the
-    PC's memory with less than an eighth of that free or less than 2 GB that Windows can still give. What was in hand is then made alone, as above.
+    everybody else's and nothing answers any more. So the process looks at itself ten times a second and ends as after a crash when it has 16 GB, or three
+    quarters of the PC's memory with less than an eighth of that free, or half of it with less than 2 GB that Windows can still give. What was in hand is then
+    made alone, as above. Many threads take much with nothing wrong (30 of them 7.8 GB behind a quarter of the list, on a PC with 16), and no process gives it
+    back while it lives. So at 12 GB, or at half of the memory with less than an eighth free, it begins nothing more, ends what is in hand, and another
+    process goes on: nobody is suspected of anything, and it costs the few seconds of a start.
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
