@@ -377,15 +377,16 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // cache says is sent on there of what comes straight, the sun and lamps, and of all else; the same two as the reference finds them itself. Exposed, in 256ths.
 #define OFF_SAID (OFF_PARTS + PARTS * PART_SIZE)
 #define SAID_N 64u
-// Behind them the place where what comes straight is most above what is found, 64 bytes ("saidWorst", truth.hlsl): by how much; the material's number and one more; where
+// Behind them the place where what comes straight is most above what is found, 96 bytes ("saidWorst", truth.hlsl): by how much; the material's number and one more; where
 // it is and which way it faces (16); where its cell got its light and which way that faces (16); what the cell has, straight and around; whether the sun gets to where
-// that is; what comes straight to there now, and what of that windows and mirrors throw; how sure the cell is.
+// that is; what comes straight to there now, and what of that windows and mirrors throw; how sure the cell is; how far the first thing towards the sun is from there, and the first straight up (2, below 0: none), and which material's,
+// met from its front (bit 16) or from behind (2); how much room is before the cell's place and before the end, up to 12 mm; how the end faces the sun, as shaded and as it lies.
 #define OFF_WORST (OFF_SAID + SAID_N * 32u)
 // And why the cache says something else than is found, of the same ways, 64 bytes for those whose cell is lit at a place of other ways' and for those of the picture's
 // ("whyTold", truth.hlsl): how many; what comes straight as the cell has it, as it is at its place now (and what of that is thrown), as the same rule has it where the
 // way ends (and thrown), and as the reference finds it (and thrown); what comes from around as the cell has it and as it is found; how many of the cells' places and of
-// the ways' ends the sun gets to.
-#define OFF_WHY (OFF_WORST + 64u)
+// the ways' ends the sun gets to; how far the ends lean as they are shaded without "ROUND_MOST" and with it, cosines.
+#define OFF_WHY (OFF_WORST + 96u)
 #define OFF_END (OFF_WHY + 128u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }

@@ -528,6 +528,10 @@ float3 cornerNormal(uint w, uint rule)
     if (rule == 1u || int(w) < 0) return octDecode(float2(w & 1023u, (w >> 10) & 1023u) * (2.0 / 1023.0) - 1.0);
     return octDecode(float2(w & 255u, (w >> 8) & 255u) * (2.0 / 255.0) - 1.0);
 }
+// A thing is round where the normals of a triangle's corners are not far from how it lies: 36 degrees leave out less than what has six sides around. The boxes that stand
+// for walls, houses and mouldings in the rays' scene have one normal for each of their eight corners, 55 degrees from all three sides that meet there, and are not round.
+#define ROUND_MOST 0.8
+static float gRoundWas = 1.0; // how far it would have leaned without that (for the log)
 float3 rounded(Hit h, float3 d)
 {
     uint4 place = recordWord4(h.record, 28), head = recordWord4(h.record, 0); // first corner, step; where, step
@@ -551,14 +555,17 @@ float3 rounded(Hit h, float3 d)
         uint3 at = place.z + v * place.w + view.y;
         w = uint3(b.Load(at.x), b.Load(at.y), b.Load(at.z));
     }
-    float3 n = cornerNormal(w.x, rule) * (1.0 - h.bary.x - h.bary.y) + cornerNormal(w.y, rule) * h.bary.x + cornerNormal(w.z, rule) * h.bary.y;
-    n = mul(gTurned, n);
+    float3 a = mul(gTurned, cornerNormal(w.x, rule)), b_ = mul(gTurned, cornerNormal(w.y, rule)), c = mul(gTurned, cornerNormal(w.z, rule));
+    float3 n = a * (1.0 - h.bary.x - h.bary.y) + b_ * h.bary.x + c * h.bary.y;
     float l = dot(n, n);
     if (!(l > 1e-8) || !isfinite(l)) return h.normal;
     n *= rsqrt(l);
     if (dot(n, h.normal) < 0.0) n = -n;
     // Too far from how the triangle lies: read wrongly, or not to be seen so.
-    return dot(n, h.normal) > 0.5 && dot(n, d) < -0.01 ? n : h.normal;
+    if (!(dot(n, h.normal) > 0.5 && dot(n, d) < -0.01)) return h.normal;
+    gRoundWas = dot(n, h.normal);
+    float3 off = abs(float3(dot(a, h.normal), dot(b_, h.normal), dot(c, h.normal))), long_ = float3(length(a), length(b_), length(c));
+    return all(off >= ROUND_MOST * long_) ? n : h.normal;
 }
 // The same, through the holes of what the scene holds as one solid sheet.
 Hit beyond(float3 o, float3 d, float tmin, float tmax)
@@ -577,7 +584,9 @@ Hit beyond(float3 o, float3 d, float tmin, float tmax)
     gWay.tmax = h.kind ? h.t : tmax;
     return h;
 }
-static float gSkip = 0.004;
+// How far a ray to the sun or to a lamp goes before anything counts. Nothing, from a place whose rays start a finger's breadth before it: with 4 mm all of a wall that is
+// less than that below its ceiling was in the sun, through the ceiling, and a cell that begins there had it as a whole. ("seesLamp" has other starts.)
+static float gSkip = 0.0;
 // What is wound around a thing, a string of lights on a trunk, is a closed shell
 // for the rays, a little off it. From the trunk they all run into its inside: that
 // does not count. (Not of people, vehicles nor leaves.)
@@ -682,7 +691,9 @@ bool seesLamp(float3 o, float3 d, float3 n, float tmax, float skip, bool plain)
     if (!clearOfOwn(o, d, max(skip, OWN_FROM), tmax)) return false;
     if (plain && !clearOfOwn(o + n * OWN_ABOVE, d, 0.0, OWN_FROM + 0.01, RAY_FLAG_CULL_BACK_FACING_TRIANGLES)) return false;
     gSkip = plain ? pastItself(o, d, n, skip) : skip;
-    return gSkip >= 0.0 && clear(o, d, tmax);
+    bool sees = gSkip >= 0.0 && clear(o, d, tmax);
+    gSkip = 0.0;
+    return sees;
 }
 // Whether the sun shines there. (Where the trees' pictures are not known their solid ones cast the shade.)
 bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? SUN_SEES : LAMP_SEES); }
@@ -1873,7 +1884,7 @@ void notes()
     world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
-    [loop] for (uint t = 0; t < 2u * SAID_N + 12u; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
+    [loop] for (uint t = 0; t < 2u * SAID_N + 14u; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
     [loop] for (uint n = 0; n < 2u * GLOWN_N; n++) { dump.Store4(5120u + PARTS * PART_SIZE + n * 16u, world.Load4(OFF_GLOWN + n * 16u)); world.Store4(OFF_GLOWN + n * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));

@@ -1425,6 +1425,10 @@ came from, and a cache of light by place.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
+- **The last millimetres below a ceiling**: rays to the sun and to lamps began 12 mm before a wall and did not count what they met in their first 4 mm, so all of a wall that is less
+  than that below its ceiling was in the sun, through the ceiling. A cell of the light cache that begins at that height has nothing else in it and had the sun as a whole: a motel's bath by
+  day had three to four times the light of the reference behind its curtain, and a bright line a few pixels high stood in pieces along the ceiling, above the moulding (r72, 28 December:
+  `p1-bath`, `p2-room`). From a place that is moved out all counts now, from the first millimetre on, for the ways that go on as well. TO BE SEEN: `bath` and `window` in `docs/scenes/paths-ceiling.txt`.
 - **Gaps in the rays' rooms** (`inGap`): a wall of the rays' scene may end below its ceiling where the picture has a moulding. What is seen in there had its rays begin in the gap,
   all of them found the sky, and a bright line a few pixels high ran along the ceiling, in the reference as well. The rays' scene has nothing right behind such a place and nothing
   for 3 m beyond, so its rays begin 12 cm before it, in the room (`paths-ceiling.txt`, `window`).
@@ -1432,6 +1436,10 @@ came from, and a cache of light by place.
   well, whose other side has cells of its own, and those had the lamp a finger away: what came through went into the room once more. The ground below an arcade's ceiling lamps
   had 1.15 of its light, and the light cache said 1.46 of their glass where the reference found 0.48 (`paths17a`, material 198). The other side of a sheet leaves out lamps
   that are no farther from it than what holds them, in the reference too.
+- **What is round** (`rounded`, `ROUND_MOST`): what a mirror shows is shaded by the normals of its triangle's corners, and so is all that the reference's ways meet. The rays' scene has plain boxes for
+  walls, houses and mouldings, with eight corners and one normal for each, 55 degrees from all three sides that meet there. The reference shaded these as if they were balls: on a street
+  in the late sun it had half the sun on walls that our rule has at the same places (0.690 and 1.385, `p3-leaves`), and a fifth less of what bounces, for a way that leaves by a leaning normal may go into the
+  wall. A triangle whose corners lean by more than 36 degrees is flat now. The log says how far the ends lean, before and after. TO BE MEASURED.
 - **By day who asks from in there has cells of its own** (`gInner`, `innerBy`): cells in a window's frame, on a door's sill or by a crack lie half in here and half out there,
   where there is a thousand times as much light, and one answer for both is a lamp in the dark. A bath by day had 1.7 times the light of the reference, and what its
   tiles mirrored was twice too light. The first mend was not to believe a cell that is as bright as the day (`asTheDay`: more than a hundredth of the sun and 16 times

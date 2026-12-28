@@ -78,7 +78,7 @@ impl Size {
         let wanted = 8192 * 8;
         // (And at the end 4 bytes a pixel: the light that stood in its mirror last; 192 for each tile: what glows that its ways go by, and its light there in this frame and the last; 16 a pixel: what its mirror found, 4 which way it faces;
         // what lets light through. Behind it, for the log, how what glows and how our light and the reference's compare.)
-        let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 64 + 128;
+        let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128;
         Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own }
     }
 }
@@ -900,7 +900,7 @@ mod tests {
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 64 + 128;
+            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128;
             assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }

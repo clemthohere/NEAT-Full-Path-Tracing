@@ -982,7 +982,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (gLeaf) gSheet = sheetAs(leafThin()); else gSheet.front = 1.0 - float((entry >> FRONT_AT) & 15u) / FRONT_STEPS;
         gEye = s.from; gEyeWide = !(ray.x & OF_CELL) && (s.kind & 1u) ? s.spread : 0.0;
         float away; float3 face;
-        float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.003, s.spread, away, face) * gGlaze;
+        float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.0, s.spread, away, face) * gGlaze;
         if (all(isfinite(more))) addTo(i, more * gCam.exposure);
     }
     uint rays = WaveActiveSum(gRays), unused;
@@ -1622,7 +1622,9 @@ bool seenBeside(int2 q, float3 p, float3 way, float far)
     float span = max(length(to), 1e-4);
     to /= span;
     gSkip = 0.004;
-    return dot(to, n) > 0.0 && clear(o, to, far > 5000.0 ? reach : max(0.98 * span - 0.03, 0.002));
+    bool gets = dot(to, n) > 0.0 && clear(o, to, far > 5000.0 ? reach : max(0.98 * span - 0.03, 0.002));
+    gSkip = 0.0;
+    return gets;
 }
 // Somewhere on a lamp, without all the others at hand.
 float3 onThisLamp(uint i, float3 p, float2 u)
@@ -1710,6 +1712,7 @@ Looked lookOut(uint2 id)
         rays++;
         gSkip = 0.004;
         if (k ? !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person) : clear(o, d, far)) open |= 1u << k;
+        gSkip = 0.0;
         // (What a way brings that is known from before went through that glass already.)
         [branch] if (k && (open >> k) && gPane)
         {

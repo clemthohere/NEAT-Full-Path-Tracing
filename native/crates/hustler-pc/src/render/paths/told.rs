@@ -8,7 +8,7 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = WORST_AT as u64 + 64 + 128;
+pub(super) const BYTES: u64 = WORST_AT as u64 + 96 + 128;
 const WORST_AT: usize = SAID_AT + super::SAID as usize * 32;
 const SAID_AT: usize = PARTS_END + super::GLOWN as usize * 16;
 const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
@@ -243,10 +243,10 @@ fn say(words: &[u32]) {
         tracing::info!(tick = word(0), ?shared, "path tracing: how much of what the reference mirrors is there of rays once the pixels around have shared them");
         let said = said(&words[SAID_AT / 4..SAID_AT / 4 + super::SAID as usize * 8]);
         tracing::info!(tick = word(0), ?said, "path tracing: what the light cache says of what the reference's first ways meet, by material");
-        if let Some(worst) = worst(&words[WORST_AT / 4..WORST_AT / 4 + 16]) {
+        if let Some(worst) = worst(&words[WORST_AT / 4..WORST_AT / 4 + 24]) {
             tracing::info!(tick = word(0), worst, "path tracing: where the light cache has most light that comes straight, and the reference finds none");
         }
-        let why = why(&words[WORST_AT / 4 + 16..WORST_AT / 4 + 48]);
+        let why = why(&words[WORST_AT / 4 + 24..WORST_AT / 4 + 56]);
         tracing::info!(tick = word(0), ?why, "path tracing: why the light cache says something else than the reference finds, by whose place its cells are lit at");
     }
     met(words);
@@ -396,12 +396,17 @@ fn worst(r: &[u32]) -> Option<String> {
     }
     let f = |i: usize| f32::from_bits(r[i]);
     let bit = |i: usize| r[i] & 1;
+    let stands = |i: usize| match f(i) {
+        far if far >= 0.0 => format!("material {} {far:.3} m away, met from {}", r[i + 2] & 0xffff, if r[i + 2] >> 16 != 0 { "its front" } else { "behind" }),
+        _ => "nothing".to_owned(),
+    };
     // ("OFF_PLACE": the lowest bits of a place say whose it is.)
     let whose = format!("{}{}{}", if bit(6) != 0 { "of the other side, " } else { "" }, if bit(7) != 0 { "inner, " } else { "" }, if bit(8) != 0 { "asked by the picture" } else { "asked by other ways" });
     Some(format!(
-        "{:.3} too much on material {} at [{:.2}, {:.2}, {:.2}] that faces {:.2?}; its cell is lit at [{:.2}, {:.2}, {:.2}] that faces {:.2?} ({whose}): {:.3} straight + {:.3} around, after {:.0} turns; \
-         now there is {:.3}, of it {:.3} thrown, and the sun {}",
-        f(0), r[1] - 1, f(2), f(3), f(4), way(r[5]), f(6), f(7), f(8), way(r[9]), f(10), f(11), half(r[15] as u16), f(13), f(14), if r[12] != 0 { "gets there" } else { "does not" }
+        "{:.3} too much on material {} at [{:.3}, {:.3}, {:.3}] that faces {:.2?}; its cell is lit at [{:.3}, {:.3}, {:.3}] that faces {:.2?} ({whose}): {:.3} straight + {:.3} around, after {:.0} turns; \
+         now there is {:.3}, of it {:.3} thrown, and the sun {}; towards the sun {}, over it {}; {:.1} mm before it are free, {:.1} before the end, which faces the sun by {:.2} as shaded and {:.2} as it lies",
+        f(0), r[1] - 1, f(2), f(3), f(4), way(r[5]), f(6), f(7), f(8), way(r[9]), f(10), f(11), half(r[15] as u16), f(13), f(14), if r[12] != 0 { "gets there" } else { "does not" },
+        stands(16), stands(17), f(20) * 1000.0, f(21) * 1000.0, f(22), f(23)
     ))
 }
 
@@ -412,8 +417,8 @@ fn why(rows: &[u32]) -> Vec<String> {
         let mean = |i: usize, unit: f64| f64::from(r[i]) / unit / f64::from(r[0]);
         let m = |i: usize| mean(i, 256.0);
         format!(
-            "{whose}: straight {:.3} kept, {:.3} ({:.3}) there now, {:.3} ({:.3}) here, {:.3} ({:.3}) found; around {:.3} kept, {:.3} found; the sun gets to {:.4} of the places and {:.4} of the ends; {} ways",
-            m(1), m(2), m(3), m(4), m(5), m(6), m(7), m(8), m(9), mean(10, 1.0), mean(11, 1.0), r[0]
+            "{whose}: straight {:.3} kept, {:.3} ({:.3}) there now, {:.3} ({:.3}) here, {:.3} ({:.3}) found; around {:.3} kept, {:.3} found; the sun gets to {:.4} of the places and {:.4} of the ends, which are shaded as they lie by {:.3} ({:.3} before flat things were told from round ones); {} ways",
+            m(1), m(2), m(3), m(4), m(5), m(6), m(7), m(8), m(9), mean(10, 1.0), mean(11, 1.0), m(13), m(12), r[0]
         )
     };
     rows.chunks_exact(16).zip(["other ways' places", "the picture's places"]).filter(|(r, _)| r[0] != 0).map(one).collect()

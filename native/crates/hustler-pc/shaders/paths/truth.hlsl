@@ -173,7 +173,6 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v, bo
     float span = max(length(to), 1e-4);
     to /= span;
     if (!(dot(to, g) > 0.0) || (through && ownGlass(lampOf(pick), away, l))) return 0.0;
-    gSkip = 0.004;
     return clearToLamp(from, to, max(span - gapOf(pick, to), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
 // For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
@@ -181,6 +180,8 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v, bo
 static float3 gSaid, gThere, gStraight;
 static uint gCellOf;           // the cell that says it
 static float3 gCellAt, gCellN; // of which place, and which way that faces
+static float3 gCellRound; // which way the end faces as it is shaded
+static float gCellWas;    // and how far from how it lies it would without "ROUND_MOST" (a cosine)
 // The place where the cache is most above what is found there straight, with all that says why (OFF_WORST).
 void saidWorst(uint number, float by)
 {
@@ -197,6 +198,17 @@ void saidWorst(uint number, float by)
     world.Store4(OFF_WORST + 20u, uint4(packNormal(gCellN), from.xyz));
     world.Store4(OFF_WORST + 36u, uint4(from.w, asuint(float2(lum(asfloat(lit.xyz)), lum(rest)) * power), sun ? 1u : 0u));
     world.Store3(OFF_WORST + 52u, uint3(asuint(float2(now, thrown) * power), lit.w));
+    // What stands between it and the sun from either side, what is over it, and how much room there is before both places.
+    float3 o = p + n * clearOf(p, n);
+    uint2 what = 0u;
+    float2 far = -1.0;
+    [unroll] for (uint i = 0u; i < 2u; i++)
+    {
+        far[i] = block(1u, 0xffu, o, i ? float3(0.0, 0.0, 1.0) : s, 0.0, 200.0);
+        if (far[i] >= 0.0) what[i] = recordWord(gBlocker, 0) >> 22 | (gBlockerFront ? 0x10000u : 0u);
+    }
+    world.Store4(OFF_WORST + 64u, uint4(asuint(far), what));
+    world.Store4(OFF_WORST + 80u, asuint(float4(clearOf(p, n), clearOf(gCellAt, gCellN), dot(gCellRound, s), dot(gCellN, s))));
 }
 bool toldOf() { return !(hash32(gSeed + 0x5851f42du) & 63u); } // (of a few ways)
 static float gWhyOf[8]; // straight: as the cell has it, at its place now, thrown there, here by the same rule, thrown here; around as the cell has it; the sun there, here
@@ -224,6 +236,7 @@ void whyTold(float3 found, float3 around)
     [unroll] for (i = 0u; i < 9u; i++) { v[i] *= gCam.exposure; if (!isfinite(v[i])) return; }
     world.InterlockedAdd(at, 1u);
     [unroll] for (i = 0u; i < 11u; i++) world.InterlockedAdd(at + 4u + i * 4u, uint(clamp(v[i] * (i < 9u ? 256.0 : 1.0), 0.0, 12800.0) + 0.5));
+    world.InterlockedAdd(at + 48u, uint(saturate(gCellWas) * 256.0 + 0.5)); world.InterlockedAdd(at + 52u, uint(saturate(dot(gCellRound, gCellN)) * 256.0 + 0.5));
 }
 void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 foundRest)
 {
@@ -259,6 +272,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         through *= panes();
         if (!h.kind) { light += through * (b == 0u && sharp ? skyFine(d) : skyLight(d)); if (b == 0u) gStraight = light; break; } // (Haze: "throughHaze", lamps.hlsl.)
         float3 g = h.normal;
+        gRoundWas = 1.0;
         if (b == 0u) away = h.t;
         if (b == 0u && sharp)
         {
@@ -309,7 +323,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             frame(g, t, k);
             float2 u = float2(rnd(), rnd()) - 0.5;
             gCellOf = cellSeen(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level);
-            gCellAt = h.position; gCellN = g;
+            gCellAt = h.position; gCellN = g; gCellRound = h.normal; gCellWas = gRoundWas;
             Lit l = cellLight(gCellOf);
             told = l.known; before = light;
             gWhy_ = told && !leaf && !(sheet.through > 0.01) && toldOf();
@@ -338,7 +352,6 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         {
             float3 l = inSun(asfloat(sun.xyz)), e = asfloat(world.Load3(64)) * cloudAt(p + gCam.position - asfloat(world.Load3(80)));
             float nl = dot(n, l);
-            gSkip = 0.004;
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
             else if (sheet.through > 0.01 && sunny(p - g * deep, l))
                 light += through * e * panes() * (leaf ? a * float3(0.9, 1.0, 0.5) : m.dull) * (-nl * INV_PI * sheet.through * straightOn(sheet.ahead, dot(l, v)));
@@ -392,7 +405,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             through /= goes;
         }
         if (!(most > 0.0)) break;
-        o = from; start = 0.003;
+        o = from; start = 0.0;
     }
     if (told) { gThere = light - before; saidTold(number, gSaid - saidRest, saidRest, straight_, gThere - straight_); }
     if (gWhy_) whyTold(straight_, gThere - straight_);

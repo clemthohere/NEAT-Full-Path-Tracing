@@ -492,7 +492,7 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
     }
     if (dot(r, h.normal) <= 0.0) return light;
     gRays++;
-    Hit q = beyond(o, r, 0.003, reach);
+    Hit q = beyond(o, r, 0.0, reach);
     f *= panes();
     if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : skyLight(r));
     uint what, level;
@@ -878,7 +878,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
         met = false;
         if (!onward(h, b, spread, through, light, o, d)) break;
         gCoarse = true;
-        start = 0.003;
+        start = 0.0; // ("onward" has moved it out)
     }
     return light * first;
 }

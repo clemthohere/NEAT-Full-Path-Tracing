@@ -108,7 +108,9 @@ float3 oneLamp(Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     to /= span;
     if (!s.hair && !(dot(to, n) > 0.0)) return 0.0;
     gSkip = 0.004;
-    if (!clearToLamp(from, to, max(span - gapOf(lamp, to), 0.01))) return 0.0;
+    bool gets = clearToLamp(from, to, max(span - gapOf(lamp, to), 0.01));
+    gSkip = 0.0;
+    if (!gets) return 0.0;
     e *= panes();
     if (s.hair) e *= hairLeaves(s.dye, hairOn(s.p, to, min(span, HEAD_WIDE)));
     return e / max(often, 1e-6);

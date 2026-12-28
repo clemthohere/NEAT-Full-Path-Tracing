@@ -179,11 +179,12 @@ float3 thrownLeft(Thrown o, float3 from, float3 facing, float3 s, bool plain)
     {
         // (As "seesLamp" has it.)
         gSkip = plain && tmax > 2.0 * FLAT_REACH && dot(to, facing) < FLAT ? pastItself(from, to, facing, 0.004) : 0.004;
-        if (gSkip < 0.0 || !clear(from, to, tmax)) return 0.0;
+        bool gets = gSkip >= 0.0 && clear(from, to, tmax);
+        gSkip = 0.0;
+        if (!gets) return 0.0;
     }
     else gPane = false;
     float3 left = panes();
-    gSkip = 0.004;
     return sunny(o.q + o.n * 0.02, s) ? left * panes() * cloudAt(o.q + gCam.position - asfloat(world.Load3(80))) : 0.0;
 }
 // The same for a place that has no list of its own, by "looks" of the "many" there are: what falls on it.
