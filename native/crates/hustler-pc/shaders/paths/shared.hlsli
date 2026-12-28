@@ -362,6 +362,10 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // How light gets through cloth of the title's kind 19 ("cloth", gather.hlsl): for each of the two sorts there can be at a time
 // 32 bytes, the colour that is left and how thickness counts.
 #define OFF_CLOTH 14032u
+// For the log: the first thing met since the last time that has no list of pictures now ("bare", trace.hlsl), 64 bytes: how many there were (one ray in 32 counts),
+// then words of its record and of what is said of it. The first four rows are for people (their material's number modulo 4), then what glows, and all else.
+#define OFF_BARE 14112u
+#define BARE_N 6u
 // What the title's shading adds to all roughness, and from which to which lightness of its colour a thing begins to mirror (12, "materials");
 // at 16 one bit for each number of a material met of which is not known how it shines, for the log (16 x 32).
 #define OFF_GLOSS 15360u

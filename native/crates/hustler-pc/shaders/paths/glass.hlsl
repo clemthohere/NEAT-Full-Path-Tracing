@@ -9,6 +9,9 @@
 //  glassTrace  what each mirrors
 // With -DWATER the same for the sea, rivers and pools (waterFind and so on), and
 //  waterMix    that with the last few frames', for the title's picture.
+#ifndef WATER
+#define LENSES // what they mirror of a lamp is its glass ("lens"): they have no highlight of it, as the picture's own mirrors have
+#endif
 #include "path.hlsl"
 #ifdef WATER
 #define G(at) (OFF_WATER + (at))

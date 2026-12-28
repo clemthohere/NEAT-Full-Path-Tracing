@@ -361,6 +361,10 @@ nothing, and the log says how often that was and where ("views of another kind t
 Of a thing a picture of which is none that way, the colour is taken from what the engine's own rays know it by, one picture and one row of colours in its record
 (not of vehicles and people, whose pictures there are masks): white or grey stood in for it before, in mirrors and in the light it throws. The log names the
 materials ("things whose pictures are none, since the last time").
+What the camera does not show has no list of pictures at all: its place in the record is 0, and what was read there was anything. People behind the camera were
+white dolls in every window for it. Their mask, or the picture of their skin, is that one picture in the record, and the palette and its rows are known without
+the list (`person` of `colour.hlsli`); all else without a list goes by that picture at once. The log has one of each sort with what stands in its record
+("things without a list of pictures").
 
 **What light in the haze is bounded by.** One way of light a cell of the haze gets may bring eight times the picture's usual light and no more, or rare bright
 finds would stand in it as spots. That was measured by how light a colour looks, and blue alone looks fourteen times darker than white: twice in the tests of
@@ -1105,6 +1109,9 @@ came from, and a cache of light by place.
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
   ray, but in the tiles that show its own bulb, where the lamp stays the engine's. It is so with the raw traces alone, that is with Ray Reconstruction.
+  The bulb is what faces away from its lamp within 25 cm. Shades and awnings up to 80 cm from theirs were left to the engine too, a tile at a time: the pool of light
+  on the awning of a shop ended in steps of 16 pixels, and beside them there was none, for what holds the tube was in the way of our rays. They are ours now, and
+  a lamp up to 60 cm behind something thin (at 1 m no longer) shines through it without a ray, as it does for the engine (`inShade`).
 - **What is left out**: the engine's probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum of 1, 2, 16
   and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
@@ -1129,6 +1136,9 @@ came from, and a cache of light by place.
   from the last picture if that saw the place, nothing before it and the side the mirror sees. The rest is worked out as before. The hints for the light's ways
   do not learn from it, for a lamp's glass is in it. The log has how many rays asked and how many had an answer (`mirrored`), `set mirrors_ask_picture off` in a
   scene leaves it out (`paths-mirrors.txt`).
+  Lamps the last picture did not have, those on a ceiling behind the camera, were dark squares in windows: their glass gives off nothing by itself, the bulb behind
+  it shines through. So where a sharp mirror meets a face with a lamp within 35 cm right behind it, and no other face between, that lamp's light comes through the
+  face (`lens`). The light it throws is not touched, for there lamps are asked for by themselves.
 - **What glows** (`signs.hlsli`): neon, screens, lamps along a sign and lit panels light what is around them. One ray in thousands met such a thing and was then worth
   thousands: noise, or, past the bound on what one ray may bring, light spread evenly over all the place. So what rays meet of it is kept: a spot is what glows in a
   box of a metre (more farther away), as the ellipsoid that holds the places found on it. Each place that has a hint keeps the 24 spots that give the most there and
@@ -1201,6 +1211,10 @@ came from, and a cache of light by place.
   back to all that share the hint. Each place had that of the side its normal is nearest to, so where a round thing turns from one side to the next its light changed from
   one pixel to the next: a straight edge down the wall of a bathtub, two shades on the foot of a washbasin. There it is now by chance the one and the other, by how
   near each is (`hintSide`), as with the boxes beside. `docs/scenes/rounds.txt` shows it.
+- **Ways of the pixels beside** (`chooseWay`): of its own way and those of two pixels nearby one is taken, and it counts for less the more of the three could have
+  found it. Whether they see where it ends was not asked: light that comes in by a narrow gap is seen by each of them another way, so up to half of it was lost,
+  and a motel room by day had 0.92, 0.83 and 0.78 of the reference's light, its bed 0.7. `look` asks now, by a ray from each of the pixels beside whose share is
+  worth it, and what does not see the end does not count. A way of a pixel beside that is blocked here brings nothing, for the same reason.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
@@ -1209,6 +1223,8 @@ came from, and a cache of light by place.
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
+  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people alone, for by it a wet door frame
+  was near black beside a handrail.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
@@ -1288,7 +1304,9 @@ What it shares with the normal way it can't show a fault of. That is:
   outside and not there from inside.
 - **Glass on the way of light**: what it leaves (`panes`), and which panes throw the sun and how much (`suns.hlsli`).
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
-  of a lamp is in its way. Its own glass is met besides where it glows. Shadows are those of `clearToLamp` and `seesLamp`.
+  of a lamp is in its way, or as far as the title has it for that lamp where that is more (`gapOf`: the half float at 104 of its record, where its own rays end).
+  Lit advertisements need it: their lamp stands in the middle of a box that is taller than 35 cm, and with one length for all lamps the box kept its light in. The
+  log says it with what light meets (`gap`). Its own glass is met besides where it glows. Shadows are those of `clearToLamp` and `seesLamp`.
 - **The sky and the air**: the title's two pictures of the sky, less light below the horizon, clouds before the sun as `cloudAt` has them, and air only on the
   first stretch of what is mirrored (`hazed`).
 - **What mirrors take from the last picture** (`shownThen`), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of

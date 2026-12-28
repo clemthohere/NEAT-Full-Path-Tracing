@@ -637,6 +637,24 @@ static bool gMirrored = false; // whether the place is seen in a mirror
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
+#ifdef HEAVY
+// For the log: what stands in the record of a thing that has no list of pictures ("person").
+void bare(uint4 head, Hit h, float3 colour)
+{
+    uint number = head.x >> 22, row = (head.x & 7u) == 1u ? number & 3u : (glowing(number) ? 4u : 5u), at = OFF_BARE + row * 64u, times;
+    if (hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0xc2b2ae35u)) & 31u) return;
+    world.InterlockedAdd(at, 1u, times);
+    if (times != 0u) return;
+    uint said = ((h.instance >> 10) & 8191u) * 68u, picture = recordWord(h.record, 52), palette = recordWord(h.record, 60), who = rawWord(gLists.zw, said + 52u);
+    uint2 worn = noted(OFF_WORN);
+    uint mine = (((who >> 13) & 8191u) + ((recordWord(h.record, 92) >> 8) & 255u)) * 48u;
+    uint3 its = uint3(round(saturate(colour) * 255.0));
+    world.Store3(at + 4u, uint3(head.x, picture, palette));
+    world.Store4(at + 16u, uint4(recordWord(h.record, 56), recordWord(h.record, 92), recordWord(h.record, 96), recordWord(h.record, 108)));
+    world.Store4(at + 32u, uint4(recordWord(h.record, 112), h.instance, who, worn.x ? rawWord(worn, mine + 4u) : 0xfffffffeu));
+    world.Store4(at + 48u, uint4(worn.x ? rawWord(worn, mine) : 0u, worn.x ? rawWord(worn, mine + 28u) : 0u, kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8, its.x | its.y << 8 | its.z << 16));
+}
+#endif
 float3 albedo(Hit h, float footprint, out uint what)
 {
     what = 0; gVarnish = false; gFinished = false;
@@ -655,10 +673,14 @@ float3 albedo(Hit h, float footprint, out uint what)
     gArea = h.stretch * madeArea(gVb, gV); gFoot = footprint; gShaped = h.shaped && gArea > 0.0;
     if (gKnown)
     {
-        float3 own;
+        float3 own = 0.0;
         float u = float(hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0x85ebca6bu)) >> 8) * (1.0 / 16777216.0);
         gAmiss = 0u;
-        bool ruled = titleColour(head, h.record, h.instance, u, own);
+        bool ruled = false;
+        [branch] if (recordWord(h.record, 64) != 0u || !byList(head.x >> 22) || carPart(head.x >> 22)) ruled = titleColour(head, h.record, h.instance, u, own);
+#ifdef HEAVY
+        [branch] if (recordWord(h.record, 64) == 0u) bare(head, h, ruled ? own : 0.0);
+#endif
         if (gAmiss != 0u)
         {
             // One of its pictures is none, and white or grey stood in for it. The title's own rays know a thing by one picture and one row of colours, which
@@ -753,6 +775,9 @@ uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may s
 uint notFor(bool person) { return person && !ALIKE ? 512u : 1024u; } // of its bits the one that says it is not for them, or for them alone (as light falls on all alike, the latter shine on nobody)
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
 uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines in the haze
+// How near it things are its own housing: LAMP_GAP, or as the title has it for this one if that is more. (Above, whether and how it throws shadows there: "lampsCopy".)
+uint lampHeld(uint i) { return world.Load(readyAt(i) + 60u); }
+float gapOf(uint i) { return max(LAMP_GAP, float(lampHeld(i) & 65535u) * 0.001); }
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
 {
@@ -783,7 +808,7 @@ void ready(uint lane : SV_GroupIndex)
         world.Store4(to, p);
         world.Store4(to + 16u, uint4(d.xyz, asuint(asfloat(world.Load(a + 92)) * felt(rgb) / max(lum(rgb), 1e-12))));
         world.Store4(to + 32u, uint4(type == 2u ? half_ : world.Load(a + 56), type, asuint(f16tof32(half_)), asuint(gleam)));
-        world.Store4(to + 48u, uint4(own.x, own.z, own.w, 0u));
+        world.Store4(to + 48u, uint4(own.x, own.z, own.w, world.Load(OFF_CLIP + i * 256u + 208u)));
         if (!(own.x >> 16)) continue;
         uint at;
         InterlockedAdd(gsFarSoFar, 1u, at);
@@ -942,6 +967,14 @@ float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out floa
     // In pools: only from below, and through the water.
     if (lampClip(i) & 2048u) { float b = max(-l.z, 0.0); rgb *= b * b * b * exp(-float3(0.35, 0.07, 0.04) * distance); }
     return rgb * value * max(beam(i, type, axis, v, l, d2), 0.0);
+}
+// The place on the lamp nearest to a point.
+float3 lampNear(uint i, float3 p)
+{
+    float3 c = lampA(i).xyz, a = lampB(i).xyz;
+    if (lampC(i).y != 2u) return c;
+    float len = 0.5 * f16tof32(lampC(i).x >> 16);
+    return c + a * clamp(dot(p - c, a), -len, len);
 }
 float3 lampLight(uint i, float3 p, float3 n, out float3 l, out float distance) { float cosine; return lampLight(i, p, n, 0.0, l, distance, cosine); }
 // How much of the sun the clouds let through at p, as the title's own passes
@@ -1135,7 +1168,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01)))
+        if (clearToLamp(o, l, max(dist - gapOf(pick[t]), 0.01)))
         {
             v *= panes();
             e += v / often; gLit |= 2u;
@@ -1145,6 +1178,32 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     gNear = 0.0;
     return e;
 }
+#ifdef LENSES
+// The glass of a lamp, as a mirror shows it: the lamp is right behind it, and its light comes through. (Where the light goes from there is not counted by
+// this: the lamps are asked for by themselves.) Ceiling lamps were dark in windows, for their glass has no glow of its own.
+#define LENS_NEAR 0.35
+#define LENS_THROUGH 2.0 // what the title's shading makes of light through something thin at most is 2.9 ("throughOf")
+float3 lens(Hit h, float3 a)
+{
+    uint cell = gridAt(h.position), count = cell ? min(world.Load(cell) & 255u, GRID_SURE) : 0u;
+    float3 light = 0.0;
+    float close = gClose;
+    [loop] for (uint j = 0u; j < count; j++)
+    {
+        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
+        float3 to = lampNear(i, h.position) - h.position, l;
+        float d2 = dot(to, to), away;
+        if (!(d2 < LENS_NEAR * LENS_NEAR) || !(dot(to, h.normal) < -0.3 * sqrt(d2))) continue;
+        gClose = 1e-3;
+        float3 v = lampLight(i, h.position, -h.normal, l, away);
+        gClose = close;
+        // A floor with a lamp under it has a ceiling between.
+        if (!any(v > 0.0) || !all(isfinite(v)) || (away > 0.12 && !clear(h.position - h.normal * 0.03, l, away - 0.1))) continue;
+        light += v;
+    }
+    return light * a * (LENS_THROUGH * INV_PI);
+}
+#endif
 float3 skyLight(float3 d)
 {
     float2 at = octEncode(normalize(float3(d.xy, max(d.z, 0.012)))) * float(SKY_N) + rnd2() - 1.0;
@@ -1482,6 +1541,7 @@ void notes()
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
     [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store(OFF_AMISS + m * 16u, 0u); }
+    [loop] for (uint b = 0; b < BARE_N * 4u; b++) { dump.Store4(3648u + b * 16u, world.Load4(OFF_BARE + b * 16u)); world.Store4(OFF_BARE + b * 16u, 0u); }
     [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }
     world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }

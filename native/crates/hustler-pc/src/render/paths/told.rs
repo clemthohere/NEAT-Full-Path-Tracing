@@ -147,6 +147,10 @@ fn say(words: &[u32]) {
     if !amiss.is_empty() {
         tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
     }
+    let bare = bare(&words[3648 / 4..3648 / 4 + 6 * 16]);
+    if !bare.is_empty() {
+        tracing::info!(tick = word(0), bare = ?bare, "path tracing: things without a list of pictures, since the last time");
+    }
     of_blue_alone(words);
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
@@ -318,6 +322,20 @@ fn amiss(rows: &[u32]) -> Vec<String> {
     rows.iter().take(8).map(one).collect()
 }
 
+/// What stands in the records of things that had no list of pictures when a ray met them (`OFF_BARE` of `shaders/paths/shared.hlsli`): one of each sort.
+fn bare(rows: &[u32]) -> Vec<String> {
+    let one = |r: &[u32]| {
+        let kinds = (r[14] & 255, r[14] >> 8 & 255);
+        let colour = [0, 8, 16].map(|by| (r[15] >> by & 255) as f32 / 255.0);
+        format!(
+            "{} times material {} (family {}, {:#x}): picture {:#x} of kind {}, palette {:#x} of kind {}, 56 {:#x}, 92 {:#x}, 96 {:#x}, 108 {:#x}, 112 {:#x}; instance {:#x}, said {:#x}, \
+             rows {:#x} of {}, cloths {:#x}; colour {colour:.2?}",
+            r[0], r[1] >> 22, r[1] & 7, r[1], r[2], kinds.0, r[3], kinds.1, r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], f32::from_bits(r[12]), r[13]
+        )
+    };
+    rows.chunks_exact(16).filter(|r| r[0] != 0).map(one).collect()
+}
+
 /// What `ask` of `shaders/paths/stages.hlsl` found, a line for each place.
 fn met(words: &[u32]) {
     if places().is_none() {
@@ -340,6 +358,8 @@ fn met(words: &[u32]) {
                 lamp = row[0] >> 8 & 255,
                 lamp_type = row[0] >> 4 & 15,
                 behind = row[0] >> 16 & 1,
+                gap = (row[0] >> 17 & 127) as f32 / 100.0,
+                shadowless = row[0] >> 24 & 15,
                 found = row[0] >> 2 & 3,
                 gives = f32::from_bits(row[2]),
                 of_the_brightest = ?(all != 3).then_some(share),
@@ -368,7 +388,9 @@ fn met(words: &[u32]) {
         tracing::info!(
             at = ?[row[1] & 0xffff, row[1] >> 16],
             from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 255 == 255 => "no lamp", _ => "a lamp" },
-            lamp = row[0] >> 8 & 0xff_ffff,
+            lamp = row[0] >> 8 & 255,
+            gap = (row[0] >> 17 & 127) as f32 / 100.0,
+            shadowless = row[0] >> 24 & 15,
             lamp_type = row[0] >> 4 & 15,
             found = row[0] >> 2 & 3,
             would_give = f32::from_bits(row[2]),
