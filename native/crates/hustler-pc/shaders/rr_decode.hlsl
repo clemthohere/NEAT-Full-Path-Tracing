@@ -40,6 +40,10 @@ cbuffer Constants : register(b0)
 #define LAYER_GLASS 4u      // glass_in and glass_hit_in are bound
 #define LAYER_GLASS_RAYS 8u // with LAYER_GLASS: glass_rays_in too
 #define LAYER_NO_GUIDES 32u // every pixel is told of as if no surface were there (a scene's `set rr_inputs`)
+#define LAYER_NO_ALBEDO 64u // of the surfaces one of these is not told: the same is said of every pixel
+#define LAYER_NO_SPECULAR 128u
+#define LAYER_NO_NORMALS 256u
+#define LAYER_NO_ROUGHNESS 512u
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -1592,6 +1596,15 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     albedo_out[id.xy] = float4(lerp((float3)0.5, alb, through), marked);
     normal_roughness_out[id.xy] = float4(relief < 1.0 ? facing : normal, lerp(1.0, rough, relief));
     specular_out[id.xy] = float4(specular * through, 1.0);
+    [branch] if ((layers & (LAYER_NO_ALBEDO | LAYER_NO_SPECULAR | LAYER_NO_NORMALS | LAYER_NO_ROUGHNESS)) != 0u)
+    {
+        if ((layers & LAYER_NO_ALBEDO) != 0u)
+            albedo_out[id.xy] = float4(0.5, 0.5, 0.5, marked);
+        if ((layers & LAYER_NO_SPECULAR) != 0u)
+            specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
+        normal_roughness_out[id.xy] = float4((layers & LAYER_NO_NORMALS) != 0u ? -ray : relief < 1.0 ? facing : normal,
+                                             (layers & LAYER_NO_ROUGHNESS) != 0u ? 1.0 : lerp(1.0, rough, relief));
+    }
 
     // The hit distance (after rickestrickster/larp's `DLSSD.SpecularHitDistance` fill, GPL-3.0) and,
     // with it, the mean the specular motion vectors take unfaded. A layer takes its own rays' distance,

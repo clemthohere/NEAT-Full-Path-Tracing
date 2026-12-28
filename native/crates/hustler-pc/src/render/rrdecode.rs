@@ -260,15 +260,24 @@ pub(crate) const DISTANCES: u32 = 1;
 pub(crate) const MOTION: u32 = 1 << 1;
 pub(crate) const LAYERS: u32 = 1 << 2;
 const GUIDES: u32 = 1 << 3;
-/// The shader's word for the last (`LAYER_NO_GUIDES`).
-const NO_GUIDES: u32 = 32;
+/// Of what is known of the surfaces only one thing.
+const ALBEDO: u32 = 1 << 4;
+const SPECULAR: u32 = 1 << 5;
+const NORMALS: u32 = 1 << 6;
+const ROUGHNESS: u32 = 1 << 7;
+
+/// The shader's words for these: `LAYER_NO_GUIDES` and those behind it.
+fn not_told() -> u32 {
+    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
+}
 static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn left_out(what: u32) -> bool {
     LEFT_OUT.load(Relaxed) & what != 0
 }
 
-/// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers` and `guides`, with commas.
+/// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers` and `guides`, or of the last only `albedo`, `specular`,
+/// `normals` or `roughness`, with commas.
 pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
     let mut without = 0;
     for word in value.split(',').map(str::trim) {
@@ -278,7 +287,11 @@ pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
             "motion" => MOTION,
             "layers" => LAYERS,
             "guides" => GUIDES,
-            _ => return Err("it is all, or what is kept back: distances, motion, layers, guides, with commas between".into()),
+            "albedo" => ALBEDO,
+            "specular" => SPECULAR,
+            "normals" => NORMALS,
+            "roughness" => ROUGHNESS,
+            _ => return Err("it is all, or what is kept back: distances, motion, layers, guides, albedo, specular, normals, roughness, with commas between".into()),
         };
     }
     LEFT_OUT.store(without, Relaxed);
@@ -801,7 +814,7 @@ pub(crate) fn record(
     if let Some(spec_mv) = spec_mv {
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
     }
-    (words[36], words[37]) = (layers | if left_out(GUIDES) { NO_GUIDES } else { 0 }, extra.bias.to_bits());
+    (words[36], words[37]) = (layers | not_told(), extra.bias.to_bits());
     (words[38], words[39], words[19]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed), TRIED[2].load(Relaxed));
     if let Some((_, rule)) = &extra.haze {
         words[40..43].copy_from_slice(&[rule.slices[0], rule.slices[1], rule.reach].map(f32::to_bits));
@@ -978,6 +991,7 @@ mod tests {
         assert!(["", "2", "nan", "on"].iter().all(|v| try_quickness(v).is_err()) && quickness() == Some(-0.5));
         assert!(try_quickness("off").is_ok() && quickness().is_none());
         assert!(try_inputs("motion, layers").is_ok() && left_out(MOTION) && left_out(LAYERS) && !left_out(DISTANCES | GUIDES));
+        assert!(try_inputs("albedo,roughness").is_ok() && not_told() == 0x240 && try_inputs("guides").is_ok() && not_told() == 32);
         assert!(try_inputs("some").is_err() && try_inputs("all").is_ok() && !left_out(!0));
     }
 
