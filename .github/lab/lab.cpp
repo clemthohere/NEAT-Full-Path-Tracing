@@ -471,9 +471,16 @@ int main(int argc, char** argv)
     };
     char* had; MUST(back->Map(0, nullptr, (void**)&had));
     auto fetch = [&](vector<V>& lit, vector<V>& gleam) {
-        begin(); list->CopyBufferRegion(back, 0, world, OFF_LIGHT, N * 8); list->CopyBufferRegion(back, N * 8, world, OFF_GLOW, N * 8); list->CopyBufferRegion(back, N * 16, world, OFF_SHOWN + 92u, 4); list->CopyBufferRegion(back, N * 16 + 16, world, OFF_RAYS, 64); list->CopyBufferRegion(back, N * 16 + 96, world, OFF_WRONG, 128); list->CopyBufferRegion(back, N * 16 + 224, world, OFF_CACHE, 16); run();
+        begin(); list->CopyBufferRegion(back, 0, world, OFF_LIGHT, N * 8); list->CopyBufferRegion(back, N * 8, world, OFF_GLOW, N * 8); list->CopyBufferRegion(back, N * 16, world, OFF_SHOWN + 92u, 4); list->CopyBufferRegion(back, N * 16 + 16, world, OFF_RAYS, 64); list->CopyBufferRegion(back, N * 16 + 96, world, OFF_WRONG, 128); list->CopyBufferRegion(back, N * 16 + 256, world, OFF_SPARKS, N * 8); list->CopyBufferRegion(back, N * 16 + 224, world, OFF_CACHE, 16); run();
         const u32* u = (const u32*)had; lit.resize(N); gleam.resize(N);
         for (u32 i = 0; i < N; i++) { lit[i] = {unhalf(u[i * 2] & 65535), unhalf(u[i * 2] >> 16), unhalf(u[i * 2 + 1] & 65535)}; gleam[i] = {unhalf(u[(N + i) * 2] & 65535), unhalf(u[(N + i) * 2] >> 16), unhalf(u[(N + i) * 2 + 1] & 65535)}; }
+        // (The grain of the ground, which goes back into the finished picture there: "sparks=1" has it in this one.)
+        if (keys.count("sparks")) for (u32 i = 0; i < N; i++)
+        {
+            const u32* g = u + N * 4 + 64 + i * 2; auto un = [](u32 v) { float e = exp2f(float(v >> 27) - 24); return V{(v & 511) * e, ((v >> 9) & 511) * e, ((v >> 18) & 511) * e}; };
+            if (!g[1]) continue; V r = un(g[0]), s_ = un(g[1]);
+            gleam[i] = gleam[i] + V{s_.x * (r.x - 1), s_.y * (r.y - 1), s_.z * (r.z - 1)};
+        }
         return u + N * 4;
     };
     // (What glows by how much of each pixel it covers, as a picture made of many frames has it: a tube thinner than a pixel is no row of dots there.)
