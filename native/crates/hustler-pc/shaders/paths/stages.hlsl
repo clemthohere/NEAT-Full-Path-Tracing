@@ -909,7 +909,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float sky_ = here != NO_HINT ? openThere(here) : 0.0, outdoors = smoothstep(0.15, 0.4, sky_);
     float shaded = lerp(1.0, SHADE, smoothstep(0.03, 0.12, sky_) * daylight());
     float tried = 0.0, sentFar = 0.0;
-    float3 cut = 0.0;
+    float3 cut = 0.0, lean = 0.0;
     float3 sentWay = s.n, sentLight = 0.0, sentFace = -s.n;
     uint taught = NO_HINT;
     if (!rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
@@ -938,9 +938,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float limit = top, all_ = top, least = s.person && !THROUGH ? 0.4 : 1.0;
     if (here != NO_HINT)
     {
-        float3 unused_;
+        float3 unused_; float unused1_;
         limit = min(top, HINT_BOUND * hintUsual(world.Load(OFF_HINT + here * 16u + 8u)) * gLevel / max(gCam.exposure, 1e-20));
-        if (cutKnown(here, unused_)) top = limit;
+        if (cutKnown(here, unused_, unused1_)) top = limit;
     }
     // Some of the ways went to what glows: how likely that was for each of them, whether it did or not. The hints
     // learn only what is left of the light then, or both would send their ways to the same.
@@ -1014,7 +1014,11 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             float weight = part.x / max(chance, 1e-20), shiny = part.y / max(chance, 1e-20);
             if (!(part.x > 0.0)) continue;
             float3 seen = bounded(came * weight, least * top * wider + room);
-            if (all(isfinite(came * weight))) cut += max(came * weight - bounded(came * weight, least * limit * wider + room), 0.0);
+            if (all(isfinite(came * weight)))
+            {
+                float3 off = max(came * weight - bounded(came * weight, least * limit * wider + room), 0.0);
+                cut += off; lean += d * lum(off);
+            }
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
             gleam += bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny)); away += dist; // ("mix" gives back what is cut for both)
@@ -1036,7 +1040,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
     }
-    if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
+    if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, lean, s.n, many);
     if (SIGNS && (gPair.x | gPair.y << 16) != own_) world.Store(ownAt(index), gPair.x | gPair.y << 16);
     toSpots = WaveActiveSum(toSpots);
     if (toSpots && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 28u, toSpots);
@@ -2186,11 +2190,16 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         if (!s.person && all(isfinite(lit))) bounced = max(pack9(lit * gCam.exposure), 1u);
         // Of this place or the next, each pixel by itself, as in "settle".
         uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
-        float3 back;
-        if (here != NO_HINT && cutKnown(here, back))
+        float3 back; float face;
+        if (here != NO_HINT && cutKnown(here, back, face))
         {
-            lit += back; cameFrom(s.n, s.n, back);
-            if (o.one) gleam += back * whole(s.rough, s.nv); // (one way did for both)
+            // By the way it came: given back evenly it left the folds of a bed by a window without their light and their dark side.
+            float3 lean = cutLean(here), on = back * min(cutFalls(lean, s.n) / face, 2.5);
+            float one_ = length(lean), lobe;
+            float3 from_ = one_ > 0.02 ? lean / one_ : s.n;
+            lit += on; cameFrom(dot(from_, s.n) > 0.05 ? from_ : s.n, s.n, on);
+            // One way did for both: its highlight, if it came by nearly one.
+            if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
         shade_ = opened(int2(id.xy), s.n, wide, open);
         shade_ = pow(max(shade_, 0.02), s.person ? NARROW_SKIN : NARROW);
