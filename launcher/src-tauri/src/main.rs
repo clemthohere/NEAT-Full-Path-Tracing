@@ -471,14 +471,16 @@ fn main() {
                 )
             });
             updater::cleanup_old_launcher();
+            // (Older versions took such a folder, whoever's it was. Only who has the launcher's own data there goes on with it.)
             let user_data = Path::new("F:/UserData");
+            let ours = |name: &str| user_data.join(name).join("launcher-config.json").is_file();
             let portable = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_owned))
                 .filter(|dir| dir.join("launcher-config.json").is_file());
             let (base, legacy_base) = if let Some(dir) = portable {
                 (dir, None)
-            } else if user_data.is_dir() {
+            } else if ours("neat-launcher") || ours("whiskey-launcher") {
                 (
                     user_data.join("neat-launcher"),
                     Some(user_data.join("whiskey-launcher")),
