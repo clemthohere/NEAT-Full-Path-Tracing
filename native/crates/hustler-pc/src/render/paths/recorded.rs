@@ -233,7 +233,7 @@ impl Recorder {
             match what {
                 Frame::Light => {
                     paths::made(crate::render::frames::now());
-                    let run = run.light();
+                    let mut run = run.light();
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);
                         told::fetch(list);

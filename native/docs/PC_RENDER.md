@@ -366,6 +366,9 @@ white dolls in every window for it. Their mask, or the picture of their skin, is
 the list (`person` of `colour.hlsli`). Which cloths they wear stands in the record as well (its word 56, where they lie in the table of cloths): without it all of them
 wore the first one of the table, which is white. All else without a list goes by that picture at once. The log has one of each sort with what stands in its record
 ("things without a list of pictures").
+Somebody far away (material 172: mostly who sits in a bus or walks behind one, seen in its windows and in mirrors) has neither mask nor cloths. All such people
+share one table of bytes, entry 6 of the list the materials' programs get, 512 bytes each: 64 colours and which of them each of 256 places wears (`farOne`). Until
+that was known they were grey dolls. Material 138, small things of one colour, has that colour in the word the instance says who it is with.
 
 **What light in the haze is bounded by.** One way of light a cell of the haze gets may bring eight times the picture's usual light and no more, or rare bright
 finds would stand in it as spots. That was measured by how light a colour looks, and blue alone looks fourteen times darker than white: twice in the tests of
@@ -1061,12 +1064,12 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 87 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
+noasden (`shaders/paths`, `compile.ps1` compiles them; 88 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
 in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
-- **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; the hints, the lamps near each
+- **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; which lamps are lent to a pane, the hints, the lamps near each
   place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
   colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on); the cells and the pixels take what was found;
   of ways and lamps some are chosen, then looked at, beside what comes through people from behind; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
@@ -1292,7 +1295,7 @@ came from, and a cache of light by place.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 489 MiB (1064 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
+- **What it takes**: a buffer of 490 MiB (1065 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
   there two seconds after it is turned on. Without that step (`LARP_PC_RENDER_PREPARE=0`) a driver that has never seen them needs a minute; the game goes on with its
   own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
@@ -1370,7 +1373,7 @@ What it shares with the normal way it can't show a fault of. That is:
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
   of a lamp is in its way, or as far as the title has it for that lamp where that is more (`gapOf`: the half float at 104 of its record, where its own rays end).
   A lit advertisement shines by a lamp that stands some 70 cm behind its whole panel and has no shadow in the engine: such a one gives its light from the pane on. What
-  glows itself and turns its back to the lamp, where at least a third of its light goes, is looked for once a frame (`lentTo`); all before it, along the lamp's axis, lets
+  glows itself and turns its back to the lamp, where at least a third of its light goes, is looked for once a frame (`lent`, twelve ways a lamp, all beside each other); all before it, along the lamp's axis, lets
   its light through, and nothing else does. The log says it with what light meets (`gap`). Shadows are those of `clearToLamp` and `seesLamp`.
 - **The sky and the air**: the title's two pictures of the sky, less light below the horizon, clouds before the sun as `cloudAt` has them, and air only on the
   first stretch of what is mirrored (`hazed`).
@@ -1607,7 +1610,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=13x5`, `more=apart` (the workers beyond the engine's own go to the other chip, beside the threads that record), `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
 | `LARP_PC_JOB_TRACE=<file>[,<seconds>[,<frames>]]` | every job, wait and wake of the engine's threads for so many frames (40), so long (90) after the world was first drawn, in a file (`engine/job_trace.rs`; about 0.5 MB a frame) |
 | `LARP_PC_RENDER_TAPE=0`, `=2` | whoever records a job makes the driver's calls (and asks it for the size of each update of a structure); every list goes over a tape, for tests |
-| `LARP_PC_RENDER_TIMES=1`, `=2` | the card's clock |
+| `LARP_PC_RENDER_TIMES=1`, `=2`, `=3` | the card's clock (`=3`: each program of the path traced light by itself, which then runs beside no other) |
 | `LARP_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
 | `LARP_PC_RENDER_EXACT_WAITS=0` | every wait the engine asks for is one for everything |
 | `LARP_PC_RENDER_HAND_ALL=1` | a depth texture shaders write is copied to its twins whole each time, also in front of programs that write all of it ("Barriers") |

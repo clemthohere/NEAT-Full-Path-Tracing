@@ -838,35 +838,30 @@ void loadLamps()
     gCount = v.x; gFarN = v.y;
     gLampMove = asfloat(world.Load3(80)) - gCam.position;
 }
-// A lit poster, a shop's window: the title has them shine by a lamp that stands up to a metre behind them, and has it throw no shadow at all. To ours the poster
+// A lit poster, a shop's window ("lent"): the title has them shine by a lamp that stands up to a metre behind them, and has it throw no shadow at all. To ours the poster
 // and its box were in its way, and who waits beside it stood in the dark. How far before a lamp the farthest such pane is, along its axis: what glows itself and turns its back
 // to it, where at least a third of its light goes. 0: none. (Walls, tables and what else does not glow keep its light in: the title lets it through those too.)
 #define LENT_REACH 2.0
 #define LENT_WAYS 12u
-float lentTo(float3 o, float3 axis, uint type, uint cone)
+float lentBy(uint i, float3 o, float3 axis, uint type, uint cone)
 {
     // (Of a wide one the middle.)
-    float low = type == 1u ? max(-f16tof32(cone >> 16) / max(f16tof32(cone & 65535u), 1e-4), 0.8) : 0.8, pane = 0.0;
+    float low = type == 1u ? max(-f16tof32(cone >> 16) / max(f16tof32(cone & 65535u), 1e-4), 0.8) : 0.8;
     float3 t, k;
     frame(axis, t, k);
-    uint many = 0u;
-    [loop] for (uint i = 0u; i < LENT_WAYS; i++)
+    float up = lerp(1.0, min(low, 1.0), (float(i) + 0.5) / float(LENT_WAYS)), side = sqrt(max(1.0 - up * up, 0.0)), phi = 2.39996323 * float(i), found = 0.0;
+    RayDesc w = { o, 0.0, axis * up + (t * cos(phi) + k * sin(phi)) * side, LENT_REACH };
+    [loop] for (uint met = 0u; met < 8u; met++)
     {
-        float up = lerp(1.0, min(low, 1.0), (float(i) + 0.5) / float(LENT_WAYS)), side = sqrt(max(1.0 - up * up, 0.0)), phi = 2.39996323 * float(i), found = 0.0;
-        RayDesc w = { o, 0.0, axis * up + (t * cos(phi) + k * sin(phi)) * side, LENT_REACH };
-        [loop] for (uint met = 0u; met < 8u; met++)
-        {
-            QUERY(RAY_FLAG_NONE) q;
-            if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, w);
-            else q.TraceRayInline(scene, RAY_FLAG_NONE, LAMP_SEES, w);
-            WALKS(q, 48u, solid(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
-            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
-            if (!q.CommittedTriangleFrontFace() && glowing(recordWord(BLOCKER(q), 0) >> 22)) found = q.CommittedRayT() * up;
-            w.TMin = q.CommittedRayT() + 0.002;
-        }
-        if (found > 0.0) { many++; pane = max(pane, found); }
+        QUERY(RAY_FLAG_NONE) q;
+        if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, w);
+        else q.TraceRayInline(scene, RAY_FLAG_NONE, LAMP_SEES, w);
+        WALKS(q, 48u, solid(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+        if (!q.CommittedTriangleFrontFace() && glowing(recordWord(BLOCKER(q), 0) >> 22)) found = q.CommittedRayT() * up;
+        w.TMin = q.CommittedRayT() + 0.002;
     }
-    return many * 3u >= LENT_WAYS ? pane + 0.02 : 0.0;
+    return found;
 }
 groupshared uint gsFarSoFar;
 [RootSignature(RS)]
@@ -877,9 +872,9 @@ void ready(uint lane : SV_GroupIndex)
     // By their numbers in the title's list, which of ours they are.
     [unroll] for (uint none = 0u; none < 4u; none++) world.Store(OFF_SLOT + (lane + 64u * none) * 4u, 0xffffffffu);
     AllMemoryBarrierWithGroupSync();
-    uint known = min(world.Load(76), 256u);
-    header();
-    float3 move = asfloat(world.Load3(80)) - gCam.position;
+    // (What is made ready for glass and water, and then for the light of the same frame, is one copy of the title's lamps: "lent" does for both.)
+    uint known = min(world.Load(76), 256u), copy = world.Load(OFF_GRID_OF);
+    bool had = world.Load(OFF_READY + 16392u) == copy;
     [loop] for (uint k = 0; k < 4; k++)
     {
         uint i = lane + 64u * k, a = OFF_LAMP + i * LAMP_SIZE, to = readyAt(i);
@@ -893,9 +888,7 @@ void ready(uint lane : SV_GroupIndex)
         world.Store4(to, p);
         world.Store4(to + 16u, uint4(d.xyz, asuint(asfloat(world.Load(a + 92)) * felt(rgb) / max(lum(rgb), 1e-12))));
         world.Store4(to + 32u, uint4(type == 2u ? half_ : world.Load(a + 56), type, asuint(f16tof32(half_)), asuint(gleam)));
-        uint held = world.Load(OFF_CLIP + i * 256u + 208u) & 0x1fffffu;
-        // (Those alone that the title marks as throwing none.)
-        [branch] if ((held & 0x20000u) && (type & 1u)) held |= min(uint(lentTo(asfloat(p.xyz) + move, asfloat(d.xyz), type, world.Load(a + 56)) * 1000.0), 2047u) << 21;
+        uint held = (world.Load(OFF_CLIP + i * 256u + 208u) & 0x1fffffu) | (had ? lampHeld(i) & 0xffe00000u : 0u);
         world.Store4(to + 48u, uint4(own.x, own.z, own.w, held));
         if (!(own.x >> 16)) continue;
         uint at;
@@ -903,7 +896,29 @@ void ready(uint lane : SV_GroupIndex)
         world.Store(OFF_READY + 16400u + at * 4u, i);
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u) world.Store2(OFF_READY + 16384u, uint2(known, gsFarSoFar));
+    if (lane == 0u) world.Store4(OFF_READY + 16384u, uint4(known, gsFarSoFar, copy, had ? 1u : 0u));
+}
+// How far before each of the lamps the pane it is lent to is: the ways of one lamp beside each other, five lamps a group. (One after another, in "ready",
+// they took four tenths of a millisecond in a street with a few such lamps, and that twice a frame: hundreds of rays, each waiting for the last.)
+groupshared uint gsLent[5], gsPane[5];
+[RootSignature(RS)]
+[numthreads(60, 1, 1)]
+void lent(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    uint which = lane / LENT_WAYS, i = group.x * 5u + which, a = OFF_LAMP + i * LAMP_SIZE;
+    if (lane < 5u) { gsLent[lane] = 0u; gsPane[lane] = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    uint2 has = world.Load2(OFF_READY + 16392u);
+    // (Those alone that the title marks as throwing no shadow.)
+    [branch] if (!has.y && i < min(world.Load(76), 256u) && (lampHeld(i) & 0x20000u) && (world.Load(a + 28u) & 1u))
+    {
+        header();
+        float3 from = asfloat(world.Load3(a)) + asfloat(world.Load3(80)) - gCam.position;
+        float found = lentBy(lane % LENT_WAYS, from, asfloat(world.Load3(a + 32u)), world.Load(a + 28u), world.Load(a + 56u));
+        if (found > 0.0) { InterlockedAdd(gsLent[which], 1u); InterlockedMax(gsPane[which], uint((found + 0.02) * 1000.0)); }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (lane < 5u && gsLent[lane] * 3u >= LENT_WAYS) world.InterlockedOr(readyAt(group.x * 5u + lane) + 60u, min(gsPane[lane], 2047u) << 21);
 }
 // How large the place is that a way stands for, squared: what is lit from nearer than that is lit evenly there ("direct").
 static float gNear = 0.0;

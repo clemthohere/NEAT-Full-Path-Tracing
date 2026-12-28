@@ -17,6 +17,7 @@ use crate::d3d::err;
 use crate::render::compiled::{self, NAMELESS, Name};
 use crate::render::micromaps;
 use crate::render::ours::Ours;
+use crate::render::clock;
 use crate::render::pipelines::mark;
 use crate::render::plan::Plan;
 use crate::render::rootsig;
@@ -54,6 +55,7 @@ programs! {
     // The frame's: what is set, what is known of its lamps and places.
     Settings "settings" None,
     Ready "ready" None,
+    Lent "lent" None,
     Hints "hints" None,
     // What glows, and which of it counts where.
     Signs "signs" None,
@@ -442,6 +444,8 @@ pub(crate) struct Run<'a> {
     indirect: &'a ID3D12CommandSignature,
     /// Called with the name of what comes next, for the card's clock.
     mark: &'a mut dyn FnMut(&'static str),
+    /// Each program by itself on that clock, and nothing beside another ([`clock::wanted`]).
+    apart: bool,
     /// The picture in groups of 8 x 8.
     full: [u32; 2],
 }
@@ -492,11 +496,12 @@ impl<'a> Run<'a> {
             list.SetComputeRootUnorderedAccessView(8, scenes.places[1]);
             list.SetComputeRootShaderResourceView(9, scenes.scenes[2]);
         }
-        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, full: groups(picture, 8) }
+        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, apart: clock::wanted() > 2, full: groups(picture, 8) }
     }
 
     /// Runs one beside what comes next: neither reads what the other writes.
-    unsafe fn beside(&self, program: Program, [x, y, z]: [u32; 3]) {
+    unsafe fn beside(&mut self, program: Program, [x, y, z]: [u32; 3]) {
+        self.next(program.name());
         // SAFETY: the root signature is the program's.
         unsafe {
             self.list.SetPipelineState(self.own.state(program));
@@ -504,20 +509,29 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// For the clock, if each program is to be timed by itself: what runs is done, and this comes.
+    fn next(&mut self, name: &'static str) {
+        if self.apart {
+            done(self.list);
+            (self.mark)(name);
+        }
+    }
+
     /// Runs one, and lets nothing after it begin before it is done.
-    unsafe fn go(&self, program: Program, groups: [u32; 3]) {
+    unsafe fn go(&mut self, program: Program, groups: [u32; 3]) {
         // SAFETY: as in `beside`.
         unsafe { self.beside(program, groups) };
         done(self.list);
     }
 
-    unsafe fn picture(&self, program: Program) {
+    unsafe fn picture(&mut self, program: Program) {
         // SAFETY: as in `go`.
         unsafe { self.go(program, [self.full[0], self.full[1], 1]) };
     }
 
     /// One that writes how many groups others need.
-    unsafe fn count(&self, program: Program) {
+    unsafe fn count(&mut self, program: Program) {
+        self.next(program.name());
         // SAFETY: as in `go`.
         unsafe {
             self.list.SetPipelineState(self.own.state(program));
@@ -527,7 +541,8 @@ impl<'a> Run<'a> {
     }
 
     /// One with as many groups as were counted, at `at` of the numbers. (Beside what comes next, like [`Self::beside`].)
-    unsafe fn as_counted(&self, program: Program, orders: Orders, at: u64) {
+    unsafe fn as_counted(&mut self, program: Program, orders: Orders, at: u64) {
+        self.next(program.name());
         // SAFETY: numbers a program of ours wrote ([`Self::count`]).
         unsafe {
             self.list.SetPipelineState(self.own.state(program));
@@ -536,7 +551,8 @@ impl<'a> Run<'a> {
     }
 
     /// The colour of what the rays met, or of the heavy materials among it.
-    unsafe fn shade(&self, heavy: bool) {
+    unsafe fn shade(&mut self, heavy: bool) {
+        self.next(if heavy { "shadeHeavy" } else { "shade" });
         // SAFETY: as in `go`; the widths were written with the numbers of groups.
         unsafe {
             match self.sorted {
@@ -584,9 +600,10 @@ impl<'a> Run<'a> {
             }
             self.beside(Program::Settings, [1; 3]);
             self.go(Program::Ready, [1; 3]);
-            // None of these four needs another: from where light comes, the lamps near each place, the cells whose turn it is, where the
-            // picture's rays start.
+            // None of these five needs another: which lamps are lent to a pane, from where light comes, the lamps near each place, the cells whose
+            // turn it is, where the picture's rays start.
             (self.mark)("paths: hints, lamps, cells, starts");
+            self.beside(Program::Lent, LENT_GROUPS);
             self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
             self.beside(Program::Grid, GRID_GROUPS);
             self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
@@ -660,7 +677,7 @@ impl<'a> Run<'a> {
     ///
     /// # Safety
     /// `to` is a buffer of [`super::told::BYTES`] in the state for unordered access.
-    pub(crate) unsafe fn notes(&self, to: u64) {
+    pub(crate) unsafe fn notes(&mut self, to: u64) {
         // SAFETY: the caller's.
         unsafe {
             self.list.SetComputeRootUnorderedAccessView(4, to);
@@ -672,7 +689,7 @@ impl<'a> Run<'a> {
     ///
     /// # Safety
     /// The engine's passes over it were made in this list, and where they wrote it was taken over.
-    pub(crate) unsafe fn sun(self) {
+    pub(crate) unsafe fn sun(mut self) {
         // SAFETY: the caller's.
         unsafe {
             (self.mark)("paths: sun kept");
@@ -684,7 +701,7 @@ impl<'a> Run<'a> {
     ///
     /// # Safety
     /// What the engine's pass over them reads was taken over.
-    pub(crate) unsafe fn panes(self, wet: bool) {
+    pub(crate) unsafe fn panes(mut self, wet: bool) {
         use Program::*;
         let (orders, [find, tally, trace]) = if wet { (Orders::Water, [WaterFind, WaterTally, WaterTrace]) } else { (Orders::Glass, [GlassFind, GlassTally, GlassTrace]) };
         // SAFETY: the caller's.
@@ -692,6 +709,7 @@ impl<'a> Run<'a> {
             (self.mark)(if wet { "paths: water" } else { "paths: glass" });
             self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[orders as usize].1);
             self.go(Ready, [1; 3]);
+            self.beside(Lent, LENT_GROUPS);
             self.beside(Grid, GRID_GROUPS);
             self.picture(find);
             self.count(tally);
@@ -707,6 +725,8 @@ impl<'a> Run<'a> {
 
 /// The lamps near each place: 48 x 48 x 12 of them (`GRID_N` of `shaders/paths/shared.hlsli`), a layer below the other.
 const GRID_GROUPS: [u32; 3] = [48 / 8, 48 * 12 / 8, 1];
+/// All 256 lamps, five a group ("lent").
+const LENT_GROUPS: [u32; 3] = [52, 1, 1];
 
 /// Where programs of ours run.
 pub(super) const OURS: D3D12_BARRIER_SYNC = D3D12_BARRIER_SYNC(D3D12_BARRIER_SYNC_COMPUTE_SHADING.0 | D3D12_BARRIER_SYNC_RAYTRACING.0);

@@ -358,7 +358,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 #define OFF_UNKNOWN 10304u
 // Tables of the title's ("materials"): what people wear, of which cloths, and
 // weapons (24); the paints and the marks of vehicles that have none of their
-// own (8); coats of paint (8); marks (8). Nothing else may be kept here: when
+// own (8); coats of paint (8); marks (8); the map of waves (12); the colours of
+// people far away (4). Nothing else may be kept here: when
 // a counter shared the place of the coats, cars came out in any colour.
 #define OFF_WORN 10368u
 // For the log: what light meets on its way to 16 places ("ask"), 16 x 64 bytes.
