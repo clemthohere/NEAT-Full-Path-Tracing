@@ -57,6 +57,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use larp_game::settings::Target;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -1049,6 +1050,7 @@ fn constants(f: &Frame, before: Option<&Eye>, reset: bool) -> abi::Constants {
 /// options for `count` frames generated to it (0 off; `auto`: as many as the
 /// driver picks, where it does), given when they change. `number` is the frame's number in Reflex's markers. True if
 /// frames are generated to it.
+/// One present goes without where it is to be switched off and on again ([`Stuck`]).
 pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffers: u32, count: u32, auto: bool) -> bool {
     if !ready() {
         return false;
@@ -1083,8 +1085,9 @@ pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffer
         }
         fit
     });
+    let rests = RESTS.swap(false, Relaxed);
     let tagged = match frame {
-        Some(f) if count > 0 => {
+        Some(f) if count > 0 && !rests => {
             let sizes = [f.render, f.vectors_size, size];
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
             // No frame before it, or one of other sizes: start anew.
@@ -1221,13 +1224,44 @@ unsafe extern "C" fn present_error(error: *const i32) {
 /// How often [`presented`] asks Streamline for its state, in presents.
 const STATE_POLL_EVERY: u64 = 30;
 
+/// Frames are asked for at a fixed rate, and the driver shows the title's alone: DLSS-G can stay like that after Alt+Tab, until it is switched off
+/// and on again. The old renderer met it and had this remedy.
+struct Stuck {
+    /// So often in a row it said so.
+    polls: u32,
+    tried: Option<Instant>,
+}
+
+impl Stuck {
+    /// Of 30 presents each ([`STATE_POLL_EVERY`]).
+    const POLLS: u32 = 3;
+    const AGAIN: Duration = Duration::from_secs(15);
+
+    /// It showed `shown` for the last present. (Windows shows no more than that of a window that is not in `front`.) Whether to switch it off and on now.
+    fn heard(&mut self, shown: u32, given: Given, front: bool, now: Instant) -> bool {
+        // (NVIDIA's guide has it count for each present, its header since the last question: as many as there were presents is none more either.)
+        let alone = shown <= 1 || (MOST_GENERATED + 2..=STATE_POLL_EVERY as u32).contains(&shown);
+        self.polls = if alone && given.mode == abi::DLSSG_ON && front { self.polls + 1 } else { 0 };
+        let now = (self.polls >= Self::POLLS && self.tried.is_none_or(|t| now - t >= Self::AGAIN)).then_some(now);
+        if now.is_some() {
+            *self = Stuck { polls: 0, tried: now };
+        }
+        now.is_some()
+    }
+}
+
+static STUCK: Mutex<Stuck> = Mutex::new(Stuck { polls: 0, tried: None });
+/// The next present is to go without generated frames.
+static RESTS: AtomicBool = AtomicBool::new(false);
+
 /// After the screen's present through Streamline's swap chain: what the
 /// driver showed for it, and a change of its status, for the log. Asked for
 /// only every [`STATE_POLL_EVERY`]th present (the first, and the first after
 /// a resize, included): this runs under the screen's lock
 /// ([`super::screen`]'s `show`), where a Streamline call every present stalls it.
 pub(crate) fn presented() {
-    if !ready() || *given() == OFF {
+    let given = *given();
+    if !ready() || given == OFF {
         return;
     }
     let Some(functions) = FUNCTIONS.get() else { return };
@@ -1244,6 +1278,11 @@ pub(crate) fn presented() {
     SHOWN.store(state.num_frames_actually_presented, Relaxed);
     // (More than it said before counts at the next present.)
     heard(&state);
+    let front = crate::system::window::in_front();
+    if STUCK.lock().unwrap_or_else(PoisonError::into_inner).heard(state.num_frames_actually_presented, given, front, Instant::now()) {
+        RESTS.store(true, Relaxed);
+        tracing::warn!(status = format_args!("{:#x}", state.status), "Streamline frame generation: only the title's own frames are shown; it is switched off and on again");
+    }
     let before = STATUS.swap(state.status, Relaxed);
     if state.status != before {
         tracing::warn!(
@@ -1631,6 +1670,20 @@ mod tests {
         assert_eq!(less(on(5)), Some(on(4)));
         assert_eq!(less(picked), Some(on(1)));
         assert_eq!((less(on(1)), less(OFF)), (None, None));
+    }
+
+    #[test]
+    fn frame_generation_that_shows_nothing_more_is_switched_on_again() {
+        let start = Instant::now();
+        let on = Given { mode: abi::DLSSG_ON, count: 1 };
+        let mut stuck = Stuck { polls: 0, tried: None };
+        let mut heard = |seconds, shown, given, front| stuck.heard(shown, given, front, start + Duration::from_secs(seconds));
+        // Behind another window, or where the driver picks the rate, one frame is no fault; nor is it once.
+        assert!((0..9).all(|n| !heard(n, 1, on, false) && !heard(n, 1, Given { mode: abi::DLSSG_DYNAMIC, count: 1 }, true)));
+        assert_eq!([1, 1, 2, 1, 1, 1].map(|shown| heard(10, shown, on, true)), [false, false, false, false, false, true]);
+        assert_eq!([30, 30, 60, 30, 30, 30].map(|shown| heard(30, shown, on, true)), [false, false, false, false, false, true]);
+        // If that was of no use, not at once again.
+        assert_eq!([31, 32, 33, 44, 45, 46].map(|at| heard(at, 1, on, true)), [false, false, false, false, true, false]);
     }
 
     /// A camera at `at`, turned by `yaw` about the world's third axis, from level.

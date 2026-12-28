@@ -492,6 +492,12 @@ pub(crate) fn lives(window: usize) -> bool {
     unsafe { IsWindow(window as HWND) != 0 }
 }
 
+/// It is the one the player is in.
+pub(crate) fn in_front() -> bool {
+    // SAFETY: a plain question.
+    ours().is_some_and(|window| unsafe { GetForegroundWindow() } == window)
+}
+
 /// It shows pictures of this size from here on.
 pub(crate) fn shows([width, height]: [u32; 2]) {
     let now = u64::from(width) << 32 | u64::from(height);
