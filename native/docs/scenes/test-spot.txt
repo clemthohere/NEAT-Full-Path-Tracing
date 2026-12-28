@@ -57,6 +57,8 @@
 #                               the shadows for Ray Reconstruction as in play, only the sun's, none (the title's own), or with near leaves
 #                               that throw the shadow of their whole triangles
 #   set lamp_rays on|off        lamps' rays go through the structure of their room, of what moves or of a character, or hit nothing there
+#   set lamp_housing own|map|wide  a lamp's own fixture is not in the way of its light where the lamp gets its walls from us, only where the map says so, or for
+#                               no lamp; the log then names the lamps near the camera
 #   set steady_light on|off     the light from all around keeps its history beside things, or loses it there as the title has it
 #   set rain_vectors alone|off|on   drops of rain leave their motion for DLSS on their own pixels, as in play; nowhere; or with their depth,
 #                               as the title has it (render/drops.rs)
