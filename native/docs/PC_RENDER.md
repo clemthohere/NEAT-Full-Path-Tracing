@@ -845,7 +845,10 @@ whatever stands there. The title keeps what glows in the sixth of its pictures o
 albedo's alpha) is 4; other kinds have their sheen or a second normal there. Around what glows and has pixels that do not on both sides within two,
 `beside_a_glow` in `rr_decode.hlsl` tells of the same everywhere: the mean of what does not glow within three pixels, softly weighted, as it would be told
 through the haze. It does so where the light is more than the paint would give back of the light around, so by day the paint counts again. The rim of a lit window
-is not narrow and stays sharp. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films it by turns.
+is not narrow and stays sharp. That alone halved the spells. Told as well to follow the picture as little as it can (`DLSSD.ResponsivityMask` -1), Ray Reconstruction
+was calm in all of them, with -0.75 in most, and with 0.5 never. So the decode writes that mask with -1 within three pixels of such things where nothing moves
+there, and 0 everywhere else. Path traced light has a mask of its own and never had the fault. `set rr_inputs glow` in a scene leaves both out;
+`docs/scenes/sign-still.txt` films it by turns.
 
 ### Hair's noise for Ray Reconstruction
 
@@ -1089,10 +1092,14 @@ came from, and a cache of light by place.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
 - **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
   than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
-  darkens the sky for the paths by it, never the other way: at night the haze is lit by the lamps around, not everywhere. Near by, mirrored haze is as light as
-  the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the
-  last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is that light (0:
-  nothing dense enough was seen), `sky_low` and `sky_high` the sky without and with the haze before it. `docs/scenes/fog.txt` shows fog by day, at dawn and at night.
+  darkens the sky that mirrors see by it, never the other way: at night the haze is lit by the lamps around, not everywhere. The light that comes down on all
+  else is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), so it comes
+  from all sides alike. With what is seen in its place, walls had half the light they should have in rain by day, less under a roof, and shade in fog was blue
+  as the clear sky overhead. Near by, mirrored haze is as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps
+  glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their
+  rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` the sky low down without the haze before it and as mirrors
+  see it, `sky_high` the sky overhead and what of its light comes down. `docs/scenes/fog.txt` shows fog by day, at dawn and at night, `rain-and-fog.txt` rain and a
+  hurricane by day.
 - **What mirrors show** is mostly in the picture too, and that knows best how it looks: lamps whose glass their own bulb lights, windows of rooms far away, every
   material whose glow is not known to `colour.hlsli`. On a wet road at night these are nearly all there is to see, and they were missing. The decode for Ray
   Reconstruction keeps what the denoiser is given (`remember`); a mirror's ray says what it met and how far that is, and `shownThen` (`path.hlsl`) takes the light
