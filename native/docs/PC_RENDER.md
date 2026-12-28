@@ -366,6 +366,9 @@ white dolls in every window for it. Their mask, or the picture of their skin, is
 the list (`person` of `colour.hlsli`). Which cloths they wear stands in the record as well (its word 56, where they lie in the table of cloths): without it all of them
 wore the first one of the table, which is white. All else without a list goes by that picture at once. The log has one of each sort with what stands in its record
 ("things without a list of pictures").
+Somebody far away (material 172: mostly who sits in a bus or walks behind one, seen in its windows and in mirrors) has neither mask nor cloths. All such people
+share one table of bytes, entry 6 of the list the materials' programs get, 512 bytes each: 64 colours and which of them each of 256 places wears (`farOne`). Until
+that was known they were grey dolls. Material 138, small things of one colour, has that colour in the word the instance says who it is with.
 
 **What light in the haze is bounded by.** One way of light a cell of the haze gets may bring eight times the picture's usual light and no more, or rare bright
 finds would stand in it as spots. That was measured by how light a colour looks, and blue alone looks fourteen times darker than white: twice in the tests of
@@ -1292,7 +1295,7 @@ came from, and a cache of light by place.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 489 MiB (1064 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
+- **What it takes**: a buffer of 490 MiB (1065 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
   there two seconds after it is turned on. Without that step (`LARP_PC_RENDER_PREPARE=0`) a driver that has never seen them needs a minute; the game goes on with its
   own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 

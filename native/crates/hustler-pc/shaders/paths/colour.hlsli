@@ -437,17 +437,34 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
 // them is said for each; or, of several cloths, a picture of which cloth is
 // where, and of each a dark, a middle and a light colour (its print is left out).
 //  how: 0, 4 the place of the mask; 8 and more, less 4, that of a picture that is
-//  the colour itself: skin, faces, eyes; 32 cloths, 33 a weapon's
+//  the colour itself: skin, faces, eyes; 32 cloths, 33 a weapon's; 34 someone far
+//  away; 35 a thing of one colour, which its word "who" says
 // Whom the camera does not show, one behind it whom a window mirrors, has no list, but the same picture and palette stand in the
 // record for the title's own rays. (Without them all people in windows were white dolls.)
+// Someone far away wears no cloths, but 512 bytes of one table for all: 64 colours (nothing, blue, green, red), and which of them each of 256 places
+// has. How red a corner is says its place; or, by a bit of "who", all three of its colours do, 21 places each. (Without it such people were grey dolls.)
+float3 farOne(uint who)
+{
+    uint slot = world.Load(OFF_WORN + 60u), own = (who >> 4) & 0x1fffe00u;
+    if (slot == 0u || !(slot > 606783u ? gTick - gListed <= 2u && !AGED : looked(kindOf(viewOf(slot)) == TEXELS, slot, IS_ROW))) return 0.2;
+    Buffer<uint> table = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
+    float3 said = vertexColour(4u).rgb * 255.0;
+    uint3 part = uint3(round(said / 12.0));
+    uint place = (who >> 29) & 1u ? uint(round(said.r)) : part.r + (said.g >= 6.0 ? 21u + part.g : 0u) + (said.b >= 6.0 ? 42u + part.b : 0u);
+    uint at = own + table[own + 256u + place] * 4u;
+    return linearOf(float3(table[at + 3u], table[at + 2u], table[at + 1u]) / 255.0);
+}
 uint pictureOf(uint record, uint list, uint place) { return list != 0u ? matWord(list + place * 4u) : recordWord(record, 52); }
 float3 person(uint record, uint instance, uint how)
 {
     uint list = recordWord(record, 64);
     if (how >= 8u && how < 32u) return tap(pictureOf(record, list, how - 4u), coordinates(12u), float4(0.3, 0.2, 0.15, 1)).rgb;
+    uint who = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 52u);
+    if (how == 34u) return farOne(who);
+    if (how == 35u) return float3((who >> 13) & 63u, (who >> 19) & 31u, (who >> 24) & 31u) / float3(63.0, 31.0, 31.0);
     uint2 worn = noted(OFF_WORN), cloths = noted(OFF_WORN + (how == 33u ? 16u : 8u));
     if (worn.x == 0u || cloths.x == 0u) return 0.2;
-    uint mine = (((rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 52u) >> 13) & 8191u) + ((recordWord(record, 92) >> 8) & 255u)) * 48u;
+    uint mine = (((who >> 13) & 8191u) + ((recordWord(record, 92) >> 8) & 255u)) * 48u;
     if (how >= 32u)
     {
         // (Theirs, too, stand in the record itself where there is no list. Those of thing number 0, plain white, were taken for them.)

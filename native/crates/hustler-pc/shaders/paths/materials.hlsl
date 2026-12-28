@@ -29,6 +29,7 @@ void materials()
     world.Store2(OFF_PATH + 568u, bufferOf(80u)); // and what is said of each
     world.Store4(OFF_WORN, uint4(bufferOf(38u), bufferOf(22u))); // what people wear, and of which cloths
     world.Store2(OFF_WORN + 16u, bufferOf(14u)); // the same of weapons
+    world.Store(OFF_WORN + 60u, bufferOf(6u).x); // the colours of those far away ("farOne")
     uint2 plain = bufferOf(26u);
     ByteAddressBuffer paints = ResourceDescriptorHeap[plain.x];
     world.Store2(OFF_WORN + 24u, paints.Load2(56u + plain.y)); // the paints and marks of vehicles that have none of their own
