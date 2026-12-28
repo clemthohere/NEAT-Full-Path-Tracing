@@ -1027,7 +1027,7 @@ came from, and a cache of light by place.
   light meets on its way to places in the picture the log says with `LARP_PATH_ASK` (`ask`): from which lamp or the sun, how far away and of which
   material (its number among the records is the one in `-top-<address>.bin`), and what the rays' scene has at the glass before it.
 - **Two layers, and light from behind**: varnish, car paint, water, satin and velvet have a second layer that mirrors, which the engine marks with 8 for each
-  pixel (`paint`, `gather.hlsl`): what is on top goes where it has its first mirror, what lies under goes to the second. In rooms the programs taken over held
+  pixel (`paint`, `gather.hlsl`): what is on top goes where it has its first mirror, what lies under goes to the second (but where water is on it: "Which of two layers mirrors what", below). In rooms the programs taken over held
   every such thing for a leaf, because of another 8, in the engine's stencil, which says "in a room": a quilt, a carpet or a varnished table there lost its sheen and
   showed the light of its underside in its place. What lets light through is told by the material's kind and a thickness (`matter.hlsl`): leaves and curtains (5, 27),
   lampshades, thin cloth, frosted glass. The light from behind belongs to the surface's own light, by the engine's formula (`throughOf`), and is asked for by a ray
@@ -1097,6 +1097,43 @@ came from, and a cache of light by place.
 - **What it takes**: a buffer of 435 MiB (956 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
   game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
+**Which of two layers mirrors what** (`path_wet` in a scene, `paths-wet.txt`). The title has two pictures of mirrored light for its last shading. The first has the
+normal and the roughness of one layer of a pixel, the second is for the other layer, where there is one. Which layer is which its pass over the materials says
+(`CS_GenerateMaterialMasks`, `f0c91b4d2578f5bf`: 8 in its flags for two layers, 16 and 32 for the first of them), and that is not always "what is on top, then what lies
+below". Water on vehicles is beside the thing and not over it, and where water lies on a varnish the paint below has no mirror at all:
+
+| Surface | First mirror (`OFF_GLOW`) | Second mirror (`OFF_THRU`) | What ours had there before |
+| --- | --- | --- | --- |
+| dry varnish and car paint (kinds 1, 13 to 17) | the varnish: its normal, its roughness, 0.04 or 0.08 at a right angle | the paint | the same |
+| wet ground, puddles, walls, clothes on the ground | the water: 0.02, the drops' and ripples' normal, the roughness below it less the square of how wet it is | the thing itself | the same |
+| wet varnished thing, no vehicle | the water | the varnish | the second was that of the thing below the varnish |
+| wet car paint | the water | the varnish | the second was that of the paint |
+| wet chrome, rubber, glass and plastic of vehicles | the thing itself | the water | the thing itself twice, no water |
+| dry satin and velvet (7, 18 to 20) | the sheen: the thing's normal, a roughness of its own | the thing itself | the same |
+| wet velvet, no vehicle | the water | the thing itself | the water had the light of a sheen, and no ray |
+| people's wet skin, wet clothes | the water: its normal as far as it is wet | the skin | the first was that of the skin, as rough as that is |
+| eyes, always | their film: no roughness, the eye's own ripples | the eye | the first was that of the eye |
+| all else | the thing itself | none | the same |
+
+Where there is little of a layer the title casts dice for each pixel and frame, whether it is there: a varnish that covers less than a half, water of less than a fifth.
+`secondLayer` (`matter.hlsl`) does the same sum with the same dice and notes for each pixel the second layer, if it is not the thing itself: its normal, how rough it
+is and which it is, in the four bytes that only people's hair had (`OFF_DYE`). `paint` (`gather.hlsl`) holds that against what the title says of the first. Tried
+with the title's own lines on a processor: of 262144 made-up surfaces of twelve kinds every one had the same two layers, the normal to 0.1 degrees and the
+roughness to 0.015. `place` (`path.hlsl`) then has the thing itself (`s`), what is on it (`c`) and what mirrors beside that (`m`: the thing itself, or the
+varnish under water), each with a ray of its own, and `together` puts them where the title has them. Which way light comes in from around, and all that is kept of it from
+frame to frame, goes by the thing itself alone, however the dice fall; what is mirrored is kept from no frame to the next, and the reference adds up only frames
+with the same two layers.
+
+The lamps' highlights go by the normal of the layer they stand in (`weigh`, `lampGives`), and a drop has its light although the paint under it is turned away from the
+lamp: that was lost, and it was too weak where the paint faces the lamp by less than three degrees. Ray Reconstruction is told of the layer that mirrors the most and of how far away what that one
+mirrors is: of the water or the varnish on top, on chrome of the chrome itself (`as_traced`, `rr_decode.hlsl`).
+
+What one layer takes from the other is the title's: it lowers what a thing mirrors by what lies on it, for between water or varnish and metal there is less of a
+step than between air and metal, and it weighs its two pictures by the layers' share. Ours holds light alone, as bright as it comes in, and takes nothing off for the way
+through the upper layer, or it would be taken twice. The programs that do that shading for varnished and wet things are not among those in the repository, so this is known
+for the first picture only, where it was measured ("Water and varnish on a surface"). That the second has the weight of the second layer follows from the flags and not
+from a measurement. `set path_layers on` is for that measurement: it paints the first picture red and the second green and leaves out all other light of ours.
+
 **The reference** (`shaders/paths/truth.hlsl`) is what the light is measured against: the same picture worked out without any short way, frame after frame,
 while the camera and the world stand still. `set path_reference on` in a scene asks for it (`off`, and the end of the scene, end it); no setting does, and a
 player never meets it. It runs behind all of the normal way and writes over what that found. `docs/scenes/paths-truth.txt` takes five places both ways, and
@@ -1136,8 +1173,8 @@ What it shares with the normal way it can't show a fault of. That is:
   first stretch of what is mirrored (`hazed`).
 - **What mirrors take from the last picture** (`shownThen`), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of
   both.
-- **How light, mirror and layers are put together**: the title's shading, with the share of light its table gives a mirror (`whole`, within 0.03 of it), light
-  through thin things by its thickness, and the ground under low plants. The sun on the pixel itself and its gleam there are the title's.
+- **How light, mirror and layers are put together**: the title's shading, with the share of light its table gives a mirror (`whole`, within 0.03 of it), which layer
+  each of its two mirrors is of (`secondLayer`), light through thin things by its thickness, and the ground under low plants. The sun on the pixel itself and its gleam there are the title's.
 - **Glass, water and haze** before the picture stay the normal way's light altogether. So plants, hair, windows, water and fog are not what to judge by it.
 - **What comes behind it**: Ray Reconstruction still runs over the picture, and the window has the title's exposure and tone curve in it. `truth.py` undoes
   sRGB alone, so in bright parts a stop looks like less than one.

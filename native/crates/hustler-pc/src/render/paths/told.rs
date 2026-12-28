@@ -157,6 +157,8 @@ fn say(words: &[u32]) {
         mirrored_theirs = mean(476),
         mirrored_ours = mean(480),
         paint = word(PATH + 512),
+        // (Of those: where water is the second layer, and where a varnish under water is.)
+        wet = ?[word(PATH + 596) & 0xffff, word(PATH + 596) >> 16],
         woven = word(PATH + 548),
         velvet = word(PATH + 552),
         see_through = word(PATH + 564),

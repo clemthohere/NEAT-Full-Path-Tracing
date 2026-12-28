@@ -61,7 +61,8 @@ impl Size {
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
         let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR + n * 4 }
+        let dye = shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 }
     }
 }
 
@@ -84,12 +85,16 @@ pub(crate) struct Areas {
     pub(crate) sea: u64,
     /// What the last picture showed, for mirrors.
     pub(crate) shown: u64,
+    /// The colour of people's hair, and the second layer of what is wet, 4 bytes.
+    pub(crate) dye: u64,
     pub(crate) end: u64,
 }
 
 const FACE: u64 = 65536;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
+/// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
+pub(super) const LOOKS: u64 = 9216 + 392;
 /// The cells of the light cache, and how many of them get new light in a frame at most.
 const CELLS: u64 = 1 << 19;
 const CELLS_LIT: u64 = 1 << 17;
@@ -199,7 +204,7 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 8] = [
+const PARTS: [(&str, u32, bool, u32); 10] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0xff << 8, true, 255),
@@ -208,6 +213,9 @@ const PARTS: [(&str, u32, bool, u32); 8] = [
     ("path_fine", 1 << 25, false, 1),
     ("path_tinted", 1 << 26, false, 1),
     ("path_alike", 1 << 27, false, 1),
+    ("path_wet", 1 << 30, false, 1),
+    // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
+    ("path_layers", 1 << 31, false, 0),
 ];
 
 const fn usual_parts() -> u32 {
@@ -782,8 +790,8 @@ mod tests {
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
             let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
-            let end = near + 16384 * (32 + 24 * 12) + n * 4;
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.end], [glass, rise, water, shown, end]);
+            let dye = near + 16384 * (32 + 24 * 12);
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, dye + n * 4]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }
@@ -831,6 +839,8 @@ mod tests {
         }
         assert_eq!(part("path_shade", "0.75").unwrap().unwrap(), (0xff00, 191 << 8));
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
+        // (Nobody plays with the paint on.)
+        assert_eq!((part("path_layers", "on").unwrap().unwrap(), part("path_layers", "usual").unwrap().unwrap()), ((1 << 31, 1 << 31), (1 << 31, 0)));
         assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
         assert!(part(REFERENCE, "on").unwrap() == Ok((0, 0)) && part(REFERENCE, "usual").unwrap().is_err());
         assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);

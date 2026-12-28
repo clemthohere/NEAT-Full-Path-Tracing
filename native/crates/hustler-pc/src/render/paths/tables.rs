@@ -190,8 +190,13 @@ impl Kit {
                 ..none()
             },
             Kit::Matter => Reads {
+                words: vec![shifts(7)],
+                count: 8,
+                constants: &[(130, (0, 172))],
+                raws: &[(129, (0, 22)), (130, (0, 24))],
                 views: vec![
                     view(6, (0, 73), PLANE),
+                    view(7, (0, 109), PLANE),
                     view(10, (0, 146), PLANE),
                     view(11, (0, 94), PLANE),
                     view(12, (0, 54), PLANE),

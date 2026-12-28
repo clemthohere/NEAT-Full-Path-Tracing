@@ -1,0 +1,167 @@
+# Surfaces with two layers that mirror, with path tracing: wet cars above all, by night and by day in the rain, then wet ground, and the player's wet face. Some
+# twelve minutes. The world stands still for each set of pictures, so that only the light differs in them, and all of a set have the same exposure.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#   car-night, car-day       a waiting car in the rain: paint, chrome, tyres, lamps and glass (which car stands there differs from run to run)
+#   near-night, near-day     the same from near: the drops on it
+#   ground-night, ground-day the wet paving and the road, with their puddles
+#   face-night               the player in the rain: skin, eyes, wet clothes
+# Each as it is and as (what is off or on is in the name):
+#   -off            `path_wet off`: as it was. On the paint of a wet car the varnish has the dull mirror of the paint below it, chrome and tyres have no film of
+#                   water of their own, the lamps' highlights go by the surface below a drop, and wet skin and eyes mirror as if they were dry
+#   -truth          the reference after a minute (not of the face: it does not stand still enough): tools/truth.py says how far the others are from it
+#   -painted        `path_layers on`: no picture but a measurement. The title's first mirror is all red, its second all green, and there is no other light of ours
+# To look for:
+#   - in car and near, against -off: on the paint a second, clear mirror under that of the water, with the lamps of the street in it; drops on chrome and rubber
+#     with a small light each; tyres and trim that shine because they are wet. Nothing brighter as a whole than in -truth, and no dots that come and go.
+#   - ground must be as good as the same in both but for the highlights of lamps on ripples: its layers were right before.
+#   - face against face-off: small clear lights in the eyes and on wet skin in place of dull ones, and no grain.
+#   - in -painted: red where the first layer mirrors, green the second, both more along edges. On wet paint green is what the varnish still gives below the water.
+#     If wet chrome were green and hardly red, the title had its layers the other way round than "secondLayer" (matter.hlsl) takes them, and this is all wrong.
+# In the log the line "path tracing: what it found" has `wet`: of one pixel in 64, on how many water is the second layer, and on how many a varnish under water.
+# Both have to be above 0 in car-night, else no water was on the car and the pictures say nothing.
+# TO BE MEASURED: the frames' times at car-night and car-night-off.
+go street -652.87 -182.82 2.39 0
+player hide
+set path_tracing normal
+clock 22:00
+weather rain
+set wet 1
+camera -662.3 -175.5 3.9 -12 42 50
+wait 25
+ready 90
+wait 6
+freeze on
+wait 6
+shot car-night
+set path_wet off
+wait 6
+shot car-night-off
+set path_wet on
+wait 4
+set path_reference on
+wait 80
+shot car-night-truth
+set path_reference off
+set path_layers on
+wait 4
+shot car-night-painted
+set path_layers off
+freeze off
+camera -662.3 -175.5 3.9 -12 42 18
+wait 8
+ready 60
+freeze on
+wait 6
+shot near-night
+set path_wet off
+wait 6
+shot near-night-off
+set path_wet on
+wait 4
+set path_reference on
+wait 80
+shot near-night-truth
+set path_reference off
+freeze off
+camera -652.87 -185.7 3.9 -10 0 50
+wait 8
+ready 60
+freeze on
+wait 6
+shot ground-night
+set path_wet off
+wait 6
+shot ground-night-off
+set path_wet on
+wait 4
+set path_reference on
+wait 80
+shot ground-night-truth
+set path_reference off
+set path_layers on
+wait 4
+shot ground-night-painted
+set path_layers off
+freeze off
+clock 12:00
+weather rain
+set wet 1
+camera -662.3 -175.5 3.9 -12 42 50
+wait 25
+ready 90
+wait 6
+freeze on
+wait 6
+shot car-day
+set path_wet off
+wait 6
+shot car-day-off
+set path_wet on
+wait 4
+set path_reference on
+wait 80
+shot car-day-truth
+set path_reference off
+set path_layers on
+wait 4
+shot car-day-painted
+set path_layers off
+freeze off
+camera -662.3 -175.5 3.9 -12 42 18
+wait 8
+ready 60
+freeze on
+wait 6
+shot near-day
+set path_wet off
+wait 6
+shot near-day-off
+set path_wet on
+wait 4
+set path_reference on
+wait 80
+shot near-day-truth
+set path_reference off
+freeze off
+camera -652.87 -185.7 3.9 -10 0 50
+wait 8
+ready 60
+freeze on
+wait 6
+shot ground-day
+set path_wet off
+wait 6
+shot ground-day-off
+set path_wet on
+wait 4
+set path_reference on
+wait 80
+shot ground-day-truth
+set path_reference off
+set path_layers on
+wait 4
+shot ground-day-painted
+set path_layers off
+freeze off
+empty on
+go face -652.87 -182.82 2.39 0
+player show
+clock 22:00
+weather rain
+set wet 1
+camera near 0 1.0 0.65 0 180 35
+wait 25
+ready 60
+wait 6
+freeze on
+wait 6
+shot face-night
+set path_wet off
+wait 6
+shot face-night-off
+set path_wet on
+set path_layers on
+wait 4
+shot face-night-painted
+set path_layers off
+freeze off

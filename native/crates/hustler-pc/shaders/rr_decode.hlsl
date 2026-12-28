@@ -522,7 +522,27 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
     [branch] if ((over.y >> 31) != 0u)
     {
         float second = float((over.y >> 24) & 127u) / 127.0;
-        if (velvet)
+        // Water on it, and what else mirrors there ("filmAt" of paths/path.hlsl; not of people's hair).
+        uint film = 0u;
+        if ((over.x & 128u) != 0u && (paths.Load(PATH_LOOKS) & 32u) != 0u && ((stuff & 0xfc7f0000u) != 0x4000000u || ((stuff >> 23) & 7u) != (paths.Load(0) & 7u)))
+        {
+            film = paths.Load(LAYER_AT + index_of(pixel) * 4u);
+            film = (film >> 30) != 0u ? film : 1u;
+        }
+        [branch] if ((film >> 30) == 1u || (film >> 30) == 2u)
+        {
+            // On vehicles the water is beside the thing itself. Whichever mirrors more is the one that is seen, and how far away what it mirrors is they say.
+            float3 wet = oct_bits(film);
+            float left = float((film >> 24) & 63u) / 63.0 * float(over.x & 127u) / 127.0;
+            float3 sheen = environment_brdf((float3)0.02, left * left, dot(wet, -ray));
+            specular = specular * (1.0 - sheen) + sheen;
+            if ((film >> 30) == 2u && left < rough)
+            {
+                normal = wet;
+                rough = left;
+            }
+        }
+        else if (velvet && film == 0u)
         {
             // Velvet has no varnish: taken for one, its fibres were smoothed away.
             float3 tint = ((stuff >> 16) & 63u) == 32u ? float3(stuff & 31u, (stuff >> 5) & 63u, (stuff >> 11) & 31u) / float3(31.0, 63.0, 31.0) : (float3)0.1;
@@ -534,7 +554,7 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
         {
             // Car paint and wet things: what mirrors is the varnish or the water on them, smoother than
             // the surface the normals' picture is of.
-            float3 sheen = environment_brdf((float3)0.04, second * second, nov);
+            float3 sheen = environment_brdf((float3)(film != 0u ? 0.02 : 0.04), second * second, nov);
             specular = specular * (1.0 - sheen) + sheen;
             if (second < rough)
             {

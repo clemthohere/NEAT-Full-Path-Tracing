@@ -35,6 +35,8 @@ cbuffer Settings : register(b0)
 // (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
 // that light all but them.
 #define ALIKE ((tune & 0x9000000u) == 0x9000000u)
+#define WET (tune & 0x40000000u)      // of two layers that mirror each is the one the title takes it for, and has its lamps by its own normal ("filmAt")
+#define PAINTED (tune & 0x80000000u)  // for a look at what the title does with its two mirrors: the first is all red, the second all green, and there is no other light
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
@@ -813,6 +815,24 @@ float guess(uint i, float3 p, float3 n)
     else if (lampC(i).y == 3u) { value *= saturate(-dot(l, lampB(i).xyz)); if (value > 0.0) value *= doors(i, v, lampB(i).xyz); }
     return value > 0.0 ? value * clipped(i, p) : 0.0;
 }
+// The same for three surfaces at one place that face different ways, each for itself.
+float3 guesses(uint i, float3 p, float3 n, float3 m, float3 c)
+{
+    float3 v = lampA(i).xyz - p;
+    if (lampC(i).y == 2u) { float len = 0.5 * f16tof32(lampC(i).x >> 16); v += lampB(i).xyz * clamp(-dot(v, lampB(i).xyz), -len, len); }
+    float d2 = dot(v, v), w = window(d2, lampA(i).w);
+    if (w <= 0.0) return 0.0;
+    float3 l = v * rsqrt(max(d2, 1e-8)), side = saturate(float3(dot(n, l), dot(m, l), dot(c, l)) + (lampC(i).y == 2u ? 0.3 : 0.0));
+    if (!any(side > 0.0)) return 0.0;
+    float value = lampB(i).w * w / (d2 + gClose + gNear);
+    if (lampC(i).y == 1u)
+    {
+        float k = saturate(-dot(l, lampB(i).xyz) * f16tof32(lampC(i).x & 65535u) + f16tof32(lampC(i).x >> 16));
+        value *= k * k;
+    }
+    else if (lampC(i).y == 3u) { value *= saturate(-dot(l, lampB(i).xyz)); if (value > 0.0) value *= doors(i, v, lampB(i).xyz); }
+    return value > 0.0 ? side * (value * clipped(i, p)) : 0.0;
+}
 // The beam as its maker measured it: a picture all around the lamp, or across
 // a spot's cone, and a colour that turns with the distance.
 float3 beam(uint i, uint type, float3 axis, float3 v, float3 l, float d2)
@@ -1105,7 +1125,7 @@ void settings()
 {
     header();
     world.Store(380, asuint(cloudAt(0.0)));
-    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u));
+    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u));
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
     world.Store(OFF_PATH + 480u, world.Load(OFF_PATH + 456u));
     world.Store4(OFF_PATH + 440u, 0);

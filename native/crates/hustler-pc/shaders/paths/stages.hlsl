@@ -88,7 +88,9 @@ Start startOfRay(uint2 ray)
     if (o.kind & 1u)
     {
         bool coat = (g.w >> 31) != 0u && !outer.person;
-        float rough = o.kind == 3u ? float((g.w >> 24) & 127u) / 127.0 : coat ? float(g.z & 127u) / 127.0 : roughnessAt(id, float(g.z & 127u) / 127.0);
+        uint film = filmAt(g, index);
+        float rough = o.kind == 3u ? topRough(g, film) : film && outer.person ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
+            : coat ? float(g.z & 127u) / 127.0 : roughnessAt(id, float(g.z & 127u) / 127.0);
         o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
     }
     return o;
@@ -445,7 +447,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 bool mirror = kind == 1u || (o.one && rnd() < 0.5);
                 if (mirror)
                 {
-                    d = mirrorWay(s, facetAt);
+                    d = mirrorWay(o.m, facetAt);
                 }
                 else d = cosineSample(s.n, u);
                 if (kind == 0u && hinted && rnd() < HINT_SHARE)
@@ -466,6 +468,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 }
                 float nl = dot(d, s.n);
                 go = nl > 0.0 && dot(d, s.g) > (kind == 0u ? 0.0 : -0.02);
+                if (kind == 1u && o.apart)
+                {
+                    // As for what is on top, below.
+                    float low = dot(d, s.g);
+                    go = dot(d, o.m.n) > 0.0;
+                    if (low < 0.01) d = normalize(d + s.g * (0.01 - low));
+                }
                 uint which;
                 if (go && kind == 0u && plants && among(s, s.from, d, rnd(), which))
                 {
@@ -893,7 +902,7 @@ void settle(uint3 id : SV_DispatchThreadID)
                 }
             }
         }
-        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(s, d), 4.0 * (top + room)); away += dist; }
+        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(o.m, d), 4.0 * (top + room)); away += dist; }
         else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * (top + room)); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
@@ -938,7 +947,7 @@ void settle(uint3 id : SV_DispatchThreadID)
         world.Store2(heldAt(index, side), packHalf4(light * gCam.exposure, 0.0));
         world.Store(pathAt(index, side) + 12u, 0u);
     }
-    world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam * gCam.exposure, o.coatRay ? coatAway : away));
+    world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam * gCam.exposure, o.farOfTop ? coatAway : away));
     world.Store(OFF_THRU + index * 4u, pack9(other * gCam.exposure));
 }
 
@@ -1107,9 +1116,8 @@ groupshared uint2 gsPast[4u * SEEN_N];
 groupshared uint gsLow[256]; // by its number: the least that is seen of it around
 groupshared uint gsIn[8];
 groupshared float gsNeed[256];
-void chooseLamps(Pixel s, uint fresh, bool two, Pixel c, uint at)
+void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at)
 {
-    float3 r = 2.0 * s.nv * s.n - s.back, rc = 2.0 * c.nv * c.n - c.back;
     float u[4], chosen[4], total = 0.0;
     uint pick[4];
     uint many = min(gsListed, 256u);
@@ -1120,7 +1128,7 @@ void chooseLamps(Pixel s, uint fresh, bool two, Pixel c, uint at)
     for (uint k = 0; k < many; k++)
     {
         uint i = gsList[k];
-        float w = weigh(i, s, r, two, c, rc) * gsNeed[i];
+        float w = weigh(i, s, v) * gsNeed[i];
         if (w <= 0.0) continue;
         total += w;
         float q = w / total;
@@ -1257,7 +1265,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         Pixel s = o.s;
         if (side == 1u) { s.n = -s.n; s.g = -s.g; }
-        chooseLamps(s, lampTurns(s), o.coat && side == 0u, o.c, at + 16u + side * n * 4u);
+        chooseLamps(s, lampTurns(s), mirrorsOf(o, s, side == 1u), at + 16u + side * n * 4u);
     }
     world.Store4(at, uint4(packNormal(way), f32tof16(far), pack9(light * gCam.exposure), what));
 }
@@ -1309,7 +1317,8 @@ void look(uint3 id : SV_DispatchThreadID)
     uint stuff = world.Load(stuffAt(index));
     bool person = outer.person || (THROUGH && isHair(stuff, gTick)), coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
-    bool two = !person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(stuff & STUFF_VELVET)) && thinEnough(thinAt(index));
+    uint film = filmAt(g, index);
+    bool two = !person && !(coat && topRough(g, film) < 0.55 && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinAt(index));
     uint open = 0u, rays = 0u;
     axes(gCam);
     [loop] while (todo)
@@ -1535,16 +1544,23 @@ static bool gTells;
 void cameFrom(float3 way, float3 n, float3 light) { gFrom += way * (lum(light) / max(dot(way, n), 0.15)); }
 groupshared float3 gsCameFrom[16], gsLampsFrom[16];
 groupshared uint gsTally[256], gsNew[4]; // rays to each lamp, those that got there above
-void lampGives(uint i, float much, Pixel s, float3 r, bool two, Pixel c, float3 rc, inout float3 light, inout float3 gleam, inout float3 over)
+void lampGives(uint i, float much, Pixel s, Mirrors v, inout float3 light, inout float3 gleam, inout float3 over)
 {
     float3 l; float away, cosine;
-    float3 e = lampLight(i, s.p, s.n, gTells ? LAMP_FACES : 0.0, l, away, cosine) * much;
+    float3 e = lampLight(i, s.p, s.n, gTells || v.free ? LAMP_FACES : 0.0, l, away, cosine) * much;
     if (!any(e != 0.0) || !all(isfinite(e))) return;
-    float3 soft, sharp = inside(i, s, r, l, soft);
-    if (gTells)
+    float3 soft, sharp = inside(i, v.m, v.rm, l, soft);
+    if (gTells || v.free)
     {
         float faces = max(cosine, LAMP_FACES);
-        gLampsFrom += l * (lum(e * soft) * INV_PI / faces);
+        if (gTells) gLampsFrom += l * (lum(e * soft) * INV_PI / faces);
+        // What each layer mirrors goes by how that layer faces the lamp: a drop stands in the light of one that the paint under it turns away from.
+        if (v.free && dot(s.g, l) > 0.0)
+        {
+            float3 unused, bare = e / faces;
+            if (v.apart) gleam += bare * sharp * (saturate(dot(v.m.n, l)) * shine(i, v.m, v.rm));
+            if (v.two) over += bare * inside(i, v.c, v.rc, l, unused) * (saturate(dot(v.c.n, l)) * shine(i, v.c, v.rc));
+        }
         if (!(cosine > 0.0)) return;
         e *= cosine / faces;
     }
@@ -1560,17 +1576,16 @@ void lampGives(uint i, float much, Pixel s, float3 r, bool two, Pixel c, float3 
         gleam += all_ * sharp * band;
         return;
     }
-    gleam += e * sharp * shine(i, s, r);
-    if (two)
+    if (!v.apart) gleam += e * sharp * shine(i, s, v.rm);
+    if (v.two && !v.free)
     {
-        float3 unused, clearly = inside(i, c, rc, l, unused);
-        over += e * clearly * (saturate(dot(c.n, l)) / max(saturate(dot(s.n, l)), 0.05) * shine(i, c, rc));
+        float3 unused, clearly = inside(i, v.c, v.rc, l, unused);
+        over += e * clearly * (saturate(dot(v.c.n, l)) / max(saturate(dot(s.n, l)), 0.05) * shine(i, v.c, v.rc));
     }
 }
 // "front": by what is known of them too (OFF_SEEN).
-void lampsLit(Pixel s, uint open, uint at, uint count, bool two, Pixel c, bool front, inout float3 light, inout float3 gleam, inout float3 over)
+void lampsLit(Pixel s, uint open, uint at, uint count, Mirrors w, bool front, inout float3 light, inout float3 gleam, inout float3 over)
 {
-    float3 r = 2.0 * s.nv * s.n - s.back, rc = 2.0 * c.nv * c.n - c.back;
     gClose = 1e-4;
     if (front)
     {
@@ -1578,7 +1593,7 @@ void lampsLit(Pixel s, uint open, uint at, uint count, bool two, Pixel c, bool f
         {
             uint i = gsRecAt[k];
             float sure = i < gCount ? seenSure(gsRec[k]) : 0.0;
-            if (sure > 0.0 && !(lampClip(i) & notFor(s.person))) lampGives(i, sure, s, r, two, c, rc, light, gleam, over);
+            if (sure > 0.0 && !(lampClip(i) & notFor(s.person))) lampGives(i, sure, s, w, light, gleam, over);
         }
     }
     [loop] for (uint t = 0; t < count; t++)
@@ -1594,7 +1609,7 @@ void lampsLit(Pixel s, uint open, uint at, uint count, bool two, Pixel c, bool f
             uint k = recordOf(i);
             if (k < SEEN_N) much -= seenSure(gsRec[k]);
         }
-        if (much != 0.0) lampGives(i, much * lampWeight(v), s, r, two, c, rc, light, gleam, over);
+        if (much != 0.0) lampGives(i, much * lampWeight(v), s, w, light, gleam, over);
     }
     light = max(light, 0.0); gleam = max(gleam, 0.0); over = max(over, 0.0);
 }
@@ -1854,7 +1869,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         {
             float3 lights = 0, spots = 0;
             if (k == 1u) s.n = -s.n;
-            lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.thin > 0.0 ? n : min(2u * n, 4u), o.coat && k == 0u, o.c, k == 0u, lights, spots, coatSpots);
+            lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.thin > 0.0 ? n : min(2u * n, 4u), mirrorsOf(o, s, k == 1u), k == 0u, lights, spots, coatSpots);
             if (k == 0u) { lampLit = bounded(lights, 8.0 * top); lampSpots = bounded(spots, 32.0 * top); }
             else lampBack = bounded(lights, 8.0 * top);
             if (k == 0u) ahead = gLampsFrom;

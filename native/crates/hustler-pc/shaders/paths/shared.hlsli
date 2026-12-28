@@ -251,8 +251,10 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 #define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
 uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }
 uint nearAt(uint hint) { return OFF_NEAR + hint * NEAR_BYTES; }
-// The colour of somebody's hair, 4 bytes: the roots of red, green and blue, and how rough it is ("matter").
+// The colour of somebody's hair, 4 bytes: the roots of red, green and blue, and how rough it is ("matter"). Of all else what mirrors there beside
+// what the title's own picture has, where water is about ("secondLayer", matter.hlsl); which counts where "paint" says so: bit 7 of the third word of OFF_FG.
 #define OFF_DYE (OFF_NEAR + HINTS * NEAR_BYTES)
+#define FILM_ALONE 1u // no such word: water on the thing itself
 #define OFF_END (OFF_DYE + PIXELS * 4u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
