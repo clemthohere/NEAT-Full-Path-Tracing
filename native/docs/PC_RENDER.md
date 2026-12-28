@@ -1060,7 +1060,7 @@ Without path traced light many lamps shone through walls and pillars. The engine
 | takes less away the further the lamp | byte 99 of its record | all of it |
 
 The lamps' own rays, tiles and filter do the rest, raw with Ray Reconstruction. Things nearer to a lamp than 0.35 m are its housing where the engine left out what stands
-still, as in our own light. Shadows lie beside each other in one picture 48 screens wide, each as wide as what the lamp lights, and
+still, as in our own light; since 2026-12-28 those of every lamp. Shadows lie beside each other in one picture 48 screens wide, each as wide as what the lamp lights, and
 `CS_ComputeShadowMaskVTableOffsets` does not look whether they fit: past the end a lamp would go dark. So the widths are worked out before and the nearest lamps
 come first. The line `lamp shadows:` of the log says how many lamps the engine left out and why, how many get theirs from us, how many found no room and how full the
 picture is. Cars' lamps get none of their own (`LARP_LAMP_SHADOWS=cars` gives them some), and the haze keeps the engine's shadow maps. `docs/scenes/night.txt` shows
@@ -1068,8 +1068,9 @@ it; `LARP_LAMP_SHADOWS=0` is the engine as it was.
 
 A lamp's own fixture is in its rays' way unless the map says otherwise (bit 23 of word 108 of its record; the rays' program knows the fixture by the lamp's owner).
 Of lamps in whose way walls, or what moves, never were nobody had to say it, and fixtures are among what moves. So lamps that get either here get the mark too: with
-path traced light nothing of a lamp's own is ever in its way. `LARP_LAMP_HOUSING=0` leaves the mark as the map has it, `=any` gives it to every lamp, `=near` ends
-the rays of every lamp 0.35 m before it, `=wide` does both. `set lamp_housing map|own|any|near|wide` does so in a scene, and the log then names the lamps within
+path traced light nothing of a lamp's own is ever in its way. And the rays of every lamp end 0.35 m before it: a shop's tube threw its own box beside itself as a
+dark square, with the map's marks and with ours, and that was gone with either (`one14`). `LARP_LAMP_HOUSING=0` leaves both as the map has them, `=any` gives the
+mark to every lamp, `=near` has only the rays end so, `=wide` does both for every lamp. `set lamp_housing map|own|any|near|wide` does so in a scene, and the log then names the lamps within
 25 m of the camera with their records. `docs/scenes/lamp-housing.txt` compares them.
 
 Many lamps' rays do not go through the structure of the whole world but through one of their own: of the room they are in, of what moves, or of one character. The
@@ -1673,7 +1674,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_RAIN_VECTORS=1`, `=0` | drops of rain leave their motion and depth for DLSS, as the title has it, or neither of them |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
-| `LARP_LAMP_HOUSING=0`, `=any`, `=near`, `=wide` | a lamp's own fixture throws shadows wherever the map does not say otherwise; for no lamp; nor what is within 35 cm of one; both |
+| `LARP_LAMP_HOUSING=0`, `=any`, `=near`, `=wide` | a lamp's own fixture throws shadows wherever the map does not say otherwise; for no lamp; only what is within 35 cm of one does not; both |
 | `LARP_LAMP_RAYS=0` | rays of lamps that have a structure of their own (of a room, of what moves, of a character) hit nothing: stairs at the edge of their light |
 | `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
