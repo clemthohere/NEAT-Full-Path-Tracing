@@ -668,10 +668,10 @@ int main(int argc, char** argv)
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
-        if (wet_ && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
+        if (which == "avenue" ? k == 30 || (k >= warm && (k - warm) % 12 == 0) : wet_ && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
         if (k >= 8) flash(k, lit, gleam);
         // What of it is left to who takes the mean of logarithms, as the eye sees it, of 8 x 8 pixels over all these frames: a denoiser that learned on pictures does about that.
-        if (wet_ && k >= warm)
+        if (which == "neon" && k >= warm)
         {
             if (logs.empty()) { logs.assign(3 * N, 0.0); vector<V> t = mirrored(); double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { a += lum(t[i]); n++; } usual_ = a / std::max(n, 1u); }
             for (u32 i = 0; i < N; i++) logs[i] += log(lum(gleam[i]) + .05 * usual_);
