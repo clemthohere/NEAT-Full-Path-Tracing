@@ -80,8 +80,9 @@ jobs:
         continue-on-error: true
         working-directory: native/crates/hustler-pc
         run: |
-          timeout 900 ../../../out/hustler_pc-tests.exe --test-threads=4 > tests.txt 2>&1 || code=$?
-          grep -E '^test .* FAILED|^test result' tests.txt || tail -20 tests.txt
+          timeout 300 ../../../out/hustler_pc-tests.exe --test-threads=4 > tests.txt 2>&1 || code=$?
+          grep -E '^test .* FAILED|^test result|running for over' tests.txt || true
+          tail -20 tests.txt
           exit ${code:-0}
       - name: What there is
         run: |
