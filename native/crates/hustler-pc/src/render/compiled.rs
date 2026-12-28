@@ -33,7 +33,7 @@ use windows::core::{Interface, w};
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
 use super::fast::Sum;
-use crate::system::{Patience, Room, roomy};
+use crate::system::{Patience, Room, begins, roomy};
 
 const CODE: &str = "pipelines.bin";
 pub(super) const LIST: &str = "pipelines.list";
@@ -254,11 +254,8 @@ impl Compiled {
         };
         let (code, list) = (file(CODE)?, file(LIST)?);
         let of = |e: std::io::Error| format!("the kept pipelines in {}: {e}", folder.display());
-        let heads = [&code, &list].map(|f| {
-            let mut have = [0; HEAD];
-            read_all(f, &mut have, 0).is_ok() && have == head
-        });
-        if heads != [true; 2] {
+        // (Where that cannot be read just now, this run does without what is kept: it stays.)
+        if !(begins(&code, &head, &patience).map_err(of)? && begins(&list, &head, &patience).map_err(of)?) {
             for f in [&code, &list] {
                 f.set_len(0).and_then(|()| write_all(f, &head, 0)).map_err(of)?;
             }

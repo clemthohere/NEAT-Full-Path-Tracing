@@ -26,8 +26,11 @@ shot theirs
 set near_mirrors on
 wait 4
 shot play
+freeze off
 set path_tracing normal
 ready 60
-wait 6
+wait 8
+freeze on
+wait 4
 shot paths
 set path_tracing off

@@ -8,6 +8,7 @@ mod load;
 mod menu;
 mod page;
 mod paint;
+pub(crate) mod trophy;
 pub(crate) mod waiting;
 
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::*};
@@ -51,6 +52,8 @@ enum Event {
     Changed,
     /// A key went down while the menu is open; again and again as long as it is held.
     Key { vk: u8, again: bool },
+    /// A trophy was got.
+    Trophy(trophy::Notice),
 }
 
 /// Whether pipelines being made may show themselves over the picture
@@ -129,6 +132,11 @@ pub fn install() {
     if figures > 0 {
         tell(Event::Changed);
     }
+}
+
+/// Tells the player of a trophy they got, with its sound.
+pub(crate) fn tell_of_trophy(notice: trophy::Notice) {
+    tell(Event::Trophy(notice));
 }
 
 /// The menu is open: pads, keys and the mouse are its own.
@@ -272,7 +280,10 @@ fn leaves() -> Vec<Leaf> {
     use larp_game::settings::Page;
     let all = settings::shown();
     let leaf = |name, page| Leaf { name, items: all.iter().filter(|o| o.def.page == page).map(item).collect() };
-    vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()]
+    let mut leaves = vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()];
+    let trophies = crate::trophies::shown().into_iter().map(|t| Item { key: t.name, label: t.name, about: t.about.into(), when: None, is: Is::Says(t.state) });
+    leaves.extend(Some(Leaf { name: "Trophies", items: trophies.collect() }).filter(|leaf| !leaf.items.is_empty()));
+    leaves
 }
 
 fn item(o: &settings::Shown) -> Item {
@@ -306,11 +317,12 @@ struct Panels {
     load: Option<Load>,
     next: Option<Instant>,
     /// The panels as they were painted last: the menu, the figures, the
-    /// compiling banner.
-    painted: [Option<Arc<Pane>>; 3],
+    /// compiling banner, the trophy.
+    painted: [Option<Arc<Pane>>; 4],
     /// Pipelines waiting when the compiling banner was last painted; none:
     /// it is not showing.
     banner: Option<u64>,
+    trophies: trophy::Notices,
     /// The size of the picture they were painted for.
     picture: [u32; 2],
     failed: bool,
@@ -348,6 +360,9 @@ impl Panels {
         let another = std::mem::replace(&mut self.picture, picture) != picture;
         let figures = FIGURES.load(Relaxed);
         let mut menu_changed = another;
+        if let Some(Event::Trophy(notice)) = event {
+            self.trophies.add(notice);
+        }
         if open() && self.menu.is_none() {
             let mut menu = Menu::new(leaves());
             if let Some(first) = settings::trouble().or_else(|| mnk::trouble().into_iter().next()) {
@@ -408,7 +423,11 @@ impl Panels {
             _ => true,
         };
         let banner_repaint = banner_changed || (another && banner_now);
-        if !menu_changed && !figures_due && figures == self.figures && !banner_repaint {
+        let trophy = self.trophies.turn(now, self.menu.is_none() && picture[0] > 0);
+        if let Some(trophy::Turn::Begins(notice)) = trophy {
+            crate::trophies::sound(notice.golden);
+        }
+        if !menu_changed && !figures_due && figures == self.figures && !banner_repaint && trophy.is_none() {
             return;
         }
         self.figures = figures;
@@ -446,6 +465,10 @@ impl Panels {
                 None
             };
         }
+        if trophy.is_some() || another {
+            let above = self.painted[2].as_ref().map_or(0, |banner| banner.size[1]);
+            self.painted[3] = self.trophies.page().and_then(|page| self.paint(&page, settings::panel_scale(), Place::Under(above)));
+        }
         let panes: Vec<_> = self.painted.iter().rev().flatten().cloned().collect();
         let any = !panes.is_empty();
         *lock(&PANES) = panes;
@@ -464,6 +487,7 @@ impl Panels {
                 let at = match place {
                     Place::Middle => free.map(|n| n / 2),
                     Place::Top => [free[0] / 2, margin.min(free[1])],
+                    Place::Under(above) => [free[0] / 2, (margin + above + above.min(margin / 2)).min(free[1])],
                     Place::Left => free.map(|n| margin.min(n)),
                     Place::Right => [free[0].saturating_sub(margin), margin.min(free[1])],
                 };
@@ -483,6 +507,8 @@ impl Panels {
 enum Place {
     Middle,
     Top,
+    /// At the top, below another one as high as this.
+    Under(u32),
     Left,
     Right,
 }

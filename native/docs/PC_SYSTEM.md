@@ -47,7 +47,8 @@ the program's own or `LARP_GAME_DIR`.
    (The process that only compiles pipelines goes no further than this: PC_RENDER.md, "Pipelines before play".)
 4. Nobody else plays with the same saves (`system/alone.rs`): two would write over each other's. A file in the player's folder is held open that nobody can
    open meanwhile. If another game has it, that one's window comes to the front and this one ends; if it is just about to end, it is waited for.
-5. Mods (`src/mods.rs`): others change the program as it is, before us.
+5. Mods (`src/mods.rs`): others change the program as it is, before us. Every `.dll` and `.asi` in `mods` beside the program, those that
+   `load-order.txt` there names first; the launcher's Mods page manages the folder. If a step after this one fails, what it says names the mods.
 6. The settings, for the next steps ask for them.
 7. The engine's recording threads: that step aims the engine's instructions at larger arrays, so it comes before everything that copies instructions.
 8. The card and its device; the size the game draws in; the sound; the changes in the engine; the settings' hook; the renderer.
@@ -255,7 +256,10 @@ never asked for.
 Unpacking a texture takes longer than reading it. `<cache>/dstorage/data.bin` and `index.bin` keep them as they are once unpacked, by file (name, size,
 time), place and format; both files begin with a sum over the unpacking code, and another sum empties them. The layout is that of the versions
 before, so their folders are still good. Data goes first and the entry behind it, each with a sum: a run that ends in the middle costs at most what it
-was writing. At most 8 GB (`LARP_DSTORAGE_CACHE_GB`; 0 = none).
+was writing. At most 8 GB (`LARP_DSTORAGE_CACHE_GB`); with less than there is the end is cut off, and with 0 both files go.
+
+What is there stays: when it is full, nothing new is taken, for whoever goes through all of the city again and again would have it all written again and
+again. But when more than half of it is of files that have another length or time by now, whose keys nobody asks for any more, it starts anew.
 
 A file that grows by little at a time gets its room from Windows in as many small pieces, and once a month Windows tidies such files up: it writes them all once
 more. So `system/room.rs` asks for room 128 MB at a time, which writes nothing, and gives back what is over when the file is closed.
@@ -334,6 +338,20 @@ The engine plays on the output Windows names, if that has spatial sound (`endpoi
 are tried, each also in plain stereo. The engine looks again only when Windows reports another output, so somebody here tells it to, every two seconds
 while there is no sound at all, and when the right output can be had again.
 
+## Trophies
+
+`trophies.rs`. The engine counts how far the player is with each of the game's 54 and would send that to the console's own service. The function that puts a
+new count into its table (`+0x220C530`; its first bytes are compared) is looked at on its way in, and a thread of ours keeps number and percentage in
+`trophies.txt` in the player's folder, beside `settings.ini`: a line each, with the time when it was got. A percentage never goes back.
+
+What the engine tells first is what the save had already. So with no file yet nothing is news for a minute from the first report on, and only then the file
+is written: it means that the list counts. From there on a trophy that is got is told of at the top of the picture (`panels/trophy.rs`) with a chime that is
+worked out here (`trophies/chime.rs`), one after the other, not while the menu is open; the menu (F10) has a page with all of them.
+
+`LARP_TROPHIES=0`: none are kept. `LARP_TROPHY_NOTICE=0`: nothing is said. `LARP_TROPHY_SOUND=off`, `low`, `normal`, `high`.
+
+The list (`trophies/list.txt`) and the reader of the file (`trophies/kept.rs`) are the launcher's too, which compiles that file as it is.
+
 ## What nobody has
 
 `system/absent.rs`. A few functions the program names and never needs, or only for tools and reports: the console's library for requests over the
@@ -376,7 +394,7 @@ have to stay as they are. Everything else in the log says it in its own.
 | | |
 |---|---|
 | Render tests on the card | `HUSTLER_D3D12=<the program's folder D3D12>`, `cargo test -p hustler-pc --lib render:: -- --test-threads=1`: side by side the devices take each other's low addresses. Without the folder's full name the tests run on the Direct3D Windows has, which may refuse what the program's own takes. For the debug layer (`HUSTLER_D3D_DEBUG=1`) `d3d12SDKLayers.dll` of the same version has to lie in the folder too |
-| Unit tests | `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`; `cargo test -p hustler-input -p hustler-sound` |
+| Unit tests | `cargo test -p hustler-pc --lib system::`, `settings::`, `engine::`, `start::`, `mods::`, `trophies::`, `panels::`; `cargo test -p hustler-input -p hustler-sound` |
 | Input's places against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `cargo test -p hustler-input program_tests -- --ignored` |
 | The table against the exe | `HUSTLER_TEST_PROGRAM=<exe>`, `--ignored the_table_is_the_programs` |
 | The program made from the exe | the same, `--ignored the_games_exe_becomes` |

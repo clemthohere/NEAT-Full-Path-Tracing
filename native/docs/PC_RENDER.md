@@ -570,7 +570,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
   * The raw versions of the shadows' programs, which no list of the engine's has, are compiled with the rest.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back
-    (`compiled.rs`, `sweep`): Windows takes it out of the middle of `pipelines.bin`, which then has holes, so next to nothing is written.
+    (`compiled.rs`, `sweep`): Windows takes it out of the middle of `pipelines.bin`, which then has holes, so next to nothing is written. A few that cannot
+    be described, up to one in a hundred, do not stop that.
   * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
     `LARP_PC_RENDER_PREPARE=0`: the start does not look.
 
@@ -581,7 +582,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   those) of every kind that was ever drawn with it. Among those that are wanted alike, first one of each pair of programs, the largest first, and then all
   the others, which cost next to nothing by then; so no long one is left for the end, when only a few threads would have something to do. All 99,162 took
   8.5 minutes with 14 threads (on a Ryzen 7800X3D, 12-23), 3.2 GB of memory at the most and 2.2 GB on disk; breaking off and beginning again is fine.
-  Six cannot be made: a pixel program without a plain form. Where the blobs are there and only Windows' half is missing (the program lies somewhere else
+  Six could not be made then, a pixel program without a plain form; today all of the list can. Where the blobs are there and only Windows' half is missing (the program lies somewhere else
   now, or the folder was emptied), 111,426 took 2.9 minutes and 1.0 GB in Windows' folder.
 
   Making only what is likely to be drawn with is no way out: of 368 pipelines that a drive through the city met for the first time, 120 stood among the
@@ -1158,7 +1159,8 @@ cannot be made, DLSS writes where the engine wants it.
 
 ### Panels
 
-`src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), and the player's settings (F10). Nothing of a panel is
+`src/panels/`: how the game runs, in a corner of the picture (F9: how fast, all of it, off), the player's settings (F10), and for some seconds each
+trophy that is got (PC_SYSTEM.md, "Trophies"). Nothing of a panel is
 drawn by the card but the panel itself: a thread of ours works out what it says (`page.rs`), Windows' own drawing makes a picture of it in ordinary
 memory (`paint.rs`), and the present lays that over the frame, texel for texel, from memory the card reads directly. A panel is painted anew when
 something on it changes, the figures four times a second. While none is open, that is a look at one number a frame, and the thread sleeps.

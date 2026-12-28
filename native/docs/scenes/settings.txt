@@ -1,0 +1,153 @@
+# Every choice of the picture's settings a player can make while playing, one after the other in one place: what other scenes play with is only what they are
+# set to on the machine of the tests. The street of the test route on a wet evening, the player from behind. Some four and a half minutes with the start.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# (Frame generation, Frame Warp and Neural Rendering are left out. HDR and the resolution are for a start each: LARP_HDR=on, LARP_RESOLUTION=1280x720 and 3840x2160.)
+# To look at: every picture is whole: no black, white or pink squares, nothing left of another size at the edges, people and cars where they are in "own".
+#   size-*          sharper from "ultra performance" to "native", else the same picture. No lamp, sign or reflection comes or goes between them
+#   by-*            another upscaler: softer or sharper, and no trails behind what moves. "by-off" is the title's own
+#   no-rr           reflections calmer and blurrier; raw-off, rays-game: the same with less in them; quality-on, beer: as "own" or crisper
+#   paths-*         more light bounces from "light" to "max": less noise, the same brightness by a few hundredths
+#   paths-native, paths-smallest    as paths-normal in another size; paths-asks-rr: Ray Reconstruction was off before, and is on again by itself
+#   textures-low    coarser, none missing or black; textures-full: all of them back
+#   window          the whole picture in a window, in its shape
+#   own-again       as "own": whatever differs is left over from one of the others
+# In the log: no warning behind a "scene: set"; the card's memory at the end is what it was at "own", give or take 200 MB; mean time of a frame in the ten seconds
+# at 30 and at 60 frames is 33.3 and 16.7 ms and none is longer than twice that.
+empty on
+# (Whatever the file of settings says: "own-again" goes back to these.)
+set beer_rr off
+set rr_raw default
+set rt_ultra default
+set reflection_rays default
+set upscaler dlss
+set upscaler_mode performance
+set ray_reconstruction on
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+clock 20:30
+weather rain
+wait 12
+camera -652.87 -185.7 3.9 -6 0
+wait 10
+ready 60
+wait 4
+shot own
+set upscaler_mode native
+wait 5
+shot size-native
+set upscaler_mode ultra quality
+wait 4
+shot size-ultra-quality
+set upscaler_mode quality
+wait 4
+shot size-quality
+set upscaler_mode balanced
+wait 4
+shot size-balanced
+set upscaler_mode ultra performance
+wait 4
+shot size-ultra-performance
+set upscaler_mode performance
+wait 4
+shot size-performance
+set upscaler off
+wait 5
+shot by-off
+set upscaler fsr
+wait 5
+shot by-fsr
+set upscaler xess
+wait 5
+shot by-xess
+set upscaler dlss
+wait 4
+set ray_reconstruction off
+wait 5
+shot no-rr
+set ray_reconstruction on
+set rr_raw off
+wait 5
+shot raw-off
+set rr_raw default
+set reflection_rays game
+wait 5
+shot rays-game
+set reflection_rays default
+set rt_ultra on
+wait 5
+shot quality-on
+set rt_ultra default
+set beer_rr on
+wait 5
+shot beer
+set beer_rr off
+# (The first one waits for its programs.)
+set path_tracing light
+wait 14
+ready 60
+shot paths-light
+set path_tracing normal
+wait 6
+shot paths-normal
+set path_tracing high
+wait 6
+shot paths-high
+set path_tracing max
+wait 6
+shot paths-max
+set path_tracing normal
+set upscaler_mode native
+wait 9
+shot paths-native
+set upscaler_mode ultra performance
+wait 7
+shot paths-smallest
+set upscaler_mode performance
+set path_tracing off
+set ray_reconstruction off
+wait 3
+set path_tracing normal
+wait 7
+shot paths-asks-rr
+set path_tracing off
+set ray_reconstruction on
+set texture_detail 2 levels down
+wait 8
+shot textures-low
+set texture_detail full
+wait 8
+shot textures-full
+set display_mode windowed
+wait 5
+shot window
+set display_mode borderless
+wait 3
+set frame_rate 30
+wait 10
+set frame_rate 60
+wait 10
+set frame_rate 120
+# Quickly, before the last change is through.
+set upscaler_mode quality
+wait 0.5
+set path_tracing normal
+wait 0.5
+set ray_reconstruction off
+wait 0.5
+set upscaler_mode native
+wait 0.5
+set path_tracing off
+wait 0.5
+set upscaler off
+wait 0.5
+set ray_reconstruction on
+wait 0.5
+set upscaler dlss
+wait 0.5
+set texture_detail 2 levels down
+wait 0.5
+set upscaler_mode performance
+wait 0.5
+set texture_detail full
+wait 12
+shot own-again

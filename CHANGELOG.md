@@ -10,10 +10,14 @@ the older layer stays available beside it.
 - **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change. By day it is grey daylight, not dusk.
 - **Pace:** pipelines are compiled before play and kept, and the engine's threads are spread over the processor's cores by their work.
 - **Less wear on the drive:** compiled pipelines that are the same are kept once, the files that grow get their room in large pieces, so Windows does not have to
-  tidy them up, and what Windows kept of an older version's programs goes when a new version makes it useless.
+  tidy them up, and what Windows kept of an older version's programs goes when a new version makes it useless. A lower limit for unpacked textures frees the room
+  at the next start, and those of files that have changed go.
 - **The launcher** has every option of the native program: anisotropic filtering, texture sharpness, trees in mirrors, lamp shadows, first person, HDR grading,
   Ray Reconstruction's model, shadows, steady light, hair, chrome and haze, render scale, game language, controller and mod options, and presets of the
   consoles. Options that did nothing are gone, the Cache page shows what the native program keeps, and an About has the version, the license and the credits.
+- **Trophies:** the game's 54 are kept on the PC, with a notice and a chime when you get one. The launcher's Trophies page and a page in the F10 menu show how far
+  you are with each.
+- **Mods:** the launcher has a Mods page: drop a .zip, a folder or a file on it, set the order, turn single mods off, and read why one cannot load.
 - **The launcher's journal** shows how each session ran, from the game's own log: frame rate, 1% lows, memory, how busy the card was, what was changed since
   the session before and what that brought, with suggestions to apply in one click. The log no longer grows without end.
 - **Setups** keep all graphics settings under a name and share them as a short code. A street that the launcher draws shows texture filtering and sharpness
