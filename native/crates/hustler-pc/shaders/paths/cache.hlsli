@@ -117,7 +117,7 @@ Lit lightOn(float3 p, float3 n, float size, uint level)
         bool first = false;
         if (old != gTick) { world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old); first = old != gTick; }
         // (A cell that was not asked in the last frame may be another one's there: whoever is the first has to say where it is.)
-        if (gCoarse ? first && (gTick - old > 1u || !(dice & 7u)) : first || !(dice & 3u)) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), asuint(at.z), packNormal(n)));
+        if (gCoarse ? first && (gTick - old > 1u || !(dice & 7u)) : first || !(dice & 3u)) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), (asuint(at.z) & ~1u) | (gCoarse ? 0u : 1u), packNormal(n)));
     }
     // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
     // floors are never near that.)

@@ -849,6 +849,8 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
     float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
+    // (Where only the rays of other cells ended at last nothing in the picture is lit by it directly: half as often does.)
+    if (!(world.Load(OFF_PLACE + cell * 16u + 8u) & 1u)) often *= 0.5;
     bool young = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u)) < CELL_SURE;
     if (!young && frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) >= often) return;
     world.InterlockedAdd(OFF_CACHE, 1u, at);
@@ -948,6 +950,10 @@ float seenNeed(uint2 e)
     float v = seenMean(e), c = seenSure(e);
     return lerp(1.0, max(sqrt(v * (1.0 - c) * (1.0 - c) + (1.0 - v) * c * c), SEEN_LEAST), saturate(float(e.y & 255u) / 24.0));
 }
+// Whether nothing was new for long: all rays got there, or none. Few have to look whether that still is so, each for the more: what they find is what was taken for granted,
+// so nothing comes of it for the picture, and what comes between is met by some of a tile all the same, and asked for by all in the next frame.
+#define SETTLED_ASKS 0.25
+bool seenSettled(uint2 e) { float v = seenMean(e), c = seenSure(e); return (e.y & 255u) >= 64u && (c >= 1.0 ? v > 0.995 : c <= 0.0 && v < 0.005); }
 uint recordOf(uint i)
 {
     uint at = SEEN_N;
