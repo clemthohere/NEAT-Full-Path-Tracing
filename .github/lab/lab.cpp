@@ -152,6 +152,24 @@ static Scene sceneOf(const string& name)
         }
         s.eye = {6, -1.5f, 2.6f}; s.look = {80, -1.5f, 3.2f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = 2;
     }
+    else if (name == "avenue")
+    {
+        // A wet avenue at night as a town has them: a hundred small bright lamps down the road, far more than a tile of the picture keeps by name.
+        V dark = {.2f, .2f, .2f};
+        s.boxes.push_back({{-60, -60, -.3f}, {900, 60, 0}, {.12f, .12f, .12f}, .34f, .04f, 3});
+        s.boxes.push_back({{-60, 16, 0}, {900, 40, 14}, dark, .8f, 0, 3}); s.boxes.push_back({{-60, -40, 0}, {900, -16, 11}, dark, .8f, 0, 3});
+        auto lit = [&](V lo, V hi, V glow) { s.boxes.push_back({lo, hi, {.1f, .1f, .1f}, .8f, 0, 3, glow}); };
+        V white = {120, 108, 90}, red = {138, 6, 3}, green = {5, 120, 60}, amber = {130, 80, 10};
+        for (int i = 0; i < 32; i++) { float x = 24 + (i / 2) * 30.f + (i & 1) * 9, y = i & 1 ? 11.f : -11.2f; lit({x, y, 8}, {x + .5f, y + .22f, 8.08f}, white); }
+        for (int j = 0; j < 4; j++) for (int i = 0; i < 6; i++)
+        {
+            float x = 46 + j * 95.f + (i & 1) * .3f, y = -8.f + i * 3.1f, z = i % 3 == 1 ? 5.6f : 3.1f;
+            lit({x, y, z}, {x + .06f, y + .2f, z + .2f}, j == 0 ? (i == 2 || i == 3 ? green : red) : (i + j) % 3 == 0 ? red : (i + j) % 3 == 1 ? green : amber);
+        }
+        for (int i = 0; i < 6; i++) { float x = 70 + i * 28.f, y = -3.f - (i & 1) * 3.2f; lit({x, y, .62f}, {x + .05f, y + .16f, .74f}, {150, 145, 130}); lit({x, y + 1.3f, .62f}, {x + .05f, y + 1.46f, .74f}, {150, 145, 130}); }
+        for (int i = 0; i < 24; i++) { float x = 12 + i * 12.5f, z = 3 + (i * 7 % 5) * .9f, side = i & 1 ? 15.97f : -15.99f; V c = i % 3 == 0 ? V{9, 5, 2} : i % 3 == 1 ? V{2, 6, 9} : V{8, 2, 5}; lit({x, side, z}, {x + 1.2f, side + .02f, z + .5f}, c); }
+        s.eye = {6, -1.5f, 3.9f}; s.look = {80, -1.5f, -.4f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = .3f;
+    }
     else // "street": outside by day, or by night with wet ground
     {
         bool night = name == "night";
@@ -594,8 +612,9 @@ int main(int argc, char** argv)
         for (u32 side = 0; side < 2; side++) { const u32* f = u + 16 + ((tick ^ side) & 1) * 16; printf(side ? "; before" : "; knows"); for (u32 i = 0; i < 8; i++) if (f[i * 2]) { u32 v = f[i * 2 + 1], c = (f[i * 2] >> 15) & 255; float e = exp2f(float(v >> 27) - 24); printf(" %u(t%u):%.1f=(%.2g %.2g %.2g)", f[i * 2] & 4095, f[i * 2] >> 23, c ? exp2f((c - 96.f) / 16) : 0, (v & 511) * e, ((v >> 9) & 511) * e, ((v >> 18) & 511) * e); } }
         printf("; ways"); for (u32 i = 0; i < 8; i++) { const u32* g = u + 64 + i * 4; printf(" %x/%x/%u", g[3] >> 28, g[1], (g[3] >> 16) & 4095); } printf("\n");
     };
+    double partOurs[48] = {}, partTrue[48] = {}; u32 warm_ = num("warm");
     auto patches = [&](u32 k, const vector<V>& gleam) {
-        vector<V> t = mirrored(); double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0, holes = 0; vector<double> ta, tb; vector<u32> where_;
+        vector<V> t = mirrored(); if (k >= warm_) for (u32 i = 0; i < N; i++) if (what[i] == 0) { u32 c = (i / W) * 6 / H * 8 + (i % W) * 8 / W; partOurs[c] += lum(gleam[i]); partTrue[c] += lum(t[i]); } double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0, holes = 0; vector<double> ta, tb; vector<u32> where_;
         for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; else { ca = ca + gleam[i]; cb = cb + t[i]; } q += lum(gleam[i]); w += lum(t[i]); } if (in) { where_.push_back(y << 16 | x); ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
         double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } if (tb[j] > .5 * mean && ta[j] < .3 * tb[j]) { holes++; if (told_++ < 12) hole(k, where_[j], ta[j], tb[j]); } m = std::max(m, off / mean); }
         printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f, holes %u\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m, holes);
@@ -642,16 +661,17 @@ int main(int argc, char** argv)
             for (size_t i = 0; i < s.boxes.size(); i++) { V& g = s.boxes[i].glow; std::swap(g.x, g.y); records[i * 29 + 7] = bits(g.x); records[i * 29 + 8] = bits(g.y); }
             ID3D12Resource* other = filled(records.data(), records.size() * 4); begin(); list->CopyBufferRegion(recordBuf, 0, other, 0, records.size() * 4); run(); other->Release();
         }
+        const bool wet_ = which == "neon" || which == "avenue";
         tick++; flying = num("flies") && k <= num("flies"); if (flying) { s.eye = goal + from * (1.f - float(k) / num("flies")); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
         timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
-        if (which == "neon" && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
+        if (wet_ && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
         if (k >= 8) flash(k, lit, gleam);
         // What of it is left to who takes the mean of logarithms, as the eye sees it, of 8 x 8 pixels over all these frames: a denoiser that learned on pictures does about that.
-        if (which == "neon" && k >= warm)
+        if (wet_ && k >= warm)
         {
             if (logs.empty()) { logs.assign(3 * N, 0.0); vector<V> t = mirrored(); double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { a += lum(t[i]); n++; } usual_ = a / std::max(n, 1u); }
             for (u32 i = 0; i < N; i++) logs[i] += log(lum(gleam[i]) + .05 * usual_);
@@ -740,6 +760,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
                sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
     };
+    for (u32 c = 0; c < 48; c++) { if (c % 8 == 0) printf("mirror in parts:"); if (partTrue[c] > 0) printf(" %.2f (%.3f)", partOurs[c] / partTrue[c], partTrue[c] * 48 / N); else printf("  --         "); if (c % 8 == 7) printf("\n"); }
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
     told("all", [](u32) { return true; });
     for (size_t b = 0; b < s.boxes.size(); b++) { char n[32]; snprintf(n, 32, "thing %zu", b); told(n, [&](u32 i) { return what[i] == int(b); }); }
