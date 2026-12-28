@@ -633,6 +633,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     else
 #endif
     {
+        wanted(h, s.kind & 1u, s.spread < 0.1);
         goes = !meet(h, s.way, 0u, s.spread, through, light, behind);
 #ifndef LIGHT_ONES
         spotSeen(h.position, h.normal, gGlows, hash32(i ^ gTick * 0x9e3779b9u));

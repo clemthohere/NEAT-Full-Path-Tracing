@@ -130,6 +130,8 @@ programs! {
     WideCone "wideCone" Some(Kit::Cones),
     NoProbes "noProbes" Some(Kit::ProbePlaces),
     NoTiles "noTiles" Some(Kit::MirrorTiles),
+    TellWanted "tellWanted" Some(Kit::MirrorRays),
+    TellWantedUnsorted "tellWanted" Some(Kit::MirrorRaysUnsorted),
     LampsNoneYet "lampsNone" Some(Kit::LampRays),
     LampsKnownYet "lampsKnown" Some(Kit::LampRays),
     LampsTold "lampsTold" Some(Kit::LampRays),
@@ -143,6 +145,7 @@ programs! {
     MistBefore "mistBefore" Some(Kit::Haze),
     MistLamps "mistLamps" Some(Kit::Haze),
     GlassPut "glassPut" Some(Kit::GlassPut),
+    NoPanes "noPanes" Some(Kit::PaneTiles),
     WaterPut "waterPut" Some(Kit::Gleam),
     // The reference of the scenes. The last one: it is not made with the others ([`Own::prepare_reference`]).
     Truth "truth" None,

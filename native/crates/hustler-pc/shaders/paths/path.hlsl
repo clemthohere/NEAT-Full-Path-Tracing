@@ -695,6 +695,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
                     light += through * seen; break;
                 }
             }
+            wanted(h, sharp, sharp);
             ends = meet(h, d, b, spread, through, light, behind);
         }
         if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind * panes();

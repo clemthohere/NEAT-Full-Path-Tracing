@@ -1149,6 +1149,11 @@ came from, and a cache of light by place.
   Lamps the last picture did not have, those on a ceiling behind the camera, were dark squares in windows: their glass gives off nothing by itself, the bulb behind
   it shines through. So where a sharp mirror meets a face with a lamp within 35 cm right behind it, and no other face between, that lamp's light comes through the
   face (`lens`). The light it throws is not touched, for there lamps are asked for by themselves.
+- **What the engine keeps for mirrors**: the engine holds the pictures and colours of a thing that no camera sees only for as long as one of its own mirror rays met it
+  in the last frames, and with path tracing none of these runs: things around the corner stood bare in glass. So each of our rays that meets a thing in a mirror, or
+  something that glows, notes it (`wanted`, `trace.hlsl`), and beside the engine's own first mirror rays, whose bindings it shares, `tellWanted` (`instead.hlsl`) says so
+  in the engine's own list, for 32 frames after the last ray.
+- **The engine's own rays through glass** went on although ours draw over all its glass: 0.4 ms on a street. The tiles they run in are emptied (`noPanes`, `pane.hlsl`).
 - **What glows** (`signs.hlsli`): neon, screens, lamps along a sign and lit panels light what is around them. One ray in thousands met such a thing and was then worth
   thousands: noise, or, past the bound on what one ray may bring, light spread evenly over all the place. So what rays meet of it is kept: a spot is what glows in a
   box of a metre (more farther away), as the ellipsoid that holds the places found on it. Each place that has a hint keeps the 24 spots that give the most there and

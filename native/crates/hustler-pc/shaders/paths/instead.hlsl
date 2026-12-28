@@ -13,10 +13,13 @@
 //  fogSlices   c7feccae4e01e454, the last that fills the volume of its haze
 //  noProbes    b538852f58c99307, where it puts its light probes
 //  noTiles     2cc4c197ee29e291, its lists of the tiles that mirror
+//  tellWanted  6d7fe7745ab9c6d8 and its like, its rays for what mirrors
 #include "shared.hlsli"
 cbuffer UserData : register(b0, space0) { uint4 ud[3]; };
 #ifdef FOG
 cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[172]; };
+#elif defined(WANTED)
+cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[49]; };
 #elif defined(FOG_SLICES)
 cbuffer CbCam : register(b128, space1) { uint4 cbCam_d[30]; };
 #else
@@ -462,6 +465,34 @@ void noTiles(uint3 id : SV_DispatchThreadID)
     if (id.x == 0u) { MARK(10u) }
     tilesA.Store(id.x * 32u + ((ud[2].z >> 28) & 12u), 0u);
     tilesB.Store(id.x * 32u + ((ud[2].z >> 26) & 12u), 0u);
+}
+#endif
+
+#ifdef WANTED
+// The title's rays for its mirrors write down which things they met, 8 bytes each: its name and the frame. It has the pictures, the glow and the colours of
+// those at hand then, as of what the camera sees. Without these rays that is for ours to do (OFF_WANTED). A thing counts if its material says so (the first
+// half), or a mark on it where the title lists what stands where, far and near (the second; as many as its programs can count).
+ByteAddressBuffer things : register(t0, space2);
+ByteAddressBuffer farOnes : register(t1, space2);
+ByteAddressBuffer nearOnes : register(t2, space2);
+RWByteAddressBuffer told : register(u0, space2);
+void tell(uint thing)
+{
+    told.Store2(thing * 8u + ((ud[2].z >> 28) & 12u), uint2(things.Load(thing * 68u + 24u + ((ud[2].z >> 26) & 12u)), cbMain_d[48].z));
+}
+void tellIf(uint half_, uint thing)
+{
+    uint last = world.Load(OFF_WANTED + (half_ * THINGS + thing) * 4u);
+    if (last != 0u && world.Load(0) - last < WANTED_FOR) tell(thing);
+}
+void tellMarked(uint said) { if (said & 0x40000000u) tellIf(1u, (said >> 10) & (THINGS - 1u)); }
+[numthreads(128, 1, 1)]
+void tellWanted(uint3 id : SV_DispatchThreadID)
+{
+    if (world.Load(4) != MAGIC) return;
+    if (id.x < THINGS) tellIf(0u, id.x);
+    tellMarked(farOnes.Load(id.x * 64u + 48u + ((ud[2].z >> 24) & 12u)));
+    tellMarked(nearOnes.Load(id.x * 64u + 48u + ((ud[2].z >> 22) & 12u)));
 }
 #endif
 

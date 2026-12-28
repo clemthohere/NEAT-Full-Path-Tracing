@@ -637,6 +637,18 @@ static bool gMirrored = false; // whether the place is seen in a mirror
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
+// Has the title keep what a thing looks like that the camera does not see (OFF_WANTED): what a mirror shows, by its own rule for that, and what shines,
+// for its light comes from behind the camera too.
+void wanted(Hit h, bool mirrored, bool sharp)
+{
+#ifdef LIGHT_ONES
+    if (!mirrored) return; // (none of these shines: "heavy")
+#endif
+    uint2 head = recordWord4(h.record, 0).xy;
+    if ((head.y & 272u) || !((mirrored && (sharp || (head.y & 512u))) || glowing(head.x >> 22))) return;
+    uint at = OFF_WANTED + ((head.x & 1u ? 0u : THINGS) + ((h.instance >> 10) & (THINGS - 1u))) * 4u;
+    if (world.Load(at) != gTick) world.Store(at, gTick);
+}
 #ifdef HEAVY
 // For the log: what stands in the record of a thing that has no list of pictures ("person").
 void bare(uint4 head, Hit h, float3 colour)

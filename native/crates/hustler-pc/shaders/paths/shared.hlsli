@@ -319,7 +319,13 @@ uint sunAt(uint i) { return OFF_SUNS + 16u + SUNS * 4u + i * 128u; }
 uint mistColumn(uint2 c) { return OFF_MIST_COLUMN + (c.y * MIST_X + c.x) * 64u; }
 uint mistCell(uint3 c, uint side) { return OFF_MIST + 256u + (side * MIST_CELLS + (c.y * MIST_X + c.x) * MIST_Z + c.z) * 12u; }
 uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c.z) * 12u; }
-#define OFF_END (OFF_MIST_AIR + MIST_AIR * 4u)
+// Which things of the title's list a mirror showed lately, or shine and were met, 2 x THINGS x 4 bytes: the tick of that ("wanted", trace.hlsl). The title has
+// the pictures, the glow and the colours at hand only of what the camera sees and of what its own rays for its mirrors write down, and those are left out.
+// The second half is for those of which only the title's list of what stands where says whether they are written down.
+#define THINGS 8192u
+#define WANTED_FOR 32u // frames
+#define OFF_WANTED (OFF_MIST_AIR + MIST_AIR * 4u)
+#define OFF_END (OFF_WANTED + THINGS * 8u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

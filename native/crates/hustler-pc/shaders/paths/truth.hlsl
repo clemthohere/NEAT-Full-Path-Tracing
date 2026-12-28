@@ -198,6 +198,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 seen;
             if (shownThen(h.position, h.normal, seen)) return seen * through;
         }
+        wanted(h, b == 0u && sharp, true);
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
         uint what;
         gAsks = true;
