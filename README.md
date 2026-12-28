@@ -192,7 +192,7 @@ their code, see [NOTICE.md](NOTICE.md).
 - **[Tequila](https://github.com/recompdev/tequila)**: several of the renderer's rules for barriers, textures and the end of a frame, the order and the errors
   of mods (what a mod sees of the program's header is after Ememas07's), the launcher's Mods page, and how trophies are kept.
 - **larp-more-better**: the room for more moving objects among what rays can hit, how long a save waits, the phone camera's exposure, and parts of the Mods page.
-- **[VISE](https://github.com/letilav0/vise)**, by letilav0 (MIT): where the title keeps its things and how they are laid out, for a test switch that lists them.
+- **[VISE](https://github.com/letilav0/vise)**, by letilav0 (MIT): where the title keeps its things and its models and how they are laid out, for test switches that list them.
 - **Darner**, by TrustNo1 and contributors: how the picture is sharpened beside lamps, decals without missing squares, and the list of trophies with
   the place where the engine counts them.
 - **Whiskey**, by [@frizzynero](https://x.com/frizzynero): the launcher's foundation.

@@ -84,6 +84,8 @@
 #   set LARP_SCENE_THINGS=<metres> the log also says what the title makes and gives up so near to the scene's place, and lists all that is there with each
 #                                  shot (src/scene/things.rs): for a thing that is missing although nothing of ours is at fault. things.txt uses it,
 #                                  and tools/things.py reads it
+#   set LARP_SCENE_THINGS_MODEL=<number>[,...] with it: since when the title knows these models and has their files (src/scene/models.rs)
+#   set LARP_SCENE_THINGS_ASK=1    and asks for them from the first frame on: is what is missing in some starts then there in all?
 #   set LARP_SCENE_PACE=<frames>   no more than so many frames a second from the start on, as on a console with 30: for what depends on how fast frames go by
 # The log's "scene:" lines say each step, and the player's place at the end of the run.
 #
