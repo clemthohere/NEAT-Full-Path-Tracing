@@ -115,7 +115,6 @@ pub(crate) mod skodar;
 pub(crate) mod xess;
 pub(crate) mod slow;
 pub(crate) mod space;
-mod spared;
 mod start;
 pub(crate) mod steady_light;
 mod stock;

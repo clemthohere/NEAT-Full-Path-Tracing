@@ -76,6 +76,7 @@ def walk(t, at, stop):
         p = last(behind_of[j[4]], at); q = last(queued[j[4]], at)
         prev = last(runs[j[4]], at - 1)  # this job's run before: what is older is another job's in the same place
         if prev and p and p[0] < prev[0]: p = None
+        if prev and q and q[0] < prev[0]: q = None
         if p and (not q or p[0] >= q[0]): out.append((p[0], at, "queues", who)); at = p[0]; t = T[p[1]]
         elif q: out.append((q[0], at, "queues", who)); at = q[0]; t = T[q[1]]
         else: out.append((stop, at, "before that", who)); break

@@ -91,6 +91,18 @@ fn both_see_the_same_sheet() {
 }
 
 #[test]
+fn a_second_process_goes_on_where_the_first_one_ended() {
+    let first = Far { looked: 100, missing: 80, made: 80, work: 1200, done: 1000 };
+    let second = |work, done| Far { looked: 100, missing: 80, made: 0, work, done }.behind(first);
+    // It counts its own work its own way, and does not know it at first.
+    assert_eq!([second(0, 0), second(400, 0), second(400, 100), second(400, 400)].map(|far| far.done), [1000, 1000, 1050, 1200]);
+    assert_eq!(second(400, 100), Far { done: 1050, ..first });
+    // More than there are numbers for, on the way.
+    let long = Far { work: 4_000_000_000, done: 0, ..first };
+    assert_eq!(Far { work: 3_000_000, done: 1_500_000, ..first }.behind(long).done, 2_000_000_000);
+}
+
+#[test]
 fn how_long_it_takes_follows_the_last_half_minute() {
     let (mut speed, began) = (Speed::default(), Instant::now());
     let far = |done, work| Far { looked: 7, missing: 5, made: 1, work, done };
@@ -238,29 +250,33 @@ fn another_process_compiles_what_is_missing() {
         other
     };
     // Stopped at once, as quitting does: what is begun is ended and kept, and the next start below goes on there.
-    assert_eq!(by_another(other(), &mut |_| false).unwrap().0, false);
+    assert!(!by_another(other(), &mut |_| false).unwrap().whole);
     let first = open(&kept).unwrap().len() as u32;
     assert!(first <= half);
-    // The next one has the rest to do, one with a longer list what is new in it; and then there is nothing left.
+    // The next one has the rest to do, one with a longer list what is new in it; what they compiled from nothing the one behind them finishes, and then
+    // there is nothing left.
     let mut last = Far::default();
-    let mut whole = || {
+    let mut whole = |halves: bool| {
         let look = &mut |far| {
             last = far;
             true
         };
-        let (came, names) = by_another(other(), look).unwrap();
-        assert!(came);
-        assert_eq!(last.done, last.work);
+        let came = by_another(other(), look).unwrap();
+        assert!(came.whole);
+        assert_eq!((came.far, came.halves), (last, halves));
+        assert_eq!(last.done < last.work, halves, "{last:?}: what is left for the next one is work, too");
         assert!(last.work >= last.missing * AGAIN.div_ceil(REST));
-        (last, names)
+        (last, came.names)
     };
     let made = |far: Far| (far.made, far.missing);
-    assert_eq!(made(whole().0), (half - first, half - first));
+    assert_eq!(made(whole(true).0), (half, half));
     assert_eq!(open(&kept).unwrap().len() as u32, half);
+    assert_eq!(made(whole(false).0), (half - first, half - first));
     let n = some_of(&engine, 1500, 48, &list) as u32;
-    assert_eq!(made(whole().0), (n - half, n - half));
+    assert_eq!(made(whole(true).0), (n - half, n - half));
     assert_eq!(open(&kept).unwrap().len() as u32, n);
-    let (far, names) = whole();
+    assert_eq!(made(whole(false).0), (n - half, n - half));
+    let (far, names) = whole(false);
     // (Also then it says that it is at work.)
     assert_eq!((made(far), far.looked), ((0, 0), n));
     // Somebody emptied Windows' folder, as far as this knows: the other half is made of all of them, and no first one.
@@ -269,9 +285,9 @@ fn another_process_compiles_what_is_missing() {
         let list = || std::fs::read_dir(&kept).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).filter(|f| f.starts_with("finished-"));
         assert_eq!(list().collect::<Vec<_>>(), [format!("finished-{}.bin", place.name)]);
         std::fs::remove_file(kept.join(list().next().unwrap())).unwrap();
-        assert_eq!(made(whole().0), (n, n));
+        assert_eq!(made(whole(false).0), (n, n));
         assert_eq!(open(&kept).unwrap().len() as u32, n);
-        assert_eq!(made(whole().0), (0, 0));
+        assert_eq!(made(whole(false).0), (0, 0));
     }
     // One that cannot do it says so: here somebody else writes the files.
     let held = open(&kept).unwrap();

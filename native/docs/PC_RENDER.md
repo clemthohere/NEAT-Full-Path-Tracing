@@ -417,23 +417,8 @@ still between small dispatches that have nothing to do with each other (`LARP_PC
 The programs of the engine that read numbers of groups or indices as shaders do are in it (`Wait::of`). The rules and most of the code are Tequila's
 (github.com/recompdev/tequila, 7d5d33a6 and its fixes, GPL-3.0).
 
-**Going ahead** (`spared.rs`, `accesses.rs`; `LARP_PC_RENDER_GO_AHEAD=1`, not measured yet). What the engine said goes in front of the next command, whatever
-that is, so a dispatch that has nothing to do with a wait stands behind it all the same, and the small programs of a frame run one after the other. With the switch
-a dispatch on the engine's own queue goes ahead of the barriers that wait if
-
-* its program takes nothing but what is bound for it (`Plan::named`, "What a program can touch"), so that all it touches is known: the views of its tables, by the
-  title's addresses or the textures' numbers, its root views, its numbers of groups;
-* no texture among it is about to change its layout;
-* nothing dispatched since dispatches last waited for dispatches wrote what it touches, or read what it writes;
-* none of the waits is for draws or copies (where the list had any), for everything, or for numbers of groups while it has some of the card's.
-
-Then the barriers stand behind it, in front of the first command that needs them. None is ever left out or made smaller: one that comes later covers more. Where
-dispatches wait for dispatches in what goes into the list, it is for all that a dispatch does, so that what they touched need not be remembered further.
-(Direct3D wants an access for each stage a barrier names, or it refuses the whole list at its end. So whoever writes numbers of groups the card has read waits for that
-in a barrier of its own.) Programs that
-we do something for ourselves (paths, parts, the exposure's count, depth textures with twins) stay where they are. The recorder's line in the log says how many went
-ahead and what kept the others back. The rules' test has an engine that says every wait that is needed, in 3,000 lists of anything in any order, and looks whether
-each is still between the two it is for.
+(Until 2026-12-27 `LARP_PC_RENDER_GO_AHEAD=1` had a dispatch go ahead of the barriers that were not about it, by what its program can touch. It saved nothing:
+at 3840x2160 in a street at noon a frame took 28.03 ms with it and 28.07 without, at 2560x1440 half of them came within 20.3 ms either way.)
 
 ## The recorder
 
@@ -535,6 +520,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   draw that has to wait also asks for the 64 before and the 64 after its pipeline in the list of what was drawn with (`ahead::Beside`), because
   what came into the picture together stands together there. They are made by the threads that have nothing to do, before all that is made
   ahead, behind all that a draw waits for; and when a draw comes to one of them, that goes to the front. `LARP_PC_RENDER_BESIDE=0` turns it off.
+  The log counts them ("were made with one that was missed").
 * **A list goes on without what is missing.** Who comes into a room for the first time misses programs that no run drew with, so none of the above has them: 44 in
   one motel room, on disk all of them, but 14 ms each to fetch on that PC, and the recorder waited for one after the other. Four frames took 50 to 293 ms, and
   nearly all of that was these waits. A recorder needs nothing of a pipeline but its plan and its signature, which are known at once, and only the list needs
@@ -542,7 +528,6 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   the thread that plays the tape waits where the pipeline is set (`Made::set_when_there`). All of a frame's are made at the same time then, on eight threads, and
   the frame waits for the slowest and not for the sum. If there never is a state, what is drawn with it is left out, as before. The log counts how often lists went on,
   and long frames say `lists played waiting for theirs`. `LARP_PC_RENDER_GO_ON=0`: the recorder waits, as it did; so it does where there are no tapes.
-  The log counts them ("were made with one that was missed").
 * **Not all stay.** The driver has 0.3 to 0.5 MB of ordinary memory for a state, none of the card's. The engine's 84,000 are out of the question, and all
   that was ever drawn with grows with every hour of play. So 4,096 stay at the most, 8,192 on a PC with 32 GB and 16,384 on one with more
   (`LARP_PC_RENDER_PIPELINES=<n>`): once a second
@@ -571,6 +556,12 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
+  * **What was compiled from nothing is made once more, from the half we keep, by a second process of the same kind** (`Came::halves`). Until 2026-12-27 it
+    counted as finished at once, but 14 ms for each in the motel room said otherwise. A trial of 300 that nobody had drawn with (`_PART=40000-40300`, 17 pairs of
+    programs) found 13 pairs there, in 0.3 ms for the middle one, and 4 not: 33 to 116 ms. Windows' file already had the code of those, byte for byte, from the
+    process that had compiled them, but under other keys; so it was with 17 of the 20 larger pieces the driver put in there during the frames in that room.
+    (Why only some: perhaps those the driver had in memory from another pair just then, and gave Windows under that one's key alone. That is a guess.)
+    `LARP_PC_RENDER_FINISH=0`: they count as finished, as they did.
   * With less than a minute of one thread's work missing there is no window, unless it takes longer than six seconds. What this PC's own list has (below)
     is compiled beside the game, a few after each run.
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
@@ -1384,15 +1375,14 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RAY_SCENE_AHEAD=0`, `=turns` | the engine's step that goes through what rays can hit waits for each thing's memory (`engine/ray_scene.rs`); in every second frame only, and the log tells both apart |
 | `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`); only with `LARP_SUBRENDER_WORKERS=5` or `LARP_PC_BESIDE_SHARED=1` (`engine/beside.rs`) |
 | `LARP_PC_BESIDE_SHARED=1` | with more than five recording threads: they share contexts for the compute queues, so that passes are computed beside the drawing there too (`engine/beside_shared.rs`) |
-| `LARP_PC_JOB_WORKERS=8x8` | how many workers the engine's two pools have, 8 and 5 of its own (`engine/jobs.rs`) |
+| `LARP_PC_JOB_WORKERS=13x5` | how many workers the engine's two pools have, 8 and 5 of its own, up to 16 each (`engine/jobs.rs`). With more than its own, what the engine has eight or sixteen places for has as many as it takes (`engine/more_workers.rs`) |
 | `LARP_PC_CHIPS=any` | on a processor of two chips the threads go wherever Windows has room, as before; else the update thread and the workers have the second chip once the world is drawn, and all others the first. `one`, `two` (the other way round) and `swapped` (the default where each chip has 16 threads) name a place (`engine/turns.rs`) |
-| `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=8x8`, `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `ahead`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` and `LARP_PC_RENDER_GO_AHEAD` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
+| `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=13x5`, `more=apart` (the workers beyond the engine's own go to the other chip, beside the threads that record), `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
 | `LARP_PC_JOB_TRACE=<file>[,<seconds>[,<frames>]]` | every job, wait and wake of the engine's threads for so many frames (40), so long (90) after the world was first drawn, in a file (`engine/job_trace.rs`; about 0.5 MB a frame) |
 | `LARP_PC_RENDER_TAPE=0`, `=2` | whoever records a job makes the driver's calls (and asks it for the size of each update of a structure); every list goes over a tape, for tests |
 | `LARP_PC_RENDER_TIMES=1`, `=2` | the card's clock |
 | `LARP_PC_RENDER_TIMES_NAMED=<n>` | how many kinds of work it names (36, and 14 kinds of draws) |
 | `LARP_PC_RENDER_EXACT_WAITS=0` | every wait the engine asks for is one for everything |
-| `LARP_PC_RENDER_GO_AHEAD=1` | dispatches go ahead of barriers that have nothing to do with them ("Barriers") |
 | `LARP_PC_RENDER_HAND_ALL=1` | a depth texture shaders write is copied to its twins whole each time, also in front of programs that write all of it ("Barriers") |
 | `LARP_PC_RENDER_ROWS_ALL=1` | whatever the card writes into plain rows goes to the title's memory at the frame's end, whether anybody there can read it or not ("What the processor reads") |
 | `LARP_PC_RENDER_RINGS=0` | the bounds of the particles stay in the title's memory, across the bus |

@@ -20,6 +20,7 @@ pub(crate) mod job_trace;
 pub(crate) mod jobs;
 mod lamp_shadows;
 pub(crate) mod mirror_trees;
+mod more_workers;
 mod occlusion;
 pub(crate) mod order;
 mod phone;
