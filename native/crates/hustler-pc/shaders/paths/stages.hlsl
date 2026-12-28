@@ -2659,6 +2659,43 @@ float4 fluxHere(uint i, float2 at)
     float all_ = dot(w, 1.0);
     return all_ > 0.0 ? float4((v0.rgb * w.x + v1.rgb * w.y + v2.rgb * w.z + v3.rgb * w.w) / all_, all_) : 0.0;
 }
+// The mirror of a pixel and of those around it, taken together. Each stone of asphalt leans another way, and in a wet street at night one pixel in ten had the light of
+// ten, another one with each picture's shift: DLSS Ray Reconstruction takes that for noise, and left a road two fifths of the lights it mirrors. So who works out
+// what a sign brings does it for how all of them lean, as much rougher as they differ: the same light, and none of it is lost behind.
+#define EVEN_N 8u
+Lobe evenLobe(uint2 at, Lobe own)
+{
+    static const int2 beside[EVEN_N] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(2, 1), int2(-2, -1), int2(1, -2), int2(-1, 2) };
+    Pixel s = own.s;
+    if (s.much != 0.0) return own;
+    float3 n[EVEN_N], sum = s.n;
+    float many = 1.0, leans = 0.0;
+    uint i;
+    [unroll] for (i = 0u; i < EVEN_N; i++)
+    {
+        int2 q = int2(at) + beside[i];
+        n[i] = 0.0;
+        if (any(q < 0) || any(q >= int2(gFull))) continue;
+        uint which = uint(q.y) * gFull.x + uint(q.x), v = world.Load(glitterAt(which) + 12u);
+        float z = asfloat(world.Load(OFF_FG + which * 16u));
+        if (!(v & (GLITTER_IS | GLITTER_TURN)) || !(z > 0.0) || abs(dot(viewRay(uint2(q)) * z - s.p, s.g)) > 0.02 + 0.01 * s.z) continue;
+        float3 its = endFace(v & 65535u);
+        if (!(dot(its, s.n) > 0.5)) continue;
+        n[i] = its; sum += its; many += 1.0;
+    }
+    sum = normalize(sum);
+    float c = dot(s.n, sum);
+    leans = 1.0 / max(c * c, 0.25) - 1.0;
+    [unroll] for (i = 0u; i < EVEN_N; i++) if (any(n[i] != 0.0)) { c = dot(n[i], sum); leans += 1.0 / max(c * c, 0.25) - 1.0; }
+    // (Half of the mean square of how they lean is what they lean each way, and twice that what an alpha has more of, squared.)
+    s.n = sum; s.nv = dot(s.n, s.back);
+    if (s.nv < 0.02) { s.n = normalize(s.n + s.back * (0.02 - s.nv)); s.nv = max(dot(s.n, s.back), 0.02); }
+    Lobe b = own;
+    b.alpha = min(sqrt(own.alpha * own.alpha + leans / max(many - 1.0, 1.0)), 1.0);
+    s.alpha = max(sqrt(s.alpha * s.alpha + leans / max(many - 1.0, 1.0)), s.alpha); s.slant = stretch(s, s.alpha, s.back);
+    b.s = s; b.r = 2.0 * s.nv * s.n - s.back; b.seen = 0.5 / (s.nv + stretch(s, b.alpha, s.back));
+    return b;
+}
 // The light of those that are known, in the mirror of a pixel, "in_" of its tile. ("mine": which those are. "own", "chance": what its own way found, and how likely that
 // one was to go there, for the tile.)
 float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, float chance, inout Asks mine)

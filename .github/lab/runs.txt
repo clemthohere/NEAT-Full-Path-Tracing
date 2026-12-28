@@ -1,2 +1,4 @@
-room | name=room truth=0 flies=0 warm=60 frames=64 limit=1500
-evening | name=evening truth=0 flies=0 warm=60 frames=64 limit=1500
+neon | name=grain grain=.12 truth=0 flies=0 warm=60 frames=32 limit=1500
+neon | name=coarse grain=.25 truth=0 flies=0 warm=60 frames=32 limit=1500
+neon | name=gfly grain=.12 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=still dark=1 truth=0 flies=0 warm=60 frames=24 limit=1500
