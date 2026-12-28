@@ -38,6 +38,7 @@ stages goOnSorted goOnSorted -DGOING -DSORTED
 stages settle settle
 stages choose choose
 stages look look
+stages ways ways
 stages ask ask
 stages mix mix
 people flesh flesh

@@ -18,7 +18,7 @@ static const uint USE_COLOR_FIREFLY  = 1u << 4;
 static const uint WRITE_MASK         = 1u << 5;
 static const uint WRITE_COLOR        = 1u << 6;
 static const uint RESPONSIVITY_MODE  = 1u << 7;
-// In place of a colour there is what the drops of rain did, with 1 in alpha where they were: none is in the picture any more, so nothing there is to be shown as it is.
+// In place of a colour there is what the drops of rain did, with more than 0 in alpha where they were: none is in the picture any more, so nothing there is to be shown as it is.
 static const uint DROPS              = 1u << 8;
 
 Texture2D<float4> reactive_in : register(t0);

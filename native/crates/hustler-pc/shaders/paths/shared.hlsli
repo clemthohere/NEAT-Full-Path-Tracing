@@ -398,7 +398,10 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define THEIR_HEIGHTS 64u
 // The last picture as large as it was made, 4 bytes a pixel in rows ("SHARP" of render/paths.rs, shaders/shown.hlsl), for mirrors.
 #define OFF_SHARP (OFF_THEIRS + 8192u)
-#define OFF_END (OFF_SHARP + 33554432u)
+// Which lamps a pixel looks at in this frame and for how much each stands ("packLamp", stages.hlsl), "slots" words for each of its sides.
+#define OFF_ASKS (OFF_SHARP + 33554432u)
+#define ASKS_SIZE 20u
+#define OFF_END (OFF_ASKS + PIXELS * ASKS_SIZE)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

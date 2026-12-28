@@ -981,10 +981,12 @@ them. The depth of clear things, by which the haze goes, still has them. `set ra
 *And DLSS does not see them any more* (`apart`, `fall`). A drop's streak is thinner than a pixel, so the drawing has it only where it goes through the middle of one: a row
 of dots, two pixels from one to the next. DLSS made a small ring of each, and on every picture of rain there were chains of rings before the sky and the houses (`r5-rain` to
 `r8-storm`, with and without path traced light). What the drops do is known to the last bit, though: the picture is copied before the frame's first drop is drawn into it, and
-where the drops' program says that it drew, the difference is theirs. (The title draws them twice: first how they move, with that program, then their colour, with another.
+where the drops' program says that it drew, what changed is theirs. (The title draws them twice: first how they move, with that program, then their colour, with another.
 The copy is made at the second.) DLSS is given the picture as it was, with the vectors of what is behind the drops, so nothing is noise
-and nothing begins anew. Into what it made the difference is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 8 pixels), as in a
-photograph taken with the shutter open for half of the time: the dots become the line whose light they are. The way is that of the drops in the 4 x 4 tiles around. Tiles whose
+and nothing begins anew. Into what it made it is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 8 pixels), as in a
+photograph taken with the shutter open for half of the time: the dots become the line whose light they are. As what they add, and how much of what is behind them they hide:
+with the plain difference drops on a wet road at night were hard dark strokes, or dark red, blue and magenta ones, for the picture they are drawn into is noise there, and what a
+drop hides of a spark a hundred times as light as the place was taken from the clean picture. The way is that of the drops in the 4 x 4 tiles around. Tiles whose
 other pixels are not what they were before the drops, for something came over them, go on as described above. It costs a copy of the small picture and two passes, the second
 at once done where no drop is near, and 22 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone` what was before. TO BE SEEN: the rain scenes
 `r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
@@ -1129,7 +1131,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 90 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
+noasden (`shaders/paths`, `compile.ps1` compiles them; 92 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
 in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
@@ -1138,7 +1140,7 @@ came from, and a cache of light by place.
   place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
   colour, the heavy materials after the others, the few ways that go on; an RTX 40 or later puts all of these in order
   by what they met, the ways that go on anew at each place, `paths/sorted.rs`); the cells and the pixels take what was found;
-  of ways and lamps some are chosen, then looked at, beside what comes through people from behind; all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
+  of the ways one is chosen for each pixel and looked at (`ways`), beside what comes through people from behind; all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
   frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
   *The ways that go on have company.* They are few, one in fifteen, but each is as long as several rays one after the other, so the card soon has little to do and
   waits for the last of them: 0.7 ms by day and 1.0 at night for 80,000 and 150,000 of them, where 900,000 first hits took 0.8. Until 28 December that wait came at
@@ -1146,6 +1148,17 @@ came from, and a cache of light by place.
   heavy ones left, beside the sun behind leaves, the sun from windows (`sunsLook`) and the haze (`fog`, `mist`), which need nothing of this frame's light. The haze
   ran beside `mix` before, which fills the card by itself: 1.54 ms for both at night, as long as one after the other. How much it brings: with `LARP_PC_RENDER_TIMES=3`
   each program runs alone, so their sum against the group's time with `=1`. TO BE MEASURED.
+  *And the lamps go beside the rays.* The first round of rays and the long ways after it leave the card's arithmetic idle, while `choose` and `look`, 1.1 ms by day and 1.2 on a
+  wet night, stood between two waits of their own after all rays. But which lamps a pixel asks depends on nothing that the rays find. So `choose` has the lamps alone now and runs
+  beside `shoot`; `look`, their rays, runs beside the ways that go on and the heavy materials; and what does need the pixels' ways, which of them is taken and whether the pixels
+  beside see its end, is a program of its own after `settle` (`ways`). `signsNear` runs beside `mix`. The lamps chosen can no longer lie where the rays' places were, so they have
+  their own (`OFF_ASKS`, 20 bytes a pixel: 42 MB for the usual size). The lab has the same light, the same noise and the same slow noise in a street, a night, a room and a wet
+  street of signs. TO BE MEASURED: 0.5 to 0.7 ms expected.
+  *Pixels of a kind stand side by side* (`inTurn`). The card works on 32 pixels at once, and all of them wait for whatever one of them needs. A tile's 64 pixels came to `aim`
+  and `settle` as they lie in the picture, some with a mirror's way, some that rest, some of the sky. Now the tile counts them first and each thread takes the pixel whose turn it
+  is by what it needs: those with a mirror's way, then those awake, those that rest and those with nothing. Which pixel a thread has changes nothing in the picture. Raced against
+  the old order on a processor's eight lanes, `aim` took 0.92 to 0.93 of the time in a street and at night, `settle` 0.84 to 0.86, `mix` 0.94 for reading the hints that `settle`
+  had found instead of finding them again. Both programs also have one place in their code for all mirrors' ways, where each kind had its own.
 - **How the programs ask for what they need.** The programs that trace nothing take half of the time, far more than what they work out would: the card does hundreds
   of steps while one word comes from its memory, and a word that is asked for only after another has come ends a wait and begins the next. In HLSL `&&`, `||` and `?:`
   are such ends too, for what stands behind them is not looked at before the first part is known. So all that belongs to one thing is loaded together and chosen from
@@ -1287,7 +1300,8 @@ came from, and a cache of light by place.
   street at night in the light of its signs had 1.3 times as much of that. The lab, rays of the pixels and what strays over eight frames, with and without: street 17,700 of 43,100
   (.051, .049), evening 49,400 of 67,200 (.065, .064), night 45,900 of 65,000 (.096, .090), room 65,700 of 67,900 (.155, .154); the light the same to 0.002 in all four.
   Mirrors go on as ever (dull ones by turns with the pixel beside them saved 5 % of the night's rays and had 1.1 to 1.4 times the slow noise). `set path_rests off` in a scene leaves
-  it out. TO BE MEASURED on the card: 1 ms by day and 0.6 at night expected.
+  it out. On the card it saved 0.1 to 0.5 ms by day and nothing that can be measured at night, where 1 and 0.6 ms had been expected: of 32 pixels that are worked on together some
+  always have a way, and the others wait for them. What it gives is a light with less noise from frame to frame for no time.
 - **Cells one time in six**: of the light cache's cells that ways ask for, 48,000 are lit in each frame (`cellsFind`). When all ways asked them they were 300,000 on a street, so
   each had its turn every sixth frame. Now the finished picture answers most ways and fewer are asked; they have it as often as before and no more, and the rest is time. The lab's
   night lights 7,100 cells in place of 11,800, with the same light and the same noise.
@@ -1468,7 +1482,7 @@ came from, and a cache of light by place.
 - **Light through glass** (`tint.hlsli`): for our rays panes were not there, so light came through them whole and white. A ray still goes through them, but notes that
   one was on its way, and only such a ray goes through the glass once more by itself (`panes`): each pane takes what its two faces send back at that angle, and lets
   the rest through in its colour, as dense as its picture and its corners have it. So it is for light that bounces, for mirrors, for rays to the sun and the lamps from
-  wherever they start, for the light cache and for the reference; the colour of a lamp behind glass goes from `look` to `mix` in 12 bits (`packGlazed`), that of a bounced
+  wherever they start, for the light cache and for the reference; the colour of a lamp behind glass goes from `look` to `mix` in 12 bits of the lamp's own word (`packGlazed`), that of a bounced
   way beside its normal (`packGlaze`), both rounded by chance so that the mean is right. It counts for a pane that the engine's own rays keep to shade as
   glass, from its front or from both sides if it has two. The engine's programs for glass are not known here: how dense a pane is may differ from the picture, vehicles' panes
   are all taken for the same grey, and a picture that is dense all over says nothing and counts for a little colour. A way that is taken over from a pixel beside
@@ -1489,9 +1503,9 @@ came from, and a cache of light by place.
   near each is (`hintSide`), as with the boxes beside. `docs/scenes/rounds.txt` shows it.
 - **Ways of the pixels beside** (`chooseWay`): of its own way and those of two pixels nearby one is taken, and it counts for less the more of the three could have
   found it. Whether they see where it ends was not asked: light that comes in by a narrow gap is seen by each of them another way, so up to half of it was lost,
-  and a motel room by day had 0.92, 0.83 and 0.78 of the reference's light, its bed 0.7. `look` asks now, by a ray from each of the pixels beside whose share is
+  and a motel room by day had 0.92, 0.83 and 0.78 of the reference's light, its bed 0.7. `ways` asks now, by a ray from each of the pixels beside whose share is
   worth it, and what does not see the end does not count. A way of a pixel beside that is blocked here brings nothing, for the same reason.
-  These rays were half of all that `look` sends, and nearly all of them say what was believed anyway. So one pixel of four asks first, others in each frame, and the rest of its
+  These rays were half of all that are sent to look, and nearly all of them say what was believed anyway. So one pixel of four asks first, others in each frame, and the rest of its
   tile only if something was in the way (`gsBlocked`). Then all of the tile have asked, so it is known in how many of four frames that comes about, and what is
   found counts by so much more: the mean is as if all asked always.
 - **Lamps of which nothing was new for long** (`seenSettled`): a tile keeps how much of each lamp near it the last rays found in view, and what is seen for sure is lit by it without

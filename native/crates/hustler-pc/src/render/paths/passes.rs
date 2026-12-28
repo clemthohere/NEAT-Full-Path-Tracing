@@ -78,9 +78,10 @@ programs! {
     LeafSun "leafSun" None,
     GoOn "goOn" None,
     Settle "settle" None,
-    // From what they found to the light of each pixel.
+    // The lamps of each pixel, beside the rays; then from what those found to its light.
     Choose "choose" None,
     Look "look" None,
+    Ways "ways" None,
     Ask "ask" None,
     Mix "mix" None,
     Flesh "flesh" None,
@@ -581,19 +582,22 @@ impl<'a> Run<'a> {
     unsafe fn rays(&mut self) {
         // SAFETY: as in `go`.
         unsafe {
-            (self.mark)("paths: shoot");
+            (self.mark)("paths: shoot, choose");
             self.count(Program::Tally);
             self.as_counted(Program::Shoot, Orders::Rays, 0);
+            // (The picture's lamps have nothing to do with these rays: which each pixel looks at, and next whether it sees them.)
+            self.beside(Program::Choose, [self.full[0], self.full[1], 1]);
             done(self.list);
             (self.mark)("paths: shade");
             self.in_order(Which::Hits, 48);
             counted(self.list, false);
             // The ways that go on are few, but each is as long as several rays one after the other: the card is soon nearly idle and waits for the
             // last of them. So something else always runs beside them. (No ray is in the lists of two of these programs.)
-            (self.mark)("paths: go on, heavy");
+            (self.mark)("paths: go on, heavy, look");
             self.count(Program::TallyMore);
             self.in_order(Which::On, 32);
             self.in_order(Which::Heavy, 64);
+            self.beside(Program::Look, [self.full[0], self.full[1], 1]);
             counted(self.list, false);
             (self.mark)("paths: go on, leaf sun, window sun, haze");
             self.count(Program::TallyMore);
@@ -644,24 +648,22 @@ impl<'a> Run<'a> {
             self.picture(Program::Settle);
             // What glows is put in order beside the next two, for the next frame's ways.
             let (signs, tinted) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0);
-            (self.mark)("paths: choose");
+            (self.mark)("paths: ways, through people");
             if signs {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
             }
             if tinted {
                 self.beside(Program::Suns, [(SUNS / 64) as u32, 1, 1]);
             }
-            self.picture(Program::Choose);
-            (self.mark)("paths: look, through people");
-            if signs {
-                self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
-            }
-            // (What comes through people is for "mix", and "look" has nothing to do with it.)
+            // (What comes through people is for "mix", and "ways" has nothing to do with it.)
             if self.words[7] & THROUGH != 0 {
                 self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
             }
-            self.picture(Program::Look);
+            self.picture(Program::Ways);
             (self.mark)("paths: mix");
+            if signs {
+                self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
+            }
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;

@@ -586,6 +586,20 @@ mod tests {
         // From the first dot to the second it is one line.
         let line: Vec<f32> = (10..16).map(|y| at(40, y)).collect();
         assert!(line.iter().all(|&l| l > 0.1 && l < 0.4), "{line:?}");
+        // A drop that hides half of a spark in the noise takes no more than half of what DLSS makes of the place, and one that is light on a dark place adds all its light.
+        fill(&ours.before, PICTURE, SIZE, (0..count).flat_map(|n| grey(if n == near { 0x5400 } else if n == under { 0 } else { one })).collect()); // (64, nothing, 1)
+        fill(&picture, PICTURE, SIZE, (0..count).flat_map(|n| grey(if n == near { 0x5000 } else if n == under { 0x3800 } else { one })).collect()); // (32, 0.5)
+        apart(true);
+        let fallen = read(&ours.fallen, PICTURE, SIZE, 8);
+        assert_eq!(fallen[2 * near..][..2], [0, 0x3800_0000], "it adds nothing");
+        assert_eq!(fallen[2 * under], 0x3800_3800);
+        assert!(half(fallen[2 * under + 1] >> 16) < 2e-4, "it hides nothing");
+        fill(&made, PICTURE, whole, vec![grey(one); pixels].concat());
+        // SAFETY: as above.
+        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0)) });
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+        let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff)).collect();
+        assert!(light.iter().all(|&l| l > 0.5 && l < 1.5), "{light:?}");
     }
 
     /// A half's number.

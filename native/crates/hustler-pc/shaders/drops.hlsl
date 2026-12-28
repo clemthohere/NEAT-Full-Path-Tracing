@@ -20,7 +20,7 @@ Texture2D<float4> before : register(t3);
 RWTexture2D<uint2> drops : register(u0);
 RWTexture2D<float2> vectors_out : register(u1);
 RWTexture2D<float4> dry : register(u2);
-// What the drops add to each pixel, or take from it; in alpha 1 where there are some.
+// What the drops add to each pixel, and in alpha how much of what is behind them they hide: never 0 where there are some (rr_mask.hlsl).
 RWTexture2D<float4> fallen : register(u3);
 // Of each 8 x 8 pixels: how far the drops there move, in pixels, and how much of them there is.
 RWTexture2D<float4> tiles : register(u4);
@@ -60,18 +60,22 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
         counted += gsSame[i];
     bool known = (counted & 0xffffu) > (counted >> 16);
     float2 motion = inside ? vectors_in.Load(int3(id.xy, 0)).xy : (float2)0.0;
-    float3 fall = 0.0;
+    float4 fall = 0.0;
     gsFall[lane] = 0.0;
     [branch] if (drop.y != 0u)
     {
         float2 falls = float2(f16tof32(drop.x), f16tof32(drop.x >> 16u));
         [branch] if (known)
         {
-            fall = now.rgb - was.rgb;
-            if (!all(abs(fall) < 65000.0))
+            // They hide as little as can be, so that what they add is nowhere less than nothing. (The picture is noise here, and at night one spark in it is a hundred times
+            // as light as what DLSS makes of the place. Taken from that, what a drop hides of a spark left dark strokes, or red and blue ones.)
+            fall.a = saturate(1.0 - min(now.r / max(was.r, 1e-9), min(now.g / max(was.g, 1e-9), now.b / max(was.b, 1e-9))));
+            fall.rgb = max(now.rgb - was.rgb * (1.0 - fall.a), 0.0);
+            if (!all(fall < 65000.0))
                 fall = 0.0;
+            fall.a = max(fall.a, 1e-4);
             now = was;
-            float much = dot(abs(fall), (float3)1.0) / (dot(abs(was.rgb), (float3)1.0) + 1e-6);
+            float much = fall.a + dot(fall.rgb, (float3)1.0) / (dot(abs(was.rgb), (float3)1.0) + 1e-6);
             if (all(abs(falls * scale) < 4096.0))
                 gsFall[lane] = float3(falls * scale, 1.0) * min(much, 1.0);
         }
@@ -82,7 +86,7 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
     {
         vectors_out[id.xy] = motion;
         dry[id.xy] = now;
-        fallen[id.xy] = float4(fall, drop.y != 0u && known ? 1.0 : 0.0);
+        fallen[id.xy] = fall;
     }
     GroupMemoryBarrierWithGroupSync();
     [branch] if (lane == 0u)
@@ -141,19 +145,19 @@ void drops_fall(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint l
     way.xy /= way.z;
     float along = length(way.xy);
     float2 stride = (along > 1e-3 ? way.xy / along : float2(0.0, 1.0)) * (clamp(along * OPEN, LEAST, MOST) / float(STEPS));
-    float3 sum = 0.0;
+    float4 sum = 0.0;
     float weights = 0.0;
     [unroll] for (int n = -STEPS; n <= STEPS; ++n)
     {
         float w = 1.0 - float(n * n) / float((STEPS + 1) * (STEPS + 1));
-        sum += fallen.SampleLevel(even, (at + stride * float(n)) / float2(size), 0.0).rgb * w;
+        sum += fallen.SampleLevel(even, (at + stride * float(n)) / float2(size), 0.0) * w;
         weights += w;
     }
     sum /= weights;
     [branch] if (any(sum != 0.0))
     {
         float4 light = made[id.xy];
-        made[id.xy] = float4(max(light.rgb + sum, 0.0), light.a);
+        made[id.xy] = float4(max(light.rgb * (1.0 - sum.a) + sum.rgb, 0.0), light.a);
     }
 }
 #endif

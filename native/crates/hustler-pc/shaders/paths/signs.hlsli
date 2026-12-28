@@ -378,22 +378,25 @@ Lobe wideLobe(float3 from, float3 n, float rough)
     return b;
 }
 // For "aim": which of a hint's spots the tile goes by, by what they give at one of its places. (NO_HINT: none. The rows are empty before.)
-void tileChosen(uint lane, uint slot, uint hint, float3 from, float3 n, uint turn)
+// (The first 32 threads for the one hint, the others for the other.)
+void tileChosen(uint lane, float3 from0, float3 from1, float3 n0, float3 n1, uint turn)
 {
-    uint e = 0u;
+    uint slot = lane >> 5, i = lane & 31u, first = slot * 32u, hint = gsSpotHint[slot], e = 0u;
     uint4 at_ = 0u, is_ = 0u;
     uint3 lean = 0u;
     float key = 0.0;
-    if (lane < NEAR_SPOTS)
+    if (slot && hint == gsSpotHint[0]) hint = NO_HINT;
+    turn += slot;
+    if (i < NEAR_SPOTS)
     {
-        if (hint != NO_HINT) e = world.Load(nearRow(hint, lane));
+        if (hint != NO_HINT) e = world.Load(nearRow(hint, i));
         [branch] if (nearHas(e))
         {
             uint at = spotAt(e & (SPOTS - 1u));
             at_ = world.Load4(at + 16u); is_ = world.Load4(at + 32u); lean = world.Load3(at + 48u);
             float3 v;
             // (Up to twice or half as much, by chance.)
-            key = spotWeight(spotFrom(e, at_, is_, lean, from), nearWorth(e), n, TILE_LEAN, v) * exp2(float(hash32(turn ^ (lane * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
+            key = spotWeight(spotFrom(e, at_, is_, lean, slot ? from1 : from0), nearWorth(e), slot ? n1 : n0, TILE_LEAN, v) * exp2(float(hash32(turn ^ (i * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0);
             if (!isfinite(key)) key = 0.0;
         }
         gsSpotKey[lane] = key;
@@ -403,13 +406,13 @@ void tileChosen(uint lane, uint slot, uint hint, float3 from, float3 n, uint tur
     {
         uint place = 0u;
         float sum = 0.0;
-        [loop] for (uint j = 0u; j < NEAR_SPOTS; j++) { float its = gsSpotKey[j]; sum += its; place += its > key || (its == key && j < lane) ? 1u : 0u; }
+        [loop] for (uint j = 0u; j < NEAR_SPOTS; j++) { float its = gsSpotKey[first + j]; sum += its; place += its > key || (its == key && j < i) ? 1u : 0u; }
         // (Where all together would get no way, by day nearly everywhere, no pixel needs to ask.)
         if (place < TILE_EACH && spotShare(hint, sum * TILE_SURE) > 0.0)
         {
-            uint i = slot * TILE_EACH + place;
-            gsSpotRow[i] = e; gsSpotAt[i] = at_; gsSpotIs[i] = is_; gsSpotLean[i] = lean; gsSpotPlace[i] = lane;
-            InterlockedOr(gsSpotTile[slot * 4u + 1u + place / 4u], (lane + 1u) << ((place & 3u) * 8u));
+            uint to = slot * TILE_EACH + place;
+            gsSpotRow[to] = e; gsSpotAt[to] = at_; gsSpotIs[to] = is_; gsSpotLean[to] = lean; gsSpotPlace[to] = i;
+            InterlockedOr(gsSpotTile[slot * 4u + 1u + place / 4u], (i + 1u) << ((place & 3u) * 8u));
         }
     }
     GroupMemoryBarrierWithGroupSync();
