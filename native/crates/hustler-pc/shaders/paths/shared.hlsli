@@ -352,7 +352,7 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define GLITTER_MET 0x20000000u
 #define GLITTER_TURN 0x40000000u
 #define GLITTER_IS 0x80000000u
-// How much light of each spot that stands in a tile's mirrors gets to the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
+// How bright each spot that stands in a tile's mirrors is seen from the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
 // each: which spot (12 bits) and whose turn it is there (3), from how many ways that is known (8, "fluxWays"), one more than the tick (9, of its last 8 bits); the light, exposed.
 #define OFF_FLUX (OFF_GLITTER + PIXELS * 16u)
 #define FLUX_TILES (PIXELS / 64u + 1024u)

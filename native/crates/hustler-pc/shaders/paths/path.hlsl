@@ -1077,7 +1077,7 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
     float3 moved;
     float2 at;
     float c;
-    if (!wasAt(s.p, old, moved, at, c)) return false;
+    if (!wasAt(s.p, old, moved, at, c) || c > -1.0) return false;
     [loop] for (uint k = 0; k < 4u; k++)
     {
         // First a pixel beside, each time another: the same choice kept on the

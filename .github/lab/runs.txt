@@ -1,6 +1,1 @@
-neon | name=dfly dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=dnoshown off=shown dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=dnoglints off=glints dark=1 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=fly truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=noshown off=shown truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-neon | name=still dark=1 truth=0 flies=0 warm=60 frames=24 limit=1500 from=0,0,0
+evening | name=nopast truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
