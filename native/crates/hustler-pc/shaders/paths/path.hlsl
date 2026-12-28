@@ -693,26 +693,30 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
     gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
     gSunApart = gFromPlace && gFlat == 2u;
-    [branch] if (gGloss.on)
+    // (What is painted first and by itself: the ray to what stands in its varnish is where the most is held at once.)
+    [branch] if (painted_) { through *= a * (1.0 - saturate(finish.x)); light += came * varnish(h, d, a, finish); }
+    else
     {
-        gGloss.lit = false; gGloss.to = -d; gGloss.rough = finish.y;
-        gGloss.f0 = glossOf(a, finish.x);
-        even = glossWhole(gGloss.f0, sqrt(glossAlpha(spread)), saturate(-dot(h.normal, d)), more);
-        a *= (1.0 - finish.x) * (1.0 - max(even.x, max(even.y, even.z)));
+        [branch] if (gGloss.on)
+        {
+            gGloss.lit = false; gGloss.to = -d; gGloss.rough = finish.y;
+            gGloss.f0 = glossOf(a, finish.x);
+            even = glossWhole(gGloss.f0, sqrt(glossAlpha(spread)), saturate(-dot(h.normal, d)), more);
+            a *= (1.0 - finish.x) * (1.0 - max(even.x, max(even.y, even.z)));
+        }
+        // Every other place sends that on with its colour, as much of it as goes all around: matte, a brown room gave back a twentieth less of its light at each step,
+        // and more of its blue, for what mirrors has no colour. (Not leaves, which the sun comes through. A pane that throws the sun mirrors the rest alone: "thrownOn"
+        // has the sun.)
+        else if (shines_ && !leaf)
+        {
+            float metal = saturate(finish.x), rough = clamp(finish.y, 0.06, 1.0);
+            even = glossWhole(glossOf(a, metal), rough, saturate(-dot(h.normal, d)), more);
+            a *= (1.0 - metal) * (1.0 - max(even.x, max(even.y, even.z)));
+            dimmed = rough < MIRROR_ROUGH && mirrorLike(h);
+            if (!dimmed) a += even;
+        }
+        through *= a;
     }
-    // Every other place sends that on with its colour, as much of it as goes all around: matte, a brown room gave back a twentieth less of its light at each step,
-    // and more of its blue, for what mirrors has no colour. (Not leaves, which the sun comes through. A pane that throws the sun mirrors the rest alone: "thrownOn"
-    // has the sun.)
-    else if (shines_ && !painted_ && !leaf)
-    {
-        float metal = saturate(finish.x), rough = clamp(finish.y, 0.06, 1.0);
-        even = glossWhole(glossOf(a, metal), rough, saturate(-dot(h.normal, d)), more);
-        a *= (1.0 - metal) * (1.0 - max(even.x, max(even.y, even.z)));
-        dimmed = rough < MIRROR_ROUGH && mirrorLike(h);
-        if (!dimmed) a += even;
-    }
-    through *= painted_ ? a * (1.0 - saturate(finish.x)) : a;
-    if (painted_) light += came * varnish(h, d, a, finish);
     gWhy = wide ? 0u : 1u;
 #ifndef GOING
     // The other side of a corner or a fold stands in the last picture, with all its light: that is closer to it than what three more rays find. (Not what
