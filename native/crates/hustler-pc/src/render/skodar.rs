@@ -181,6 +181,7 @@ struct Sl {
     get_native_interface: abi::SlGetNativeInterface,
     get_feature_function: abi::SlGetFeatureFunction,
     get_new_frame_token: abi::SlGetNewFrameToken,
+    free_resources: abi::SlFreeResources,
     set_d3d_device: abi::SlSetD3DDevice,
 }
 
@@ -543,6 +544,7 @@ fn load(path: &Path) -> Result<Sl, String> {
         get_native_interface: get!(c"slGetNativeInterface", abi::SlGetNativeInterface),
         get_feature_function: get!(c"slGetFeatureFunction", abi::SlGetFeatureFunction),
         get_new_frame_token: get!(c"slGetNewFrameToken", abi::SlGetNewFrameToken),
+        free_resources: get!(c"slFreeResources", abi::SlFreeResources),
         set_d3d_device: get!(c"slSetD3DDevice", abi::SlSetD3DDevice),
     })
 }
@@ -1353,6 +1355,25 @@ pub(crate) fn keep(set: Option<&CopySet>) {
     kept.push_back(set.cloned());
     while kept.len() > KEPT_PRESENT_COUNT {
         kept.pop_front();
+    }
+    if kept.iter().all(Option::is_none) {
+        drop(kept);
+        free_unwanted();
+    }
+}
+
+/// Nothing Streamline was given is on its way any more. If the player switched frame generation off, what it took goes: the copies, and DLSS-G's own
+/// pictures, which it keeps while it is off ([`present`] asks for that: in a menu it is only off for a while).
+fn free_unwanted() {
+    let mut copies = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+    if copies.is_none() || wanted_count() > 0 {
+        return;
+    }
+    *copies = None;
+    if let Some(sl) = SL.get().filter(|_| ready() && *given() == OFF) {
+        // SAFETY: a viewport of ours, on the presenting thread, which has no work of Streamline's left.
+        let code = unsafe { (sl.free_resources)(abi::FEATURE_DLSS_G, &abi::ViewportHandle::new(VIEWPORT)) };
+        tracing::info!(result = abi::result_name(code), "Streamline frame generation: switched off, and what it had on the card is free");
     }
 }
 
