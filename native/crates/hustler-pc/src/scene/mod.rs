@@ -9,7 +9,8 @@
 //! The pieces: `natives.rs` (the title's script natives and the tick they run
 //! on), `world.rs` (what a scene asks of the world), `hold.rs` (the world held
 //! still), `go.rs` (one `go`), `camera.rs` (a camera that stands where the
-//! scene says), `things.rs` (what the title makes there, and when), `models.rs` (what it knows of a model, and since when).
+//! scene says), `things.rs` (what the title makes there, and when), `models.rs` (what it knows of a model, and since when),
+//! `rooms.rs` (how far it is with the rooms).
 //!
 //! A shot is asked for here on the script tick and taken from a frame the window shows a little later
 //! ([`crate::render::pictures`]), at full size; the scene waits for the file before its next step, so a
@@ -43,6 +44,7 @@ mod go;
 mod hold;
 mod models;
 mod natives;
+mod rooms;
 mod things;
 mod world;
 
@@ -55,6 +57,7 @@ use camera::Pose;
 use go::{CAMERA_M, Go, Height, Stop};
 use hold::Hold;
 use models::Models;
+use rooms::Rooms;
 use things::{Process, Things};
 use world::{World, camera_away};
 
@@ -864,10 +867,11 @@ static WATCH: std::sync::OnceLock<(usize, Vec<(usize, usize)>, f32)> = std::sync
 static THINGS: Mutex<Option<Things<Process>>> = Mutex::new(None);
 /// The models `LARP_SCENE_THINGS_MODEL` names.
 static MODELS: Mutex<Option<Models>> = Mutex::new(None);
+static ROOMS: Mutex<Option<Rooms>> = Mutex::new(None);
 
 impl models::Title for &dyn World {
-    fn there(&self, model: u64) -> Option<bool> {
-        self.model_there(model)
+    fn there(&self, streamed: u32) -> Option<bool> {
+        self.model_there(streamed)
     }
     fn ask_for(&self, model: u64) {
         self.ask_for_model(model);
@@ -886,6 +890,9 @@ fn watch(frame: u32, scene: &mut Scene, world: &dyn World) {
         && let Some(models) = models.as_mut()
     {
         tell(models.tick(&Process, frame, &world, scene.list.is_some()));
+    }
+    if let Ok(mut rooms) = ROOMS.try_lock() {
+        tell(rooms.get_or_insert_with(|| Rooms::new(*base)).tick(&Process, frame, at));
     }
     tell(things.tick(frame, at, world.room(at)));
     if let Some(shot) = scene.list.take() {

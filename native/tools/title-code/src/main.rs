@@ -6,6 +6,10 @@
 //! title-code waits <exe> [frame=<rva>,...] [near=<rva>,...] [steps=2]
 //!                                                          where the title counts frames until it gives up or goes on
 //! title-code counters <exe>                                variables that go up by one, and how many functions read each: its counts of frames
+//! title-code member <exe> <offset> [near=<rva>,...] [steps=1] [reads]
+//!                                                          who writes to a member that lies so far into something (`mov [rsi+0C1h],4`); reads: and reads it
+//! title-code paths <exe> from=<rva>,... to=<rva>,... [steps=6]
+//!                                                          the shortest ways by calls from functions that touch one address to those that touch another
 //! title-code refs <exe> <rva> ...                          who calls a function, reads or writes a variable, or holds its address
 //! title-code show <exe> <rva> ...                          the function around an address
 //! ```
@@ -400,15 +404,99 @@ fn away(title: &Title, near: &HashSet<u32>, steps: u32) -> HashMap<u32, u32> {
     away
 }
 
+/// The instructions of each function that write to (or also read) what lies `offset` into something a register points to.
+fn member(title: &Title, offset: u32, reads: bool) -> BTreeMap<u32, Vec<String>> {
+    let mut found: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let (mut nasm, mut info) = (NasmFormatter::new(), InstructionInfoFactory::new());
+    for &function in &title.functions {
+        for of in title.code(function) {
+            let base = of.memory_base();
+            // (On the stack it is a variable of the function's.)
+            if of.memory_displacement64() as u32 != offset || !base.is_gpr64() || base == Register::RSP || of.mnemonic() == Mnemonic::Lea {
+                continue;
+            }
+            let writes = info.info(&of).used_memory().iter().any(|m| m.displacement() as u32 == offset && !matches!(m.access(), OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess));
+            if writes || reads && info.info(&of).used_memory().iter().any(|m| m.displacement() as u32 == offset && m.access() == OpAccess::Read) {
+                let mut line = String::new();
+                nasm.format(&of, &mut line);
+                found.entry(function.0).or_default().push(format!("{:#x} {line}", of.ip()));
+            }
+        }
+    }
+    found
+}
+
+/// The shortest way by calls from each function that touches one of `from` to one that touches one of `to`, of at most `steps` calls. A function touches
+/// an address that lies in it, and a variable it names.
+fn paths(title: &Title, from: &HashSet<u32>, to: &HashSet<u32>, steps: usize) -> Vec<Vec<u32>> {
+    let mut callers: HashMap<u32, Vec<u32>> = HashMap::new();
+    let own = |all: &HashSet<u32>| all.iter().filter_map(|&rva| title.function(rva)).map(|f| f.0).collect::<HashSet<u32>>();
+    let (mut begins, mut ends) = (own(from), own(to));
+    for &function in &title.functions {
+        for of in title.code(function) {
+            if let Some(v) = variable(&of) {
+                if from.contains(&v) {
+                    begins.insert(function.0);
+                }
+                if to.contains(&v) {
+                    ends.insert(function.0);
+                }
+            }
+            if let Some(target) = goes_to(&of).and_then(|t| title.function(t)).filter(|t| t.0 != function.0) {
+                callers.entry(target.0).or_default().push(function.0);
+            }
+        }
+    }
+    let mut next: HashMap<u32, Option<u32>> = ends.iter().map(|&f| (f, None)).collect();
+    let mut last: Vec<u32> = ends.into_iter().collect();
+    for _ in 0..steps {
+        last.sort_unstable();
+        let mut more = Vec::new();
+        for called in last {
+            for &caller in callers.get(&called).into_iter().flatten() {
+                if let std::collections::hash_map::Entry::Vacant(new) = next.entry(caller) {
+                    new.insert(Some(called));
+                    more.push(caller);
+                }
+            }
+        }
+        last = more;
+    }
+    let way = |begin: u32| std::iter::successors(Some(begin), |at| next.get(at).copied().flatten()).collect::<Vec<_>>();
+    let mut all: Vec<_> = begins.into_iter().filter(|begin| next.contains_key(begin)).map(way).collect();
+    all.sort_unstable_by_key(|way| (way.len(), way[0]));
+    all
+}
+
 fn address(text: &str) -> Option<u32> {
     u32::from_str_radix(text.trim().trim_start_matches("title+").trim_start_matches("0x"), 16).ok()
 }
 
 fn main() -> Result<(), String> {
     let all: Vec<String> = std::env::args().skip(1).collect();
-    let [what, exe, rest @ ..] = &all[..] else { return Err("title-code waits|counters|refs|show <exe> ...".into()) };
+    let [what, exe, rest @ ..] = &all[..] else { return Err("title-code waits|counters|member|paths|refs|show <exe> ...".into()) };
     let title = Title::read(&std::fs::read(exe).map_err(|e| format!("{exe}: {e}"))?).ok_or("not a program of this kind")?;
+    let named = |name: &str| rest.iter().find_map(|a| a.strip_prefix(name)?.strip_prefix('='));
+    let list = |name: &str| named(name).map(|list| list.split(',').filter_map(address).collect::<HashSet<u32>>());
+    let steps = |usual| named("steps").and_then(|n| n.parse().ok()).unwrap_or(usual);
     match what.as_str() {
+        "member" => {
+            let offset = rest.first().and_then(|a| address(a)).ok_or("member <exe> <offset>")?;
+            let away = list("near").map(|near| away(&title, &near, steps(1)));
+            for (function, lines) in member(&title, offset, rest.iter().any(|a| a == "reads")) {
+                let far = away.as_ref().map(|away| away.get(&function));
+                if far != Some(None) {
+                    let far = far.flatten().map_or(String::new(), |n| format!(", {n} calls away"));
+                    println!("title+{function:#x}{far}: {}", lines.join("; "));
+                }
+            }
+        }
+        "paths" => {
+            let (Some(from), Some(to)) = (list("from"), list("to")) else { return Err("paths <exe> from=<rva>,... to=<rva>,...".into()) };
+            let all = paths(&title, &from, &to, steps(6) as usize);
+            all.iter().for_each(|way| println!("{}", way.iter().map(|f| format!("{f:#x}")).collect::<Vec<_>>().join(" > ")));
+            println!("{} functions of those that touch the first come to the second", all.len());
+        }
         "show" => rest.iter().filter_map(|a| address(a)).for_each(|rva| println!("{}", show(&title, rva))),
         "refs" => {
             for (target, lines) in refs(&title, &rest.iter().filter_map(|a| address(a)).collect()) {
@@ -423,11 +511,8 @@ fn main() -> Result<(), String> {
             }
         }
         "waits" => {
-            let named = |name: &str| rest.iter().find_map(|a| a.strip_prefix(name)?.strip_prefix('='));
-            let near: Option<HashSet<u32>> = named("near").map(|list| list.split(',').filter_map(address).collect());
-            let steps = named("steps").and_then(|n| n.parse().ok()).unwrap_or(2);
-            let away = near.map(|near| away(&title, &near, steps));
-            let frames = Frames::new(&title, named("frame").map_or_else(|| FRAMES.into(), |list| list.split(',').filter_map(address).collect()));
+            let away = list("near").map(|near| away(&title, &near, steps(2)));
+            let frames = Frames::new(&title, list("frame").unwrap_or_else(|| FRAMES.into()));
             let mut info = InstructionInfoFactory::new();
             let (mut functions, mut places, mut handed) = (0, 0, HashSet::new());
             for &function in &title.functions {
@@ -449,7 +534,7 @@ fn main() -> Result<(), String> {
                 all.iter().for_each(|line| println!("  {line}"));
             }
         }
-        _ => return Err(format!("`{what}`: waits, counters, refs or show")),
+        _ => return Err(format!("`{what}`: waits, counters, member, paths, refs or show")),
     }
     Ok(())
 }
@@ -573,5 +658,25 @@ mod tests {
         let title = title(&[&first, &second, &third]);
         assert_eq!(counters(&title), [(0x5000, 2)]);
         assert_eq!(Frames::new(&title, [0x5000].into()).given_by, [0x1000].into());
+    }
+
+    #[test]
+    fn who_writes_a_member_is_told_and_who_reads_it_on_request() {
+        // mov byte [rsi+0C1h],4; ret | cmp byte [rcx+0C1h],3; ret | mov byte [rsp+0C1h],4; ret
+        let title = title(&[&[0xC6, 0x86, 0xC1, 0, 0, 0, 4, 0xC3], &[0x80, 0xB9, 0xC1, 0, 0, 0, 3, 0xC3], &[0xC6, 0x84, 0x24, 0xC1, 0, 0, 0, 4, 0xC3]]);
+        assert_eq!(member(&title, 0xC1, false).into_iter().collect::<Vec<_>>(), [(0x1000, vec!["0x1000 mov byte [rsi+0C1h],4".to_string()])]);
+        assert_eq!(member(&title, 0xC1, true).into_keys().collect::<Vec<_>>(), [0x1000, 0x1008]);
+        assert!(member(&title, 0xC2, true).is_empty());
+    }
+
+    #[test]
+    fn the_shortest_way_by_calls_is_found() {
+        let call = |at: u32, to: u32| [&[0xE8][..], &to.wrapping_sub(at + 5).to_le_bytes(), &[0xC3]].concat();
+        // The first names 5000h and calls the second, that the third, and the third the fourth; the fifth also names 5000h and calls nobody.
+        let names = |at: u32| [&[0x8B, 0x05][..], &0x5000u32.wrapping_sub(at + 6).to_le_bytes()].concat();
+        let first = [names(0x1000), call(0x1006, 0x100C)].concat();
+        let title = title(&[&first, &call(0x100C, 0x1012), &call(0x1012, 0x1018), &[0xC3], &names(0x1019)]);
+        assert_eq!(paths(&title, &[0x5000].into(), &[0x1018].into(), 6), [vec![0x1000, 0x100C, 0x1012, 0x1018]]);
+        assert!(paths(&title, &[0x5000].into(), &[0x1018].into(), 2).is_empty());
     }
 }
