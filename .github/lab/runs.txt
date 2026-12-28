@@ -1,2 +1,1 @@
-slit | name=after frames=24 truth=48
-gap | name=after frames=24 truth=48
+room | name=rests truth=64 ; name=all off=rests ; name=raw off=rests,light picture=raw

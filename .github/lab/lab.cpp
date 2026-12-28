@@ -15,7 +15,10 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <atomic>
 #include <map>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 #include "layout.h"
@@ -241,13 +244,26 @@ int main(int argc, char** argv)
     ID3D12RootSignature* root; MUST(dev->CreateRootSignature(0, first.data(), first.size(), IID_PPV_ARGS(&root)));
     std::map<string, ID3D12PipelineState*> states;
     u64 t0 = GetTickCount64();
+    std::mutex mine;
     auto program = [&](const char* n) {
-        vector<char> code = file(programs + "/" + n + ".dxil");
+        vector<char> code = file(programs + "/" + n + ".dxil"), had; string kept = programs + "/" + n + ".made";
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root; d.CS = {code.data(), code.size()};
-        doing = n; u64 b = GetTickCount64(); must(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&states[n])), n);
-        if (GetTickCount64() - b > 2000) printf("%s took %llu ms\n", n, GetTickCount64() - b);
+        if (FILE* f = fopen(kept.c_str(), "rb")) { fclose(f); had = file(kept); d.CachedPSO = {had.data(), had.size()}; }
+        doing = n; u64 b = GetTickCount64(); ID3D12PipelineState* made = nullptr;
+        HRESULT hr = dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&made));
+        if (FAILED(hr) && had.size()) { printf("%s: what was kept does not do, %08lx\n", n, (unsigned long)hr); d.CachedPSO = {}; hr = dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&made)); had.clear(); }
+        must(hr, n);
+        ID3DBlob* blob = nullptr; if (had.empty() && SUCCEEDED(made->GetCachedBlob(&blob)) && blob) { FILE* f = fopen(kept.c_str(), "wb"); fwrite(blob->GetBufferPointer(), 1, blob->GetBufferSize(), f); fclose(f); }
+        std::lock_guard<std::mutex> l(mine); states[n] = made;
+        if (GetTickCount64() - b > 2000) printf("%s took %.1f s, %zu bytes kept\n", n, (GetTickCount64() - b) / 1000.0, blob ? blob->GetBufferSize() : 0);
     };
-    for (const char* n : {"settings", "ready", "lent", "hints", "signs", "signsNear", "grid", "cellsFind", "cellsAim", "cellsSettle", "tally", "tallyMore", "starts", "aim", "shoot", "shade", "shadeHeavy", "leafSun", "goOn", "settle", "choose", "look", "mix", "evenFind", "even"}) program(n);
+    {
+        // (The long ones first, four at a time.)
+        static const char* names[] = {"goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore"};
+        std::atomic<size_t> next_ = 0; vector<std::thread> crew;
+        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) program(names[i]); });
+        for (auto& c : crew) c.join();
+    }
     printf("programs: %.1f s\n", (GetTickCount64() - t0) / 1000.0);
     D3D12_INDIRECT_ARGUMENT_DESC arg = {}; arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH; D3D12_COMMAND_SIGNATURE_DESC sd = {}; sd.ByteStride = 12; sd.NumArgumentDescs = 1; sd.pArgumentDescs = &arg;
     ID3D12CommandSignature* indirect; MUST(dev->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(&indirect)));
