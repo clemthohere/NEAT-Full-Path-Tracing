@@ -23,12 +23,13 @@ The title's x64 code runs as it is. The 84 functions of its engine that wrote pa
 ordinary Direct3D 12 calls. No console is imitated, and no shader is translated while you play: all of them are rebuilt once, before the first start.
 
 **Always Xbox Series X.** The title has settings for two consoles. NEAT runs it as on the Series X, with that console's 4K picture and graphics settings. This
-version's launcher still has a Series S in its list; that choice is already taken out for a coming version.
+version's launcher still has a Series S in its list, which is gone in the next one.
 
 ## NEAT next to the other builds
 
-**24 % more frames than the Hustler it began from.** Both drove the same route through the city on [the same PC](#measured), with the same save and the same
-settings file: 2560 x 1440 output, DLSS Performance, Ray Reconstruction and Reflex on, no frame generation, path tracing off.
+**24 % more frames than the Hustler it began from**, with the version before this one. Both drove the same route through the city on
+[the same PC](#measured), with the same save and the same settings file: 2560 x 1440 output, DLSS Performance, Ray Reconstruction and Reflex on, no frame
+generation, path tracing off.
 
 | 2560 x 1440 | fps | Median | p99 |
 | --- | ---: | ---: | ---: |
@@ -37,6 +38,9 @@ settings file: 2560 x 1440 output, DLSS Performance, Ray Reconstruction and Refl
 
 Hustler's picture had no direct sunlight in that run, so it had less to draw. It ran under a limit of 60 fps and reached 51 at best; NEAT ran under one of 120.
 Hustler was run once (26 December 2026), NEAT twice (27 December), both times with 52.3 fps.
+
+This version has not driven the route yet. Expect a little less from it with path tracing off: shadows for all lamps and calmer reflections take
+[more time](#measured).
 
 What else is different:
 
@@ -48,13 +52,14 @@ What else is different:
 | Reflex, on the route at 4K | NVIDIA's own wait: 35.4 fps without it, 31.3 with it | a wait of NEAT's: 34.7 fps without it, 35.0 with it |
 | Work on the card | every wait is for all that came before | a wait is only for what the engine names |
 | Moving objects that rays can hit | 384, or 1,024 at the highest ray tracing quality | 1,024 |
+| Lamps the title gives no shadow | shine through walls and pillars | throw shadows, except for cars' lamps |
 | Rain | off unless asked for | on, with wet ground and puddles |
 
 The Reflex numbers are single runs of test builds of 26 December. The first two still had Hustler's wait.
 
 **VIPT 0.3.4** had the path traced light first, and NEAT's comes from it. VIPT adds it to a compatibility layer, VODKA 0.9.2; NEAT has it in a native renderer.
 Since then NEAT has let the card find the holes in leaves and sort what the rays hit, and has made lamps shine through glass into the rooms behind. At normal, the
-light's passes took 10.5 ms a frame when they were first timed at 4K (`d6c9165`), and take 8.4 ms now (`e931eaa`).
+light's passes took 10.5 ms a frame when they were first timed at 4K (`d6c9165`), and 8.4 ms when they were last (`e931eaa`).
 
 **VODKA, Tequila and larp-more-better** are compatibility layers: they run the console's program and translate its graphics commands for the PC while it plays.
 NEAT has nothing to translate then. We know of no path traced light in them (VODKA 0.9.2, Tequila 0.7.2, larp-more-better 0.8.1).
@@ -78,44 +83,43 @@ the haze. DLSS Ray Reconstruction makes the finished picture from them.
 
 - **Five settings:** off, light, normal, high and max. Change them in the launcher or while you play, with **F10**.
 - **Few rays, much light:** light found once is used again, over frames and neighbouring pixels (ReSTIR) and from a cache of light by place.
-- **Every lamp throws a shadow.** Many small lamps of the title throw none without it.
-- **What it needs:** an RTX card, DLSS and Ray Reconstruction, which it turns on by itself. It takes 435 MiB of the card's memory, or 966 MiB when the title
-  draws more than 2.1 million pixels itself.
+- **Every lamp throws a shadow**, and its light comes through curtains.
+- **What it needs:** an RTX card, DLSS and Ray Reconstruction, which it turns on by itself. It takes 421 MiB of the card's memory, or 931 MiB when the title
+  draws more than 2.1 million pixels itself. The very first time it can take a minute until it is there, later about two seconds.
 
-What it costs is [measured below](#measured): 6.0 ms a frame at normal, at 4K with DLSS Performance on an RTX 5080 Laptop.
+What it costs is [measured below](#measured): 4.6 to 6.0 ms a frame at normal, at 4K with DLSS Performance on an RTX 5080 Laptop.
 
 ## The rest of the picture
 
 - **Shadows on raw rays.** Ray Reconstruction gets them without the console's blur passes in front, with or without path tracing.
 - **Leaves and fences with their real holes**, in shadows and reflections. RTX cards from the 40 series on test them in hardware (opacity micromaps).
 - **Reflections of the real scene.** Mirrors and windows show real trees four times as far away as the title does, and textures as sharp as the finished picture.
+- **Lamps stop at walls.** The title gives many of them no shadow, so that they shone through walls and pillars. Here they all throw one, except for cars' lamps.
+- **Calm walls and floors.** What rough surfaces mirror is made from the rays of the pixels around as well, so that they no longer sparkle.
 - **Weather that works.** Rain falls, wets the ground and leaves puddles.
 - **An even pace.** Pipelines are compiled before play and kept, so new places seldom stutter.
 
 DLSS, XeSS and FSR upscaling, NVIDIA Reflex, HDR, mouse and keyboard, and pads are there as well. Frame generation is optional, and none of the numbers below
-use it.
+use it. The launcher has every setting, a journal of how each session ran, and setups that can be shared as a short code.
 
 ## Measured
 
-RTX 5080 Laptop 16 GB, no frame generation. This version is `190e900` (27 December 2026). Medians and 99th percentiles are frame times.
+RTX 5080 Laptop 16 GB, no frame generation. This version is `72fd407` (28 December 2026). It was measured as `7ee86a1`, whose renderer is the same.
 
-| Path tracing off | fps | Median | p99 | Version |
-| --- | ---: | ---: | ---: | --- |
-| Busy street at noon, 4K output, DLSS Performance | 35.6 | 27.3 ms | 33.8 ms | `190e900` |
-| Route through the city, 2560 x 1440 output | 52.3 | 19.0 ms | 24.2 ms | `190e900` |
+| 4K output, DLSS Performance | Path tracing off | Path tracing at normal | Cost |
+| --- | ---: | ---: | ---: |
+| Street at noon, standing, the world stopped | 33.7 fps, 29.6 ms | 29.2 fps, 34.2 ms | 4.6 ms |
+| The same street at 72 km/h, noon | 33.2 fps, 29.9 ms | 27.8 fps, 35.5 ms | 5.6 ms |
+| The same street at 72 km/h, wet night | 31.0 fps, 32.2 ms | 26.1 fps, 38.2 ms | 6.0 ms |
 
-On the route, 7 of 8,913 frames took more than one and a half times the median, the longest 62 ms.
+Times are medians, and the street has no traffic. In every five seconds of the drives, 99 of 100 frames took 39.7 ms or less with path tracing off, and 49.5 ms or less
+with it. The other settings were last measured on an older version (`8ac9081`), standing in that street: light costs 4.8 ms and high 8.4 ms.
 
-What path tracing costs, in the same street at 4K with DLSS Performance, with the world stopped. Not every setting was measured again after the last changes,
-so each cost is against "off" of the same version: `e931eaa` is a test build shortly before this version, `8ac9081` the version before.
+With path tracing off, this version takes 1.9 ms a frame more there than a build shortly before the last one (27.7 ms, `e931eaa`). The calmer reflections alone took
+1.1 ms in a room and 1.5 ms on a wet street, at 4K.
 
-| Path tracing | fps | Median | Cost | Version |
-| --- | ---: | ---: | ---: | --- |
-| off | 36.0 | 27.7 ms | | `e931eaa` |
-| normal | 29.7 | 33.7 ms | 6.0 ms | `e931eaa` |
-| off | 35.3 | 28.3 ms | | `8ac9081` |
-| light | 30.2 | 33.1 ms | 4.8 ms | `8ac9081` |
-| high | 27.2 | 36.7 ms | 8.4 ms | `8ac9081` |
+The route through the city at 2560 x 1440 output was last driven by the version before (`190e900`), with path tracing off: 52.3 fps, a median of 19.0 ms and a p99 of
+24.2 ms. 7 of 8,913 frames took more than one and a half times the median, the longest 62 ms.
 
 ## What you need
 
@@ -149,23 +153,30 @@ In the game, **F10** opens the settings (path tracing among them), **F9** shows 
 
 With path tracing off:
 
-- At night, single red dots can show on wet ground.
-- Small lamps can shine through walls and pillars, because the title gives them no shadow.
-- Smooth walls indoors can show white specks for some seconds.
+- At night, single red dots can show on wet ground, most of all at 4K.
+- Chrome seen from near, like a tap, can have small black streaks.
 
-Fixes for these three are on `hustler-next`, and not yet tested in the game.
+With path tracing on:
+
+- In a storm, puddles mirror too much light. In fog, what is mirrored is too dark by day and too bright at night.
+- Turning it on or off stops the picture for about a second.
 
 With and without path tracing:
 
-- A room that is entered for the first time can stop the picture once, for up to 0.3 seconds, while a pipeline is compiled that was not on the list.
+- In rain at night, a red sign far away can flicker.
+- A room that is entered for the first time can stop the picture once, while pipelines are compiled that were not on the list. It was up to 0.3 seconds in the version
+  before, and should be shorter now, but that was not measured again.
 - HDR has not been checked on an HDR screen.
+
+Lamps that shone through walls and white specks on walls indoors are mended in this version. For the chrome, the puddles and the fog, the next version has mends that
+are still being tested.
 
 ## Branches
 
 | Branch | |
 | --- | --- |
 | `hustler` | this version: Hustler with path tracing, tested in the game |
-| `hustler-next` | what the next version will be, still being tested |
+| `hustler-13` | the next version, still being tested |
 | `multithread` | the older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
 How it works inside: [the renderer](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/docs/PC_RENDER.md), [path tracing](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/docs/PC_RENDER.md#path-traced-light), [the system side](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/docs/PC_SYSTEM.md),
