@@ -25,7 +25,7 @@
 //! the old renderer's own no-hit path, which still evaluates. Theirs also
 //! computes the reflected thing's own motion from the trace's hit words;
 //! here as there those words are not bound, so that term is none.
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Once, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -47,15 +47,22 @@ const GROUP: u32 = 8;
 const HEAPS: usize = 16;
 /// Views in a heap: the eighteen inputs (the three guides, the hit snapshot, the depth, the motion
 /// vectors, the water and glass layers with their rays, the picture, what the haze lets through, what the reflections' rays brought, what they went by and what glows),
-/// then the seven outputs, and last the two textures of [`Outputs::blocks`].
-const VIEWS: u32 = 27;
+/// then the seven outputs, and last the two textures of [`Outputs::blocks`] and [`Outputs::glow`].
+const VIEWS: u32 = 28;
 const BLOCKS: usize = 25;
 const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_UINT];
+const GLOW_FORMAT: DXGI_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
+/// What glows is remembered for a round of the picture's shifts and so many pictures more, and at the most for as many as a byte counts.
+const GLOW_BEYOND: u32 = 2;
+/// The bit of the shader's `glow_stays` for what was remembered of another view.
+const GLOW_ANEW: u32 = 1 << 8;
+/// So many of the engine's pictures without this pass, and what it remembers is of another view.
+const GLOW_GAP: u64 = 4;
 /// The inputs among them, and the words of the shader's constants.
 const INPUTS: usize = 18;
 /// Which of them is a volume.
 const HAZE: usize = 14;
-const WORDS: usize = 46;
+const WORDS: usize = 47;
 /// Sets of outputs kept, per render size: the current size and the one
 /// before it ([`Kept`]).
 const KEPT_SIZES: usize = 2;
@@ -277,10 +284,12 @@ const NORMALS: u32 = 1 << 6;
 const ROUGHNESS: u32 = 1 << 7;
 /// What glows: its paint is told of as any other's then.
 pub(crate) const GLOW: u32 = 1 << 8;
+/// All that is known of the surfaces around what glows.
+const BESIDE: u32 = 1 << 9;
 
 /// The shader's words for these: `LAYER_NO_GUIDES` and those behind it.
 fn not_told() -> u32 {
-    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
+    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS, BESIDE].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
 }
 static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
 
@@ -289,7 +298,7 @@ pub(crate) fn left_out(what: u32) -> bool {
 }
 
 /// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers`, `glow` and `guides`, or of the last only `albedo`, `specular`,
-/// `normals` or `roughness`, with commas.
+/// `normals` or `roughness`, or all of them around what glows (`beside`), with commas.
 pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
     let mut without = 0;
     for word in value.split(',').map(str::trim) {
@@ -300,11 +309,12 @@ pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
             "layers" => LAYERS,
             "glow" => GLOW,
             "guides" => GUIDES,
+            "beside" => BESIDE,
             "albedo" => ALBEDO,
             "specular" => SPECULAR,
             "normals" => NORMALS,
             "roughness" => ROUGHNESS,
-            _ => return Err("it is all, or what is kept back: distances, motion, layers, glow, guides, albedo, specular, normals, roughness, with commas between".into()),
+            _ => return Err("it is all, or what is kept back: distances, motion, layers, glow, beside, guides, albedo, specular, normals, roughness, with commas between".into()),
         };
     }
     LEFT_OUT.store(without, Relaxed);
@@ -345,7 +355,7 @@ pub(crate) fn prepare_paths(size: Size) {
         return;
     }
     let make = move || {
-        let _ = OF_PATHS[n].set(make(&paths_source(size), PATHS_ENTRIES[n], true));
+        let _ = OF_PATHS[n].set(make(None, &paths_source(size), PATHS_ENTRIES[n], true));
     };
     if std::thread::Builder::new().name("pc-rr-decode".into()).spawn(make).is_err() {
         let _ = OF_PATHS[n].set(None);
@@ -366,7 +376,7 @@ pub(super) fn ahead() -> Vec<Ours> {
             // (Windows' compiler takes 8 to 10 seconds.)
             work: if lacks { 10_000 } else { 1000 },
             lacks,
-            make: Box::new(move || make(&source, entry, paths).map(drop).ok_or_else(|| "it was not made".into())),
+            make: Box::new(move || make(None, &source, entry, paths).map(drop).ok_or_else(|| "it was not made".into())),
         })
     })
     .collect()
@@ -407,7 +417,7 @@ fn pass() -> Option<&'static Pass> {
     }
     if !STARTED.swap(true, Relaxed) {
         let spawned = std::thread::Builder::new().name("pc-rr-decode".into()).spawn(|| {
-            let _ = MADE.set(make(SOURCE, ENTRY, false));
+            let _ = MADE.set(make(None, SOURCE, ENTRY, false));
             // The one for path traced light as well, so that nobody waits for it who turns that on.
             if super::card::is_nvidias() {
                 prepare_paths(super::paths::picture().and_then(Size::for_picture).unwrap_or(Size::Usual));
@@ -536,8 +546,9 @@ fn root_bytes(paths: bool) -> Result<Vec<u8>, String> {
     }
 }
 
-fn make(source: &str, entry: &'static str, paths: bool) -> Option<Pass> {
-    let device = super::card::get()?.device.clone();
+/// On the game's device, or for a test on one of its own.
+fn make(device: Option<&ID3D12Device>, source: &str, entry: &'static str, paths: bool) -> Option<Pass> {
+    let device = device.or_else(|| Some(&super::card::get()?.device))?.clone();
     let codes = match hlsl::compile(source, entry, TARGET).and_then(|code| Ok([code, hlsl::compile(SOURCE, BLOCKS_ENTRY, TARGET)?])) {
         Ok(codes) => codes,
         Err(why) => {
@@ -586,6 +597,11 @@ pub(crate) struct Outputs {
     /// What the reflections' rays brought to blocks of 4 x 4 and of 8 x 8 pixels side by side, and where those are (`keep_block` in the shader). Only
     /// this pass writes and reads them: they stay in unordered access for good.
     blocks: [ID3D12Resource; 2],
+    /// Where something narrow glowed in the last pictures (`glow_kept` in the shader). What was told there is in the outputs themselves until the next picture. In
+    /// unordered access for good, too; path traced light has no use for it.
+    glow: ID3D12Resource,
+    /// The engine's picture this pass was last recorded for.
+    last: AtomicU64,
 }
 
 // SAFETY: D3D12 objects are free-threaded.
@@ -659,6 +675,8 @@ pub(crate) fn outputs_for(device: &ID3D12Device, size: [u32; 2], paths: bool) ->
             texture(device, blocks, BLOCKS_FORMATS[0], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
             texture(device, blocks, BLOCKS_FORMATS[1], D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
         ],
+        glow: texture(device, if paths { [1, 1] } else { size }, GLOW_FORMAT, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS)?,
+        last: AtomicU64::new(0),
     });
     tracing::info!(size = format_args!("{}x{}", size[0], size[1]), "DLSS Ray Reconstruction: decoded guide textures made");
     Ok(OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).keep(kind, outs, now))
@@ -788,11 +806,16 @@ unsafe fn wait_for_blocks(list: &ID3D12GraphicsCommandList7) {
     unsafe { list.Barrier(&[group]) };
 }
 
+/// The shader's `glow_stays`.
+fn glow_stays(round: u32, anew: bool) -> u32 {
+    round.saturating_add(GLOW_BEYOND).min(255) | if anew { GLOW_ANEW } else { 0 }
+}
+
 /// Records the decode dispatch on `list`: the three guides bound, `depth`
 /// (where the shader reads it as a float) bound or a null view, and what
 /// [`extra`] has of the reflections (see the module's), with `colour` the
 /// picture to sanitise and `spec_mv` the specular motion vectors' words
-/// ([`super::rrhit::spec_mv_words`]). `paths`: the light is path traced, and `outputs` are of that kind. The caller has the inputs in shader
+/// ([`super::rrhit::spec_mv_words`]). `round`: after so many pictures their shifts begin again; `anew`: the view is another one than in the last. `paths`: the light is path traced, and `outputs` are of that kind. The caller has the inputs in shader
 /// resource and the outputs in unordered access, and puts the outputs in
 /// shader resource after ([`super::dlss::run`]'s turns); this leaves the
 /// list's heaps, root signature and pipeline changed, as the caller resets
@@ -807,6 +830,8 @@ pub(crate) fn record(
     extra: Extra<'_>,
     colour: Input<'_>,
     spec_mv: Option<[f32; 16]>,
+    round: u32,
+    anew: bool,
     planes: [f32; 2],
     depth_inverted: bool,
     camera: &[[[f32; 4]; 4]; 2],
@@ -865,6 +890,9 @@ pub(crate) fn record(
     words[43] = near_now();
     words[44] = quickness().unwrap_or(0.0).to_bits();
     words[45] = super::clear_air::least();
+    let now = super::frames::now();
+    let gap = now.saturating_sub(outputs.last.swap(now, Relaxed));
+    words[46] = glow_stays(round, anew || gap > GLOW_GAP);
     say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
@@ -928,7 +956,7 @@ pub(crate) fn record(
             (&outputs.colour, DXGI_FORMAT_R16G16B16A16_FLOAT),
             (&outputs.quick, quick_format(of_paths)),
         ];
-        let blocks = outputs.blocks.iter().zip(BLOCKS_FORMATS);
+        let blocks = outputs.blocks.iter().zip(BLOCKS_FORMATS).chain([(&outputs.glow, GLOW_FORMAT)]);
         for (i, (out, format)) in outs.iter().copied().enumerate().chain(blocks.enumerate().map(|(i, b)| (BLOCKS - INPUTS + i, b))) {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
@@ -946,9 +974,9 @@ pub(crate) fn record(
         if let Some((guides, ..)) = &paths {
             list.SetComputeRootUnorderedAccessView(2, guides.world.va);
         }
+        // (The last picture may still read and write what stays from one to the next.)
+        wait_for_blocks(list);
         if calms {
-            // (The last picture may still read them.)
-            wait_for_blocks(list);
             list.SetPipelineState(&pass.blocks);
             list.Dispatch(size[0].div_ceil(8 * GROUP), size[1].div_ceil(8 * GROUP), 1);
             wait_for_blocks(list);
@@ -961,7 +989,192 @@ pub(crate) fn record(
 
 #[cfg(test)]
 mod tests {
+    use super::super::dlss::{turn, uav_turn};
+    use super::super::testgpu::{Gpu, committed};
     use super::*;
+
+    /// Held by who goes by what a scene keeps from Ray Reconstruction, and by who sets it.
+    static TOLD: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn what_glows_is_remembered_for_a_round_of_shifts() {
+        assert_eq!([(32, false), (32, true), (72, false), (400, false), (u32::MAX, true)].map(|(round, anew)| glow_stays(round, anew)), [34, 0x122, 74, 255, 0x1ff]);
+    }
+
+    /// A side of the drawn sign's picture, and after so many of them the shifts begin again.
+    const SIDE: usize = 64;
+    const ROUND: usize = 32;
+
+    /// A number as the card has it in sixteen bits (none so small that it lacks the leading one).
+    fn half(bits: u16) -> f32 {
+        let size = if bits & 0x7c00 == 0 { 0.0 } else { f32::from_bits(((u32::from(bits) & 0x7fff) << 13) + ((127 - 15) << 23)) };
+        if bits >> 15 == 0 { size } else { -size }
+    }
+
+    fn halton(mut i: usize, base: usize) -> f32 {
+        let (mut f, mut r) = (1.0, 0.0);
+        while i > 0 {
+            f /= base as f32;
+            r += f * (i % base) as f32;
+            i /= base;
+        }
+        r
+    }
+
+    /// Whether the pixel is of a letter in picture `n`: four pieces one below another, less than half a pixel wide.
+    fn of_a_letter(n: usize, x: usize, y: usize) -> bool {
+        let [x, y] = [(x, 2), (y, 3)].map(|(at, base)| at as f32 + halton(n % ROUND + 1, base));
+        [(8.0, 26.0, 34.2), (29.0, 32.0, 33.0), (35.0, 38.0, 33.4), (42.0, 46.0, 33.0)]
+            .iter()
+            .any(|&(top, end, middle)| y > top && y < end && (x - middle - 0.02 * (y - top)).abs() < 0.225)
+    }
+
+    /// The far red sign: a house far behind it, the sky over that, the sign's grey body, and letters thinner than a pixel, of which each picture has other
+    /// parts. By the inputs of the pass: albedo with the kind, normals, specular, depth, the picture, what glows. `lit`: whether the letters shine.
+    fn sign(n: usize, lit: bool) -> [Vec<u8>; 6] {
+        let mut all = [const { Vec::new() }; 6];
+        for i in 0..SIDE * SIDE {
+            let [x, y] = [i % SIDE, i / SIDE];
+            let (letter, body, sky) = (of_a_letter(n, x, y), (30..36).contains(&x) && (4..56).contains(&y), y < 2);
+            // (0.15 m away is nearest: the sign is 60 m away, the house 300.)
+            let (paint, normal, shine, depth, light, glow): ([u8; 4], [u8; 4], [u8; 4], f32, [u16; 4], [u8; 4]) = if letter {
+                // (0.09 of red, or next to nothing.)
+                ([153, 5, 5, 4], [153, 204, 128, 128], [26, 26, 26, 0], 0.15 / 59.95, if lit { [0x2dc3, 0x1000, 0x1000, 0] } else { [0x1000; 4] }, [255, 5, 5, if lit { 128 } else { 0 }])
+            } else if body {
+                ([8, 8, 9, 5], [153, 204, 128, 128], [51, 51, 51, 0], 0.15 / 60.0, [0x1600; 4], [0; 4])
+            } else if sky {
+                ([0; 4], [0; 4], [0; 4], 0.0, [0x1000; 4], [0; 4])
+            } else {
+                ([158, 153, 140, 0], [51, 77, 128, 128], [51, 51, 51, 0], 0.15 / 300.0, [0x1800; 4], [0; 4])
+            };
+            let light: Vec<u8> = light.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let of = [&paint[..], &normal[..], &shine[..], &depth.to_le_bytes()[..], &light[..], &glow[..]];
+            all.iter_mut().zip(of).for_each(|(to, bytes)| to.extend_from_slice(bytes));
+        }
+        all
+    }
+
+    /// Copies between a texture of [`SIDE`] and a buffer whose rows are 256 bytes apart, or 512 for texels of eight.
+    fn copy(gpu: &Gpu, image: &ID3D12Resource, format: DXGI_FORMAT, buffer: &ID3D12Resource, texel: usize, up: bool) {
+        let place = |r: &ID3D12Resource, kind, what| D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a borrowed pointer nobody releases.
+            pResource: unsafe { std::mem::transmute_copy(r) },
+            Type: kind,
+            Anonymous: what,
+        };
+        let side = SIDE as u32;
+        let rows = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+            Offset: 0,
+            Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: side, Height: side, Depth: 1, RowPitch: pitch(texel) as u32 },
+        };
+        let image = place(image, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 });
+        let buffer = place(buffer, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: rows });
+        let (to, from) = if up { (&image, &buffer) } else { (&buffer, &image) };
+        // SAFETY: rows inside the buffer, a copy of all of them; both are there until it has run.
+        gpu.run(|l| unsafe { l.CopyTextureRegion(to, 0, 0, 0, from, None) });
+    }
+
+    fn pitch(texel: usize) -> usize {
+        (SIDE * texel).next_multiple_of(256)
+    }
+
+    fn put(gpu: &Gpu, into: &ID3D12Resource, format: DXGI_FORMAT, bytes: &[u8]) {
+        let texel = bytes.len() / (SIDE * SIDE);
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_UPLOAD, (pitch(texel) * SIDE) as u64, D3D12_RESOURCE_FLAG_NONE);
+        // SAFETY: rows inside the buffer, written before the card reads them.
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            buffer.Map(0, None, Some(&mut p)).unwrap();
+            for (y, row) in bytes.chunks(SIDE * texel).enumerate() {
+                std::ptr::copy_nonoverlapping(row.as_ptr(), p.cast::<u8>().add(y * pitch(texel)), row.len());
+            }
+        }
+        copy(gpu, into, format, &buffer, texel, true);
+    }
+
+    /// The numbers of `each` channels a pixel.
+    fn read(gpu: &Gpu, from: &ID3D12Resource, format: DXGI_FORMAT, each: usize) -> Vec<f32> {
+        let bytes = pitch(2 * each) * SIDE;
+        let buffer = committed(&gpu.device, D3D12_HEAP_TYPE_READBACK, bytes as u64, D3D12_RESOURCE_FLAG_NONE);
+        copy(gpu, from, format, &buffer, 2 * each, false);
+        // SAFETY: the copy has run; read inside the buffer.
+        unsafe {
+            let mut p = std::ptr::null_mut();
+            buffer.Map(0, None, Some(&mut p)).unwrap();
+            let rows = std::slice::from_raw_parts(p.cast::<u8>(), bytes).chunks(pitch(2 * each));
+            rows.flat_map(|row| row[..2 * each * SIDE].chunks(2).map(|v| half(u16::from_le_bytes([v[0], v[1]])))).collect()
+        }
+    }
+
+    /// The far red sign broke up again in some spells: its letters are thinner than a pixel, and each picture that missed one told of the place as it is.
+    #[test]
+    fn letters_thinner_than_a_pixel_are_held_through_every_shift_and_let_go_when_they_go_out() {
+        let Some(gpu) = Gpu::get() else { return };
+        let _alone = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(_) = MADE.get_or_init(|| make(Some(&gpu.device), SOURCE, ENTRY, false)) else { panic!("the pass was not made") };
+        const FORMATS: [DXGI_FORMAT; 6] =
+            [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM];
+        let size = [SIDE as u32; 2];
+        let made = |format| texture(&gpu.device, size, format, D3D12_BARRIER_LAYOUT_COMMON).unwrap_or_else(|e| panic!("{}", e.why()));
+        let inputs = FORMATS.map(made);
+        // (Nothing moves, and the reflections' rays bring nothing: new textures are nought.)
+        let nothing = made(DXGI_FORMAT_R16G16B16A16_FLOAT);
+        let outputs = outputs_for(&gpu.device, size, false).unwrap_or_else(|e| panic!("{}", e.why()));
+        let input = |i: usize| Input { resource: &inputs[i], format: FORMATS[i].0 as u32 };
+        let still = Input { resource: &nothing, format: DXGI_FORMAT_R16G16B16A16_FLOAT.0 as u32 };
+        let extra = Extra {
+            hit: Some(still), hit_size: size, mirror: true, light: Some(still), films: None, glow: Some(input(5)), vectors: Some(still), water: None, water_rays: None, glass: None,
+            glass_rays: None, bias: 0.0, haze: None,
+        };
+        let camera = [
+            [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0; 4]],
+            [[1.2, 0.0, 0.0, 0.0], [0.0, 1.2, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0; 4]],
+        ];
+        // How quickly the denoiser is to follow the picture, a pixel each, and the paint it is told of.
+        let picture = |n: usize, lit: bool, anew: bool| -> [Vec<f32>; 2] {
+            for ((into, format), bytes) in inputs.iter().zip(FORMATS).zip(sign(n, lit)) {
+                put(&gpu, into, format, &bytes);
+            }
+            gpu.run(|list| {
+                let turns = |there: bool| {
+                    let all = [&outputs.albedo, &outputs.normal_roughness, &outputs.specular, &outputs.hit_distance, &outputs.specular_mv, &outputs.colour, &outputs.quick];
+                    turn(list, &all.map(|r| uav_turn(r.as_raw(), there)));
+                };
+                turns(true);
+                let depth = Some((&inputs[3], FORMATS[3].0 as u32));
+                record(list, &gpu.device, [input(0), input(1), input(2)], &outputs, depth, extra, input(4), None, ROUND as u32, anew, [10000.0, 0.15], true, &camera, None).unwrap();
+                turns(false);
+            });
+            [read(&gpu, &outputs.quick, DXGI_FORMAT_R16_FLOAT, 1), read(&gpu, &outputs.albedo, DXGI_FORMAT_R16G16B16A16_FLOAT, 4)]
+        };
+        let ever: Vec<usize> = (0..SIDE * SIDE).filter(|i| (0..ROUND).any(|n| of_a_letter(n, i % SIDE, i / SIDE))).collect();
+        let rarely = ever.iter().filter(|&&i| (0..ROUND).filter(|&n| of_a_letter(n, i % SIDE, i / SIDE)).count() < ROUND / 4);
+        assert!(ever.len() > 20 && rarely.count() > 5);
+        // For a round it gets to know them; from then on nothing changes where they are, whether a picture has them or not.
+        let mut last: Option<Vec<f32>> = None;
+        for n in 0..5 * ROUND / 2 {
+            let [quick, paint] = picture(n, true, n == 0);
+            assert!(quick.iter().chain(&paint).all(|v| v.is_finite()));
+            if n > ROUND {
+                let follows: Vec<_> = ever.iter().filter(|&&i| quick[i] > -0.99).map(|i| (i % SIDE, i / SIDE, quick[*i])).collect();
+                assert!(follows.is_empty(), "picture {n}: the denoiser is to follow the picture at {follows:?}");
+            }
+            if let Some(last) = last.filter(|_| n > 3 * ROUND / 2) {
+                let jumps = ever.iter().flat_map(|&i| 4 * i..4 * i + 3).map(|c| (paint[c] - last[c]).abs()).fold(0.0, f32::max);
+                assert!(jumps < 0.01, "picture {n}: what is told of the place jumps by {jumps}");
+            }
+            assert!(quick[SIDE * SIDE - 1] == 0.0, "nothing glows in the corner");
+            last = Some(paint);
+        }
+        // Out: most is let go with the first picture that has a dark letter there, and the last of it a round later. And of another view nothing is
+        // remembered from its first picture on.
+        let held = |[quick, _]: &[Vec<f32>; 2]| quick.iter().filter(|&&q| q != 0.0).count();
+        let whole = held(&picture(5 * ROUND / 2, true, false));
+        let out: Vec<usize> = (0..ROUND + 3).map(|n| held(&picture(5 * ROUND / 2 + 1 + n, false, false))).collect();
+        assert!(out[7] < whole / 4 && out[ROUND + 2] == 0, "{out:?} of {whole}");
+        picture(0, true, false);
+        assert!(picture(1, false, true)[0].iter().all(|&q| q == 0.0));
+    }
 
     #[test]
     fn textures_stay_until_the_card_is_through_and_those_used_last_for_good() {
@@ -1031,6 +1244,7 @@ mod tests {
 
     #[test]
     fn a_scene_says_what_ray_reconstruction_is_told() {
+        let _alone = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
         assert!(quickness().is_none() && !left_out(!0));
         assert!(try_quickness("-0.5").is_ok() && quickness() == Some(-0.5));
         assert!(["", "2", "nan", "on"].iter().all(|v| try_quickness(v).is_err()) && quickness() == Some(-0.5));
@@ -1038,6 +1252,7 @@ mod tests {
         assert!(try_inputs("motion, layers").is_ok() && left_out(MOTION) && left_out(LAYERS) && !left_out(DISTANCES | GUIDES));
         assert!(try_inputs("albedo,roughness").is_ok() && not_told() == 0x240 && try_inputs("guides").is_ok() && not_told() == 32);
         assert!(try_inputs("glow").is_ok() && not_told() == 0 && left_out(GLOW));
+        assert!(try_inputs("beside").is_ok() && not_told() == 1024 && !left_out(GLOW));
         assert!(try_inputs("some").is_err() && try_inputs("all").is_ok() && !left_out(!0));
     }
 

@@ -1827,6 +1827,8 @@ fn rr_dispatches(
         extra,
         colour,
         spec_mv,
+        jitter_phase_count(input.render[0], input.upscale[0]).unsigned_abs(),
+        input.reset,
         input.planes,
         input.flags & FFX_DEPTH_INVERTED != 0,
         camera,

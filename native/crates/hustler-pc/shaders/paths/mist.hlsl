@@ -158,7 +158,7 @@ float3 glowsIn(float3 p, float3 view, float g)
     uint level, what;
     gRays++;
     // (Its shape lies in its box, or nearly.)
-    Hit h = beyond(p, way, 0.0, length(o.to) + spotSize(length(s.to), level));
+    Hit h = beyond(p, way, 0.0, length(o.to) + spotSize(length(s.to), false, level));
     if (h.kind == 0u || (spotHit(h) & 0x7fffu) != (s.which & 0x7fffu)) return 0.0;
     albedo(h, 0.004 + 0.05 * h.t, what);
     // How likely this way was: that this spot was among the 64, that it was taken of them, and this way of all to it.

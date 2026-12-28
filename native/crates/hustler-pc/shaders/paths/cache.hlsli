@@ -11,6 +11,11 @@
 #define CELL_OLD 7.0    // and no more than so many are remembered
 #define FACING_SOFT 0.25  // how much a way it faces is blurred where it is asked
 #define NO_CELL 0xffffffffu
+// By day a room has what light comes in, and out there is a thousand times as much. A cell in a window's frame, on a sill, by a crack over a door lies half in here and
+// half out there, and one answer for both is a lamp in the dark: behind the curtain of a bath there was three to five times the light there is. So who asks from a
+// place that has little of the day has cells of its own ("innerBy"): what these know is what the ways from in there meet. 1: that is so; 2: it is not; 0: nobody knows.
+static uint gInner = 0u;
+static bool gOtherSide = false; // of something thin: it has cells of its own, for a wall as thin as a cell has the light of the next room there; "cellsAim" looks for where that is
 float cellSize(float away, out uint level)
 {
     level = uint(clamp(ceil(log2(max(away, 1e-3) / CELL_NEAR)), 0.0, 15.0));
@@ -30,7 +35,7 @@ uint facing(float3 n)
 uint2 cellKey(float3 p, float3 n, float size, uint level)
 {
     int3 c = int3(floor((p + n * (0.13 * size)) / size));
-    uint side = level | facing(n) << 4;
+    uint side = level | facing(n) << 4 | (gInner == 1u ? 1024u : 0u) | (gOtherSide ? 2048u : 0u);
     uint h = hash32(uint(c.x) ^ hash32(uint(c.y) ^ hash32(uint(c.z) ^ hash32(side + 0x51ed270bu))));
     uint check = hash32(h ^ (uint(c.x) * 0x9e3779b1u + uint(c.y) * 0x85ebca77u + uint(c.z) * 0xc2b2ae3du + side)) | 1u;
     return uint2(check, h & (CELLS - 8u));
@@ -97,17 +102,22 @@ Lit cellLight(uint cell)
     if (!all(isfinite(l.all))) l.known = false;
     return l;
 }
-// The light on a place (from the camera) as the cache has it. The first to ask
-// in a frame leaves the place behind, for the light the cell gets next.
+// The light on a place (from the camera) as the cache has it. Who asks leaves the place behind, for the light the cell gets next: one place each time, and
+// what a cell says is the mean of them. A cell on a ledge, a frame or a balcony lies half in the sun, so it matters whose places they are. The first to ask in a frame
+// chose, and those were always the rays of other cells, which come first in the row: they see far more of what lies in the sun than the picture's do, and the shade in a
+// street had up to twice the light it has. So the picture's own come before them: each of its rays has one chance in four, and the last one counts.
+static bool gCoarse = false; // the way has bounced before, or comes from a cell
 Lit lightOn(float3 p, float3 n, float size, uint level)
 {
     float3 at = p + gCam.position, t, k;
     uint own = cellAt(at, n, size, level, true);
-    if (own != NO_CELL && world.Load(OFF_ASKED + own * 4u) != gTick)
+    if (own != NO_CELL)
     {
-        uint old;
-        world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old);
-        if (old != gTick) world.Store4(OFF_PLACE + own * 16u, uint4(asuint(at), packNormal(n)));
+        uint old = world.Load(OFF_ASKED + own * 4u), dice = hash32((gSeed + gDimension) ^ gTick * 0x9e3779b9u);
+        bool first = false;
+        if (old != gTick) { world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old); first = old != gTick; }
+        // (A cell that was not asked in the last frame may be another one's there: whoever is the first has to say where it is.)
+        if (gCoarse ? first && (gTick - old > 1u || !(dice & 7u)) : first || !(dice & 3u)) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), (asuint(at.z) & ~1u) | (gCoarse ? 0u : 1u), packNormal(n)));
     }
     // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
     // floors are never near that.)

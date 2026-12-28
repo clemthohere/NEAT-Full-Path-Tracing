@@ -36,6 +36,7 @@ cbuffer Constants : register(b0)
     float near_mirrors;         // up to so many metres away what smooth things mirror gets its light from the picture (with_near_light), 0: not
     float quickness;            // without PATHS: how quickly the denoiser is to follow the picture, -1 to 1 (quick_out)
     float haze_least;           // so much of a surface the guides tell of at the least, however thick the haze is (told_through)
+    uint glow_stays;            // without PATHS: for how many pictures what glows is remembered (kept_beside), with bit 8 what is remembered is of another view
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
@@ -46,6 +47,7 @@ cbuffer Constants : register(b0)
 #define LAYER_NO_SPECULAR 128u
 #define LAYER_NO_NORMALS 256u
 #define LAYER_NO_ROUGHNESS 512u
+#define LAYER_NO_BESIDE 1024u // around what glows (kept_beside) nothing is told of the surfaces
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -89,6 +91,8 @@ RWTexture2D<float> quick_out : register(u6);
 // What the reflections' rays brought to blocks of pixels (larp_rr_blocks), for calm_mirrored.
 RWTexture2D<float4> blocks_light : register(u8);
 RWTexture2D<uint2> blocks_place : register(u9);
+// What stays of the last picture around what glows (kept_beside): Beside's held and share, and for how many more pictures.
+RWTexture2D<float4> glow_kept : register(u10);
 
 #ifdef PATHS
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
@@ -1574,14 +1578,21 @@ struct Beside
     float3 specular;
     float3 normal;
     float rough;
+    bool near;  // something glows there now
+    bool off;   // or could, but does not
 };
+
+bool can_glow(int2 q)
+{
+    return (uint(albedo_in.Load(int3(q, 0)).a * 255.0 + 0.5) & 31u) == GLOW_KIND;
+}
 
 bool glows(int2 q)
 {
     float4 g = glow_in.Load(int3(q, 0));
     bool on = g.a * most_of(g.rgb) > GLOW_LEAST;
     [branch] if (on)
-        on = (uint(albedo_in.Load(int3(q, 0)).a * 255.0 + 0.5) & 31u) == GLOW_KIND;
+        on = can_glow(q);
     return on;
 }
 
@@ -1611,14 +1622,14 @@ bool may_glow(int2 at)
     return may;
 }
 
-Beside beside_a_glow(int2 at, float3 ray)
+// `kept`: something glowed there a moment ago, and the mean is wanted all the same.
+Beside beside_a_glow(int2 at, float3 ray, bool kept)
 {
     Beside b = (Beside)0;
-    if (!may_glow(at))
-        return b;
+    bool may = may_glow(at);
     float nearest = 1e3, seen = 0.0, paint = 0.0;
     int x, y;
-    [loop] for (y = -GLOW_HELD; y <= GLOW_HELD; ++y)
+    [loop] for (y = -GLOW_HELD; y <= GLOW_HELD && may; ++y)
     {
         [loop] for (x = -GLOW_HELD; x <= GLOW_HELD; ++x)
         {
@@ -1632,7 +1643,8 @@ Beside beside_a_glow(int2 at, float3 ray)
             }
         }
     }
-    [branch] if (nearest < 100.0)
+    b.near = nearest < 100.0;
+    [branch] if (b.near || kept)
     {
         float weights = 0.0, solid = 0.0, light = 0.0;
         [loop] for (y = -GLOW_MEAN; y <= GLOW_MEAN; ++y)
@@ -1644,6 +1656,7 @@ Beside beside_a_glow(int2 at, float3 ray)
                 {
                     float w = exp(-float(x * x + y * y) / GLOW_SOFT), z = linear_depth(depth_in.Load(int3(q, 0)));
                     weights += w;
+                    b.off = b.off || can_glow(q);
                     [branch] if (z > 0.0)
                     {
                         float3 through = told_through(let_through(uint2(q), z)), s = specular_in.Load(int3(q, 0)).rgb;
@@ -1665,7 +1678,7 @@ Beside beside_a_glow(int2 at, float3 ray)
         [branch] if (weights > 0.0)
         {
             float painted = solid > 0.0 ? light / solid * paint : 0.0;
-            b.held = saturate(2.0 - 2.0 * painted / max(seen, 1e-6));
+            b.held = b.near ? saturate(2.0 - 2.0 * painted / max(seen, 1e-6)) : 0.0;
             b.share = b.held * (nearest < float(GLOW_AROUND) ? 1.0 : nearest > float(GLOW_AROUND) ? 0.0 : GLOW_RIM);
             b.albedo /= weights;
             b.specular /= weights;
@@ -1674,6 +1687,79 @@ Beside beside_a_glow(int2 at, float3 ray)
         }
     }
     return b;
+}
+
+#ifndef PATHS
+// Which part of a letter is in a picture goes by that picture's shift, and with some shifts none is, for some of its pixels or for a whole piece of it. In such a
+// picture the place was told of as it is, and the denoiser was to follow the picture again (the likely reason why the letters still broke up in some spells). So
+// the place is remembered for a whole round of shifts (glow_stays), what is told there goes over to anything else slowly (`pace`, for tell and eased_hit), and
+// a pixel of the sky there is told of as those beside it. What moves takes the memory with it, and so does a light that goes out.
+#define GLOW_LEAVES 16.0 // each pixel that a place moves takes so many pictures off
+#define GLOW_SLOW 32.0
+Beside kept_beside(int2 at, float3 ray, float moved, out float pace)
+{
+    float4 was = glow_kept[at];
+    uint left = (glow_stays & 256u) != 0u ? 0u : uint(was.z * 255.0 + 0.5);
+    left -= min(left, uint(min(GLOW_LEAVES * moved, 255.0)));
+    bool kept = left > 0u;
+    Beside b = beside_a_glow(at, ray, kept);
+    float2 stays = 0.0;
+    pace = 1.0;
+    [branch] if (b.near || (kept && !b.off))
+    {
+        float2 old = kept ? was.xy : 0.0;
+        stays = b.near ? max(float2(b.held, b.share), old - 1.0 / 255.0 - 0.3 * moved) : old;
+        left = stays.x < 0.5 / 255.0 ? 0u : b.near ? glow_stays & 255u : left - 1u;
+        stays = left > 0u ? stays : 0.0;
+        pace = kept ? lerp(1.0, saturate(1.0 / GLOW_SLOW + moved), saturate(2.0 * stays.x)) : 1.0;
+    }
+    else
+        left = 0u;
+    b.held = stays.x;
+    b.share = stays.y;
+    float4 is = float4(stays, float(left) / 255.0, 0.0);
+    [branch] if (any(abs(is - was) > 0.001))
+        glow_kept[at] = is;
+    return b;
+}
+#endif
+
+// What is told of the pixel's surface. With a `pace` under 1 it goes over to that from what was told in the last picture, which is still there.
+void tell(uint2 at, float3 albedo, float marked, float3 specular, float3 normal, float rough, float pace, float3 ray)
+{
+    [branch] if (pace < 1.0)
+    {
+        float3 paint = albedo_out[at].rgb, shine = specular_out[at].rgb;
+        float4 turned = normal_roughness_out[at];
+        [branch] if (all(isfinite(paint)) && all(isfinite(shine)) && all(isfinite(turned)))
+        {
+            albedo = lerp(paint, albedo, pace);
+            specular = lerp(shine, specular, pace);
+            normal = lerp(turned.xyz, normal, pace);
+            normal = dot(normal, normal) > 1e-4 ? normalize(normal) : (float3)0.0;
+            rough = lerp(turned.w, rough, pace);
+        }
+    }
+    [branch] if ((layers & (LAYER_NO_ALBEDO | LAYER_NO_SPECULAR | LAYER_NO_NORMALS | LAYER_NO_ROUGHNESS)) != 0u)
+    {
+        albedo = (layers & LAYER_NO_ALBEDO) != 0u ? (float3)0.5 : albedo;
+        specular = (layers & LAYER_NO_SPECULAR) != 0u ? (float3)0.0 : specular;
+        normal = (layers & LAYER_NO_NORMALS) != 0u ? -ray : normal;
+        rough = (layers & LAYER_NO_ROUGHNESS) != 0u ? 1.0 : rough;
+    }
+    albedo_out[at] = float4(albedo, marked);
+    normal_roughness_out[at] = float4(normal, rough);
+    specular_out[at] = float4(specular, 1.0);
+}
+
+float eased_hit(uint2 at, float hit, float pace)
+{
+    [branch] if (pace < 1.0)
+    {
+        float last = hit_distance_out[at];
+        hit = isfinite(last) && last > 0.0 && hit > 0.0 ? min(1.0 / lerp(1.0 / last, 1.0 / hit, pace), FAR) : hit;
+    }
+    return hit;
 }
 
 [numthreads(8, 8, 1)]
@@ -1723,7 +1809,32 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         marked = !layer.on ? 1.0 : layer.glass ? 0.5 : 0.0;
         layer = no_layer(0.0);
     }
-    if (((sky || clear) && !layer.on) || (layers & LAYER_NO_GUIDES) != 0u)
+    float3 view_ray = ray_at(float2(id.xy) + 0.5);
+    float3 ray = normalize(view_ray);
+    bool nothing = (sky || clear) && !layer.on, untold = (layers & LAYER_NO_GUIDES) != 0u;
+    float pace = 1.0;
+#ifndef PATHS
+    Beside beside = (Beside)0;
+    [branch] if (!untold)
+    {
+        float moved = length(vectors_in.Load(int3(id.xy, 0)).xy * mv_scale);
+        beside = kept_beside(int2(id.xy), ray, isfinite(moved) ? moved : 100.0, pace);
+        // (Told of the same it still let them come and go in some spells, and with -0.75 as well. With path traced light it does not.)
+        [branch] if (beside.held > 0.0)
+            quick_out[id.xy] = lerp(quickness, -1.0, saturate(2.0 * beside.held) * (1.0 - smoothstep(GLOW_STILL.x, GLOW_STILL.y, moved)));
+        untold = (layers & LAYER_NO_BESIDE) != 0u && beside.held > 0.5;
+        [branch] if (nothing && !untold && beside.held > 0.0)
+        {
+            tell(id.xy, lerp((float3)0.5, beside.albedo, beside.share), 1.0, beside.specular * beside.share,
+                beside.share > 0.0 ? beside.normal : (float3)0.0, beside.rough * beside.share, pace, ray);
+            hit_distance_out[id.xy] = eased_hit(id.xy, (flags & 1u) != 0u ? FAR : 0.0, pace);
+            if (smv)
+                specular_mv_out[id.xy] = vectors_in.Load(int3(id.xy, 0)).xy;
+            return;
+        }
+    }
+#endif
+    if (nothing || untold)
     {
         // A clear texel has no surface. Use neutral diffuse albedo and no
         // specular or normal guide, also when these textures were used last frame.
@@ -1757,8 +1868,6 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         if (clear)
             alb = float3(0.5, 0.5, 0.5);
     }
-    float3 view_ray = ray_at(float2(id.xy) + 0.5);
-    float3 ray = normalize(view_ray);
     float3 specular = environment_brdf(f0, rough * rough, dot(normal, -ray)), mirrors = specular;
     float4 film = 1.0;
     [branch] if ((flags & FILMS) != 0u && !layer.on)
@@ -1849,11 +1958,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     facing = dot(facing, facing) > 1e-4 ? normalize(facing) : normal;
     float3 told_albedo = lerp((float3)0.5, alb, telling), told_specular = specular * telling, told_normal = relief < 1.0 ? facing : normal;
     float told_rough = lerp(1.0, rough, relief);
-    Beside beside = beside_a_glow(int2(id.xy), ray);
-#ifndef PATHS
-    // (Told of the same it still let them come and go in some spells, and with -0.75 as well. With path traced light it does not.)
-    [branch] if (beside.held > 0.0)
-        quick_out[id.xy] = lerp(quickness, -1.0, saturate(2.0 * beside.held) * (1.0 - smoothstep(GLOW_STILL.x, GLOW_STILL.y, length(vectors_in.Load(int3(id.xy, 0)).xy * mv_scale))));
+#ifdef PATHS
+    Beside beside = beside_a_glow(int2(id.xy), ray, false);
 #endif
     [branch] if (beside.share > 0.0)
     {
@@ -1868,17 +1974,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
             rough = lerp(rough, beside.rough, beside.share);
         }
     }
-    albedo_out[id.xy] = float4(told_albedo, marked);
-    normal_roughness_out[id.xy] = float4(told_normal, told_rough);
-    specular_out[id.xy] = float4(told_specular, 1.0);
-    [branch] if ((layers & (LAYER_NO_ALBEDO | LAYER_NO_SPECULAR | LAYER_NO_NORMALS | LAYER_NO_ROUGHNESS)) != 0u)
-    {
-        if ((layers & LAYER_NO_ALBEDO) != 0u)
-            albedo_out[id.xy] = float4(0.5, 0.5, 0.5, marked);
-        if ((layers & LAYER_NO_SPECULAR) != 0u)
-            specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
-        normal_roughness_out[id.xy] = float4((layers & LAYER_NO_NORMALS) != 0u ? -ray : told_normal, (layers & LAYER_NO_ROUGHNESS) != 0u ? 1.0 : told_rough);
-    }
+    tell(id.xy, told_albedo, marked, told_specular, told_normal, told_rough, pace, ray);
 
     // The hit distance (after rickestrickster/larp's `DLSSD.SpecularHitDistance` fill, GPL-3.0) and,
     // with it, the mean the specular motion vectors take unfaded. A layer takes its own rays' distance,
@@ -2063,7 +2159,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
             }
         }
     }
-    hit_distance_out[id.xy] = hit;
+    hit_distance_out[id.xy] = eased_hit(id.xy, hit, pace);
     // The specular motion vectors take the mean unfaded (FAR beyond 64 m or unknown).
     [branch] if (smv)
         specular_mv_out[id.xy] = specular_motion(int2(id.xy), zc, view_ray, normal, layer.on, rough, mv_hit > 0.0 ? mv_hit : FAR);

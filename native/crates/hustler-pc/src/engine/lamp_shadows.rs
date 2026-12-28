@@ -19,9 +19,10 @@
 //!
 //! **The lamp's own thing.** Where what stands still was in no ray's way, nobody had to say that the lamp's own fixture is not to be either. The map
 //! says so of a lamp by a mark of its record (what is the lamp's own does not count for its rays) and by how near it its rays end. Lamps that get walls
-//! from us get both, and those that get what moves the mark: the engine has fixtures among that. `LARP_LAMP_HOUSING=0` leaves the mark as the map has
-//! it, `=any` gives it to every lamp, `=near` has the rays of every lamp end 35 cm before it, `=wide` does both, as our own light has it. In a scene
-//! `set lamp_housing own|map|any|near|wide`, and the log then says what lamps there are near the camera.
+//! or what moves from us get the mark: the engine has fixtures among both. And the rays of every lamp end 35 cm before it, also of those the map says
+//! nothing of: the tube in a shop's window threw its own box on the wall beside it as a dark square, with the engine's marks and with ours.
+//! `LARP_LAMP_HOUSING=0` leaves both as the map has them, `=any` gives the mark to every lamp, `=near` has only the rays end so, `=wide` does both for every
+//! lamp, as our own light has it. In a scene `set lamp_housing own|map|any|near|wide`, and the log then says what lamps there are near the camera.
 //!
 //! The lamps of vehicles stay the engine's: their bodies stand around them. `LARP_LAMP_SHADOWS=cars` takes them too, `LARP_LAMP_SHADOWS=0` leaves
 //! all to the engine. While our own light is the picture's (`path_tracing`) only the flat lamps are asked for, of which it leaves some to the engine.
@@ -109,7 +110,7 @@ static CAMERA_AT: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 enum Housing {
     /// As the map has it, but for how near a lamp without walls in its way its rays end.
     Map,
-    /// Also none of a lamp's own things, where it gets walls or what moves from us.
+    /// Also none of a lamp's own things, where it gets walls or what moves from us; and the rays of every lamp end before its housing.
     Own,
     /// None of any lamp's own things.
     Any,
@@ -221,8 +222,9 @@ fn mended([before, dark, near, traced]: [u32; 4], is: Is, whole: u32, housing: H
     if is.marks & VEHICLE != 0 && !is.ours {
         return [before, (dark & 0xFF00_0000) | through, near, traced];
     }
-    // Where what stands still was not in the rays' way, the lamp's housing now is, and most of these lamps do not say how far that goes.
-    let ends = is.marks & STILL == 0 || matches!(housing, Housing::Near | Housing::Wide);
+    // Where what stands still was not in the rays' way, the lamp's housing now is, and most lamps do not say how far that goes: also not those whose own
+    // fixture is no thing of theirs by name.
+    let ends = is.marks & STILL == 0 || matches!(housing, Housing::Own | Housing::Near | Housing::Wide);
     let near = if ends { (near & 0xFFFF_0000) | (near & 0xFFFF).max(HOUSING) } else { near };
     // Nor that it does not count: also where what moves was not in their way.
     let own = match housing {
@@ -495,12 +497,12 @@ mod tests {
         let own = |words, is, whole| mended(words, is, whole, Housing::Own);
         // One of ours, never marked and without a name.
         assert_eq!(own(engine, is(true, 0, false), 0x456), [0x03FF_1234, 0xFF00_0456, 0x7777_359A, 0x08A0_5678]);
-        // The engine's own, for what stands still and moves: only its shadows do not fade.
-        assert_eq!(own(engine, is(false, STILL | MOVING, true), 0x123), [engine[0], 0xFF00_0123, engine[2], engine[3]]);
+        // The engine's own, for what stands still and moves: its shadows do not fade, and its rays end before its housing.
+        assert_eq!(own(engine, is(false, STILL | MOVING, true), 0x123), [engine[0], 0xFF00_0123, 0x7777_359A, engine[3]]);
         // The engine's own for what moves alone: the walls are new to it as well.
         assert_eq!(own(engine, is(false, MOVING, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0880_5678]);
-        // The engine's own for what stands still alone: what moves is new to it, its own fixture with it; how near its rays end is the map's.
-        assert_eq!(own(engine, is(false, STILL, true), 0x456), [engine[0], 0xFF00_0456, engine[2], 0x0880_5678]);
+        // The engine's own for what stands still alone: what moves is new to it, its own fixture with it.
+        assert_eq!(own(engine, is(false, STILL, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0880_5678]);
         // That of a car: walls are in its way too, nothing else. A car's from us is like the others.
         for housing in [Housing::Map, Housing::Own, Housing::Any, Housing::Near, Housing::Wide] {
             assert_eq!(mended(engine, is(false, VEHICLE | MOVING, true), 0x456, housing), [engine[0], 0x4000_0456, engine[2], engine[3]]);
@@ -511,6 +513,7 @@ mod tests {
         // As the map has it: the lamp's own things count as before. As our own light has it: for no lamp.
         assert_eq!(mended(engine, is(true, 0, true), 0x456, Housing::Map), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0820_5678]);
         let both = |housing| mended(engine, is(false, STILL | MOVING, true), 0x123, housing);
+        assert_eq!(both(Housing::Map), [engine[0], 0xFF00_0123, engine[2], engine[3]]);
         assert_eq!(both(Housing::Any), [engine[0], 0xFF00_0123, engine[2], 0x0880_5678]);
         assert_eq!(both(Housing::Near), [engine[0], 0xFF00_0123, 0x7777_359A, engine[3]]);
         assert_eq!(both(Housing::Wide), [engine[0], 0xFF00_0123, 0x7777_359A, 0x0880_5678]);

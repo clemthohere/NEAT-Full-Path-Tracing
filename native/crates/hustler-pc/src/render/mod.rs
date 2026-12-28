@@ -15,7 +15,8 @@
 //! * [`engine`]: what is read of the engine's state. [`recorder`]: draws, dispatches, clears, copies and queries, made of it; [`layouts`]: the
 //!   barriers between them. [`submit`]: the lists on the card's queues. [`present`]: the end of a frame. [`screen`]: the window.
 //! * [`hooks`]: the engine's functions that all this takes the place of, [`asked`]: what its processor can read of what the card wrote, [`on256`]: numbers changed in others; [`start`]: how it gets there. [`sheet`]: what is in our textures,
-//!   [`listing`]: what was drawn, [`crash`]: what the card was at when it stopped, [`driver`]: what the driver does about pipelines.
+//!   [`listing`]: what was drawn, [`crash`]: what the card was at when it stopped, [`driver`]: what the driver does about pipelines,
+//!   [`broken`]: those its compiler crashes on.
 //! * [`ngx`]: NVIDIA's NGX loaded, and asked whether DLSS Super Resolution is there. [`dlss`]: DLSS in the title's FidelityFX pass.
 //!   [`hlsl`]: HLSL compiled at run time, for DLSS Ray Reconstruction's guide decode ([`rrdecode`]) and mask combine
 //!   ([`rrmask`]) passes, which have no precompiled program beside them.
@@ -24,6 +25,7 @@
 mod ahead;
 mod asked;
 pub mod bindings;
+mod broken;
 pub(crate) mod buffers;
 mod cached;
 mod card;
@@ -61,6 +63,7 @@ pub(crate) mod even_noise;
 pub(crate) mod engine;
 mod fast;
 mod field;
+mod filling;
 mod finished;
 mod given_back;
 pub(crate) mod files;
@@ -118,6 +121,7 @@ pub(crate) mod space;
 mod start;
 pub(crate) mod steady_light;
 mod stock;
+mod strayed;
 pub(crate) mod submit;
 pub(crate) mod targets;
 pub(crate) mod textures;
@@ -142,7 +146,7 @@ pub(crate) use layouts::{wait, wait_by};
 pub(crate) use waits::{go_old, old_by};
 pub use driver_profile::{Room, room_for};
 pub use outgrown::before_card;
-pub use prepare::{compile_everything, only_compiles};
+pub use prepare::{compile_everything, compile_in_another, only_compiles};
 pub use start::{Places, install};
 
 /// Makes the device this renderer draws with. An error says what the PC's cards lack. Call once, before anything else asks for a device.
@@ -190,6 +194,11 @@ pub(crate) fn card_memory() -> u64 {
 /// What the game has of the card's memory, and what Windows gives it.
 pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
     card::memory_used()
+}
+
+/// How many bytes of the card's memory Windows has moved out of it, if they are worth a word.
+pub(crate) fn card_memory_moved_out() -> Option<u64> {
+    strayed::bytes()
 }
 
 /// How busy the card is, in percent, if its driver says so.

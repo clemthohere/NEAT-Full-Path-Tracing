@@ -13,6 +13,8 @@ pub(super) struct Figures {
     /// How busy the graphics card is (percent), and its memory: what the game has of it, and what it may have.
     pub(super) card: Option<f32>,
     pub(super) card_memory: Option<[u64; 2]>,
+    /// What Windows has moved out of that: the card reads it slowly.
+    pub(super) moved_out: Option<u64>,
     /// How busy the processor is: with the game, with everything.
     pub(super) processor: Option<[f32; 2]>,
     /// Ordinary memory: what the game has, and what is free.
@@ -158,6 +160,9 @@ impl Figures {
             line(&mut p, "its memory", format!("{} of {}", gigabytes(has), gigabytes(may)), full(part));
             bar(&mut p, part, full(part));
         }
+        if let Some(bytes) = self.moved_out {
+            line(&mut p, "moved out of it", gigabytes(bytes), WARN);
+        }
         if self.processor.is_some() || self.memory.is_some() {
             p.more(0.35);
             p.rule(MARGIN);
@@ -239,11 +244,12 @@ mod tests {
         assert!(!few.text().iter().any(|t| t.contains("card") || t.contains("memory")), "{:?}", few.text());
         f.card = Some(97.4);
         f.card_memory = Some([11 << 30, 10 << 30]);
+        f.moved_out = Some(3 << 29);
         f.processor = Some([41.6, 55.0]);
         f.memory = Some([13 << 30, 512 << 20]);
         f.waiting = 12;
         let all = f.page(true);
-        for said in ["97%", "11.0 GB of 10.0 GB", "game 42%   all 55%", "game 13.0 GB   free 0.5 GB", "12"] {
+        for said in ["97%", "11.0 GB of 10.0 GB", "1.5 GB", "game 42%   all 55%", "game 13.0 GB   free 0.5 GB", "12"] {
             assert!(all.text().contains(&said), "{said}: {:?}", all.text());
         }
         assert!(all.size[1] > few.size[1]);

@@ -1461,7 +1461,7 @@ impl State {
             },
             18 => return Self::tell([crate::system::line(), crate::system::others()].into_iter().flatten()),
             19 => return Self::tell([crate::engine::order::line(), crate::engine::beside_shared::line()].into_iter().flatten()),
-            20 => return Self::tell([crate::engine::ray_scene::line(), crate::engine::mirror_trees::line()].into_iter().flatten()),
+            20 => return Self::tell([crate::engine::ray_scene::line(), crate::engine::ray_pool::line(), crate::engine::title_pools::line(), crate::engine::mirror_trees::line()].into_iter().flatten()),
             21 => return Self::tell(crate::engine::jobs::lines().into_iter()),
             22 => return Self::tell(crate::engine::turns::lines().into_iter()),
             23 => return Self::tell(crate::system::own_heap::lines().into_iter()),

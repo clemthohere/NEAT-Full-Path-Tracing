@@ -6,6 +6,7 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct3D12::*;
 
 use super::ahead::{Drawn, OFTEN, Wanted, often};
+use super::broken::Broken;
 use super::card;
 use super::compiled::{self, Compiled, HEAD};
 use super::created;
@@ -100,6 +101,13 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
     }
 }
 
+/// The pipelines this driver's compiler crashes on, as far as that is known. The log names them.
+pub(super) fn broken(device: &ID3D12Device, folder: Option<&Path>) -> Option<Broken> {
+    let broken = Broken::open(folder?, &compiled::card(device).ok()?);
+    broken.say();
+    Some(broken)
+}
+
 /// The kept pipelines of a folder, without any. (They begin anew with another card, and nobody's looks like this.) So the next step before play finds
 /// that everything is missing.
 fn begun_anew(folder: &Path, head: [u8; HEAD]) -> Result<Compiled, String> {
@@ -121,7 +129,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));
     super::hdr::pack_ready(&pack);
     let most = std::env::var("LARP_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most);
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref()));
     let space = Arc::new(Space::new(&device)?);
     let textures = Arc::new(Textures::new(&device)?);
     let tables = Arc::new(space.near(TABLES)?);

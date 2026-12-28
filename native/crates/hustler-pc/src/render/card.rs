@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, PCSTR};
 
-use super::{crash, driver_profile, sampler_places};
+use super::{crash, driver_profile, sampler_places, strayed};
 use crate::d3d::err;
 
 /// What this renderer cannot do without, as far as a device says it can.
@@ -154,7 +154,8 @@ pub(super) fn memory() -> Option<[u64; 3]> {
 
 /// The same in a few words, for the log.
 pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
-    format!("{} of {} MiB on the card, {} beside it", used >> 20, room >> 20, beside >> 20)
+    let moved = strayed::bytes().map_or(String::new(), |bytes| format!(" ({} MiB of the card's are moved out by Windows)", bytes >> 20));
+    format!("{} of {} MiB on the card, {} beside it{moved}", used >> 20, room >> 20, beside >> 20)
 }
 
 /// What this process has of one kind of memory, and what Windows gives it.

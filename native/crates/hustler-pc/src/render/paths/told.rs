@@ -8,7 +8,9 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = 5120 + super::COMPARED * 32;
+pub(super) const BYTES: u64 = SAID_AT as u64 + super::SAID * 32;
+const SAID_AT: usize = PARTS_END + super::GLOWN as usize * 16;
+const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
 fn every() -> u64 {
     if places().is_some() || super::referred() { 120 } else { 600 }
 }
@@ -133,6 +135,10 @@ fn say(words: &[u32]) {
         worn = ?[word(2240), word(2244), word(2248), word(2252), word(2256), word(2260)],
         series = ?[word(2228), word(2232)],
         trees = ?[word(2264), word(2268), word(2236)],
+        // (How thin the plants in the picture are on the whole: OFF_LEAVES.)
+        leaves_thin = real(1024 + 584),
+        // (Curtains and the like, by their material and what lets how much through: OFF_SHEETS.)
+        sheets = ?sheets(&words[2448 / 4..2448 / 4 + 24]),
         of_the_sun_and_lamps = ?[word(868), word(872)],
         "path tracing: views of the engine's"
     );
@@ -148,6 +154,10 @@ fn say(words: &[u32]) {
     let amiss = amiss(&words[2560 / 4..2560 / 4 + 48 * 4]);
     if !amiss.is_empty() {
         tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
+    }
+    let glows = glows(&words[PARTS_END / 4..PARTS_END / 4 + super::GLOWN as usize * 4]);
+    if !glows.is_empty() {
+        tracing::info!(tick = word(0), glows = ?glows, "path tracing: what glows, by its rule and in the picture, since the last time");
     }
     let bare = bare(&words[3648 / 4..3648 / 4 + 6 * 16]);
     if !bare.is_empty() {
@@ -211,10 +221,27 @@ fn say(words: &[u32]) {
             off_by = word(half) as f32 / (word(half + 4) as f32 * 256.0),
             "path tracing: the reference"
         );
-        let [light, mirrored, kept] = [[1, 2], [3, 4], [6, 5]].map(|of| compared(&words[5120 / 4..], of));
+        let parts = &words[5120 / 4..];
+        let [light, mirrored, kept, lamps] = [[1, 2], [3, 4], [6, 5], [7, 3]].map(|[a, b]| compared(parts, |p| [p[a], p[b]]));
         tracing::info!(tick = word(0), ?light, ?mirrored, "path tracing: how much of the reference's light ours has (and how much that is), in 8 x 6 parts of the picture");
-        let lamps = compared(&words[5120 / 4..], [7, 3]);
         tracing::info!(tick = word(0), ?kept, ?lamps, "path tracing: what the bound leaves of all that mirrors' rays bring, and how much of what ours mirror is lamps' highlights, in the same parts");
+        // (What bounces is all of the reference's light but the lamps'.)
+        let bounced = |p: &[f64]| (p[2] - p[16]).max(0.0);
+        let [found, sky, bounded, shared] = [[8, 2], [9, 15], [10, 8], [11, 2]].map(|[a, b]| compared(parts, |p| [p[a], if b == 2 { bounced(p) } else { p[b] }]));
+        let [back, narrow, lamps, cells] = [
+            compared(parts, |p| [p[12], bounced(p)]),
+            compared(parts, |p| [p[14], p[11] + p[12]]),
+            compared(parts, |p| [p[13], p[16]]),
+            compared(parts, |p| [p[17], p[18]]),
+        ];
+        tracing::info!(tick = word(0), ?found, ?sky, "path tracing: step by step in the same parts, all of the light that bounces: what our rays find of it, and of the sky that is met at once");
+        tracing::info!(tick = word(0), ?bounded, ?shared, "path tracing: what the bound leaves of what they find; what is there of the reference's when the ways were shared");
+        tracing::info!(tick = word(0), ?back, ?narrow, "path tracing: what is given back; what the measure of narrow places leaves of both");
+        tracing::info!(tick = word(0), ?lamps, ?cells, "path tracing: the lamps; what the light cache says of the light its first ways meet");
+        let shared = compared(parts, |p| [p[19], p[4]]);
+        tracing::info!(tick = word(0), ?shared, "path tracing: how much of what the reference mirrors is there of rays once the pixels around have shared them");
+        let said = said(&words[SAID_AT / 4..SAID_AT / 4 + super::SAID as usize * 8]);
+        tracing::info!(tick = word(0), ?said, "path tracing: what the light cache says of what the reference's first ways meet, by material");
     }
     met(words);
 }
@@ -318,12 +345,53 @@ fn of_blue_alone(words: &[u32]) {
 
 /// Row by row how much one sum is of another in each part of the picture, and in brackets a pixel's part of that other, exposed (`OFF_PARTS` of
 /// `shaders/paths/shared.hlsli`: which sum is which).
-fn compared(words: &[u32], [ours, all]: [usize; 2]) -> Vec<String> {
-    let one = |p: &[u32]| match (p[0], p[ours], p[all]) {
-        (0, ..) => "-".to_owned(),
-        (many, a, b) => format!("{:.2} ({:.3})", f64::from(a) / f64::from(b.max(1)), f64::from(b) / 32.0 / f64::from(many)),
+fn compared(words: &[u32], of: impl Fn(&[f64]) -> [f64; 2]) -> Vec<String> {
+    const EACH: usize = super::COMPARED_SIZE as usize / 4;
+    let one = |p: &[u32]| {
+        if p[0] == 0 {
+            return "-".to_owned();
+        }
+        let p: Vec<f64> = p.iter().map(|&n| f64::from(n)).collect();
+        let [ours, all] = of(&p);
+        format!("{:.2} ({:.3})", ours / all.max(1.0), all / 32.0 / p[0])
     };
-    words.chunks_exact(8 * 8).map(|row| row.chunks_exact(8).map(one).collect::<Vec<_>>().join(", ")).collect()
+    words[..super::COMPARED as usize * EACH].chunks_exact(8 * EACH).map(|row| row.chunks_exact(EACH).map(one).collect::<Vec<_>>().join(", ")).collect()
+}
+
+/// What glows, those that most rays met first: how bright by its rule (0 if none gives it light) and in the picture (`OFF_GLOWN` of `shaders/paths/shared.hlsli`).
+fn glows(rows: &[u32]) -> Vec<String> {
+    let half = rows.len() / 8;
+    let mut rows: Vec<_> = rows.chunks_exact(4).enumerate().filter(|(_, r)| r[1] != 0).collect();
+    rows.sort_by_key(|(_, r)| std::cmp::Reverse(r[1]));
+    let one = |(i, r): &(usize, &[u32])| {
+        let mean = |sum: u32| f64::from(sum) / 16.0 / f64::from(r[1]);
+        format!("{}{}: {:.2} by its rule, {:.2} in the picture, {} rays", r[0].wrapping_sub(1), if *i >= half { " far away" } else { "" }, mean(r[2]), mean(r[3]), r[1])
+    };
+    rows.iter().take(24).map(one).collect()
+}
+
+/// Of the materials the reference's ways meet first, those that send most light on: how much of that comes straight and how much from around, as the light cache says and
+/// as the reference finds (`OFF_SAID` of `shaders/paths/shared.hlsli`).
+fn said(rows: &[u32]) -> Vec<String> {
+    let mut rows: Vec<_> = rows.chunks_exact(8).filter(|r| r[1] != 0).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(u64::from(r[2]) + u64::from(r[3])));
+    let one = |r: &&[u32]| {
+        let mean = |sum: u32| f64::from(sum) / 256.0 / f64::from(r[1]);
+        format!("{}: {:.3} + {:.3} said, {:.3} + {:.3} found, {} ways", r[0].wrapping_sub(1), mean(r[2]), mean(r[3]), mean(r[4]), mean(r[5]), r[1])
+    };
+    rows.iter().take(24).map(one).collect()
+}
+
+/// What lets light through, as `notes` of `shaders/paths/trace.hlsl` packs it: the material, how thin it is, whether it is the engine's cloth (that says how much
+/// comes through, and not how thin it is). "free": how often it hangs in the air, or it is a wall.
+fn sheets(rows: &[u32]) -> Vec<String> {
+    let one = |v: &u32| {
+        let part = (v >> 1 & 127) as f32 / 127.0;
+        let number = v >> 16 & 1023;
+        let free = (v >> 8 & 255) as f32 / 255.0;
+        if v & 1 != 0 { format!("{number}: cloth {:.2}, free {free:.2}", 3.0 * part) } else { format!("{number}: {part:.2}, free {free:.2}") }
+    };
+    rows.iter().filter(|v| **v != 0).map(one).collect()
 }
 
 /// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).

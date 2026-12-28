@@ -60,6 +60,11 @@ fn read(path: &Path) -> std::io::Result<HashMap<Name, Vec<u8>>> {
     Ok(of)
 }
 
+/// Whether somebody wants one of this process.
+pub(super) fn is_asked() -> bool {
+    std::env::var_os(FOLDER).is_some()
+}
+
 /// Whether this process is there for a trial; then it is over behind this.
 pub(super) fn asked(pipelines: &Pipelines, drawn: &[Wanted], lists: &[PathBuf], threads: usize) -> Option<Result<(), String>> {
     let folder = std::env::var_os(FOLDER)?;

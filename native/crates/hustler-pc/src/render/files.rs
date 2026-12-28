@@ -1261,6 +1261,9 @@ impl Files {
     /// Textures nobody shows go when the card has no room for them.
     fn trim(&self) {
         let budget = self.card.budget();
+        if let Some(budget) = budget {
+            self.card.fetch_back(budget);
+        }
         let (_, spare) = self.card.memory();
         let mut books = self.books();
         let kept = books.store.kept_bytes;

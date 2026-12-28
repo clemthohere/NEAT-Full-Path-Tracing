@@ -2,8 +2,8 @@
 # (x 390 to 440, y 145 to 185 of 2560x1440), where nothing stands that could throw it. The world stands still, only the lamps differ. Three minutes.
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
 #   -map     lamps' own things throw shadows unless the map says they do not, as it was: the square is there
-#   -own     as in play: they throw none where the lamp gets walls, or what moves, from us
-#   -any     no lamp's own things throw any
+#   -own     as in play: they throw none where the lamp gets walls, or what moves, from us, and the rays of every lamp end 35 cm before it: no square
+#   -any     no lamp's own things throw any: the square is there
 #   -near    as in -map, but the rays of every lamp end 35 cm before it
 #   -wide    both, as for our own light: no square (28 December)
 #   -maps    the engine's shadow maps in place of rays: does the square stand there too?

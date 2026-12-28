@@ -24,7 +24,10 @@
 //! stays where it is. The engine never notices, for its threads have a context for every job and end it, empty or not. A job of ours without one has to say
 //! that itself ([`passes`]). Otherwise the drawing waits on the card for what is computed beside it, for good, from the first such job on.
 //!
-//! `LARP_PC_BESIDE_SHARED=1` turns it on. It is of use with more than five recording threads only; with five every thread has its own.
+//! It is of use with more than five recording threads only; with five every thread has its own. At a noon street, by turns in one start, a frame took
+//! 20.6 ms in place of 21.3 in 2560x1440 with DLSS at Quality, 36.5 in place of 38.1 drawn at full size, and 34.3 in place of 35.8 with path tracing.
+//!
+//! `LARP_PC_BESIDE_SHARED=0` turns it off: with more than five threads all of it is in the drawing's lists then.
 use std::cell::Cell;
 use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -510,14 +513,14 @@ extern "system" fn helper_of(context: usize, b: usize, c: usize, d: usize) -> us
     begins(2, [context, b, c, d], 0)
 }
 
-/// Puts it in place for `threads` recording threads. How many contexts they share: none if it is not wanted or there is no room, and the engine's switch
+/// Puts it in place for `threads` recording threads. How many contexts they share: none if it was turned off or there is no room, and the engine's switch
 /// has to be off then.
 ///
 /// # Safety
 /// The program of this build is mapped at `base`, nothing of it runs yet, and it will have so many recording threads.
 pub(super) unsafe fn install(base: usize, threads: usize, names: &'static [(u32, &'static str)]) -> usize {
     let most = contexts_for(threads);
-    if most == 0 || !std::env::var("LARP_PC_BESIDE_SHARED").is_ok_and(|v| matches!(v.trim(), "1" | "on")) {
+    if most == 0 || std::env::var("LARP_PC_BESIDE_SHARED").is_ok_and(|v| matches!(v.trim(), "0" | "off")) {
         return 0;
     }
     BASE.store(base, Release);

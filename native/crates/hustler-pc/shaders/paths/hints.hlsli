@@ -21,6 +21,15 @@
 #define HINT_NEW 0xfffffff0u
 float hintKnows(uint v) { return v >= HINT_NEW ? 0.0 : f16tof32(v & 65535u); }
 float hintUsual(uint v) { return f16tof32(((v >> 16) & 0x1fffu) << 3); }
+// Whether a place with that hint has so little of the day that it asks cells of its own ("gInner", cache.hlsli).
+#define INNER 0.02 // of what the sun gives what faces it
+uint innerBy(uint hint)
+{
+    if (hint >= HINTS || !sunHigh()) return 0u;
+    uint v = world.Load(OFF_HINT + hint * 16u + 8u);
+    if (!(hintKnows(v) >= HINT_LEAST)) return 0u;
+    return PI * hintUsual(v) * gLevel / max(gCam.exposure, 1e-20) < INNER * lum(asfloat(world.Load3(64))) ? 1u : 2u;
+}
 uint packKnows(float many, float usual, uint side) { return f32tof16(min(many, 60000.0)) | (f32tof16(clamp(usual, 1e-4, 60000.0)) >> 3) << 16 | side << 29; }
 // What a hint keeps of that: its mean over many frames, and in one word that of
 // the last few, only how bright, with of how many ways each of the two is.
@@ -83,7 +92,7 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
         uint4 cut = world.Load4(OFF_HINT_CUT + from * CUT_BYTES + 32u);
         float2 soon = cutSoon(cut.w);
         world.Store4(OFF_HINT_CUT + to * CUT_BYTES + 48u, world.Load4(OFF_HINT_CUT + from * CUT_BYTES + 48u));
-        world.Store2(OFF_HINT_CUT + to * CUT_BYTES + 68u, world.Load2(OFF_HINT_CUT + from * CUT_BYTES + 68u));
+        world.Store3(OFF_HINT_CUT + to * CUT_BYTES + 68u, world.Load3(OFF_HINT_CUT + from * CUT_BYTES + 68u));
         world.Store4(OFF_HINT_CUT + to * CUT_BYTES + 32u, uint4(cut.xyz, packCut(soon.x, min(cutWays(cut.w), HINT_HEIR), min(soon.y, 0.25 * HINT_HEIR))));
     }
     else { knew = uint2(HINT_NEW | side, 0u); world.Store(OFF_HINT_CUT + to * CUT_BYTES + 72u, 0u); }
@@ -178,14 +187,15 @@ float cutFalls(Cut c, float3 n)
 }
 // "cut": what was taken from the light of a pixel that faces "n", "lean" by which ways, each for as much as it had, "stays" how much of each was left, in parts of
 // it, the same way; "ways": of how many, those that led nowhere too, or it would be too much. (All pixels there together get what all of them lost, no more and
-// no less, whatever each one lost: the mean of the light is divided by the mean of how much falls on them.)
-void teachCut(uint hint, float3 cut, float3 lean, float stays, float3 n, uint ways)
+// no less, whatever each one lost: the mean of the light is divided by the mean of how much falls on them.) "left": how bright what was left of it is.
+void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float3 n, uint ways, uint dice)
 {
     uint at = OFF_HINT_CUT + hint * CUT_BYTES, old;
     Cut c = cutOf(hint);
     float falls = cutFalls(c, n), as_ = gCam.exposure / gLevel, high = max(cut.x, max(cut.y, cut.z)) * as_;
     world.InterlockedAdd(at + 12u, ways, old);
     world.InterlockedAdd(at + 28u, uint(falls * float(ways) * 1024.0 + 0.5), old);
+    if (left > 0.0) world.InterlockedAdd(at + 80u, uint(min(left * as_, 2000.0) * 64.0 + float(dice >> 8) * 0x1p-24), old);
     if (!(high > 0.0) || !isfinite(high)) return;
     as_ *= 64.0 * min(2000.0 / high, 1.0);
     uint3 v = uint3(cut * as_ + 0.5);
@@ -200,12 +210,14 @@ void teachCut(uint hint, float3 cut, float3 lean, float stays, float3 n, uint wa
     uint least = uint(stays * cutFaces(c, n) * as_ + 0.5);
     if (least) world.InterlockedAdd(at + 64u, least, old);
 }
-// The mean of it, and how much falls on the mean pixel. (false: not known yet, and nothing is to be cut there)
-bool cutKnown(uint hint, out float3 back, out float face)
+// The mean of it, how much falls on the mean pixel, and how bright what was left is on the mean. (false: not known yet, and nothing is to be cut there)
+bool cutKnown(uint hint, out float3 back, out float face, out float left)
 {
     uint4 v = world.Load4(OFF_HINT_CUT + hint * CUT_BYTES + 32u);
     bool known = cutWays(v.w) > CUT_LEAST && all(isfinite(asfloat(v.xyz)));
     face = max(asfloat(world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 60u)), 1e-3);
+    left = asfloat(world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 76u)) * (gLevel / max(gCam.exposure, 1e-20));
+    if (!isfinite(left)) left = 0.0;
     back = known ? asfloat(v.xyz) * (gLevel / max(gCam.exposure, 1e-20)) : 0.0;
     return known;
 }
@@ -315,6 +327,8 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         uint4 cut = world.Load4(cutAt), by_ = world.Load4(cutAt + 16u), kept = head.z >= HINT_NEW ? 0u : world.Load4(cutAt + 32u);
         float4 which = head.z >= HINT_NEW ? 0.0 : asfloat(world.Load4(cutAt + 48u));
         float least = head.z >= HINT_NEW ? 0.0 : asfloat(world.Load(cutAt + 68u));
+        uint2 stayed = world.Load2(cutAt + 76u);
+        float left = head.z >= HINT_NEW || !isfinite(asfloat(stayed.x)) ? 0.0 : asfloat(stayed.x);
         if (!all(isfinite(asfloat(kept.xyz))) || !all(isfinite(which)) || !isfinite(least)) { kept = 0u; which = 0.0; least = 0.0; }
         float3 back = asfloat(kept.xyz), told = float3(cut.xyz) / 64.0;
         which.xyz *= lum(back); least *= lum(back);
@@ -327,6 +341,7 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;
         which = of_ + ways > 0.0 ? (which * of_ + float4(float3(int3(by_.xyz)) / 64.0, float(by_.w) / 1024.0)) / (of_ + ways) : 0.0;
+        left = of_ + ways > 0.0 ? (left * of_ + float(stayed.y) / 64.0) / (of_ + ways) : 0.0;
         least = of_ + ways > 0.0 ? (least * of_ + float(world.Load(cutAt + 64u)) / 64.0) / (of_ + ways) : 0.0;
         least = min(least / max(lum(back), 1e-20), 0.95);
         which.xyz /= max(max(lum(back), length(which.xyz)), 1e-20);
@@ -349,5 +364,6 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         world.Store4(cutAt + 32u, uint4(asuint(back), packCut(soon.x, of_, soon.y)));
         world.Store4(cutAt + 48u, asuint(which));
         world.Store2(cutAt + 64u, uint2(0u, asuint(least)));
+        world.Store2(cutAt + 76u, uint2(asuint(left), 0u));
     }
 }

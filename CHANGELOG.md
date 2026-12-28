@@ -33,7 +33,15 @@ the older layer stays available beside it.
 - What stands from "Farther reflections" to here came by way of [Tequila](https://github.com/recompdev/tequila) 0.8. The farther reflections, textures sooner on the card and the
   triggers on the map are by Ememas07 there, the yellow filter is from Beer by Beer-XOF, that no frame waits for a stuck pipeline is from Darner by TrustNo1,
   and how the memory of textures is counted is from Fidelity by 808squigg.
-- **For tests:** a switch lets a model that waits for another one ask for it again. Where the title keeps its models is from
+- **A driver that crashes on one shader no longer stops the preparation before play:** it goes on by itself, finds the one pipeline and leaves it out until the driver
+  changes. The preparation also ends before it takes all of the PC's memory, and goes on from there.
+- **Fewer crashes in full places:** two of the game's own lists that end it when they are full have more room.
+- **Cards under 10 GB:** cars that stand still keep their reflection in puddles at the lowest ray tracing quality when others are near.
+- **Cards that run out of memory recover:** textures that Windows moved out of the graphics card's memory come back once there is room, so the frame rate does, too. This is
+  for cards with 8 to 12 GB and has not been measured on one yet. The figures in the corner show how much is outside.
+- These four came by way of Tequila 0.8.1. The room for cars is by Ememas07 there, the others are from Darner by TrustNo1.
+- **Things missing from rooms:** in some starts all things of one kind stayed out of a room, such as the motel's nightstands, while what lay on them hung in the
+  air. The game waited for a file it no longer needed, and now it goes on without it. Where the title keeps its models is from
   [VISE](https://github.com/letilav0/vise) by letilav0 (MIT), how it says that a file is loaded from [whibwhi](https://github.com/excorvus/whibwhi-own) by excorvus
   (GPL-3.0-or-later).
 - **The launcher's journal** shows how each session ran, from the game's own log: frame rate, 1% lows, memory, how busy the card was, what was changed since

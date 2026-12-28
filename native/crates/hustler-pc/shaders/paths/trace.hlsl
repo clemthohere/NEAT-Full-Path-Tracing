@@ -41,6 +41,7 @@ cbuffer Settings : register(b0)
 // that light all but them.
 #define ALIKE ((tune & 0x9000000u) == 0x9000000u)
 #define WET (tune & 0x40000000u)      // of two layers that mirror each is the one the title takes it for, and has its lamps by its own normal ("filmAt")
+#define GLITTER (tune & 0x20000000u)  // what the mirrors of the pixels around find counts for each ("glitter")
 #define PAINTED (tune & 0x80000000u)  // for a look at what the title does with its two mirrors: the first is all red, the second all green, and there is no other light
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
@@ -1652,6 +1653,12 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
     if (t > SHEET || (met && tmax - t < 0.03)) return true;
     return leaves_(o, d, t + 0.003, tmax) >= 0.0;
 }
+// Whether what shows at "p" hangs in the air: a sheet, or two not far from each other, and no wall behind.
+bool alone(float3 p, float3 n)
+{
+    float t = leaves_(p, -n, 0.002, 0.5);
+    return t < 0.0 || (t < 0.08 && leaves_(p, -n, t + 0.003, 0.5) < 0.0);
+}
 float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {
     // (Normal maps lean: a little more than the way straight out.)
@@ -1722,12 +1729,22 @@ void notes()
     dump.Store4(2256u, uint4(world.Load(OFF_WORN + 40u), world.Load(OFF_WORN + 48u), world.Load(OFF_SILH), world.Load(OFF_SILH + 8u)));
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
+    // What lets light through, of those that are known (24 of them): the material and how much.
+    uint sheets = 0u;
+    [loop] for (uint h = 0; h < SHEETS && sheets < 24u; h++)
+    {
+        uint2 v = world.Load2(OFF_SHEETS + h * 8u);
+        if (v.x) dump.Store(2448u + sheets++ * 4u, (v.y & 1023u) << 16 | ((v.y >> 16) & 255u) << 8 | (v.x & 255u) | 0x80000000u);
+    }
+    [loop] for (; sheets < 24u; sheets++) dump.Store(2448u + sheets * 4u, 0u);
     [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store4(OFF_AMISS + m * 16u, 0u); }
     [loop] for (uint b = 0; b < BARE_N * 4u; b++) { dump.Store4(3648u + b * 16u, world.Load4(OFF_BARE + b * 16u)); world.Store4(OFF_BARE + b * 16u, 0u); }
     [loop] for (uint p = 0; p < 13u; p++) { dump.Store4(3328u + p * 16u, world.Load4(OFF_PURE + p * 16u)); world.Store4(OFF_PURE + p * 16u, 0u); }
     world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
+    [loop] for (uint t = 0; t < 2u * SAID_N; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
+    [loop] for (uint n = 0; n < 2u * GLOWN_N; n++) { dump.Store4(5120u + PARTS * PART_SIZE + n * 16u, world.Load4(OFF_GLOWN + n * 16u)); world.Store4(OFF_GLOWN + n * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
     [loop] for (uint q = 0; q < PARTS * PART_SIZE / 4u; q += 4u) { dump.Store4(5120u + q * 4u, world.Load4(OFF_PARTS + q * 4u)); world.Store4(OFF_PARTS + q * 4u, 0u); }

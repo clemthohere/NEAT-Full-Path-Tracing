@@ -171,8 +171,8 @@ six frames after the last one went (frames that count, see below). It is card me
 * **When there is not enough**, Windows puts some of it away into ordinary memory, and what it put away stays there for a while after there is
   room again. It begins with what counts least, and by itself Direct3D counts only textures that are drawn to for more than the rest: structures
   for rays in a heap of ours went first, and the light then read them from there, at 3 frames a second. So those come above everything, the
-  engine's buffers beside the drawn textures (`card::stays`), and the textures of the files are the first to go. Every five seconds the
-  log says what lies on the card and beside it.
+  engine's buffers beside the drawn textures (`card::stays`), and the textures of the files are the first to go. Those are brought back
+  ("The files' textures"). Every five seconds the log says what lies on the card and beside it.
 * **The old pictures go before the new ones come.** After a change of some settings the engine gives up 2 GB of pictures and makes as much in one
   frame. A texture that is given up otherwise waits for six frames to pass; both sets were more than the card had, and who went through such
   settings quickly had one more with each, until there was no memory at all. The engine puts the new ones into the memory of the old ones: so when it
@@ -318,6 +318,8 @@ Such a texture is written by nobody once it can be seen. It lies in the layout C
 loaded, once, and lets go of it; on the console the bytes are there by then. A tile copied from nothing stays empty (a patch of the sea was
 missing at the beach, in two visits of ten). So a slot says that something is coming (`Views::is_coming`), and a draw or dispatch that is about to
 read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all.
+(Tequila 0.8.1 stops after 8 ms for one that the title writes again and again, and shows the one before. In nine minutes of version 14 at 2560x1440 there were 17 such
+waits of all kinds, none in vain, 45 ms together and the longest 15.4: too little to show something old for it.)
 `LARP_PC_RENDER_LATE_FILES=<ms>` makes all of them late, to see what depends on it.
 
 Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
@@ -327,6 +329,15 @@ Memory comes in heaps of 64 MiB, dealt out in steps of 64 KiB; textures whose fi
 first heap with room is taken, so that the last ones run empty and go. When the card is short of memory, and when many heaps have holes, the textures that are
 left in the emptiest move together: each is copied into a new place, its slots change over, and the old one goes when the last list that read it
 is done. (A trip into the rain went 824 MB over the card's memory before, 52 MB with it.)
+
+**What Windows moved out comes back** (`strayed.rs`; from Darner by TrustNo1, by way of Tequila 0.8.1). When the card's memory is not enough, Windows puts these textures
+into ordinary memory first, and may leave them there when there is room again. DXGI counts them as if they lay on the card still; the counter of Task Manager
+(`GPU Process Memory`, `Shared Usage`) does not. When that has 192 MiB more than DXGI says lies beside the card, and 384 MiB have been free for ten seconds, all heaps
+from before then are emptied into new ones, the oldest first and one of each kind at a time. With less than 64 MiB free it stops, and goes on when there is room again.
+What is outside after that is something else, and no reason to do it once more. The counter is asked for every three seconds, on a thread of its own, and only while
+the card's memory is short and for two minutes after: on a card with room for everything never. The log's line of the frames and the figures in the corner say how
+much is outside. No card of 8 to 12 GB has shown yet what it brings. `LARP_PC_RENDER_FETCH_BACK=1024` acts as if 1,024 MiB were outside, once, so any card shows that the
+move does no harm; `=0` leaves everything where it is.
 
 **Nobody hands a slot what it is to show.** A slot hears "look again" and looks itself, under its own lock (`Shows::arrived`, `awaited`: they get a
 function to ask, not an answer). Two threads that each carry an answer of their own time to a slot may arrive in the wrong order: the older one stood
@@ -571,6 +582,18 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     runs below normal priority, on all of the processor's threads but two. The two share a page of memory: how many are done of how many, whether the
     player quit, and at the end which files the driver and Windows have something of it in. If the game goes, the other one does, too, and one that
     gives no sign of life for two minutes before it has said how much there is to do is ended.
+  * **A pipeline the driver's compiler crashes on does not end the step** (`broken.rs`; from Darner by TrustNo1, by way of Tequila 0.8.1). Such a crash ends the
+    process that compiles, and before this the step with it, at the same place in every start. In the page of memory the two share stands what each thread has in
+    hand, so it costs no write to the drive. When the process crashes another one goes on: it makes what was in hand first, one at a time, and what crashes alone,
+    too, is left out from then on, as is what draws with it. `broken.txt` beside the kept pipelines names those, with their programs, and the log does at each
+    start. The list is for one card, driver and build of Direct3D: with another one all of them are tried again, and also when the launcher's Cache page clears the
+    compiled pipelines. After 30 crashes, or three in a row that brought nothing, the step gives up as it did before.
+  * **Compiling does not take all of the PC's memory** (`filling.rs`, from the same). A compiler can take memory over one program until Windows puts away
+    everybody else's and nothing answers any more. So the process looks at itself ten times a second and ends as after a crash when it has 16 GB, or three
+    quarters of the PC's memory with less than an eighth of that free, or half of it with less than 2 GB that Windows can still give. What was in hand is then
+    made alone, as above. Many threads take much with nothing wrong (30 of them 7.8 GB behind a quarter of the list, on a PC with 16), and no process gives it
+    back while it lives. So at 12 GB, or at half of the memory with less than an eighth free, it begins nothing more, ends what is in hand, and another
+    process goes on: nobody is suspected of anything, and it costs the few seconds of a start.
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
@@ -587,15 +610,21 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * So are the programs of ours that take the driver long (`ours.rs`): those of path traced light for both sizes of its buffer, and Ray Reconstruction's guides and
     mask, which Windows' compiler needs 10 seconds each for besides. Made when they were first wanted, they came 76 seconds after the light was turned on, for each
     size once, with every build that had changed them. What names them is all that the driver is given: code, root signature and flags. These names stand
-    among the finished ones (`finished-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
+    in a file beside that of the finished ones (`ours-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
     build that changes them has the step run once more, also with the same pack. They go first, no more than four at a time beside the engine's, as many as
-    in play: how much memory the driver takes for the long ones nobody has measured yet. At the end the log says which took longest, and how much memory the process had at the most.
+    in play. At the end the log says which took longest, and how much memory the process had at the most: 9.2 GB with six of the largest made, and nothing else to do.
+    One that took more than a tenth of what it costs was compiled, and counts as finished only when the next process has it from disk (`from_disk`). On the PC a game
+    waited 35 to 43 seconds for path traced light behind a step that had just compiled all of it, and 3 seconds in the start after that. The step itself had thrown
+    it away: these programs lie in the driver's own file and not in Windows', and that was deleted at the end (below). 30 of 37 were not there for the second process
+    either. So with more than 2000 of the engine's to compile (`MANY`) these are left to a process of their own: the engine's, their other halves, these, and these
+    from disk, and nothing is deleted once they are made. "Compile Pipelines" does the same. In play the log names each that takes longer than a second.
     Compiled is what this card runs: the shading by the card's own order or by the compute programs, not both, and what tells the log what light meets
     (`LARP_PATH_ASK`) only where that or a scene is set.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back
     (`compiled.rs`, `sweep`): Windows takes it out of the middle of `pipelines.bin`, which then has holes, so next to nothing is written. A few that cannot
     be described, up to one in a hundred, do not stop that.
-  * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
+  * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well ("Compile Pipelines" in
+    the launcher is that). It has another one compile and goes on when that crashes, as the start does.
     `LARP_PC_RENDER_PREPARE=0`: the start does not look.
 
   Known is what this PC saw (`created-pipelines.bin`, which grows with every run) and what any run saw (`<name of the pack>.pipelines` beside
@@ -616,7 +645,8 @@ The driver keeps something of its own besides, in files that belong to the path 
 to compile itself, and reads it whole. With one of 4 GB, which is what compiling everything once left, the game stood still for 2.3 seconds in the
 middle of play and had 3.6 GB less memory from then on; and it is of no use to us, as the table says. Hence:
 
-* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there;
+* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there (not where they have programs
+  of ours, which lie nowhere else: 270 MiB for all of path traced light);
 * at every start the driver gets a small program to compile that it cannot know (`driver::wake`), so what it loads and opens, it does then.
 
 `LARP_PC_RENDER_KEEP=0` does without all of this.
@@ -869,6 +899,15 @@ there, and 0 everywhere else. Path traced light has a mask of its own and never 
 49 around it to know: now the pass for the blocks (`larp_rr_blocks`) notes for each 8 x 8 pixels whether anything glows in them, and 4 reads tell. `set rr_inputs glow` in a scene leaves both out;
 `docs/scenes/sign-still.txt` films it by turns.
 
+In version 14 one start of the view out of four still had it, the whole film long. The likely reason: all that hung on the single picture. With letters half a pixel wide some
+shifts miss a piece for more than three pixels around, and for that picture its place was told of as it is and the mask was 0 again. On a drawn sign with the
+title's 32 shifts and letters 0.45 of a pixel wide that was so for 48 of 100 pixels and pictures, with 0.9 for 2 of 100. So `kept_beside` remembers the place, 4
+bytes a pixel (`Outputs::glow`), for one round of the shifts and two pictures more (`jitter_phase_count`: 34 pictures at twice the size, 74 at three times):
+the mask stays, and what is told there goes over to anything else by a 32nd a picture (what was told last is still in the outputs). On the drawn sign no pixel is
+let go any more, and the paint that is told changes by 0.001 at the most where it was 0.12. A place that moves loses the memory, 16 pictures for each pixel, so
+nothing trails by more than two or three; so does a light that has gone out, as soon as a picture shows it dark, and everything with a cut of the camera or a
+reset. `set rr_inputs beside` tells nothing at all of the surfaces there, as another way to the same end.
+
 ### The sky after the clock has jumped
 
 The sky has no surface, so Ray Reconstruction is told that nothing is there, and it kept what it had seen: from noon to dusk in one step, wide dark bands of the old
@@ -1045,7 +1084,7 @@ Without path traced light many lamps shone through walls and pillars. The engine
 | takes less away the further the lamp | byte 99 of its record | all of it |
 
 The lamps' own rays, tiles and filter do the rest, raw with Ray Reconstruction. Things nearer to a lamp than 0.35 m are its housing where the engine left out what stands
-still, as in our own light. Shadows lie beside each other in one picture 48 screens wide, each as wide as what the lamp lights, and
+still, as in our own light; since 2026-12-28 those of every lamp. Shadows lie beside each other in one picture 48 screens wide, each as wide as what the lamp lights, and
 `CS_ComputeShadowMaskVTableOffsets` does not look whether they fit: past the end a lamp would go dark. So the widths are worked out before and the nearest lamps
 come first. The line `lamp shadows:` of the log says how many lamps the engine left out and why, how many get theirs from us, how many found no room and how full the
 picture is. Cars' lamps get none of their own (`LARP_LAMP_SHADOWS=cars` gives them some), and the haze keeps the engine's shadow maps. `docs/scenes/night.txt` shows
@@ -1053,8 +1092,9 @@ it; `LARP_LAMP_SHADOWS=0` is the engine as it was.
 
 A lamp's own fixture is in its rays' way unless the map says otherwise (bit 23 of word 108 of its record; the rays' program knows the fixture by the lamp's owner).
 Of lamps in whose way walls, or what moves, never were nobody had to say it, and fixtures are among what moves. So lamps that get either here get the mark too: with
-path traced light nothing of a lamp's own is ever in its way. `LARP_LAMP_HOUSING=0` leaves the mark as the map has it, `=any` gives it to every lamp, `=near` ends
-the rays of every lamp 0.35 m before it, `=wide` does both. `set lamp_housing map|own|any|near|wide` does so in a scene, and the log then names the lamps within
+path traced light nothing of a lamp's own is ever in its way. And the rays of every lamp end 0.35 m before it: a shop's tube threw its own box beside itself as a
+dark square, with the map's marks and with ours, and that was gone with either (`one14`). `LARP_LAMP_HOUSING=0` leaves both as the map has them, `=any` gives the
+mark to every lamp, `=near` has only the rays end so, `=wide` does both for every lamp. `set lamp_housing map|own|any|near|wide` does so in a scene, and the log then names the lamps within
 25 m of the camera with their records. `docs/scenes/lamp-housing.txt` compares them.
 
 Many lamps' rays do not go through the structure of the whole world but through one of their own: of the room they are in, of what moves, or of one character. The
@@ -1118,7 +1158,22 @@ came from, and a cache of light by place.
   showed the light of its underside in its place. What lets light through is told by the material's kind and a thickness (`matter.hlsl`): leaves and curtains (5, 27),
   lampshades, thin cloth, frosted glass. The light from behind belongs to the surface's own light, by the engine's formula (`throughOf`), and is asked for by a ray
   of its own and at the lamps on the other side. Leaves and curtains had none before. Cloth of kind 19 goes by a rule with a colour of its own: `cloth`
-  (`gather.hlsl`) notes it from the engine's gather, `throughCloth` goes by it.
+  (`gather.hlsl`) notes it from the engine's gather, `throughCloth` goes by it. The formula is that of an evenly lit lamp behind it. Of the light from all around the
+  engine's gather takes a third (`AROUND_THROUGH`): its probes hold the mean of what they see, not that times pi. With three times as much bushes, trees and weeds in
+  the shade shone three to four times as bright as in the engine's own picture at the same exposure, and the walls beside them were right. The reference had the same
+  mistake, so it could not show it. And what lets more than half of a lamp's light through sends it on the way it came (`straightOn`): against the lamp it glows, from
+  everywhere else it is up to eight times as dark as with the even rule.
+  Leaves that a ray meets go by the same rules (`meet`, `onward`): they took all of the sun on their front and a third of it through, where those that are seen take two
+  fifths and nearly three times as much, so trees in windows and paint were lit another way than the trees themselves. How thin they are is not known there: the mean of
+  the plants in the picture stands for it (`OFF_LEAVES`, `leaves_thin` in the log).
+  *Curtains, lampshades and awnings that a ray meets* let light through as well (`sheetOf`): to the rays they were walls, so a room with its curtains drawn got nothing from the
+  day behind them, while the curtain itself glowed in the picture. Only the picture says how thin a thing is, so one pixel of 64 that shows such a thing near looks up which
+  of the rays' things it is and keeps that by its material and its picture (`sheetSeen`, `OFF_SHEETS`, `sheets` in the log); one that was never seen near stays a wall. What
+  shines on its other side is what the light cache has there: a cell of its own, that faces the other way and whose rays start behind the folds (`behindThin`, `cellsAim`).
+  If the thing lies on a wall that cell stays empty (`buried`). The engine has the same number for wood and tiles on walls, where it does nothing. So it is also kept how
+  often a thing hangs in the air (`alone`, `free` in the log): below 0.3 it is a wall. And the cell of the other side has a key of its own: the wall of the next room, 10 cm on,
+  faces the same way and lay in the same cell, so the partition before a bath let the bath's daylight through (`cost15`, 28 December: a room by day twice as light as it is,
+  with an orange glow along the ceiling). Its front gives back less of the sun and the lamps, as in the picture. The reference has it too.
 - **People** (`path_through` in a scene, `paths-people.txt`). The engine multiplies light and mirror on them by a drawn rim, so that they stand out: bright lines around faces
   and arms, whatever light there is. While ours runs, its light pass finds noughts in the place of that rim (`edges.rs`: nothing is recompiled, and without path tracing all
   is as it was). Its lamps that light nobody but people are left out too, and those that light all but them light them (`set path_alike off` for the engine's
@@ -1204,24 +1259,45 @@ came from, and a cache of light by place.
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
   A spot's brightness is kept up to 65,000 times the picture's usual (`SPOT_MOST`). It was 4000 at first, enough for signals and neon. The glass of a headlight at night
   goes far beyond that, and the bound, which goes by it, took most of its glitter off the wet road before a car, where the beam itself no longer falls.
-  And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside those of its hint: one that a way of its
-  mirror met it remembers, and each frame it asks one of the pixels around, up to 13 away, for those that one has met itself; the two that stand out the most in its
-  own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint had eight then, for one of them: of a traffic light in wet asphalt a
-  third was left, and on paint it was single white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how
-  likely it was; what is old in it goes when ways find nothing there. After a cut it starts anew, for it is read by where the last picture had the place.
+  And *each pixel remembers the spot that its mirror's way met last* (`OFF_OWN`, 4 bytes a pixel), and the tiles around ask it for 32 frames. A curb, the side of a bus
+  and the blades of a lawn face many ways, and the hint has its spots for one of them: of a traffic light in wet asphalt a third was left, and on paint it was single
+  white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how likely it was.
   *For which pixel a hint keeps them.* Each frame another one says how the place mirrors, and wet asphalt faces a little everywhere: what stood in the mirror of one had
   no place in the next one's, so each frame put out what the ones before had found, and the wet road by a bus stop had 0.42 of what it should mirror. A spot counts for
   as much now as the best of the pixels had of it lately (`SHOWN_KEEP`, `nearBest`), there is room for 16 instead of 8, and a hint looks each frame at the list of
-  one beside it, for both sorts of spots (`nearPick`), so a road that comes into view has its gleam within some 30 frames. Tried on a processor with 140 lamps, signs and windows
+  one beside it, for both sorts of spots (`nearPick`), so a road that comes into view has its gleam within some 30 frames.
+  A hint that has some does this every other frame: what its ways are told meanwhile adds up. Tried on a processor with 140 lamps, signs and windows
   along a street, seen in ground of roughness 0.2 to 0.55 whose pixels lean by 3 to 15 degrees: the lists held 0.33 to 0.54 of all glitter before and hold 0.77 to 0.89 now.
   Rough things have one way for their light and their mirror, and where that goes the light alone decides. The headlights of a car 60 m down a wet street give next
   to no light on the ground before us, and yet they are what it glitters with: a tenth of that was left on rough asphalt. So where more than a tenth of a mirror's
   ways would go to spots, a rough pixel has a second way for its mirror in that frame, like a smooth one (`TWO_FROM`, `aim`, which leaves word of it in `OUT_TWO`).
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
+  *Eight for a tile*: each pixel weighed the 24 spots of its hint for the light and 16 more for its mirror, in `aim` and again in `settle`, by day too, where one way in a hundred
+  goes to a spot. Now each tile of 8 x 8 pixels takes eight for each of its two hints for the light (`tileChosen`): those that give the most at one of its places, by chance
+  among those that are nearly alike, others in each frame, and none at all where all of them together would get no way. For its mirrors it takes eight in all
+  (`tileShown`), from those both hints keep for that and from what 32 pixels up to 13 away remember. `aim` leaves word of them (`OFF_NEARBY`, a byte a pixel) and `settle`
+  goes by the same, so a way still counts by how likely it was to be taken and the mean stays what it is.
+  *Neighbours share what their mirrors' ways found* (`glitter` in `stages.hlsl`, `path_glitter` in a scene). A lamp stands in rough wet asphalt as a long streak of glitter.
+  One way in tens finds it, and is then a hundred times as bright as the streak is. The light was there: the log had 0.7 to 0.9 of the reference's. But DLSS takes such lone dots
+  for noise and throws them out, and on the screen a wet road at night had a third to a half of its gleam. A denoiser's mean is closer to that of the logarithms, so
+  what counts is how even the light is that it gets. Now all pixels of a tile ask the same spots, each as often, whichever way they face; each writes down what one way of
+  its mirror found (`OFF_GLITTER`, 16 bytes a pixel), light or none; and each takes the ways of eight pixels up to 10 away (in a picture 720 high) beside its own. What a
+  way found lies at its end: it counts by how much of it this pixel mirrors to the eye, over how likely the pixel that sent it and this one were to go there (Veach's
+  rule, for each of the eight and this one, with an eighth of each pair's light). Those
+  not on the same surface are left out, and so are ends that are less than four times as far as the pixel is, where the one may see what is hidden from the other. Tried on a
+  processor with lamps, signals and headlights in wet asphalt: the same mean within 0.02, a third of the noise, and 0.78 to 0.89 of the light is left in a mean
+  such as a denoiser makes, where a lone way left 0.1 to 0.44. At first it had one sum for all nine: each was asked about the end of every other, 81 times for a pixel and not 25, and that cost
+  0.7 ms by day and 1.4 ms on a wet night (`cost15`, 28 December) for at most a quarter less noise. On the card that first one also took the light away: what the ways
+  of a film of water found was not written down (they carry another number than those of the ground below), only that there had been a way. A wet road had 0.11 of the
+  reference's light with it and 0.36 without, in thin broken lines, and by day squares stood on it where some tiles shared and others did not. With chances of its own for each pixel it did not work: the same mean, but rare ways that counted for hundreds.
+  Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
-  or are not known).
+  or are not known). Those programs let what glows go dark where its base is clear only if the material is cut out by that base at all (bit 8 of its first word), and where
+  the base tints the glow it does so in the colour of its palette; without the two, things whose base is clear, or that wear a palette, gave rays no light or another one than
+  the picture shows. The reference goes by the same rules, so it cannot tell such a mistake: `glows` in the log does, which has each of them, and what is as bright as a lamp
+  without any rule, beside what the last picture shows in the same place.
   *Windows with a room behind them* (materials 64, 178, 220 and 288; `rooms.hlsli`) were black for the rays: a shop front in a bus window, or behind the camera, was
   dark. There is no room. The engine's programs send the look on through a box behind the pane, whose size the corners of the pane say, and take what it meets there from
   a picture of a room for all directions, and the room's light from another one like it; ours do now what they do, with the flat people behind the glass, curtains, frames
@@ -1280,7 +1356,7 @@ came from, and a cache of light by place.
   colour of what lets light through (`shadow_alpha_tinted_shadows`, on for every player here); ours over it would count the glass twice.
 - **The sun in windows** (`suns.hlsli`): a pane in the sun throws a patch of it onto the street, which a way finds once in a hundred thousand. But where a flat mirror sends
   it is known. Rays that meet large smooth flat things in the sun, or glass, keep them: a pane is what lies in one plane, in one box of 16 metres, of one material, with
-  the bounds of the windows met on it, how much they mirror and how rough they are. Each tile finds the panes that could throw the sun onto it, each pixel takes one of them
+  the bounds of the windows met on it, how much they mirror and how rough they are. Each tile of 16 pixels finds the panes that could throw the sun onto it, each pixel takes one of them
   and one spot of the sun's disc (`sunsLook`) and asks: is a window there, does it see it, does that see the sun. So a patch has the shape of the window, soft
   edges that grow with the distance, and no noise but at these. Which pane a window belongs to is a matter of the window alone, so none counts twice, and the highlight that bounced
   light finds on such a pane is left out for it. The light cache asks too, so the patches light what is around them. What is new comes in over 24 frames. Tried
@@ -1295,13 +1371,29 @@ came from, and a cache of light by place.
   found it. Whether they see where it ends was not asked: light that comes in by a narrow gap is seen by each of them another way, so up to half of it was lost,
   and a motel room by day had 0.92, 0.83 and 0.78 of the reference's light, its bed 0.7. `look` asks now, by a ray from each of the pixels beside whose share is
   worth it, and what does not see the end does not count. A way of a pixel beside that is blocked here brings nothing, for the same reason.
+  These rays were half of all that `look` sends, and nearly all of them say what was believed anyway. So one pixel of four asks first, others in each frame, and the rest of its
+  tile only if something was in the way (`gsBlocked`). Then all of the tile have asked, so it is known in how many of four frames that comes about, and what is
+  found counts by so much more: the mean is as if all asked always.
+- **Lamps of which nothing was new for long** (`seenSettled`): a tile keeps how much of each lamp near it the last rays found in view, and what is seen for sure is lit by it without
+  chance, so a ray to such a lamp only looks whether that still is so. Where 64 rays and more said the same, all in view or all hidden, one pixel in four that would have
+  asked does, and what it finds counts four times. What comes between is met by some of the tile, and all of it asks in the next frame, as before.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
-- **By day a room does not believe a cell that is as bright as outdoors** (`asTheDay`): cells in a window's frame or on a door's sill lie half in here and half out there,
-  where there is a thousand times as much light. A bath by day had 1.7 times the light of the reference, and what its tiles mirrored was twice too light. Where a cell
-  says more than a hundredth of the sun and 16 times what is usual in the picture, the way asks the sun and the lamps itself and goes on, as it does in corners.
-  A cell that has three quarters and more of all the sun can give there lies out there as a whole and is believed (`sunnyAll`): most ways out of a window end on such ground.
+- **By day who asks from in there has cells of its own** (`gInner`, `innerBy`): cells in a window's frame, on a door's sill or by a crack lie half in here and half out there,
+  where there is a thousand times as much light, and one answer for both is a lamp in the dark. A bath by day had 1.7 times the light of the reference, and what its
+  tiles mirrored was twice too light. The first mend was not to believe a cell that is as bright as the day (`asTheDay`: more than a hundredth of the sun and 16 times
+  what is usual in the picture); the way then asked the sun and the lamps itself and went on. What is darker than that and still far brighter than the room was
+  believed, and behind the curtain of the bath the cells said three to five times what the reference finds. And in a room more than half of all the cells' own ways, those
+  of the cells out there above all, went on at every step, 130,000 to 146,000 a frame. Now the key of a cell says whether it was asked from a place that has less than
+  a fiftieth of what the sun gives (by its hint's usual light), so a frame is known twice, as it is met from in there and from out there, and each kind is believed.
+  Where no hint knows that, as for the haze, the first mend holds, but for a cell that has three quarters and more of all the sun can give there (`sunnyAll`).
+  At night there is one kind.
+- **Whose place a cell is lit at** (`lightOn`): a cell gets its light at one place in each frame, that of a ray which asked for it, and says the mean of them. On a ledge, a
+  frame or a balcony half of them lie in the sun, so it matters whose they are. The first ray to ask in a frame chose, and those were always the rays of other cells, for
+  they come first in the row; they see far more of what lies in the sun than the picture's do. In a street at five in the afternoon the cells said 1.3 to 2.4 times what the
+  reference finds where the picture's rays end. Now each of the picture's rays has one chance in four, and the last one counts; other cells choose where none of them asks.
+  What only the rays of other cells asked for at last is lit half as often (`cellsFind`): nothing in the picture has its light from there directly.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
@@ -1319,11 +1411,18 @@ came from, and a cache of light by place.
   was cut. And all pixels of a place together get back what they lost. (The best fit to each, as it was first, gave a tenth to a third more than that where
   windows are at the side: a bath by day was 14 % too light.) Tried with the same sums on a processor (one window or two, faces up to 42 degrees apart, three
   bounds): those that face it most have 0.9 to 1.0 of their light and had 0.6 to 0.9, those half way 0.94 to 1.08 and had up to twice as much.
+  A place is half a metre wide, though, and half of it may lie in the shade: the back wall, the tub's side and the floor of that bath got 1.3 to 2.2 times their light, the darker
+  the more, and all of it was light the bright tiles beside them had lost. So a place keeps how bright what is left of the ways is on the mean, too, and what was cut goes
+  back to each pixel in proportion to what is left of its own light. Only where more is cut than left, so where hardly any way finds the light, the rest goes to all
+  by the way it came, as above. (`even`, which has the pixels of a tile give together what the last frames found there, goes by what the rays found, so by the light without
+  what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
+  light.)
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
+  `path_alike`, `path_fine`, `path_glitter`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
+  `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.
   What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people alone, for by it a wet door frame
   was near black beside a handrail.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
@@ -1395,6 +1494,11 @@ player never meets it. The scene goes on once it has a frame (a new driver or bu
   mirrors, both before the exposure's curve. That is the number to go by. In a picture the curve and the 8 bits take light from a reference that is still
   grainy: a bath tub looked twice too light beside one of 361 frames. A second line says in the same parts what the bound on one ray leaves of all that
   mirrors' rays bring (little: they meet bright things by chance only, and no spot is known there), and how much of what ours mirror is lamps' highlights.
+  Four more take the light that bounces step by step, each beside the reference's: what the rays find and what of it is the sky; what the bound leaves, and what is
+  there once the ways were shared; what is given back, and what the measure of narrow places leaves; the lamps, and what the light cache says of the places that the
+  reference's own first ways meet beside what it finds there itself. The first step that is off is the one to look at.
+  Two more follow: how much of what the reference mirrors is there once neighbours have shared their ways, and, for each material that the reference's first ways meet, what the
+  light cache says is sent on there of what comes straight and of what comes from around, beside what the reference finds of both (`said`).
 - **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
   `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
   ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels.
@@ -1405,8 +1509,8 @@ What it shares with the normal way it can't show a fault of. That is:
   little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
   that a normal map leans under the surface itself bring nothing.
 - **What a surface is behind the first place**: its colour as `albedo` has it, its metal and gloss as `finished` has them, at every place of a way and as smooth as
-  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let the sun through by the rule of `meet`, and nothing else lets light through but glass. Panes with a room behind them are solid from
-  outside and not there from inside.
+  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves and curtains let light through by the rule of `meet`, and nothing else but glass. Panes with a
+  room behind them are solid from outside and not there from inside.
 - **Glass on the way of light**: what it leaves (`panes`), and which panes throw the sun and how much (`suns.hlsli`).
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
   of a lamp is in its way, or as far as the title has it for that lamp where that is more (`gapOf`: the half float at 104 of its record, where its own rays end).
@@ -1460,9 +1564,12 @@ What this brought: the frames of a still camera follow each other within 0.1 ms 
 Computing beside the graphics needs a second context for the thread that records it, and the engine has places for twelve in all. With its own five recording
 threads that fits. In five frozen views of the city at 4K it took 0.9 to 1.4 ms off a frame (24.6 to 28.1 ms). On a drive at 1440p it brought 54.9 frames a
 second instead of 53.1, but the slowest came later (99 of 100 within 26.4 ms instead of 24.7): five threads are done with recording after 15 ms, eight after
-10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`, `LARP_PC_BESIDE_SHARED=1`); the log says which jobs have
+10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`), and do; the log says which jobs have
 one, whether they asked for it and used it, and how long jobs waited for one. A job without one still has its turn on the engine's compute queue, which takes
 the lists strictly by the jobs' numbers, and has to hand it on; that was missing at first, and the engine stood still a few frames into the world.
+
+By turns in one start at a noon street (`docs/scenes/ways.txt`), a frame took 20.6 ms in place of 21.3 in 2560x1440 with DLSS at Quality, 36.5 in place of 38.1
+drawn at full size, and 34.3 in place of 35.8 with path tracing; over all of it, 99 of 100 came within 41.9 ms in place of 44.2.
 
 ## Present
 
@@ -1628,7 +1735,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_RAIN_VECTORS=1`, `=0` | drops of rain leave their motion and depth for DLSS, as the title has it, or neither of them |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
-| `LARP_LAMP_HOUSING=0`, `=any`, `=near`, `=wide` | a lamp's own fixture throws shadows wherever the map does not say otherwise; for no lamp; nor what is within 35 cm of one; both |
+| `LARP_LAMP_HOUSING=0`, `=any`, `=near`, `=wide` | a lamp's own fixture throws shadows wherever the map does not say otherwise; for no lamp; only what is within 35 cm of one does not; both |
 | `LARP_LAMP_RAYS=0` | rays of lamps that have a structure of their own (of a room, of what moves, of a character) hit nothing: stairs at the edge of their light |
 | `LARP_HAIR_NOISE=0` | hair is drawn with the title's own noise while Ray Reconstruction makes the picture too: a net of small squares over it |
 | `LARP_SUN_LEAF_SHADOWS=0` | near leaves throw the shadow of their whole triangles there |
@@ -1641,11 +1748,11 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WRITTEN=0` | the buffers of the rays' scene are copied whole, not only what the engine wrote of them (`written.rs`) |
 | `LARP_PC_DECAL_TILES=0` | the translation of the program that sorts tiles for decals, which takes a tile of two objects for one on a card with waves of 32 (`render/decal_tiles.rs`) |
 | `LARP_PC_RAY_SCENE_AHEAD=0`, `=turns` | the engine's step that goes through what rays can hit waits for each thing's memory (`engine/ray_scene.rs`); in every second frame only, and the log tells both apart |
-| `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`); only with `LARP_SUBRENDER_WORKERS=5` or `LARP_PC_BESIDE_SHARED=1` (`engine/beside.rs`) |
-| `LARP_PC_BESIDE_SHARED=1` | with more than five recording threads: they share contexts for the compute queues, so that passes are computed beside the drawing there too (`engine/beside_shared.rs`) |
-| `LARP_PC_JOB_WORKERS=13x5` | how many workers the engine's two pools have, 8 and 5 of its own, up to 16 each (`engine/jobs.rs`). With more than its own, what the engine has eight or sixteen places for has as many as it takes (`engine/more_workers.rs`) |
+| `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`) (`engine/beside.rs`) |
+| `LARP_PC_BESIDE_SHARED=0` | with more than five recording threads none of the engine's passes are computed beside its drawing; else those threads share contexts for the compute queues (`engine/beside_shared.rs`) |
+| `LARP_PC_JOB_WORKERS=8x8` | how many workers the engine's two pools have, 8 and 5 of its own (`engine/jobs.rs`) |
 | `LARP_PC_CHIPS=any` | on a processor of two chips the threads go wherever Windows has room, as before; else the update thread and the workers have the second chip once the world is drawn, and all others the first. `one`, `two` (the other way round) and `swapped` (the default where each chip has 16 threads) name a place (`engine/turns.rs`) |
-| `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=13x5`, `more=apart` (the workers beyond the engine's own go to the other chip, beside the threads that record), `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
+| `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=8x8`, `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
 | `LARP_PC_JOB_TRACE=<file>[,<seconds>[,<frames>]]` | every job, wait and wake of the engine's threads for so many frames (40), so long (90) after the world was first drawn, in a file (`engine/job_trace.rs`; about 0.5 MB a frame) |
 | `LARP_PC_RENDER_TAPE=0`, `=2` | whoever records a job makes the driver's calls (and asks it for the size of each update of a structure); every list goes over a tape, for tests |
 | `LARP_PC_RENDER_TIMES=1`, `=2`, `=3` | the card's clock (`=3`: each program of the path traced light by itself, which then runs beside no other) |
@@ -1674,6 +1781,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
+| `LARP_PC_RENDER_FETCH_BACK=0` | textures that Windows moved out of the card's memory stay outside; `=<MiB>`: as if so many had been, once |
 | `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `LARP_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
 | `LARP_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
