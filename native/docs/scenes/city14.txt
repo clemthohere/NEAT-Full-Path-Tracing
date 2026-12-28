@@ -13,6 +13,9 @@ set path_tracing normal
 clock 22:00
 weather rain
 set wet 1
+# (As the first place of a run a fall from the air begins before there is a world to fall to.)
+go street -652.87 -182.82 2.39 0
+ready 60
 go towers -652 400 air:250 0
 camera near 0 0 4 2 0 60
 ready 90
