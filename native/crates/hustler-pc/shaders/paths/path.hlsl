@@ -505,6 +505,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
     gGlows = glow(h, d);
+#ifdef LENSES
+    [branch] if (b == 0u) gGlows += lens(h, a);
+#endif
 #ifdef HAZE
     if (gSpotless && FIRST(b) && any(gGlows > 0.0) && spotHit(h) != 0xffffffffu) gGlows = 0.0;
 #endif
@@ -1067,13 +1070,16 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
         // of all that is mirrored around.
         if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / gCam.exposure);
         // The rays did not meet what only the title's measure knows of: grass
-        // on their way, hair and folds, the small holes of rough things.
+        // on their way, hair and folds, the small holes of rough things. Else
+        // they know better, and what is rough mirrors by as much less as it has
+        // less light: by the title's own rule for mirrors, which people keep,
+        // the wet frame of a door was near black beside a handrail.
         float dull = max(smoothstep(0.2, 0.55, m.rough), s.person ? 1.0 : 0.0);
-        float left = lerp(1.0, max(veil(m, open, wide), 1e-3), dull);
+        float left = lerp(1.0, s.person ? max(veil(m, open, wide), 1e-3) : shade, dull);
         float3 third = 0.0; // the layer on top
         if (o.coat)
         {
-            float over = lerp(1.0, max(veil(o.c, open, wide), 1e-3), smoothstep(0.2, 0.55, o.c.rough));
+            float over = lerp(1.0, shade, smoothstep(0.2, 0.55, o.c.rough));
             // Velvet glances all around: the light there does for it, lamps' and all.
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }

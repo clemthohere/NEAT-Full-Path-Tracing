@@ -9,7 +9,7 @@ player hide
 set path_tracing normal
 clock 22:00
 weather sunny
-go ring -1000 2600 air:250 90
+go ring -1000.2 2599.5 8.93 90
 camera near 0 0 3 -5 90 60
 ready 90
 wait 12

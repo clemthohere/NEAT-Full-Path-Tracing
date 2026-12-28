@@ -149,7 +149,7 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     world.Store3(clip, uint3(planes | ((w24 & 0x9000000u) == 0x9000000u ? 256u : 0u) | ((w24 & 0x4000000u) ? 512u : 0u)
                              | ((w24 & 0x20000u) ? 1024u : 0u) | ((w24 & 0x40000u) ? 2048u : 0u) | (f32tof16(min(bounce, 1000.0)) << 16),
                              asuint(1.0 / max(power * r2, 1e-12)), (w72 >> 16) | ((w76 >> 24) << 16) | (w64 & 0xff000000u)));
-    float pure = pureOf(rgb) * r2 / (dot(pos, pos) + 9.0);
+    float pure = pureOf(rgb) * r2 / (dot(pos, pos) + 9.0) * max(bounce, 0.01); // (First of all those whose light bounces.)
     [branch] if (pureAsked() && purest(0u, pure))
     {
         world.Store3(OFF_PURE + 4u, uint3(world.Load(0), w24, bit - 8u));
@@ -170,13 +170,13 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     // its shadows are to take nothing away (8). (16: its rays go through a structure of its own.)
     if (w24 & 0x20000u) world.InterlockedAdd(OFF_LOOK, 1u);
     if (w24 & 0x4000000u) world.InterlockedAdd(OFF_LOOK + 4u, 1u);
-    if (dot(pos, pos) < 400.0)
-    {
-        uint why = ((lightWord(at + 84) & 511u) == 511u ? 1u : 0u) | ((w24 & 0x10000000u) ? 0u : 2u)
-                 | ((lightWord(at + 108) & 0x200000u) ? 0u : 4u) | ((lightWord(at + 96) >> 24) ? 0u : 8u)
-                 | ((lightWord(at + 96) & 0xffffffu) ? 16u : 0u);
-        world.InterlockedAdd(OFF_LOOK + 16u + why * 4u, 1u);
-    }
+    uint why = ((lightWord(at + 84) & 511u) == 511u ? 1u : 0u) | ((w24 & 0x10000000u) ? 0u : 2u)
+             | ((lightWord(at + 108) & 0x200000u) ? 0u : 4u) | ((lightWord(at + 96) >> 24) ? 0u : 8u)
+             | ((lightWord(at + 96) & 0xffffffu) ? 16u : 0u);
+    if (dot(pos, pos) < 400.0) world.InterlockedAdd(OFF_LOOK + 16u + why * 4u, 1u);
+    // How near it the title's own rays to it end: what holds it is no farther. ("gapOf")
+    float gap = f16tof32(lightWord(at + 104) & 65535u);
+    world.Store(clip + 208u, (isfinite(gap) ? uint(clamp(gap, 0.0, 2.0) * 1000.0 + 0.5) : 0u) | why << 16);
 }
 
 // The sky a ray that leaves the scene finds. The title has two pictures of it:

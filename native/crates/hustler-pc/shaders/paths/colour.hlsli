@@ -437,10 +437,13 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
 // where, and of each a dark, a middle and a light colour (its print is left out).
 //  how: 0, 4 the place of the mask; 8 and more, less 4, that of a picture that is
 //  the colour itself: skin, faces, eyes; 32 cloths, 33 a weapon's
+// Whom the camera does not show, one behind it whom a window mirrors, has no list, but the same picture and palette stand in the
+// record for the title's own rays. (Without them all people in windows were white dolls.)
+uint pictureOf(uint record, uint list, uint place) { return list != 0u ? matWord(list + place * 4u) : recordWord(record, 52); }
 float3 person(uint record, uint instance, uint how)
 {
     uint list = recordWord(record, 64);
-    if (how >= 8u && how < 32u) return tap(matWord(list + (how - 4u) * 4u), coordinates(12u), float4(0.3, 0.2, 0.15, 1)).rgb;
+    if (how >= 8u && how < 32u) return tap(pictureOf(record, list, how - 4u), coordinates(12u), float4(0.3, 0.2, 0.15, 1)).rgb;
     uint2 worn = noted(OFF_WORN), cloths = noted(OFF_WORN + (how == 33u ? 16u : 8u));
     if (worn.x == 0u || cloths.x == 0u) return 0.2;
     uint mine = (((rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 52u) >> 13) & 8191u) + ((recordWord(record, 92) >> 8) & 255u)) * 48u;
@@ -473,9 +476,10 @@ float3 person(uint record, uint instance, uint how)
         float3 end = bytes4(rawWord(cloths, at + (weave < 0.5 ? 2320u : 2328u))).rgb / 255.0;
         return lerp(weave, lerp(mid.rgb, end, abs(weave - 0.5) * 2.0), mid.a);
     }
-    float3 m = tap(matWord(list + how * 4u), coordinates(12u), 0.5).rgb;
+    float4 mask = tap(pictureOf(record, list, how), coordinates(12u), float4(0.0, 0.5, 0.0, -1.0));
+    float3 m = mask.xyz, unknown = mask.w < 0.0 ? 0.2 : m;
     uint slot = recordWord(record, 60) & 0x7ffffffu, rows = rawWord(worn, mine + 4u);
-    if (slot == 0u || slot >= NOTHING || !isFlat(slot, IS_ROW) || (rows & 255u) == 255u) return m;
+    if (slot == 0u || slot >= NOTHING || !isFlat(slot, IS_ROW) || (rows & 255u) == 255u) return unknown;
     Texture2D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     float step_ = asfloat(rawWord(worn, mine)), along = clamp(m.y, 0.002, 0.998);
     float3 colour = p.SampleLevel(wrapLinear, float2(along, step_ * (0.5 + float(rows & 255u))), 0.0).rgb;
@@ -525,6 +529,12 @@ void shines(uint number, uint instance, uint list, uint constants, Uv uv0)
     }
     if (how == 4u && sheen.y >= 0.0) sheen.y = 0.0;
     finished(sheen);
+}
+// What of a material's pictures are found by a list, which a thing may lack for now ("person"): then it has the colour the title's own rays know ("albedo").
+bool byList(uint number)
+{
+    uint rule = ruleOf(number & 511u), kind = rule & 7u;
+    return kind != 0u && kind != 6u && (rule & 135u) != 135u;
 }
 // False where the material's program is not one of those known.
 bool titleColour(uint4 head, uint record, uint instance, float u, out float3 colour)

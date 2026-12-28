@@ -147,7 +147,11 @@ fn say(words: &[u32]) {
     if !amiss.is_empty() {
         tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
     }
-    of_one_colour(words);
+    let bare = bare(&words[3648 / 4..3648 / 4 + 6 * 16]);
+    if !bare.is_empty() {
+        tracing::info!(tick = word(0), bare = ?bare, "path tracing: things without a list of pictures, since the last time");
+    }
+    of_blue_alone(words);
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
     let mean = |at: usize| word(PATH + at) as f32 / (word(PATH + 472).max(1) as f32 * 4096.0);
@@ -240,9 +244,9 @@ fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
     Some([first, parts.next().map_or(Some(first), one)?])
 }
 
-/// The strongest light of nearly one colour alone since the last time: of the lamps, of the light cache and of the haze (`OFF_PURE` of
+/// The strongest light of nearly nothing but blue since the last time: of the lamps, of the light cache and of the haze (`OFF_PURE` of
 /// `shaders/paths/shared.hlsli`, which lies at 3328 here).
-fn of_one_colour(words: &[u32]) {
+fn of_blue_alone(words: &[u32]) {
     let word = |at: usize| words[(3328 + at) / 4];
     let real = |at: usize| f32::from_bits(word(at));
     let three = |at: usize| [real(at), real(at + 4), real(at + 8)];
@@ -260,7 +264,7 @@ fn of_one_colour(words: &[u32]) {
             size = real(28).max(0.0).sqrt(),
             at = ?three(32),
             bounces = real(44),
-            "path tracing: the strongest lamp of one colour, since the last time"
+            "path tracing: the strongest lamp of blue alone, since the last time"
         );
     }
     if word(48) != 0 {
@@ -268,14 +272,17 @@ fn of_one_colour(words: &[u32]) {
             tick = word(52),
             strength = real(48),
             // (As the picture shows it, by its usual light.)
-            of_the_usual = real(48) * real(76) / real(92) / std::f32::consts::PI,
-            sure = real(56),
-            cell = real(60),
+            of_the_usual = real(48) * real(76) / std::f32::consts::PI,
+            sure = half(word(56) as u16),
+            // (Where the brightest way from there ended: 1023 the sky.)
+            material = word(60),
+            away = half((word(56) >> 16) as u16),
+            way = format_args!("{:#x}", word(92)),
             straight = ?three(64),
             else_ = ?three(80),
             at = ?three(96),
             whole = whole(48, 108),
-            "path tracing: the strongest light of one colour on a place, since the last time"
+            "path tracing: the strongest light of blue alone on a place, since the last time"
         );
     }
     if word(112) != 0 {
@@ -298,7 +305,7 @@ fn of_one_colour(words: &[u32]) {
             whole = whole(112, 188),
             cache_straight = real(192),
             cache_else = real(196),
-            "path tracing: the strongest light of one colour in the haze, since the last time"
+            "path tracing: the strongest light of blue alone in the haze, since the last time"
         );
     }
 }
@@ -313,6 +320,20 @@ fn amiss(rows: &[u32]) -> Vec<String> {
         format!("{} rays to material {} (family {}, {:#x}), the last read {slot} {shows}, its list at {}", r[0], r[1] >> 22, r[1] & 7, r[1], r[3])
     };
     rows.iter().take(8).map(one).collect()
+}
+
+/// What stands in the records of things that had no list of pictures when a ray met them (`OFF_BARE` of `shaders/paths/shared.hlsli`): one of each sort.
+fn bare(rows: &[u32]) -> Vec<String> {
+    let one = |r: &[u32]| {
+        let kinds = (r[14] & 255, r[14] >> 8 & 255);
+        let colour = [0, 8, 16].map(|by| (r[15] >> by & 255) as f32 / 255.0);
+        format!(
+            "{} times material {} (family {}, {:#x}): picture {:#x} of kind {}, palette {:#x} of kind {}, 56 {:#x}, 92 {:#x}, 96 {:#x}, 108 {:#x}, 112 {:#x}; instance {:#x}, said {:#x}, \
+             rows {:#x} of {}, cloths {:#x}; colour {colour:.2?}",
+            r[0], r[1] >> 22, r[1] & 7, r[1], r[2], kinds.0, r[3], kinds.1, r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], f32::from_bits(r[12]), r[13]
+        )
+    };
+    rows.chunks_exact(16).filter(|r| r[0] != 0).map(one).collect()
 }
 
 /// What `ask` of `shaders/paths/stages.hlsl` found, a line for each place.
@@ -337,6 +358,8 @@ fn met(words: &[u32]) {
                 lamp = row[0] >> 8 & 255,
                 lamp_type = row[0] >> 4 & 15,
                 behind = row[0] >> 16 & 1,
+                gap = (row[0] >> 17 & 127) as f32 / 100.0,
+                shadowless = row[0] >> 24 & 15,
                 found = row[0] >> 2 & 3,
                 gives = f32::from_bits(row[2]),
                 of_the_brightest = ?(all != 3).then_some(share),
@@ -365,7 +388,9 @@ fn met(words: &[u32]) {
         tracing::info!(
             at = ?[row[1] & 0xffff, row[1] >> 16],
             from = match row[0] { 0 => "nothing there", v if v & 2 != 0 => "the sun", v if v >> 8 & 255 == 255 => "no lamp", _ => "a lamp" },
-            lamp = row[0] >> 8 & 0xff_ffff,
+            lamp = row[0] >> 8 & 255,
+            gap = (row[0] >> 17 & 127) as f32 / 100.0,
+            shadowless = row[0] >> 24 & 15,
             lamp_type = row[0] >> 4 & 15,
             found = row[0] >> 2 & 3,
             would_give = f32::from_bits(row[2]),
