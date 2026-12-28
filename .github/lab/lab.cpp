@@ -382,6 +382,11 @@ int main(int argc, char** argv)
     // What the picture shows: its surfaces, and the sun on them.
     vector<u32> face(N * 4, 0); vector<int> what(N, -1); vector<float> deep(N, 0); vector<V> sunny(N, V{0, 0, 0});
     float jx = 0, jy = 0; V zaxis = fwd;
+    // "grain": the road is no mirror's plane: stones a few pixels large each lean another way, less so where a pixel has many of them.
+    const float grain_ = keys.count("grain") ? float(atof(keys["grain"].c_str())) : 0.f; vector<V> leans(N, V{0, 0, 1});
+    auto stones = [&](float x, float y, u32 which) { auto at = [&](int i, int j) { u32 h = u32(i) * 0x9e3779b1u ^ u32(j) * 0x85ebca77u ^ which * 0xc2b2ae3du; h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15; return float(h >> 8) / 8388608.f - 1.f; };
+        int i = int(floorf(x)), j = int(floorf(y)); float u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; };
+    auto leaning = [&](V p, V n, float deep_) { if (!(grain_ > 0)) return n; float wide = deep_ * 2 * tanx / W, sx = 0, sy = 0; for (float cell : {.06f, .2f}) { float a = grain_ * 1.5f / sqrtf(1 + wide * wide / (cell * cell)); sx += a * stones(p.x / cell, p.y / cell, 1); sy += a * stones(p.x / cell, p.y / cell, 2); } return norm(V{sx, sy, 1}); };
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
         for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
@@ -391,6 +396,7 @@ int main(int argc, char** argv)
             what[i] = h.box; deep[i] = h.box < 0 ? 0 : h.t; sunny[i] = {0, 0, 0};
             face[i * 4] = face[i * 4 + 1] = face[i * 4 + 2] = face[i * 4 + 3] = 0;
             if (h.box < 0) continue;
+            if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
             face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
             float nl = dot(h.n, s.sun);
             if (nl > 0 && lum(s.sunny) > 0 && cast(s, s.eye + d * h.t + h.n * 1e-3f, s.sun, MET).box < 0) sunny[i] = s.sunny * (nl / 3.14159265f);
@@ -523,7 +529,7 @@ int main(int argc, char** argv)
         for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (u32 y; (y = next_++) < H;) for (u32 x = 0; x < W; x++)
         {
             u32 i = y * W + x; if (what[i] != 0) continue;
-            V d = norm(right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis), p = s.eye + (right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis) * deep[i], n = {0, 0, 1}, back = d * -1;
+            V d = norm(right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis), p = s.eye + (right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis) * deep[i], n = leans[i], back = d * -1;
             float rough = roundf(s.boxes[0].rough * 127) / 127, h_ = sat((rough - .12f) / .18f), alpha = rough * rough * (rough + (1 - rough) * h_ * h_ * (3 - 2 * h_)), a2 = alpha * alpha, nv = std::max(dot(n, back), .02f);
             auto wide = [&](float c) { return sqrtf(a2 * (1 - c * c) + c * c); };
             for (const Box& b : s.boxes)
@@ -537,8 +543,8 @@ int main(int argc, char** argv)
                     {
                         float c[3]; c[k] = side ? hi[k] : lo[k]; c[u] = lo[u] + (hi[u] - lo[u]) * ((q & 1) * .5f + .25f); c[v] = lo[v] + (hi[v] - lo[v]) * ((q >> 1) * .5f + .25f);
                         V to_ = V{c[0], c[1], c[2]} - p; float d2 = dot(to_, to_); V l = to_ * (1 / sqrtf(d2)); const float* w = &l.x;
-                        if (l.z <= 0) continue;
-                        V hv = norm(l + back); float ch = dot(n, hv), e = ch * ch * (a2 - 1) + 1, nl = std::max(l.z, 1e-4f);
+                        if (l.z <= 0 || dot(n, l) <= 0) continue;
+                        V hv = norm(l + back); float ch = dot(n, hv), e = ch * ch * (a2 - 1) + 1, nl = std::max(dot(n, l), 1e-4f);
                         float sends = a2 / 3.14159265f / (e * e) * .5f / (nv + wide(nv)) * nl * (nv + wide(nv)) / std::max(nl * wide(nv) + nv * wide(nl), 1e-6f), gets = sends * area * fabsf(w[k]) / d2;
                         if (gets * lum(b.glow) < 1e-9f) continue;
                         if (cast(s, p + n * 1e-3f, to_ * .9999f, MET).t < 1) continue;
@@ -567,8 +573,30 @@ int main(int argc, char** argv)
         double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } if (tb[j] > .5 * mean && ta[j] < .3 * tb[j]) { holes++; if (told_++ < 12) hole(k, where_[j], ta[j], tb[j]); } m = std::max(m, off / mean); }
         printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f, holes %u\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m, holes);
         if (over > worstOf) { worstOf = over; worstOurs = gleam; worstTrue = t; }
+        // Lone dots: pixels eight times as bright as they are and as the road is on the mean, and how much of all light that is.
+        double much = 0; u32 dots = 0, big = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { double q = lum(gleam[i]), w = lum(t[i]); if (q > 8 * (w + mean)) { dots++; much += q - w; if (q > 64 * (w + mean)) big++; } }
+        printf("dots at %u: %u and %u in a million, %.3f of the light\n", k, u32(dots * 1e6 / (64.0 * std::max(n, 1u))), u32(big * 1e6 / (64.0 * std::max(n, 1u))), much / std::max(b, 1e-12));
     };
 
+    // Tiles that flash: far brighter than the tiles around them of the same thing, in this frame alone (mirrored light, then the rest).
+    vector<double> logs; double usual_ = 0;
+    vector<float> tilesOf[2][3]; u32 flashes = 0, shownFlashes = 0; double flashed = 0, flashedOf = 0;
+    auto flash = [&](u32 k, const vector<V>& lit, const vector<V>& gleam) {
+        u32 w = W / 8, h = H / 8;
+        for (int g = 0; g < 2; g++)
+        {
+            std::swap(tilesOf[g][0], tilesOf[g][1]); std::swap(tilesOf[g][1], tilesOf[g][2]); auto& now = tilesOf[g][2]; now.assign(w * h, -1.f); double mean = 0; u32 n = 0;
+            for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) { double q = 0; bool in = true; int first_ = what[y * 8 * W + x * 8]; for (u32 j = 0; j < 64; j++) { u32 i = (y * 8 + j / 8) * W + x * 8 + j % 8; if (what[i] < 0 || what[i] != first_) in = false; q += lum((g ? gleam : lit)[i]) / 64; } if (in) { now[y * w + x] = float(q); mean += q; n++; } }
+            mean /= std::max(n, 1u); if (g) flashedOf += mean * n;
+            for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++)
+            {
+                float m = now[y * w + x]; if (m < 0) continue; int me = what[y * 8 * W + x * 8]; vector<float> ring;
+                for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { int a = int(x) + i, b = int(y) + j; if ((!i && !j) || a < 0 || b < 0 || a >= int(w) || b >= int(h) || what[b * 8 * W + a * 8] != me || now[b * w + a] < 0) continue; ring.push_back(now[b * w + a]); }
+                if (ring.size() < 3) continue; std::sort(ring.begin(), ring.end()); float mid = ring[ring.size() / 2], had = tilesOf[g][1].empty() ? 0 : tilesOf[g][1][y * w + x];
+                if (m > 4 * mid + mean && m > 4 * std::max(had, 0.f) + mean) { flashes++; if (g) flashed += m - mid; if (shownFlashes++ < 24) { u32 best = 0; float most = 0; for (u32 j = 0; j < 64; j++) { u32 i = (y * 8 + j / 8) * W + x * 8 + j % 8; float q = lum((g ? gleam : lit)[i]); if (q > most) { most = q; best = i; } } const V& c = (g ? gleam : lit)[best]; printf("flash in %u of %s at %u %u on %d: %.3g, around %.3g, before %.3g, of all %.3g; its brightest pixel %.3g (%.2g %.2g %.2g) at %u %u\n", k, g ? "mirror" : "light", x * 8, y * 8, me, m, mid, had, mean, most, c.x, c.y, c.z, best % W, best / W); } }
+            }
+        }
+    };
     doing = "light";
     // Ours.
     vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
@@ -587,6 +615,14 @@ int main(int argc, char** argv)
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
         if (which == "neon" && k >= 8 && k % 2 == 0) patches(k, gleam);
+        if (k >= 8) flash(k, lit, gleam);
+        // What of it is left to who takes the mean of logarithms, as the eye sees it, of 8 x 8 pixels over all these frames: a denoiser that learned on pictures does about that.
+        if (which == "neon" && k >= warm)
+        {
+            if (logs.empty()) { logs.assign(3 * N, 0.0); vector<V> t = mirrored(); double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { a += lum(t[i]); n++; } usual_ = a / std::max(n, 1u); }
+            for (u32 i = 0; i < N; i++) logs[i] += log(lum(gleam[i]) + .05 * usual_);
+            if (k + 8 >= warm + frames) { vector<V> t = mirrored(); for (u32 i = 0; i < N; i++) { logs[N + i] += log(lum(t[i]) + .05 * usual_) / 8; logs[2 * N + i] += lum(t[i]) / 8; } }
+        }
         if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
         if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
         if (k < warm) continue;
@@ -602,6 +638,12 @@ int main(int argc, char** argv)
         if (++inBlock == 8) { inBlock = 0; manyBlocks++; for (u32 i = 0; i < N; i++) { double b = block[i] / 8; blocks[i] += b * b; block[i] = 0; } }
     }
     printf("%u frames %.1f s, a frame: %.0f rays of pixels, %.0f heavy, %.0f went on, %.0f by the picture; %.0f cells of %.0f; %u no numbers\n", warm + frames, (GetTickCount64() - t0) / 1000.0, asked / frames, heavy / frames, went / frames, answered / frames, cellsLit / frames, cellsAsked / frames, bad);
+    if (!logs.empty())
+    {
+        double ours_ = 0, true_ = 0, oursAll = 0, trueAll = 0; for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double a = 0, b = 0, c = 0, d = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; a += logs[i] / frames / 64; b += logs[N + i] / 64; c += logs[2 * N + i] / 64; d += lum(sumGleam[i]) / frames / 64; } if (!in) continue; ours_ += exp(a) - .05 * usual_; true_ += exp(b) - .05 * usual_; trueAll += c; oursAll += d; }
+        printf("left to who goes by logarithms: ours %.3f, the exact one's %.3f, of the exact light; all of ours is %.3f of that\n", ours_ / trueAll, true_ / trueAll, oursAll / trueAll);
+    }
+    printf("flashes: %u tiles of %u pictures, %.4f of the mirrored light\n", flashes, warm + frames - 8, flashed / std::max(flashedOf, 1e-12));
     printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
     for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); }
 
@@ -616,6 +658,7 @@ int main(int argc, char** argv)
             tiles++; for (int g = 0; g < 2; g++) { sum[g] += b[g]; bias[g] += a[g] - b[g]; double q = (a[g] - b[g]) / (b[g] + 1e-9); off[g] += (a[g] - b[g]) * (a[g] - b[g]); far_[g] += fabs(q) > .5 ? 1 : 0; }
         }
         printf("arrived +%u: light %.3f, tiles stray %.3f, %.1f %% of them by half; mirror %.3f, %.3f, %.1f %%\n", n, 1 + bias[0] / sum[0], sqrt(off[0] / tiles) / (sum[0] / tiles), 100 * far_[0] / tiles, 1 + bias[1] / std::max(sum[1], 1e-12), sqrt(off[1] / tiles) / std::max(sum[1] / tiles, 1e-12), 100 * far_[1] / tiles);
+        if (n == 0) for (u32 y = 0; y < 6; y++) { for (u32 x = 0; x < 8; x++) { double a = 0, b = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && (i % W) * 8 / W == x && (i / W) * 6 / H == y) { a += lum(had.first[i]); b += lum(sumLit[i]); } if (b > 0) printf(" %.2f (%.3f)", a / b, b * 48 / N); else printf("  --         "); } printf("\n"); }
     }
     { double a = 0, g = 0, v = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { double m = lum(sumLit[i]); a += m; g += lum(sumGleam[i]); v += std::max(sq[i] / frames - m * m, 0.0); n++; } printf("light %.4f noise %.3f mirror %.4f\n", a / n, sqrt(v / n) / (a / n), g / n); }
     // And the reference, if nobody has it yet for this scene.

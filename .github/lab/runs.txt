@@ -1,6 +1,6 @@
-street | name=fly truth=0 flies=40 warm=40 frames=64 limit=1500 from=-8,0,0
-street | name=still truth=0 flies=40 warm=40 frames=64 limit=1500 from=0,0,0
-night | name=fly truth=0 flies=40 warm=40 frames=64 limit=1500 from=-8,0,0
-night | name=still truth=0 flies=40 warm=40 frames=64 limit=1500 from=0,0,0
-evening | name=fly truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
-evening | name=still truth=0 flies=40 warm=40 frames=64 limit=1500 from=0,0,0
+neon | name=grain grain=.12 truth=0 flies=0 warm=60 frames=32 limit=1500
+neon | name=coarse grain=.25 truth=0 flies=0 warm=60 frames=32 limit=1500
+neon | name=gfly grain=.12 truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
+neon | name=still dark=1 truth=0 flies=0 warm=60 frames=24 limit=1500
+evening | name=long truth=0 flies=160 warm=160 frames=64 limit=1500 from=1.6,-0.6,0
+evening | name=longstill truth=0 flies=160 warm=160 frames=64 limit=1500 from=0,0,0
