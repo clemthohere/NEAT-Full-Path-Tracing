@@ -802,6 +802,8 @@ float3 glow(Hit h, float3 d)
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
     if (SIGNS && gKnown && shinyPaint(number)) return all(isfinite(gShines)) ? clamp(gShines, 0.0, 4.0) : 0.0;
+    // (No coarser than its triangle is large. Most of what glows is a small part of a sheet of pictures, and a wide way had the mean of that sheet for it.)
+    if (gShaped) gFoot = min(gFoot, 0.5 * sqrt(gArea));
     return row < 0 ? 0.0 : titleGlow(uint(row), h.record, h.instance, saturate(-dot(d, h.normal)));
 #endif
 }
@@ -821,7 +823,7 @@ uint notFor(bool person) { return person && !ALIKE ? 512u : 1024u; } // of its b
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
 uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines in the haze
 // How near it things are its own housing, seen on the way "l" to it: LAMP_GAP, or as the title has it for this one if that is more; or all that
-// lies before the lit pane it stands behind ("lentTo"). (Its bits from 16 on: whether and how it throws shadows there, "lampsCopy".)
+// lies before the lit pane it stands behind ("lent"). (Its bits from 16 on: whether and how it throws shadows there, "lampsCopy".)
 #define LENT_FAR 2.5
 uint lampHeld(uint i) { return world.Load(readyAt(i) + 60u); }
 float gapOf(uint i, float3 l)

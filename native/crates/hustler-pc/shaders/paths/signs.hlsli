@@ -17,7 +17,7 @@
 #define SPOT_WIDE 2.5      // how many deviations an ellipsoid reaches: the corners of a rectangle lie at 2.45
 #define SPOT_THIN 0.012    // half as thick as this at the least, in metres,
 #define SPOT_FINE 0.0006   // and as this for each metre it is away
-#define SPOT_BOX 8.0       // how large its box is, in cells of the light cache
+#define SPOT_BOX 8.0       // how large its box is near by, in the smallest cells of the light cache
 #define SPOT_OFF 0.13      // and how far before a surface it is looked for, of that
 #define SPOT_LONG 192.0    // how many finds a spot remembers
 #define SPOT_OLD 240u      // for how many frames one stays that nothing met
@@ -29,7 +29,13 @@
 #define NO_SPOT 0xffffffffu
 #define SHOWN_ALONE 256u   // in the word of a spot's level: it is such a one
 
-float spotSize(float away, out uint level) { return SPOT_BOX * cellSize(away, level); }
+// (It grows far slower than those cells do. When it was 16 m large 90 m away, the signals over a crossing were one spot with all lamps beside them: hardly a way
+// through that met any of them, so it was soon given up, and the wet road before them had no gleam of them at all.)
+float spotSize(float away, out uint level)
+{
+    level = away > 160.0 ? (away > 640.0 ? 3u : 2u) : away > 20.0 ? 1u : 0u;
+    return CELL_M * SPOT_BOX * float(1u << level);
+}
 uint2 spotKey(int3 c, uint level) // ("level" with SHOWN_ALONE)
 {
     uint h = hash32(uint(c.x) ^ hash32(uint(c.y) ^ hash32(uint(c.z) ^ hash32(level + 0x7d0e5a31u))));

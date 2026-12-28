@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-use super::sorted::{self, Sorted};
+use super::sorted::{self, Sorted, Which};
 use super::tables::Kit;
 use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World};
 use crate::d3d::err;
@@ -192,8 +192,8 @@ impl Signatures {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Piece {
     One(Program),
-    /// The shading by programs the card puts in order.
-    Sorted { heavy: bool },
+    /// The same work as one of them, its threads put in order by the card.
+    Sorted(Which),
 }
 
 /// And what it makes of it.
@@ -207,13 +207,13 @@ impl Piece {
     /// meets ([`super::told`]). (What is left out by them is a fifth of all there is to compile.)
     fn all(sorts: bool, both: bool, asks: bool, size: Size) -> Vec<Piece> {
         let wanted = |program: &&Program| match program {
-            Program::Shade | Program::ShadeHeavy => !sorts || both,
+            program if Which::ALL.iter().any(|which| which.unsorted() == **program) => !sorts || both,
             Program::Ask => asks,
             _ => true,
         };
         let mut all: Vec<Piece> = USUAL.iter().filter(wanted).map(|&program| Piece::One(program)).collect();
         if sorts {
-            all.extend([false, true].map(|heavy| Piece::Sorted { heavy }));
+            all.extend(Which::ALL.map(Piece::Sorted));
         }
         all.sort_by_key(|piece| Reverse(piece.code(size).len()));
         all
@@ -226,7 +226,7 @@ impl Piece {
     fn code(self, size: Size) -> &'static [u8] {
         match self {
             Piece::One(program) => program.code(size),
-            Piece::Sorted { heavy } => sorted::library(size, heavy),
+            Piece::Sorted(which) => sorted::library(size, which),
         }
     }
 
@@ -236,7 +236,7 @@ impl Piece {
                 let root = program.kit().map_or(&on.root, |kit| &on.kits[kit as usize].signature);
                 state(device, root, program, size).map(Made::One)
             }
-            Piece::Sorted { heavy } => sorted::object(device, &on.root, size, heavy).map(Made::Sorted),
+            Piece::Sorted(which) => sorted::object(device, &on.root, size, which).map(Made::Sorted),
         }
     }
 
@@ -250,7 +250,7 @@ impl Piece {
                 None => (1 + u8::from(micromaps), &[]),
             },
             // (And these take that of the others.)
-            Piece::Sorted { .. } => (3, mark(Program::Settings.code(size))),
+            Piece::Sorted(_) => (3, mark(Program::Settings.code(size))),
         };
         [&b"paths"[..], &[kind], on, mark(self.code(size))].into_iter().fold(NAMELESS, compiled::name)
     }
@@ -339,25 +339,25 @@ impl Own {
             }
         });
         let mut states: Vec<Option<ID3D12PipelineState>> = Program::ALL.iter().map(|_| None).collect();
-        let (mut objects, mut refused, mut unsorted) = ([None, None], Vec::new(), Vec::new());
+        let (mut objects, mut refused, mut unsorted) = ([None, None, None], Vec::new(), Vec::new());
         for (piece, made) in pieces.iter().zip(made) {
             match (piece, made.into_inner().unwrap_or_else(|| Err("a program nobody made".into()))) {
-                (Piece::Sorted { heavy }, Ok(Made::Sorted(object))) => objects[usize::from(*heavy)] = Some(object),
-                (Piece::Sorted { .. }, Err(why)) => unsorted.push(why),
+                (Piece::Sorted(which), Ok(Made::Sorted(object))) => objects[*which as usize] = Some(object),
+                (Piece::Sorted(_), Err(why)) => unsorted.push(why),
                 (Piece::One(program), Ok(Made::One(state))) => states[*program as usize] = Some(state),
                 (_, Err(why)) => refused.push(why),
                 (_, Ok(_)) => refused.push(format!("{piece:?} became something else")),
             }
         }
         let sorted = match objects {
-            [Some(first), Some(heavy)] => Sorted::new(device, [first, heavy]).map_err(|why| unsorted.push(why)).ok(),
+            [Some(hits), Some(heavy), Some(on)] => Sorted::new(device, [hits, heavy, on]).map_err(|why| unsorted.push(why)).ok(),
             _ => None,
         };
         if !unsorted.is_empty() {
             tracing::warn!(why = unsorted.join("; "), "path tracing: the card sorts, but not our rays");
         }
         if sorted.is_none() {
-            for program in [Program::Shade, Program::ShadeHeavy] {
+            for program in Which::ALL.map(Which::unsorted) {
                 let state = &mut states[program as usize];
                 if state.is_none() {
                     *state = self::state(device, &on.root, program, size).map_err(|why| refused.push(why)).ok();
@@ -550,17 +550,15 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The colour of what the rays met, or of the heavy materials among it.
-    unsafe fn shade(&mut self, heavy: bool) {
-        self.next(if heavy { "shadeHeavy" } else { "shade" });
+    /// One the card can put in order, by it or as a compute program: the groups for that are at `at`. (Beside what comes next, too.)
+    unsafe fn in_order(&mut self, which: Which, at: u64) {
+        let Some(sorted) = self.sorted else {
+            // SAFETY: the caller's.
+            return unsafe { self.as_counted(which.unsorted(), Orders::Rays, at) };
+        };
+        self.next(which.unsorted().name());
         // SAFETY: as in `go`; the widths were written with the numbers of groups.
-        unsafe {
-            match self.sorted {
-                Some(sorted) => sorted.run(self.list, self.world, heavy),
-                None if heavy => self.as_counted(Program::ShadeHeavy, Orders::Rays, 64),
-                None => self.as_counted(Program::Shade, Orders::Rays, 48),
-            }
-        }
+        unsafe { sorted.run(self.list, self.world, which) };
     }
 
     /// Everything that waits in the row of rays goes its way: what each meets, its colour, the sun behind leaves, and on from there.
@@ -572,16 +570,16 @@ impl<'a> Run<'a> {
             self.as_counted(Program::Shoot, Orders::Rays, 0);
             done(self.list);
             (self.mark)("paths: shade");
-            self.shade(false);
+            self.in_order(Which::Hits, 48);
             counted(self.list, false);
             self.count(Program::TallyMore);
-            self.shade(true);
+            self.in_order(Which::Heavy, 64);
             counted(self.list, false);
             // (No ray is in the lists of both.)
             (self.mark)("paths: leaf sun, go on");
             self.count(Program::TallyMore);
             self.as_counted(Program::LeafSun, Orders::Rays, 16);
-            self.as_counted(Program::GoOn, Orders::Rays, 32);
+            self.in_order(Which::On, 32);
             counted(self.list, false);
         }
     }
@@ -847,14 +845,13 @@ mod tests {
         let all = |sorts, both, asks| Piece::all(sorts, both, asks, Size::Usual);
         let has = |all: &[Piece], program| all.contains(&Piece::One(program));
         let (sorted, unsorted) = (all(true, false, false), all(false, false, false));
-        for heavy in [false, true] {
-            assert!(sorted.contains(&Piece::Sorted { heavy }) && !unsorted.contains(&Piece::Sorted { heavy }));
-        }
-        for program in [Program::Shade, Program::ShadeHeavy] {
+        for which in Which::ALL {
+            let program = which.unsorted();
+            assert!(sorted.contains(&Piece::Sorted(which)) && !unsorted.contains(&Piece::Sorted(which)));
             assert!(!has(&sorted, program) && has(&unsorted, program) && has(&all(true, true, false), program));
         }
         assert!(!has(&sorted, Program::Ask) && has(&all(true, false, true), Program::Ask));
-        assert_eq!(all(true, true, true).len(), USUAL.len() + 2);
+        assert_eq!(all(true, true, true).len(), USUAL.len() + 3);
         assert_eq!((sorted.len(), unsorted.len()), (USUAL.len() - 1, USUAL.len() - 1));
         assert!(sorted.is_sorted_by_key(|piece| Reverse(piece.code(Size::Usual).len())), "the longest first");
     }
@@ -914,7 +911,7 @@ mod tests {
                         refused.push(format!("{size:?}: the reference: {why}"));
                     }
                     if sorts && own.sorted.is_none() {
-                        let why = [false, true].map(|heavy| sorted::object(&gpu.device, &own.on.root, size, heavy).err().unwrap_or_default());
+                        let why = Which::ALL.map(|which| sorted::object(&gpu.device, &own.on.root, size, which).err().unwrap_or_default());
                         refused.push(format!("{size:?}: the sorted ones: {why:?}"));
                     }
                 }

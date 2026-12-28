@@ -1064,14 +1064,15 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 88 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
+noasden (`shaders/paths`, `compile.ps1` compiles them; 89 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
 in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
 - **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; which lamps are lent to a pane, the hints, the lamps near each
   place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
-  colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on); the cells and the pixels take what was found;
+  colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on; an RTX 40 or later puts all of these but the sun in order
+  by what they met, the ways that go on anew at each place, `paths/sorted.rs`); the cells and the pixels take what was found;
   of ways and lamps some are chosen, then looked at, beside what comes through people from behind; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
   frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
 - **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
@@ -1166,7 +1167,9 @@ came from, and a cache of light by place.
 - **The engine's own rays through glass** went on although ours draw over all its glass: 0.4 ms on a street. The tiles they run in are emptied (`noPanes`, `pane.hlsl`).
 - **What glows** (`signs.hlsli`): neon, screens, lamps along a sign and lit panels light what is around them. One ray in thousands met such a thing and was then worth
   thousands: noise, or, past the bound on what one ray may bring, light spread evenly over all the place. So what rays meet of it is kept: a spot is what glows in a
-  box of a metre (more farther away), as the ellipsoid that holds the places found on it. Each place that has a hint keeps the 24 spots that give the most there and
+  box of a metre (two from 20 m on, four from 160, eight from 640), as the ellipsoid that holds the places found on it. (The boxes were as large as eight cells of the light cache
+  there, 16 m at a distance of 90. All signals over a crossing were one spot with the lamps beside them, one way in a hundred through that met any, so it was given up as
+  one that gives nothing: of their long green and red gleams on wet asphalt there was none but in puddles.) Each place that has a hint keeps the 24 spots that give the most there and
   learns what really comes from each, so one behind a wall gets next to no ways; one that a way met by chance comes in at once. Up to half of the ways of a
   pixel and of a cell go to spots, evenly through the ellipsoid as it is seen from there. No light is asked for by itself: such a way brings what it meets, as every
   other, and counts by how likely all sorts of ways together were to take it. So nothing counts twice, what has gone, moved or gone out costs noise and never
@@ -1201,6 +1204,8 @@ came from, and a cache of light by place.
   third was left, and on paint it was single white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how
   likely it was; what is old in it goes when ways find nothing there. After a cut it starts anew, for it is read by where the last picture had the place.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
+  How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
+  pictures, and the mean of the sheet is not theirs.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known).
   *Windows with a room behind them* (materials 64, 178, 220 and 288; `rooms.hlsli`) were black for the rays: a shop front in a bus window, or behind the camera, was

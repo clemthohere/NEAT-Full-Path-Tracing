@@ -102,10 +102,11 @@ uint fewer(uint n) { return ((n & 65535u) * 2047u + 32767u) / 65535u | (((n >> 1
 uint wider(uint n) { return ((n & 2047u) * 65535u + 1023u) / 2047u | ((((n >> 11) & 2047u) * 65535u + 1023u) / 2047u) << 16; }
 uint2 packFound(float3 light, float far, float3 face) { return uint2(pack9(light * gCam.exposure), f32tof16(min(far, 65000.0)) | (packEnd(face) << 16)); }
 
-// How many threads the sorted kinds of "shade" and "shadeHeavy" start: the last words of the two
+// How many threads the sorted kinds of "shade", "shadeHeavy" and "goOn" start: the last words of the three
 // descriptions of rays in the same buffer (`paths/sorted.rs` writes the rest of them).
 #define SORTED_SHADE (128u + 88u)
 #define SORTED_HEAVY (256u + 88u)
+#define SORTED_ON (384u + 88u)
 // How many groups each of the next programs needs: "shoot" and "shade".
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
@@ -129,6 +130,7 @@ void tallyMore()
     dump.Store3(32, groupsFor(goings()));
     dump.Store3(64, packsFor(heavies()));
     dump.Store3(SORTED_HEAVY, uint3(heavies(), 1u, 1u));
+    dump.Store3(SORTED_ON, uint3(goings(), 1u, 1u));
 }
 
 // ----------------------------------------------------------- the light cache
@@ -822,6 +824,15 @@ void leafSun(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     Hit h = loadHit(i, startOfRay(world.Load2(rayAt(i))), false);
     if (sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) addTo(i, unpack9(world.Load(hitAt(i) + 8u)) * gGlaze * panes());
 }
+// (The sorted one is put in order where each of its rays has met something: "lead". Few of them go on from there, and what
+// they meet is of all materials there are.)
+#ifdef SORTED
+[shader("raygeneration")]
+void goOnSorted()
+{
+    header();
+    uint k = DispatchRaysIndex().x, many = goings();
+#else
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -829,6 +840,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     header();
     uint k = rowOf(group, lane), many = goings();
     if (rowOf(group, 0u) >= many) return;
+#endif
     loadLamps();
     uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~(GLOSSED | APART)) ^ GOES;
     if (i < RAYS)

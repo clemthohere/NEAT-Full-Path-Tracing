@@ -34,6 +34,7 @@ stages shadeSorted shadeSorted -DLIGHT_ONES -DSORTED
 stages shadeSorted heavySorted -DHEAVY -DSORTED
 stages leafSun leafSun
 stages goOn goOn -DGOING
+stages goOnSorted goOnSorted -DGOING -DSORTED
 stages settle settle
 stages choose choose
 stages look look
