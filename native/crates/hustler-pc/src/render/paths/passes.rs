@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::Sorted;
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, TINTED, WORDS, World};
+use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World};
 use crate::d3d::err;
 use crate::render::micromaps;
 use crate::render::plan::Plan;
@@ -483,7 +483,9 @@ impl<'a> Run<'a> {
                 self.beside(Program::SunsLook, [self.full[0], self.full[1], 1]);
             }
             // (What comes through people is for "mix", and "look" has nothing to do with it.)
-            self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
+            if self.words[7] & THROUGH != 0 {
+                self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
+            }
             self.picture(Program::Look);
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");

@@ -1057,9 +1057,9 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float a
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
         light *= shade;
-        // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin". Folds do not keep it from skin, it comes from
-        // below; but it does have to get to the hair that they hide.
-        if (s.person) light += other * (s.hair ? shade : 1.0);
+        // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin", which takes "shade" out of all it finds and puts the
+        // pixel's own on it.
+        if (s.person) light += other * shade;
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {

@@ -324,6 +324,8 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     {
         world.Store(OFF_NAME + i * 4u, 255u);
         world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
+        // (Taken, and on no tile's list: the title sends no rays to them.)
+        if (i < TOLD_LAMPS) told.Store(TOLD_NAMES + i * 4u, 256u);
         return;
     }
     world.InterlockedAdd(OFF_PATH + 508u, 1u);

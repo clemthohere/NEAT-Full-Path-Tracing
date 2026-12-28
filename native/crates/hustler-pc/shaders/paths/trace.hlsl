@@ -28,7 +28,7 @@ cbuffer Settings : register(b0)
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
 #define SHADE (float((tune >> 8) & 255u) / 255.0)   // how much bounced light the shade outdoors gets, 1 as it is
-#define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but among plants and on persons
+#define NARROW (float((tune >> 16) & 255u) / 255.0) // how much the title's own measure of narrow places counts, but on persons
 #define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
@@ -733,7 +733,7 @@ float4 lampB(uint i) { return asfloat(world.Load4(readyAt(i) + 16u)); } // direc
 uint2 lampC(uint i) { return world.Load2(readyAt(i) + 32u); } // cone, type
 float2 lampR(uint i) { return asfloat(world.Load2(readyAt(i) + 40u)); } // size; strength of its gleam, below 0 if the title keeps it
 uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may shine, OFF_CLIP
-uint notFor(bool person) { return person ? (ALIKE ? 0u : 512u) : 1024u; } // of its bits the one that says it is not for them, or for them alone
+uint notFor(bool person) { return person && !ALIKE ? 512u : 1024u; } // of its bits the one that says it is not for them, or for them alone (as light falls on all alike, the latter shine on nobody)
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
 uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines in the haze
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }

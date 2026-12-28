@@ -127,6 +127,7 @@ float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
     if (sun.w && !theirs && faces > 0.0 && sunny(from, inSun(way))) e = asfloat(world.Load3(64)) * (faces * cloudAt(p + gCam.position - asfloat(world.Load3(80)))) * panes();
     e += oneLamp(s, p, n, from, fit);
     float away;
+    gClose = 0.01;
     float3 face, came = follow(from, cosineSample(n, rnd2()), 0.0, 0.12, away, face);
     return lets * (e * INV_PI + bounded(came, top));
 }
@@ -146,6 +147,7 @@ float3 throughHair(Pixel s, uint2 fit, float top)
     if (often < 0.02 || rnd() >= often) return light * left;
     float away;
     float3 face;
+    gClose = 0.01;
     light += bounded(follow(s.from, d, 0.0, 0.12, away, face), top) * (lets / often);
     return light * left;
 }

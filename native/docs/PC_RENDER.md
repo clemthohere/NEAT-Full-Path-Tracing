@@ -984,7 +984,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
-noasden (`shaders/paths`, `compile.ps1` compiles them; 75 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
+noasden (`shaders/paths`, `compile.ps1` compiles them; 85 for each of two sizes of picture, up to 2.1 and up to 5 million pixels). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light
 came from, and a cache of light by place.
 
@@ -1130,13 +1130,17 @@ came from, and a cache of light by place.
   with the programs' own code on a processor against the integral over the whole wall: the same mean within 0.2 % for smooth panes, 1.2 % too dark at a roughness of 0.2. Not among them are vehicles, what is
   round or smaller than 0.15 square metres a triangle, windows farther away than the near structure goes, and lamps in windows. `set path_tinted off` leaves out this and
   the last one (`paths-glass.txt`); in the log `through_glass` is how many rays came through glass, `thrown` how many panes there are and how many pixels asked one.
+- **Hints on round things**: a hint holds for a box of space, half a metre wide near the camera, and one of its six sides, and what the bound on single rays cuts comes
+  back to all that share the hint. Each place had that of the side its normal is nearest to, so where a round thing turns from one side to the next its light changed from
+  one pixel to the next: a straight edge down the wall of a bathtub, two shades on the foot of a washbasin. There it is now by chance the one and the other, by how
+  near each is (`hintSide`), as with the boxes beside. `docs/scenes/rounds.txt` shows it.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 443 MiB (974 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
+- **What it takes**: a buffer of 481 MiB (1045 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
   game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
 **Which of two layers mirrors what** (`path_wet` in a scene, `paths-wet.txt`). The title has two pictures of mirrored light for its last shading. The first has the
@@ -1184,7 +1188,7 @@ player never meets it. It runs behind all of the normal way and writes over what
 - **What it leaves out** is what makes the normal way fast and can make it wrong: the light cache, the hints, what is taken over from other frames and pixels,
   the bounds on what one ray may bring, all evening out, the title's measure of narrow places (`path_shade`, `path_narrow`), and smooth mirrors taken for
   flawless.
-- **What it asks**: for each way of the profile (one at `normal`) one all around, one that mirrors, one more off a varnish or water, one through what is thin;
+- **What it asks**: in each frame, whatever the profile, one way all around, one that mirrors, one more off a varnish or water, one through what is thin;
   two lamps in front and two behind. A way goes on for up to 12 places, from the third on chance ends some and the others count for as much more. At each
   place it asks for the disc of the sun and for one lamp of all there are, and takes along what glows there. The sun and the lamps are only asked for and
   never found by chance, the sky and what glows only found by chance: no light counts twice and none is missing. The sun that windows throw about is asked for too, by
@@ -1199,8 +1203,7 @@ player never meets it. It runs behind all of the normal way and writes over what
   an edge shows two surfaces in turn: each pixel adds up the one it had first, and shows a neighbour's mean while it has the other.
 - **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
   `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
-  ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels, and Windows takes the card away from whoever keeps
-  it for two seconds: better not at `high` or `max` (two and more ways) in the larger size.
+  ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels.
 
 What it shares with the normal way it can't show a fault of. That is:
 
@@ -1220,6 +1223,7 @@ What it shares with the normal way it can't show a fault of. That is:
 - **How light, mirror and layers are put together**: the title's shading, with the share of light its table gives a mirror (`whole`, within 0.03 of it), which layer
   each of its two mirrors is of (`secondLayer`), light through thin things by its thickness, and the ground under low plants. The sun on the pixel itself and its gleam there are the title's.
 - **Glass, water and haze** before the picture stay the normal way's light altogether. So plants, hair, windows, water and fog are not what to judge by it.
+- **Light through people** is not in it at all (`flesh`): where ears and hair stand before a light the normal way is lighter, and right to be.
 - **What comes behind it**: Ray Reconstruction still runs over the picture, and the window has the title's exposure and tone curve in it. `truth.py` undoes
   sRGB alone, so in bright parts a stop looks like less than one.
 

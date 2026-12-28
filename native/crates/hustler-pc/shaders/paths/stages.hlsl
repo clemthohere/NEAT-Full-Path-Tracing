@@ -15,6 +15,7 @@
 // write it: this frame's half of the ways kept, and the light of the last one.
 #include "path.hlsl"
 #include "hints.hlsli"
+#define TILE_SPOTS
 #include "signs.hlsli"
 
 #define KNOWN 0x10000000u
@@ -180,7 +181,7 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     gSeed = hash32(c.cell * 0x9e3779b1u + 0x3c6ef372u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
-    uint hint = hintAt(asfloat(world.Load3(OFF_FROM + at * 16u)), c.n, length(c.p), false);
+    uint hint = hintAt(asfloat(world.Load3(OFF_FROM + at * 16u)), c.n, hintSide(c.n, hash32(c.cell) + gTick), length(c.p), false);
     if (hint != NO_HINT && !(hintKnows(world.Load(OFF_HINT + hint * 16u + 8u)) >= HINT_LEAST)) hint = NO_HINT;
     // Which way is taken: as in "aim", the row of eight first, then the one in it.
     float rows[8] = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }, sum_ = 0.0;
@@ -201,7 +202,7 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     world.Store(OFF_WENT + at * 4u, hinted);
     Spots spots = (Spots)0;
     float3 from = asfloat(world.Load3(OFF_FROM + at * 16u)) - gCam.position + c.n * CELL_OUT;
-    if (SIGNS && hinted) spots = spotsFor(hint, from, c.n);
+    if (SIGNS && hinted) spots = spotsFor(false, hint, from, c.n);
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
         float2 u = rnd2();
@@ -246,7 +247,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float top = 8.0 * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     uint first = at * CELL_RAYS, hinted = world.Load(OFF_WENT + at * 4u);
     SpotsMet met = (SpotsMet)0;
-    if (SIGNS && hinted) met = spotsMet(hinted >> 18, c.p + c.n * CELL_OUT, c.n, rayAt(first), CELL_RAYS);
+    if (SIGNS && hinted) met = spotsMet(false, hinted >> 18, c.p + c.n * CELL_OUT, c.n, rayAt(first), CELL_RAYS);
     float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share);
     gWorth = 0.5 * INV_PI * gCam.exposure / gLevel;
     sun = direct<4>(c.p, c.n, CELL_RAYS, min(0.09 * c.size * c.size, 1.0));
@@ -398,6 +399,9 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     }
     GroupMemoryBarrierWithGroupSync();
     [unroll] for (uint v = 0; v < 2u; v++) gsHintWay[v * 64u + lane] = float4(hintWay(lane, 0.5), gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(OFF_HINT_WAY + gsHint[v] * 512u + lane * 8u)));
+    if (lane == 0u) { gsSpotHint[0] = SIGNS ? gsHint[0] : NO_HINT; gsSpotHint[1] = gsHint[1]; }
+    GroupMemoryBarrierWithGroupSync();
+    tileSpots(lane);
     GroupMemoryBarrierWithGroupSync();
     uint2 mine[9];
     uint2 done = 0u; // what plants of the picture alone gave, for the last ray that met some
@@ -433,7 +437,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         }
         world.Store(OFF_HINTED + index * 4u, hinted);
         Spots spots = (Spots)0;
-        if (SIGNS && hinted && !rest) spots = spotsFor(hinted >> 18, s.from, s.n);
+        if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, s.from, s.n);
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
@@ -799,10 +803,22 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void settle(uint3 id : SV_DispatchThreadID)
+void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
     header();
     if (gFull.x * gFull.y > PIXELS) return;
+    // The two hints that the rays of these 64 went by ("aim"), and what is known to glow there.
+    uint index = id.y * gFull.x + id.x, hinted = 0u;
+    uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
+    float z = asfloat(g.x);
+    bool known = z > 0.0 && z < FAR_FADE;
+    if (known) hinted = world.Load(OFF_HINTED + index * 4u);
+    if (lane == 0u) { gsSpotHint[0] = NO_HINT; gsSpotHint[1] = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    if (SIGNS && hinted) { InterlockedMin(gsSpotHint[0], hinted >> 18); InterlockedMax(gsSpotHint[1], hinted >> 18); }
+    GroupMemoryBarrierWithGroupSync();
+    tileSpots(lane);
+    GroupMemoryBarrierWithGroupSync();
     if (all(id.xy == 0u))
     {
         MARK(3u)
@@ -812,10 +828,8 @@ void settle(uint3 id : SV_DispatchThreadID)
         world.InterlockedAdd(OFF_CNT, inRow(), unused);
     }
     if (any(id.xy >= gFull)) return;
-    uint index = id.y * gFull.x + id.x, side = gTick & 1u;
-    uint4 g = world.Load4(OFF_FG + index * 16u);
-    float z = asfloat(g.x);
-    if (!(z > 0.0 && z < FAR_FADE)) { world.Store(pathAt(index, side) + 12u, 0u); return; }
+    uint side = gTick & 1u;
+    if (!known) { world.Store(pathAt(index, side) + 12u, 0u); return; }
     Place o = place(id.xy, index, g, z);
     Pixel s = o.s, c = o.c;
     float top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), away = 0.0, coatAway = 0.0;
@@ -828,7 +842,6 @@ void settle(uint3 id : SV_DispatchThreadID)
     uint many = max(waysOf(s, id.xy), 1u), row = world.Load(OFF_THRU + index * 4u), first = row & 0xffffffu, count = row >> 24;
     bool rest = HALF_OF_THEM && past && ((id.x ^ id.y ^ gTick) & 1u);
     if (row == NO_ROOM) { rest = true; count = 0u; }
-    uint hinted = world.Load(OFF_HINTED + index * 4u);
     // What is known of the place: each pixel asks for itself, here or right
     // beside. The hint its rays went by is that of all its tile, and would
     // show as a square ("mix" asks the same).
@@ -841,7 +854,8 @@ void settle(uint3 id : SV_DispatchThreadID)
     uint taught = NO_HINT;
     if (!rest && (hash32(index ^ gTick * 0x9e3779b9u) & 1u))
     {
-        taught = hintAt(s.p + gCam.position, unpackNormal(g.y), z, true);
+        float3 its = unpackNormal(g.y);
+        taught = hintAt(s.p + gCam.position, its, hintSide(its, index * 0x85ebca77u + gTick), z, true);
         if (taught != NO_HINT && world.Load(OFF_HINT + taught * 16u + 4u) != gTick)
         {
             world.Store(OFF_HINT + taught * 16u + 4u, gTick);
@@ -863,7 +877,8 @@ void settle(uint3 id : SV_DispatchThreadID)
     // Some of the ways went to what glows: how likely that was for each of them, whether it did or not. The hints
     // learn only what is left of the light then, or both would send their ways to the same.
     SpotsMet met = (SpotsMet)0;
-    if (SIGNS && hinted && count) met = spotsMet(hinted >> 18, s.from, s.n, rayAt(first), count);
+    // (One that rests has sent none, but the bound on the way it keeps goes by the same.)
+    if (SIGNS && hinted) met = spotsMet(true, hinted >> 18, s.from, s.n, rayAt(first), count);
     float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share); // (the others are fewer then, each for more)
     uint toSpots = 0u;
     [loop] for (uint k = 0; k < count; k++)

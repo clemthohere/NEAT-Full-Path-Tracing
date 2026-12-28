@@ -303,6 +303,8 @@ fn reference(world: &World) -> Option<u64> {
 /// The words it is given: as many ways to a pixel as the frame has, but as long and as far as they can go in any profile.
 fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
     words[0] = REFERENCE_BOUNCES;
+    // (One way to a pixel, whatever the profile: more would only save frames, and Windows takes the card away from a frame of two seconds.)
+    words[1] = 1;
     words[6] = PROFILES[PROFILES.len() - 1].reach.to_bits();
     words
 }
@@ -934,13 +936,13 @@ mod tests {
     #[test]
     fn the_reference_adds_up_where_its_program_does() {
         let text = include_str!("../../shaders/paths/truth.hlsl");
-        assert!(text.contains(&format!("#define SUMS {SUMS}u\n")) && text.contains(&format!("#define SUM_SIZE {SUM_SIZE}u\n")));
+        assert!(text.contains(&format!("#define SUMS {SUMS}u")) && text.contains(&format!("#define SUM_SIZE {SUM_SIZE}u")));
         // (It counts bytes in 32 bits.)
         assert!(SUMS + Size::Large.pixels() * SUM_SIZE < 1 << 32);
-        // Only how long and how far its ways are differs from the frame's own words.
-        let usual = set(&PROFILES[1], 0, true, true);
+        // Only how many, how long and how far its ways are differs from the frame's own words.
+        let usual = set(&PROFILES[3], 0, true, true);
         let words = reference_words(usual);
-        assert_eq!((words[0], words[6]), (12, 3500f32.to_bits()));
-        assert_eq!((words[1..6].to_vec(), words[7]), (usual[1..6].to_vec(), usual[7]));
+        assert_eq!((words[0], words[1], words[6]), (12, 1, 3500f32.to_bits()));
+        assert_eq!((words[2..6].to_vec(), words[7]), (usual[2..6].to_vec(), usual[7]));
     }
 }

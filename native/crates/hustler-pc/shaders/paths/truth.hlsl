@@ -28,6 +28,7 @@
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
 //    of its two mirrors ("secondLayer", matter.hlsl).
 //  - glass and water before the picture and the light in the haze stay the normal way's.
+// And it has no light through people's skin and hair ("flesh"): there the normal way is lighter, and right to be.
 // The mean settles for a picture that trembles by parts of a pixel, as DLSS wants it: see "fits".
 #include "stages.hlsl"
 

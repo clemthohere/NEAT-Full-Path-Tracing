@@ -81,19 +81,27 @@ uint spotOf(float3 p, float3 n)
     return NO_SPOT;
 }
 
+#ifdef TILE_SPOTS
+groupshared uint gsSpotHint[2], gsSpotRow[2u * NEAR_SPOTS]; // which hints, what they keep of their spots, and the spots
+groupshared uint4 gsSpotAt[2u * NEAR_SPOTS], gsSpotIs[2u * NEAR_SPOTS];
+groupshared uint3 gsSpotLean[2u * NEAR_SPOTS];
+#endif
 // A spot as it is seen from a place. "i", "l": the ellipsoid, as the triangle of a matrix that makes it of a ball: what
 // is on its diagonal, turned over, and the three below that.
 struct Spot { bool there; float3 to, i, l, face; float worth; };
-Spot spotFrom(uint which, float3 from)
+Spot spotFrom(uint which, uint4 a, uint4 b, uint3 c, float3 from)
 {
-    uint at = spotAt(which & (SPOTS - 1u));
-    uint4 a = world.Load4(at + 16u), b = world.Load4(at + 32u), c = world.Load4(at + 48u);
     Spot s;
     s.there = b.w >> 24 == (0x80u | ((which >> 12) & 7u));
     s.to = asfloat(a.xyz) - gCam.position - from; s.worth = asfloat(a.w);
-    s.i = asfloat(b.xyz); s.l = asfloat(c.xyz);
+    s.i = asfloat(b.xyz); s.l = asfloat(c);
     s.face = endFace(b.w & 65535u) * (float((b.w >> 16) & 255u) / 255.0);
     return s;
+}
+Spot spotFrom(uint which, float3 from)
+{
+    uint at = spotAt(which & (SPOTS - 1u));
+    return spotFrom(which, world.Load4(at + 16u), world.Load4(at + 32u), world.Load3(at + 48u), from);
 }
 float3 ballOf(Spot s, float3 v)
 {
@@ -148,17 +156,48 @@ float spotShare(uint hint, float sum)
     float x = sum * INV_PI, share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)));
     return share > 0.02 ? share : 0.0;
 }
+// One of a hint's spots, and what the hint keeps of it (false: it has no more). The pixels of a tile go by two hints at the most ("aim"), so what those have
+// is read once for all 64 ("tileSpots") and not 24 spots by each of them.
+bool nearSpot(bool tile, uint hint, uint j, float3 from, out uint e, out Spot s)
+{
+    s = (Spot)0;
+#ifdef TILE_SPOTS
+    [branch] if (tile)
+    {
+        uint i = j + (hint == gsSpotHint[0] ? 0u : NEAR_SPOTS);
+        e = gsSpotRow[i];
+        if (!nearHas(e)) return false;
+        s = spotFrom(e, gsSpotAt[i], gsSpotIs[i], gsSpotLean[i], from);
+        return true;
+    }
+#endif
+    e = world.Load(nearRow(hint, j));
+    if (!nearHas(e)) return false;
+    s = spotFrom(e, from);
+    return true;
+}
+#ifdef TILE_SPOTS
+void tileSpots(uint lane)
+{
+    if (lane >= 2u * NEAR_SPOTS) return;
+    uint hint = gsSpotHint[lane / NEAR_SPOTS], e = gsSpotHint[0] == NO_HINT || hint == NO_HINT ? 0u : world.Load(nearRow(hint, lane % NEAR_SPOTS));
+    gsSpotRow[lane] = e;
+    if (!nearHas(e)) return;
+    uint at = spotAt(e & (SPOTS - 1u));
+    gsSpotAt[lane] = world.Load4(at + 16u); gsSpotIs[lane] = world.Load4(at + 32u); gsSpotLean[lane] = world.Load3(at + 48u);
+}
+#endif
 // For who sends ways out: what each of a hint's spots weighs at a place. ("from": where the rays start.)
 struct Spots { float weight[NEAR_SPOTS]; float sum, share; };
-Spots spotsFor(uint hint, float3 from, float3 n)
+Spots spotsFor(bool tile, uint hint, float3 from, float3 n)
 {
     Spots o = (Spots)0;
     [loop] for (uint j = 0u; j < NEAR_SPOTS; j++)
     {
-        uint e = world.Load(nearRow(hint, j));
-        if (!nearHas(e)) break;
+        uint e; Spot s;
+        if (!nearSpot(tile, hint, j, from, e, s)) break;
         float3 v;
-        o.weight[j] = spotWeight(spotFrom(e, from), nearWorth(e), n, 0.0, v);
+        o.weight[j] = spotWeight(s, nearWorth(e), n, 0.0, v);
         o.sum += o.weight[j];
     }
     o.share = spotShare(hint, o.sum);
@@ -184,7 +223,7 @@ bool spotTaken(uint hint, Spots o, float3 from, float3 n, float pick, float2 u, 
 // way, and which of them that would have been.
 #define SPOT_WAYS 9u
 struct SpotsMet { float chance[SPOT_WAYS]; uint which[SPOT_WAYS]; float sum, share; };
-SpotsMet spotsMet(uint hint, float3 from, float3 n, uint firstWay, uint count)
+SpotsMet spotsMet(bool tile, uint hint, float3 from, float3 n, uint firstWay, uint count)
 {
     SpotsMet o = (SpotsMet)0;
     float3 d[SPOT_WAYS];
@@ -195,9 +234,8 @@ SpotsMet spotsMet(uint hint, float3 from, float3 n, uint firstWay, uint count)
     [loop] for (k = 0u; k < count; k++) d[k] = unpackNormal(world.Load(firstWay + k * 8u + 4u));
     [loop] for (uint j = 0u; j < NEAR_SPOTS; j++)
     {
-        uint e = world.Load(nearRow(hint, j));
-        if (!nearHas(e)) break;
-        Spot s = spotFrom(e, from);
+        uint e; Spot s;
+        if (!nearSpot(tile, hint, j, from, e, s)) break;
         float3 v;
         float w = spotWeight(s, nearWorth(e), n, 0.0, v);
         if (!(w > 0.0)) continue;
