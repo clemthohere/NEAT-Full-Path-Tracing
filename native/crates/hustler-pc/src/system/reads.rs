@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use larp_formats::bcpack::{self, Tables};
 use windows_sys::Win32::System::Threading::{INFINITE, WaitOnAddress, WakeByAddressAll};
@@ -120,10 +120,18 @@ struct Lanes {
     paid: [u64; 3],
     /// `LARP_PC_READ_DEBTS=1`, to compare: what was paid is never forgotten.
     keeps: bool,
+    /// So many threads at the most do what is wanted sometime while something more urgent keeps coming (`None`: all of them may).
+    most: Option<usize>,
+    /// How many do.
+    sometime: usize,
+    /// When something more urgent came last.
+    pressed: Option<Instant>,
 }
 
 impl Lanes {
     const PRICE: [u64; 3] = [1, 4, 16];
+    /// So long after the last of the more urgent reads one thread stays free for the next.
+    const PRESSED: Duration = Duration::from_millis(250);
 
     fn add(&mut self, lane: usize, reads: impl Iterator<Item = Underway>) {
         // (What was paid counts only among those that waited then. A game's worth of loading later, whoever had taken more of it would wait
@@ -137,14 +145,34 @@ impl Lanes {
         {
             self.paid[lane] = self.paid[lane].max(least);
         }
+        if lane != SOMETIME {
+            self.pressed = Some(Instant::now());
+        }
         self.waiting[lane].extend(reads);
     }
 
+    /// Whether one more thread may do what is wanted sometime. (If all of them did, a texture the player is about to see would wait until one is
+    /// through with it. From Tequila.)
+    fn may(&self) -> bool {
+        self.most.is_none_or(|most| self.sometime < most || self.pressed.is_none_or(|at| at.elapsed() >= Self::PRESSED))
+    }
+
     fn next(&mut self) -> Option<Underway> {
-        let lane = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
+        let lane = (0..3).filter(|&lane| !self.waiting[lane].is_empty() && (lane != SOMETIME || self.may())).min_by_key(|&lane| self.paid[lane])?;
         let next = self.waiting[lane].pop_front()?;
         self.paid[lane] += next.cost() * Self::PRICE[lane];
+        self.sometime += usize::from(lane == SOMETIME);
         Some(next)
+    }
+
+    /// A thread is through with what it took from this lane.
+    fn over(&mut self, lane: usize) {
+        self.sometime -= usize::from(lane == SOMETIME);
+    }
+
+    /// A thread that sleeps could do something: it may have found only what it was not to begin.
+    fn spare(&self) -> bool {
+        self.most.is_some() && !self.waiting[SOMETIME].is_empty() && self.may()
     }
 }
 
@@ -289,16 +317,24 @@ impl Reads {
     /// What each thread does.
     fn work(&self) {
         let mut room = Room::default();
+        let mut done = None;
         loop {
-            let next = {
+            let (next, spare) = {
                 let mut lanes = lock(&self.lanes);
+                if let Some(lane) = done.take() {
+                    lanes.over(lane);
+                }
                 loop {
                     if let Some(next) = lanes.next() {
-                        break next;
+                        break (next, lanes.spare());
                     }
                     lanes = self.more.wait(lanes).unwrap_or_else(|e| e.into_inner());
                 }
             };
+            if spare {
+                self.more.notify_one();
+            }
+            done = Some(next.lane);
             self.counts.waited[next.lane].fetch_max(next.since.elapsed().as_micros() as u64, Relaxed);
             self.finish(next, &mut room);
         }
@@ -491,11 +527,18 @@ pub(super) fn line() -> String {
     )
 }
 
+/// How many of the threads may do what is wanted sometime while the rest keeps coming. (With fewer than three, one is too many to go without.)
+/// `LARP_PC_READ_FREE=0`: all of them.
+fn kept_free(threads: usize) -> Option<usize> {
+    (threads >= 3 && !std::env::var("LARP_PC_READ_FREE").is_ok_and(|v| v.trim() == "0")).then(|| threads - 1)
+}
+
 /// Starts the threads.
 pub(super) fn install(threads: usize, store: Option<Store>) -> Result<(), String> {
     if READS.set(Reads::new(store)).is_err() {
         return Err("the threads that read are there already".into());
     }
+    lock(&reads().lanes).most = kept_free(threads);
     for i in 0..threads.max(1) {
         std::thread::Builder::new()
             .name(format!("pc-reads-{i}"))

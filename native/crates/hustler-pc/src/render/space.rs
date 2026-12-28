@@ -37,7 +37,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -414,8 +414,28 @@ pub(super) fn buffer_desc(bytes: u64, flags: D3D12_RESOURCE_FLAGS) -> D3D12_RESO
     }
 }
 
-/// Takes a stretch of low addresses out of the process: nobody else is given them as long as it lives.
+/// The low addresses taken before anything of others' was loaded, until the space takes them over.
+static EARLY: Mutex<Option<Second>> = Mutex::new(None);
+
+/// Before the first mod is loaded: those that load others, like VISE, take memory all over the low addresses, and no stretch long enough is left behind
+/// them. (From Tequila 0.8.)
+pub(crate) fn keep_low_addresses() {
+    let mut early = EARLY.lock().unwrap_or_else(PoisonError::into_inner);
+    *early = early.take().or_else(low_addresses);
+    match &*early {
+        Some(kept) => tracing::info!("PC renderer: {} MiB of low addresses at {:#x} are kept for the card", u64::from(kept.granules) * GRANULE >> 20, kept.from),
+        None => tracing::warn!("PC renderer: no low addresses are to be had; the renderer asks for them again"),
+    }
+}
+
+/// Those that were kept, which are given away once; else what there is now.
 fn second() -> Option<Second> {
+    let early = EARLY.lock().unwrap_or_else(PoisonError::into_inner).take();
+    early.or_else(low_addresses)
+}
+
+/// Takes a stretch of low addresses out of the process: nobody else is given them as long as it lives.
+fn low_addresses() -> Option<Second> {
     for bytes in SECOND {
         let mut within =
             MEM_ADDRESS_REQUIREMENTS { LowestStartingAddress: (256 << 20) as *mut _, HighestEndingAddress: (SHORT - 1) as *mut _, Alignment: 0 };

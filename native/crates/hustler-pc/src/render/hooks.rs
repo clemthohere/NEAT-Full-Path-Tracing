@@ -1371,9 +1371,7 @@ extern "system" fn frame_ends() -> u64 {
             clock.frame();
         }
         s.forgotten();
-        if s.frame_end.says() {
-            s.say();
-        }
+        s.frame_end.says(SAID_LAST).for_each(|part| s.say(part));
     });
     original!(O_FRAME_END, fn() -> u64,)
 }
@@ -1434,36 +1432,65 @@ impl State {
         }
     }
 
-    fn say(&self) {
-        let contexts = self.contexts.read().unwrap_or_else(|e| e.into_inner()).len();
+    /// The lines for the log, one part of them after each frame: written all at once, they made one frame in [`FrameEnd`]'s so many late, always the
+    /// same one of them. The last part has the frames.
+    fn say(&self, part: u64) {
         let r = &self.r;
-        for line in [r.line(), r.kept.line(), r.space.line(), r.textures.line(), r.views.line(), r.programs.line(), r.rays.line(), self.buffers.line(), self.lists.line(), self.screen.line(), self.given_back.line(), r.views.files.line()] {
-            tracing::info!("PC renderer: {line}");
-        }
-        // SAFETY: the engine's image.
-        unsafe {
-            tracing::info!("PC renderer: {}", self.pool.line(self.base));
-            tracing::info!("PC renderer: {}", self.device.line());
-            tracing::info!("PC renderer: {}", self.left.line());
-            tracing::info!("PC renderer: {}", self.stock.line());
-            tracing::info!("PC renderer: {}", self.turns.line());
-        }
-        for line in [crate::system::line(), crate::system::others(), crate::engine::order::line(), crate::engine::beside_shared::line(), crate::engine::ray_scene::line(), crate::engine::mirror_trees::line()].into_iter().flatten().chain(crate::engine::jobs::lines()).chain(crate::engine::turns::lines()).chain(crate::system::own_heap::lines()) {
+        let line = match part {
+            0 => r.line(),
+            1 => r.kept.line(),
+            2 => r.space.line(),
+            3 => r.textures.line(),
+            4 => r.views.line(),
+            5 => r.programs.line(),
+            6 => r.rays.line(),
+            7 => self.buffers.line(),
+            8 => self.lists.line(),
+            9 => self.screen.line(),
+            10 => self.given_back.line(),
+            11 => r.views.files.line(),
+            // SAFETY: the engine's image.
+            12 => unsafe { self.pool.line(self.base) },
+            13 => self.device.line(),
+            14 => unsafe { self.left.line() },
+            15 => unsafe { self.stock.line() },
+            16 => self.turns.line(),
+            17 => match clock::running() {
+                Some(clock) => clock.line(),
+                None => return,
+            },
+            18 => return Self::tell([crate::system::line(), crate::system::others()].into_iter().flatten()),
+            19 => return Self::tell([crate::engine::order::line(), crate::engine::beside_shared::line()].into_iter().flatten()),
+            20 => return Self::tell([crate::engine::ray_scene::line(), crate::engine::mirror_trees::line()].into_iter().flatten()),
+            21 => return Self::tell(crate::engine::jobs::lines().into_iter()),
+            22 => return Self::tell(crate::engine::turns::lines().into_iter()),
+            23 => return Self::tell(crate::system::own_heap::lines().into_iter()),
+            24 => {
+                let Some(c) = r.space.cached().filter(|c| c.watched()) else { return };
+                let last = std::mem::take(&mut *self.unsaid.lock().unwrap_or_else(|e| e.into_inner()));
+                let who: Vec<_> = c.who().iter().map(|(by, n, bytes)| format!("+{by:#x} {n}x {} KiB", bytes >> 10)).collect();
+                tracing::info!("PC renderer: when the frame heaps last turned, the engine had not said it is done with {last}");
+                format!("who said it is done with memory since the last line: {}", who.join(", "))
+            }
+            SAID_LAST => {
+                let contexts = self.contexts.read().unwrap_or_else(|e| e.into_inner()).len();
+                let panics = self.panics.load(Relaxed);
+                format!("{}; {contexts} contexts, {panics} panics; {}", self.frame_end.line(), r.ends.line())
+            }
+            _ => return,
+        };
+        tracing::info!("PC renderer: {line}");
+    }
+
+    fn tell(lines: impl Iterator<Item = String>) {
+        for line in lines {
             tracing::info!("{line}");
         }
-        if let Some(clock) = clock::running() {
-            tracing::info!("PC renderer: {}", clock.line());
-        }
-        if let Some(c) = self.r.space.cached().filter(|c| c.watched()) {
-            let last = std::mem::take(&mut *self.unsaid.lock().unwrap_or_else(|e| e.into_inner()));
-            tracing::info!("PC renderer: when the frame heaps last turned, the engine had not said it is done with {last}");
-            let who: Vec<_> = c.who().iter().map(|(by, n, bytes)| format!("+{by:#x} {n}x {} KiB", bytes >> 10)).collect();
-            tracing::info!("PC renderer: who said it is done with memory since the last line: {}", who.join(", "));
-        }
-        let panics = self.panics.load(Relaxed);
-        tracing::info!("PC renderer: {}; {contexts} contexts, {panics} panics; {}", self.frame_end.line(), r.ends.line());
     }
 }
+
+/// The last of the parts of [`State::say`].
+const SAID_LAST: u64 = 25;
 
 /// Functions of the engine's: where, how it begins, what stands in its place, where the way to it as it was is kept.
 macro_rules! table {
