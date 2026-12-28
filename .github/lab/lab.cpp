@@ -465,10 +465,11 @@ int main(int argc, char** argv)
         const bool parted = states.count("lampsGive") != 0;
         if (parted) one("lampsGive", gx, gy, 1);
         one("cellsSettle", 64, TODO_MAX / 64 / 64, 1); if (states.count("settleGleam")) one("settleGleam", gx, gy, 1); one("settle", gx, gy, 1);
+        const bool early = !parted || keys.count("early"); // ("signs" before the glitter, as it was)
+        if (tune & 64 && early) one("signs", SPOTS / 64, 1, 1);
         if (parted) one("glitterGive", gx, gy, 1);
-        if (tune & 64 && !parted) one("signs", SPOTS / 64, 1, 1);
         one(apart ? "ways" : "choose", gx, gy, 1);
-        if (tune & 64 && parted) one("signs", SPOTS / 64, 1, 1);
+        if (tune & 64 && !early) one("signs", SPOTS / 64, 1, 1);
         if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
         if (!apart) one("look", gx, gy, 1);
         one("mix", gx, gy, 1); one("evenFind", gx, gy, 1); one("even", gx, gy, 1);
@@ -624,6 +625,7 @@ int main(int argc, char** argv)
     const V goal = s.eye; V from = {0, 0, 0}; sscanf(keys["from"].c_str(), "%f,%f,%f", &from.x, &from.y, &from.z);
     std::map<u32, std::pair<vector<V>, vector<V>>> arrived;
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
+    if (keys.count("tick")) tick += num("tick");
     for (u32 k = 0; k < warm + frames; k++)
     {
         // (All that glows turns another colour: red is green from then on.)
