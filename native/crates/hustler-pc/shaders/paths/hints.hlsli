@@ -77,9 +77,10 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
     if (hintKnows(knew.x) >= HINT_LEAST)
     {
         [loop] for (uint j = 0; j < 32u; j++) world.Store4(OFF_HINT_WAY + to * 512u + j * 16u, world.Load4(OFF_HINT_WAY + from * 512u + j * 16u));
-        uint4 cut = world.Load4(OFF_HINT_CUT + from * 32u + 16u);
+        uint4 cut = world.Load4(OFF_HINT_CUT + from * CUT_BYTES + 32u);
         float2 soon = cutSoon(cut.w);
-        world.Store4(OFF_HINT_CUT + to * 32u + 16u, uint4(cut.xyz, packCut(soon.x, min(cutWays(cut.w), HINT_HEIR), min(soon.y, 0.25 * HINT_HEIR))));
+        world.Store4(OFF_HINT_CUT + to * CUT_BYTES + 48u, world.Load4(OFF_HINT_CUT + from * CUT_BYTES + 48u));
+        world.Store4(OFF_HINT_CUT + to * CUT_BYTES + 32u, uint4(cut.xyz, packCut(soon.x, min(cutWays(cut.w), HINT_HEIR), min(soon.y, 0.25 * HINT_HEIR))));
     }
     else knew = uint2(HINT_NEW | side, 0u);
     if (SIGNS)
@@ -130,23 +131,45 @@ void teach(uint hint, float3 d, float3 came)
 }
 // How much of the sky is seen from there, 0 to 1: indoors next to nothing.
 float openThere(uint hint) { return float(world.Load(OFF_HINT + hint * 16u + 12u) >> 24) / 255.0; }
-// The light that was cut from what pixels found, for all the pixels around;
-// "ways": of how many, those that led nowhere too, or it would be too much.
-void teachCut(uint hint, float3 cut, uint ways)
+// The light that was cut from what pixels found goes to all the pixels around, by
+// the way it came: it is from a window or a door, or from what one of them lights.
+// To each as much as it faces there, or folds and corners lose their light and
+// their dark side. How much falls on what faces "n", 1 while no way is known; what
+// some of the ways behind it bring nothing to has a little more, the less they are one.
+float cutFalls(float3 lean, float3 n)
 {
-    uint at = OFF_HINT_CUT + hint * 32u, old;
-    uint3 v = uint3(clamp(cut * gCam.exposure / gLevel, 0.0, 2000.0) * 64.0 + 0.5);
+    float one_ = length(lean), x = dot(lean, n), k = 0.3 * saturate(1.0 - one_);
+    return one_ > 0.0 ? max(0.5 * (x + sqrt(x * x + k * k)), 0.01) : 1.0;
+}
+// (By which way it came, each for as much as it brought: as long as 1 if all came by the same.)
+float3 cutLean(uint hint) { return asfloat(world.Load3(OFF_HINT_CUT + hint * CUT_BYTES + 48u)); }
+// "cut": what was taken from the light of a pixel that faces "n", "lean" by which ways, each for as much as it had; "ways": of how many, those that led
+// nowhere too, or it would be too much. (The best fit to all pixels there: each counts by how much it faces there, and what comes of it is divided by the
+// mean of the squares of that.)
+void teachCut(uint hint, float3 cut, float3 lean, float3 n, uint ways)
+{
+    uint at = OFF_HINT_CUT + hint * CUT_BYTES, old;
+    float falls = cutFalls(cutLean(hint), n), as_ = gCam.exposure / gLevel, high = max(cut.x, max(cut.y, cut.z)) * as_;
+    world.InterlockedAdd(at + 12u, ways, old);
+    world.InterlockedAdd(at + 28u, uint(sq(falls) * float(ways) * 1024.0 + 0.5), old);
+    if (!(high > 0.0) || !isfinite(high)) return;
+    as_ *= 64.0 * falls * min(2000.0 / high, 1.0);
+    uint3 v = uint3(cut * as_ + 0.5);
+    int3 w = int3(round(lean * as_));
     if (v.x) world.InterlockedAdd(at, v.x, old);
     if (v.y) world.InterlockedAdd(at + 4u, v.y, old);
     if (v.z) world.InterlockedAdd(at + 8u, v.z, old);
-    world.InterlockedAdd(at + 12u, ways, old);
+    if (w.x) world.InterlockedAdd(at + 16u, uint(w.x), old);
+    if (w.y) world.InterlockedAdd(at + 20u, uint(w.y), old);
+    if (w.z) world.InterlockedAdd(at + 24u, uint(w.z), old);
 }
-// (false: not known yet, and nothing is to be cut there)
-bool cutKnown(uint hint, out float3 back)
+// What falls on those that face there as much as the usual one does ("face": how much that is). (false: not known yet, and nothing is to be cut there)
+bool cutKnown(uint hint, out float3 back, out float face)
 {
-    uint4 v = world.Load4(OFF_HINT_CUT + hint * 32u + 16u);
+    uint4 v = world.Load4(OFF_HINT_CUT + hint * CUT_BYTES + 32u);
     bool known = cutWays(v.w) > CUT_LEAST && all(isfinite(asfloat(v.xyz)));
-    back = known ? asfloat(v.xyz) * (gLevel / max(gCam.exposure, 1e-20)) : 0.0;
+    face = sqrt(max(asfloat(world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 60u)), 1e-6));
+    back = known ? asfloat(v.xyz) * (gLevel / (max(gCam.exposure, 1e-20) * face)) : 0.0;
     return known;
 }
 // Once a frame: what was found goes into the tables.
@@ -195,10 +218,12 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             worth_ += f * sqrt(max((gsTold[j].x * gsTold[j].y + usual) / (gsTold[j].y + 1.0), 0.0004 * usual));
         }
         world.Store(OFF_HINT + hint * 16u + 8u, packKnows(many, worth_ / max(faces_, 1e-3), side));
-        uint cutAt = OFF_HINT_CUT + hint * 32u;
-        uint4 cut = world.Load4(cutAt), kept = head.z >= HINT_NEW ? 0u : world.Load4(cutAt + 16u);
-        if (!all(isfinite(asfloat(kept.xyz)))) kept = 0u;
+        uint cutAt = OFF_HINT_CUT + hint * CUT_BYTES;
+        uint4 cut = world.Load4(cutAt), by_ = world.Load4(cutAt + 16u), kept = head.z >= HINT_NEW ? 0u : world.Load4(cutAt + 32u);
+        float4 which = head.z >= HINT_NEW ? 0.0 : asfloat(world.Load4(cutAt + 48u));
+        if (!all(isfinite(asfloat(kept.xyz))) || !all(isfinite(which))) { kept = 0u; which = 0.0; }
         float3 back = asfloat(kept.xyz), told = float3(cut.xyz) / 64.0;
+        which.xyz *= lum(back);
         float ways = float(cut.w), of_ = cutWays(kept.w);
         float2 soon = cutSoon(kept.w);
         // Lamps that go on or off (992: how much changed just now): it is found
@@ -207,6 +232,8 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         float anew = changed >= 0.0 ? saturate(2.0 * changed) : 0.0;
         of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;
+        which = of_ + ways > 0.0 ? (which * of_ + float4(float3(int3(by_.xyz)) / 64.0, float(by_.w) / 1024.0)) / (of_ + ways) : 0.0;
+        which.xyz /= max(max(lum(back), length(which.xyz)), 1e-20);
         soon.x = soon.y + ways > 0.0 ? (soon.x * soon.y + lum(told)) / (soon.y + ways) : 0.0;
         of_ += ways; soon.y += ways;
         // Such rays are few, and what a few frames say of them comes and goes: a
@@ -222,6 +249,8 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             world.Store(OFF_HINT + hint * 16u + 12u, was << 24);
         }
         world.Store4(cutAt, 0u);
-        world.Store4(cutAt + 16u, uint4(asuint(back), packCut(soon.x, of_, soon.y)));
+        world.Store4(cutAt + 16u, 0u);
+        world.Store4(cutAt + 32u, uint4(asuint(back), packCut(soon.x, of_, soon.y)));
+        world.Store4(cutAt + 48u, asuint(which));
     }
 }

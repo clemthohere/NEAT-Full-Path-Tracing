@@ -1292,6 +1292,11 @@ came from, and a cache of light by place.
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
   come from where it goes (`hintFrom`, the hint's own table), and where one way does for light and mirror both get back what was cut. What comes through curtains and
   leaves from behind is not held to what usually comes from before any more either.
+- **What the bound cuts comes back by the way it came** (`teachCut`, `cutFalls`, `mix`): in a room by day most of a window's light is found by few rays that are each
+  worth too much, so a good part of it is cut and given to all pixels of the place, half a metre wide. It went to all of them alike: the folds of a bed cover and the
+  sides of a lamp had neither the light nor the dark side they have in the reference. The place keeps by which way the light came now, and each pixel gets it by
+  how much it faces there, with the highlight of it where one way does for light and mirror. The fit is the one with the least squares over all pixels of the
+  place. Tried with the same sums on a processor (one window or two, faces up to 42 degrees apart): from half to three times what there is before, 0.9 to 1.2 now.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
