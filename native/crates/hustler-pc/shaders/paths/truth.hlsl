@@ -22,7 +22,8 @@
 //  - what glass leaves of the light that goes through it ("panes", tint.hlsli), straight on, and which panes throw the sun and how much ("suns.hlsli": those the
 //    normal way's rays have met, with what they learned of them).
 //  - how a lamp shines: the title's formulas for its middle ("lampLight", "shine", "inside"), what share of it bounces ("share"), and that nothing within 35 cm
-//    of it is in its way. A lamp's own glass, where it glows, is met besides.
+//    of it is in its way. A lamp's own glass, where it glows, is met besides. What a lamp gives to its own holder is left out of dull mirrors, as its glass is: they
+//    have its highlight ("ownLight").
 //  - the sky's two pictures without the sun's disc; no air on the ways of light but on the first stretch of a mirror ("hazed").
 //  - what mirrors show that the last picture had ("shownThen": that picture has this light in it by then). "set mirrors_ask_picture off" leaves it out here too.
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
@@ -164,7 +165,7 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     }
     if (pick == ~0u) return 0.0;
     float3 l; float away;
-    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * total / chosen);
+    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * (1.0 - ownLight(pick, p)) * total / chosen);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
     float3 to = onThisLamp(pick, p, rnd2()) - from;
     float span = max(length(to), 1e-4);
@@ -180,8 +181,10 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
     float3 light = 0.0, through = 1.0;
     bool sharp = wide < 0.1, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
     away = 10000.0;
+    gEye = o;
     [loop] for (uint b = 0u; b < bounces; b++)
     {
+        gEyeWide = b == 0u && !gFromPlace && !behind ? wide : 0.0;
         gRays++;
         gSees = b == 0u && sharp ? MIRROR_SEES : LIGHT_SEES;
         Hit h = beyond(o, d, start, reach);

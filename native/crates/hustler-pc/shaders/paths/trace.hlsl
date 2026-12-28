@@ -905,10 +905,17 @@ void ready(uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u) world.Store2(OFF_READY + 16384u, uint2(known, gsFarSoFar));
 }
-static float gNear = 0.0;     // how near a lamp counts as not nearer (squared)
-// And at least so near: 10 cm, for paths that may end anywhere. What the eye
-// sees itself takes 1 cm ("chooseLamps", "lampsLit"): with 10 the wall beside a
-// strip of light had a quarter of the title's light, and the strip looked out.
+// How large the place is that a way stands for, squared: what is lit from nearer than that is lit evenly there ("direct").
+static float gNear = 0.0;
+// As if the lamp hung that much higher over it: a wall gets as much light from a lamp as before, only not all of it in a spot that one way in thousands meets and is a
+// white dot then. (The lamp was taken to be farther away, no more. The wall kept how little it faces a lamp right before it, and lost nearly all: of a lamp 2 cm before
+// a wall, to a way that knows 20 cm, six sevenths. Rooms with their lamps at the wall were too dark by what those walls send on.)
+float3 lifted(float3 v, float3 n)
+{
+    float h = dot(v, n);
+    return gNear > 0.0 && h > 0.0 ? v + n * (sqrt(h * h + gNear) - h) : v;
+}
+// How near a lamp counts as not nearer, squared, for who asks for a lamp's light alone.
 static float gClose = 0.01;
 
 float window(float d2, float inv)
@@ -950,9 +957,10 @@ float guess(uint i, float3 p, float3 n)
     if (lampC(i).y == 2u) { float len = 0.5 * f16tof32(lampC(i).x >> 16); v += lampB(i).xyz * clamp(-dot(v, lampB(i).xyz), -len, len); }
     float d2 = dot(v, v), w = window(d2, lampA(i).w);
     if (w <= 0.0) return 0.0;
+    v = lifted(v, n); d2 = dot(v, v);
     float3 l = v * rsqrt(max(d2, 1e-8));
     float side = saturate(dot(n, l) + (lampC(i).y == 2u ? 0.3 : 0.0));
-    float value = lampB(i).w * w * side / (d2 + gClose + gNear);
+    float value = lampB(i).w * w * side / (d2 + gClose);
     if (lampC(i).y == 1u)
     {
         float c = saturate(-dot(l, lampB(i).xyz) * f16tof32(lampC(i).x & 65535u) + f16tof32(lampC(i).x >> 16));
@@ -970,7 +978,7 @@ float3 guesses(uint i, float3 p, float3 n, float3 m, float3 c)
     if (w <= 0.0) return 0.0;
     float3 l = v * rsqrt(max(d2, 1e-8)), side = saturate(float3(dot(n, l), dot(m, l), dot(c, l)) + (lampC(i).y == 2u ? 0.3 : 0.0));
     if (!any(side > 0.0)) return 0.0;
-    float value = lampB(i).w * w / (d2 + gClose + gNear);
+    float value = lampB(i).w * w / (d2 + gClose);
     if (lampC(i).y == 1u)
     {
         float k = saturate(-dot(l, lampB(i).xyz) * f16tof32(lampC(i).x & 65535u) + f16tof32(lampC(i).x >> 16));
@@ -1026,15 +1034,17 @@ float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out floa
     float d2 = dot(v, v);
     distance = sqrt(d2);
     l = v / max(distance, 1e-4);
-    cosine = saturate(dot(n, l));
-    float faces = max(cosine, least);
-    float fade = saturate(d2 * asfloat(e.y) + asfloat(e.x));
-    float near = gClose + gNear, value = window(d2, lampA(i).w) * fade * faces * r2 / (d2 + near);
+    float fade = saturate(d2 * asfloat(e.y) + asfloat(e.x)) * window(d2, lampA(i).w);
+    // (The way to it stays what it is: a ray may ask along that.)
+    float3 to = l;
+    [branch] if (gNear > 0.0) { v = lifted(v, n); d2 = dot(v, v); to = v * rsqrt(max(d2, 1e-8)); }
+    cosine = saturate(dot(n, to));
+    float faces = max(cosine, least), near = gClose, value = fade * faces * r2 / (d2 + near);
     if (type == 1u)
     {
         float3 o = v + axis * (float(lampMore(i) >> 24) / 255.0);
-        value = window(d2, lampA(i).w) * fade * faces * r2 / (dot(o, o) + r2 + near);
-        float c = saturate(-dot(l, axis) * f16tof32(e.z & 65535u) + f16tof32(e.z >> 16));
+        value = fade * faces * r2 / (dot(o, o) + r2 + near);
+        float c = saturate(-dot(to, axis) * f16tof32(e.z & 65535u) + f16tof32(e.z >> 16));
         float c2 = c * c;
         value *= c * (c2 * c2 * (3.0 - 2.0 * c2) + c - c2);
         float along = -dot(v, axis);
@@ -1046,15 +1056,15 @@ float3 lampLight(uint i, float3 p, float3 n, float least, out float3 l, out floa
     else if (type == 3u)
     {
         // Solid angle of the rectangle, kept below a hemisphere.
-        float facing = saturate(-dot(l, axis));
-        value = window(d2, lampA(i).w) * fade * faces * min(r2 * facing / (d2 + 0.25 * r2 + near), 6.2831853) * INV_PI;
+        float facing = saturate(-dot(to, axis));
+        value = fade * faces * min(r2 * facing / (d2 + 0.25 * r2 + near), 6.2831853) * INV_PI;
         if (value > 0.0) value *= doors(i, v, axis);
     }
     if (!(value > 0.0)) return 0.0;
     value *= clipped(i, p);
     // In pools: only from below, and through the water.
     if (lampClip(i) & 2048u) { float b = max(-l.z, 0.0); rgb *= b * b * b * exp(-float3(0.35, 0.07, 0.04) * distance); }
-    return rgb * value * max(beam(i, type, axis, v, l, d2), 0.0);
+    return rgb * value * max(beam(i, type, axis, v, to, d2), 0.0);
 }
 // The place on the lamp nearest to a point.
 float3 lampNear(uint i, float3 p)
@@ -1204,10 +1214,55 @@ float3 glint(float3 n, float3 l, float wide)
     float3 v = slanted(gShineF0, saturate(dot(l, h))) * min(a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(both, 1e-4), GLINT_MOST);
     return all(isfinite(v)) ? v : 0.0;
 }
-// MOST: no more lamps than so many are asked for ("turns").
+// How much of what a lamp gives to the place right beside it a mirror's way must leave out, because the lamp's highlight in that mirror has it already ("ownLight").
+static float3 gEye;           // from where the way came
+static float gEyeWide = 0.0;  // and how wide it spreads; 0: it is no such way
+#define LENS_NEAR 0.35
+#define LAMP_ITSELF 0.15 // so near its middle nearly all is part of the lamp
+// By how much the highlight of a lamp stands for the lamp at "from", 0 to 1: nothing where it does not shine, past its reach or beside its cone.
+float standsFor(uint i, float3 from)
+{
+    float3 l; float away, cosine;
+    float its = lum(lampLight(i, from, 0.0, 1.0, l, away, cosine)), all_ = lum(asfloat(world.Load3(OFF_LAMP + i * LAMP_SIZE + 16u))) * asfloat(world.Load(OFF_LAMP + i * LAMP_SIZE + 44u)) / max(away * away, 1e-4);
+    if (lampC(i).y == 3u) all_ *= INV_PI;
+    its = saturate(its / max(all_, 1e-20)) * saturate(abs(lampR(i).y));
+    return isfinite(its) ? its : 0.0;
+}
+float highlights(float spread_) { return smoothstep(0.02, 0.06, spread_); } // (a smooth mirror shows things as they look, its highlights are a point in that)
+// A lamp shines from its middle, and its holder and its shade, a finger away, get hundreds of times what it gives to the room, more than half of all its light. The
+// title's lamps are as bright as the whole thing is meant to be, and dull mirrors have that as the lamp's highlight. With what its holder sends on wet asphalt had
+// each street lamp twice, the second time as white dots.
+float ownLight(uint i, float3 place)
+{
+    if (!(gEyeWide > 0.02)) return 0.0;
+    float away = distance(lampNear(i, place), place);
+    return away < LENS_NEAR ? standsFor(i, gEye) * highlights(gEyeWide) * (1.0 - smoothstep(LAMP_ITSELF, LENS_NEAR, away)) : 0.0;
+}
+// The same for a place whose light is known as a whole, of which "all_" comes straight: what of that to leave out.
+float3 ownLights(float3 place, float3 n, float near, float3 all_)
+{
+    uint cell = gEyeWide > 0.02 ? gridAt(place) : 0u, count = cell ? min(world.Load(cell) & 255u, GRID_SURE) : 0u;
+    float3 v = 0.0;
+    [loop] for (uint j = 0u; j < count; j++)
+    {
+        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
+        float3 to = lampNear(i, place) - place, l;
+        if (!(dot(to, to) < LENS_NEAR * LENS_NEAR) || !(dot(to, n) > 0.0)) continue;
+        gNear = near;
+        float away;
+        float3 its = lampLight(i, place, n, l, away) * share(i);
+        gNear = 0.0;
+        if (all(isfinite(its))) v += its * ownLight(i, place);
+    }
+    return min(v, all_);
+}
+// MOST: no more lamps than so many are asked for ("turns"). "near": how large the place is that this is to stand for, squared ("lifted"); no less than 10 cm, for
+// ways that may end anywhere. (What the eye sees itself, or in a smooth mirror, takes 1 cm: with 10 the wall beside a strip of light had a quarter of the title's
+// light, and the strip looked out.)
 template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
 {
-    gNear = near;
+    float close = gClose;
+    gClose = 1e-4; gNear = near + (gMirrored ? 1e-4 : 0.01);
     // Of many lamps some, each time others.
     uint count = min(gFarN, 256u), cell = gridAt(p);
     float many = 1.0;
@@ -1254,6 +1309,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         float3 v = lampLight(pick[t], p, n, l, dist) * (share(pick[t]) * total * stands[t] / (chosen[t] * float(turns)));
         gLit |= 4u;
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
+        v *= 1.0 - ownLight(pick[t], p);
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
         if (clearToLamp(o, l, max(dist - gapOf(pick[t], l), 0.01)))
@@ -1263,10 +1319,9 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
             if (gShine > 0.0) gGlints += v / often * glint(n, l, lampR(pick[t]).x / (3.0 * max(dist, 0.05)));
         }
     }
-    gNear = 0.0;
+    gNear = 0.0; gClose = close;
     return e;
 }
-#define LENS_NEAR 0.35
 #ifdef LENSES
 // The glass of a lamp, as a mirror shows it: the lamp is right behind it, and its light comes through. (Where the light goes from there is not counted by
 // this: the lamps are asked for by themselves.) Ceiling lamps were dark in windows, for their glass has no glow of its own.
@@ -1293,8 +1348,8 @@ float3 lens(Hit h, float3 a)
 }
 #endif
 // What the last picture shows of a lamp's glass is the light that the lamp behind it sends through, and a dull mirror has that light already, as the lamp's highlight:
-// a wet road had both. By how much the highlight stands for it at "from", 0 to 1: nothing where the lamp does not shine, past its reach or beside its cone, so
-// the lamps far down a street are their glass there, and those near by their highlight. A smooth mirror shows the glass as it looks, with the highlight as a point in it.
+// a wet road had both. By how much the highlight stands for it at "from", 0 to 1 ("standsFor"): the lamps far down a street are their glass there, and those near by
+// their highlight.
 float highlightHas(float3 place, float3 n, float3 from, float spread_)
 {
     if (!(spread_ > 0.01)) return 0.0;
@@ -1302,16 +1357,11 @@ float highlightHas(float3 place, float3 n, float3 from, float spread_)
     float most = 0.0;
     [loop] for (uint j = 0u; j < count; j++)
     {
-        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u, a = OFF_LAMP + i * LAMP_SIZE;
-        float3 to = lampNear(i, place) - place, l;
-        float d2 = dot(to, to), away, cosine;
-        if (!(d2 < LENS_NEAR * LENS_NEAR) || !(dot(to, n) < 0.0)) continue;
-        float its = lum(lampLight(i, from, 0.0, 1.0, l, away, cosine)), all_ = lum(asfloat(world.Load3(a + 16u))) * asfloat(world.Load(a + 44u)) / max(away * away, 1e-4);
-        if (lampC(i).y == 3u) all_ *= INV_PI;
-        its = saturate(its / max(all_, 1e-20)) * saturate(abs(lampR(i).y));
-        if (isfinite(its)) most = max(most, its);
+        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u;
+        float3 to = lampNear(i, place) - place;
+        if (dot(to, to) < LENS_NEAR * LENS_NEAR && dot(to, n) < 0.0) most = max(most, standsFor(i, from));
     }
-    return most * smoothstep(0.02, 0.06, spread_);
+    return most * highlights(spread_);
 }
 float3 skyLight(float3 d)
 {

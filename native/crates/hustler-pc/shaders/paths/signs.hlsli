@@ -189,6 +189,20 @@ void tileSpots(uint lane)
     gsSpotAt[lane] = world.Load4(at + 16u); gsSpotIs[lane] = world.Load4(at + 32u); gsSpotLean[lane] = world.Load3(at + 48u);
 }
 #endif
+#ifdef TILE_SPOTS
+// Two spots that a pixel keeps for its own mirror, beside those of its hint. A hint has its eight for one of the many ways its place faces: on a curb, on the side of
+// a bus, on blades of grass each pixel mirrors something else. The lamp in it was met by chance once in a hundred frames, a white dot, or was cut to nearly nothing
+// where nothing else is as bright. Now whoever meets one remembers it, and the pixels around ask each other for theirs ("ownPick"): in a few frames all of
+// a streak know what stands in it. (What ReSTIR does with whole ways. What is kept here is only where to look: each way is weighed by how likely it was,
+// as all are, so nothing old or wrong in it brings light that is not there.)
+#define OWN_SPOTS 2u
+#define OWN_NONE 0x7fffu
+#define OWN_FOUND 0x8000u
+#define OWN_FAR 13.0 // pixels: the one that is asked for its own is no farther away than that, each way
+static uint2 gPair = OWN_NONE;
+uint ownAt(uint index) { return OFF_OWN + index * 4u; }
+bool ownAny() { return any((gPair & OWN_NONE) != OWN_NONE); }
+#endif
 // For who sends ways out: what each of a hint's spots weighs at a place. ("from": where the rays start.)
 struct Spots { float weight[NEAR_SPOTS]; float sum, share; uint first; }; // ("first": 0, or NEAR_SPOTS: they are those for its mirror)
 Spots spotsFor(bool tile, uint hint, float3 from, float3 n)
@@ -211,7 +225,12 @@ bool spotTaken(uint hint, Spots o, float3 from, float pick, float2 u, inout floa
     float left = pick * o.sum;
     uint j = 0u, last = 0u;
     [loop] for (; j < NEAR_SPOTS; j++) if (o.weight[j] > 0.0) { last = j; left -= o.weight[j]; if (left < 0.0) break; }
-    uint e = world.Load(nearRow(hint, o.first + last));
+    uint e;
+#ifdef TILE_SPOTS
+    [branch] if (o.first && last >= NEAR_SHOWN) e = last == NEAR_SHOWN ? gPair.x : gPair.y;
+    else
+#endif
+    e = world.Load(nearRow(hint, o.first + last));
     Spot s = spotFrom(e, from);
     float3 v = ballOf(s, s.to);
     if (!s.there || !(dot(v, v) > SPOT_OUT)) return false;
@@ -291,40 +310,102 @@ float lobeWeight(Spot s, float worth_, Lobe b, out float3 v, out float gives)
     if (!isfinite(gives)) gives = 0.0;
     return gives / (1.0 + 16.0 * met * met);
 }
+// Those that stand in a mirror: of the hint, then the pixel's own (true: there is one; "j" goes on to those where the hint has no more).
+bool shownSpot(uint hint, inout uint j, float3 from, out float worth_, out Spot s)
+{
+    [branch] if (j < NEAR_SHOWN)
+    {
+        uint e;
+        if (nearSpot(true, hint, NEAR_SPOTS + j, from, e, s)) { worth_ = nearWorth(e); return true; }
+        j = NEAR_SHOWN;
+    }
+    uint which = (j == NEAR_SHOWN ? gPair.x : gPair.y) & OWN_NONE;
+    s = (Spot)0; worth_ = 0.0;
+    if (which == OWN_NONE) return false;
+    s = spotFrom(which, from); worth_ = s.worth;
+    return true;
+}
 Spots spotsFor(uint hint, float3 from, Lobe b)
 {
     Spots o = (Spots)0;
     o.first = NEAR_SPOTS;
     if (!dull_(b.s)) return o;
-    [loop] for (uint j = 0u; j < NEAR_SHOWN; j++)
+    [loop] for (uint j = 0u; j < NEAR_SHOWN + OWN_SPOTS; j++)
     {
-        uint e; Spot s;
-        if (!nearSpot(true, hint, NEAR_SPOTS + j, from, e, s)) break;
-        float3 v; float gives;
-        o.weight[j] = lobeWeight(s, nearWorth(e), b, v, gives);
+        Spot s; float worth_, gives; float3 v;
+        if (!shownSpot(hint, j, from, worth_, s)) continue;
+        o.weight[j] = lobeWeight(s, worth_, b, v, gives);
         o.sum += o.weight[j];
     }
     o.share = spotShare(hint, o.sum * PI);
     return o;
 }
+// Which two a pixel keeps for this frame: of what it had, and of what one beside it has met itself, those that stand out the most in its mirror. (The hint's
+// own count for less: they have their ways already, but the next hint may lack them.)
+void ownPick(uint index, float3 place, float3 from, Lobe b, uint hint)
+{
+    gPair = OWN_NONE;
+    if (!dull_(b.s) || (world.Load(OFF_SPOTS) | world.Load(OFF_SPOTS + 4u)) == 0u) return;
+    Camera old; float3 moved; float2 at, best = 0.0; float deep;
+    if (!wasAt(place, old, moved, at, deep)) return;
+    uint dice = hash32(index ^ hash32(gTick ^ 0x6a09e667u)), pair = 0u;
+    int2 q = int2(at * float2(gFull)), far = int2(round((float2(dice & 65535u, dice >> 16) / 32768.0 - 1.0) * OWN_FAR));
+    [loop] for (uint k = 0u; k < 2u * OWN_SPOTS; k++)
+    {
+        if (k == OWN_SPOTS) q += far;
+        if (any(q < 0) || any(q >= int2(gFull))) break;
+        if (!(k & 1u)) pair = world.Load(ownAt(uint(q.y) * gFull.x + uint(q.x)));
+        uint its = (pair >> ((k & 1u) * 16u)) & 0xffffu, which = its & OWN_NONE;
+        if (which == OWN_NONE || (k >= OWN_SPOTS && !(its & OWN_FOUND)) || any((gPair & OWN_NONE) == which)) continue;
+        Spot s = spotFrom(which, from);
+        float3 v; float gives, w = lobeWeight(s, s.worth, b, v, gives);
+        [loop] for (uint j = 0u; j < NEAR_SHOWN; j++) if (((gsSpotRow[NEAR_SPOTS + j + (hint == gsSpotHint[0] ? 0u : NEAR_ALL)] ^ which) & OWN_NONE) == 0u) { w *= 0.25; break; }
+        if (!(w > best.y)) continue;
+        if (k >= OWN_SPOTS) its = which;
+        if (w > best.x) { best = float2(w, best.x); gPair = uint2(its, gPair.x); }
+        else { best.y = w; gPair.y = its; }
+    }
+}
+// What a mirror's way found, for those that are kept: "which" of them it went for (from NEAR_ALL on; others: none of them), the spot it met (NO_SPOT: none, or
+// nothing bright). One that a way went for and did not find goes sooner or later: something stands before it. (Not at once: an ellipsoid is larger than what glows.)
+void ownMet(uint which, uint met, float3 from, Lobe b, uint dice)
+{
+    if (which >= NEAR_ALL && which != NO_SPOT)
+    {
+        uint k = which - NEAR_ALL;
+        if (met != NO_SPOT && ((gPair[k] ^ met) & OWN_NONE) == 0u) { gPair[k] |= OWN_FOUND; return; }
+        if ((dice & 7u) < ((gPair[k] & OWN_FOUND) ? 1u : 3u)) gPair[k] = OWN_NONE;
+    }
+    if (met == NO_SPOT || (met & OWN_NONE) == OWN_NONE) return;
+    met &= OWN_NONE;
+    if ((gPair.x & OWN_NONE) == met) { gPair.x |= OWN_FOUND; return; }
+    if ((gPair.y & OWN_NONE) == met) { gPair.y |= OWN_FOUND; return; }
+    if ((gPair.x & OWN_NONE) == OWN_NONE) { gPair.x = met | OWN_FOUND; return; }
+    if ((gPair.y & OWN_NONE) != OWN_NONE)
+    {
+        Spot its = spotFrom(met, from), has = spotFrom(gPair.y, from);
+        float3 v; float gives;
+        if (!(lobeWeight(its, its.worth, b, v, gives) > lobeWeight(has, has.worth, b, v, gives))) return;
+    }
+    gPair.y = met | OWN_FOUND;
+}
 // For who takes in what such a way found: by how much it counts for one of the mirror's own ("own": how much of that is theirs, 1 all), what it may bring on top of
-// their bound, and which spot it would have gone to (NO_SPOT: none).
+// their bound, and which spot it would have gone to (as the hint has them, from NEAR_ALL on the pixel's own; NO_SPOT: none).
 float lobeMet(uint hint, float3 from, Lobe b, float3 d, out float own, out float spare, out uint which)
 {
     float sum = 0.0, chance = 0.0, most = 0.0, sure = 0.0;
     own = 1.0; spare = 0.0; which = NO_SPOT;
-    [loop] for (uint j = NEAR_SPOTS; j < NEAR_ALL; j++)
+    [loop] for (uint j = 0u; j < NEAR_SHOWN + OWN_SPOTS; j++)
     {
-        uint e; Spot s;
-        if (!nearSpot(true, hint, j, from, e, s)) break;
-        float3 v; float gives;
-        float w = lobeWeight(s, nearWorth(e), b, v, gives);
+        Spot s; float worth_, gives; float3 v;
+        if (!shownSpot(hint, j, from, worth_, s)) continue;
+        float w = lobeWeight(s, worth_, b, v, gives);
         if (!(w > 0.0)) continue;
         sum += w;
         float its = w * spotChance(s, v, d);
         chance += its;
         if (its > 0.0) sure += gives;
-        if (its > most) { most = its; which = j; }
+        if (its > most) { most = its; which = NEAR_SPOTS + j; }
     }
     float share = spotShare(hint, sum * PI), one = SPOT_BOUND * gLevel / max(gCam.exposure, 1e-20);
     spare = one * sure;
@@ -360,13 +441,16 @@ void spotTold(uint hint, uint j, float3 came, uint turn)
     world.InterlockedAdd(at + 4u, 1u, old);
 }
 
-// A way that did not go by them met something bright: if that is a spot, the hint should have it, for it is seen from there.
-// ("mirror": it was one of a mirror's; "shown": it was the picture that had it.)
-void spotMissed(uint hint, bool mirror, bool shown, float3 p, float3 n, float3 came)
+// Which spot a way met there, by what came (NO_SPOT: none, or that is not bright). "shown": it was the picture that had it.
+uint spotMet(bool shown, float3 p, float3 n, float3 came)
 {
-    if (!(spotBright(came) > (shown ? 0.25 * SPOT_SHOWN : SPOT_LEAST))) return;
+    if (!(spotBright(came) > (shown ? 0.25 * SPOT_SHOWN : SPOT_LEAST))) return NO_SPOT;
     uint which = shown ? spotOf(p, n, true) : NO_SPOT;
-    if (which == NO_SPOT) which = spotOf(p, n, false);
+    return which == NO_SPOT ? spotOf(p, n, false) : which;
+}
+// A way that did not go by them met something bright: if that is a spot, the hint should have it, for it is seen from there. ("mirror": it was one of a mirror's.)
+void spotMissed(uint hint, bool mirror, uint which)
+{
     if (which != NO_SPOT) world.Store(nearAt(hint) + (mirror ? 28u : 16u), which | 0x80000000u);
 }
 

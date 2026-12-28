@@ -1182,8 +1182,21 @@ came from, and a cache of light by place.
   without a bound, a fifth to a fortieth of the noise.
   *A lamp's glass and its highlight* are the same light, and a wet road under a street lamp had both. In a dull mirror the glass counts only by what the highlight
   lacks (`highlightHas`): nothing near by, all of it past the lamp's reach or beside its cone. The reference has it so as well.
+  The same holds for *what a lamp gives to its own holder* (`ownLight`, `ownLights`). The engine's lamps shine from a point, and a holder a finger away gets half of all
+  the light; what it sends on made each street lamp nearly twice as bright in the reference's wet asphalt, as lone white dots. Now a dull mirror leaves out what a
+  lamp gives to places within 15 cm of it, and bit by bit less up to 35, by as much as its highlight has. Walls and ceilings around a lamp light the room as before.
+  *What is lit from close by* was too dark in all ways that bounce and in mirrors. A way that ends right beside a lamp is a rare white dot, so the lamp was taken to be
+  farther away, by as much as the way is wide; but the wall kept how little it faces a lamp right before it, and got next to nothing: of a lamp 2 cm before a wall, for
+  a way that knows 20 cm, a seventh. Now the lamp is lifted off the wall by that much instead (`lifted`): it faces it then, no place is brighter than before, and
+  the wall gets exactly as much light as the lamp sends its way, whatever the distance. In mirrors it goes by how dull they are, and a smooth one shows the wall beside a lamp as
+  the eye would see it.
   A lawn mirrors in each blade another way, and a hint keeps what stands in the mirror of one of them: what a way met that is a spot the hint does not keep may be as
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
+  And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside the eight of its hint: one that a way of its
+  mirror met it remembers, and each frame it asks one of the pixels around, up to 13 away, for those that one has met itself; the two that stand out the most in its
+  own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint's eight are for one of them: of a traffic light in wet asphalt a
+  third was left, and on paint it was single white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how
+  likely it was; what is old in it goes when ways find nothing there. After a cut it starts anew, for it is read by where the last picture had the place.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known).
@@ -1279,7 +1292,7 @@ came from, and a cache of light by place.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 481 MiB (1045 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
+- **What it takes**: a buffer of 489 MiB (1064 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
   there two seconds after it is turned on. Without that step (`LARP_PC_RENDER_PREPARE=0`) a driver that has never seen them needs a minute; the game goes on with its
   own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 

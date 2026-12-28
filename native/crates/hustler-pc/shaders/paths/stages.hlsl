@@ -451,7 +451,16 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         Spots spots = (Spots)0;
         if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, s.from, s.n);
         Spots shown = (Spots)0; // (those that stand in its mirror)
-        if (SIGNS && hinted && !o.one && !s.person && shownAny(hinted >> 18)) shown = spotsFor(hinted >> 18, s.from, lobeOf(o.m));
+        bool mirrors_ = SIGNS && hinted && (o.coatRay || (!o.one && !s.person));
+        if (mirrors_)
+        {
+            Pixel by = o.m;
+            if (o.coatRay) by = c;
+            ownPick(index, s.p, s.from, lobeOf(by), hinted >> 18);
+        }
+        if (SIGNS) world.Store(ownAt(index), gPair.x | gPair.y << 16);
+        mirrors_ = mirrors_ && (shownAny(hinted >> 18) || ownAny());
+        if (mirrors_ && !o.one && !s.person) shown = spotsFor(hinted >> 18, s.from, lobeOf(o.m));
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
@@ -514,7 +523,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             else if (kind == 3u)
             {
                 d = mirrorWay(c, rnd2());
-                if (SIGNS && hinted && shownAny(hinted >> 18))
+                if (mirrors_)
                 {
                     shown = spotsFor(hinted >> 18, s.from, lobeOf(c));
                     float pick = rnd();
@@ -627,6 +636,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
     gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false;
+    gEye = s.from; gEyeWide = !gCoarse && (s.kind & 1u) ? s.spread : 0.0;
 #ifndef HEAVY
     if (!h.kind && h.prim) far = 5000.0;
     else if (!h.kind) { light = s.spread < 0.1 ? skyFine(s.way) : skyLight(s.way); missed = true; }
@@ -830,6 +840,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         seedFor(ray, 0x60e50000u);
         if (entry & GLOSSED) { unpackGloss(left.x, -s.way); left.x = 0u; }
         gSunApart = (entry & APART) != 0u;
+        gEye = s.from; gEyeWide = !(ray.x & OF_CELL) && (s.kind & 1u) ? s.spread : 0.0;
         float away; float3 face;
         float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.003, s.spread, away, face) * gGlaze;
         if (all(isfinite(more))) addTo(i, more * gCam.exposure);
@@ -925,6 +936,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // (One that rests has sent none, but the bound on the way it keeps goes by the same.)
     if (SIGNS && hinted) met = spotsMet(true, hinted >> 18, s.from, s.n, rayAt(first), count);
     float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share); // (the others are fewer then, each for more)
+    uint own_ = SIGNS ? world.Load(ownAt(index)) : 0u; // (as "aim" has left them there)
+    gPair = SIGNS ? uint2(own_ & 0xffffu, own_ >> 16) : OWN_NONE;
     uint toSpots = 0u;
     [loop] for (uint k = 0; k < count; k++)
     {
@@ -961,17 +974,21 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             if (!dull_(by)) { if (found.y & OF_PICTURE) spare_ = max(spare_, lum(came)); }
             else if (hinted)
             {
-                if (shownAny(hinted >> 18)) { float glows; its_ = lobeMet(hinted >> 18, s.from, lobeOf(by), d, own, glows, which); spare_ = max(spare_, glows); }
+                uint luck = hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu), its = NO_SPOT;
+                Lobe lobe_ = lobeOf(by);
+                if (shownAny(hinted >> 18) || ownAny()) { float glows; its_ = lobeMet(hinted >> 18, s.from, lobe_, d, own, glows, which); spare_ = max(spare_, glows); }
+                if (dist < 5000.0) its = spotMet((found.y & OF_PICTURE) != 0u, s.from + d * dist, endFace(found.y >> 16), came);
                 if (which != NO_SPOT)
                 {
                     toSpots++;
-                    if (taught != NO_HINT) spotTold(hinted >> 18, which, came, hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu));
+                    if (taught != NO_HINT && which < NEAR_ALL) spotTold(hinted >> 18, which, came, luck);
                 }
-                else if (taught != NO_HINT && dist < 5000.0) spotMissed(hinted >> 18, true, (found.y & OF_PICTURE) != 0u, s.from + d * dist, endFace(found.y >> 16), came);
+                if (taught != NO_HINT && (which == NO_SPOT || which >= NEAR_ALL)) spotMissed(hinted >> 18, true, its);
+                ownMet(which, its, s.from, lobe_, luck);
             }
             [branch] if (!(found.y & OF_PICTURE) && dist < 5000.0 && lum(came) * its_ > 4.0 * (top + room + spare_)) spare_ = max(spare_, lobeFound(s.from + d * dist, endFace(found.y >> 16), s.from, lobeOf(by)));
         }
-        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE) && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, false, false, s.from + d * dist, endFace(found.y >> 16), came);
+        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE) && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, false, spotMet(false, s.from + d * dist, endFace(found.y >> 16), came));
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, own));
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         // Outdoors all that the shade gets counts for less than it is.
@@ -1008,6 +1025,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
     }
     if (taught != NO_HINT && here != NO_HINT) teachCut(here, cut, many);
+    if (SIGNS && (gPair.x | gPair.y << 16) != own_) world.Store(ownAt(index), gPair.x | gPair.y << 16);
     toSpots = WaveActiveSum(toSpots);
     if (toSpots && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 28u, toSpots);
     light /= float(many); gleam /= float(many); away /= float(many);
