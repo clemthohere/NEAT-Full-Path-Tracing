@@ -1864,7 +1864,7 @@ void notes()
     world.Store(OFF_PURE + 204u, max(world.Load(0), 1u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
-    [loop] for (uint t = 0; t < 2u * SAID_N + 4u; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
+    [loop] for (uint t = 0; t < 2u * SAID_N + 12u; t++) { dump.Store4(5120u + PARTS * PART_SIZE + 2u * GLOWN_N * 16u + t * 16u, world.Load4(OFF_SAID + t * 16u)); world.Store4(OFF_SAID + t * 16u, 0u); }
     [loop] for (uint n = 0; n < 2u * GLOWN_N; n++) { dump.Store4(5120u + PARTS * PART_SIZE + n * 16u, world.Load4(OFF_GLOWN + n * 16u)); world.Store4(OFF_GLOWN + n * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));

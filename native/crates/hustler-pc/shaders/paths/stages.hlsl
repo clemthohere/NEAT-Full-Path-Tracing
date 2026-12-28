@@ -402,6 +402,20 @@ uint waysOf(Pixel s, uint2 at)
     return clamp(uint(float(n) * 0.92 * float(room) / float(all_) + turn), 0u, n);
 }
 #define NO_ROOM 0xff000000u // in place of where a pixel's rays are and how many
+// Where a wall of the rays' scene ends below its ceiling the picture has a moulding, and what is seen there lies in that gap: all ways up from it found the sky, and a
+// bright line ran along the ceiling. The rays' scene has nothing right behind such a place, nor for as far as "GAP_FAR" (from its front, as a way meets it).
+// Its rays start so far before it. (What the rays' scene has not, a wire or a blade, looks the same and loses nothing by it.)
+#define GAP_OUT 0.12
+#define GAP_FAR 3.0
+#define GAP_Z 15.0
+bool inGap(float3 p, float3 back)
+{
+    RayDesc w = { p + back * OUT_EYE, 0.0, -back, OUT_EYE + GAP_FAR };
+    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_FORCE_OPAQUE) q;
+    q.TraceRayInline(scene1, RAY_FLAG_NONE, LIGHT_SEES, w);
+    q.Proceed();
+    return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
 // How far before each surface its rays start: on its own, so that no program after it has to be one that traces too.
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -416,6 +430,7 @@ void starts(uint3 id : SV_DispatchThreadID)
     float3 p = viewRay(id.xy) * z, n = plane(int2(id.xy), p, z, unpackNormal(g.y));
     world.Store(OFF_PLANE + index * 4u, packPlane(n, roughnessAt(id.xy, float(g.z & 127u) / 127.0)));
     Outer outer = outside(p, n, -normalize(p), z);
+    [branch] if (TWO_SCENES && !outer.found && z < GAP_Z && inGap(p, -normalize(p))) { outer.before = GAP_OUT; outer.found = true; }
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));

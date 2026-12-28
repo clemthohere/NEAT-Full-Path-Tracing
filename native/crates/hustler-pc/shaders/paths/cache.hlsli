@@ -129,10 +129,22 @@ Lit4 cellsLight(float3 p0, float3 p1, float3 p2, float3 p3, float3 n, float size
     return o;
 }
 // The light on a place (from the camera) as the cache has it. Who asks leaves the place behind, for the light the cell gets next: one place each time, and
-// what a cell says is the mean of them. A cell on a ledge, a frame or a balcony lies half in the sun, so it matters whose places they are. The first to ask in a frame
-// chose, and those were always the rays of other cells, which come first in the row: they see far more of what lies in the sun than the picture's do, and the shade in a
-// street had up to twice the light it has. So the picture's own come before them: each of its rays has one chance in four, and the last one counts.
+// what a cell says is the mean of them. A cell on a ledge, a frame or a balcony lies half in the sun, so it matters whose places they are: the rays of other cells, of
+// ways that have bounced and of the haze see far more of what lies in the sun than the picture's do. There are many cells that one of the picture's rays meets only every
+// few frames, and as long as the others chose in between a street's shade had up to twice the light it has, and a bath without a window in sight had the sun.
+// So a place of the picture's own rays stays until they have another, and the others choose only where none of them asked for "PLACE_KEPT". With the place stands whose it
+// is and since when, in the last bits of its height (two millimetres at most): bit 0 and four bits of the clock.
 static bool gCoarse = false; // the way has bounced before, or comes from a cell
+#define PLACE_TURN 2u // the clock goes on every four frames
+#define PLACE_KEPT 8u // of those
+uint placeOwn(float z, bool picture) { return (asuint(z) & ~31u) | (picture ? 1u | ((gTick >> PLACE_TURN) & 15u) << 1 : 0u); }
+bool placeOfPicture(uint z) { return (z & 1u) != 0u; }
+uint placeAge(uint z) { return ((gTick >> PLACE_TURN) - (z >> 1)) & 15u; }
+#ifdef HAZE
+#define PICTURES false
+#else
+#define PICTURES (!gCoarse)
+#endif
 Lit lightOn(float3 p, float3 n, float size, uint level)
 {
     float3 at = p + gCam.position, t, k;
@@ -145,8 +157,9 @@ Lit lightOn(float3 p, float3 n, float size, uint level)
     uint2 key = cellKey(at, n, size, level), key1 = cellKey(at + (t * u.x + k * u.y) * size, n + FACING_SOFT * float3(u.y, -u.x, u.x + u.y), size, level);
     uint4 a = world.Load4(OFF_KEY + key.y * 4u), b = world.Load4(OFF_KEY + key.y * 4u + 16u), a1 = world.Load4(OFF_KEY + key1.y * 4u), b1 = world.Load4(OFF_KEY + key1.y * 4u + 16u);
     uint own = cellIn(key, a, b), beside = cellIn(key1, a1, b1);
-    [branch] if (own == NO_CELL) own = cellMade(at, n, size, level);
-    uint to = OFF_LIT + min(beside, CELLS - 1u) * 32u, old = world.Load(OFF_ASKED + min(own, CELLS - 1u) * 4u);
+    bool made_ = own == NO_CELL;
+    [branch] if (made_) own = cellMade(at, n, size, level);
+    uint to = OFF_LIT + min(beside, CELLS - 1u) * 32u, mine = min(own, CELLS - 1u), old = world.Load(OFF_ASKED + mine * 4u), whose = world.Load(OFF_PLACE + mine * 16u + 8u);
     a = world.Load4(to);
     uint3 rest = world.Load3(to + 16u);
     Lit l = litOf(beside, a, rest);
@@ -154,8 +167,12 @@ Lit lightOn(float3 p, float3 n, float size, uint level)
     {
         bool first = false;
         if (old != gTick) { world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old); first = old != gTick; }
-        // (A cell that was not asked in the last frame may be another one's there: whoever is the first has to say where it is.)
-        if (gCoarse ? first && (gTick - old > 1u || !(dice & 7u)) : first || !(dice & 3u)) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), (asuint(at.z) & ~1u) | (gCoarse ? 0u : 1u), packNormal(n)));
+        // (In a new one what stands there is another's; of one that nobody asked for as long as the clock goes around nobody knows how old it is. Of the picture's rays
+        // that ask in the same turn of the clock each has one chance in four.)
+        bool theirs = placeOfPicture(whose) && !made_ && gTick - old < 16u << PLACE_TURN;
+        uint age = placeAge(whose);
+        if (made_ || (PICTURES ? !theirs || age > 0u || !(dice & 3u) : first && (!theirs || age >= PLACE_KEPT)))
+            world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), placeOwn(at.z, PICTURES), packNormal(n)));
     }
     [branch] if (!l.known) l = cellLight(own);
     return l;

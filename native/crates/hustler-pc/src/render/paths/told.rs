@@ -8,7 +8,7 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = WORST_AT as u64 + 64;
+pub(super) const BYTES: u64 = WORST_AT as u64 + 64 + 128;
 const WORST_AT: usize = SAID_AT + super::SAID as usize * 32;
 const SAID_AT: usize = PARTS_END + super::GLOWN as usize * 16;
 const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
@@ -246,6 +246,8 @@ fn say(words: &[u32]) {
         if let Some(worst) = worst(&words[WORST_AT / 4..WORST_AT / 4 + 16]) {
             tracing::info!(tick = word(0), worst, "path tracing: where the light cache has most light that comes straight, and the reference finds none");
         }
+        let why = why(&words[WORST_AT / 4 + 16..WORST_AT / 4 + 48]);
+        tracing::info!(tick = word(0), ?why, "path tracing: why the light cache says something else than the reference finds, by whose place its cells are lit at");
     }
     met(words);
 }
@@ -401,6 +403,20 @@ fn worst(r: &[u32]) -> Option<String> {
          now there is {:.3}, of it {:.3} thrown, and the sun {}",
         f(0), r[1] - 1, f(2), f(3), f(4), way(r[5]), f(6), f(7), f(8), way(r[9]), f(10), f(11), half(r[15] as u16), f(13), f(14), if r[12] != 0 { "gets there" } else { "does not" }
     ))
+}
+
+/// What the cells of some ways' ends have of the light that comes straight, what their places have now, what the ends have by the same rule, and what the reference
+/// finds: where two of these part is what is wrong with the cache (`OFF_WHY` of `shaders/paths/shared.hlsli`). In brackets what of it windows and mirrors throw.
+fn why(rows: &[u32]) -> Vec<String> {
+    let one = |(r, whose): (&[u32], &str)| {
+        let mean = |i: usize, unit: f64| f64::from(r[i]) / unit / f64::from(r[0]);
+        let m = |i: usize| mean(i, 256.0);
+        format!(
+            "{whose}: straight {:.3} kept, {:.3} ({:.3}) there now, {:.3} ({:.3}) here, {:.3} ({:.3}) found; around {:.3} kept, {:.3} found; the sun gets to {:.4} of the places and {:.4} of the ends; {} ways",
+            m(1), m(2), m(3), m(4), m(5), m(6), m(7), m(8), m(9), mean(10, 1.0), mean(11, 1.0), r[0]
+        )
+    };
+    rows.chunks_exact(16).zip(["other ways' places", "the picture's places"]).filter(|(r, _)| r[0] != 0).map(one).collect()
 }
 
 /// A way as `packNormal` of `shaders/paths/shared.hlsli` packs it.

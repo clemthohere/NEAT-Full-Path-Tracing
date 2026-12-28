@@ -616,6 +616,15 @@ bool sunnyAll(float3 place, float3 n, Lit l)
     if (!(nl > 0.05)) return false;
     return lum(max(l.all - l.rest, 0.0)) > CELL_SUNNY * nl * lum(asfloat(world.Load3(64))) * cloudAt(place + gCam.position - asfloat(world.Load3(80)));
 }
+// From in there a cell that lies partly in the sun is no better: the sill of a window has the sun on its outer edge, its cell a little of that all over, and the tub behind
+// a curtain, which sees the inner edge alone, was three times as light as it is. So a way from there looks itself where more comes straight than is usual in the picture
+// and less than the whole sun. (What lies all in the shade or all in the sun is believed: that is nearly all there is out there.)
+#define CELL_PART 0.002 // of what the sun gives
+bool sunnyPart(float3 place, float3 n, Lit l)
+{
+    float sun = lum(asfloat(world.Load3(64))), straight = lum(max(l.all - l.rest, 0.0));
+    return dot(n, asfloat(world.Load3(48))) > 0.05 && straight > max(CELL_PART * sun, 2.0 * PI * gLevel / max(gCam.exposure, 1e-20)) && !sunnyAll(place, n, l);
+}
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -701,7 +710,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     gWhy = l.known ? 2u : 3u;
-    if (l.known && !gInner && b + 1u < BOUNCES && asTheDay(l.all) && !sunnyAll(h.position, h.normal, l)) return false;
+    if (l.known && b + 1u < BOUNCES && (gInner ? gInner == 1u && sunnyPart(h.position, h.normal, l) : asTheDay(l.all) && !sunnyAll(h.position, h.normal, l))) return false;
     // (Beside a lamp it is far brighter than usual.)
     [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
     // (From behind a leaf as much comes as from before.)
@@ -891,8 +900,9 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
     float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
-    // (Where only the rays of other cells ended at last nothing in the picture is lit by it directly: half as often does.)
-    if (!(world.Load(OFF_PLACE + cell * 16u + 8u) & 1u)) often *= 0.5;
+    // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
+    uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
+    if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
     bool young = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u)) < CELL_SURE;
     if (!young && frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) >= often) return;
     world.InterlockedAdd(OFF_CACHE, 1u, at);
