@@ -238,7 +238,7 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1, in sixteenths) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 17] = [
+const PARTS: [(&str, u32, bool, u32); 16] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0x1f << 8, true, 16),
@@ -254,8 +254,6 @@ const PARTS: [(&str, u32, bool, u32); 17] = [
     ("path_shown", 1 << 15, false, 1),
     // (The last picture is what Ray Reconstruction made of it.)
     ("path_clean", CLEAN, false, 1),
-    // (Where the sun or a lamp gives most of the light, what comes from around has a new way every other frame, or every fourth.)
-    ("path_rests", 1 << 23, false, 1),
     // (Under cover less light comes from around, by the engine's own rule.)
     ("path_cover", 1 << 21, false, 1),
     // (What walls and streets send into the haze near by, a second time: the engine has it there. To see what that made.)

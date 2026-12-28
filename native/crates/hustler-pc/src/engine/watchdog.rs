@@ -5,9 +5,8 @@
 //! first frame of a place waits for hundreds of them, one after the other: with six cores at slow clocks for longer than half a minute, and the first
 //! start of a new installation ended there.
 //!
-//! So whoever waits for a pipeline changes that time ([`goes_on`]), again each second it lasts, as long as the driver gets on with them: when it has not
-//! begun or finished one for a minute ([`crate::render::pipelines`]), the watchdog does what it always did. Only the watchdog reads the time, and only to
-//! see whether it is another.
+//! So whoever waits for a pipeline changes that time ([`goes_on`]), again each second it lasts. A driver that never comes back is still found: nobody
+//! waits longer than a minute for one pipeline ([`crate::render::pipelines`]). Only the watchdog reads the time, and only to see whether it is another.
 //!
 //! Where the watchdog looks and what it does is from LARP's loader (`larp_loader::watchdog_heartbeat`), whose pipelines feed it in the same way.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
