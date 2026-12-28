@@ -873,6 +873,9 @@ impl models::Title for &dyn World {
     fn there(&self, streamed: u32) -> Option<bool> {
         self.model_there(streamed)
     }
+    fn addition(&self, described: u64) -> Option<u64> {
+        self.sets_aside(described)
+    }
     fn ask_for(&self, model: u64) {
         self.ask_for_model(model);
     }

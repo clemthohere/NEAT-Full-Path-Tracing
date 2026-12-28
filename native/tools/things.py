@@ -50,7 +50,7 @@ class Log:
                 # (With each shot it is told again, changed or not.)
                 if "asked" in m[2] or m[2] != next((what for _, model, what in reversed(self.models) if model == m[1] and "asked" not in what), None):
                     self.models.append((frame, m[1], m[2]))
-            elif "things: room " in line or "things: interior " in line:
+            elif "things: room " in line or "things: interior " in line or "things: models set aside" in line or "things: aside: " in line:
                 self.rooms.append((frame, line.split("things: ", 1)[1].rsplit(", title frame", 1)[0]))
             elif GO.search(line) and frame:
                 self.gos.append(frame)

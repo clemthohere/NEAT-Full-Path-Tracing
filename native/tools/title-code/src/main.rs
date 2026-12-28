@@ -7,7 +7,8 @@
 //!                                                          where the title counts frames until it gives up or goes on
 //! title-code counters <exe>                                variables that go up by one, and how many functions read each: its counts of frames
 //! title-code member <exe> <offset> [near=<rva>,...] [steps=1] [reads]
-//!                                                          who writes to a member that lies so far into something (`mov [rsi+0C1h],4`); reads: and reads it
+//!                                                          who writes to a member that lies so far into something (`mov [rsi+0C1h],4`); reads: and who
+//!                                                          reads it or takes its address (`lea rcx,[rax+16960h]`)
 //! title-code paths <exe> from=<rva>,... to=<rva>,... [steps=6]
 //!                                                          the shortest ways by calls from functions that touch one address to those that touch another
 //! title-code refs <exe> <rva> ...                          who calls a function, reads or writes a variable, or holds its address
@@ -412,11 +413,11 @@ fn member(title: &Title, offset: u32, reads: bool) -> BTreeMap<u32, Vec<String>>
         for of in title.code(function) {
             let base = of.memory_base();
             // (On the stack it is a variable of the function's.)
-            if of.memory_displacement64() as u32 != offset || !base.is_gpr64() || base == Register::RSP || of.mnemonic() == Mnemonic::Lea {
+            if of.memory_displacement64() as u32 != offset || !base.is_gpr64() || base == Register::RSP || of.memory_index() != Register::None && of.mnemonic() == Mnemonic::Lea {
                 continue;
             }
             let writes = info.info(&of).used_memory().iter().any(|m| m.displacement() as u32 == offset && !matches!(m.access(), OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess));
-            if writes || reads && info.info(&of).used_memory().iter().any(|m| m.displacement() as u32 == offset && m.access() == OpAccess::Read) {
+            if writes || reads && of.mnemonic() == Mnemonic::Lea || reads && info.info(&of).used_memory().iter().any(|m| m.displacement() as u32 == offset && m.access() == OpAccess::Read) {
                 let mut line = String::new();
                 nasm.format(&of, &mut line);
                 found.entry(function.0).or_default().push(format!("{:#x} {line}", of.ip()));
@@ -663,9 +664,10 @@ mod tests {
     #[test]
     fn who_writes_a_member_is_told_and_who_reads_it_on_request() {
         // mov byte [rsi+0C1h],4; ret | cmp byte [rcx+0C1h],3; ret | mov byte [rsp+0C1h],4; ret
-        let title = title(&[&[0xC6, 0x86, 0xC1, 0, 0, 0, 4, 0xC3], &[0x80, 0xB9, 0xC1, 0, 0, 0, 3, 0xC3], &[0xC6, 0x84, 0x24, 0xC1, 0, 0, 0, 4, 0xC3]]);
+        // | lea rcx,[rax+0C1h]; ret
+        let title = title(&[&[0xC6, 0x86, 0xC1, 0, 0, 0, 4, 0xC3], &[0x80, 0xB9, 0xC1, 0, 0, 0, 3, 0xC3], &[0xC6, 0x84, 0x24, 0xC1, 0, 0, 0, 4, 0xC3], &[0x48, 0x8D, 0x88, 0xC1, 0, 0, 0, 0xC3]]);
         assert_eq!(member(&title, 0xC1, false).into_iter().collect::<Vec<_>>(), [(0x1000, vec!["0x1000 mov byte [rsi+0C1h],4".to_string()])]);
-        assert_eq!(member(&title, 0xC1, true).into_keys().collect::<Vec<_>>(), [0x1000, 0x1008]);
+        assert_eq!(member(&title, 0xC1, true).into_keys().collect::<Vec<_>>(), [0x1000, 0x1008, 0x1019]);
         assert!(member(&title, 0xC2, true).is_empty());
     }
 
