@@ -451,7 +451,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         Spots spots = (Spots)0;
         if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, s.from, s.n);
         Spots shown = (Spots)0; // (those that stand in its mirror)
-        if (SIGNS && hinted && !o.one && !s.person) shown = spotsFor(hinted >> 18, s.from, lobeOf(o.m));
+        if (SIGNS && hinted && !o.one && !s.person && shownAny(hinted >> 18)) shown = spotsFor(hinted >> 18, s.from, lobeOf(o.m));
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
@@ -514,7 +514,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             else if (kind == 3u)
             {
                 d = mirrorWay(c, rnd2());
-                if (SIGNS && hinted)
+                if (SIGNS && hinted && shownAny(hinted >> 18))
                 {
                     shown = spotsFor(hinted >> 18, s.from, lobeOf(c));
                     float pick = rnd();
@@ -636,7 +636,9 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         wanted(h, s.kind & 1u, s.spread < 0.1);
         goes = !meet(h, s.way, 0u, s.spread, through, light, behind);
 #ifndef LIGHT_ONES
-        spotSeen(h.position, h.normal, gGlows, hash32(i ^ gTick * 0x9e3779b9u));
+        spotSeen(h.position, h.normal, gGlows, false, hash32(i ^ gTick * 0x9e3779b9u));
+        // (A lamp that shines beside what glows: in a dull mirror its highlight stands for that.)
+        if ((s.kind & 1u) && !gCoarse && any(gGlows > 0.0)) light = max(light - gGlows * highlightHas(h.position, h.normal, s.from, s.spread), 0.0);
 #endif
         if (gFlat) mirrorSeen(h.position, h.normal, recordWord(h.record, 0) >> 22, gFlat == 2u, gGloss.f0, gGloss.rough, hash32(i ^ gTick * 0x85ebca6bu));
         leaf = any(behind > 0.0);
@@ -673,6 +675,12 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     seedFor(ray, 0x5ee70000u);
     float3 light;
     if (!shownThen(h.position, h.normal, light)) return false;
+    if (SIGNS && spotBright(light) > SPOT_SHOWN)
+    {
+        // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
+        spotSeen(h.position, h.normal, light, !glowing(headOf(world.Load(hitAt(i) + 8u)) >> 22), hash32(i ^ gTick * 0x9e3779b9u));
+        light *= 1.0 - highlightHas(h.position, h.normal, s.from, s.spread);
+    }
     light *= gGlaze;
     world.Store2(foundAt(i), packFound(light, h.t, h.normal) | uint2(0u, OF_PICTURE));
     if (lum(light) * gCam.exposure > 4.0)
@@ -887,7 +895,13 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         if (taught != NO_HINT && world.Load(OFF_HINT + taught * 16u + 4u) != gTick)
         {
             world.Store(OFF_HINT + taught * 16u + 4u, gTick);
-            if (SIGNS) world.Store3(nearAt(taught), asuint(s.p + gCam.position)); // (for "signsNear")
+            if (SIGNS)
+            {
+                // (For "signsNear", and by how the place mirrors which it keeps for that.)
+                world.Store3(nearAt(taught), asuint(s.p + gCam.position));
+                if (o.coatRay) world.Store(nearAt(taught) + 20u, packEnd(c.n) | f32tof16(c.rough) << 16);
+                else if (!o.one && !s.person) world.Store(nearAt(taught) + 20u, packEnd(o.m.n) | f32tof16(o.m.rough) << 16);
+            }
         }
     }
     // A place that is known has a bound of its own on what one ray may bring:
@@ -940,15 +954,20 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             uint which = NO_SPOT;
             Pixel by = o.m;
             if (kind == 3u) by = c;
-            Lobe mirror = lobeOf(by);
-            if (mirror.on || lum(came) > 4.0 * top) its_ = lobeMet(hinted >> 18, s.from, mirror, d, own, spare_, which);
-            if (which != NO_SPOT)
+            // (Next to each other all ways of a smooth one find the lamp that stands in it: it is as bright there as it is.)
+            if (!dull_(by)) { if (found.y & OF_PICTURE) spare_ = lum(came); }
+            else
             {
-                toSpots++;
-                if (taught != NO_HINT && !(found.y & OF_PICTURE)) spotTold(hinted >> 18, which, came, hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu));
+                if (shownAny(hinted >> 18)) its_ = lobeMet(hinted >> 18, s.from, lobeOf(by), d, own, spare_, which);
+                if (which != NO_SPOT)
+                {
+                    toSpots++;
+                    if (taught != NO_HINT) spotTold(hinted >> 18, which, came, hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu));
+                }
+                else if (taught != NO_HINT && dist < 5000.0) spotMissed(hinted >> 18, true, (found.y & OF_PICTURE) != 0u, s.from + d * dist, endFace(found.y >> 16), came);
             }
         }
-        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, s.from + d * dist, endFace(found.y >> 16), came);
+        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE) && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, false, false, s.from + d * dist, endFace(found.y >> 16), came);
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, own));
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         // Outdoors all that the shade gets counts for less than it is.

@@ -1164,13 +1164,18 @@ came from, and a cache of light by place.
   glass and where ways go on do without, and the haze has ways of its own (below). Tried with the programs' own code on a processor (a street of 96 signs, 72 of them behind walls): the
   same mean, a ninth of the variance. The engine's lamps beside many signs shine as well, as they do for the engine's own bounced light.
   *Rough mirrors* send up to half of their ways there too (`Lobe`): wet asphalt at night shows the lamps of the street as wide bands of glitter. Its ways met a bulb
-  once in thousands, the bound on what one may bring took all but a tenth of that away, and in the test of a bus stop in rain the road had 0.02 of the 0.35 that
-  the reference has. Each spot counts by how much of it stands in that mirror. Those the mirror's own ways find by themselves one time in four and more are left to
-  them bit by bit, so a smooth mirror sends none and shows what it showed. Which 24 spots a place keeps goes by that as well: one that a wet floor there would show
-  the eye counts up to sixteen times (`nearGives`), or a street lamp far down the road would make room for the shop window beside it. There are no more rays than before. The bound goes up by what the spot in that direction is
-  known to give, for smooth mirrors as well: a lamp in a puddle, in car paint or in a pane is as bright as it is and not grey. Tried with 400,000 ways each on
-  roughnesses from 0.1 to 0.45 seen from flat to steep: the same mean as without spots and without a bound, a fifth to a fortieth of the noise.
-  `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are and how many ways went where one is.
+  once in thousands, and the bound on what one may bring took all but a tenth of that away. Most of what a wet road shows is known to the last picture alone, for the glass
+  of a street lamp or a headlight gives off nothing for our rays: such places are spots as well, eight times brighter than usual and more, but for mirrors only
+  (`SHOWN_ALONE`), or the light all around would be sent to lamps that it asks for anyway. Each hint keeps the 8 spots of both sorts that stand out the most in the mirror
+  of its place, by how the last pixel there mirrors: a street lamp far down the road gives next to no light here, and yet its gleam is the brightest thing on the
+  asphalt. In a list for both it was one of 490 and never came in. Each spot counts by how much of it stands in that mirror. Those the mirror's own ways find by
+  themselves one time in four and more are left to them bit by bit, so a smooth mirror sends none and shows what it showed. There are no more rays than before. The
+  bound goes up by what the spot in that direction is known to give, and is none for what the picture shows in a smooth one: a lamp in a puddle, in car paint or in a
+  pane is as bright as it is and not grey. Tried with 400,000 ways each on roughnesses from 0.1 to 0.45 seen from flat to steep: the same mean as without spots and
+  without a bound, a fifth to a fortieth of the noise.
+  *A lamp's glass and its highlight* are the same light, and a wet road under a street lamp had both. In a dull mirror the glass counts only by what the highlight
+  lacks (`highlightHas`): nothing near by, all of it past the lamp's reach or beside its cone. The reference has it so as well.
+  `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
 - **The haze's light from walls and streets** is the engine's own near by. It sends rays from 32 x 16 x 64 places before the camera, with path tracing on or off

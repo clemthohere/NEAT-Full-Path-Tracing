@@ -1206,7 +1206,7 @@ void skin(uint3 id : SV_DispatchThreadID)
 // finds one by chance leaves it to them. The place alone decides that, not from where it is seen: so nothing counts twice, and nothing is missed.
 uint spotHit(Hit h)
 {
-    uint which = spotOf(h.position, h.normal);
+    uint which = spotOf(h.position, h.normal, false);
     if (which == NO_SPOT) return NO_SPOT;
     Spot s = spotFrom(which, h.position);
     float3 v = ballOf(s, s.to);
