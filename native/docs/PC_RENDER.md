@@ -1546,9 +1546,12 @@ What this brought: the frames of a still camera follow each other within 0.1 ms 
 Computing beside the graphics needs a second context for the thread that records it, and the engine has places for twelve in all. With its own five recording
 threads that fits. In five frozen views of the city at 4K it took 0.9 to 1.4 ms off a frame (24.6 to 28.1 ms). On a drive at 1440p it brought 54.9 frames a
 second instead of 53.1, but the slowest came later (99 of 100 within 26.4 ms instead of 24.7): five threads are done with recording after 15 ms, eight after
-10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`, `LARP_PC_BESIDE_SHARED=1`); the log says which jobs have
+10. So eight threads can share the three contexts there is room for (`engine/beside_shared.rs`), and do; the log says which jobs have
 one, whether they asked for it and used it, and how long jobs waited for one. A job without one still has its turn on the engine's compute queue, which takes
 the lists strictly by the jobs' numbers, and has to hand it on; that was missing at first, and the engine stood still a few frames into the world.
+
+By turns in one start at a noon street (`docs/scenes/ways.txt`), a frame took 20.6 ms in place of 21.3 in 2560x1440 with DLSS at Quality, 36.5 in place of 38.1
+drawn at full size, and 34.3 in place of 35.8 with path tracing; over all of it, 99 of 100 came within 41.9 ms in place of 44.2.
 
 ## Present
 
@@ -1727,8 +1730,8 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WRITTEN=0` | the buffers of the rays' scene are copied whole, not only what the engine wrote of them (`written.rs`) |
 | `LARP_PC_DECAL_TILES=0` | the translation of the program that sorts tiles for decals, which takes a tile of two objects for one on a card with waves of 32 (`render/decal_tiles.rs`) |
 | `LARP_PC_RAY_SCENE_AHEAD=0`, `=turns` | the engine's step that goes through what rays can hit waits for each thing's memory (`engine/ray_scene.rs`); in every second frame only, and the log tells both apart |
-| `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`); only with `LARP_SUBRENDER_WORKERS=5` or `LARP_PC_BESIDE_SHARED=1` (`engine/beside.rs`) |
-| `LARP_PC_BESIDE_SHARED=1` | with more than five recording threads: they share contexts for the compute queues, so that passes are computed beside the drawing there too (`engine/beside_shared.rs`) |
+| `LARP_PC_BESIDE=<number>` | which of the title's passes are computed beside its drawing, a bit each (`0xFFFF` all, `0` none; the title's is `0xDE4F`) (`engine/beside.rs`) |
+| `LARP_PC_BESIDE_SHARED=0` | with more than five recording threads none of the engine's passes are computed beside its drawing; else those threads share contexts for the compute queues (`engine/beside_shared.rs`) |
 | `LARP_PC_JOB_WORKERS=8x8` | how many workers the engine's two pools have, 8 and 5 of its own (`engine/jobs.rs`) |
 | `LARP_PC_CHIPS=any` | on a processor of two chips the threads go wherever Windows has room, as before; else the update thread and the workers have the second chip once the world is drawn, and all others the first. `one`, `two` (the other way round) and `swapped` (the default where each chip has 16 threads) name a place (`engine/turns.rs`) |
 | `LARP_PC_TURNS=[<seconds>[+<after>]:]<way>/<way>` | ways to spread the engine's threads over the processor, by turns: `usual`, `workers=8x8`, `chips=any`, `one`, `two`, `swapped`, `barriers=draws`, `dispatches`, `every` (each of these waits on the card for all before it), `beside=off` (nothing of the engine's is computed beside its drawing), `old=waits`, `lists`, `depth`, `end`, `all` (as `LARP_PC_RENDER_EXACT_WAITS=0`, `LARP_PC_RENDER_LEAN_LISTS=0`, `LARP_PC_RENDER_HAND_ALL=1` and without `LARP_PC_RENDER_OVERLAP` for as long as the turn is); the log tells what the frames of each took (`engine/turns.rs`) |
