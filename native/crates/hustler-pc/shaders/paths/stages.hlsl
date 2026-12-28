@@ -2257,6 +2257,15 @@ Pixel layerOf(uint k, uint lane, Pixel s)
     m.slant = stretch(m, m.alpha, m.back);
     return m;
 }
+// Keeps them, and says which there are, a bit for each. (That without its grain is worked out behind, "plainAlpha".)
+uint layersOf(uint lane, Place o)
+{
+    gsLayers[lane + 64u * LAYER_SELF] = float4(o.s.t, o.s.much);
+    gsLayers[lane + 64u * LAYER_OTHER] = layerWord(o.m);
+    gsLayers[lane + 64u * LAYER_TOP] = o.s.hair ? float4(o.s.runs, o.s.sure) : layerWord(o.c);
+    gsLayers[lane + 64u * LAYER_PLAIN] = float4(o.s.dye, 0.0);
+    return (o.apart ? 1u << LAYER_OTHER : o.s.hair ? 0u : 1u << LAYER_SELF) | (o.coat ? 1u << LAYER_TOP : 0u);
+}
 // What a pixel's lamps give, all together: the light, that from behind something thin; the highlights, those of what lies on top, those of ground without its grain; from where.
 struct Given { float3 light, back, gleam, over, plain, from; };
 // "layers": which of them there are; "grain": which one has the grain (4: none); "ahead" ("aheadOf"): of light from behind, else below 0.
@@ -2909,18 +2918,15 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
         {
             Place o = place(id.xy, index, g, z);
             s = o.s; thin = o.thin; ahead = o.ahead;
-            layers = (o.apart ? 1u << LAYER_OTHER : s.hair ? 0u : 1u << LAYER_SELF) | (o.coat ? 1u << LAYER_TOP : 0u);
-            Pixel by = o.m;
-            if (o.coatRay) by = o.c;
+            layers = layersOf(lane, o);
             if (grainy(o))
             {
+                Pixel by = o.m;
+                if (o.coatRay) by = o.c;
                 layers |= 1u << LAYER_PLAIN; grain = o.coatRay ? LAYER_TOP : o.apart ? LAYER_OTHER : LAYER_SELF;
+                gsLayers[lane + 64u * LAYER_PLAIN] = layerWord(by);
                 lean = max(dot(by.n, s.g), 0.4); lean = 1.0 / (lean * lean) - 1.0;
             }
-            gsLayers[lane + 64u * LAYER_SELF] = float4(s.t, s.much);
-            gsLayers[lane + 64u * LAYER_OTHER] = layerWord(o.m);
-            gsLayers[lane + 64u * LAYER_TOP] = s.hair ? float4(s.runs, s.sure) : layerWord(o.c);
-            gsLayers[lane + 64u * LAYER_PLAIN] = s.hair ? float4(s.dye, 0.0) : layerWord(by);
         }
     }
     gsLean[lane] = lean;
