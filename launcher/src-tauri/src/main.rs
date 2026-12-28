@@ -36,6 +36,8 @@ struct Launcher {
     base: PathBuf,
     operations: Arc<Mutex<()>>,
     settings_io: Arc<Mutex<()>>,
+    /// What went wrong when the version before an update was put back.
+    unfinished: Option<String>,
     /// What went wrong when the older launcher's folder was taken over.
     takeover: Option<String>,
     /// The config that is there could be neither read nor copied.
@@ -66,7 +68,7 @@ struct Bootstrap {
 fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
     let config::Opened { config, notice, unkept } = Config::open(&state.base);
     state.config_unkept.store(unkept, Relaxed);
-    let notice = [state.takeover.clone(), notice].into_iter().flatten().reduce(|all, one| format!("{all}\n{one}"));
+    let notice = [state.unfinished.clone(), state.takeover.clone(), notice].into_iter().flatten().reduce(|all, one| format!("{all}\n{one}"));
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         updates_enabled: !updater::REPO.is_empty(),
@@ -189,6 +191,8 @@ fn start_process(
         .operations
         .try_lock()
         .map_err(|_| "Runtime installation is in progress".to_owned())?;
+    // (Tried again: there may be room by now. It costs nothing where there is nothing to put back.)
+    reply(updater::recover_installation())?;
     let _settings = state.settings_io.lock().unwrap();
     reply(state.runner.start(app, &state.base, config, kind, changes))
 }
@@ -458,7 +462,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            updater::recover_installation()?;
+            // (Not a reason to end: without a window nobody would learn why.)
+            let unfinished = updater::recover_installation().err().map(|error| {
+                format!(
+                    "The last update was cut short, and the version before it could not be put back yet: {error:#}.\n\
+                     Make room on this drive and start the launcher again; Play and Update wait for that. If it does not help, extract the whole \
+                     neat-win64.zip into this folder again and delete the folder .neat-rollback there."
+                )
+            });
             updater::cleanup_old_launcher();
             let user_data = Path::new("F:/UserData");
             let portable = std::env::current_exe()
@@ -484,6 +495,7 @@ fn main() {
                 base,
                 operations: Arc::default(),
                 settings_io: Arc::default(),
+                unfinished,
                 takeover,
                 config_unkept: Arc::default(),
                 runner: process::Runner::default(),

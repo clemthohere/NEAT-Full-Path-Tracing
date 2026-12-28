@@ -542,11 +542,15 @@ fn recover(root: &Path, launched: Option<&Path>) -> Result<()> {
                 "Unexpected rollback destination");
             let dest = root.join(path);
             if let Some(expected) = old {
-                let bytes = fs::read(dir.join(i.to_string()))?;
-                ensure!(&format!("{:x}", Sha256::digest(&bytes)) == expected, "Damaged update backup");
-                if fs::read(&dest).ok().as_ref() != Some(&bytes) {
-                    write_atomic_file(&dest, &bytes)?;
+                let is_it = |file: &Path| fs::read(file).is_ok_and(|bytes| &format!("{:x}", Sha256::digest(bytes)) == expected);
+                if is_it(&dest) {
+                    continue; // Never replaced, or put back by a try that was cut short.
                 }
+                let backup = dir.join(i.to_string());
+                ensure!(is_it(&backup), "Damaged update backup of {}", path.display());
+                // Moved, not copied: the disk may be full, which is how most updates fail.
+                fs::create_dir_all(dest.parent().context("Missing destination parent directory")?)?;
+                rename_patiently(&backup, &dest).with_context(|| format!("Putting back {}", dest.display()))?;
             } else if dest.try_exists()? {
                 fs::remove_file(dest)?;
             }
@@ -554,10 +558,12 @@ fn recover(root: &Path, launched: Option<&Path>) -> Result<()> {
     }
     // A second interruption during cleanup can only leave an inert temp dir.
     let retired = tempfile::Builder::new().prefix(".neat-done-").tempdir_in(root)?;
-    fs::rename(dir, retired.path().join("completed"))?;
+    rename_patiently(&dir, &retired.path().join("completed"))?;
     Ok(())
 }
 
+/// Puts the version before back after an update that was cut short, or lets go of its copy after one that was not. While this fails NEAT's files may be
+/// of two versions: nothing may be started or installed.
 pub fn recover_installation() -> Result<()> {
     let exe = std::env::current_exe()?;
     let root = exe.parent().context("Missing install directory")?;
@@ -909,6 +915,21 @@ mod tests {
         recover(root, Some(&launcher)).unwrap();
         assert_eq!(fs::read(&core).unwrap(), b"original");
         assert!(!added.exists());
+        // Cut short behind the first file, which is back in its place (its copy is that file now): the next try goes on from there.
+        plan_rollback(root, b"next", &paths).unwrap();
+        fs::write(&added, b"partial").unwrap();
+        fs::remove_file(root.join(JOURNAL).join("0")).unwrap();
+        recover(root, Some(&launcher)).unwrap();
+        assert_eq!((fs::read(&core).unwrap(), added.exists()), (b"original".to_vec(), false));
+        // A copy that is damaged is not put anywhere, and the try after that can still have the right one.
+        plan_rollback(root, b"next", &paths).unwrap();
+        fs::write(&core, b"incomplete").unwrap();
+        fs::write(root.join(JOURNAL).join("0"), b"damaged").unwrap();
+        assert!(recover(root, Some(&launcher)).is_err());
+        assert_eq!((fs::read(&core).unwrap(), root.join(JOURNAL).exists()), (b"incomplete".to_vec(), true));
+        fs::write(root.join(JOURNAL).join("0"), b"original").unwrap();
+        recover(root, Some(&launcher)).unwrap();
+        assert_eq!(fs::read(&core).unwrap(), b"original");
         plan_rollback(root, b"next", &paths).unwrap();
         fs::write(&core, b"complete").unwrap();
         fs::write(root.join(JOURNAL).join("complete"), b"").unwrap();
