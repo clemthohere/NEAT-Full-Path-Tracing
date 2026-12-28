@@ -78,6 +78,8 @@ programs! {
     // The frame's: what is set, what is known of its lamps and places.
     Settings "settings" None,
     Ready "ready" None,
+    TellFacts "tellFacts" None,
+    TellFactsWet "tellFactsWet" None,
     Lent "lent" None,
     Hints "hints" None,
     // What glows, and which of it counts where.
@@ -501,6 +503,9 @@ enum Orders {
     Water,
 }
 
+/// What they are told of a frame ([`Run::facts`]): `FACT_ROWS` of `shaders/paths/facts.hlsli`, and constants begin at every 256th byte.
+pub(super) const FACTS: u64 = 17408;
+
 /// What the picture of so many pixels takes in groups of `side` pixels.
 pub(crate) fn groups([w, h]: [u32; 2], side: u32) -> [u32; 2] {
     [w.div_ceil(side), h.div_ceil(side)]
@@ -539,6 +544,7 @@ impl<'a> Run<'a> {
             list.SetComputeRootShaderResourceView(8, scenes.places[1]);
             list.SetComputeRootShaderResourceView(9, scenes.scenes[2]);
             list.SetComputeRootShaderResourceView(10, world.va);
+            // (The constants, 11, once they are there: [`Self::facts`].)
         }
         Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, apart: clock::wanted() > 2, full: groups(picture, 8) }
     }
@@ -566,6 +572,20 @@ impl<'a> Run<'a> {
         // SAFETY: as in `beside`.
         unsafe { self.beside(program, groups) };
         done(self.list);
+    }
+
+    /// What is the same for all pixels from here on, for all programs that come: as constants, which wait for no memory and take no room in a program.
+    /// It is what "settings" and "ready" made, or for glass and water what the engine had by then.
+    unsafe fn facts(&mut self, orders: Orders) {
+        let (at, program) = (self.world.facts.1 + orders as u64 * FACTS, if matches!(orders, Orders::Water) { Program::TellFactsWet } else { Program::TellFacts });
+        // SAFETY: as in `go`; the buffer has room for all three, and nothing reads this one's before it is written and seen.
+        unsafe {
+            self.list.SetComputeRootUnorderedAccessView(4, at);
+            self.beside(program, [1; 3]);
+            put(self.list, &[D3D12_GLOBAL_BARRIER { AccessAfter: WRITES.AccessAfter | D3D12_BARRIER_ACCESS_CONSTANT_BUFFER, ..WRITES }]);
+            self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[orders as usize].1);
+            self.list.SetComputeRootConstantBufferView(11, at);
+        }
     }
 
     unsafe fn picture(&mut self, program: Program) {
@@ -702,6 +722,7 @@ impl<'a> Run<'a> {
             }
             self.beside(Program::Settings, [1; 3]);
             self.go(Program::Ready, [1; 3]);
+            self.facts(Orders::Rays);
             // None of these five needs another: which lamps are lent to a pane, from where light comes, the lamps near each place, the cells whose
             // turn it is, where the picture's rays start.
             (self.mark)("paths: hints, lamps, cells, starts");
@@ -807,8 +828,8 @@ impl<'a> Run<'a> {
         // SAFETY: the caller's.
         unsafe {
             (self.mark)(if wet { "paths: water" } else { "paths: glass" });
-            self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[orders as usize].1);
             self.go(Ready, [1; 3]);
+            self.facts(orders);
             self.beside(Lent, LENT_GROUPS);
             self.beside(Grid, GRID_GROUPS);
             self.picture(find);

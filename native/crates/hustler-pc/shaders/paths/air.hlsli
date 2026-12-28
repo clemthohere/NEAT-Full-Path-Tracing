@@ -6,7 +6,7 @@
 
 bool airThere(uint tick)
 {
-    uint2 said = world.Load2(OFF_THEIRS);
+    uint2 said = facts.Load2(OFF_THEIRS);
     return said.y == 1u && tick - said.x <= 8u;
 }
 // What is left of the light from the end of a way of "away" metres from "at" (in the world), or from the sky ("up"), and what the haze sends on of its own. (Two steps,
@@ -14,8 +14,8 @@ bool airThere(uint tick)
 void airWay(float3 at, float3 d, float away, bool up, out float3 left, out float3 own)
 {
     left = 1.0; own = 0.0;
-    float4 ends = asfloat(world.Load4(OFF_THEIRS + 16u)), ball = asfloat(world.Load4(OFF_THEIRS + 32u));
-    float3 sun = asfloat(world.Load3(OFF_THEIRS + 80u));
+    float4 ends = asfloat(facts.Load4(OFF_THEIRS + 16u)), ball = asfloat(facts.Load4(OFF_THEIRS + 32u));
+    float3 sun = asfloat(facts.Load3(OFF_THEIRS + 80u));
     float far = up ? ball.z : away;
     // (Heights above the ball's face, without the difference of two large numbers.)
     float3 v = float3(at.xy - ball.xy, at.z + ends.z);

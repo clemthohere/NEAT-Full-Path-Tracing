@@ -50,6 +50,8 @@ stages even even
 truth truth truth
 trace settings settings
 trace ready ready
+trace tellFacts tellFacts
+trace tellFacts tellFactsWet -DWATER
 trace lent lent
 trace grid grid
 trace notes notes

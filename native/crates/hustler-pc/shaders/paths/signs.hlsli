@@ -512,7 +512,7 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
             uint e = hint == NO_HINT || (slot && hint == gsSpotHint[0]) ? 0u : world.Load(nearRow(hint, NEAR_SPOTS + j));
             if (nearHas(e)) { which = e & 0x7fffu; place = lane; worth_ = nearWorth(e); best = TILE_BEST * asfloat(world.Load(nearBest(hint, j))) * sqrt(worth_); }
         }
-        else if (any(world.Load2(OFF_SPOTS + 8u) != 0u))
+        else if (any(facts.Load2(OFF_SPOTS + 8u) != 0u))
         {
             uint dice = hash32(turn ^ lane * 0x85ebca77u);
             int2 q = int2(tile * 8u + 4u) + int2(round((float2(dice & 65535u, dice >> 16) / 32768.0 - 1.0) * SHOWN_FAR));

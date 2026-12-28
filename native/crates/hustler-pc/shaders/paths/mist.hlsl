@@ -187,7 +187,7 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     header();
     loadLamps();
     uint2 column = group.xy;
-    uint4 head = world.Load4(OFF_MIST);
+    uint4 head = facts.Load4(OFF_MIST);
     uint side = head.y & 1u, how = head.w, j;
     bool good = head.x == gTick && column.x < MIST_X && column.y < MIST_Y && gFull.x * gFull.y <= PIXELS && all(gFull > 0u) && gCam.exposure > 0.0;
     bool turn = good && ((column.x + 2u * column.y) & (MIST_TURNS - 1u)) == (gTick & (MIST_TURNS - 1u));
@@ -211,7 +211,7 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // The spots that shine into this column: those that gave the most when it had its turn last, and some of the others, one out of each of 48 parts of them all.
     Shiny own = (Shiny)0;
     float rank = 0.0;
-    uint many = SIGNS && turn ? min(world.Load(OFF_SPOTS + 8u), SPOTS) : 0u; // (it runs before "signs", which puts them in order anew)
+    uint many = SIGNS && turn ? min(facts.Load(OFF_SPOTS + 8u), SPOTS) : 0u; // (it runs before "signs", which puts them in order anew)
     float3 along = normalize(mistWay(its, middle));
     gSeed = hash32(column.x + (column.y << 8) + (lane << 16) + 0x6d000000u);
     if (many)
@@ -294,7 +294,7 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         }
         if (gsDeep[look] <= deep) { look = farthest; deep = min(deep, 0.97 * far); }
         float3 p = mistWay(its, lookAt(column, look)) * deep + beside, view = normalize(p), all_, blocked;
-        float g = forward(), turns = max(now.age - 1.0, 0.0), changed = asfloat(world.Load(992));
+        float g = forward(), turns = max(now.age - 1.0, 0.0), changed = asfloat(facts.Load(992));
         changed = changed >= 0.0 ? saturate(4.0 * changed) : 0.0;
         lampsIn(p, view, g, all_, blocked);
         all_ *= its.exposure; blocked *= its.exposure;

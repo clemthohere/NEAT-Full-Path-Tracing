@@ -28,7 +28,7 @@ uint innerBy(uint hint)
     if (hint >= HINTS || !sunHigh()) return 0u;
     uint v = world.Load(OFF_HINT + hint * 16u + 8u);
     if (!(hintKnows(v) >= HINT_LEAST)) return 0u;
-    return PI * hintUsual(v) * gLevel / max(gCam.exposure, 1e-20) < INNER * lum(asfloat(world.Load3(64))) ? 1u : 2u;
+    return PI * hintUsual(v) * gLevel / max(gCam.exposure, 1e-20) < INNER * lum(asfloat(facts.Load3(64))) ? 1u : 2u;
 }
 uint packKnows(float many, float usual, uint side) { return f32tof16(min(many, 60000.0)) | (f32tof16(clamp(usual, 1e-4, 60000.0)) >> 3) << 16 | side << 29; }
 // What a hint keeps of that: its mean over many frames, and in one word that of
@@ -255,7 +255,7 @@ float fineWorth(uint fine, uint part, float mean, float usual)
 [numthreads(64, 1, 1)]
 void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    gTick = world.Load(0);
+    gTick = facts.Load(0);
     uint hint = group.y * 256u + group.x, at = OFF_HINT_WAY + hint * HINT_BYTES + lane * 8u, new_ = OFF_HINT_NEW + hint * HINT_BYTES + lane * 8u, i;
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
     bool now = head.x != 0u && gTick - head.y <= 1u, first = head.z >= HINT_NEW;
@@ -347,7 +347,7 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         float2 soon = cutSoon(kept.w);
         // Lamps that go on or off (992: how much changed just now): it is found
         // anew then, what is known at once much less.
-        float changed = asfloat(world.Load(992));
+        float changed = asfloat(facts.Load(992));
         float anew = changed >= 0.0 ? saturate(2.0 * changed) : 0.0;
         of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;

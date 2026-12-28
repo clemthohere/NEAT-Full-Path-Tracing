@@ -154,6 +154,9 @@ pub(crate) struct World {
     _buffer: ID3D12Resource,
     pub(crate) va: u64,
     pub(crate) orders: [(ID3D12Resource, u64); 3],
+    /// What is the same for all pixels of a frame, for the programs to read as constants (`shaders/paths/facts.hlsli`): of its light, its glass and its
+    /// water, [`passes::FACTS`] bytes behind each other.
+    pub(crate) facts: (ID3D12Resource, u64),
     /// What the reference adds up ([`refer`]), from when a scene first asks for it until path tracing is off; none: there was no memory for it.
     sums: OnceLock<Option<(ID3D12Resource, u64)>>,
 }
@@ -167,7 +170,7 @@ impl World {
             Ok::<_, String>((buffer, va))
         };
         let (buffer, va) = made(size.areas().end)?;
-        Ok(World { size, _buffer: buffer, va, orders: [made(sorted::ORDERS)?, made(256)?, made(256)?], sums: OnceLock::new() })
+        Ok(World { size, _buffer: buffer, va, orders: [made(sorted::ORDERS)?, made(256)?, made(256)?], facts: made(3 * passes::FACTS)?, sums: OnceLock::new() })
     }
 }
 

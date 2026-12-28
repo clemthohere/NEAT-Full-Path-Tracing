@@ -73,10 +73,10 @@ uint sinceWhen()
     uint4 head = dump.Load4(a);
     if (head.x + 1u != gTick || any(head.zw != gFull)) return gTick;
     float4 x = asfloat(dump.Load4(a + 16u)), y = asfloat(dump.Load4(a + 32u)), z = asfloat(dump.Load4(a + 48u)), at = asfloat(dump.Load4(a + 64u)), sun = asfloat(dump.Load4(a + 80u));
-    uint4 now = world.Load4(48);
+    uint4 now = facts.Load4(48);
     bool same = distance(x.xyz, gCam.x) < 5e-4 * length(gCam.x) && distance(y.xyz, gCam.y) < 5e-4 * length(gCam.y)
         && distance(z.xyz, gCam.z) < 3.0 * length(gCam.y) / float(gFull.y) && distance(at.xyz, gCam.position) < STILL;
-    float3 rgb = now.w ? asfloat(world.Load3(64)) : 0.0, was = float3(x.w, y.w, z.w);
+    float3 rgb = now.w ? asfloat(facts.Load3(64)) : 0.0, was = float3(x.w, y.w, z.w);
     same = same && lum(abs(rgb - was)) <= 0.02 * lum(was) && (!now.w || distance(sun.xyz, asfloat(now.xyz)) < 1e-3);
     return same ? head.y : gTick;
 }
@@ -90,8 +90,8 @@ void keepSince(uint since)
         [unroll] for (uint i = 1u; i < 6u; i++) dump.Store4(to + i * 16u, dump.Load4(from + i * 16u));
         return;
     }
-    uint4 sun = world.Load4(48);
-    uint3 rgb = sun.w ? world.Load3(64) : 0u;
+    uint4 sun = facts.Load4(48);
+    uint3 rgb = sun.w ? facts.Load3(64) : 0u;
     dump.Store4(to + 16u, uint4(asuint(gCam.x), rgb.x));
     dump.Store4(to + 32u, uint4(asuint(gCam.y), rgb.y));
     dump.Store4(to + 48u, uint4(asuint(gCam.z), rgb.z));
@@ -190,9 +190,9 @@ void saidWorst(uint number, float by)
     world.InterlockedMax(OFF_WORST, asuint(by), had);
     if (had >= asuint(by)) return;
     uint4 from = world.Load4(OFF_PLACE + gCellOf * 16u), lit = world.Load4(OFF_LIT + gCellOf * 32u);
-    float3 rest = asfloat(world.Load3(OFF_LIT + gCellOf * 32u + 16u)), p = asfloat(from.xyz) - gCam.position, n = unpackNormal(from.w), s = asfloat(world.Load3(48));
+    float3 rest = asfloat(world.Load3(OFF_LIT + gCellOf * 32u + 16u)), p = asfloat(from.xyz) - gCam.position, n = unpackNormal(from.w), s = asfloat(facts.Load3(48));
     float power = gCam.exposure;
-    bool sun = world.Load(60) != 0u && dot(n, s) > 0.0 && sunny(p + n * CELL_OUT, s);
+    bool sun = facts.Load(60) != 0u && dot(n, s) > 0.0 && sunny(p + n * CELL_OUT, s);
     float now = lum(direct<4>(p, n, 4u, 0.0016)), thrown = lum(thrownOn(p, p + n * CELL_OUT, n, n, world.Load(OFF_SUNS), SUNS));
     world.Store4(OFF_WORST + 4u, uint4(number + 1u, asuint(gCellAt + gCam.position)));
     world.Store4(OFF_WORST + 20u, uint4(packNormal(gCellN), from.xyz));
@@ -218,7 +218,7 @@ static bool gWhy_;
 void whyOf(float3 p, float3 n, float3 part, Lit l, float size)
 {
     uint4 whose = world.Load4(OFF_PLACE + gCellOf * 16u);
-    float3 s = asfloat(world.Load3(48)), at[2] = { asfloat(whose.xyz) - gCam.position, p }, way[2] = { unpackNormal(whose.w), n };
+    float3 s = asfloat(facts.Load3(48)), at[2] = { asfloat(whose.xyz) - gCam.position, p }, way[2] = { unpackNormal(whose.w), n };
     gWhyOf[0] = lum(part * max(l.all - l.rest, 0.0)); gWhyOf[5] = lum(part * l.rest);
     [loop] for (uint i = 0u; i < 2u; i++)
     {
@@ -226,7 +226,7 @@ void whyOf(float3 p, float3 n, float3 part, Lit l, float size)
         float3 q = at[i] - way[i] * (CELL_OUT - clearOf(at[i], way[i]));
         float3 straight = direct<4>(q, way[i], 4u, min(0.09 * size * size, 1.0)), thrown = thrownOn(q, q + way[i] * CELL_OUT, way[i], way[i], world.Load(OFF_SUNS), SUNS);
         gWhyOf[1u + 2u * i] = lum(part * (straight + thrown)); gWhyOf[2u + 2u * i] = lum(part * thrown);
-        gWhyOf[6u + i] = world.Load(60) != 0u && dot(way[i], s) > 0.0 && sunny(q + way[i] * CELL_OUT, s) ? 1.0 : 0.0;
+        gWhyOf[6u + i] = facts.Load(60) != 0u && dot(way[i], s) > 0.0 && sunny(q + way[i] * CELL_OUT, s) ? 1.0 : 0.0;
     }
 }
 void whyTold(float3 found, float3 around)
@@ -359,10 +359,10 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         if (asked && made && mirrorLike(h) && saturate(gFinish.y) < MIRROR_ROUGH) s_.shines = false;
         float3 n = h.normal, p = h.position, from = p + g * clearOf(p, g);
         // The sun, by any place of its disc; on the other side of a leaf through it.
-        uint4 sun = world.Load4(48);
+        uint4 sun = facts.Load4(48);
         if (sun.w)
         {
-            float3 l = inSun(asfloat(sun.xyz)), e = asfloat(world.Load3(64)) * cloudAt(p + gCam.position - asfloat(world.Load3(80)));
+            float3 l = inSun(asfloat(sun.xyz)), e = asfloat(facts.Load3(64)) * cloudAt(p + gCam.position - asfloat(facts.Load3(80)));
             float nl = dot(n, l);
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
             else if (sheet.through > 0.01 && sunny(p - g * deep, l))
@@ -503,7 +503,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
     loadLamps();
-    axes(gCam);
+    axes();
     uint2 part = min((group.xy * 8u + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
     gPart = OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
     uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;

@@ -1175,6 +1175,15 @@ came from, and a cache of light by place.
   first pictures and the row of its palettes (`titleColour`). A view that is none is noted and told once, at a program's end (`tellWrong`): told where it was read, that stood in
   the larger programs two hundred times. Longest rows of loads one after the other, before and after: `mix` 129 and 35, `choose` 64 and 19, `aim` 73 and 39, `look` 229 and
   96, `starts` 93 and 44, `shade` 229 and 128, `cellsSettle` 462 and 228.
+- **What is the same for a whole frame is read as constants** (`facts.hlsli`, `Run::facts`): the cameras and the ways their planes face, the sun, sizes, levels, where the title's
+  lists are, the haze's rule. All of it lay in the one buffer the programs also write into, and there every thread asks for it by itself, waits for it, keeps it in registers of its
+  own, and asks again behind each word it writes, for that might have been the same one: `heavySorted` had 176 such loads of 481 words in its code, `flesh` 309, `glassTrace` 216,
+  `cellsSettle` 77. Behind `settings` and `ready` one small program (`tellFacts`, for the light, the glass and the water each) copies the buffer's first 16 KB and what lies further
+  back into a buffer of 64 KB of its own, works out once what `header`, `loadLamps`, `axes` and `noted` did for every pixel, and from there on it is a constant buffer: the
+  card has a constant at hand in any step, for all threads at once. Registers at the fullest place, before and after: `cellsSettle` 129 and 107, `settle` 155 and 132, `look`
+  111 and 84, `ways` 91 and 74, `fog` 177 and 145, `goOn` 199 and 170; and at the barriers of `aim`, where they only waited, 47 and 18. (`facts.Load` takes the address in the
+  buffer, which has to be known when the program is compiled; for programs on the engine's own tables it is the buffer itself.) In a program that goes from place to place `forget`
+  drops what was found out about the last one: the compiler does not see that nobody asks for it any more. TO BE MEASURED.
 - **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
   compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
 - **Where they run**: beside dispatches of the engine's known by their hashes (`Role`). Before one, a program of ours runs with the tables of
