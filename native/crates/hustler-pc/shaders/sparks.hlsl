@@ -32,7 +32,6 @@ RWTexture2D<uint> kept_at : register(u5);
 #define MOST 256.0
 
 groupshared uint gsAny;
-groupshared uint2 gsHas[64];
 
 float3 unpack9(uint v) { return float3(v & 511u, (v >> 9) & 511u, (v >> 18) & 511u) * exp2(float(v >> 27) - 24.0); }
 // Rounded up or down by chance: a mean over a hundred frames stood still far from where it belongs else. Never 0.
@@ -89,26 +88,32 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
     int2 from = clamp(int2(floor(at + shift)), 0, int2(size) - 1);
     float2 far = abs(at - (float2(from) + 0.5 - shift)) * ratio;
     uint2 v = all(id.xy < whole) ? sparks[uint2(from)] : 0u;
-    gsHas[lane] = v;
+    // Beside the ground's edge that spot is in some frames another thing's, and so far away then that it says nothing of this pixel: it keeps what it has.
+    float2 moved = vectors.Load(int3(from, 0)) * scale * ratio;
+    float speed = length(moved), near = max(1.0 - far.x, 0.0) * max(1.0 - far.y, 0.0);
+    uint keeps = v.y == 0u && near < 0.25 && speed < 0.02 && all(id.xy < whole) && had_at[group.xy] == tick - 1u ? had[id.xy] : 0u;
     GroupMemoryBarrierWithGroupSync();
-    if (v.y != 0u) InterlockedOr(gsAny, 1u);
+    if ((v.y | keeps) != 0u) InterlockedOr(gsAny, 1u);
     GroupMemoryBarrierWithGroupSync();
     // (Where a tile has none nothing is written, not even that: the next frame sees that by when it was.)
     if (gsAny == 0u) return;
     if (lane == 0u) kept_at[group.xy] = tick;
     if (any(id.xy >= whole)) return;
-    [branch] if (v.y == 0u) { kept[id.xy] = 0u; return; }
-    float2 moved = vectors.Load(int3(from, 0)) * scale * ratio;
-    float speed = length(moved);
+    float4 light = made[id.xy];
+    [branch] if (v.y == 0u)
+    {
+        kept[id.xy] = keeps;
+        if (keeps != 0u) made[id.xy] = float4(min(light.rgb * unpack9(keeps), 65000.0), light.a);
+        return;
+    }
     if (!(speed < 4096.0)) { moved = 1e6; speed = 4096.0; }
     float3 was = before(float2(id.xy) + moved);
-    float4 light = made[id.xy];
     // What the picture has of it is no more than there is: Ray Reconstruction follows the light some frames later.
     float3 more = unpack9(v.x), share = unpack9(v.y) / max(light.rgb, 1e-9);
     float3 now = 1.0 + (more > 1.0 ? min(share, 2.0) : min(share, 1.0)) * (more - 1.0);
     now = all(now >= 0.0) ? min(now, MOST) : 1.0;
     float frames = speed < 0.02 ? still : lerp(SLOW, FAST, saturate(speed / FASTEST));
-    float near = lerp(max(1.0 - far.x, 0.0) * max(1.0 - far.y, 0.0) * ratio.x * ratio.y, 1.0, saturate(speed));
+    near = lerp(near * ratio.x * ratio.y, 1.0, saturate(speed));
     float3 mean = lerp(was, now, saturate(near / frames));
     kept[id.xy] = pack9(mean, float(hash(id.x | id.y << 16 ^ hash(tick)) >> 8) * 5.9604645e-8);
     float3 shown = 1.0 + (mean - 1.0) / sqrt(1.0 + FADES * speed);
