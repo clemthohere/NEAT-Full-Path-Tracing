@@ -610,12 +610,14 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * So are the programs of ours that take the driver long (`ours.rs`): those of path traced light for both sizes of its buffer, and Ray Reconstruction's guides and
     mask, which Windows' compiler needs 10 seconds each for besides. Made when they were first wanted, they came 76 seconds after the light was turned on, for each
     size once, with every build that had changed them. What names them is all that the driver is given: code, root signature and flags. These names stand
-    among the finished ones (`finished-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
+    in a file beside that of the finished ones (`ours-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
     build that changes them has the step run once more, also with the same pack. They go first, no more than four at a time beside the engine's, as many as
     in play. At the end the log says which took longest, and how much memory the process had at the most: 9.2 GB with six of the largest made, and nothing else to do.
     One that took more than a tenth of what it costs was compiled, and counts as finished only when the next process has it from disk (`from_disk`). On the PC a game
-    waited 36 to 43 seconds for path traced light behind a step that had just compiled all of it, and 3 seconds in the start after that: one of the largest was not
-    there again, as with 4 of the 17 pairs above. "Compile Pipelines" has that second process, too. In play the log names each that takes longer than a second.
+    waited 35 to 43 seconds for path traced light behind a step that had just compiled all of it, and 3 seconds in the start after that. The step itself had thrown
+    it away: these programs lie in the driver's own file and not in Windows', and that was deleted at the end (below). 30 of 37 were not there for the second process
+    either. So with more than 2000 of the engine's to compile (`MANY`) these are left to a process of their own: the engine's, their other halves, these, and these
+    from disk, and nothing is deleted once they are made. "Compile Pipelines" does the same. In play the log names each that takes longer than a second.
     Compiled is what this card runs: the shading by the card's own order or by the compute programs, not both, and what tells the log what light meets
     (`LARP_PATH_ASK`) only where that or a scene is set.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back
@@ -643,7 +645,8 @@ The driver keeps something of its own besides, in files that belong to the path 
 to compile itself, and reads it whole. With one of 4 GB, which is what compiling everything once left, the game stood still for 2.3 seconds in the
 middle of play and had 3.6 GB less memory from then on; and it is of no use to us, as the table says. Hence:
 
-* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there;
+* the process that compiles says at its end which files these are, and the game deletes them before the driver has opened them there (not where they have programs
+  of ours, which lie nowhere else: 270 MiB for all of path traced light);
 * at every start the driver gets a small program to compile that it cannot know (`driver::wake`), so what it loads and opens, it does then.
 
 `LARP_PC_RENDER_KEEP=0` does without all of this.

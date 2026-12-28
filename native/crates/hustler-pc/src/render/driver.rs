@@ -9,6 +9,9 @@
 //! The driver's own is of no use to us: without it everything goes as fast. It opens it at the first pipeline it has to compile, and reads it whole. With
 //! the one of all of the game's pipelines the game stood still for two seconds, and had 3.6 GB less memory from then on. So whoever has had them compiled
 //! deletes it ([`forget`]), and what there is of it the driver has to open while the game starts, for a program nobody needs ([`wake`]).
+//!
+//! But programs of ours ([`super::ours`]), of which we keep nothing, lie in there and not in Windows' file: 270 MiB for all of path traced light. With them
+//! gone the driver compiled for 36 seconds in every first start. So behind those nothing is deleted ([`super::prepare`]).
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::os::windows::fs::MetadataExt;

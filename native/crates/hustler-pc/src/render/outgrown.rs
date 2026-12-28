@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::pack::Pack;
 use super::start::{Places, folder};
-use super::{driver, prepare};
+use super::{driver, finished, prepare};
 
 const TAG: &[u8; 8] = b"HPCSEEN1";
 /// The mark, the pack's length and time, how many numbers there are.
@@ -55,7 +55,9 @@ fn look(folder: &Path, program: &Path, pack: &Path, local: &Path) -> std::io::Re
     let Some(name) = prepare::windows_folder(folder, program).filter(|_| others) else { return Ok(None) };
     let bytes = driver::empty(local, &name)?;
     // (It says for which file of Windows' it is by the time that was made, and one made anew right behind may have the same.)
-    let _ = std::fs::remove_file(folder.join(format!("finished-{name}.bin")));
+    for kind in [finished::ENGINES, finished::OURS] {
+        let _ = std::fs::remove_file(folder.join(finished::file(kind, &name)));
+    }
     Ok(Some(bytes))
 }
 
@@ -93,6 +95,7 @@ mod tests {
             std::fs::create_dir_all(&windows).unwrap();
             std::fs::write(windows.join("A.dxcache"), [1; 300]).unwrap();
             std::fs::write(kept.join("finished-5b2c.bin"), [1; 30]).unwrap();
+            std::fs::write(kept.join("ours-5b2c.bin"), [1; 30]).unwrap();
         };
         let look = |pack: &Path| look(&kept, program, pack, &local);
         fill();
@@ -104,7 +107,7 @@ mod tests {
         assert!(windows.join("A.dxcache").is_file());
         // One less.
         assert_eq!(look(&pack(9, 3)).unwrap(), Some(300));
-        assert!(!windows.exists() && !kept.join("finished-5b2c.bin").exists());
+        assert!(!windows.exists() && !kept.join("finished-5b2c.bin").exists() && !kept.join("ours-5b2c.bin").exists());
         // Broken off behind that, the next start leaves what was made meanwhile.
         fill();
         assert_eq!(look(&all.join("render.pack")).unwrap(), None);
