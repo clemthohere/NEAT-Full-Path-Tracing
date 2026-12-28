@@ -527,14 +527,15 @@ impl<'a> Run<'a> {
             list.SetComputeRootSignature(&own.on.root);
             list.SetComputeRoot32BitConstants(0, words, 0);
             list.SetComputeRootUnorderedAccessView(1, world.va);
-            list.SetComputeRootUnorderedAccessView(2, scenes.places[0]);
-            list.SetComputeRootUnorderedAccessView(3, scenes.pool);
+            list.SetComputeRootShaderResourceView(2, scenes.places[0]);
+            list.SetComputeRootShaderResourceView(3, scenes.pool);
             list.SetComputeRootUnorderedAccessView(4, world.orders[0].1);
             list.SetComputeRootShaderResourceView(5, scenes.scenes[0]);
             list.SetComputeRootShaderResourceView(6, shifts);
             list.SetComputeRootShaderResourceView(7, scenes.scenes[1]);
-            list.SetComputeRootUnorderedAccessView(8, scenes.places[1]);
+            list.SetComputeRootShaderResourceView(8, scenes.places[1]);
             list.SetComputeRootShaderResourceView(9, scenes.scenes[2]);
+            list.SetComputeRootShaderResourceView(10, world.va);
         }
         Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, apart: clock::wanted() > 2, full: groups(picture, 8) }
     }
@@ -829,7 +830,8 @@ const WRITES: D3D12_GLOBAL_BARRIER = D3D12_GLOBAL_BARRIER {
     SyncBefore: OURS,
     SyncAfter: OURS,
     AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-    AccessAfter: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+    // (The buffer of the paths is bound to be read alone, too.)
+    AccessAfter: D3D12_BARRIER_ACCESS(D3D12_BARRIER_ACCESS_UNORDERED_ACCESS.0 | D3D12_BARRIER_ACCESS_SHADER_RESOURCE.0),
 };
 
 /// What a program of ours wrote is seen by the next one.

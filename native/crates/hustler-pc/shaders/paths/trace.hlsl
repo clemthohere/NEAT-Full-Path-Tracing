@@ -5,7 +5,7 @@
 
 // (The sampler is written out as one the driver has a place for before all others, src/render/sampler_places.rs: it compiles that place into the program.)
 #define RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants=8,b0), " \
-    "UAV(u0), UAV(u1), UAV(u2), UAV(u3), SRV(t0), SRV(t1), SRV(t2), UAV(u4), SRV(t3), " \
+    "UAV(u0), SRV(t5), SRV(t6), UAV(u3), SRV(t0), SRV(t1), SRV(t2), SRV(t7), SRV(t3), SRV(t4), " \
     "StaticSampler(s0,filter=FILTER_MIN_MAG_MIP_LINEAR,addressU=TEXTURE_ADDRESS_WRAP,addressV=TEXTURE_ADDRESS_WRAP,addressW=TEXTURE_ADDRESS_WRAP," \
     "mipLODBias=0,maxAnisotropy=1,comparisonFunc=COMPARISON_NEVER,borderColor=STATIC_BORDER_COLOR_TRANSPARENT_BLACK,minLOD=0,maxLOD=12)"
 
@@ -61,13 +61,14 @@ cbuffer Settings : register(b0)
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
 RWByteAddressBuffer worldBytes : register(u0);
+ByteAddressBuffer seenBytes : register(t4); // the same buffer, for what the program at work only reads
 #include "bounds.hlsli"
 #include "mist.hlsli"
 #include "air.hlsli"
-RWByteAddressBuffer instances : register(u1);
-RWByteAddressBuffer triangles : register(u2);
+ByteAddressBuffer instances : register(t5);
+ByteAddressBuffer triangles : register(t6);
 RWByteAddressBuffer dump : register(u3);
-RWByteAddressBuffer instances1 : register(u4);
+ByteAddressBuffer instances1 : register(t7);
 RaytracingAccelerationStructure scene : register(t0);  // what is far, made simply ("farFrom")
 RaytracingAccelerationStructure scene1 : register(t2); // all that is near, if there is one
 RaytracingAccelerationStructure ofLamps : register(t3); // what the title's own rays to its lamps go through
