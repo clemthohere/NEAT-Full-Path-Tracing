@@ -1327,6 +1327,9 @@ came from, and a cache of light by place.
   These rays were half of all that `look` sends, and nearly all of them say what was believed anyway. So one pixel of four asks first, others in each frame, and the rest of its
   tile only if something was in the way (`gsBlocked`). Then all of the tile have asked, so it is known in how many of four frames that comes about, and what is
   found counts by so much more: the mean is as if all asked always.
+- **Lamps of which nothing was new for long** (`seenSettled`): a tile keeps how much of each lamp near it the last rays found in view, and what is seen for sure is lit by it without
+  chance, so a ray to such a lamp only looks whether that still is so. Where 64 rays and more said the same, all in view or all hidden, one pixel in four that would have
+  asked does, and what it finds counts four times. What comes between is met by some of the tile, and all of it asks in the next frame, as before.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
@@ -1343,6 +1346,7 @@ came from, and a cache of light by place.
   frame or a balcony half of them lie in the sun, so it matters whose they are. The first ray to ask in a frame chose, and those were always the rays of other cells, for
   they come first in the row; they see far more of what lies in the sun than the picture's do. In a street at five in the afternoon the cells said 1.3 to 2.4 times what the
   reference finds where the picture's rays end. Now each of the picture's rays has one chance in four, and the last one counts; other cells choose where none of them asks.
+  What only the rays of other cells asked for at last is lit half as often (`cellsFind`): nothing in the picture has its light from there directly.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to

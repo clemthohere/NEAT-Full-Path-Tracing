@@ -1400,7 +1400,9 @@ groupshared uint2 gsPast[4u * SEEN_N];
 groupshared uint gsLow[256]; // by its number: the least that is seen of it around
 groupshared uint gsIn[8];
 groupshared float gsNeed[256];
-void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at)
+groupshared uint gsSettled[8]; // of which there was nothing new for long
+// ("front": what is known of a lamp is taken for granted there, "lampsLit"; on the other side of a leaf only the rays say it.)
+void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
 {
     float u[4], chosen[4], total = 0.0;
     uint pick[4];
@@ -1425,7 +1427,12 @@ void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at)
     }
     if (total <= 0.0) return;
     [unroll] for (uint m = 0; m < 4u; m++)
-        if (m < fresh) world.Store(at + m * 4u, pick[m] == 0xffffffffu ? 0u : packLamp(pick[m], total / (chosen[m] * float(fresh))));
+        if (m < fresh)
+        {
+            uint i = pick[m];
+            float often = front && i != 0xffffffffu && ((gsSettled[(i >> 5) & 7u] >> (i & 31u)) & 1u) ? SETTLED_ASKS : 1.0;
+            world.Store(at + m * 4u, i == 0xffffffffu || (often < 1.0 && rnd() >= often) ? 0u : packLamp(i, total / (chosen[m] * float(fresh) * often)));
+        }
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -1435,7 +1442,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     loadLamps();
     if (lane == 0u) { gsZlo = 0x7f7fffffu; gsZhi = 0u; gsListed = 0u; gsNearN = 0u; gsFit = 0u; }
-    if (lane < 8u) gsIn[lane] = 0u;
+    if (lane < 8u) { gsIn[lane] = 0u; gsSettled[lane] = 0u; }
     GroupMemoryBarrierWithGroupSync();
     uint index = id.y * gFull.x + id.x;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
@@ -1532,6 +1539,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         {
             e.x = (e.x & 0xfffffu) | min(gsLow[number], (e.x >> 8) & 4095u) << 20;
             gsNeed[i] = seenNeed(e);
+            if (seenSettled(e)) InterlockedOr(gsSettled[(i >> 5) & 7u], 1u << (i & 31u));
         }
         world.Store2(seenAt(group.xy, gFull.x, side_) + lane * 8u, e);
     }
@@ -1550,7 +1558,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         Pixel s = o.s;
         if (side == 1u) { s.n = -s.n; s.g = -s.g; }
-        chooseLamps(s, lampTurns(s), mirrorsOf(o, s, side == 1u), at + 16u + side * n * 4u);
+        chooseLamps(s, lampTurns(s), mirrorsOf(o, s, side == 1u), at + 16u + side * n * 4u, side == 0u);
     }
     world.Store4(at, uint4(packNormal(way), f32tof16(far) | others << 16, pack9(light * gCam.exposure), what));
 }
@@ -2125,7 +2133,7 @@ void seenTell(uint k)
     if (i >= gCount) { gsRec[k] = uint2(NO_LAMP, 0u); return; }
     uint tally = gsTally[i];
     float rays = float(tally & 65535u), got = float(tally >> 16), mean = seenMean(e), many = float(e.y & 255u), could = f16tof32(e.y >> 16);
-    could = lerp(could, rays / seenNeed(e), 0.2);
+    could = lerp(could, rays / (seenNeed(e) * (seenSettled(e) ? SETTLED_ASKS : 1.0)), 0.2);
     // Something came between, or went away.
     if (rays >= 3.0 && abs(got / rays - mean) > 0.4) many = min(many, 6.0);
     if (rays > 0.0) mean = (mean * many + got) / (many + rays);
