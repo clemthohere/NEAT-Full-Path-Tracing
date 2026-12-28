@@ -462,12 +462,13 @@ pub(super) fn ends() {
 }
 
 /// The calling thread's job needs a context: whether it has one now, or needs none of ours.
-fn late() -> bool {
+fn late(patience: Duration) -> bool {
     let Some(mut job) = JOB.get().filter(|j| !j.ended) else { return true };
-    if job.context == 0 && !job.refused {
-        match POOL.at_once(PATIENCE) {
+    if job.context == 0 && (!job.refused || patience > PATIENCE) {
+        match POOL.at_once(patience) {
             Some(context) => {
                 (job.context, job.late) = (context, true);
+                job.refused = false;
                 // SAFETY: what the engine does for a context when a job begins, on the job's thread, with one of its contexts nobody else has.
                 unsafe {
                     put(super::thread_block() + CONTEXT_AT, context);
@@ -491,13 +492,14 @@ fn late() -> bool {
 /// In place of the engine's function that says whether a pass is computed beside the drawing. If so, the job that asks needs a context.
 extern "system" fn asks(bit: u32) -> bool {
     // SAFETY: the function this stands in for, with its argument.
-    unsafe { std::mem::transmute::<usize, extern "system" fn(u32) -> bool>(ASKED.load(Acquire))(bit) && late() }
+    unsafe { std::mem::transmute::<usize, extern "system" fn(u32) -> bool>(ASKED.load(Acquire))(bit) && late(PATIENCE) }
 }
 
-/// For the functions that begin work in a context that should be there.
+/// For the functions that begin work in a context that should be there. (Who was told no by [`asks`] draws in place of it; from here the engine goes on
+/// with nought, which ends the game. So it waits as long as those who lined up.)
 fn begins(which: usize, mut arguments: [usize; 4], context: usize) -> usize {
     if arguments[context] == 0 {
-        arguments[context] = JOB.get().filter(|_| late()).map_or(0, |_| JOB.get().map_or(0, |j| j.context));
+        arguments[context] = JOB.get().filter(|_| late(ENOUGH)).map_or(0, |_| JOB.get().map_or(0, |j| j.context));
         if arguments[context] == 0 {
             return 0;
         }
