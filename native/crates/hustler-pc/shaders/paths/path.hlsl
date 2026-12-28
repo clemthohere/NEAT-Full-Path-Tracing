@@ -583,7 +583,7 @@ Sheet sheetOf(uint record)
 #ifdef HAZE
 #define BOUNCES min(bounces, 2u)
 #else
-#define BOUNCES bounces
+#define BOUNCES (TRIES(32u) ? min(bounces, 3u) : bounces)
 #endif
 #ifdef GOING
 #define FIRST(b) false

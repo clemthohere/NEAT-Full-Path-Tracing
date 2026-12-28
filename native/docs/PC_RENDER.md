@@ -1614,6 +1614,8 @@ came from, and a cache of light by place.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_cover`, `path_haze`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror.
+  `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same. The marks of the
+  card's clock say in one start which of them is the fastest.
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
   `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.

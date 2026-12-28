@@ -33,6 +33,7 @@ cbuffer Settings : register(b0)
 // What a scene can switch off, to compare ("PARTS" of render/paths.rs):
 #define SIGNS (tune & 64u)            // ways go to what glows, not only by chance (signs.hlsli)
 #define GLOSSY (tune & 128u)          // metal and gloss are what they are behind the first place too
+#define TRIES(n) (((samples >> 17) & (n)) != 0u) // to measure one way of doing a thing against another ("path_order", paths.rs)
 #define SHADE (float((tune >> 8) & 31u) / 16.0)   // how much bounced light the shade outdoors gets, 1 as it is
 #define GLINTS (tune & 0x2000u)       // each pixel has the light of all spots its tile knows in its mirror by a formula ("glints")
 #define NARROW (float((tune >> 16) & 31u) / 16.0) // how much the title's own measure of narrow places counts, but on persons

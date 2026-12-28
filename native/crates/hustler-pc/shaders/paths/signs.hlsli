@@ -254,6 +254,7 @@ uint nearPlace(bool tile, uint hint, uint j)
 // number (12 bits), how likely a way goes there (14, in 32768ths), and where a hint has it: the place in the list of the tile's first hint, or of its second (from
 // NEAR_SHOWN on); SHOWN_OWN: a pixel had it.
 #define TILE_SHOWN 8u
+#define SHOWN_KEPT 33u // of the last frame ("tileKept"): no hint hears what its ways found
 #define SHOWN_OWN 32u
 #define SHOWN_FAR 13.0  // pixels: whoever is asked what stood in its mirror is no farther away than that, each way
 #define SHOWN_FOR 32u   // and that was no more frames ago
@@ -536,6 +537,18 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane < TILE_SHOWN) { gsShown[lane] = key > 0.0 ? gsShown[lane] | uint(clamp(key * 32768.0, 1.0, 16383.0)) << 12 : 0u; world.Store(nearbyAt(tile) + 32u + lane * 4u, gsShown[lane]); }
+    GroupMemoryBarrierWithGroupSync();
+}
+// The same ones as in the last frame.
+void tileKept(uint lane, uint2 tile)
+{
+    if (lane < TILE_SHOWN)
+    {
+        uint at = nearbyAt(tile) + 32u + lane * 4u, v = world.Load(at);
+        if (v && (v >> 26) != SHOWN_OWN) v = (v & 0x3ffffffu) | SHOWN_KEPT << 26;
+        shownLoad(lane, v);
+        world.Store(at, v);
+    }
     GroupMemoryBarrierWithGroupSync();
 }
 // A way of a mirror to one of them, "pick" from 0 to 1 (false: none, and it goes where the mirror sends it).

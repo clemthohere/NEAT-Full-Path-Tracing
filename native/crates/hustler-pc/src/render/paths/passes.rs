@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::{self, Sorted, Which};
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, FINE, HINTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World};
+use super::{CELLS, CELLS_LIT, FINE, HINTS, ORDER_CELLS_WAYS, ORDER_HAZE_SHADE, ORDER_HAZE_SHOOT, ORDER_LOOK_SHADE, ORDER_ONCE, ORDER_THROWN, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World, ordered};
 use crate::d3d::err;
 use crate::render::compiled::{self, NAMELESS, Name};
 use crate::render::micromaps;
@@ -39,6 +39,9 @@ pub(super) fn instead(name: &str, size: Size) -> Option<&'static [u8]> {
         Some(bytes.leak())
     })
 }
+
+/// A bit of the settings' second word, for "tallyMore" (`HEAVY_ALONE`).
+const HEAVY_ALONE: u32 = 1 << 16;
 
 macro_rules! programs {
     ($($program:ident $file:literal $kit:expr,)*) => {
@@ -607,32 +610,75 @@ impl<'a> Run<'a> {
             self.as_counted(Program::Shoot, Orders::Rays, 0);
             // (The picture's lamps have nothing to do with these rays: which each pixel looks at, and next whether it sees them.)
             self.beside(Program::Choose, [self.full[0], self.full[1], 1]);
+            if ordered(ORDER_HAZE_SHOOT) {
+                self.haze();
+            }
             done(self.list);
             (self.mark)("paths: shade");
             self.in_order(Which::Hits, 48);
+            if ordered(ORDER_HAZE_SHADE) {
+                self.haze();
+            }
+            if ordered(ORDER_LOOK_SHADE) {
+                self.beside(Program::Look, [self.full[0], self.full[1], 1]);
+            }
             counted(self.list, false);
             // The ways that go on are few, but each is as long as several rays one after the other: the card is soon nearly idle and waits for the
             // last of them. So something else always runs beside them. (No ray is in the lists of two of these programs.)
             (self.mark)("paths: go on, heavy, look");
-            self.count(Program::TallyMore);
-            self.in_order(Which::On, 32);
+            if ordered(ORDER_ONCE) {
+                // (It counts the heavy ones alone then.)
+                self.list.SetComputeRoot32BitConstants(0, &[self.words[1] | HEAVY_ALONE], 1);
+                self.count(Program::TallyMore);
+                self.list.SetComputeRoot32BitConstants(0, &[self.words[1]], 1);
+            } else {
+                self.count(Program::TallyMore);
+                self.in_order(Which::On, 32);
+            }
             self.in_order(Which::Heavy, 64);
-            self.beside(Program::Look, [self.full[0], self.full[1], 1]);
+            if !ordered(ORDER_LOOK_SHADE) {
+                self.beside(Program::Look, [self.full[0], self.full[1], 1]);
+            }
             counted(self.list, false);
             (self.mark)("paths: go on, leaf sun, window sun, haze");
             self.count(Program::TallyMore);
             self.in_order(Which::On, 32);
             self.as_counted(Program::LeafSun, Orders::Rays, 16);
-            // (What windows throw onto the picture is for "mix", and the haze has nothing to do with the picture.)
-            if self.words[7] & TINTED != 0 {
-                self.beside(Program::SunsLook, [self.full[0].div_ceil(2), self.full[1].div_ceil(2), 1]); // (tiles twice as wide)
+            if !ordered(ORDER_THROWN) {
+                self.thrown();
             }
+            if !ordered(ORDER_HAZE_SHOOT | ORDER_HAZE_SHADE) {
+                self.haze();
+            }
+            counted(self.list, false);
+        }
+    }
+
+    /// What windows throw onto the picture, for "mix".
+    unsafe fn thrown(&mut self) {
+        if self.words[7] & TINTED != 0 {
+            // SAFETY: as in `beside`.
+            unsafe { self.beside(Program::SunsLook, [self.full[0].div_ceil(2), self.full[1].div_ceil(2), 1]) }; // (tiles twice as wide)
+        }
+    }
+
+    /// The light in the haze, which has nothing to do with the picture.
+    unsafe fn haze(&mut self) {
+        // SAFETY: as in `beside`.
+        unsafe {
             self.beside(Program::Fog, [16, 9, 6]);
             if self.words[7] & FINE != 0 {
                 let [x, y, _] = self.world.size.mist();
                 self.beside(Program::Mist, [x, y, 1]);
             }
-            counted(self.list, false);
+        }
+    }
+
+    /// What comes through people, for "mix".
+    unsafe fn through(&mut self) {
+        if self.words[7] & THROUGH != 0 {
+            // SAFETY: as in `beside`.
+            unsafe { self.beside(Program::Flesh, [self.full[0], self.full[1], 1]) };
         }
     }
 
@@ -664,11 +710,20 @@ impl<'a> Run<'a> {
             self.picture(Program::Aim);
             self.rays();
             (self.mark)("paths: settle");
-            self.beside(Program::CellsSettle, LIT);
+            if !ordered(ORDER_CELLS_WAYS) {
+                self.beside(Program::CellsSettle, LIT);
+            }
+            if ordered(ORDER_THROWN) {
+                self.thrown();
+                self.through();
+            }
             self.picture(Program::Settle);
             // What glows is put in order beside the next two, for the next frame's ways.
             let (signs, tinted) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0);
             (self.mark)("paths: ways, through people");
+            if ordered(ORDER_CELLS_WAYS) {
+                self.beside(Program::CellsSettle, LIT);
+            }
             if signs {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
             }
@@ -676,8 +731,8 @@ impl<'a> Run<'a> {
                 self.beside(Program::Suns, [(SUNS / 64) as u32, 1, 1]);
             }
             // (What comes through people is for "mix", and "ways" has nothing to do with it.)
-            if self.words[7] & THROUGH != 0 {
-                self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
+            if !ordered(ORDER_THROWN) {
+                self.through();
             }
             self.picture(Program::Ways);
             (self.mark)("paths: mix");

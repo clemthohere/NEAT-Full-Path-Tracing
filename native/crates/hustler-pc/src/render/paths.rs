@@ -314,6 +314,28 @@ const REFERENCE_BOUNCES: u32 = 12;
 const SUMS: u64 = 256;
 const SUM_SIZE: u64 = 72;
 
+/// Which of the frame's programs run beside which, set as the parts are, to measure one order against another in one scene ([`passes::Run::light`]). The picture is the
+/// same in all of them.
+const ORDER: &str = "path_order";
+static ORDERED: AtomicU32 = AtomicU32::new(0);
+
+/// "goOn" runs once, behind "shadeHeavy", and not beside it as well.
+const ORDER_ONCE: u32 = 1;
+/// The haze runs beside "shoot", or beside "shade", and not beside the last of the long ways.
+const ORDER_HAZE_SHOOT: u32 = 2;
+const ORDER_HAZE_SHADE: u32 = 4;
+/// What windows throw and what comes through people runs beside "settle".
+const ORDER_THROWN: u32 = 8;
+// (16, 32 and 256 are for the programs themselves, `TRIES` of `shaders/paths/trace.hlsl`.)
+/// "look" runs beside "shade", and not beside the first of the long ways.
+const ORDER_LOOK_SHADE: u32 = 64;
+/// What the cells' rays found is taken in beside "ways", and not beside "settle".
+const ORDER_CELLS_WAYS: u32 = 128;
+
+pub(super) fn ordered(so: u32) -> bool {
+    ORDERED.load(Relaxed) & so != 0
+}
+
 /// Makes what the reference needs and nothing else does: its sums, and its program.
 fn refer(device: &ID3D12Device, world: &World) {
     world.sums.get_or_init(|| {
@@ -378,6 +400,9 @@ pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>>
     if key == REFERENCE {
         return Some(asks(value).map(|_| (0, 0)).ok_or_else(|| "it is on or off".to_owned()));
     }
+    if key == ORDER {
+        return Some(value.parse::<u32>().map(|_| (0, 0)).map_err(|_| "it is a number".to_owned()));
+    }
     let &(_, bits, share, usual) = PARTS.iter().find(|p| p.0 == key)?;
     let n = match value {
         "usual" => Some(usual),
@@ -392,6 +417,9 @@ pub(crate) fn try_part(key: &str, value: &str) -> Option<Result<(), String>> {
         if key == REFERENCE {
             REFERENCE_FRAMES.store(0, Relaxed);
             REFERRED.store(value == "on", Relaxed);
+        }
+        if key == ORDER {
+            ORDERED.store(value.parse().unwrap_or(0), Relaxed);
         }
         // (Only the scene's thread sets them.)
         TRIED.store(TRIED.load(Relaxed) & !bits | to, Relaxed);
@@ -873,7 +901,7 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
-    [p.bounces, p.samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
+    [p.bounces, p.samples | ORDERED.load(Relaxed) << 17, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.

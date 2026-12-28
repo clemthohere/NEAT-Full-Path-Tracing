@@ -40,6 +40,7 @@ uint hitAt(uint i) { return i < PIXELS ? pathAt(i, gTick & 1u) : OFF_LIGHT + (i 
 uint heavies() { return min(world.Load(OFF_RAYS + 32u), RAYS); }
 uint goings() { return min(world.Load(OFF_RAYS + 20u), RAYS - heavies() + PIXELS); }
 // How many of these had their turn once "goOn" is through this time, and how many had it before: "shadeHeavy" may add to the list meanwhile.
+#define HEAVY_ALONE 0x10000u // (of "samples": passes.rs)
 uint2 theseGo() { return world.Load2(OFF_RAYS + 36u); }
 uint leafAt(uint k) { return endAt(k, gTick & 1u); }
 uint heavyAt(uint k) { return heldAt(0u, gTick & 1u) + (RAYS - 1u - k) * 4u; }
@@ -140,12 +141,13 @@ void tally()
 [numthreads(1, 1, 1)]
 void tallyMore()
 {
+    dump.Store3(64, packsFor(heavies()));
+    dump.Store3(SORTED_HEAVY, uint3(heavies(), 1u, 1u));
+    if (samples & HEAVY_ALONE) return; // ("goOn" has one turn alone, and that is the next)
     dump.Store3(16, groupsFor(min(world.Load(OFF_RAYS + 16u), PIXELS)));
     uint had = theseGo().x, all_ = goings();
     world.Store2(OFF_RAYS + 36u, uint2(all_, had));
     dump.Store3(32, groupsFor(all_ - had));
-    dump.Store3(64, packsFor(heavies()));
-    dump.Store3(SORTED_HEAVY, uint3(heavies(), 1u, 1u));
     dump.Store3(SORTED_ON, uint3(all_ - had, 1u, 1u));
 }
 
@@ -389,7 +391,7 @@ float hintedChance(uint hinted, float3 d, float3 n, float else_) { return hinted
 // "settle" ask for the same pixel in the same frame and get the same answer.
 // None: with less room than one way for each, some do without in this frame, others in
 // the next, and not always those whose turn comes last.
-uint waysAsked(Pixel s) { return min(samples * (s.person && s.z < 14.0 ? 2u : 1u), 4u); }
+uint waysAsked(Pixel s) { return min((samples & 255u) * (s.person && s.z < 14.0 ? 2u : 1u), 4u); }
 // How many rays all the picture gets: what there is room for. The larger build has
 // room for more, but no pixel gets more there than the most thorough profile has
 // at 1712 x 960, where that room is its bound (2.6): a finer picture needs fewer
@@ -566,7 +568,9 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     if (lane < 2u) { gsSpotHint[lane] = SIGNS ? gsHint[lane] : NO_HINT; gsSpotTile[lane * 4u] = gsSpotHint[lane] + 1u; }
     GroupMemoryBarrierWithGroupSync();
     tileChosen(lane, gsHintAt[0], gsHintAt[1], gsHintNormal[0], gsHintNormal[1], turn);
-    tileShown(lane, group.xy, uint2(gsHintPick[0], gsHintPick[1]) != 0xffffffffu, gsHintAt[0], gsHintAt[1], gsHintMirror[0], gsHintMirror[1], turn);
+    // (Every other tile goes on with those of the frame before: half the work, and they are the same ones as a rule.)
+    if (TRIES(16u) && ((group.x + group.y + gTick) & 1u)) tileKept(lane, group.xy);
+    else tileShown(lane, group.xy, uint2(gsHintPick[0], gsHintPick[1]) != 0xffffffffu, gsHintAt[0], gsHintAt[1], gsHintMirror[0], gsHintMirror[1], turn);
     if (lane < 2u) world.Store4(nearbyAt(group.xy) + lane * 16u, uint4(gsSpotTile[lane * 4u], gsSpotTile[lane * 4u + 1u], gsSpotTile[lane * 4u + 2u], gsSpotTile[lane * 4u + 3u]));
     // Those that send a way for their light come first, those whose light rests behind them, and the sky last.
     // (Every other pixel may rest while it still knows a way, and more of them where that is not most of the light.)
@@ -1226,7 +1230,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 if (its != NO_SPOT)
                 {
                     world.Store(ownAt(index), (its & SHOWN_NONE) | gTick << 16);
-                    if (taught != NO_HINT && hinted && (which == TILE_SHOWN || (gsShown[which] >> 26) >= SHOWN_OWN)) spotMissed(hinted >> 18, true, its);
+                    if (taught != NO_HINT && hinted && (which == TILE_SHOWN || (gsShown[which] >> 26) == SHOWN_OWN)) spotMissed(hinted >> 18, true, its);
                 }
                 [branch] if (!(found.y & OF_PICTURE) && dist < 5000.0 && lum(came) * its_ > 4.0 * (top + room + spare_)) spare_ = max(spare_, lobeFound(s.from + d * dist, endFace(found.y >> 16), s.from, lobe_));
                 if (shared_.w && kind == (o.coatRay ? 3u : 1u) && (kind == 3u || !((ray.x >> 25) & 3u)))
@@ -1499,7 +1503,9 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
     if (!(stand > 0.0) || !isfinite(stand)) return 0u;
     light = had * stand;
     [unroll] for (i = 0; i < SHARED; i++) others |= uint(saturate(theirs[i] / max(whole_, 1e-6)) * 255.0 + 0.5) << (8u * i);
-    return CHOICE_WAY | (from >= 0 || !sure ? CHOICE_LOOK : 0u) | (from < 0 ? CHOICE_LOST : 0u);
+    // (Its own way that was open when it was looked at is taken for open in the next frame: a picture later nobody can say what came between.)
+    bool rests = TRIES(256u) && from < 0 && ((id.x + id.y + gTick) & 1u);
+    return CHOICE_WAY | (from >= 0 || (!sure && !rests) ? CHOICE_LOOK : 0u) | (from < 0 ? CHOICE_LOST : 0u);
 }
 // Lamps whose own bulb this tile shows: the title goes on lighting it with those.
 groupshared uint gsNear[8], gsNearN, gsFit;
@@ -2023,7 +2029,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     header();
     loadLamps();
     // (The words are others here: from where to where each part goes.)
-    uint2 part = group.x == 0u ? uint2(bounces, samples) : uint2(budget, leftOut);
+    uint2 part = group.x == 0u ? uint2(bounces, samples & 255u) : uint2(budget, leftOut);
     uint row = OFF_MET + id.x * 64u;
     float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
     uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
