@@ -183,18 +183,23 @@ const NEAR_MIRRORS: f32 = 1.5;
 /// The same as a scene's `set near_mirrors` has it, in bits.
 static NEAR: AtomicU32 = AtomicU32::new(NEAR_MIRRORS.to_bits());
 
-/// What `set near_mirrors` says: `on` as in play, `off` for the title's own light, or metres.
+/// `set near_mirrors full`: as many looks as before version 14, whatever the first ones say, for the difference in time and in the picture.
+static NEAR_ALL: AtomicBool = AtomicBool::new(false);
+const NEAR_FULL: u32 = 1 << 12;
+
+/// What `set near_mirrors` says: `on` as in play, `full` the same with as many looks as before version 14, `off` for the title's own light, or metres.
 pub(crate) fn near_mirrors(value: &str) -> Option<f32> {
     match value {
-        "on" => Some(NEAR_MIRRORS),
+        "on" | "full" => Some(NEAR_MIRRORS),
         "off" => Some(0.0),
         _ => value.parse().ok().filter(|m| (0.1..=100.0).contains(m)),
     }
 }
 
 pub(crate) fn try_near_mirrors(value: &str) -> Result<(), String> {
-    let metres = near_mirrors(value).ok_or("it is on, off, or up to how many metres away, from 0.1 to 100")?;
+    let metres = near_mirrors(value).ok_or("it is on, full, off, or up to how many metres away, from 0.1 to 100")?;
     NEAR.store(metres.to_bits(), Relaxed);
+    NEAR_ALL.store(value == "full", Relaxed);
     tracing::info!("DLSS Ray Reconstruction: what is mirrored from near has the picture's light: {value}");
     Ok(())
 }
@@ -830,6 +835,7 @@ pub(crate) fn record(
         | (u32::from(spec_mv.is_some()) << 5)
         | (u32::from(extra.mirror && hit_bound) << 6)
         | (u32::from(extra.light.is_some()) << 7)
+        | if NEAR_ALL.load(Relaxed) { NEAR_FULL } else { 0 }
         // (Path traced light has a way of its own.)
         | if paths.is_some() { 0 } else { calm_now() & if extra.films.is_some() { !0 } else { !FILMS } };
     // What the shader asks for before it calms anything: distances, a depth and the light. The blocks are for that alone.
@@ -1018,7 +1024,7 @@ mod tests {
 
     #[test]
     fn a_scene_says_how_near_a_mirrored_place_is() {
-        assert_eq!(["on", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
+        assert_eq!(["on", "full", "off", "0.5"].map(near_mirrors), [Some(NEAR_MIRRORS), Some(NEAR_MIRRORS), Some(0.0), Some(0.5)]);
         assert!(["", "0", "-1", "nan", "1000", "1 2"].iter().all(|v| near_mirrors(v).is_none()));
         assert_eq!(["on", "walls", "below", "full", "off", "1"].map(calm_mirrors), [Some(0x700), Some(0x500), Some(0x300), Some(0xf00), Some(0), None]);
     }
