@@ -303,7 +303,8 @@ select:disabled {
 .contour-1 { animation-direction: reverse; animation-duration: 300s; }
 
 .scene.is-still *,
-.scene.is-hidden * {
+.scene.is-hidden *,
+.is-away .scene * {
   animation-play-state: paused !important;
 }
 
