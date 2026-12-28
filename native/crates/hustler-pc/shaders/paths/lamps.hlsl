@@ -204,9 +204,7 @@ float hazeBefore(float3 d)
 // The sky as it is seen from below, through all the haze before it, for what mirrors it. The title's pictures of it have none: in the haze of a hurricane theirs was
 // several times as light as the sky that is seen, and puddles with it. The haze has its own light instead, and of that only what makes it darker is taken: at night it is
 // lit by the lamps around, not everywhere. Thin haze is left out.
-// What falls on all else has the title's picture as it is ("sky"), for the title lights its surfaces with that in every weather. Haze takes next to none of the light that
-// comes down, it sends it on. (Our own rule for how much of it comes down, and from where, had the ground in fog too dark and too blue at noon, without the wide glow around
-// the sun, and walls in rain by day twice as light as they should be, for they stand in the shade of that glow.)
+// What falls on all else has the title's picture as it is ("sky") and the haze of the title's own rule on the way there ("aired", trace.hlsl).
 float3 behindHaze(float3 v, float3 d)
 {
     float glow = asfloat(world.Load(OFF_AIR + 4u)), hides = 1.0 - exp(-hazeBefore(d));
@@ -224,14 +222,34 @@ void skyFine(uint3 id : SV_DispatchThreadID)
     world.Store2(OFF_FINE + (id.y * FINE_N + id.x) * 8u, packHalf4(behindHaze(skyFrom(d), d), 0.0));
 }
 
+#define SKY_FINER 8u
+float3 aboveGround(float2 uv) { float3 d = octDecode(uv); return normalize(float3(d.xy, max(d.z, 0.01))); }
 [numthreads(8, 8, 1)]
 void sky(uint3 id : SV_DispatchThreadID)
 {
-    float3 d = octDecode((float2(id.xy) + 0.5) / float(SKY_N));
-    d = normalize(float3(d.xy, max(d.z, 0.01)));
-    world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(skyFrom(d), 0.0));
+    // (One part is six degrees wide: the mean of it, and not what is in its middle, or a cloud's bright rim and the glow around the sun count for all of it or not at all.)
+    float3 all_ = 0.0;
+    [loop] for (uint i = 0u; i < SKY_FINER * SKY_FINER; i++)
+        all_ += skyFrom(aboveGround((float2(id.xy) + (float2(i % SKY_FINER, i / SKY_FINER) + 0.5) / float(SKY_FINER)) / float(SKY_N)));
+    world.Store2(OFF_SKY + (id.y * SKY_N + id.x) * 8u, packHalf4(all_ / float(SKY_FINER * SKY_FINER), 0.0));
     if (any(id.xy != 0u)) return;
     world.Store(96, world.Load(0));
+    [branch] if ((world.Load(0) & 63u) == 0u)
+    {
+        // For the log: how light a white place is by the last frame's, one that looks up, and four walls (from the sky alone); by the middles alone, the first.
+        float2 up = 0.0; float4 sides = 0.0;
+        [loop] for (uint k = 0u; k < SKY_N * SKY_N; k++)
+        {
+            float2 uv = (float2(k % SKY_N, k / SKY_N) + 0.5) / float(SKY_N);
+            float3 d = octDecode(uv);
+            if (d.z <= 0.0) continue;
+            float wide = abs(d.x) + abs(d.y) + d.z, its = 4.0 / float(SKY_N * SKY_N) * INV_PI * wide * wide * wide;
+            float v = lum(unpackHalf4(world.Load2(OFF_SKY + k * 8u)).rgb);
+            up += float2(v, lum(skyFrom(aboveGround(uv)))) * (its * d.z);
+            sides += v * its * max(float4(d.x, -d.x, d.y, -d.y), 0.0);
+        }
+        world.Store2(OFF_SIDES, asuint(up)); world.Store4(OFF_SIDES + 16u, asuint(sides));
+    }
     // For the log: the sky just over the horizon and overhead, as the title's picture has them and as mirrors see them through the haze.
     float3 low = skyFrom(normalize(float3(1.0, 0.0, 0.05))), high = skyFrom(float3(0.0, 0.0, 1.0));
     world.Store4(OFF_PATH + 620u, asuint(float4(lum(low), lum(behindHaze(low, normalize(float3(1.0, 0.0, 0.05)))), lum(high), lum(behindHaze(high, float3(0.0, 0.0, 1.0))))));
