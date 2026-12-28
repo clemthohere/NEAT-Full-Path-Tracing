@@ -1050,6 +1050,7 @@ float seenNeed(uint2 e)
 // so nothing comes of it for the picture, and what comes between is met by some of a tile all the same, and asked for by all in the next frame.
 #define SETTLED_ASKS 0.25
 bool seenSettled(uint2 e) { float v = seenMean(e), c = seenSure(e); return (e.y & 255u) >= 64u && (c >= 1.0 ? v > 0.995 : c <= 0.0 && v < 0.005); }
+bool seenShut(uint2 e) { return seenSettled(e) && seenMean(e) < 0.5; }
 uint recordOf(uint i)
 {
     uint at = SEEN_N;

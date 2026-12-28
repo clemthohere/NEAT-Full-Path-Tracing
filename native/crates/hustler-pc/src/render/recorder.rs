@@ -2029,7 +2029,7 @@ impl Recorder {
                 return None;
             }
             let made = r.programs.ready(p, quad.is_some(), || self.goes_on())?;
-            Some((made, quad.unwrap_or(0xf)))
+            Some((made, quad.map_or(0xf, |quad| engine::turned(quad, self.frame))))
         }
     }
 

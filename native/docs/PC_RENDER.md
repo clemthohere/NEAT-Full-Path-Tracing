@@ -462,6 +462,12 @@ at each draw cost a third of the frame.
 Corner cases that are the console's: rectangles are three corners (`Rectangles`), fans and quads use the engine's own index buffers, a part of
 each quad of pixels is drawn by the program's own form for it (stage `Quad`).
 
+*What fades is no net* (`engine::turned`). The engine draws what fades in or out in a quarter, a half or three quarters of the pixels, by a mask over each four, and has four such
+masks for each, one frame after the other, so that the pictures together make it half there. But the picture's own shifts by parts of a pixel (`n` times 0.2451 to the side, in 32 frames) are all
+but the same again every four frames: each half of a pixel met the same places of the mask for good, one of them had three quarters where the other had none, and somebody
+who came into sight 10 m away was a net of dots, with DLSS and with Ray Reconstruction. So the mask goes on by one pixel more every four frames, and each shift meets all four places within
+sixteen: no part of a pixel is off its share by more than 0.05, it was 0.28. What fades in and what fades out in its stead stay each other's rest. TO BE SEEN: somebody who comes into sight.
+
 ### Dispatches in parts
 
 A card takes 65,535 groups in a row and runs none of a larger dispatch, or as much of it as the driver pleases. The title has several with a group for
@@ -1567,6 +1573,12 @@ came from, and a cache of light by place.
 - **Lamps of which nothing was new for long** (`seenSettled`): a tile keeps how much of each lamp near it the last rays found in view, and what is seen for sure is lit by it without
   chance, so a ray to such a lamp only looks whether that still is so. Where 64 rays and more said the same, all in view or all hidden, one pixel in four that would have
   asked does, and what it finds counts four times. What comes between is met by some of the tile, and all of it asks in the next frame, as before.
+  *A lamp is known again by its place and its mark* (`ready`, since version 16). Those records went by the lamp's number in the engine's list, and that list is made anew for each frame:
+  one that comes on, or goes, moves others along, and what a tile knew of one was taken for another's. On a night drive a blue light had come on, and its number had been a lamp's
+  that some tiles had in full view, and others behind a wall: a few squares were all blue, without a ray, and in the others one pixel in thirty asked for it and stood for the rest,
+  of which Ray Reconstruction makes a round blue spot, 90 pixels across, on a road that light never reached. Now `ready` keeps the last two lists and says which of the last
+  frame's lamps is which of this one's: the same mark within 6 m, or the very same place, and each has to be the likest of the other. A lamp nobody knows is asked for by all.
+  And where a ray finds a lamp in view that was hidden for long (`seenShut`), it says so for the next frame and counts for itself, not for the four it was sent for.
 - **When the clock jumps** (sleep, a story, a scene): a cell of the light cache lets go of a seventh of what it knows with each turn it has, some seven frames apart, and noon has two
   thousand times the light of dusk. Twelve seconds after a jump from noon to 18:20 there was more of noon in it than of the evening: white walls and a grey pool deck under
   a pink sky, and on the promenade across the river puddles that mirrored it in the sun (`drive15d`, `river-dusk-paths`). DLSS begins anew then ("The sky after the

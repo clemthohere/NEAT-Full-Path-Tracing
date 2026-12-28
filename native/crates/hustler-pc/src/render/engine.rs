@@ -566,6 +566,16 @@ pub(crate) fn quad_pixels(quad: u64, samples: u32, mask: u32) -> Option<u32> {
     Some(fields.iter().enumerate().fold(0, |b, (i, &f)| b | u32::from(f != 0) << i))
 }
 
+/// The same mask for this frame's picture. The engine has a net of one, two or three pixels of four for what fades in or out, and moves it by one pixel a frame, around
+/// the four. But the picture's shifts by parts of a pixel come around in four frames as well (a quarter of a pixel each, and a little), so each half of a pixel met
+/// the same places of the net for good: Ray Reconstruction and DLSS had nothing to even out, and somebody who came into sight was a net of dots. One pixel more every
+/// four frames, and each shift meets all four places in sixteen. What is drawn with the mask and what with all but it stay each other's rest.
+pub(crate) fn turned(quad: u32, frame: u64) -> u32 {
+    const AROUND: [u32; 4] = [0, 1, 3, 2];
+    let by = (frame >> 2) as usize;
+    (0..4).fold(0, |b, i| b | (quad >> AROUND[i] & 1) << AROUND[(i + by) % 4])
+}
+
 /// The scissor rectangle of a draw: the pass's, no larger than the viewport (left, top, right, bottom).
 pub(crate) fn scissor(pass: [i32; 4], viewport: [f32; 4]) -> [i32; 4] {
     let [x, y, w, h] = viewport;
@@ -620,6 +630,32 @@ mod tests {
         assert_eq!((e.slot, e.entry), (0x123, 5));
         assert_eq!(Entry::of(0x8000 | 7).null, 4);
         assert_eq!(Entry::of(0x3000).null, 3);
+    }
+
+    /// The engine's masks (a quarter, a half, three quarters of the pixels) in the four frames it goes through, and the picture's 32 shifts to one side.
+    #[test]
+    fn what_fades_is_as_much_there_in_every_part_of_a_pixel() {
+        const MASKS: [[u32; 4]; 3] = [[1, 2, 8, 4], [6, 9, 6, 9], [11, 14, 13, 7]];
+        // How far from its share a pixel's left or right half is at the most, of those of 32 pictures whose shift leads there.
+        let off = |ours: bool| {
+            let mut most = 0f32;
+            for (share, masks) in MASKS.iter().enumerate() {
+                for (pixel, half) in (0..4).flat_map(|p| [(p, 0), (p, 1)]) {
+                    let shift = |n: u32| (n as f32 * 0.245_122_33 + 0.5).fract() - 0.5;
+                    let met: Vec<u32> = (0..32u32)
+                        .filter(|&n| (shift(n) >= 0.0) == (half == 1))
+                        .map(|n| if ours { turned(masks[n as usize % 4], n.into()) } else { masks[n as usize % 4] } >> pixel & 1)
+                        .collect();
+                    most = most.max((met.iter().sum::<u32>() as f32 / met.len() as f32 - (share + 1) as f32 / 4.0).abs());
+                }
+            }
+            most
+        };
+        assert!(off(false) > 0.2 && off(true) < 0.07, "{} {}", off(false), off(true));
+        for (quad, frame) in (0..16).flat_map(|q| (0..20).map(move |f| (q, f))) {
+            assert_eq!(turned(quad, frame) ^ turned(quad ^ 15, frame), 15);
+            assert_eq!(turned(quad, frame).count_ones(), quad.count_ones());
+        }
     }
 
     #[test]

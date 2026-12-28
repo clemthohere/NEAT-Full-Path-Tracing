@@ -1792,11 +1792,11 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     if (lane < SEEN_N)
     {
         uint2 e = gsPast[closest * SEEN_N + lane];
-        uint number = e.x & 255u, i = number != NO_LAMP ? world.Load(OFF_SLOT + number * 4u) : NO_LAMP;
+        uint number = e.x & 255u, i = number != NO_LAMP ? world.Load(OFF_SLOT + number * 4u) : NO_LAMP; // (which it was, and is now)
         if (number == NO_LAMP || i >= gCount || !(gsIn[i >> 5] & (1u << (i & 31u)))) e = uint2(NO_LAMP, 0u);
         else
         {
-            e.x = (e.x & 0xfffffu) | min(gsLow[number], (e.x >> 8) & 4095u) << 20;
+            e.x = (e.x & 0xfff00u) | i | min(gsLow[number], (e.x >> 8) & 4095u) << 20;
             gsNeed[i] = seenNeed(e);
             if (seenSettled(e)) InterlockedOr(gsSettled[(i >> 5) & 7u], 1u << (i & 31u));
         }
@@ -2442,7 +2442,8 @@ void lampsLit(Pixel s, uint at, uint count, bool front, uint lane, uint layers, 
             {
                 InterlockedAdd(gsTally[i], seen ? 65537u : 1u);
                 uint k = recordOf(i);
-                if (k < SEEN_N) much -= seenSure(gsRec[k]);
+                // (One that was in nobody's view for long, and asked for by one ray in thirty: this one says that it is now, and does not stand for all the others.)
+                if (k < SEEN_N) much = (much - seenSure(gsRec[k])) * (seen && seenShut(gsRec[k]) ? SETTLED_ASKS : 1.0);
             }
             much *= lampWeight(v);
         }
@@ -2462,7 +2463,7 @@ void seenTell(uint k)
     float rays = float(tally & 65535u), got = float(tally >> 16), mean = seenMean(e), many = float(e.y & 255u), could = f16tof32(e.y >> 16);
     could = lerp(could, rays / (seenNeed(e) * (seenSettled(e) ? SETTLED_ASKS : 1.0)), 0.2);
     // Something came between, or went away.
-    if (rays >= 3.0 && abs(got / rays - mean) > 0.4) many = min(many, 6.0);
+    if ((rays >= 3.0 && abs(got / rays - mean) > 0.4) || (got > 0.0 && seenShut(e))) many = min(many, 6.0);
     if (rays > 0.0) mean = (mean * many + got) / (many + rays);
     many = min(many + rays, 160.0);
     gsRec[k] = uint2((e.x & 255u) | uint(saturate(mean) * 4095.0 + 0.5) << 8, uint(many) | f32tof16(could) << 16);
@@ -2479,7 +2480,7 @@ void seenKeep(uint k, uint at)
         float rays = float(tally & 65535u), least = seenWorth(to);
         [unroll] for (uint n = 1u; n < 4u; n++) { float worth = seenWorth((k & 3u) + 4u * n); if (worth < least) { least = worth; to = (k & 3u) + 4u * n; } }
         if (to == k && rays * 0.7 > least)
-            e = uint2((world.Load(OFF_LAMP + i * LAMP_SIZE + 72u) & 255u) | uint(float(tally >> 16) / rays * 4095.0 + 0.5) << 8, min(uint(rays), 160u) | f32tof16(rays) << 16);
+            e = uint2(i | uint(float(tally >> 16) / rays * 4095.0 + 0.5) << 8, min(uint(rays), 160u) | f32tof16(rays) << 16);
     }
     world.Store2(at + k * 8u, e);
 }
@@ -3081,7 +3082,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
     {
         gsRec[lane] = world.Load2(seenAt(group.xy, gFull.x, gTick & 1u) + lane * 8u);
         uint number = gsRec[lane].x & 255u;
-        gsRecAt[lane] = number != NO_LAMP ? min(world.Load(OFF_SLOT + number * 4u), 0xffffu) : 0xffffu;
+        gsRecAt[lane] = number != NO_LAMP ? number : 0xffffu;
     }
     [unroll] for (uint blank = 0; blank < 4u; blank++) gsTally[lane + 64u * blank] = 0u;
     uint index = id.y * gFull.x + id.x, layers = 0u, grain = 4u;
