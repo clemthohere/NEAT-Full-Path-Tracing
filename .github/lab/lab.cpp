@@ -81,7 +81,7 @@ static u32 pack9(V c)
 
 // ------------------------------------------------------------- the scene
 enum { SEEN = 1, MET = 2 }; // in the picture, in the rays' scene
-struct Box { V lo, hi, colour; float rough, mirror; int where; };
+struct Box { V lo, hi, colour; float rough, mirror; int where; V glow = {0, 0, 0}; };
 struct Light { V at, rgb; float size, radius; };
 struct Scene
 {
@@ -132,6 +132,25 @@ static Scene sceneOf(const string& name)
             s.lights.push_back({{3.24f, .34f, .92f}, {60, 38, 18}, .04f, 12});
             s.lights.push_back({{9.0f, 3.0f, 4.2f}, {240, 170, 90}, .08f, 30});
         }
+    }
+    else if (name == "neon")
+    {
+        // A wet street at night, half a kilometre of it: a thin neon frame high on a tower far away, signals, and small signs on both sides that all want ways.
+        V dark = {.2f, .2f, .2f};
+        s.boxes.push_back({{-60, -40, -.3f}, {760, 40, 0}, {.12f, .12f, .12f}, .34f, .04f, 3});
+        s.boxes.push_back({{-60, 9, 0}, {330, 30, 14}, dark, .8f, 0, 3}); s.boxes.push_back({{-60, -30, 0}, {330, -9, 11}, dark, .8f, 0, 3});
+        s.boxes.push_back({{560, -30, 0}, {590, -2, 160}, dark, .8f, 0, 3});
+        auto lit = [&](V lo, V hi, V glow) { s.boxes.push_back({lo, hi, {.1f, .1f, .1f}, .8f, 0, 3, glow}); };
+        V neon = {320, 20, 380}, hand = {90, 4, 2}, green = {4, 70, 30};
+        lit({559.9f, -9.0f, 88}, {559.95f, -8.95f, 95}, neon); lit({559.9f, -5.0f, 89}, {559.95f, -4.95f, 95}, neon);
+        lit({559.9f, -9.0f, 95}, {559.95f, -4.95f, 95.05f}, neon); lit({559.9f, -9.0f, 88}, {559.95f, -4.95f, 88.05f}, neon);
+        lit({58, 6.0f, 2.6f}, {58.1f, 6.25f, 2.85f}, hand); lit({58, -6.4f, 2.6f}, {58.1f, -6.15f, 2.85f}, hand); lit({66, -1.0f, 5.2f}, {66.1f, -.75f, 5.45f}, green);
+        for (int i = 0; i < 24; i++)
+        {
+            float x = 12 + i * 12.5f, z = 3 + (i * 7 % 5) * .9f, side = i & 1 ? 8.97f : -8.99f; V c = i % 3 == 0 ? V{9, 5, 2} : i % 3 == 1 ? V{2, 6, 9} : V{8, 2, 5};
+            lit({x, side, z}, {x + 1.2f, side + .02f, z + .5f}, c);
+        }
+        s.eye = {-34, -1.5f, 2.6f}; s.look = {40, -1.5f, 3.2f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = 2;
     }
     else // "street": outside by day, or by night with wet ground
     {
@@ -223,7 +242,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"by", ".67"}};
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
     const u32 W = num("w"), H = num("h"), N = W * H;
@@ -310,12 +329,21 @@ int main(int argc, char** argv)
         }
         pool.push_back(1); pool.push_back(0); pool.push_back(u32(facing.size())); pool.insert(pool.end(), facing.begin(), facing.end());
         // Its record: a plain thing (family 0) of one colour, a picture of one pixel.
-        u32 r[29] = {}; r[0] = 5u << 22; r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
+        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : 5u) << 22; r[7] = bits(b.glow.x); r[8] = bits(b.glow.y); r[9] = bits(b.glow.z); r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
     }
     records.resize(records.size() + 29 * 32); // (some programs look at the first few whatever there is)
     ID3D12Resource* named = filled(things.data(), things.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS tin = {}; tin.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL; tin.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE; tin.NumDescs = UINT(things.size()); tin.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; tin.InstanceDescs = named->GetGPUVirtualAddress();
     ID3D12Resource* scene = structure(tin);
+    // (The camera moves on: everything stands somewhere else for it.)
+    ID3D12Resource* again = nullptr;
+    auto placed = [&]() {
+        if (!again) { D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {}; dev->GetRaytracingAccelerationStructurePrebuildInfo(&tin, &info); again = own(std::max<u64>(info.ScratchDataSizeInBytes, 256)); }
+        for (auto& t : things) { t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z; }
+        void* m; MUST(named->Map(0, nullptr, &m)); memcpy(m, things.data(), things.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC)); named->Unmap(0, nullptr);
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d = {}; d.Inputs = tin; d.DestAccelerationStructureData = scene->GetGPUVirtualAddress(); d.ScratchAccelerationStructureData = again->GetGPUVirtualAddress();
+        begin(); list->BuildRaytracingAccelerationStructure(&d, 0, nullptr); done(); run();
+    };
     auto given = [&](const void* p, u64 bytes) { ID3D12Resource *from = filled(p, bytes), *to = own(std::max<u64>(bytes, 256)); begin(); list->CopyBufferRegion(to, 0, from, 0, bytes); run(); from->Release(); return to; };
     ID3D12Resource *poolBuf = given(pool.data(), pool.size() * 4), *offsetBuf = given(offsets.data(), offsets.size() * 4), *recordBuf = given(records.data(), records.size() * 4);
 
@@ -439,7 +467,7 @@ int main(int argc, char** argv)
         for (u32 i = 0; i < N; i++)
         {
             if (what[i] < 0) { u32 x = i % W, y = i / W; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis; p[i] = sky(norm(d)) * s.exposure; continue; }
-            const Box& b = s.boxes[what[i]]; p[i] = b.colour * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror;
+            const Box& b = s.boxes[what[i]]; p[i] = b.colour * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror + b.glow * s.exposure;
         }
         return p;
     };
@@ -450,9 +478,9 @@ int main(int argc, char** argv)
         f = fopen((out + "/" + name + ".bin").c_str(), "wb"); fwrite(p.data(), 12, p.size(), f); fclose(f);
     };
     // The last picture, for mirrors and light: as clean as if a denoiser had made it (a running mean), or as it is.
-    vector<V> cleanLit, cleanGleam;
+    vector<V> cleanLit, cleanGleam; bool flying = false;
     auto showed = [&](u32 tick, const vector<V>& lit, const vector<V>& gleam) {
-        if (cleanLit.empty() || keys["picture"] == "raw") { cleanLit = lit; cleanGleam = gleam; }
+        if (cleanLit.empty() || flying || keys["picture"] == "raw") { cleanLit = lit; cleanGleam = gleam; }
         for (u32 i = 0; i < N; i++) { cleanLit[i] = cleanLit[i] + (lit[i] - cleanLit[i]) * .12f; cleanGleam[i] = cleanGleam[i] + (gleam[i] - cleanGleam[i]) * .12f; }
         vector<V> p = pictureOf(cleanLit, cleanGleam); vector<u32> v(N * 2);
         for (u32 i = 0; i < N; i++) { bool matte = what[i] >= 0 && s.boxes[what[i]].rough > .5f; v[i * 2] = pack9(p[i]); v[i * 2 + 1] = (bits(deep[i]) & ~1u) | (matte ? 1u : 0u); }
@@ -463,6 +491,48 @@ int main(int argc, char** argv)
     };
     auto finite = [](V v) { return std::isfinite(v.x + v.y + v.z); };
 
+    // What glows in the wet ground, worked out: for each pixel the light of all that glows, by how much of it that sends to the eye, and by what stands between.
+    auto mirrored = [&]() {
+        vector<V> to(N, V{0, 0, 0}); vector<std::thread> crew; std::atomic<u32> next_{0};
+        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (u32 y; (y = next_++) < H;) for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; if (what[i] != 0) continue;
+            V d = norm(right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis), p = s.eye + (right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis) * deep[i], n = {0, 0, 1}, back = d * -1;
+            float rough = roundf(s.boxes[0].rough * 127) / 127, h_ = sat((rough - .12f) / .18f), alpha = rough * rough * (rough + (1 - rough) * h_ * h_ * (3 - 2 * h_)), a2 = alpha * alpha, nv = std::max(dot(n, back), .02f);
+            auto wide = [&](float c) { return sqrtf(a2 * (1 - c * c) + c * c); };
+            for (const Box& b : s.boxes)
+            {
+                if (!(lum(b.glow) > 0)) continue;
+                for (int k = 0; k < 3; k++)
+                {
+                    const float *lo = &b.lo.x, *hi = &b.hi.x, *o = &p.x; int side = o[k] < lo[k] ? 0 : o[k] > hi[k] ? 1 : 2; if (side == 2) continue;
+                    int u = (k + 1) % 3, v = (k + 2) % 3; float area = (hi[u] - lo[u]) * (hi[v] - lo[v]) / 4;
+                    for (int q = 0; q < 4; q++)
+                    {
+                        float c[3]; c[k] = side ? hi[k] : lo[k]; c[u] = lo[u] + (hi[u] - lo[u]) * ((q & 1) * .5f + .25f); c[v] = lo[v] + (hi[v] - lo[v]) * ((q >> 1) * .5f + .25f);
+                        V to_ = V{c[0], c[1], c[2]} - p; float d2 = dot(to_, to_); V l = to_ * (1 / sqrtf(d2)); const float* w = &l.x;
+                        if (l.z <= 0) continue;
+                        V hv = norm(l + back); float ch = dot(n, hv), e = ch * ch * (a2 - 1) + 1, nl = std::max(l.z, 1e-4f);
+                        float sends = a2 / 3.14159265f / (e * e) * .5f / (nv + wide(nv)) * nl * (nv + wide(nv)) / std::max(nl * wide(nv) + nv * wide(nl), 1e-6f), gets = sends * area * fabsf(w[k]) / d2;
+                        if (gets * lum(b.glow) < 1e-9f) continue;
+                        if (cast(s, p + n * 1e-3f, to_ * .9999f, MET).t < 1) continue;
+                        to[i] = to[i] + b.glow * (gets * s.exposure);
+                    }
+                }
+            }
+        } });
+        for (auto& c : crew) c.join(); return to;
+    };
+    vector<V> worstOurs, worstTrue; double worstOf = -1;
+    // How far that is from it: all in all, and of tiles of 8 x 8 the ones that are much too bright. (In a denoiser's mean lone dots are gone, and patches stay.)
+    auto patches = [&](u32 k, const vector<V>& gleam) {
+        vector<V> t = mirrored(); double a = 0, b = 0, m = 0; u32 n = 0, many = 0, all = 0; vector<double> ta, tb;
+        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; q += lum(gleam[i]); w += lum(t[i]); } if (in) { ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
+        double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } m = std::max(m, off / mean); }
+        printf("k %u at %.1f: ratio %.3f, patches %u of %u with %.3f of the light, worst %.1f\n", k, s.eye.x, a / std::max(b, 1e-12), many, all, over / std::max(mean * n, 1e-12), m);
+        if (over > worstOf) { worstOf = over; worstOurs = gleam; worstTrue = t; }
+    };
+
     doing = "light";
     // Ours.
     u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
@@ -470,11 +540,12 @@ int main(int argc, char** argv)
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
     for (u32 k = 0; k < warm + frames; k++)
     {
-        tick++; bool moved = shake(); frame(tick, moved || k == 0);
+        tick++; flying = k > 0 && k <= num("flies"); if (flying) { s.eye.x += float(atof(keys["by"].c_str())); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
         timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
+        if (which == "neon" && k >= 8 && k % 2 == 0) patches(k, gleam);
         if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
         if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
         if (k < warm) continue;
@@ -520,6 +591,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         printf("reference: %u frames %.1f s\n", many, (GetTickCount64() - t0) / 1000.0);
     }
     string tag = which + "-" + (keys.count("name") ? keys["name"] : string("ours"));
+    if (worstOf >= 0) { save(tag + "-patches", worstOurs, .35f); save(tag + "-true", worstTrue, .35f); }
     save(tag, pictureOf(sumLit, sumGleam), 1); save(tag + "-one", pictureOf(lit, gleam), 1); save(tag + "-light", sumLit, .35f); save(tag + "-gleam", sumGleam, .35f);
 
     // How they compare: all of it, each thing, each part of 8 x 6.
