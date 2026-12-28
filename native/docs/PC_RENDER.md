@@ -148,6 +148,7 @@ six frames after the last one went (frames that count, see below). It is card me
   64 KiB. What was named within its bytes was this buffer, before the engine said so, or is gone: no two things lie at one address. The engine writes a
   buffer's views before it says that it made it; a view nobody has said anything about for 0.2 ms shows the title's memory until then
   (`Views::settle`), and when a buffer takes the place the views written before are written again (`Views::moved`).
+  A neighbour's in the same 64 KiB are when that one is announced.
 * Until 12-23 the whole piece stayed shown for good: after a few changes of the lighting's settings its work buffers lay behind the bus, or partly nowhere,
   and the picture was blurred, dark, and took up to five times as long. The log's `space:` line counts what is named and which buffers lie with
   others; `LARP_PC_RENDER_SPACE=1` writes down each (`vtest\named_memory.py` reads that).

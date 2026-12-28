@@ -2087,6 +2087,7 @@ mod whole;
 mod tests {
     use super::*;
     use crate::render::testgpu::Gpu;
+    use crate::render::testpaper::Paper;
 
     const NOTHING: Says = Says::Constant { address: 0, size: 0 };
 
@@ -2462,6 +2463,45 @@ mod tests {
             assert_eq!(read, all[first as usize..][..6], "from number {first} on");
         }
         assert_eq!((v.counts.between.load(Relaxed), gpu.complaints()), (0, Vec::new()));
+    }
+
+    /// Two buffers in one 64 KiB, and views of the second that show the title's memory because nobody has said yet that it is there. The first one takes
+    /// the memory along: when the second is announced its views follow. (They stayed where they were, and the card had it twice.)
+    #[test]
+    fn a_view_follows_its_buffer_that_a_neighbour_was_announced_before() {
+        let paper = Paper::new();
+        let piece = pieces::new(1 << 20, 0).expect("a piece") as u64;
+        let space = Arc::new(Space::new(&paper.device).expect("space"));
+        let textures = Arc::new(Textures::new(&paper.device).expect("textures"));
+        let tables = Arc::new(Mapped::new(&paper.device, WORDS + 65536).expect("tables"));
+        let v = Views::new(&paper.device, space.clone(), textures, tables, Files::new(&paper.device).expect("the books")).expect("views");
+        let memory = vec![0u64; 4 * TITLE as usize];
+        let heap = memory.as_ptr() as u64;
+        let device = Writer::new(v.clone(), (&raw const heap) as usize);
+        let (a, b) = (piece + 256, piece + 4096);
+        for (slot, address) in [(100, a), (101, b)] {
+            let mut desc = [0u32; 16];
+            (desc[0], desc[1], desc[2], desc[4], desc[6], desc[8]) = (39, 1, 0x1688, 0, 16, 1);
+            (desc[10], desc[11]) = (address as u32, (address >> 32) as u32);
+            device.placed(heap + 32 * u64::from(slot), false, &[1; 14], &desc);
+            // SAFETY: a record in memory of this test's.
+            unsafe { v.record(slot, heap + 32 * u64::from(slot)) };
+        }
+        std::thread::sleep(2 * ANNOUNCED);
+        v.settle();
+        assert_eq!([(100, a), (101, b)].map(|(slot, at)| (space.is_shown(at), v.va(slot) == space.va(at))), [(true, true); 2]);
+        // (As `Buffers::created` does it.)
+        for (slot, at) in [(100, a), (101, b)] {
+            if space.hold(at, 1024).expect("memory") {
+                v.moved(at, 1024);
+            }
+            assert_eq!((space.is_shown(at), v.va(slot) == space.va(at)), (false, true), "slot {slot}");
+        }
+        // Nobody has anything of such a place when it is dealt out again.
+        space.let_go(a, 1024);
+        space.let_go(b, 1024);
+        (0..10).for_each(|_| space.frame());
+        assert_eq!(space.hold(b, 1024), Ok(false));
     }
 
     /// The engine writes a buffer's views before it says that it made it. When it takes its time they show the title's memory until then.

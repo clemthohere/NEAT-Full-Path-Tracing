@@ -35,7 +35,7 @@
 //! and a window's beginning is no multiple of 12. So the windows can begin one or two granules earlier as well ([`Space::on_twelve`]): a
 //! granule is 4 bytes more than a multiple of 12, and one of the three fits.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -181,6 +181,8 @@ struct Backing {
     held: HashMap<u64, u32>,
     /// How many need the title's own memory in each granule that somebody needs it in ([`Wants`]).
     meant: HashMap<u64, Meant>,
+    /// Granules with memory of the card's where the title's own was shown before: views from that time may still name that.
+    taken: HashSet<u64>,
     leaving: Leaving,
 }
 
@@ -497,6 +499,7 @@ impl Space {
                 places: HashMap::new(),
                 held: HashMap::new(),
                 meant: HashMap::new(),
+                taken: HashSet::new(),
                 leaving: Leaving::default(),
             }),
             mapper: Mapper::new(device)?,
@@ -1067,7 +1070,7 @@ impl Space {
 
     /// A buffer lies in the bytes from now on that only the card uses, and the processor where the engine says so: memory stands behind them until it
     /// is let go. `Ok(true)`: some of them were the title's own memory shown in place, and are the card's now, elsewhere: whatever names them by the
-    /// card's address has to be told.
+    /// card's address has to be told. (Also when they became that with a neighbour in the same 64 KiB, of whose bytes alone was told then.)
     pub(crate) fn hold(&self, address: u64, len: u64) -> Result<bool, String> {
         let mut b = self.lock();
         let shown = Self::holds(address, len) && len <= STEP && Self::touched(address, len).any(|(g, _)| self.shown_at(g) != 0);
@@ -1109,7 +1112,7 @@ impl Space {
             Self::one_more(&mut b, g);
             self.needed(&b, g);
         }
-        Ok(shown && !needed)
+        Ok(Self::touched(address, len).any(|(g, _)| b.taken.contains(&g)))
     }
 
     /// The buffer that lay there is gone.
@@ -1158,6 +1161,7 @@ impl Space {
                 // Its old place in the window still shows the tile until the address is used again: nothing reads there.
                 self.set_granule(g, 0);
                 self.set_also_before(g, false);
+                b.taken.remove(&g);
                 b.free.insert(tile);
                 if let Some(second) = &mut b.second {
                     if let Some(p) = self.part(g / PER) {
@@ -1352,6 +1356,7 @@ impl Space {
                 // SAFETY: memory of ours that nobody else has yet.
                 files::copied(g * GRANULE, unsafe { std::slice::from_raw_parts_mut(cpu as *mut u8, GRANULE as usize) });
                 self.counts.instead.fetch_add(1, Relaxed);
+                b.taken.insert(g);
             }
             self.set_granule(g, cpu);
             self.part_of(g / PER).shown_at[(g % PER) as usize].store(0, Release);
@@ -2362,7 +2367,8 @@ mod tests {
         assert!(card_reads(at(2), GRANULE) == first && card_reads(at(3), GRANULE) == second);
         // (A list on its way reads on where it was told to.)
         assert!(gpu.read_buffer(&before.0, before.1, GRANULE) == first);
-        assert_eq!((space.hold(at(3) + 8, 16), space.show(at(3), 8, Wants::Always("a test"))), (Ok(false), Ok(false)), "from now on it stays there");
+        // (Views of one beside it may be from before that, too.)
+        assert_eq!((space.hold(at(3) + 8, 16), space.show(at(3), 8, Wants::Always("a test"))), (Ok(true), Ok(false)), "from now on it stays there");
 
         // Where a buffer lies that both use, one of the card's that reaches into the same 64 KiB is the title's memory too, and all of it.
         assert_eq!(space.show(at(9) + 40, 64, Wants::Buffer), Ok(true));
