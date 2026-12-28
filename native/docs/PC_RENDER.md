@@ -363,7 +363,8 @@ Of a thing a picture of which is none that way, the colour is taken from what th
 materials ("things whose pictures are none, since the last time").
 What the camera does not show has no list of pictures at all: its place in the record is 0, and what was read there was anything. People behind the camera were
 white dolls in every window for it. Their mask, or the picture of their skin, is that one picture in the record, and the palette and its rows are known without
-the list (`person` of `colour.hlsli`); all else without a list goes by that picture at once. The log has one of each sort with what stands in its record
+the list (`person` of `colour.hlsli`). Which cloths they wear stands in the record as well (its word 56, where they lie in the table of cloths): without it all of them
+wore the first one of the table, which is white. All else without a list goes by that picture at once. The log has one of each sort with what stands in its record
 ("things without a list of pictures").
 
 **What light in the haze is bounded by.** One way of light a cell of the haze gets may bring eight times the picture's usual light and no more, or rare bright
@@ -1321,8 +1322,9 @@ What it shares with the normal way it can't show a fault of. That is:
 - **Glass on the way of light**: what it leaves (`panes`), and which panes throw the sun and how much (`suns.hlsli`).
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
   of a lamp is in its way, or as far as the title has it for that lamp where that is more (`gapOf`: the half float at 104 of its record, where its own rays end).
-  Lit advertisements need it: their lamp stands in the middle of a box that is taller than 35 cm, and with one length for all lamps the box kept its light in. The
-  log says it with what light meets (`gap`). Its own glass is met besides where it glows. Shadows are those of `clearToLamp` and `seesLamp`.
+  A lit advertisement shines by a lamp that stands some 70 cm behind its whole panel and has no shadow in the engine: such a one gives its light from the pane on. What
+  glows itself and turns its back to the lamp, where at least a third of its light goes, is looked for once a frame (`lentTo`); all before it, along the lamp's axis, lets
+  its light through, and nothing else does. The log says it with what light meets (`gap`). Shadows are those of `clearToLamp` and `seesLamp`.
 - **The sky and the air**: the title's two pictures of the sky, less light below the horizon, clouds before the sun as `cloudAt` has them, and air only on the
   first stretch of what is mirrored (`hazed`).
 - **What mirrors take from the last picture** (`shownThen`), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of

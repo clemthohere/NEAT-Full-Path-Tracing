@@ -103,7 +103,7 @@ void lampsIn(float3 p, float3 view, float g, out float3 all_, out float3 blocked
         away = length(way);
     }
     uint own = lampHaze(pick);
-    float gap = (own & 0x800000u) ? CAR_GAP : gapOf(pick);
+    float gap = (own & 0x800000u) ? CAR_GAP : gapOf(pick, way / max(away, 1e-4));
     if (away <= gap + 0.01 || clear(p, way / away, away - gap)) return;
     // Has it a shadow of its own there, the title has taken that part already.
     float takes = float(own >> 24) / 255.0;

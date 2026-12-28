@@ -327,10 +327,17 @@ fn bare(rows: &[u32]) -> Vec<String> {
     let one = |r: &[u32]| {
         let kinds = (r[14] & 255, r[14] >> 8 & 255);
         let colour = [0, 8, 16].map(|by| (r[15] >> by & 255) as f32 / 255.0);
+        if r[1] & 7 != 1 {
+            return format!(
+                "{} times material {} (family {}, {:#x}): picture {:#x} of kind {}, palette {:#x} of kind {}, 4 {:#x}, 24 {:#x}, 56 {:#x}, 68 {:08x?}, 88 {:#x}, 100 {:#x}, 104 {:#x}; \
+                 colour {colour:.2?}",
+                r[0], r[1] >> 22, r[1] & 7, r[1], r[2], kinds.0, r[3], kinds.1, r[4], r[5], r[13], &r[8..12], r[6], r[7], r[12]
+            );
+        }
         format!(
             "{} times material {} (family {}, {:#x}): picture {:#x} of kind {}, palette {:#x} of kind {}, 56 {:#x}, 92 {:#x}, 96 {:#x}, 108 {:#x}, 112 {:#x}; instance {:#x}, said {:#x}, \
-             rows {:#x} of {}, cloths {:#x}; colour {colour:.2?}",
-            r[0], r[1] >> 22, r[1] & 7, r[1], r[2], kinds.0, r[3], kinds.1, r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], f32::from_bits(r[12]), r[13]
+             rows {:#x}, cloth {:#x} by {:#x}; colour {colour:.2?}",
+            r[0], r[1] >> 22, r[1] & 7, r[1], r[2], kinds.0, r[3], kinds.1, r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13]
         )
     };
     rows.chunks_exact(16).filter(|r| r[0] != 0).map(one).collect()
