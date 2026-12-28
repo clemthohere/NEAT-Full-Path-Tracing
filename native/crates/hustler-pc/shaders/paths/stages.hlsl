@@ -1192,10 +1192,11 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             else
             {
                 Lobe lobe_ = lobeOf(by);
-                float dense = 0.0;
+                float there = 0.0; // how likely the ways to spots were to go there, all of them
                 [branch] if (shown > 0.0)
                 {
-                    float mirrors_ = (1.0 - shown) * lobeChance(lobe_, d), all1 = mirrors_ + shownMet(s.from, d, which, dense);
+                    there = shownMet(s.from, d, which);
+                    float mirrors_ = (1.0 - shown) * lobeChance(lobe_, d), all1 = mirrors_ + there;
                     if (all1 > 0.0) { own = saturate(mirrors_ / all1); its_ = own / (1.0 - shown); }
                     [branch] if (which < TILE_SHOWN)
                     {
@@ -1221,10 +1222,19 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                     uint way_ = packNormal(d);
                     shared_.x |= ((way_ >> 4) & 4095u) | (way_ >> 20) << 12;
                     shared_.y = all(isfinite(light_)) ? pack9(light_ * gCam.exposure) : 0u;
-                    shared_.z = f32tof16(min(dist, 60000.0)) | (which < TILE_SHOWN ? uint(clamp((log2(max(dense, 1e-3)) + 4.0) * 1900.0, 0.0, 65535.0)) << 16 : 0u);
-                    if (which < TILE_SHOWN) shared_.w |= shownWhich(gsShown[which]) << 16 | GLITTER_SPOT;
-                    // (Whether what it met is that spot, or one the tile did not ask for: "glints".)
-                    if (its != NO_SPOT && (which == TILE_SHOWN || shownWhich(gsShown[which]) == shownWhich(its))) shared_.w |= shownWhich(its) << 16 | GLITTER_MET;
+                    // It is known by the spot that it met, if the tile asks for that, and else by the one that ways there were for the most likely. (Always by the latter,
+                    // what stands before each other changed its name as often as the tile asked for the one more than for the other: "glints" kept the light of a name for
+                    // the frames in which the ways brought it as nobody's. The red hand of a signal, whose face and sides are three spots, was twice as bright in wet ground.)
+                    uint of_ = its == NO_SPOT ? TILE_SHOWN : shownPlace(its);
+                    bool met_ = of_ < TILE_SHOWN || (its != NO_SPOT && which == TILE_SHOWN);
+                    if (of_ == TILE_SHOWN) of_ = which;
+                    shared_.z = f32tof16(min(dist, 60000.0));
+                    if (there > 0.0 && of_ < TILE_SHOWN)
+                    {
+                        shared_.z |= uint(clamp((log2(there / shownChance(gsShown[of_])) + 4.0) * 1900.0, 0.0, 65535.0)) << 16;
+                        shared_.w |= shownWhich(gsShown[of_]) << 16 | GLITTER_SPOT;
+                    }
+                    if (met_) shared_.w |= shownWhich(its) << 16 | GLITTER_MET;
                 }
             }
         }
@@ -2569,16 +2579,19 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
 // far neon tube counted for as much as one that sent every fifth: and when that lone way met it, it stood for all the others that never went, a thousand times the
 // light, for seconds. A drive at night had magenta patches as wide as a lane from a tube three pixels wide. By ways, each brings no more than the tube has where
 // it is seen, and both sums stay without bias, for how many go there is settled before they do.
+// And what it knows is how bright the spot is on the mean, all over the ellipsoid it is seen as, and not how much light of it there is on the ground: down a street a
+// tile is ten metres long, its near end lies right below a sign and the far end is where that is mirrored, with a tenth of the light. The mean of the two made each
+// sign up to twice as bright in the road as it is.
 #define FLUX_SURE 12.0 // from so many ways on what they found is believed: less is left to the mirror's own ("glitter")
 #define FLUX_LONG 12.0 // and half of this frame's count for as much as so many frames before
 #define FLUX_LEAST 0.5 // how much wider a mirror blurs than the spot is, squared: one that shows what is on the sign, a puddle, finds that itself
 #define FLUX_SPREAD 0.3 // how much of the kernel that takes over the last frame's is one tile wider: the ways of the tiles around count too
-groupshared float4 gsFlux[9u * TILE_SHOWN]; // of nine tiles of the last frame, for each spot of this one: the light, from how many ways that is known
+groupshared float4 gsFlux[9u * TILE_SHOWN]; // of nine tiles of the last frame, for each spot of this one: how bright it is, from how many ways that is known
 groupshared float2 gsFluxFrom;              // where the middle of this tile was, in tiles from the middle of the first of those nine; below 0: nowhere
 groupshared int2 gsFluxFirst;
 groupshared float gsFluxAs;                 // by how much more light is exposed now
 groupshared uint gsFluxMet[TILE_SHOWN];     // when a ray met the spot last
-groupshared float3 gsGave[64];              // what each pixel's way brought,
+groupshared float3 gsGave[64];              // how bright each pixel's way found
 groupshared uint gsGaveFrom[64];            // from which spot (one more than its place, 0: none), and from bit 16 on 1 for each spot above the pixel's ground
 // (The number of ways in 8 bits, up to a thousand, rounded up or down by chance: always the same way it would stand still far from where it belongs.)
 float fluxWays(uint v) { return v ? exp2((float(v) - 96.0) / 16.0) : 0.0; }
@@ -2653,6 +2666,7 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
     float2 at = gsFluxFrom + (float2(in_) - 3.5) / 8.0;
     float3 sum = 0.0, brought = unpack9(own.y);
     float a2 = lobe.alpha * lobe.alpha;
+    float met_ = 1.0;
     uint above = 0u, from = 0u, lit = 0u, met = own.w & GLITTER_MET ? (own.w >> 16) & (SPOTS - 1u) : 0xffffffffu;
     [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
     {
@@ -2665,7 +2679,7 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
         // How large it is seen. (A way that met it past the edge of its ellipsoid counts as if a quarter as many went there: no more dots.)
         float wide = min(6.28318530718 * ballCone(v2) * k2 * sqrt(k2) / (s.i.x * s.i.y * s.i.z), 6.28318530718);
         above |= 1u << i;
-        if (shownWhich(gsShown[i]) == met) { from = i + 1u; chance = max(chance, 0.25 * asks / wide); }
+        if (shownWhich(gsShown[i]) == met) { from = i + 1u; chance = max(chance, 0.25 * asks / wide); met_ = wide; }
         if (!(gsFluxFrom.x >= 0.0) || a2 < FLUX_LEAST * INV_PI * wide) continue;
         float4 flux = fluxHere(i, at);
         if (!(flux.w >= FLUX_SURE)) continue;
@@ -2675,9 +2689,9 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
         if (!(dot(l, lobe.s.n) > 0.0)) continue;
         float wider = a2 + 0.125 * min(wide * INV_PI, 1.0), c = dot(lobe.s.n, normalize(l + lobe.s.back)), e = c * c * (wider - 1.0) + 1.0;
         float sends = INV_PI * wider / max(e * e, 1e-12) * 0.5 / (lobe.s.nv + sqrt(wider + (1.0 - wider) * lobe.s.nv * lobe.s.nv));
-        sum += flux.rgb * (min(sends, 1.0 / wide) * shadowing(lobe.s, l));
+        sum += flux.rgb * (min(sends * wide, 1.0) * shadowing(lobe.s, l));
     }
-    gsGave[lane] = from && chance > 0.0 ? brought / chance : 0.0;
+    gsGave[lane] = from && chance > 0.0 ? brought / (chance * met_) : 0.0;
     gsGaveFrom[lane] = own.w & GLITTER_IS ? above << 16 | from : 0u; // (who had no way tells nothing)
     mine.lowLit = (lit & uint4(1u, 2u, 4u, 8u)) != 0u; mine.highLit = (lit & uint4(16u, 32u, 64u, 128u)) != 0u;
     return all(isfinite(sum)) ? sum : 0.0;

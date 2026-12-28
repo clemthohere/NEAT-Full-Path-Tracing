@@ -517,13 +517,12 @@ float shownIn(uint hint, float3 from, Lobe b)
     }
     return spotShare(hint, sum * PI);
 }
-// For who takes in what such a way found: how likely one to a spot was to go there, which of them that would have been (TILE_SHOWN: none), and how likely one to that
-// very spot was ("dense"). That has the ways to all others that go there too: the pieces of a neon sign lie before each other, and with its own piece's ways alone
-// each way counted for up to as many times too much as there are pieces.
-float shownMet(float3 from, float3 d, out uint which, out float dense)
+// For who takes in what such a way found: how likely one to a spot was to go there, whichever it was for, and for which of them that is the most likely
+// (TILE_SHOWN: none).
+float shownMet(float3 from, float3 d, out uint which)
 {
     float chance = 0.0, most = 0.0;
-    which = TILE_SHOWN; dense = 0.0;
+    which = TILE_SHOWN;
     [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
     {
         float c = shownChance(gsShown[i]);
@@ -531,13 +530,19 @@ float shownMet(float3 from, float3 d, out uint which, out float dense)
         Spot s = shownSpot(i, from);
         float3 v = ballOf(s, s.to);
         if (!(dot(v, v) > SPOT_OUT)) continue;
-        float its = spotChance(s, v, d);
-        if (!isfinite(its)) continue;
-        chance += c * its;
-        if (c * its > most) { most = c * its; which = i; dense = c; }
+        c *= spotChance(s, v, d);
+        if (!isfinite(c)) continue;
+        chance += c;
+        if (c > most) { most = c; which = i; }
     }
-    if (dense > 0.0) dense = chance / dense;
     return chance;
+}
+// Which of those the tile asks for this spot is (TILE_SHOWN: none).
+uint shownPlace(uint spot)
+{
+    uint place = TILE_SHOWN;
+    [unroll] for (uint i = 0u; i < TILE_SHOWN; i++) if (shownChance(gsShown[i]) > 0.0 && shownWhich(gsShown[i]) == shownWhich(spot)) place = i;
+    return place;
 }
 // What it may bring on top of the bound the mirror's own have, for it goes where that much light is known to be. "own": how much of the way is theirs.
 float shownSpare(uint i, float3 from, Lobe b, float own)
