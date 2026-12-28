@@ -1,4 +1,4 @@
-street | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
+street | name=ref truth=1 w=80 h=45 frames=40
+night | name=ref truth=1 w=80 h=45 frames=40
+room | name=ref truth=1 w=80 h=45 frames=40
+room | name=ref truth=2 w=160 h=88 frames=40
