@@ -1141,6 +1141,11 @@ came from, and a cache of light by place.
   Leaves that a ray meets go by the same rules (`meet`, `onward`): they took all of the sun on their front and a third of it through, where those that are seen take two
   fifths and nearly three times as much, so trees in windows and paint were lit another way than the trees themselves. How thin they are is not known there: the mean of
   the plants in the picture stands for it (`OFF_LEAVES`, `leaves_thin` in the log).
+  *Curtains, lampshades and awnings that a ray meets* let light through as well (`sheetOf`): to the rays they were walls, so a room with its curtains drawn got nothing from the
+  day behind them, while the curtain itself glowed in the picture. Only the picture says how thin a thing is, so one pixel of 64 that shows such a thing near looks up which
+  of the rays' things it is and keeps that by its material and its picture (`sheetSeen`, `OFF_SHEETS`, `sheets` in the log); one that was never seen near stays a wall. What
+  shines on its other side is what the light cache has there: a cell of its own, that faces the other way and whose rays start behind the folds (`behindThin`, `cellsAim`).
+  If the thing lies on a wall that cell stays empty (`buried`). Its front gives back less of the sun and the lamps, as in the picture. The reference has it too.
 - **People** (`path_through` in a scene, `paths-people.txt`). The engine multiplies light and mirror on them by a drawn rim, so that they stand out: bright lines around faces
   and arms, whatever light there is. While ours runs, its light pass finds noughts in the place of that rim (`edges.rs`: nothing is recompiled, and without path tracing all
   is as it was). Its lamps that light nobody but people are left out too, and those that light all but them light them (`set path_alike off` for the engine's
@@ -1247,7 +1252,10 @@ came from, and a cache of light by place.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
-  or are not known).
+  or are not known). Those programs let what glows go dark where its base is clear only if the material is cut out by that base at all (bit 8 of its first word), and where
+  the base tints the glow it does so in the colour of its palette; without the two, things whose base is clear, or that wear a palette, gave rays no light or another one than
+  the picture shows. The reference goes by the same rules, so it cannot tell such a mistake: `glows` in the log does, which has each of them, and what is as bright as a lamp
+  without any rule, beside what the last picture shows in the same place.
   *Windows with a room behind them* (materials 64, 178, 220 and 288; `rooms.hlsli`) were black for the rays: a shop front in a bus window, or behind the camera, was
   dark. There is no room. The engine's programs send the look on through a box behind the pane, whose size the corners of the pane say, and take what it meets there from
   a picture of a room for all directions, and the room's light from another one like it; ours do now what they do, with the flat people behind the glass, curtains, frames
@@ -1357,6 +1365,7 @@ came from, and a cache of light by place.
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
+  `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.
   What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people alone, for by it a wet door frame
   was near black beside a handrail.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
@@ -1441,8 +1450,8 @@ What it shares with the normal way it can't show a fault of. That is:
   little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
   that a normal map leans under the surface itself bring nothing.
 - **What a surface is behind the first place**: its colour as `albedo` has it, its metal and gloss as `finished` has them, at every place of a way and as smooth as
-  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let light through by the rule of `meet`, and nothing else lets light through but glass. Panes with a room behind them are solid from
-  outside and not there from inside.
+  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves and curtains let light through by the rule of `meet`, and nothing else but glass. Panes with a
+  room behind them are solid from outside and not there from inside.
 - **Glass on the way of light**: what it leaves (`panes`), and which panes throw the sun and how much (`suns.hlsli`).
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
   of a lamp is in its way, or as far as the title has it for that lamp where that is more (`gapOf`: the half float at 104 of its record, where its own rays end).
