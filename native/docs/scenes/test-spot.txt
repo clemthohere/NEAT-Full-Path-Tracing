@@ -44,9 +44,10 @@
 #                               whether the ground and walls show the single pixels that a ray of theirs made bright; off in play, which lets one be
 #                               4 times as bright as those around it, up to 40 metres away; on walls nearer than 8 metres a third as far above them, twice.
 #                               SHARE, 0 to 1: how much of what clusters of them had more those around may get (shaders/rr_decode.hlsl)
-#   set near_mirrors on|off|METRES
-#                               what smooth things mirror from up to 1.5 metres away gets its light from the picture, or stays as the title lights it
-#                               (shaders/rr_decode.hlsl, with_near_light)
+#   set near_mirrors on|full|off|METRES
+#                               what smooth things mirror from up to 1.5 metres away gets its light from the picture, or stays as the title lights it;
+#                               and rims, the mean of what they mirror. full: with as many looks as before version 14
+#                               (shaders/rr_decode.hlsl, with_near_light and along_a_rim)
 #   set calm_mirrors on|walls|below|full|off
 #                               what rough things mirror comes from the rays of the pixels around as well; walls: not on the ground; below: on wet
 #                               ground and varnish by the surface below them; full: with as many looks as before version 14

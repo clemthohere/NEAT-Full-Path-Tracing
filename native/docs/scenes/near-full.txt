@@ -1,0 +1,46 @@
+# What it costs that smooth things mirror what is near as the picture has it, and that rims show the mean of what they mirror (shaders/rr_decode.hlsl,
+# with_near_light and along_a_rim), and whether fewer looks show: as in play and with all the looks of version 13 (`full`) by turns, on a street at noon and at
+# the bathtub's tap, in a still world. Three minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PC_RENDER_TIMES=1  LARP_SCENE_END=quit
+# Read: the time of Ray Reconstruction's decoding in the last five seconds before each "scene:" line that changes something.
+#   -on, -full   to be the same to the eye: leaves, window frames and railings on the street; the tap, the shower's rod and what the tub mirrors
+#   -on-2        as -on: what differs between those two is the denoiser's own noise, and -full may differ from -on as much
+empty on
+player hide
+set path_tracing off
+clock 12:00
+weather sunny
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+freeze on
+wait 10
+shot street-on
+set near_mirrors full
+wait 10
+shot street-full
+set near_mirrors on
+wait 10
+shot street-on-2
+set near_mirrors off
+wait 10
+set near_mirrors on
+freeze off
+go motel -5362.524 3485.619 66.743 -
+camera -5371.75 3484.93 67.41 -30 214 30
+wait 15
+ready 60
+freeze on
+wait 10
+shot tap-on
+set near_mirrors full
+wait 10
+shot tap-full
+set near_mirrors on
+wait 10
+shot tap-on-2
+set near_mirrors off
+wait 10
+set near_mirrors on
+freeze off
