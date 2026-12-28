@@ -168,6 +168,9 @@ fn set_up() -> Result<Option<usize>, String> {
         pipelines: at.made("pipelines")?,
     };
     if let Some(threads) = render::only_compiles() {
+        if let Some(ended) = render::compile_in_another(threads) {
+            return ended.map(|()| None);
+        }
         render::before_card(&places);
         render::card()?;
         return render::compile_everything(&places, threads).map(|()| None);
