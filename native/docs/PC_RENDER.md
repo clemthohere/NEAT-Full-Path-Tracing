@@ -837,10 +837,10 @@ on one or did last frame. A block with no pixel the lamp can light has the word 
 A far red sign came and went while Ray Reconstruction made the picture without path traced light: from frame to frame its rows changed by 25 of 255, and by
 4 without its paint told (`set rr_inputs albedo`). Its letters are a pixel wide there or less, so with each picture's shift another part of them is hit, or none.
 Their light is their own, but the albedo jumped with them, from red paint to the sign's grey body and back, and Ray Reconstruction goes by it. The title keeps
-what glows in the sixth of its pictures of the surfaces, a colour and how strongly. Where that is not 0, `beside_a_glow` in `rr_decode.hlsl` tells of the surface
-beside it: the albedo, the normal, the roughness and what it mirrors, from those of the 24 pixels around that do not glow, first of all those as far away. It does
-so by as much as the pixel is brighter than its paint would be in the light around it, so by day the paint counts again, and not in the middle of something
-wide that glows. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films both by turns.
+what glows in the sixth of its pictures of the surfaces, a colour and how strongly, where the kind of surface (the albedo's alpha) is 4; other kinds have their sheen
+or a second normal there. For those `beside_a_glow` in `rr_decode.hlsl` tells of the surface beside it: the albedo, the normal, the roughness and what it mirrors,
+from those of the 24 pixels around that do not glow, first of all the nearest and those as far away. It does so where the pixel is brighter than its paint would be
+in the light around it, so by day the paint counts again, and not in the middle of something wide that glows. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films both by turns.
 
 ### Hair's noise for Ray Reconstruction
 

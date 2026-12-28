@@ -74,7 +74,8 @@ Texture3D<float4> haze_in : register(t14);
 Texture2D<float4> mirrored_in : register(t15);
 // What the title sends those rays by: the normal of what mirrors at each pixel and in alpha how rough it is (mirrors_at).
 Texture2D<float4> films_in : register(t16);
-// What glows by itself, the sixth of the title's pictures of the surfaces: its colour and in alpha how strongly, 0 where nothing does (beside_a_glow).
+// The sixth of the title's pictures of the surfaces. Of a glowing one it is the light's colour and in alpha how strong it is; of other kinds it is something
+// else, as the sheen of cloth or a second normal (beside_a_glow).
 Texture2D<float4> glow_in : register(t17);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
@@ -952,11 +953,11 @@ Block kept_block(int2 block, bool large)
 // The letters of a lit sign and the wires of a lamp are a pixel wide from afar, or less: each picture is shifted by a part of a pixel, and has one part of them or
 // another or none. Their light is their own whatever their paint is; but where Ray Reconstruction was told of red paint in one picture and of the sign's
 // grey body in the next, it let the letters come and go as fast. So of what glows it is told the surface beside it, that of those around which do not glow
-// themselves, and of these rather the ones as far away: the same in every picture. As much so as the pixel is brighter than its own paint would be in the light
-// around it; and what is wide enough to have only its own kind around it stays as it is.
+// themselves, first of all the nearest and those as far away: the same in every picture. Wholly so where half of the pixel's light or more is not what its own
+// paint would give back of the light around it; and what is wide enough to have only its own kind around it stays as it is.
+#define GLOW_KIND 4u      // the G-buffer's word for what a glowing surface is made of
 #define GLOW_LEAST 0.002
-#define GLOW_NEAR 0.05    // as far away as the pixel, to such a part
-#define GLOW_ELSE 0.1     // what the others count
+#define GLOW_NEAR 0.01    // a pixel so much farther away than the glowing one, or nearer, as a part of the way, counts half
 #define GLOW_BESIDE 3.0   // so many around speak for the surface
 struct Beside
 {
@@ -970,7 +971,7 @@ struct Beside
 bool glows(int2 q)
 {
     float4 g = glow_in.Load(int3(q, 0));
-    return g.a * most_of(g.rgb) > GLOW_LEAST;
+    return (uint(albedo_in.Load(int3(q, 0)).a * 255.0 + 0.5) & 31u) == GLOW_KIND && g.a * most_of(g.rgb) > GLOW_LEAST;
 }
 
 Beside beside_a_glow(int2 at, float z)
@@ -986,7 +987,7 @@ Beside beside_a_glow(int2 at, float z)
             {
                 float3 a = albedo_in.Load(int3(q, 0)).rgb, s = specular_in.Load(int3(q, 0)).rgb;
                 float zq = linear_depth(depth_in.Load(int3(q, 0)));
-                float w = abs(zq - z) < GLOW_NEAR * z ? 1.0 : GLOW_ELSE;
+                float r = float(x * x + y * y), off = (zq - z) / max(GLOW_NEAR * z, 1e-3), w = 1.0 / (r * r * (1.0 + off * off));
                 many += 1.0;
                 weights += w;
                 [branch] if (zq > 0.0)
@@ -1008,9 +1009,9 @@ Beside beside_a_glow(int2 at, float z)
     [branch] if (many > 0.0)
     {
         float seen = most_of(light_at(at)), painted = solid > 0.0 ? light / solid * gives_back(at) : 0.0;
-        b.share = saturate(many / GLOW_BESIDE) * saturate(1.0 - painted / max(seen, 1e-6));
+        b.share = saturate(many / GLOW_BESIDE) * saturate(2.0 - 2.0 * painted / max(seen, 1e-6));
         b.albedo /= weights;
-        b.f0 /= max(solid, 1e-3);
+        b.f0 /= max(solid, 1e-12);
         b.rough = solid > 0.0 ? b.rough / solid : 1.0;
     }
     return b;
