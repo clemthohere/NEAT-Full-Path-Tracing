@@ -920,7 +920,9 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
     uint unused, at;
     world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
-    float often = min(float(budget) / max(float(world.Load(OFF_CACHE + 12u)), 1.0), 1.0);
+    // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
+    // and what that leaves is time.)
+    float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(float(budget) / asked_, 1.0);
     // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
     uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
     if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
