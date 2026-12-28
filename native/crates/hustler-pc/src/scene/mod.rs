@@ -9,7 +9,7 @@
 //! The pieces: `natives.rs` (the title's script natives and the tick they run
 //! on), `world.rs` (what a scene asks of the world), `hold.rs` (the world held
 //! still), `go.rs` (one `go`), `camera.rs` (a camera that stands where the
-//! scene says), `things.rs` (what the title makes there, and when).
+//! scene says), `things.rs` (what the title makes there, and when), `models.rs` (what it knows of a model, and since when).
 //!
 //! A shot is asked for here on the script tick and taken from a frame the window shows a little later
 //! ([`crate::render::pictures`]), at full size; the scene waits for the file before its next step, so a
@@ -25,6 +25,8 @@
 //! scene's holds.
 //!
 //! `LARP_SCENE_THINGS=<metres>` also writes to the log what the title makes and gives up within so many metres of the scene's place (`things.rs`).
+//! `LARP_SCENE_THINGS_MODEL=<number>[,...]` besides says since when the title knows these models and has their files, and `LARP_SCENE_THINGS_ASK=1` asks for
+//! them from the first frame on (`models.rs`).
 //!
 //! `LARP_SCENE_PACE=<frames a second>` lets the title have no more frames than that, from its start on: what it gives up after so many frames, and
 //! not after so much time, it gives up as late as on a console with 30.
@@ -39,6 +41,7 @@
 mod camera;
 mod go;
 mod hold;
+mod models;
 mod natives;
 mod things;
 mod world;
@@ -51,6 +54,7 @@ use std::time::Duration;
 use camera::Pose;
 use go::{CAMERA_M, Go, Height, Stop};
 use hold::Hold;
+use models::Models;
 use things::{Process, Things};
 use world::{World, camera_away};
 
@@ -858,6 +862,17 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 /// What `LARP_SCENE_THINGS` asks for: the image's base, the parts of it the title writes to, and how many metres.
 static WATCH: std::sync::OnceLock<(usize, Vec<(usize, usize)>, f32)> = std::sync::OnceLock::new();
 static THINGS: Mutex<Option<Things<Process>>> = Mutex::new(None);
+/// The models `LARP_SCENE_THINGS_MODEL` names.
+static MODELS: Mutex<Option<Models>> = Mutex::new(None);
+
+impl models::Title for &dyn World {
+    fn there(&self, model: u64) -> Option<bool> {
+        self.model_there(model)
+    }
+    fn ask_for(&self, model: u64) {
+        self.ask_for_model(model);
+    }
+}
 
 /// One frame of the watch on the title's things ([`things`]).
 fn watch(frame: u32, scene: &mut Scene, world: &dyn World) {
@@ -867,6 +882,11 @@ fn watch(frame: u32, scene: &mut Scene, world: &dyn World) {
     let player = world.coords(world.player());
     let at = scene.place.as_ref().map_or(player, |to| [to.x, to.y, if let Height::Feet(z) = to.z { z } else { player[2] }]);
     let tell = |lines: Vec<String>| lines.iter().for_each(|line| tracing::info!("things: {line}, {}", stamp(frame)));
+    if let Ok(mut models) = MODELS.try_lock()
+        && let Some(models) = models.as_mut()
+    {
+        tell(models.tick(&Process, frame, &world, scene.list.is_some()));
+    }
     tell(things.tick(frame, at, world.room(at)));
     if let Some(shot) = scene.list.take() {
         tracing::info!("things: shot {shot}, within {metres} m of {at:.2?}, {}", stamp(frame));
@@ -979,6 +999,12 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
     if let Some(metres) = std::env::var("LARP_SCENE_THINGS").ok().and_then(|v| v.trim().parse::<f32>().ok()).filter(|&m| m > 0.0) {
         let _ = WATCH.set((base, written(info), metres));
         tracing::info!("scene: what the title makes within {metres} m of each place is told (LARP_SCENE_THINGS)");
+        let models = models::numbers(&std::env::var("LARP_SCENE_THINGS_MODEL").unwrap_or_default());
+        if !models.is_empty() {
+            let ask = std::env::var("LARP_SCENE_THINGS_ASK").is_ok_and(|v| v.trim() == "1");
+            tracing::info!("scene: {} model(s) are watched{} (LARP_SCENE_THINGS_MODEL)", models.len(), if ask { " and asked for from the start" } else { "" });
+            *MODELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Models::new(base, &models, ask));
+        }
     }
     if let Some(frame) = std::env::var("LARP_SCENE_PACE").ok().as_deref().and_then(frame_time) {
         let _ = PACE.set(frame);

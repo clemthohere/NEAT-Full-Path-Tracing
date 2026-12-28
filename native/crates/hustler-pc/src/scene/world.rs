@@ -95,6 +95,12 @@ pub(super) trait World {
     fn held(&self, _thing: u64) -> Option<Held> {
         None
     }
+    /// The file of a model that the title describes is in memory.
+    fn model_there(&self, _model: u64) -> Option<bool> {
+        None
+    }
+    /// Asks the title for a model's file, as its scripts do: it stays until the script that runs in this tick ends.
+    fn ask_for_model(&self, _model: u64) {}
 }
 
 /// How far the picture's camera is from the player, in metres.
@@ -242,6 +248,14 @@ impl World for Natives<'_> {
         let name = self.name_of(thing)?;
         let of = |native| if self.has(native) { self.call(native, &mut cells(&name), 2, 1).0[0] as u32 } else { 0 };
         Some(Held { population: of(Native::GetEntityPopulationType), script: of(Native::GetEntityScript) })
+    }
+    fn model_there(&self, model: u64) -> Option<bool> {
+        self.has(Native::HasModelLoaded).then(|| self.call(Native::HasModelLoaded, &mut cells(&[model]), 1, 1).0[0] & 0xFF != 0)
+    }
+    fn ask_for_model(&self, model: u64) {
+        if self.has(Native::RequestModel) {
+            self.call(Native::RequestModel, &mut cells(&[model]), 1, 0);
+        }
     }
 }
 

@@ -2,6 +2,8 @@
 #   LARP_SCENE_THINGS=14  LARP_RESOLUTION=1920x1080  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit   and what is tried, LARP_SCENE_PACE=30 for one
 # `python tools/things.py LOG LOG ... --model <the nightstand's, from things.txt>` tells the starts that lack it. It is missing in some three of ten, so twelve
 # starts with none missing (one chance in seventy that it is luck) say that the change does it.
+# It is model e9c79b993e7111f0. LARP_SCENE_THINGS_MODEL=e9c79b993e7111f0 says since when the title knows it and has its file; with LARP_SCENE_THINGS_ASK=1
+# beside it the title is asked for it from the first frame on: none missing then says that the model comes too late in the bad starts.
 empty on
 clock 12:00
 weather sunny
