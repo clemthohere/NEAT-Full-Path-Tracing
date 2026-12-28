@@ -306,11 +306,11 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     sun += thrownOn(c.p, c.p + c.n * CELL_OUT, c.n, c.n, world.Load(OFF_SUNS + 4u), 32u);
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
-        float3 came = unpack9(world.Load(foundAt(first + i))) / gCam.exposure;
+        uint2 found = world.Load2(foundAt(first + i));
+        float3 d = unpackNormal(world.Load(rayAt(first + i) + 4u)), came = aired(c.p + c.n * CELL_OUT, d, f16tof32(found.y & 32767u), unpack9(found.x) / gCam.exposure, 0.0);
         float room = 0.0;
         if (hinted)
         {
-            float3 d = unpackNormal(world.Load(rayAt(first + i) + 4u));
             float even = max(dot(d, c.n), 0.0) * INV_PI;
             float chance = lerp(even, hintChance(hinted, d, c.n), CELL_SHARE);
             if (met.share > 0.0)
@@ -1162,6 +1162,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         uint kind = (ray.x >> 23) & 3u;
         float3 d = unpackNormal(ray.y), came = unpack9(found.x) / gCam.exposure;
         float dist = f16tof32(found.y & 32767u);
+        if (!(kind & 1u)) came = aired(s.from, d, dist, came, outdoors); // (what is mirrored has its own: "hazed")
         // (Not from the picture: a lamp's own glass is in that, and the ways of light that
         // the hints are for have it from the lamp.)
         float left = 1.0, room = 0.0, mixed = 0.0;

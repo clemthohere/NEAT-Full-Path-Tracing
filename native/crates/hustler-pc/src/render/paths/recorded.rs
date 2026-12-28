@@ -70,7 +70,7 @@ impl Recorder {
                     self.beside_theirs(list, pipe, &world, own, &[(Records, ONCE)]);
                 }
                 Role::Lights if !std::mem::replace(&mut self.done.lit, true) => {
-                    let steps = [(LampsBegin, ONCE), (LampsMask, [64, 1, 1]), (LampsCopy, [4, 1, 1]), (Sky, [4, 4, 1]), (Clouds, [32, 32, 1]), (SkyFine, [32, 32, 1])];
+                    let steps = [(LampsBegin, ONCE), (LampsMask, [64, 1, 1]), (LampsCopy, [4, 1, 1]), (Sky, [4, 4, 1]), (Clouds, [32, 32, 1]), (SkyFine, [32, 32, 1]), (TheirHaze, [1, 2, 1])];
                     self.beside_theirs(list, pipe, &world, own, &steps);
                 }
                 // (Each time: the tables may move from frame to frame.)

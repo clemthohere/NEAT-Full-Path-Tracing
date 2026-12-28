@@ -111,6 +111,7 @@ programs! {
     Sky "sky" Some(Kit::Lights),
     SkyFine "skyFine" Some(Kit::Lights),
     Clouds "clouds" Some(Kit::Lights),
+    TheirHaze "theirHaze" Some(Kit::TheirHaze),
     PictureA "gbufferFullA" Some(Kit::GatherA),
     PictureB "gbufferFullB" Some(Kit::GatherB),
     PaintA "paintA" Some(Kit::GatherA),

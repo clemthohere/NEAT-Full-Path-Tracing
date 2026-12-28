@@ -1238,15 +1238,19 @@ came from, and a cache of light by place.
 - **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
   than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
   darkens the sky that mirrors see by it, rough ones too, and never the other way: at night the haze is lit by the lamps around, not everywhere. What falls on all
-  else has that picture as it is, for the engine lights its surfaces with it in every weather, and haze sends on nearly all the light it takes. Versions 13 to 15
-  had less of it. With what mirrors see, walls had half the light they should have in rain by day. With a rule of our own instead, for how much comes down through
-  thick haze and from where (alike from all sides, later more from above), the wide glow around the sun was gone: at noon in fog paving had three quarters of its
-  light and was blue, at dawn the shade was too light, and walls in rain, which look away from that glow, had twice as much as they should
-  (`docs/scenes/paths-air.txt`, `docs/scenes/rain14.txt`). Near by, mirrored haze is as light as the haze in the picture instead of the sky low down
+  else has that picture as it is, with the engine's own haze laid on the way there (next point). Near by, mirrored haze is as light as the haze in the picture instead of the sky low down
   (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that
   picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` and
   `sky_high` the sky low down and overhead, without the haze before it and as mirrors see it. `docs/scenes/fog.txt` shows fog by day, at dawn and at night,
   `rain-and-fog.txt` rain and a hurricane by day.
+- **Haze on the ways of light** (`theirs.hlsl`; `airOn` and `aired` in `trace.hlsl`): the engine lays its haze over all light from around, over the sky that its rays meet as
+  over far walls. Thick haze takes most of a low sky's light and sends on its own instead, with a wide warm glow around the sun. Versions 13 to 15 had a rule of our own for
+  that, and the first builds of 16 the sky as it is. On that sky paving in fog at noon had 0.86 of its light and too little of the warm part, walls in rain by day 1.57 times
+  and metal under a roof 2.4 times as much as they should, for they face the sky low down. `theirHaze` works out once a frame, from the engine's own rows and pictures and
+  for 64 heights, what a metre of haze takes and sends on, and how much of it counts by the way's length and by how far the place is from the camera. Each way of light then
+  has two steps of it, 200 m and the rest, as in the engine. It holds for the ways of the picture's light, for those of the light cache and for the reference; mirrors keep
+  what is said above. `path tracing: the haze on the ways of light` in the log has the rule's numbers, and what they leave of the sky at two places. `set path_haze off` in a
+  scene leaves it out. TO BE SEEN: `docs/scenes/paths-air.txt` and `docs/scenes/rain14.txt`.
 - **Under cover** (`cover` in `trace.hlsl`): the last thing the engine does to the light from around is to take some of it off under roofs and awnings. It has a picture
   of the ground's height and one of where things stand above it, seen from over the city, and numbers for how much stays, in one colour near by and in another far
   away. Its lamps and what is mirrored keep all of theirs. That was in the gather that ours stands in for, so walls and doors under cover had more light with path
@@ -1397,7 +1401,7 @@ came from, and a cache of light by place.
   (`36f04a4ed0ad1d9b` and `b80cd30e37e3fa05`), and its march through the haze takes the light around each place from there; only behind them it has the sky's alone. Ours
   (`fog`) was added everywhere, as if there were none: fog by day and at dawn was a fifth to a third lighter with path tracing than without. Now it counts only behind
   the engine's own (`oursInHaze`, by the engine's own two numbers for where that ends), and nearer cells send no rays. `haze_theirs` in the log says how many metres that
-  is, `set path_air on` in a scene has both as before.
+  is.
   Those rays find their light in a store by place, five grids around the camera, and the engine keeps a cell of it for 64 frames after a ray that may ask for it ended
   there. The haze's own may not: they only read. Those of the probes and of the mirrors do, and path tracing had left both out, so more and more of the haze's rays
   found nothing and fog at dawn had an eighth less light than it should. Now a quarter of the probes send their rays, others in each frame (`noProbes` in
@@ -1550,9 +1554,8 @@ came from, and a cache of light by place.
   what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
   light.)
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
-  `path_alike`, `path_cover`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
-  layer is in which mirror,
-  `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
+  `path_alike`, `path_cover`, `path_haze`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
+  layer is in which mirror.
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
   `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.

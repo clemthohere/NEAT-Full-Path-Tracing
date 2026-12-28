@@ -8,7 +8,8 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = WORST_AT as u64 + 96 + 128;
+pub(super) const BYTES: u64 = THEIRS_AT as u64 + 256;
+const THEIRS_AT: usize = WORST_AT + 96 + 128;
 const WORST_AT: usize = SAID_AT + super::SAID as usize * 32;
 const SAID_AT: usize = PARTS_END + super::GLOWN as usize * 16;
 const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
@@ -208,6 +209,9 @@ fn say(words: &[u32]) {
         haze_theirs = real(2220),
         sky_low = ?[real(PATH + 620), real(PATH + 624)],
         sky_high = ?[real(PATH + 628), real(PATH + 632)],
+        // (OFF_SIDES: how light the sky makes a white place that looks up, by all of it and by the middles of its parts; walls that look east, west, north and south.)
+        sky_up = ?[real(PATH + 928), real(PATH + 932)],
+        sky_walls = ?[944, 948, 952, 956].map(|at| real(PATH + at)),
         materials_without_a_rule = ?numbers(PATH + 1088),
         // (OFF_SHINES: in the last picture, where a mirror asked it.)
         materials_that_shone = ?numbers(2304),
@@ -215,6 +219,34 @@ fn say(words: &[u32]) {
         materials_taken_for_matte = ?numbers(3584),
         "path tracing: what it found"
     );
+    // (OFF_THEIRS, "theirHaze": the engine's haze on the ways of light, by the rule's own numbers, and what it does to the sky's.)
+    if word(THEIRS_AT + 4) == 1 {
+        let four = |row: usize| [0, 4, 8, 12].map(|at| real(THEIRS_AT + 16 * row + at));
+        tracing::info!(
+            tick = word(0),
+            since = word(THEIRS_AT),
+            // (How high it reaches; the way of the first step; the ball it lies on; the farthest it is looked at.)
+            ends = ?four(1),
+            // (The ball's middle; how far it is to the sky; how high the water stands.)
+            ball = ?four(2),
+            // (How much of it counts: by the way's length, and by how far the place is from the camera; a factor and what is added.)
+            counts = ?four(3),
+            // (Of the sky at places near the camera, and up to where; of what a ray hits, by how far that is.)
+            near = ?four(4),
+            sky_times = real(THEIRS_AT + 16 * 5 + 12),
+            // (Fog by its height: what it sends on, with how much of the sky shines in it; what it takes, with how much of the sun the clouds let through; the two layers.)
+            fog_sends = ?four(6),
+            fog_takes = ?four(7),
+            layers = ?[four(8), four(9)],
+            // (With what there is of fog in hollows, and of drifts.)
+            sun = ?four(10),
+            sky = ?four(11),
+            // (For a place 10 m from the camera and one 60 m away, a level way north and one straight up: what is left of the sky's light, what the haze sends itself, that light, and how much of it counts there.)
+            near_by = ?[four(12), four(13)],
+            far_off = ?[four(14), four(15)],
+            "path tracing: the haze on the ways of light"
+        );
+    }
     // (OFF_TRUTH: of this frame or, with the other tick, the last one.)
     let half = PATH + 1024 + 32 * (word(0) as usize & 1);
     if word(half + 16) == word(0) && word(half + 4) != 0 {

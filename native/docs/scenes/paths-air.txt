@@ -6,7 +6,7 @@
 #   NAME          path tracing, as it is played
 #   NAME-off      without it: what the others are measured by
 #   NAME-open     `path_cover off`: as much light under cover as in the open
-#   NAME-twice    `path_air on`: what walls and streets send into the haze near by, ours beside the engine's
+#   NAME-bare     `path_haze off`: light from the sky and from far walls without the haze on its way
 # Measure the fog (the sky over the roofs, the end of the street, the house far off) and the paving, red, green and blue: NAME within 0.95 and 1.05 of NAME-off, as
 # blue or as yellow. The red hand of the walking signal makes its own light and must be the same in both, or the exposure differs. In version 15 fog had 1.06 to 1.17
 # and paving 0.85 at noon, fog 0.85 to 0.87 at dawn.
@@ -29,11 +29,11 @@ clock 12:00
 wait 15
 shot noon-open
 set path_cover usual
-set path_air on
+set path_haze off
 clock 12:00
 wait 15
-shot noon-twice
-set path_air usual
+shot noon-bare
+set path_haze usual
 set path_tracing off
 clock 12:00
 wait 30

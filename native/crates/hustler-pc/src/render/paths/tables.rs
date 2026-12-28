@@ -19,6 +19,7 @@ pub(crate) enum Kit {
     Materials,
     Series,
     Lights,
+    TheirHaze,
     GatherA,
     GatherB,
     GlassInputs,
@@ -46,6 +47,7 @@ const LINE: u8 = 1;
 const PLANE: u8 = 2;
 const SPACE: u8 = 4;
 const CUBE: u8 = 5;
+const PLANES: u8 = 7;
 const TEXELS: u8 = 10;
 const RAW: u8 = 11;
 
@@ -96,6 +98,7 @@ impl Kit {
             Materials,
             Series,
             Lights,
+            TheirHaze,
             GatherA,
             GatherB,
             GlassInputs,
@@ -142,6 +145,25 @@ impl Kit {
                     view(20, (0, 67), PLANE),
                     view(21, (0, 83), LINE),
                     view(33, (0, 90), CUBE),
+                ],
+                sampler: true,
+                ..none()
+            },
+            // (On the same dispatch, with what that has of its haze.)
+            Kit::TheirHaze => Reads {
+                words: vec![shifts(9)],
+                count: 12,
+                constants: &[(129, (0, 94)), (130, (1, 14)), (132, (0, 92)), (134, (1, 15))],
+                raws: &[(128, (0, 17)), (129, (0, 23)), (130, (0, 26))],
+                views: vec![
+                    raw(2, (0, 20), 13),
+                    view(17, (0, 51), PLANE),
+                    view(20, (0, 67), PLANE),
+                    view(21, (0, 83), LINE),
+                    view(23, (0, 46), PLANE),
+                    view(24, (0, 49), PLANES),
+                    view(25, (0, 50), PLANE),
+                    view(26, (0, 52), PLANES),
                 ],
                 sampler: true,
                 ..none()

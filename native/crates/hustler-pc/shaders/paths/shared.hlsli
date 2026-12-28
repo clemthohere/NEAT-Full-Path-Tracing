@@ -75,8 +75,8 @@ uint lampMark(uint w12, uint w16, uint w24, uint w28, uint w44)
 // those of vehicles, how much its own shadow in the title's haze takes (8, 0: it has none); from 16 the
 // planes, from the lamp's place.
 #define OFF_CLIP (OFF_FINE + FINE_N * FINE_N * 8u)
-// The light in the haze: a header of 64 bytes (the tick each half was made at; at 8 whether
-// ours counts near by too; at 16 the title's rule for how far its own reaches, two numbers and
+// The light in the haze: a header of 64 bytes (the tick each half was made at;
+// at 16 the title's rule for how far its own reaches, two numbers and
 // the tick they were seen at), then twice FOG_X x FOG_Y x FOG_Z cells of 8 bytes, seen from the
 // camera, in steps of distance that grow: light all around, its age.
 #define OFF_FOG (OFF_CLIP + 65536u)
@@ -391,8 +391,13 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // way ends (and thrown), and as the reference finds it (and thrown); what comes from around as the cell has it and as it is found; how many of the cells' places and of
 // the ways' ends the sun gets to; how far the ends lean as they are shaded without "ROUND_MOST" and with it, cosines.
 #define OFF_WHY (OFF_WORST + 96u)
+// The title's own haze on the ways of light ("theirHaze", theirs.hlsl; "aired", trace.hlsl): the tick and whether it is known; at 16 the rule's numbers, 16 bytes each,
+// as they are listed there; at 256 for the first 200 m of a way and for all behind that what the air takes and sends on at 64 heights, denser near the ground, 48 bytes
+// each: what a metre takes and how much more is sent on than to the sides, what shines in it of the sun, what of all else.
+#define OFF_THEIRS (OFF_WHY + 128u)
+#define THEIR_HEIGHTS 64u
 // The last picture as large as it was made, 4 bytes a pixel in rows ("SHARP" of render/paths.rs, shaders/shown.hlsl), for mirrors.
-#define OFF_SHARP (OFF_WHY + 128u)
+#define OFF_SHARP (OFF_THEIRS + 8192u)
 #define OFF_END (OFF_SHARP + 33554432u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
@@ -419,6 +424,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // how strong it is; that colour, how far above the ground it begins; the colour near by; a place's uv in both pictures (factor, what is added); the ground's least
 // and greatest height; at 88, for the log, how much the pixels of this frame keep, one in 256 of them (in 4096ths, and how many).
 #define OFF_COVER 10032u
+// How light the sky makes a white place that looks up, by all of it and by the middles of its 32 x 32 parts, and at 16 walls that look +x, -x, +y and -y ("sky", lamps.hlsl).
+#define OFF_SIDES 10144u
 // For the log: how good the reference is by now ("truth", truth.hlsl), twice 32 bytes, for this frame and the last or next one: the sum of how far the light of
 // each pixel may still be off, in 256ths of it; of how many pixels; how many stretches of ways went out; how many frames are in it; the tick; ways a frame.
 #define OFF_TRUTH 10240u
