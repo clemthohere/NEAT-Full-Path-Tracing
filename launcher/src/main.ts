@@ -1442,7 +1442,7 @@ function renderQuickGraphicsInner(): string {
       )}
       ${row(
         'Path tracing',
-        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Real rays for all light, for about a quarter more time a frame.',
+        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Real rays for all light, for a quarter to a third more time a frame.',
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
