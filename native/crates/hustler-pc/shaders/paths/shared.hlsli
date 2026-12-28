@@ -356,6 +356,10 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // What the title's shading adds to all roughness, and from which to which lightness of its colour a thing begins to mirror (12, "materials");
 // at 16 one bit for each number of a material met of which is not known how it shines, for the log (16 x 32).
 #define OFF_GLOSS 15360u
+// For the log: things a picture of which was none ("amiss", trace.hlsl), each at its material's number modulo AMISS_N, 16 bytes: how many rays came to it
+// since the last time, the first word of its record, what the last one read (slot, kind << 24), and where its list of pictures begins.
+#define OFF_AMISS 15488u
+#define AMISS_N 48u
 #define SKY_N 32u
 #define FAR_FADE 20000.0 // no light of ours farther away
 static const float PI = 3.14159265;

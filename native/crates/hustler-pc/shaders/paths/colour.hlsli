@@ -80,10 +80,16 @@ float levelOf(float density, float foot, float mips)
     if (density > 0.0) return clamp(log2(max(density * foot, 1.0)), 0.0, max(mips - 1.0, 0.0));
     return clamp(log2(max(256.0 * foot, 1.0)), 0.0, max(mips - 5.0, 0.0));
 }
+// Whether there is a view of that number at all. None (0, or all ones) is as good as any; another that cannot be says that what named it is no list.
+bool named(uint slot)
+{
+    if (slot >= NOTHING && slot != 0x7ffffffu) gAmiss = min(slot, 0xffffffu) | 0xff000000u;
+    return slot != 0u && slot < NOTHING;
+}
 float4 tap(uint handle, Uv u, float4 none)
 {
     uint slot = handle & 0x7ffffffu;
-    if (slot == 0u || slot >= NOTHING || !isFlat(slot, IS_COLOUR)) return none;
+    if (!named(slot) || !isFlat(slot, IS_COLOUR)) return none;
     Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     float2 size; float mips;
     t.GetDimensions(0, size.x, size.y, mips);
@@ -96,7 +102,7 @@ float4 tap(uint handle, Uv u, float4 none)
 float3 paletteTint(uint handle, uint row, uint3 index)
 {
     uint slot = handle & 0x7ffffffu;
-    if (slot == 0u || slot >= NOTHING || !isRow(slot, IS_ROW)) return 1.0;
+    if (!named(slot) || !isRow(slot, IS_ROW)) return 1.0;
     Texture1D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint w; p.GetDimensions(w);
     uint k = w & 7u, rows = w >> (8u - k);
@@ -168,7 +174,9 @@ float3 linearOf(float3 c) { return select(c > 0.04045, pow(max((c + 0.055) / 1.0
 // title roughens what is seen at a slant a little more, and has scratches and dirt over some: left out, as the colour leaves them out.)
 float3 sheenOf(uint picture, Uv u, uint constant)
 {
+    uint amiss = gAmiss; // (without it a thing is no other colour)
     float4 m = tap(picture, u, float4(0.0, -1.0, 0.0, 0.0));
+    gAmiss = amiss;
     return float3(m.xy, constant < NO_SHEEN ? matReal(constant) : 0.0);
 }
 void finished(float3 sheen)
