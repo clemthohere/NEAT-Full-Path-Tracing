@@ -767,7 +767,7 @@ void airKnown(uint lane : SV_GroupIndex)
     if (lane == 0u)
     {
         MARK(15u)
-        // How light it is by itself, unexposed ("airLight", path.hlsl; "behindHaze", lamps.hlsl): where it hides enough of what stands behind it.
+        // How light it is by itself, unexposed ("airLight", path.hlsl): where it hides enough of what stands behind it.
         float2 sum = 0.0;
         [loop] for (k = 0u; k < 64u; k++) sum += gsHaze[k];
         uint3 had = world.Load3(OFF_AIR);

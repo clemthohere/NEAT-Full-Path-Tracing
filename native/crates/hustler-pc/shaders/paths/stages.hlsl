@@ -799,7 +799,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     if (!h.kind && h.prim) far = 5000.0;
     else if (!h.kind)
     {
-        // (What is mirrored, however rough, is the sky as it is seen: "behindHaze", lamps.hlsl.)
+        // (What is mirrored, however rough, is the sky as it is seen, through the haze: "skySeen", lamps.hlsl.)
         light = s.spread < 0.1 || (s.kind & 1u) ? skyFine(s.way) : skyLight(s.way); missed = true;
     }
     else

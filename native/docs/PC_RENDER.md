@@ -1248,22 +1248,21 @@ came from, and a cache of light by place.
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,
   but only where the sky shines into that air: not in rooms, where a glossy door was blue with it.
   `air_near` and `air_far` in the log are what a kilometre takes, over 128 m and 1024 m. `LARP_PATH_HAZE=0` leaves it out, to compare.
-- **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
-  than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
-  darkens the sky that mirrors see by it, rough ones too, and never the other way: at night the haze is lit by the lamps around, not everywhere. What falls on all
-  else has that picture as it is, with the engine's own haze laid on the way there (next point). Near by, mirrored haze is as light as the haze in the picture instead of the sky low down
-  (`airLight`), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that
-  picture, for what is left behind it is noise; their rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` and
-  `sky_high` the sky low down and overhead, without the haze before it and as mirrors see it. `docs/scenes/fog.txt` shows fog by day, at dawn and at night,
-  `rain-and-fog.txt` rain and a hurricane by day.
-- **Haze on the ways of light** (`theirs.hlsl`; `airOn` and `aired` in `trace.hlsl`): the engine lays its haze over all light from around, over the sky that its rays meet as
-  over far walls. Thick haze takes most of a low sky's light and sends on its own instead, with a wide warm glow around the sun. Versions 13 to 15 had a rule of our own for
-  that, and the first builds of 16 the sky as it is. On that sky paving in fog at noon had 0.86 of its light and too little of the warm part, walls in rain by day 1.57 times
-  and metal under a roof 2.4 times as much as they should, for they face the sky low down. `theirHaze` works out once a frame, from the engine's own rows and pictures and
-  for 64 heights, what a metre of haze takes and sends on, and how much of it counts by the way's length and by how far the place is from the camera. Each way of light then
-  has two steps of it, 200 m and the rest, as in the engine. It holds for the ways of the picture's light, for those of the light cache and for the reference; mirrors keep
-  what is said above. `path tracing: the haze on the ways of light` in the log has the rule's numbers, and what they leave of the sky at two places. `set path_haze off` in a
-  scene leaves it out. TO BE SEEN: `docs/scenes/paths-air.txt` and `docs/scenes/rain14.txt`.
+- **Haze on the ways of light** (`theirs.hlsl`, `air.hlsli`; `airOn` and `aired` in `trace.hlsl`): the engine's picture of the sky has no haze in it. It lays its haze over all
+  light from around, over the sky that its rays meet as over far walls. Thick haze takes most of a low sky's light and sends on its own instead, with a wide warm glow around
+  the sun. Versions 13 to 15 had a rule of our own for that, and the first builds of 16 the sky as it is. On that sky paving in fog at noon had 0.86 of its light and too
+  little of the warm part, walls in rain by day 1.57 times and metal under a roof 2.4 times as much as they should, for they face the sky low down. `theirHaze` works out
+  once a frame, from the engine's own rows and pictures and for 64 heights, what a metre of haze takes and sends on, and how much of it counts by the way's length and by how
+  far the place is from the camera. Each way of light then has two steps of it, 200 m and the rest, as in the engine. It holds for the ways of the picture's light, for those
+  of the light cache and for the reference. Fog has 0.99 to 1.04 of its light since, those walls 1.13 and that metal 1.13 to 1.20. `path tracing: the haze on the ways of
+  light` in the log has the rule's numbers, and what they leave of the sky at two places. `set path_haze off` in a scene leaves it out, but for mirrors.
+- **The sky in mirrors** has the same haze before it (`skySeen` in `lamps.hlsl`), rough mirrors too, for the engine's own reflections have it (`06bb6e728c7c99bf`, there always
+  in full). Up to version 16 a rule of ours made that sky darker by how light the haze near the camera is, so puddles had two thirds of the sky's light in rain and a fifth of
+  it in a hurricane: wet paving had 0.8 of its light and the puddle in it 0.6 and 0.4. `sky_low` and `sky_high` in the log are the sky low down and overhead, without the haze
+  before it and as mirrors see it. Near by, mirrored haze is as light as the haze in the picture instead of the sky low down (`airLight`, measured by `airKnown`, `haze_light`
+  in the log, 0: nothing dense enough was seen), so fog between a street's lamps glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do
+  not ask that picture, for what is left behind it is noise; their rays work it out. TO BE SEEN: the puddles in `docs/scenes/rain14.txt`. `docs/scenes/fog.txt` shows fog by
+  day, at dawn and at night, `rain-and-fog.txt` rain and a hurricane by day.
 - **Under cover** (`cover` in `trace.hlsl`): the last thing the engine does to the light from around is to take some of it off under roofs and awnings. It has a picture
   of the ground's height and one of where things stand above it, seen from over the city, and numbers for how much stays, in one colour near by and in another far
   away. Its lamps and what is mirrored keep all of theirs. That was in the gather that ours stands in for, so walls and doors under cover had more light with path

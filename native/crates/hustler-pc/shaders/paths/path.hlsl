@@ -512,7 +512,7 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
     gRays++;
     Hit q = beyond(o, r, 0.0, reach);
     f *= panes();
-    if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : skyLight(r));
+    if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : aired(o, r, 10000.0, skyLight(r), 0.0));
     uint what, level;
     float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
     float3 b = albedo(q, foot, what);
