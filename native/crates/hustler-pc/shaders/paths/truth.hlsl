@@ -257,7 +257,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
         if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) return 0.0;
         through *= panes();
-        if (!h.kind) { light += through * (b == 0u && sharp ? skyFine(d) : skyLight(d)); if (b == 0u) gStraight = light; break; } // (Haze: "throughHaze", lamps.hlsl.)
+        if (!h.kind) { light += through * (b == 0u && (sharp || !(gFromPlace || behind)) ? skyFine(d) : skyLight(d)); if (b == 0u) gStraight = light; break; } // (As "shoot" has it.)
         float3 g = h.normal;
         if (b == 0u) away = h.t;
         if (b == 0u && sharp)
@@ -509,6 +509,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     float3 around = 0.0, mirrored = 0.0, over = 0.0, beyond_ = 0.0;
     float4 parts = 0.0;
     float outdoors = m.many ? smoothstep(0.15, 0.4, float(m.sky) / float(m.many)) : 0.0; // (what "openThere" says, by this pixel's own ways)
+    float3 covered = cover(id.xy, s.p + gCam.position, z);
     bool sky = false;
     [loop] for (uint turn = 0u; turn < ways * 4u; turn++)
     {
@@ -558,6 +559,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
             came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
         }
         else came = truly(from, d, begin, wide, kind == 2u, away);
+        if (!(kind & 1u)) came *= covered;
         if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }
         else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")

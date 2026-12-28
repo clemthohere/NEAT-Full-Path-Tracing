@@ -9,6 +9,9 @@ cbuffer CbTile : register(b129, space1) { uint4 cbTile_d[181]; };
 cbuffer CbCam : register(b130, space1) { uint4 cbCam_d[13]; };
 ByteAddressBuffer camBuf : register(t128, space1);
 ByteAddressBuffer expBuf : register(t131, space1);
+ByteAddressBuffer frameBuf : register(t129, space1);
+ByteAddressBuffer placeBuf : register(t130, space1);
+ByteAddressBuffer lists : register(t252, space1);
 #ifdef GATHER_B
 Texture2D<float4> depthTex : register(t4, space2);
 Texture2D<float4> altDepthTex : register(t6, space2);
@@ -93,10 +96,25 @@ void begin()
     world.Store4(1008, uint4(cbMain_d[14].x, cbMain_d[14].w, cbMain_d[14].z, cbMain_d[13].w));
 }
 
+// The title's last gather darkens all light from around near the ground where a mask of the world says so. Its pictures by their numbers and the rule's own numbers,
+// as they are in this frame ("cover", trace.hlsl).
+uint numberOf(uint entry) { return lists.Load((ud[1].x >> 5u << 2u) + entry * 4u) & 0xfffffffu; }
+void noteCover()
+{
+    uint f = srvBias(1), p = srvBias(2);
+    world.Store4(OFF_COVER, uint4(world.Load(0), numberOf(52u), numberOf(107u), numberOf(58u)));
+    world.Store4(OFF_COVER + 16u, frameBuf.Load4(f + 1944u));
+    world.Store4(OFF_COVER + 32u, uint4(frameBuf.Load3(f + 1960u), frameBuf.Load(f + 1988u)));
+    world.Store3(OFF_COVER + 48u, frameBuf.Load3(f + 1972u));
+    world.Store4(OFF_COVER + 64u, uint4(placeBuf.Load2(p + 1760u), placeBuf.Load2(p + 1772u)));
+    world.Store4(OFF_COVER + 80u, uint4(placeBuf.Load(p + 1744u), placeBuf.Load(p + 1756u), 0u, 0u));
+}
+
 // Every pixel of the picture, with what the fourth channel holds.
 [numthreads(8, 8, 1)]
 void gbufferFull(uint3 id : SV_DispatchThreadID)
 {
+    if (all(id.xy == 0u)) noteCover();
     uint2 f = world.Load2(16);
     if (any(id.xy >= f.xy) || f.x * f.y > PIXELS) return;
     float4 c8, c24, c68; float3 c40;

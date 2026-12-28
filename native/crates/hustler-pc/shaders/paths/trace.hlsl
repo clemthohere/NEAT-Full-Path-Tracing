@@ -38,6 +38,7 @@ cbuffer Settings : register(b0)
 #define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
+#define COVER (tune & 0x200000u)      // under cover less light comes from around, by the title's own rule ("cover")
 #define TWICE (tune & 0x10000000u)    // to compare: what walls and streets send into the haze is ours near by too, where the title has it already ("oursInHaze")
 // (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
 // that light all but them.
@@ -1525,6 +1526,24 @@ float3 skyLight(float3 d)
     uint2 q = (uint2)clamp(int2(floor(at + 0.5)), 0, int(SKY_N) - 1);
     float3 v = unpackHalf4(world.Load2(OFF_SKY + (q.y * SKY_N + q.x) * 8u)).rgb;
     return d.z >= 0.0 ? v : v * 0.35;
+}
+// What the title leaves of the light from around at a pixel's place ("noteCover", gather.hlsl): its last gather takes it off all of that, but not off what is mirrored
+// nor off its lamps. ("at": in the world. The numbers are of the frame the tick had just before this one.)
+float3 cover(uint2 id, float3 at, float z)
+{
+    uint4 its = world.Load4(OFF_COVER);
+    uint high = viewOf(its.y), mask = viewOf(its.z), marks = viewOf(its.w);
+    if (!COVER || gTick - its.x > 2u || !(flatBy(high, kindOf(high), IS_ROW) && flatBy(mask, kindOf(mask), IS_ROW) && flatBy(marks, kindOf(marks), IS_ROW))) return 1.0;
+    Texture2D<float4> heights = ResourceDescriptorHeap[high], covered = ResourceDescriptorHeap[mask];
+    Texture2D<uint2> marked = ResourceDescriptorHeap[marks];
+    float4 rule = asfloat(world.Load4(OFF_COVER + 16u)), far_ = asfloat(world.Load4(OFF_COVER + 32u)), to = asfloat(world.Load4(OFF_COVER + 64u));
+    float3 near_ = asfloat(world.Load3(OFF_COVER + 48u));
+    float2 uv = saturate(at.xy * to.xy + to.zw), ground = asfloat(world.Load2(OFF_COVER + 80u));
+    float there = covered.SampleLevel(wrapLinear, uv, 0.0).x, above = at.z - lerp(ground.x, ground.y, heights.SampleLevel(wrapLinear, uv, 0.0).x) - far_.w;
+    float open_ = saturate(above / rule.z - there), strong = saturate(there * rule.w);
+    float near = saturate(1.0 - float((marked.Load(int3(id, 0)).y >> 3) & 1u) - saturate(z * rule.x + rule.y));
+    float3 left = 1.0 - (1.0 - lerp(far_.xyz, near_, near)) * ((1.0 - open_) * strong);
+    return all(isfinite(left)) ? clamp(left, 0.0, 4.0) : 1.0;
 }
 
 // ------------------------------------------------------------ once per frame

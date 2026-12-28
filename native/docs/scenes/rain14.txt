@@ -8,8 +8,8 @@
 # 0.51, 0.13 and 0.34 to 0.37 in rain, 0.74 to 0.88, 0.31 and 0.50 to 0.61 in the storm. In version 14 the wall has 0.92 and 1.20 with it, the door 0.29 and 0.43:
 # good is less than 1.4 times what is there without, as in the shade on a dry day, and nothing darker than without. The paving is right and is to stay so. The red
 # hand of the walking signal, which makes its own light, must be as light in both: then the exposure is the same (1.18 and 1.25 times in version 14).
-# The log's sky_high has the sky's light overhead and what comes down of it: some 1.3 times it in rain (for less comes from low down), 0.9 in the storm, all of it
-# when dry.
+# Since version 16 the sky's light comes down as the engine has it and less of it stays under cover, by the engine's rule: `cover` in the log is how much, on the mean,
+# `cover_rule` and `cover_ground` are what the rule goes by. `set path_cover off` leaves it out.
 # Then `python native/tools/truth.py --folder FOLDER`.
 empty on
 player hide

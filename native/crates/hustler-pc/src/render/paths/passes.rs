@@ -132,6 +132,7 @@ programs! {
     PutGleamBlur "putGleamB" Some(Kit::GleamBlur),
     WideCone "wideCone" Some(Kit::Cones),
     NoProbes "noProbes" Some(Kit::ProbePlaces),
+    NoHits "noHits" Some(Kit::ProbeHits),
     NoTiles "noTiles" Some(Kit::MirrorTiles),
     TellWanted "tellWanted" Some(Kit::MirrorRays),
     TellWantedUnsorted "tellWanted" Some(Kit::MirrorRaysUnsorted),
