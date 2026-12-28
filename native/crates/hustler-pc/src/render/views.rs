@@ -682,6 +682,21 @@ impl Views {
         }
     }
 
+    /// A picture of nothing for programs that write it: that goes nowhere. (Two whole numbers in each pixel, which programs take for one of 64 bits.)
+    pub(crate) fn nothing_open(&self, slot: u32) {
+        self.says(slot, Kind::Nothing, 0, 0, 0, 0);
+        self.kind_of[slot as usize].store(D3D12_UAV_DIMENSION_TEXTURE2D.0 as u8, Relaxed);
+        let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: DXGI_FORMAT_R32G32_UINT,
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+        };
+        for h in [&self.plain, &self.seen] {
+            // SAFETY: a view of nothing in our own heap.
+            unsafe { self.device.CreateUnorderedAccessView(None::<&ID3D12Resource>, None::<&ID3D12Resource>, Some(&desc), h.at(slot)) };
+        }
+    }
+
     /// What programs and the recorder are told of the slot beside its view: the card's address of its bytes, the word with their short
     /// address, and its entries in the shift and stride lists.
     fn says(&self, slot: u32, kind: Kind, va: u64, short: u32, shift: u32, stride: u32) {

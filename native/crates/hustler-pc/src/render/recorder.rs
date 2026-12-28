@@ -702,6 +702,8 @@ pub(crate) struct Recorder {
     sun: [(u32, u32); 2],
     /// The first group of the part of a dispatch that is about to run ([`parts`]).
     first_group: u32,
+    /// What the draw in progress writes, but for its targets, goes nowhere ([`super::drops`]).
+    in_vain: bool,
     /// How the shadows go that the list in progress makes.
     chains: super::raw_shadows::Chains,
     /// What of the path traced light is in this segment, and the address of its buffer ([`paths`]).
@@ -833,6 +835,7 @@ impl Recorder {
             word: None,
             sun: [super::raw_shadows::NO_WORD; 2],
             first_group: 0,
+            in_vain: false,
             chains: Default::default(),
             done: Default::default(),
             world: 0,
@@ -1468,7 +1471,10 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            if !self.arguments(&list, Pipe::Graphics, made, quad) {
+            self.in_vain = super::drops::in_vain(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
+            let set = self.arguments(&list, Pipe::Graphics, made, quad);
+            self.in_vain = false;
+            if !set {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
                 return;
@@ -2978,6 +2984,11 @@ impl Recorder {
     unsafe fn run_of(&mut self, n: usize, roots: &Roots, run: &Run, halves: &[(u8, u32)], unordered: bool, given: &mut Vec<(u32, overlap::Instead)>) -> (u32, u32) {
         let r = self.shared();
         let shift = |v: &super::plan::TableView, slot: u32| if v.shift_index < 16 { r.views.shift(slot) << (2 * v.shift_index) } else { 0 };
+        if unordered && self.in_vain {
+            let first = self.ring_slots(run.count);
+            (first..first + run.count).for_each(|slot| r.views.nothing_open(slot));
+            return (first, 0);
+        }
         // SAFETY: the caller's.
         unsafe {
             if let (1, [(0, v)]) = (run.count, &run.views[..])
