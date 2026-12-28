@@ -77,7 +77,7 @@ float3 panes()
             float3 facing = facingOf(which, q.CandidateInstanceIndex(), q.CandidateGeometryIndex(), prim, (float3x3)q.CandidateObjectToWorld3x4(), stretch);
             float c = stretch > 0.0 ? abs(dot(facing, gWay.d)) : 0.7;
             float3 its = paneColour(record, head, prim, q.CandidateTriangleBarycentrics()) * paneThrough(c), p = gWay.o + gWay.d * t;
-            if (gLearns && which && stretch > 0.0 && (head.x & 7u) == 0u && isNear(p) && sunHigh() && dot(facing, asfloat(world.Load3(48))) > 0.03
+            if (gLearns && which && stretch > 0.0 && (head.x & 7u) == 0u && isNear(p) && sunHigh() && dot(facing, asfloat(facts.Load3(48))) > 0.03
                 && dot(facing, gWay.d) < 0.0 && mirrorBig(stretch * madeArea(recordWord(record, 16), corners(head, prim))))
                 mirrorSeen(p, facing, (head.x >> 22) | MIRROR_CLEAR, true, PANE_F0, 0.03, hash32(asuint(t) ^ gTick));
             bool done = false;

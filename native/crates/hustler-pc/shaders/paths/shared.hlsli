@@ -35,6 +35,11 @@
 // The beam of each of our lamps, 256 x 32 bytes: the picture of it, how its
 // colour turns with distance, the colour it turns from; the width of a spot's.
 #define OFF_BEAM 49152u
+// Our lamps of this frame's list and of the one before, each 256 x 16 bytes: its place in the world, its mark. Before them, 16 bytes each: which copy of the title's
+// list that was, the tick it was first made ready at, how many lamps ("ready").
+#define OFF_LIST_OF 48896u
+#define OFF_LISTS 57344u
+uint listAt(uint half_, uint i) { return OFF_LISTS + half_ * 4096u + i * 16u; }
 // Each pixel's surface, 16 bytes: depth, normal; roughness as bound (8 bits)
 // and the second layer's normal as the title packs it (24); the title's cone
 // (8 bits each), then the second layer's roughness (7) and whether there is one
@@ -45,7 +50,8 @@
 // 8 bytes: what it mirrors, how far that is.
 #define OFF_GLOW (OFF_LIGHT + PIXELS * 8u)
 // What lies under a varnish, water or the sheen of cloth mirrors, 4 bytes packed; on people the
-// lamps' light. 0xffffffff where the title's stays.
+// lamps' light. 0xffffffff where the title's stays. (While a frame is made: where a pixel's rays are and how many,
+// "aim" for "settle"; then its signs' light, "glitterGive" for "mix".)
 #define OFF_THRU (OFF_GLOW + PIXELS * 8u)
 // The sun: how much of it gets there, as the title keeps it (the root, 8 bits); above, how
 // far before the pixel its rays start to be outside of the simpler bodies of
@@ -75,8 +81,8 @@ uint lampMark(uint w12, uint w16, uint w24, uint w28, uint w44)
 // those of vehicles, how much its own shadow in the title's haze takes (8, 0: it has none); from 16 the
 // planes, from the lamp's place.
 #define OFF_CLIP (OFF_FINE + FINE_N * FINE_N * 8u)
-// The light in the haze: a header of 64 bytes (the tick each half was made at; at 8 whether
-// ours counts near by too; at 16 the title's rule for how far its own reaches, two numbers and
+// The light in the haze: a header of 64 bytes (the tick each half was made at;
+// at 16 the title's rule for how far its own reaches, two numbers and
 // the tick they were seen at), then twice FOG_X x FOG_Y x FOG_Z cells of 8 bytes, seen from the
 // camera, in steps of distance that grow: light all around, its age.
 #define OFF_FOG (OFF_CLIP + 65536u)
@@ -107,7 +113,7 @@ uint gridAt(float3 p)
     if (any(c < 0) || any(c >= GRID_N)) return 0u;
     return OFF_GRID + uint((c.z * GRID_N.y + c.y) * GRID_N.x + c.x) * 32u;
 }
-// By a lamp's number in the title's list, which of ours it is in this frame;
+// By which of ours a lamp was in the last frame, which it is in this one (0xffffffff: gone, "ready");
 // from 1024 the two ticks OFF_HELD was written at, from 1032 those of OFF_PATHS.
 #define OFF_SLOT (OFF_GRID + 884736u)
 // The way each pixel found light along (a ReSTIR reservoir), this frame's and
@@ -194,9 +200,11 @@ bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR 
 uint seenAt(uint2 tile, uint width, uint side) { return OFF_SEEN + 256u + ((tile.y * ((width + 7u) >> 3) + tile.x) * 2u + side) * SEEN_N * 8u; }
 // The bounced light of each tile of 8 x 8 as a whole, 48 bytes: this frame's and the
 // last's (light and for how many frames, halves; depth; which way it faces), then
-// by how much this frame's pixels are to be evened ("even"; how sure that is).
+// by how much this frame's pixels are to be evened ("even"; how sure that is), then
+// this frame's and the last's: by how much it strays, how far apart its pixels are (halves).
 #define OFF_EVEN (OFF_SEEN + 256u + PIXELS / 4u * SEEN_N + 16384u * SEEN_N)
 uint evenAt(uint2 tile, uint width, uint part) { return OFF_EVEN + ((tile.y * ((width + 7u) >> 3) + tile.x) * 3u + part) * 16u; }
+uint evenStray(uint2 tile, uint width, uint side) { return evenAt(tile, width, 2u) + 8u + side * 4u; }
 // The lamps, close together for whoever looks through them ("ready"): 64 bytes
 // each, the last 8 of them what OFF_CLIP has at 12, and nothing), then how many, how many bounce, and those that bounce. At OFF_GRID_OF how
 // often the lamps were copied, and 16 bytes behind it for which copy and which place
@@ -268,7 +276,8 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // What glows ("signs", signs.hlsli). First how many spots there are, at 16 which they are (4 bytes each: the number, whose turn it is there above
 // its 12 bits). Then the spots, 256 bytes each: a key, the tick it was last met at, the key of one that comes in its place, whose turn it is; at 16 its
 // middle and how bright it is, squared, at 32 and 48 its ellipsoid, with which way it faces (16 bits), how much all of it does (8), and whose turn it
-// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
+// is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box, at 92 and 108 its colour ("spotHue"),
+// of many finds and of the last few, with how far finds stray from that and how many there were; at 112 its box; at 128 what
 // this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
 // that a way found by chance, how the place mirrors (which way it faces, how rough it is), how much comes of what is promised to its mirror, and a spot that a
 // mirror's way found; at 32 those that give the most there (4 each), then those that stand out the most in its mirror, and how much of each of these the best of
@@ -350,8 +359,8 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define GLITTER_MET 0x20000000u
 #define GLITTER_TURN 0x40000000u
 #define GLITTER_IS 0x80000000u
-// How much light of each spot that stands in a tile's mirrors gets to the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
-// each: which spot (12 bits) and whose turn it is there (3), for how many frames that stands (8, in 16ths), one more than the tick (9, of its last 8 bits); the light, exposed.
+// How bright each spot that stands in a tile's mirrors is seen from the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
+// each: which spot (12 bits) and whose turn it is there (3), from how many ways that is known (8, "fluxWays"), one more than the tick (9, of its last 8 bits); the light, exposed.
 #define OFF_FLUX (OFF_GLITTER + PIXELS * 16u)
 #define FLUX_TILES (PIXELS / 64u + 1024u)
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
@@ -389,9 +398,23 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // way ends (and thrown), and as the reference finds it (and thrown); what comes from around as the cell has it and as it is found; how many of the cells' places and of
 // the ways' ends the sun gets to; how far the ends lean as they are shaded without "ROUND_MOST" and with it, cosines.
 #define OFF_WHY (OFF_WORST + 96u)
+// The title's own haze on the ways of light ("theirHaze", theirs.hlsl; "aired", trace.hlsl): the tick and whether it is known; at 16 the rule's numbers, 16 bytes each,
+// as they are listed there; at 256 for the first 200 m of a way and for all behind that what the air takes and sends on at 64 heights, denser near the ground, 48 bytes
+// each: what a metre takes and how much more is sent on than to the sides, what shines in it of the sun, what of all else.
+#define OFF_THEIRS (OFF_WHY + 128u)
+#define THEIR_HEIGHTS 64u
 // The last picture as large as it was made, 4 bytes a pixel in rows ("SHARP" of render/paths.rs, shaders/shown.hlsl), for mirrors.
-#define OFF_SHARP (OFF_WHY + 128u)
-#define OFF_END (OFF_SHARP + 33554432u)
+#define OFF_SHARP (OFF_THEIRS + 8192u)
+// Which lamps a pixel looks at in this frame and for how much each stands ("packLamp", stages.hlsl), "slots" words for each of its sides.
+#define OFF_ASKS (OFF_SHARP + 33554432u)
+#define ASKS_SIZE 20u
+// For each spot (OFF_SPOTS) what all tiles together found of it, 16 bytes: how much of its light a way there brings on the mean, for how many ways that stands;
+// then this frame's sums of both, in 4096ths ("fluxTold" adds to them, "signs" takes them in).
+#define OFF_POOL (OFF_ASKS + PIXELS * ASKS_SIZE)
+// For each pixel how many times as much of what is worked out by formula its own stone mirrors as ground without grain would, and what that would mirror, as OFF_GLOW has it: the
+// light of both, 9 bits each and what they have in common; twice 0: nothing ("sparked", path.hlsl; read by rr_decode.hlsl).
+#define OFF_SPARKS (OFF_POOL + SPOTS * 16u)
+#define OFF_END (OFF_SPARKS + PIXELS * 8u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }
@@ -417,6 +440,8 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // how strong it is; that colour, how far above the ground it begins; the colour near by; a place's uv in both pictures (factor, what is added); the ground's least
 // and greatest height; at 88, for the log, how much the pixels of this frame keep, one in 256 of them (in 4096ths, and how many).
 #define OFF_COVER 10032u
+// How light the sky makes a white place that looks up, by all of it and by the middles of its 32 x 32 parts, and at 16 walls that look +x, -x, +y and -y ("sky", lamps.hlsl).
+#define OFF_SIDES 10144u
 // For the log: how good the reference is by now ("truth", truth.hlsl), twice 32 bytes, for this frame and the last or next one: the sum of how far the light of
 // each pixel may still be off, in 256ths of it; of how many pixels; how many stretches of ways went out; how many frames are in it; the tick; ways a frame.
 #define OFF_TRUTH 10240u
