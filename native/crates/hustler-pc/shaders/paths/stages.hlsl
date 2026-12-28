@@ -409,6 +409,23 @@ uint waysOf(Pixel s, uint2 at)
 }
 #define NO_ROOM 0xff000000u // in place of where a pixel's rays are and how many
 #define ROW_RESTS 0x40000000u // beside how many (4 bits): its light has no new way in this frame, it keeps the one it has
+#define ROW_TURNS 0x20000000u // its mirror has a way of its own every other frame only
+// What a dull mirror's way finds counts for the pixels around too, for each by how likely its own would have gone there ("glitter"), and four of theirs say more than one
+// of its own. So two that lie side by side on the same thing, as rough as each other, send theirs by turns, and a street wet at night has half as many of its dearest rays.
+#define TURN_LEAST 0.03 // smoother ones find what stands in them by themselves alone ("mirrorSpread")
+bool alikeBeside(uint2 id, uint index, uint4 g, float3 p, float3 n, float own)
+{
+    uint2 q = uint2(id.x ^ 1u, id.y);
+    uint which = q.y * gFull.x + q.x, film = OFF_DYE + index * 4u;
+    if (q.x >= gFull.x) return false;
+    uint4 h = world.Load4(OFF_FG + which * 16u);
+    float its, z = asfloat(h.x);
+    if (!(z > 0.0) || (g.w ^ h.w) >> 31 || ((g.z ^ h.z) & 128u) || dot(planeAt(which, its), n) < 0.9) return false;
+    if (abs(dot(viewRay(q) * z - p, n)) > 0.02 + 0.01 * z) return false;
+    // (Of two layers both are as rough there.)
+    if (g.w >> 31) return all(abs(int2(g.z & 127u, (g.w >> 24) & 127u) - int2(h.z & 127u, (h.w >> 24) & 127u)) <= 12) && (!(g.z & 128u) || (world.Load(film) ^ world.Load(OFF_DYE + which * 4u)) >> 30 == 0u);
+    return abs(its - own) < 0.1 && its < ONE_FROM;
+}
 // Of how many frames a place's light has a new way in one: 1, 2 or 4. Where the sun or a lamp gives most of the light, what comes from around is a small part of
 // what is seen, and its noise a smaller one: the way it has does for that. The last picture says how much it is, there where the pixel is now: where that was
 // something else a way is kept or not kept for a frame, and both are right.
@@ -549,7 +566,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint2 mine[9];
     uint2 done = 0u; // what plants of the picture alone gave, for the last ray that met some
     uint2 dones[4] = { done, done, done, done };
-    bool without = false, rests = false;
+    bool without = false, rests = false, turns = false;
     if (known)
     {
         Place o = place(id.xy, index, g, z);
@@ -590,11 +607,26 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             o.one = false; o.waits = GLINTS && GLITTER && !turnsAt(id.xy);
             world.Store(OFF_SUN + index * 4u, world.Load(OFF_SUN + index * 4u) | OUT_TWO);
         }
+        // (That one of two layers takes turns is said by its row alone: "place" does not know of it.)
+        bool coatWaits = false;
+        if (RESTS && GLINTS && GLITTER && !s.person && !o.apart && !o.turns && !o.waits && (o.coatRay || !o.one))
+        {
+            Pixel by = o.m;
+            if (o.coatRay) by = c;
+            float own;
+            [branch] if (mirrorSpread(by.rough) > TURN_LEAST && by.much == 0.0)
+            {
+                float3 n_ = planeAt(index, own);
+                turns = alikeBeside(id.xy, index, g, s.p, n_, own);
+                bool waits = turns && !turnsAt(id.xy);
+                if (o.coatRay) coatWaits = waits; else o.waits = waits;
+            }
+        }
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
             uint kind = k == count ? (o.coatRay ? 3u : 2u) : k & 1u;
-            if (((o.one || o.waits) && kind == 1u) || (kind == 0u && rest)) continue;
+            if (((o.one || o.waits) && kind == 1u) || (kind == 0u && rest) || (kind == 3u && coatWaits)) continue;
             float3 d;
             bool go;
             uint seen = 0u;
@@ -707,7 +739,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     }
     if (!known) return;
     at += gsFrom;
-    world.Store(OFF_THRU + index * 4u, without ? NO_ROOM : at | n << 24 | (rests ? ROW_RESTS : 0u));
+    world.Store(OFF_THRU + index * 4u, without ? NO_ROOM : at | n << 24 | (rests ? ROW_RESTS : 0u) | (turns ? ROW_TURNS : 0u));
     [loop] for (uint i = 0; i < n; i++)
     {
         world.Store2(rayAt(at + i), mine[i]);
@@ -1143,7 +1175,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // What its mirror finds is for the pixels around too, and for them it counts as well that a way found nothing.
     float shown = shownShare();
     uint4 shared_ = 0u;
-    if (GLITTER && shown > 0.0 && row != NO_ROOM && (o.coatRay || (!o.one && !s.person)))
+    bool byTurns = row != NO_ROOM && (row & ROW_TURNS);
+    if (byTurns) { o.turns = true; o.waits = !turnsAt(id.xy); }
+    if (GLITTER && (shown > 0.0 || byTurns) && row != NO_ROOM && (o.coatRay || (!o.one && !s.person)))
     {
         Pixel by = o.m;
         if (o.coatRay) by = c;
@@ -2782,7 +2816,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             its += known_ / gCam.exposure;
             if (o.coatRay) coat_ = its; else gleam = its;
             // (How far away what it mirrors is, for the denoiser, the one beside it knows then.)
-            if (o.waits) away = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + (id.x ^ 1u)) * 8u + 4u) >> 16);
+            if (!(glitters & GLITTER_IS) && (!o.coatRay || o.farOfTop)) away = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + (id.x ^ 1u)) * 8u + 4u) >> 16);
         }
         // "even": all but people. (What is given back is no part of what it goes by: "settle" has it found without.)
         if (!s.person && all(isfinite(lit))) all_ = bounced = max(pack9(lit * gCam.exposure), 1u);
