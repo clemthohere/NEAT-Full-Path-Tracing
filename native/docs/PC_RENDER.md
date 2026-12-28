@@ -1115,9 +1115,10 @@ came from, and a cache of light by place.
 - **Dense haze**: the title's picture of the sky has no haze in it. In a hurricane it was several times as light as the sky that is seen, and a puddle lighter
   than what it mirrored. So `airKnown` also measures how light the haze itself is, where it hides enough of what stands behind it, and `behindHaze` (`lamps.hlsl`)
   darkens the sky that mirrors see by it, never the other way: at night the haze is lit by the lamps around, not everywhere. The light that comes down on all
-  else is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), so it comes
-  from all sides alike. With what is seen in its place, walls had half the light they should have in rain by day, less under a roof, and shade in fog was blue
-  as the clear sky overhead. Near by, mirrored haze is as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps
+  else is another matter: haze sends on nearly all it takes, and only what goes back up is lost (`throughHaze`, the usual rule for thick clouds), and it comes from
+  above three times as much as from over the horizon, as on any overcast day. With what is seen in its place, walls had half the light they should have in rain by
+  day, less under a roof, and shade in fog was blue as the clear sky overhead. With the sky as it is, walls and doors had twice as much, the ground was right, and
+  the engine's exposure made all of the picture darker for it (`docs/scenes/rain14.txt`). Near by, mirrored haze is as light as the haze in the picture instead of the sky low down (`airLight`), so fog between a street's lamps
   glows in a puddle too. Where haze hides four fifths of what the last picture shows, mirrors do not ask that picture, for what is left behind it is noise; their
   rays work it out. `haze_light` in the log is that light (0: nothing dense enough was seen), `sky_low` the sky low down without the haze before it and as mirrors
   see it, `sky_high` the sky overhead and what of its light comes down. `docs/scenes/fog.txt` shows fog by day, at dawn and at night, `rain-and-fog.txt` rain and a
