@@ -104,6 +104,8 @@ pub(crate) struct World {
     _buffer: ID3D12Resource,
     pub(crate) va: u64,
     pub(crate) orders: [(ID3D12Resource, u64); 3],
+    /// What the reference adds up ([`refer`]), from when a scene first asks for it until path tracing is off; none: there was no memory for it.
+    sums: OnceLock<Option<(ID3D12Resource, u64)>>,
 }
 
 impl World {
@@ -115,7 +117,7 @@ impl World {
             Ok::<_, String>((buffer, va))
         };
         let (buffer, va) = made(size.areas().end)?;
-        Ok(World { size, _buffer: buffer, va, orders: [made(sorted::ORDERS)?, made(256)?, made(256)?] })
+        Ok(World { size, _buffer: buffer, va, orders: [made(sorted::ORDERS)?, made(256)?, made(256)?], sums: OnceLock::new() })
     }
 }
 
@@ -214,8 +216,68 @@ const fn usual_parts() -> u32 {
 
 static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
-/// The bits of one of [`PARTS`] and what they become; none: there is no such part.
+/// What is no part of the light but another way to all of it, set as the parts are: the light of a picture that stands still, worked out without any short
+/// way over many frames, to measure ours against (`shaders/paths/truth.hlsl`). For scenes alone: a frame takes a tenth of a second.
+const REFERENCE: &str = "path_reference";
+static REFERRED: AtomicBool = AtomicBool::new(false);
+
+/// How many places a way of the reference goes to at most.
+const REFERENCE_BOUNCES: u32 = 12;
+/// What a picture has before the pixels in the buffer it adds up in, and what each of them has (`SUMS`, `SUM_SIZE`).
+const SUMS: u64 = 256;
+const SUM_SIZE: u64 = 56;
+
+/// Makes what the reference needs and nothing else does: its sums, and its program.
+fn refer(device: &ID3D12Device, world: &World) {
+    world.sums.get_or_init(|| {
+        let bytes = SUMS + world.size.pixels() * SUM_SIZE;
+        // SAFETY: a live buffer. (A new one is all noughts.)
+        match own_buffer(device, bytes).map(|buffer| (buffer.clone(), unsafe { buffer.GetGPUVirtualAddress() })) {
+            Ok(made) => {
+                tracing::info!(size = ?world.size, bytes, "path tracing: the reference's memory");
+                Some(made)
+            }
+            Err(why) => {
+                tracing::warn!(why, "path tracing: no memory for the reference");
+                None
+            }
+        }
+    });
+    if let Some(own) = passes::own(world.size) {
+        own.prepare_reference(device, world.size);
+    }
+}
+
+fn referred() -> bool {
+    REFERRED.load(Relaxed)
+}
+
+/// Where the reference adds up, while a scene asks for it.
+fn reference(world: &World) -> Option<u64> {
+    if !referred() {
+        return None;
+    }
+    world.sums.get()?.as_ref().map(|s| s.1)
+}
+
+/// The words it is given: as many ways to a pixel as the frame has, but as long and as far as they can go in any profile.
+fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
+    words[0] = REFERENCE_BOUNCES;
+    words[6] = PROFILES[PROFILES.len() - 1].reach.to_bits();
+    words
+}
+
+/// The scene is over: all parts are as a player has them.
+pub(crate) fn as_usual() {
+    TRIED.store(usual_parts(), Relaxed);
+    REFERRED.store(false, Relaxed);
+}
+
+/// The bits of one of [`PARTS`] and what they become; none: there is no such part. (The reference has none.)
 pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>> {
+    if key == REFERENCE {
+        return Some(asks(value).map(|_| (0, 0)).ok_or_else(|| "it is on or off".to_owned()));
+    }
     let &(_, bits, share, usual) = PARTS.iter().find(|p| p.0 == key)?;
     let n = match value {
         "usual" => Some(usual),
@@ -227,6 +289,9 @@ pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>>
 
 pub(crate) fn try_part(key: &str, value: &str) -> Option<Result<(), String>> {
     Some(part(key, value)?.map(|(bits, to)| {
+        if key == REFERENCE {
+            REFERRED.store(value == "on", Relaxed);
+        }
         // (Only the scene's thread sets them.)
         TRIED.store(TRIED.load(Relaxed) & !bits | to, Relaxed);
         tracing::info!("path tracing: {key} {value}");
@@ -364,6 +429,9 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     let size = if wanted == 0 { None } else { picture().and_then(Size::for_picture) };
     SHORT.lock().unwrap_or_else(PoisonError::into_inner).take_if(|(then, of)| *then != wanted || Some(*of) != size);
     if world.as_ref().map(|w| w.size) == size {
+        if let Some(world) = world.as_ref().filter(|_| referred()) {
+            refer(device, world);
+        }
         return;
     }
     if let Some(old) = world.take() {
@@ -747,6 +815,7 @@ mod tests {
         assert_eq!(part("path_shade", "0.75").unwrap().unwrap(), (0xff00, 191 << 8));
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
         assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
+        assert!(part(REFERENCE, "on").unwrap() == Ok((0, 0)) && part(REFERENCE, "usual").unwrap().is_err());
         assert_eq!(set(&PROFILES[0], 0, false, false)[7] & HALF, HALF);
         // In the order the programs have them, and as many as their root signature says.
         let text = include_str!("../../shaders/paths/trace.hlsl");
@@ -754,5 +823,18 @@ mod tests {
         let names: Vec<&str> = block.lines().filter_map(|line| line.split_once(';')?.0.trim().split_once(' ')).flat_map(|(_, names)| names.split(", ")).collect();
         assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune"]);
         assert!(text.contains(&format!("num32BitConstants={WORDS},")));
+    }
+
+    #[test]
+    fn the_reference_adds_up_where_its_program_does() {
+        let text = include_str!("../../shaders/paths/truth.hlsl");
+        assert!(text.contains(&format!("#define SUMS {SUMS}u\n")) && text.contains(&format!("#define SUM_SIZE {SUM_SIZE}u\n")));
+        // (It counts bytes in 32 bits.)
+        assert!(SUMS + Size::Large.pixels() * SUM_SIZE < 1 << 32);
+        // Only how long and how far its ways are differs from the frame's own words.
+        let usual = set(&PROFILES[1], 0, true, true);
+        let words = reference_words(usual);
+        assert_eq!((words[0], words[6]), (12, 3500f32.to_bits()));
+        assert_eq!((words[1..6].to_vec(), words[7]), (usual[1..6].to_vec(), usual[7]));
     }
 }

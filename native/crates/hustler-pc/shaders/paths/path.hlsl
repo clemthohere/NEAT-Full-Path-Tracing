@@ -310,11 +310,10 @@ bool intoSeen(float3 p, float3 d, float3 n, float most)
 }
 // What such a thing sends on: of the light it had, and of the sun if it has it.
 bool isPlant(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_PLANT)) == STUFF_PLANT; }
-float3 plantLight(uint at)
+float3 plantLight(uint at, float3 e)
 {
     uint stuff = world.Load(stuffAt(at));
     bool green = ((stuff >> 23) & 7u) == (gTick & 7u) && isPlant(stuff);
-    float3 e = max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20);
     uint4 sun = world.Load4(48);
     if (sun.w)
     {
@@ -323,6 +322,7 @@ float3 plantLight(uint at)
     }
     return all(isfinite(e)) ? e * (green ? float3(0.09, 0.12, 0.04) : float3(0.14, 0.14, 0.14)) : 0.0;
 }
+float3 plantLight(uint at) { return plantLight(at, max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20)); }
 // How much of the light all around gets to a pixel between blades and leaves,
 // by the title's own measure and its own rule: a cone narrowed by a power of
 // how open the place is. "wide" is that openness.

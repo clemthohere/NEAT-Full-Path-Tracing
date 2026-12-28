@@ -128,7 +128,13 @@ programs! {
     FogSlices "fogSlices" Some(Kit::HazeSlices),
     GlassPut "glassPut" Some(Kit::GlassPut),
     WaterPut "waterPut" Some(Kit::Gleam),
+    // The reference of the scenes. The last one: it is not made with the others ([`Own::prepare_reference`]).
+    Truth "truth" None,
 }
+
+/// All that the light of a player is made with.
+const USUAL: &[Program] = Program::ALL.split_last().unwrap().1;
+const _: () = assert!(matches!(Program::ALL.last(), Some(Program::Truth)));
 
 /// A root signature with what the recorder sets in it, for programs that run on the engine's tables.
 pub(crate) struct Given {
@@ -144,6 +150,8 @@ pub(crate) struct Own {
     states: Vec<ID3D12PipelineState>,
     /// The shading once more, where the card puts threads in order.
     sorted: Option<Sorted>,
+    /// [`Program::Truth`], once a scene has asked for it: no player's card is given it, and if one refuses it all else goes on.
+    truth: OnceLock<Option<ID3D12PipelineState>>,
 }
 
 static OWN: [OnceLock<Own>; 2] = [OnceLock::new(), OnceLock::new()];
@@ -193,11 +201,11 @@ impl Own {
             kits.push(Given { signature, plan: made.plan });
         }
         let next = AtomicUsize::new(0);
-        let made: Vec<OnceLock<Result<ID3D12PipelineState, String>>> = Program::ALL.iter().map(|_| OnceLock::new()).collect();
+        let made: Vec<OnceLock<Result<ID3D12PipelineState, String>>> = USUAL.iter().map(|_| OnceLock::new()).collect();
         std::thread::scope(|threads| {
             for _ in 0..AT_ONCE {
                 threads.spawn(|| {
-                    while let Some(&program) = Program::ALL.get(next.fetch_add(1, Relaxed)) {
+                    while let Some(&program) = USUAL.get(next.fetch_add(1, Relaxed)) {
                         let root = program.kit().map_or(&root, |kit| &kits[kit as usize].signature);
                         let _ = made[program as usize].set(state(device, root, program, size));
                     }
@@ -213,11 +221,32 @@ impl Own {
             }
         }
         if !refused.is_empty() {
-            return Err(format!("{} of {}: {}", refused.len(), Program::ALL.len(), refused.join("; ")));
+            return Err(format!("{} of {}: {}", refused.len(), USUAL.len(), refused.join("; ")));
         }
         let sorted = Sorted::new(device, &root, size);
         tracing::info!(by_the_card = sorted.is_some(), "path tracing: how its hits are sorted");
-        Ok(Own { root, kits, states, sorted })
+        Ok(Own { root, kits, states, sorted, truth: OnceLock::new() })
+    }
+
+    /// Begins to make the program of the reference, once: a driver that has never seen it needs some seconds.
+    pub(super) fn prepare_reference(&'static self, device: &ID3D12Device, size: Size) {
+        static BEGUN: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+        if BEGUN[size as usize].set(()).is_err() {
+            return;
+        }
+        let device = device.clone();
+        let make = move || {
+            let began = Instant::now();
+            let made = state(&device, &self.root, Program::Truth, size);
+            match &made {
+                Ok(_) => tracing::info!(?size, ms = began.elapsed().as_millis() as u64, "path tracing: the reference's program is there"),
+                Err(why) => tracing::warn!(?size, why, "path tracing: the reference's program was refused"),
+            }
+            let _ = self.truth.set(made.ok());
+        };
+        if let Err(why) = std::thread::Builder::new().name("path tracing's reference".into()).spawn(make) {
+            tracing::warn!(%why, "path tracing: no thread to make the reference's program");
+        }
     }
 
     pub(crate) fn state(&self, program: Program) -> &ID3D12PipelineState {
@@ -443,6 +472,17 @@ impl<'a> Run<'a> {
             self.beside(Program::Skin, [self.full[0], self.full[1], 1]);
             self.picture(Program::EvenFind);
             self.picture(Program::Even);
+            if let (Some(sums), Some(Some(truth))) = (super::reference(self.world), self.own.truth.get()) {
+                // It adds to its sums where the others count, and writes over what they found.
+                (self.mark)("paths: the reference");
+                self.list.SetComputeRoot32BitConstants(0, &super::reference_words(self.words), 0);
+                self.list.SetComputeRootUnorderedAccessView(4, sums);
+                self.list.SetPipelineState(truth);
+                self.list.Dispatch(self.full[0], self.full[1], 1);
+                done(self.list);
+                self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[Orders::Rays as usize].1);
+                self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
+            }
         }
         self
     }
@@ -575,6 +615,9 @@ mod tests {
                 Ok(own) => {
                     let sorts = super::super::sorted::sorts(&gpu.device);
                     println!("{size:?}: all {} there; the card sorts: {sorts}, by programs of ours: {}", own.states.len(), own.sorted.is_some());
+                    if let Err(why) = state(&gpu.device, &own.root, Program::Truth, size) {
+                        refused.push(format!("{size:?}: the reference: {why}"));
+                    }
                     if sorts && own.sorted.is_none() {
                         refused.push(format!("{size:?}: the sorted ones: {}", Sorted::made(&gpu.device, &own.root, size).err().unwrap_or_default()));
                     }

@@ -36,6 +36,7 @@ stages ask ask
 stages mix mix
 stages evenFind evenFind
 stages even even
+truth truth truth
 trace settings settings
 trace ready ready
 trace grid grid

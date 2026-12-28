@@ -1065,6 +1065,51 @@ came from, and a cache of light by place.
 - **What it takes**: a buffer of 421 MiB (931 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
   game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
+**The reference** (`shaders/paths/truth.hlsl`) is what the light is measured against: the same picture worked out without any short way, frame after frame,
+while the camera and the world stand still. `set path_reference on` in a scene asks for it (`off`, and the end of the scene, end it); no setting does, and a
+player never meets it. It runs behind all of the normal way and writes over what that found. `docs/scenes/paths-truth.txt` takes five places both ways, and
+`python native/tools/truth.py --folder FOLDER` says how far each picture is from its reference, in which tiles most, and paints it.
+
+- **What it leaves out** is what makes the normal way fast and can make it wrong: the light cache, the hints, what is taken over from other frames and pixels,
+  the bounds on what one ray may bring, all evening out, the title's measure of narrow places (`path_shade`, `path_narrow`), smooth mirrors taken for
+  flawless, and the shadowing of rough ones as `shadowing` has it.
+- **What it asks**: for each way of the profile (one at `normal`) one all around, one that mirrors, one more off a varnish or water, one through what is thin;
+  two lamps in front and two behind. A way goes on for up to 12 places, from the third on chance ends some and the others count for as much more. At each
+  place it asks for the disc of the sun and for one lamp of all there are, and takes along what glows there. The sun and the lamps are only asked for and
+  never found by chance, the sky and what glows only found by chance: no light counts twice and none is missing. The first steps of a pixel's ways go through
+  one even sequence in time; everything else is new chance in each frame, for sequences as in the normal way (`rnd2`) keep to one another over a thousand
+  frames, and a mean of so many settles beside the truth.
+- **What it adds up** are running means of 56 bytes for each pixel, in a buffer of their own (117 MB, 279 for the larger size). That and the program are made
+  when a scene first asks; until then there is no memory, no program and no work for it. The memory stays until path tracing is switched off.
+- **When it begins anew**: if a frame was left out, the picture's size changed, or the camera or the sun is not where it was in the *first* of the frames
+  added up (2 mm, what the trembling for DLSS does to the view, 2 % of the sun's light). Nothing else is watched: what moves in the picture, lamps that go on
+  and off or clouds are averaged, so a scene has to `freeze` first. `set path_reference off` and `on` begins anew too. Since the picture trembles, a pixel at
+  an edge shows two surfaces in turn: each pixel adds up the one it had first, and shows a neighbour's mean while it has the other.
+- **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
+  `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
+  ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels, and Windows takes the card away from whoever keeps
+  it for two seconds: better not at `high` or `max` (two and more ways) in the larger size.
+
+What it shares with the normal way it can't show a fault of. That is:
+
+- **The rays' scene**: simpler than the picture, and simpler still far away; no grass (but what `among` makes of it, by the reference's own light), no hair,
+  little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
+  that a normal map leans under the surface itself bring nothing.
+- **What a surface is behind the first place**: its colour as `albedo` guesses it, the same all around. Only what is painted has gloss, by the numbers of
+  `varnish`, no smoother than a roughness of 0.14. Leaves let the sun through by the rule of `meet`, and nothing else lets light through. Panes are solid from
+  outside and not there from inside.
+- **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
+  of a lamp is in its way. Its own glass is met besides where it glows. Shadows are those of `clearToLamp` and `seesLamp`.
+- **The sky and the air**: the title's two pictures of the sky, less light below the horizon, clouds before the sun as `cloudAt` has them, and air only on the
+  first stretch of what is mirrored (`hazed`).
+- **What mirrors take from the last picture** (`shownThen`), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of
+  both.
+- **How light, mirror and layers are put together**: the title's shading, with the share of light its table gives a mirror (`whole`, within 0.03 of it), light
+  through thin things by its thickness, and the ground under low plants. The sun on the pixel itself and its gleam there are the title's.
+- **Glass, water and haze** before the picture stay the normal way's light altogether. So plants, hair, windows, water and fog are not what to judge by it.
+- **What comes behind it**: Ray Reconstruction still runs over the picture, and the window has the title's exposure and tone curve in it. `truth.py` undoes
+  sRGB alone, so in bright parts a stop looks like less than one.
+
 **Its one buffer** is bound by its address alone, so the card holds no program to its end. A place in the row of rays that nobody had written was taken for a ray,
 which can lead 100 MB past the end: most likely that is how the card was lost at `high`. `shaders/paths/bounds.hlsli` stands before every access now: what lies past the end is the end.
 

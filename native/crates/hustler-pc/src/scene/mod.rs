@@ -575,6 +575,7 @@ impl Scene {
             let _ = crate::render::rrhit::try_out("off");
             let _ = crate::render::paths::try_out("on");
             let _ = crate::render::paths::ask("off");
+            crate::render::paths::as_usual();
             let at = world.coords(world.player());
             tracing::info!("scene: the player ends at x={:.3} y={:.3} z={:.3}, {}", at[0], at[1], at[2], stamp(frame));
             self.doing = Doing::Done;
