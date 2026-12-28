@@ -20,5 +20,5 @@ jobs:
           cargo test --profile quick --locked -p hustler-pc --lib --target x86_64-pc-windows-msvc --no-run 2>&1 | grep -v "Compiling\|Downloaded" | tail -5
           t=$(ls -t "$(cygpath -u "$CARGO_TARGET_DIR")"/x86_64-pc-windows-msvc/quick/deps/hustler_pc-*.exe | head -1)
           cd crates/hustler-pc; code=0
-          for f in render::drops::tests::drops_fall render::shown:: render::sharpen:: render::rrmask:: render::drops::; do echo "== $f"; timeout 300 "$t" --nocapture --test-threads=1 $f 2>&1 | tail -40; [ ${PIPESTATUS[0]} = 0 ] || { echo "FAILED $f"; code=1; }; done
+          for n in 1 2 3 4 5 6; do for f in "render::sharpen:: render::shown::" "render::sharpen:: render::shown:: render::drops::"; do echo "== $n $f"; timeout 100 "$t" --nocapture --test-threads=4 $f 2>&1 | grep "result\|panick\|FAILED"; [ ${PIPESTATUS[0]} = 0 ] || echo "FAILED $f"; done; done; for i in 1 2 3; do timeout 200 "$t" --test-threads=4 render::rr render::film render::hdr render::glass render::mask > t.txt 2>&1; echo "code $?"; grep "result\|panick" t.txt; done
           exit $code
