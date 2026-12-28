@@ -1,6 +1,6 @@
 # NEAT changelog
 
-## Unreleased
+## 0.15.0
 
 NEAT is now based on Hustler: a native Windows program (`native/`) in the place of the compatibility layer. The launcher uses it wherever it is installed, and
 the older layer stays available beside it.
