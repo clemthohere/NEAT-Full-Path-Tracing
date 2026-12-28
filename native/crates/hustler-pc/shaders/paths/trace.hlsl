@@ -1017,25 +1017,69 @@ float lentBy(uint i, float3 o, float3 axis, uint type, uint cone)
     return found;
 }
 groupshared uint gsFarSoFar;
+// Which of ours a lamp of the last frame is now. The title makes its list anew for each frame: one that comes on somewhere, or goes, moves the others along in it, and what a tile
+// knew of one ("seenNeed") was taken for another's then. A police car's blue light had the record of a street lamp that a tile has in full view, or behind a wall: one square was all blue,
+// and in others one pixel in thirty asked for it and stood for the rest, a round blue spot each.
+groupshared uint4 gsIs[256], gsWas[256]; // place in the world, mark
+groupshared uint gsMine[256];            // of a lamp of now, which one it was
+// How far apart two of them are, if they may be one: by the mark, or in the very same place whatever its colour is now.
+float asLamp(uint4 a, uint4 b)
+{
+    float away = distance(asfloat(a.xyz), asfloat(b.xyz));
+    return a.w == b.w ? (away < SAME_LAMP ? away : 1e9) : away < 0.1 ? 1.0 + away : 1e9;
+}
+// (From its own place in the list on, to both sides: it is seldom far from there.)
+#define LIKEST(which, me, others, many) \
+    { float best_ = 1e8; which = 0xffffffffu; \
+      [loop] for (uint n_ = 0u; n_ < 512u && best_ > 0.02; n_++) \
+      { uint j_ = i + ((n_ & 1u) ? 0u - ((n_ + 1u) >> 1) : n_ >> 1); if (j_ >= many) continue; float f_ = asLamp(me, others[j_]); if (f_ < best_) { best_ = f_; which = j_; } } }
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void ready(uint lane : SV_GroupIndex)
 {
     if (lane == 0u) gsFarSoFar = 0u;
-    // By their numbers in the title's list, which of ours they are.
-    [unroll] for (uint none = 0u; none < 4u; none++) world.Store(OFF_SLOT + (lane + 64u * none) * 4u, 0xffffffffu);
+    uint4 one = world.Load4(OFF_LIST_OF), two = world.Load4(OFF_LIST_OF + 16u);
+    uint list_ = world.Load(OFF_GRID_OF), tick = facts.Load(0), now_ = min(facts.Load(76), 256u);
+    // (Glass and water may ask before the title has its list of this frame: then it is still that of the last.)
+    uint to_ = one.x == list_ ? 0u : two.x == list_ ? 1u : one.x > two.x ? 1u : 0u;
+    uint4 its_ = to_ ? two : one, before = to_ ? one : two;
+    bool same_ = its_.x == list_ && its_.y != tick;
+    uint had_ = min(before.z, 256u), m, i;
+    float3 cam_ = asfloat(facts.Load3(80));
+    [unroll] for (m = 0u; m < 4u; m++)
+    {
+        i = lane + 64u * m;
+        uint4 v = uint4(world.Load3(OFF_LAMP + i * LAMP_SIZE), world.Load(OFF_LAMP + i * LAMP_SIZE + 76u) & ~3u);
+        gsIs[i] = uint4(asuint(asfloat(v.xyz) + cam_), v.w); gsWas[i] = world.Load4(listAt(to_ ^ 1u, i));
+    }
     AllMemoryBarrierWithGroupSync();
+    [unroll] for (m = 0u; m < 4u; m++)
+    {
+        i = lane + 64u * m;
+        gsMine[i] = 0xffffffffu;
+        if (i < now_ && !same_) { uint was_; LIKEST(was_, gsIs[i], gsWas, had_) gsMine[i] = was_; world.Store4(listAt(to_, i), gsIs[i]); }
+    }
+    if (lane == 0u && !same_) world.Store3(OFF_LIST_OF + to_ * 16u, uint3(list_, tick, now_));
+    AllMemoryBarrierWithGroupSync();
+    [unroll] for (m = 0u; m < 4u; m++)
+    {
+        // (Each of the other: no two of them are one, or its light would be there twice.)
+        i = lane + 64u * m;
+        uint is_ = same_ && i < now_ ? i : 0xffffffffu;
+        if (i < had_ && !same_) { LIKEST(is_, gsWas[i], gsIs, now_) if (is_ < 256u && gsMine[is_] != i) is_ = 0xffffffffu; }
+        world.Store(OFF_SLOT + i * 4u, is_);
+    }
     // (What is made ready for glass and water, and then for the light of the same frame, is one copy of the title's lamps: "lent" does for both.)
     uint known = min(facts.Load(76), 256u), copy = world.Load(OFF_GRID_OF);
     bool had = world.Load(OFF_READY + 16392u) == copy;
     [loop] for (uint k = 0; k < 4; k++)
     {
-        uint i = lane + 64u * k, a = OFF_LAMP + i * LAMP_SIZE, to = readyAt(i);
+        i = lane + 64u * k;
+        uint a = OFF_LAMP + i * LAMP_SIZE, to = readyAt(i);
         if (i >= known) break;
         uint4 p = world.Load4(a), c = world.Load4(a + 16), d = world.Load4(a + 32), e = world.Load4(a + 64); // half, -, number, flags
         float3 rgb = asfloat(c.xyz);
         uint type = c.w, half_ = e.x, flags = e.w;
-        world.Store(OFF_SLOT + (e.z & 255u) * 4u, i);
         uint4 own = world.Load4(OFF_CLIP + i * 256u);
         float gleam = (flags & 3u) ? -1.0 : max(asfloat(own.y), 0.0);
         world.Store4(to, p);

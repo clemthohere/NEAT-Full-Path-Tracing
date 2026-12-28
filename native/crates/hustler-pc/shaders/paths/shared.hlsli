@@ -35,6 +35,11 @@
 // The beam of each of our lamps, 256 x 32 bytes: the picture of it, how its
 // colour turns with distance, the colour it turns from; the width of a spot's.
 #define OFF_BEAM 49152u
+// Our lamps of this frame's list and of the one before, each 256 x 16 bytes: its place in the world, its mark. Before them, 16 bytes each: which copy of the title's
+// list that was, the tick it was first made ready at, how many lamps ("ready").
+#define OFF_LIST_OF 48896u
+#define OFF_LISTS 57344u
+uint listAt(uint half_, uint i) { return OFF_LISTS + half_ * 4096u + i * 16u; }
 // Each pixel's surface, 16 bytes: depth, normal; roughness as bound (8 bits)
 // and the second layer's normal as the title packs it (24); the title's cone
 // (8 bits each), then the second layer's roughness (7) and whether there is one
@@ -108,7 +113,7 @@ uint gridAt(float3 p)
     if (any(c < 0) || any(c >= GRID_N)) return 0u;
     return OFF_GRID + uint((c.z * GRID_N.y + c.y) * GRID_N.x + c.x) * 32u;
 }
-// By a lamp's number in the title's list, which of ours it is in this frame;
+// By which of ours a lamp was in the last frame, which it is in this one (0xffffffff: gone, "ready");
 // from 1024 the two ticks OFF_HELD was written at, from 1032 those of OFF_PATHS.
 #define OFF_SLOT (OFF_GRID + 884736u)
 // The way each pixel found light along (a ReSTIR reservoir), this frame's and
