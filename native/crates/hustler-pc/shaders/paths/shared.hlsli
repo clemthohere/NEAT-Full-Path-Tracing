@@ -329,7 +329,10 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define THINGS 8192u
 #define WANTED_FOR 32u // frames
 #define OFF_WANTED (OFF_MIST_AIR + MIST_AIR * 4u)
-#define OFF_END (OFF_WANTED + THINGS * 8u)
+// For each pixel two spots that stood in its mirror last (OFF_SPOTS; "ownPick", signs.hlsli), 16 bits each: the number and whose turn it is there, OWN_NONE for
+// none; OWN_FOUND: a way of this very pixel met it.
+#define OFF_OWN (OFF_WANTED + THINGS * 8u)
+#define OFF_END (OFF_OWN + PIXELS * 4u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

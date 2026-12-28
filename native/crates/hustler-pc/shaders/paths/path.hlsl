@@ -555,6 +555,8 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     if (l.known && b + 1u < BOUNCES && asTheDay(l.all)) return false;
+    // (Beside a lamp it is far brighter than usual.)
+    [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
     if (l.known) light += through * INV_PI * l.all;
     TOLD(through * INV_PI * l.all, 2u, h, l)
     [branch] if (l.known && gGloss.on)
@@ -587,9 +589,8 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     bool glossy = b == 0u && gGloss.on, goes = glossy && glossGoes(spread);
     Pixel s = (Pixel)0;
     float3 even = 0.0, more = 1.0;
-    // A path that ends right beside a lamp is a rare bright dot: it counts as
-    // far from it as the path is wide.
-    float close = (b == 0u ? 0.08 : 0.2) * h.t;
+    // A path that ends right beside a lamp is a rare bright dot: it takes the light around there, as far as the path is wide.
+    float close = (b == 0u ? min(spread, 0.08) : 0.1) * h.t;
     // What a mirror shows is looked at closely: two lamps each time, and what
     // bounces there as the cache has it, not one way's luck.
     gWorth = lum(through) * INV_PI * gCam.exposure / gLevel;
@@ -606,7 +607,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     light += straight;
     TOLD(straight, 3u, h, (Lit)0)
     if (glossy) light += gGlints * more;
-    gShine = 0.0;
+    gShine = 0.0; gEyeWide = 0.0;
     bool shown = gMirrored;
     gWorth = 0.0; gMirrored = false;
     if (b + 1u >= BOUNCES) return false;
@@ -851,6 +852,21 @@ float bent(float3 way, float far, float3 to, float r2, float3 face)
     float k = far * far / max(r2, 1e-10) * here / max(there, 0.02);
     return k > 0.33 && k < 3.0 ? k : 0.0;
 }
+// Where the last picture had this place (0 to 1), and how deep (false: nowhere, or there was none). "moved": how far its camera was from this one.
+bool wasAt(float3 place, out Camera old, out float3 moved, out float2 at, out float deep)
+{
+    uint side = (gTick & 1u) ^ 1u;
+    old = (Camera)0; moved = 0.0; at = 0.0; deep = 0.0;
+    if (world.Load(OFF_SLOT + 1032u + 4u * side) + 1u != gTick) return false;
+    old = camera(side);
+    moved = old.position - gCam.position;
+    float3 p = place - moved;
+    axes(old);
+    deep = dot(p, gZ);
+    at = float2(dot(p, gX), -dot(p, gY)) / max(deep, 1e-4) * 0.5 + 0.5;
+    axes(gCam);
+    return deep > 0.05 && old.exposure > 0.0 && all(at >= 0.0) && all(at < 1.0);
+}
 // The way this place found light along in the last frames (ReSTIR), or failing
 // that one like it close by: the sun on a wall that one ray in many finds is
 // not lost again. "stands": for how much of all ways it does, seen from here.
@@ -859,14 +875,11 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
 {
     way = s.n; face = -s.n; far = 0.0; came = 0.0; stands = 0.0; age = 0.0;
     uint side = (gTick & 1u) ^ 1u;
-    if (world.Load(OFF_SLOT + 1032u + 4u * side) + 1u != gTick) return false;
-    Camera old = camera(side);
-    float3 moved = old.position - gCam.position, p = s.p - moved;
-    axes(old);
-    float c = dot(p, gZ);
-    float2 at = float2(dot(p, gX), -dot(p, gY)) / max(c, 1e-4) * 0.5 + 0.5;
-    axes(gCam);
-    if (!(c > 0.05) || !(old.exposure > 0.0) || any(at < 0.0) || any(at >= 1.0)) return false;
+    Camera old;
+    float3 moved;
+    float2 at;
+    float c;
+    if (!wasAt(s.p, old, moved, at, c)) return false;
     [loop] for (uint k = 0; k < 4u; k++)
     {
         // First a pixel beside, each time another: the same choice kept on the
