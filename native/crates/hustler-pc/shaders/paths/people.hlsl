@@ -8,7 +8,7 @@
 //  - Hair: a lamp behind it, and what comes from all around there, go on through each hair towards the eye. A head in the way stops them, and so does more
 //    hair: the rays' scene has a closed shell of it around the heads, for mirrors.
 // The sun on hair is the title's own, and it knows of the side that is turned away; so is the sun through skin that it calls thin itself.
-// It lies in OFF_THRU, where "settle" has nothing for people; "together" adds it to what comes from around, and "skin" takes the noise off.
+// It lies where "settle" has nothing for people ("otherAt"); "together" adds it to what comes from around, and "skin" takes the noise off.
 #include "stages.hlsl"
 
 #define SKIN_FAR 14.0  // an ear is less than a pixel from there on,
@@ -180,6 +180,6 @@ void flesh(uint3 id : SV_DispatchThreadID)
     float3 light;
     if (hair) light = throughHair(o.s, fit, top);
     else light = throughSkin(o.s, outer.before, stuff, fit, top);
-    if (all(isfinite(light))) world.Store(OFF_THRU + index * 4u, pack9(bounded(light, 8.0 * top) * gCam.exposure));
+    if (all(isfinite(light))) world.Store(otherAt(index), pack9(bounded(light, 8.0 * top) * gCam.exposure));
     tellWrong();
 }
