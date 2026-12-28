@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::Sorted;
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, HINTS, SIGNS, SPOTS, Size, WORDS, World};
+use super::{CELLS, CELLS_LIT, HINTS, SIGNS, SPOTS, SUNS, Size, TINTED, WORDS, World};
 use crate::d3d::err;
 use crate::render::micromaps;
 use crate::render::plan::Plan;
@@ -53,6 +53,9 @@ programs! {
     // What glows, and which of it counts where.
     Signs "signs" None,
     SignsNear "signsNear" None,
+    // Panes that throw the sun about, and onto what.
+    Suns "suns" None,
+    SunsLook "sunsLook" None,
     Grid "grid" None,
     CellsFind "cellsFind" None,
     CellsAim "cellsAim" None,
@@ -458,15 +461,22 @@ impl<'a> Run<'a> {
             self.beside(Program::CellsSettle, LIT);
             self.picture(Program::Settle);
             // What glows is put in order beside the next two, for the next frame's ways.
-            let signs = self.words[7] & SIGNS != 0;
+            let (signs, tinted) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0);
             (self.mark)("paths: choose");
             if signs {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
+            }
+            if tinted {
+                self.beside(Program::Suns, [(SUNS / 64) as u32, 1, 1]);
             }
             self.picture(Program::Choose);
             (self.mark)("paths: look, through people");
             if signs {
                 self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
+            }
+            // (What windows throw onto the picture is for "mix" too.)
+            if tinted {
+                self.beside(Program::SunsLook, [self.full[0], self.full[1], 1]);
             }
             // (What comes through people is for "mix", and "look" has nothing to do with it.)
             self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);

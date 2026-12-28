@@ -312,6 +312,13 @@ float madeArea(uint slot, uint3 v)
 bool cutOut(uint head, uint record) { return (head & 256u) && ((head & 7u) == 0u || (head & 7u) == 2u) && asfloat(recordWord(record, 84)) > 0.0; }
 // Panes, water and the like: light goes through.
 #define SEE_THROUGH (4096u | 2048u | 245760u | 512u)
+// Of these the ones the title's own rays keep to shade them as glass (its mirrors' any-hit programs). A ray that finds one on its way notes that, and
+// "panes" says what they all leave of its light (tint.hlsli).
+#define PANES 245760u
+bool isPane(uint head) { return TINTED && (head & PANES) && !(head & (SEE_THROUGH & ~PANES)); }
+static bool gPane = false;
+struct Way { float3 o, d; float tmin, tmax; uint sees; };
+static Way gWay;
 bool holeless(uint4 head, uint record, uint prim, float2 bary)
 {
     uint slot = viewOf(recordWord(record, 52));
@@ -326,7 +333,7 @@ bool holeless(uint4 head, uint record, uint prim, float2 bary)
 bool solid(uint record, uint prim, float2 bary)
 {
     uint4 head = recordWord4(record, 0);
-    if (head.x & SEE_THROUGH) return false;
+    if (head.x & SEE_THROUGH) { gPane = gPane || isPane(head.x); return false; }
     if ((head.x & 7u) != 3u) return !cutOut(head.x, record) || holeless(head, record, prim, bary);
     // Trees far off, without a texture of their own: about half of them holes.
     if (viewOf(recordWord(record, 52)) == 0u) return (hash32(prim * 0x9e3779b1u ^ uint(bary.x * 48.0) * 0x85ebca77u ^ uint(bary.y * 48.0) * 0xc2b2ae3du) & 255u) < 140u;
@@ -481,6 +488,8 @@ float3 rounded(Hit h, float3 d)
 Hit beyond(float3 o, float3 d, float tmin, float tmax)
 {
     Hit h;
+    gPane = false;
+    gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.sees = gSees;
     [loop] for (uint i = 0; i < 4u; i++)
     {
         h = intersect(o, d, tmin, tmax);
@@ -489,6 +498,7 @@ Hit beyond(float3 o, float3 d, float tmin, float tmax)
         if (!cutOut(head.x, h.record) || holeless(head, h.record, h.prim, h.bary)) break;
         tmin = h.t + 0.002;
     }
+    gWay.tmax = h.kind ? h.t : tmax;
     return h;
 }
 static float gSkip = 0.004;
@@ -558,6 +568,8 @@ bool clearOfOwn(float3 o, float3 d, float tmin, float tmax, uint which = RAY_FLA
 bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
 {
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
+    gPane = false;
+    gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.tmax = tmax; gWay.sees = sees;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
 }
 // The way to a lamp.
@@ -616,6 +628,8 @@ float3 inSun(float3 s)
 }
 static bool gMirrored = false; // whether the place is seen in a mirror
 #include "colour.hlsli"
+#include "suns.hlsli"
+#include "tint.hlsli"
 // The title's generic GI colour: diffuse texture times the tint palette row
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
@@ -1039,6 +1053,7 @@ static float gWorth = 0.0;
 #define GLINT_MOST 8.0
 static float gShine = 0.0;
 static float3 gShineTo, gShineF0, gGlints;
+static bool gSunApart = false; // the sun in it is asked for by itself (suns.hlsli)
 // What a mirror is at a slant: white. (Whatever mirrors less than 2 % is dark for being hidden, and stays so.)
 float3 slanted(float3 f0, float vh) { return f0 + (max(saturate(50.0 * max(f0.x, max(f0.y, f0.z))), f0) - f0) * pow(1.0 - vh, 5.0); }
 float3 glint(float3 n, float3 l, float wide)
@@ -1069,9 +1084,9 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float c = dot(n, s);
     if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
     {
-        float3 v = asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+        float3 v = asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80)))) * panes();
         e += v;
-        if (gShine > 0.0) gGlints += v * glint(n, s, 0.0);
+        if (gShine > 0.0 && !gSunApart) gGlints += v * glint(n, s, 0.0);
         gLit |= 1u;
     }
     // All that are asked for are picked in one walk over the lamps.
@@ -1103,6 +1118,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (often < 1.0 && rnd() >= often) continue;
         if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01)))
         {
+            v *= panes();
             e += v / often; gLit |= 2u;
             if (gShine > 0.0) gGlints += v / often * glint(n, l, lampR(pick[t]).x / (3.0 * max(dist, 0.05)));
         }
@@ -1139,6 +1155,8 @@ void settings()
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
     world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS)); // (for the log)
     world.Store4(OFF_SPOTS, 0);
+    world.Store2(OFF_SUNS, uint2(0u, world.Load(OFF_SUNS)));
+    world.Store(OFF_CNT + 40u, world.Load(OFF_SUNS + 4u)); // (for the log)
     // How much of the light around changed since the last frame, lamps that
     // blink or a sun that jumps, decides how long light may be remembered.
     uint2 lamps = world.Load2(984);

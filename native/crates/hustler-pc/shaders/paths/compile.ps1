@@ -22,6 +22,8 @@ stages cellsSettle cellsSettle
 stages hints hints
 stages signs signs
 stages signsNear signsNear
+stages suns suns
+stages sunsLook sunsLook
 stages starts starts
 stages aim aim
 stages shoot shoot

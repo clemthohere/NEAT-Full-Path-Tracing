@@ -1088,13 +1088,31 @@ came from, and a cache of light by place.
   picture, the sky or the light cache; what is duller takes how light it is there. One thing is not true: nothing is taken for smoother than the way that found it
   is wide, or matte walls would get white dots from a lamp seen in some chrome. The light cache holds light that is spread and is lit as before. Materials whose
   program is not known stay matte; the log names those met (`materials_taken_for_matte`). `set path_glossy off` leaves it out (`paths-glossy.txt`).
+- **Light through glass** (`tint.hlsli`): for our rays panes were not there, so light came through them whole and white. A ray still goes through them, but notes that
+  one was on its way, and only such a ray goes through the glass once more by itself (`panes`): each pane takes what its two faces send back at that angle, and lets
+  the rest through in its colour, as dense as its picture and its corners have it. So it is for light that bounces, for mirrors, for rays to the sun and the lamps from
+  wherever they start, for the light cache and for the reference; the colour of a lamp behind glass goes from `look` to `mix` in 12 bits (`packGlazed`), that of a bounced
+  way beside its normal (`packGlaze`), both rounded by chance so that the mean is right. It counts for a pane that the engine's own rays keep to shade as
+  glass, from its front or from both sides if it has two. The engine's programs for glass are not known here: how dense a pane is may differ from the picture, vehicles' panes
+  are all taken for the same grey, and a picture that is dense all over says nothing and counts for a little colour. A way that is taken over from a pixel beside
+  brings the colour that one saw. Light goes straight on: nothing is bent. The sun on the picture itself is the title's, which has a shadow map of its own for the
+  colour of what lets light through (`shadow_alpha_tinted_shadows`, on for every player here); ours over it would count the glass twice.
+- **The sun in windows** (`suns.hlsli`): a pane in the sun throws a patch of it onto the street, which a way finds once in a hundred thousand. But where a flat mirror sends
+  it is known. Rays that meet large smooth flat things in the sun, or glass, keep them: a pane is what lies in one plane, in one box of 16 metres, of one material, with
+  the bounds of the windows met on it, how much they mirror and how rough they are. Each tile finds the panes that could throw the sun onto it, each pixel takes one of them
+  and one spot of the sun's disc (`sunsLook`) and asks: is a window there, does it see it, does that see the sun. So a patch has the shape of the window, soft
+  edges that grow with the distance, and no noise but at these. Which pane a window belongs to is a matter of the window alone, so none counts twice, and the highlight that bounced
+  light finds on such a pane is left out for it. The light cache asks too, so the patches light what is around them. What is new comes in over 24 frames. Tried
+  with the programs' own code on a processor against the integral over the whole wall: the same mean within 0.2 % for smooth panes, 1.2 % too dark at a roughness of 0.2. Not among them are vehicles, what is
+  round or smaller than 0.15 square metres a triangle, windows farther away than the near structure goes, and lamps in windows. `set path_tinted off` leaves out this and
+  the last one (`paths-glass.txt`); in the log `through_glass` is how many rays came through glass, `thrown` how many panes there are and how many pixels asked one.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 435 MiB (956 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
+- **What it takes**: a buffer of 443 MiB (974 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
   game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
 **Which of two layers mirrors what** (`path_wet` in a scene, `paths-wet.txt`). The title has two pictures of mirrored light for its last shading. The first has the
@@ -1145,7 +1163,8 @@ player never meets it. It runs behind all of the normal way and writes over what
 - **What it asks**: for each way of the profile (one at `normal`) one all around, one that mirrors, one more off a varnish or water, one through what is thin;
   two lamps in front and two behind. A way goes on for up to 12 places, from the third on chance ends some and the others count for as much more. At each
   place it asks for the disc of the sun and for one lamp of all there are, and takes along what glows there. The sun and the lamps are only asked for and
-  never found by chance, the sky and what glows only found by chance: no light counts twice and none is missing. The first steps of a pixel's ways go through
+  never found by chance, the sky and what glows only found by chance: no light counts twice and none is missing. The sun that windows throw about is asked for too, by
+  all panes that are known. The first steps of a pixel's ways go through
   one even sequence in time; everything else is new chance in each frame, for sequences as in the normal way (`rnd2`) keep to one another over a thousand
   frames, and a mean of so many settles beside the truth.
 - **What it adds up** are running means of 56 bytes for each pixel, in a buffer of their own (117 MB, 279 for the larger size). That and the program are made
@@ -1165,8 +1184,9 @@ What it shares with the normal way it can't show a fault of. That is:
   little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
   that a normal map leans under the surface itself bring nothing.
 - **What a surface is behind the first place**: its colour as `albedo` has it, its metal and gloss as `finished` has them, at every place of a way and as smooth as
-  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let the sun through by the rule of `meet`, and nothing else lets light through. Panes are solid from
+  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let the sun through by the rule of `meet`, and nothing else lets light through but glass. Panes with a room behind them are solid from
   outside and not there from inside.
+- **Glass on the way of light**: what it leaves (`panes`), and which panes throw the sun and how much (`suns.hlsli`).
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
   of a lamp is in its way. Its own glass is met besides where it glows. Shadows are those of `clearToLamp` and `seesLamp`.
 - **The sky and the air**: the title's two pictures of the sky, less light below the horizon, clouds before the sun as `cloudAt` has them, and air only on the

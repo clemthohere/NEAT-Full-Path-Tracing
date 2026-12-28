@@ -255,7 +255,17 @@ uint nearAt(uint hint) { return OFF_NEAR + hint * NEAR_BYTES; }
 // what the title's own picture has, where water is about ("secondLayer", matter.hlsl); which counts where "paint" says so: bit 7 of the third word of OFF_FG.
 #define OFF_DYE (OFF_NEAR + HINTS * NEAR_BYTES)
 #define FILM_ALONE 1u // no such word: water on the thing itself
-#define OFF_END (OFF_DYE + PIXELS * 4u)
+// Panes that throw the sun about (suns.hlsli). First how many there are, and in the last frame; at 16 which they are, 4 bytes each. Then the panes,
+// 128 bytes each: a key, the tick it was last met at, the material (9 bits; 512: light goes through it), how often it was met in this frame, smooth and
+// dull (2 x 16); at 16 its box, and what was found last: which way it faces; at 32 its bounds on its plane (4 numbers that only grow); at 48 how far that
+// is from the middle of the box, what it mirrors and how rough it is (4 x 8), how often it was asked for the sun and how often that came;
+// at 64 the means of these: the way, how far, at 80 what it mirrors, how rough; at 96 the share of it that is smooth, how much it counts yet, how often
+// the sun came, for how many frames it is known. Then for each pixel what they give, 4 bytes, exposed.
+#define SUNS 512u
+#define OFF_SUNS (OFF_DYE + PIXELS * 4u)
+uint sunAt(uint i) { return OFF_SUNS + 16u + SUNS * 4u + i * 128u; }
+#define OFF_SUNLIT (OFF_SUNS + 16u + SUNS * 132u)
+#define OFF_END (OFF_SUNLIT + PIXELS * 4u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the

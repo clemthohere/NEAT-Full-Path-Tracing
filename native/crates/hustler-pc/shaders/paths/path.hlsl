@@ -438,11 +438,12 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish)
         float nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m)), a2 = alpha * alpha, e = nh * nh * (a2 - 1.0) + 1.0;
         float g = min(a2 * INV_PI * nl / max(e * e * 4.0 * lh * lh, 1e-6), 8.0);
         if (g > 0.02 && sunny(o, inSun(l)))
-            light += f * g * asfloat(world.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(world.Load3(80)));
+            light += f * g * asfloat(world.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))) * panes();
     }
     if (dot(r, h.normal) <= 0.0) return light;
     gRays++;
     Hit q = beyond(o, r, 0.003, reach);
+    f *= panes();
     if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : skyLight(r));
     uint what, level;
     float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
@@ -471,6 +472,8 @@ static bool gCoarse = false;
 #define FIRST(b) ((b) == 0u)
 #endif
 static float3 gGlows; // what the last place met gives off by itself
+static uint gFlat; // whether that is part of a pane that may throw the sun (1), and mirrors where it was met (2): "mirrorLike"
+static bool gFromPlace = false; // the way comes from a place that asks such panes for the sun
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -497,6 +500,8 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
             behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(world.Load3(64)) * (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
     }
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
+    gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
+    gSunApart = gFromPlace && gFlat == 2u;
     [branch] if (gGloss.on)
     {
         gGloss.lit = false; gGloss.to = -d; gGloss.rough = finish.y;
@@ -521,7 +526,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
             of = asfloat(world.Load3(64)) * (nl * cloudAt(h.position + gCam.position - asfloat(world.Load3(80))));
             of *= saturate(lum(straight) / max(lum(of), 1e-20));
             glossGlints(glossAlpha(spread));
-            light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
+            if (!gSunApart) light += came * more * glint(h.normal, asfloat(sun.xyz), 0.0) * of;
             gShine = 0.0;
         }
         gGloss.lit = glossGoes(spread);
@@ -620,7 +625,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
 // what "meet" said there). "face" is which way the place faces that it comes from.
 float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, float start, float spread, out float away, out float3 face)
 {
-    float3 light = 0.0;
+    float3 light = 0.0, first = 1.0;
     away = 10000.0; face = -d;
     gCoarse = false; gFine = 1.0;
     [loop] for (uint b = 0; b < BOUNCES; b++)
@@ -633,6 +638,9 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             gSees = sharp ? MIRROR_SEES : LIGHT_SEES;
             h = beyond(o, d, start, reach);
             gSees = LIGHT_SEES;
+            // (Of the first stretch at the end: what shines at the place it leads to is not counted by "through", "onward".)
+            if (FIRST(b)) first = panes();
+            else through *= panes();
             if (h.kind == 0u)
             {
                 if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
@@ -648,14 +656,14 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             }
             ends = meet(h, d, b, spread, through, light, behind);
         }
-        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind;
+        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind * panes();
         if (ends) break;
         met = false;
         if (!onward(h, b, spread, through, light, o, d)) break;
         gCoarse = true;
         start = 0.003;
     }
-    return light;
+    return light * first;
 }
 float3 follow(float3 o, float3 d, float start, float spread, out float away, out float3 face)
 {

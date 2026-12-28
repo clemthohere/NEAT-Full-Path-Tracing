@@ -1,0 +1,110 @@
+# Light through glass and the sun in windows, with path tracing: with both ("path_tinted", the usual), without (-white: glass lets all light through as it
+# comes, and no window throws the sun) and, by day, again (-2). Some seven minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_SCENE_END=quit
+#   morning, noon, evening   the street of the test route and its shop fronts, the sun from one side, high up, and from the other
+#   doors                    before a shop's glass doors, in the evening
+#   towers                   under high-rises, late in the afternoon
+#   fly                      along the street in the evening
+#   night                    the shop's doors on a wet road, the lamps behind them
+#   truth, truth-white       the evening's street as the reference has it (path_reference, a minute each)
+# What to look for:
+#   day     patches of sunlight on the pavement, the road and shaded walls opposite a sunlit front, as large as its windows, at rest, with soft edges, none
+#           where the pane itself lies in the shade, none in -white. -2 is as the first one. No light that no window explains.
+#   films   (tools/films.py) nothing blinks: patches come and go slowly while the camera flies, and stand still while it does
+#   night   what shines out through glass is a little darker and has its colour; it is not nearly gone. If it is, a pane is taken for denser than it is.
+# In the log `through_glass` has how many rays came through glass and `thrown` how many panes throw the sun and how many pixels asked one: 0, [0, 0] with -white,
+# and [0, 0] at night. If `through_glass` is 0 at the shop's doors, no glass is in the rays' scene there. `card:` has the times. TO BE MEASURED: evening against
+# evening-white, noon against noon-white, night against night-white; the pass is "paths: look, through people".
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+set path_tracing normal
+weather sunny
+clock 8:00
+camera -663 -173.7 3.9 -3 0
+wait 20
+ready 90
+freeze on
+wait 5
+shot morning
+set path_tinted off
+wait 8
+shot morning-white
+set path_tinted usual
+wait 8
+shot morning-2
+freeze off
+clock 12:00
+wait 15
+ready 60
+freeze on
+wait 5
+shot noon
+set path_tinted off
+wait 8
+shot noon-white
+set path_tinted usual
+freeze off
+clock 17:30
+wait 15
+ready 60
+freeze on
+wait 5
+shot evening
+set path_tinted off
+wait 8
+shot evening-white
+set path_tinted usual
+wait 8
+shot evening-2
+set path_reference on
+wait 60
+shot truth
+set path_tinted off
+wait 60
+shot truth-white
+set path_tinted usual
+set path_reference off
+camera -650.6 -181 3.9 -3 310 50
+wait 8
+shot doors
+set path_tinted off
+wait 8
+shot doors-white
+set path_tinted usual
+freeze off
+camera -663 -173.7 3.9 -3 0
+wait 8
+film evening-film 60
+fly -663 -100 3.9 -3 0 5
+wait 1
+film fly-film 90
+wait 4
+go towers -652 400 air:250 0
+camera near 0 0 4 2 0 60
+clock 16:00
+wait 15
+ready 90
+freeze on
+wait 5
+shot towers
+set path_tinted off
+wait 8
+shot towers-white
+set path_tinted usual
+freeze off
+go street -652.87 -182.82 2.39 0
+clock 22:00
+weather rain
+set wet 1
+camera -650.6 -181 3.9 -3 310 50
+wait 20
+ready 90
+freeze on
+wait 5
+shot night
+set path_tinted off
+wait 8
+shot night-white
+set path_tinted usual
+freeze off

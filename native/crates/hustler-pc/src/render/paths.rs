@@ -62,7 +62,7 @@ impl Size {
         let sea = rise + 16 + n / 4 + 16384;
         let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
         let dye = shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 }
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 }
     }
 }
 
@@ -106,6 +106,8 @@ const HINTS: u64 = 1 << 14;
 const SPOTS: u64 = 1 << 12;
 /// What is kept of them for each place that is known (`NEAR_BYTES` of `shaders/paths/shared.hlsli`).
 const NEAR: u64 = 32 + 24 * 12;
+/// Panes that throw the sun about (`shaders/paths/suns.hlsli`).
+const SUNS: u64 = 512;
 
 /// The buffer all of it lies in, and the numbers of groups the card works out for itself: of the picture's rays, of the glass and of the water.
 pub(crate) struct World {
@@ -211,7 +213,7 @@ const PARTS: [(&str, u32, bool, u32); 10] = [
     ("path_narrow", 0xff << 16, true, 64),
     ("path_through", THROUGH, false, 1),
     ("path_fine", 1 << 25, false, 1),
-    ("path_tinted", 1 << 26, false, 1),
+    ("path_tinted", TINTED, false, 1),
     ("path_alike", 1 << 27, false, 1),
     ("path_wet", 1 << 30, false, 1),
     // (No part of the light: it paints what the title makes of its two mirrors, `PAINTED`.)
@@ -229,6 +231,9 @@ const fn usual_parts() -> u32 {
 
 /// People as light falls on them, through them where they are thin, and through their hair (one of [`PARTS`]).
 const THROUGH: u32 = 1 << 24;
+
+/// Glass colours the light that comes through it, and throws the sun about (one of [`PARTS`]).
+const TINTED: u32 = 1 << 26;
 
 static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
@@ -791,7 +796,7 @@ mod tests {
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
             let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
             let dye = near + 16384 * (32 + 24 * 12);
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, dye + n * 4]);
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, dye + n * 4 + 16 + 512 * (4 + 128) + n * 4]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }

@@ -8,6 +8,8 @@
 //  - of each pixel in each frame a way all around, one that mirrors, one more off a varnish or water, one through what is thin; two lamps in front, two behind;
 //  - of each way up to 12 places ("bounces"), chance ends some from the third on, and those that go on count for as much more. At every place: a ray to the
 //    disc of the sun, one to a lamp of all there are, what glows there, and on from there by what the surface is.
+// The sun that windows throw about is asked for as well, by all panes there are ("suns.hlsli"), at each place whose way on is spread light: chance would find it once
+// in a hundred thousand ways. The highlight of the sun on such a pane counts for mirrors alone then.
 // Each light is counted once: the sun and the lamps are no things that rays meet, so they are only asked for, never found by chance; the sky and all that glows
 // are only found by chance, never asked for. The sun on the pixel itself, and its gleam there, are the title's, as they are the normal way's.
 //
@@ -16,7 +18,9 @@
 //    before the surface ("startOf"), those behind the first at most 12 mm before it. What leans under its own surface by its normal map brings nothing.
 //  - what a surface is behind the first place: its colour by "albedo", its metal and gloss by "finished" or, where it is painted, by the numbers of "varnish". What
 //    neither knows is matte.
-//    Leaves let the sun through by the rule of "meet", and nothing else. Panes are solid from outside, and not there from inside.
+//    Leaves let the sun through by the rule of "meet", and nothing else. Panes with a room behind them are solid from outside, and not there from inside.
+//  - what glass leaves of the light that goes through it ("panes", tint.hlsli), straight on, and which panes throw the sun and how much ("suns.hlsli": those the
+//    normal way's rays have met, with what they learned of them).
 //  - how a lamp shines: the title's formulas for its middle ("lampLight", "shine", "inside"), what share of it bounces ("share"), and that nothing within 35 cm
 //    of it is in its way. A lamp's own glass, where it glows, is met besides.
 //  - the sky's two pictures without the sun's disc; no air on the ways of light but on the first stretch of a mirror ("hazed").
@@ -166,14 +170,14 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     to /= span;
     if (!(dot(to, g) > 0.0)) return 0.0;
     gSkip = 0.004;
-    return clearToLamp(from, to, max(span - LAMP_GAP, 0.01)) ? e * sends(m, n, v, to) : 0.0;
+    return clearToLamp(from, to, max(span - LAMP_GAP, 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
 float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float away)
 {
     float3 light = 0.0, through = 1.0;
-    bool sharp = wide < 0.1;
+    bool sharp = wide < 0.1, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
     away = 10000.0;
     [loop] for (uint b = 0u; b < bounces; b++)
     {
@@ -183,6 +187,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         gSees = LIGHT_SEES;
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
         if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) return 0.0;
+        through *= panes();
         if (!h.kind) { light += through * skyFine(d); break; }
         float3 g = h.normal;
         if (b == 0u) away = h.t;
@@ -190,7 +195,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         {
             h.normal = rounded(h, d);
             float3 seen;
-            if (shownThen(h.position, h.normal, seen)) return seen;
+            if (shownThen(h.position, h.normal, seen)) return seen * through;
         }
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
         uint what;
@@ -215,6 +220,8 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             }
             else { m.f0 = lerp(0.04, a, metal); m.alpha = max(rough * rough, 0.02); }
         }
+        Made s_ = m;
+        if (asked && made && mirrorLike(h) && saturate(gFinish.y) < MIRROR_ROUGH) s_.shines = false;
         float3 n = h.normal, p = h.position, from = p + g * clearOf(p, g);
         // The sun, by any place of its disc; on the other side of a leaf through it.
         uint4 sun = world.Load4(48);
@@ -223,10 +230,10 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 l = inSun(asfloat(sun.xyz)), e = asfloat(world.Load3(64)) * cloudAt(p + gCam.position - asfloat(world.Load3(80)));
             float nl = dot(n, l);
             gSkip = 0.004;
-            if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * (sends(m, n, v, l) * nl); }
-            else if (leaf && sunny(p - g * CELL_OUT, l)) light += through * e * a * float3(0.9, 1.0, 0.5) * (-nl * INV_PI);
+            if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
+            else if (leaf && sunny(p - g * CELL_OUT, l)) light += through * e * panes() * a * float3(0.9, 1.0, 0.5) * (-nl * INV_PI);
         }
-        light += through * lampThere(m, p, from, n, g, v);
+        light += through * (lampThere(m, p, from, n, g, v) + m.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS));
         // On from there: evenly, or off the varnish, each as often as it will count for much, and for as much more.
         float nv = max(dot(n, v), 1e-3), gloss = 0.0;
         if (m.shines)
@@ -234,7 +241,8 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float f = lum(fresnel(m.f0, nv) * m.more), dull = lum(m.dull);
             gloss = dull > 1e-4 ? clamp(f / (f + dull), 0.1, 0.9) : 1.0;
         }
-        if (gloss > 0.0 && rnd() < gloss)
+        asked = !(gloss > 0.0 && rnd() < gloss);
+        if (!asked)
         {
             float3 t, k;
             frame(n, t, k);
@@ -304,7 +312,7 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
         float span = max(length(to), 1e-4), far = max(span - LAMP_GAP, 0.01);
         to /= span;
         if (!(dot(to, out_) > 0.0) || (!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)) continue;
-        lampGives(pick[t], total / (chosen[t] * float(LAMPS_EACH)), s, v, light, gleam, over);
+        lampGives(pick[t], total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);
     }
 }
 
@@ -399,6 +407,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
             if (low < 0.01) d = normalize(d + s.g * (0.01 - low));
         }
         if (!goes) continue;
+        gFromPlace = kind == 0u;
         if (grown)
         {
             // Grass is in no ray's scene. What it sends on is what falls on it: by these sums, not by the normal way's light, as soon as they know.
@@ -406,6 +415,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
             came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
         }
         else came = truly(from, d, begin, wide, kind == 2u, away);
+        if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; if (turn == 0u) sky = away > 5000.0; }
         else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
         else
