@@ -48,6 +48,7 @@ cbuffer Constants : register(b0)
 #define LAYER_NO_NORMALS 256u
 #define LAYER_NO_ROUGHNESS 512u
 #define LAYER_NO_BESIDE 1024u // around what glows (kept_beside) nothing is told of the surfaces
+#define LAYER_NO_MEAN 2048u // the light of what glows is given as each picture has it (steady_light)
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -91,7 +92,7 @@ RWTexture2D<float> quick_out : register(u6);
 // What the reflections' rays brought to blocks of pixels (larp_rr_blocks), for calm_mirrored.
 RWTexture2D<float4> blocks_light : register(u8);
 RWTexture2D<uint2> blocks_place : register(u9);
-// What stays of the last picture around what glows (kept_beside): Beside's held and share, and for how many more pictures.
+// What stays of the last picture around what glows (kept_beside): Beside's held and share, for how many more pictures, and how steady its light is.
 RWTexture2D<float4> glow_kept : register(u10);
 
 #ifdef PATHS
@@ -1580,6 +1581,7 @@ struct Beside
     float rough;
     bool near;  // something glows there now
     bool off;   // or could, but does not
+    float steady; // how sure it is that what glows there shines as a whole, not in dots that come and go; negative: nothing there says so
 };
 
 bool can_glow(int2 q)
@@ -1646,17 +1648,21 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
     b.near = nearest < 100.0;
     [branch] if (b.near || kept)
     {
-        float weights = 0.0, solid = 0.0, light = 0.0;
+        float weights = 0.0, solid = 0.0, light = 0.0, lit = 0.0, dark = 0.0;
         [loop] for (y = -GLOW_MEAN; y <= GLOW_MEAN; ++y)
         {
             [loop] for (x = -GLOW_MEAN; x <= GLOW_MEAN; ++x)
             {
                 int2 q = at + int2(x, y);
-                [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height) && !glows(q))
+                bool inside = all(q >= 0) && q.x < int(width) && q.y < int(height), on = inside && glows(q);
+                lit += on ? 1.0 : 0.0;
+                [branch] if (inside && !on)
                 {
                     float w = exp(-float(x * x + y * y) / GLOW_SOFT), z = linear_depth(depth_in.Load(int3(q, 0)));
                     weights += w;
-                    b.off = b.off || can_glow(q);
+                    bool could = can_glow(q);
+                    b.off = b.off || could;
+                    dark += could ? 1.0 : 0.0;
                     [branch] if (z > 0.0)
                     {
                         float3 through = told_through(let_through(uint2(q), z)), s = specular_in.Load(int3(q, 0)).rgb;
@@ -1675,6 +1681,7 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
                 }
             }
         }
+        b.steady = lit + dark > 0.0 ? saturate(2.0 - 4.0 * dark / (lit + dark)) : -1.0;
         [branch] if (weights > 0.0)
         {
             float painted = solid > 0.0 ? light / solid * paint : 0.0;
@@ -1694,9 +1701,13 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
 // picture the place was told of as it is, and the denoiser was to follow the picture again (the likely reason why the letters still broke up in some spells). So
 // the place is remembered for a whole round of shifts (glow_stays), what is told there goes over to anything else slowly (`pace`, for tell and eased_hit), and
 // a pixel of the sky there is told of as those beside it. What moves takes the memory with it, and so does a light that goes out.
+//
+// Even so, and told nothing at all, it let them come and go where the letters lay badly on the pixels: every second picture had half as much of them. So where
+// nothing moves the light there is the mean of a round of shifts, too (`eases`, for steady_light): then each picture has the same of a letter. Not where much
+// could glow and does not: the dots of a board on which words run come and go by themselves.
 #define GLOW_LEAVES 16.0 // each pixel that a place moves takes so many pictures off
 #define GLOW_SLOW 32.0
-Beside kept_beside(int2 at, float3 ray, float moved, out float pace)
+Beside kept_beside(int2 at, float3 ray, float moved, out float pace, out float eases)
 {
     float4 was = glow_kept[at];
     uint left = (glow_stays & 256u) != 0u ? 0u : uint(was.z * 255.0 + 0.5);
@@ -1705,19 +1716,26 @@ Beside kept_beside(int2 at, float3 ray, float moved, out float pace)
     Beside b = beside_a_glow(at, ray, kept);
     float2 stays = 0.0;
     pace = 1.0;
+    eases = 1.0;
+    float steady = !kept ? max(b.steady, 0.0) : b.steady < 0.0 ? was.w : lerp(was.w, b.steady, 0.125);
     [branch] if (b.near || (kept && !b.off))
     {
         float2 old = kept ? was.xy : 0.0;
         stays = b.near ? max(float2(b.held, b.share), old - 1.0 / 255.0 - 0.3 * moved) : old;
         left = stays.x < 0.5 / 255.0 ? 0u : b.near ? glow_stays & 255u : left - 1u;
         stays = left > 0u ? stays : 0.0;
-        pace = kept ? lerp(1.0, saturate(1.0 / GLOW_SLOW + moved), saturate(2.0 * stays.x)) : 1.0;
+        [branch] if (kept)
+        {
+            float slow = saturate(1.0 / GLOW_SLOW + moved);
+            pace = lerp(1.0, slow, saturate(2.0 * stays.x));
+            eases = (layers & LAYER_NO_MEAN) != 0u ? 1.0 : lerp(1.0, slow, saturate(2.0 * stays.y) * steady);
+        }
     }
     else
         left = 0u;
     b.held = stays.x;
     b.share = stays.y;
-    float4 is = float4(stays, float(left) / 255.0, 0.0);
+    float4 is = float4(stays, float(left) / 255.0, left > 0u ? steady : 0.0);
     [branch] if (any(abs(is - was) > 0.001))
         glow_kept[at] = is;
     return b;
@@ -1762,6 +1780,12 @@ float eased_hit(uint2 at, float hit, float pace)
     return hit;
 }
 
+// `before`: what the last picture was given there.
+float3 steady_light(float3 light, float3 before, float eases)
+{
+    return eases < 1.0 && all(isfinite(before)) ? lerp(before, light, eases) : light;
+}
+
 [numthreads(8, 8, 1)]
 void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 {
@@ -1771,6 +1795,10 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     // denoiser's memory for good (no non-finite, no negative, nothing past 65000).
     float4 picture = color_in[id.xy];
     float3 clean = min(float3(valid_sample(picture.x, 0.0), valid_sample(picture.y, 0.0), valid_sample(picture.z, 0.0)), 65000.0);
+#ifndef PATHS
+    float3 before = color_out[id.xy].rgb;
+    float eases = 1.0;
+#endif
     color_out[id.xy] = float4(clean, 1.0);
 #ifdef PATHS
     bool ours = traced();
@@ -1818,7 +1846,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     [branch] if (!untold)
     {
         float moved = length(vectors_in.Load(int3(id.xy, 0)).xy * mv_scale);
-        beside = kept_beside(int2(id.xy), ray, isfinite(moved) ? moved : 100.0, pace);
+        beside = kept_beside(int2(id.xy), ray, isfinite(moved) ? moved : 100.0, pace, eases);
         // (Told of the same it still let them come and go in some spells, and with -0.75 as well. With path traced light it does not.)
         [branch] if (beside.held > 0.0)
             quick_out[id.xy] = lerp(quickness, -1.0, saturate(2.0 * beside.held) * (1.0 - smoothstep(GLOW_STILL.x, GLOW_STILL.y, moved)));
@@ -1828,6 +1856,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
             tell(id.xy, lerp((float3)0.5, beside.albedo, beside.share), 1.0, beside.specular * beside.share,
                 beside.share > 0.0 ? beside.normal : (float3)0.0, beside.rough * beside.share, pace, ray);
             hit_distance_out[id.xy] = eased_hit(id.xy, (flags & 1u) != 0u ? FAR : 0.0, pace);
+            color_out[id.xy] = float4(steady_light(clean, before, eases), 1.0);
             if (smv)
                 specular_mv_out[id.xy] = vectors_in.Load(int3(id.xy, 0)).xy;
             return;
@@ -1939,8 +1968,10 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     }
 #ifdef PATHS
     [branch] if (!ours)
-#endif
         color_out[id.xy] = float4(shown, 1.0);
+#else
+    color_out[id.xy] = float4(steady_light(shown, before, eases), 1.0);
+#endif
     // Behind a reflecting pane the room's diffuse albedo darkened (beer), so that Ray
     // Reconstruction is less likely to rebuild the room's edges over the reflection.
     if (layer.glass)
