@@ -572,6 +572,24 @@ int main(int argc, char** argv)
         printf("dots at %u: %u and %u in a million, %.3f of the light\n", k, u32(dots * 1e6 / (64.0 * std::max(n, 1u))), u32(big * 1e6 / (64.0 * std::max(n, 1u))), much / std::max(b, 1e-12));
     };
 
+    // Tiles that flash: far brighter than the tiles around them of the same thing, in this frame alone (mirrored light, then the rest).
+    vector<float> tilesOf[2][3]; u32 flashes = 0, shownFlashes = 0; double flashed = 0, flashedOf = 0;
+    auto flash = [&](u32 k, const vector<V>& lit, const vector<V>& gleam) {
+        u32 w = W / 8, h = H / 8;
+        for (int g = 0; g < 2; g++)
+        {
+            std::swap(tilesOf[g][0], tilesOf[g][1]); std::swap(tilesOf[g][1], tilesOf[g][2]); auto& now = tilesOf[g][2]; now.assign(w * h, -1.f); double mean = 0; u32 n = 0;
+            for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) { double q = 0; bool in = true; int first_ = what[y * 8 * W + x * 8]; for (u32 j = 0; j < 64; j++) { u32 i = (y * 8 + j / 8) * W + x * 8 + j % 8; if (what[i] < 0 || what[i] != first_) in = false; q += lum((g ? gleam : lit)[i]) / 64; } if (in) { now[y * w + x] = float(q); mean += q; n++; } }
+            mean /= std::max(n, 1u); if (g) flashedOf += mean * n;
+            for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++)
+            {
+                float m = now[y * w + x]; if (m < 0) continue; int me = what[y * 8 * W + x * 8]; vector<float> ring;
+                for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { int a = int(x) + i, b = int(y) + j; if ((!i && !j) || a < 0 || b < 0 || a >= int(w) || b >= int(h) || what[b * 8 * W + a * 8] != me || now[b * w + a] < 0) continue; ring.push_back(now[b * w + a]); }
+                if (ring.size() < 3) continue; std::sort(ring.begin(), ring.end()); float mid = ring[ring.size() / 2], had = tilesOf[g][1].empty() ? 0 : tilesOf[g][1][y * w + x];
+                if (m > 4 * mid + mean && m > 4 * std::max(had, 0.f) + mean) { flashes++; if (g) flashed += m - mid; if (shownFlashes++ < 24) { u32 best = 0; float most = 0; for (u32 j = 0; j < 64; j++) { u32 i = (y * 8 + j / 8) * W + x * 8 + j % 8; float q = lum((g ? gleam : lit)[i]); if (q > most) { most = q; best = i; } } const V& c = (g ? gleam : lit)[best]; printf("flash in %u of %s at %u %u on %d: %.3g, around %.3g, before %.3g, of all %.3g; its brightest pixel %.3g (%.2g %.2g %.2g) at %u %u\n", k, g ? "mirror" : "light", x * 8, y * 8, me, m, mid, had, mean, most, c.x, c.y, c.z, best % W, best / W); } }
+            }
+        }
+    };
     doing = "light";
     // Ours.
     vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
@@ -590,6 +608,7 @@ int main(int argc, char** argv)
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
         if (which == "neon" && k >= 8 && k % 2 == 0) patches(k, gleam);
+        if (k >= 8) flash(k, lit, gleam);
         if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
         if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
         if (k < warm) continue;
@@ -605,6 +624,7 @@ int main(int argc, char** argv)
         if (++inBlock == 8) { inBlock = 0; manyBlocks++; for (u32 i = 0; i < N; i++) { double b = block[i] / 8; blocks[i] += b * b; block[i] = 0; } }
     }
     printf("%u frames %.1f s, a frame: %.0f rays of pixels, %.0f heavy, %.0f went on, %.0f by the picture; %.0f cells of %.0f; %u no numbers\n", warm + frames, (GetTickCount64() - t0) / 1000.0, asked / frames, heavy / frames, went / frames, answered / frames, cellsLit / frames, cellsAsked / frames, bad);
+    printf("flashes: %u tiles of %u pictures, %.4f of the mirrored light\n", flashes, warm + frames - 8, flashed / std::max(flashedOf, 1e-12));
     printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
     for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); }
 
