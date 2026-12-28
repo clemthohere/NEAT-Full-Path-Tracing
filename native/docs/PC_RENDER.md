@@ -575,6 +575,14 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     is compiled beside the game, a few after each run.
   * The window stays until the game's own is in front: otherwise Windows gives the foreground to another program, and the game begins behind that one.
   * The raw versions of the shadows' programs, which no list of the engine's has, are compiled with the rest.
+  * So are the programs of ours that take the driver long (`ours.rs`): those of path traced light for both sizes of its buffer, and Ray Reconstruction's guides and
+    mask, which Windows' compiler needs 10 seconds each for besides. Made when they were first wanted, they came 76 seconds after the light was turned on, for each
+    size once, with every build that had changed them. What names them is all that the driver is given: code, root signature and flags. These names stand
+    among the finished ones (`finished-<folder>.bin`), so what is new is compiled and nothing else, and they are part of what `ready-<number>.bin` is for. So a
+    build that changes them has the step run once more, also with the same pack. They go first, no more than four at a time beside the engine's, as many as
+    in play: how much memory the driver takes for the long ones nobody has measured yet. At the end the log says which took longest, and how much memory the process had at the most.
+    Compiled is what this card runs: the shading by the card's own order or by the compute programs, not both, and what tells the log what light meets
+    (`LARP_PATH_ASK`) only where that or a scene is set.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back
     (`compiled.rs`, `sweep`): Windows takes it out of the middle of `pipelines.bin`, which then has holes, so next to nothing is written. A few that cannot
     be described, up to one in a hundred, do not stop that.
@@ -1075,8 +1083,9 @@ came from, and a cache of light by place.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 421 MiB (931 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
-  game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
+- **What it takes**: a buffer of 421 MiB (931 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
+  there two seconds after it is turned on. Without that step (`LARP_PC_RENDER_PREPARE=0`) a driver that has never seen them needs a minute; the game goes on with its
+  own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
 **Its one buffer** is bound by its address alone, so the card holds no program to its end. A place in the row of rays that nobody had written was taken for a ray,
 which can lead 100 MB past the end: most likely that is how the card was lost at `high`. `shaders/paths/bounds.hlsli` stands before every access now: what lies past the end is the end.

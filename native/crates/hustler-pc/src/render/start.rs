@@ -58,6 +58,11 @@ pub(super) fn folder(places: &Places) -> Option<PathBuf> {
     kept.then(|| places.pipelines.join("pc"))
 }
 
+/// And for the programs of ours that Windows compiles ([`super::hlsl`]).
+pub(super) fn own(places: &Places) -> Option<PathBuf> {
+    folder(places).map(|_| places.pipelines.join("own"))
+}
+
 /// The lists of the engine's pipelines: what it was seen to create anywhere, a file beside the pack; what else it created on this PC ([`met`]), also
 /// with the renderer before this one. (A few are created only where the game needs them, so no single run knows them all.)
 pub(super) fn known(places: &Places) -> Vec<PathBuf> {
@@ -110,7 +115,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     let device = device.clone();
     let folder = folder(places);
-    super::hlsl::keep_in(folder.is_some().then(|| places.pipelines.join("own")));
+    super::hlsl::keep_in(own(places));
     prepare::before_play(&device, places);
     let (compiled, drawn, before) = kept(&device, graphics, folder.as_deref());
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));

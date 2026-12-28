@@ -21,7 +21,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{CString, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 #[cfg(windows)]
@@ -69,6 +69,9 @@ fn compiler() -> Option<CompileFn> {
 /// a shader is compiled once for the run, and a failure is not retried.
 static BLOBS: Mutex<BTreeMap<(&'static str, &'static str), Result<Vec<u8>, String>>> = Mutex::new(BTreeMap::new());
 
+/// Who compiles one of them has its turn: whoever wants the same meanwhile waits for it.
+static TURNS: Mutex<BTreeMap<(&'static str, &'static str), Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+
 /// The folder for what was compiled, if anything is kept.
 static KEPT: OnceLock<Option<PathBuf>> = OnceLock::new();
 
@@ -104,6 +107,15 @@ fn through(file: &Path, source: &str, make: impl FnOnce() -> Result<Vec<u8>, Str
     Ok(code)
 }
 
+/// Whether [`compile`] has nothing to do for it, because an earlier run kept what it made.
+pub(super) fn is_kept(source: &str, entry: &str, target: &str) -> bool {
+    KEPT.get().and_then(Option::as_ref).is_some_and(|folder| kept(&file(folder, entry, target), source).is_some())
+}
+
+fn file(folder: &Path, entry: &str, target: &str) -> PathBuf {
+    folder.join(format!("{entry}.{target}"))
+}
+
 /// A blob's bytes, as text shows them.
 fn text(blob: &ID3DBlob) -> String {
     // SAFETY: a live blob's own bytes.
@@ -117,12 +129,14 @@ fn text(blob: &ID3DBlob) -> String {
 #[cfg(windows)]
 pub(crate) fn compile(source: &str, entry: &'static str, target: &'static str) -> Result<Vec<u8>, String> {
     let key = (entry, target);
+    let turn = TURNS.lock().unwrap_or_else(PoisonError::into_inner).entry(key).or_default().clone();
+    let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(made) = BLOBS.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
         return made.clone();
     }
     let make = || compile_now(source, entry, target);
     let made = match KEPT.get().and_then(Option::as_ref) {
-        Some(folder) => through(&folder.join(format!("{entry}.{target}")), source, make),
+        Some(folder) => through(&file(folder, entry, target), source, make),
         None => make(),
     };
     if let Err(why) = &made {

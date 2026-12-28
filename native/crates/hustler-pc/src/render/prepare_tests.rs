@@ -130,6 +130,40 @@ fn work_is_shared_and_can_be_broken_off() {
 }
 
 #[test]
+fn only_so_many_are_at_the_first_row_and_the_others_at_the_next() {
+    let (at, most, done) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(Vec::new()));
+    let does = |i: usize| {
+        if i < 20 {
+            most.fetch_max(at.fetch_add(1, Relaxed) + 1, Relaxed);
+            std::thread::sleep(Duration::from_millis(5));
+            at.fetch_sub(1, Relaxed);
+        }
+        lock(&done).push(i);
+    };
+    assert!(each_of(&[(20, 2), (300, usize::MAX)], 8, &mut |_| true, &does));
+    let all = std::mem::take(&mut *lock(&done));
+    assert_eq!(most.load(Relaxed), 2);
+    assert!(all.iter().position(|&i| i == 319) < all.iter().position(|&i| i == 19), "nobody waited: {all:?}");
+    let mut all = all;
+    all.sort_unstable();
+    assert_eq!(all, (0..320).collect::<Vec<_>>());
+    // One thread does all of it, too, and a row may be empty.
+    assert!(each_of(&[(0, 2), (3, 1), (2, usize::MAX)], 1, &mut |_| true, &does));
+    assert_eq!(*lock(&done), [0, 1, 2, 3, 4]);
+}
+
+#[test]
+fn of_ours_what_is_not_finished_is_made_the_longest_first() {
+    let one = |name: Name, work: u32, lacks: bool| Ours { what: name.to_string(), name, work, lacks, make: Box::new(|| Ok(())) };
+    let ours = [one(1, 5, false), one(2, 90, false), one(3, 40, true), one(4, 60, false)];
+    let turn = |finished: &[Name]| ours_in_turn(&ours, &|name| finished.contains(&name)).iter().map(|one| one.name).collect::<Vec<_>>();
+    assert_eq!(turn(&[]), [2, 4, 3, 1]);
+    // (What the third needs of somebody else than the driver is gone.)
+    assert_eq!(turn(&[2, 3]), [4, 3, 1]);
+    assert_eq!(turn(&[1, 2, 3, 4]), [3]);
+}
+
+#[test]
 fn what_is_wanted_most_goes_first_and_the_same_programs_not_at_once() {
     // A pipeline of a mesh and a pixel program, which cost as much as their sum.
     let of = |mesh: u64, pixel: u64| Pipeline { compute: None, mesh: Some(mesh), vertex: None, pixel: Some(pixel), graphics: None };
@@ -186,7 +220,7 @@ fn another_process_compiles_what_is_missing() {
         let (kept, list) = work_in(&folder);
         let pipelines = Pipelines::with(&gpu.device, Arc::new(Pack::open(&pack).unwrap()), 0, Some(open(&kept).unwrap())).unwrap();
         let pipelines = pipelines.finishing(finished(&gpu.device, Some(&kept)));
-        let ended = work(pipelines, &[list], Vec::new(), 4, ByGame::handed());
+        let ended = work(pipelines, &[list], Vec::new(), &[], 4, ByGame::handed());
         gone(if ended.is_ok() { 0 } else { 5 });
     }
     if !pack.is_file() || !engine.is_file() {

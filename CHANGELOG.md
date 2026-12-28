@@ -8,6 +8,8 @@ the older layer stays available beside it.
 - **Path tracing** (off, light, normal, high, max): bounced light, reflections, lamps, sun shadows, glass, water and haze from real rays.
 - **Reflections** meet real trees four times as far away and show textures as sharp as the finished picture. Leaves and fences keep their holes in them.
 - **Rain** falls, wets the ground and leaves puddles, and the ground stays wet when graphics settings change. By day it is grey daylight, not dusk.
+- **Path tracing is there at once:** its programs are compiled before play with the game's. Until now the first minute after turning it on had the game's own
+  light, with every version that changed them and again at a larger picture.
 - **Pace:** pipelines are compiled before play and kept, and the engine's threads are spread over the processor's cores by their work.
 - **Less wear on the drive:** compiled pipelines that are the same are kept once, the files that grow get their room in large pieces, so Windows does not have to
   tidy them up, and what Windows kept of an older version's programs goes when a new version makes it useless. A lower limit for unpacked textures frees the room

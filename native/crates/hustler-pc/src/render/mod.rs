@@ -82,6 +82,7 @@ mod micromaps_work;
 pub(crate) mod mirror_leaves;
 pub(crate) mod ngx;
 mod objects;
+mod ours;
 mod outgrown;
 mod overlap;
 mod on256;

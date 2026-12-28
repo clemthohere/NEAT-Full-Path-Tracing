@@ -34,7 +34,9 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface as _;
 
 use super::clear_air::Rule;
+use super::compiled::{self, NAMELESS};
 use super::hlsl;
+use super::ours::Ours;
 use super::paths::{Guides, Size};
 use crate::d3d::err;
 
@@ -274,6 +276,26 @@ pub(crate) fn prepare_paths(size: Size) {
     }
 }
 
+/// The passes for the step before play, that for path traced light in both sizes.
+pub(super) fn ahead() -> Vec<Ours> {
+    let of_paths = [Size::Usual, Size::Large].map(|size| (paths_source(size), PATHS_ENTRIES[size as usize], true));
+    let all = [(SOURCE.to_owned(), ENTRY, false)].into_iter().chain(of_paths);
+    all.filter_map(|(source, entry, paths)| {
+        let root = root_bytes(paths).inspect_err(|why| tracing::warn!(why, "DLSS Ray Reconstruction: the guide decode pass is not made before play")).ok()?;
+        let lacks = [(&*source, entry), (SOURCE, BLOCKS_ENTRY)].iter().any(|(source, entry)| !hlsl::is_kept(source, entry, TARGET));
+        Some(Ours {
+            what: format!("Ray Reconstruction: {entry}"),
+            // (The other program of the pass is in the same source.)
+            name: [entry.as_bytes(), source.as_bytes(), &root].into_iter().fold(NAMELESS, compiled::name),
+            // (Windows' compiler takes 8 to 10 seconds.)
+            work: if lacks { 10_000 } else { 1000 },
+            lacks,
+            make: Box::new(move || make(&source, entry, paths).map(drop).ok_or_else(|| "it was not made".into())),
+        })
+    })
+    .collect()
+}
+
 /// Whether it is there.
 pub(crate) fn paths_ready(size: Size) -> bool {
     matches!(OF_PATHS[size as usize].get(), Some(Some(_)))
@@ -360,6 +382,12 @@ impl RecordError {
 /// at `b0`, one table of SRV `t0..t16`, UAV `u0..u5` and at [`BLOCKS`] `u8..u9`. `paths`: `u6` too, and at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
+    let bytes = root_bytes(paths)?;
+    // SAFETY: the bytes were made for this.
+    unsafe { device.CreateRootSignature(0, &bytes) }.map_err(err("the guide decode root signature"))
+}
+
+fn root_bytes(paths: bool) -> Result<Vec<u8>, String> {
     let ranges = [
         D3D12_DESCRIPTOR_RANGE1 {
             RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
@@ -426,8 +454,7 @@ fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignat
         let mut blob: Option<ID3DBlob> = None;
         D3D12SerializeVersionedRootSignature(&desc, &mut blob, None).map_err(err("the guide decode root signature"))?;
         let blob = blob.ok_or("the guide decode root signature: no blob")?;
-        let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
-        device.CreateRootSignature(0, bytes).map_err(err("the guide decode root signature"))
+        Ok(std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec())
     }
 }
 
