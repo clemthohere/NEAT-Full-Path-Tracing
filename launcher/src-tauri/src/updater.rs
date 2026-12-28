@@ -21,6 +21,13 @@ pub const ASSET_NAME: &str = "neat-win64.zip";
 pub const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The public halves of NEAT's two publisher keys (PKCS #1, 3072 bits). GitHub signs every release with both (`scripts/sign-release.sh`), and one is
+/// enough here: so either can be lost or replaced, and every launcher still updates.
+const PUBLISHER_KEYS: [&[u8]; 2] = [include_bytes!("../update-public.der"), include_bytes!("../update-public-spare.der")];
+/// What a signature stands behind. Launchers up to 0.2.0 check a line that begins with `# RSA-SHA256 ` against Whiskey's key and would refuse one of
+/// NEAT's.
+const SIGNATURE: &str = "# NEAT-RSA-SHA256 ";
+
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;
 
@@ -155,32 +162,30 @@ fn parse_checksum(contents: &str, filename: &str) -> Option<String> {
     None
 }
 
-// Verify the release manifest before showing or installing a new version.
-// Always requires a valid SHA-256 entry for `ASSET_NAME` fetched over pinned
-// GitHub HTTPS (`release_asset`). When an optional `# RSA-SHA256 ` publisher
-// signature is present, verifies it strictly against `update-public.der` and
-// binds the repository and tag to the digest.
-fn verified_digest(text: &str, repo: &str, version: &str) -> Result<String> {
-    if let Some((manifest, hex)) = text.rsplit_once("# RSA-SHA256 ") {
-        use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
-        let hex = hex.trim_end();
+// Verify the release manifest before showing or installing a new version: only what the publisher signed counts, and the signature also says for which
+// repository and version it was made. (Without one the checksum says nothing: it lies beside the ZIP and changes with it.)
+fn verified_digest(text: &str, keys: &[&[u8]], repo: &str, version: &str) -> Result<String> {
+    use ring::signature::{RSA_PKCS1_2048_8192_SHA256, UnparsedPublicKey};
+    let (manifest, signatures) = text
+        .split_once(SIGNATURE)
+        .context("This release has no NEAT publisher signature, so it is not installed")?;
+    let mut signed = false;
+    for hex in signatures.split(SIGNATURE).map(str::trim_end) {
         ensure!(hex.len() == 768 && hex.is_ascii(), "Invalid signature format");
         let signature = (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
             .collect::<Result<Vec<_>, _>>()?;
-        let public_key = include_bytes!("../update-public.der");
-        UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, public_key.as_slice())
-            .verify(manifest.as_bytes(), &signature)
-            .map_err(|_| anyhow!("NEAT publisher signature verification failed"))?;
-        ensure!(
-            manifest.starts_with(&format!("# NEAT {repo} v{version}\n"))
-                || manifest.starts_with(&format!("# Whiskey {repo} v{version}\n")),
-            "Release source or version does not match the signed manifest"
-        );
-        return parse_checksum(manifest, ASSET_NAME).context("Missing signed NEAT ZIP checksum");
+        signed |= keys
+            .iter()
+            .any(|key| UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key).verify(manifest.as_bytes(), &signature).is_ok());
     }
-    parse_checksum(text, ASSET_NAME).context("Missing NEAT ZIP checksum in SHA256SUMS.txt")
+    ensure!(signed, "NEAT publisher signature verification failed");
+    ensure!(
+        manifest.starts_with(&format!("# NEAT {repo} v{version}\n")),
+        "Release source or version does not match the signed manifest"
+    );
+    parse_checksum(manifest, ASSET_NAME).context("Missing signed NEAT ZIP checksum")
 }
 
 fn signed_checksum(client: &Client, url: &str, version: &str) -> Result<String> {
@@ -188,7 +193,7 @@ fn signed_checksum(client: &Client, url: &str, version: &str) -> Result<String> 
     let mut body = String::new();
     response.take(16385).read_to_string(&mut body)?;
     ensure!(body.len() <= 16384, "Release manifest too large");
-    verified_digest(&body, REPO, version)
+    verified_digest(&body, &PUBLISHER_KEYS, REPO, version)
 }
 
 fn release_asset(repo: &str, tag: &str, name: &str, url: &str) -> bool {
@@ -886,13 +891,13 @@ mod tests {
     fn signed_distribution() {
         let root = PathBuf::from(std::env::var_os("WHISKEY_TEST_ASSETS").unwrap());
         let manifest = fs::read_to_string(root.join(CHECKSUMS_NAME)).unwrap();
-        let digest = verified_digest(&manifest, REPO, CURRENT_VERSION).unwrap();
+        let digest = verified_digest(&manifest, &PUBLISHER_KEYS, REPO, CURRENT_VERSION).unwrap();
         let bytes = fs::read(root.join(ASSET_NAME)).unwrap();
         assert_eq!(digest, format!("{:x}", Sha256::digest(&bytes)));
-        assert!(verified_digest(&manifest, REPO, "0.0.0").is_err());
-        assert!(verified_digest(&manifest, "other/project", CURRENT_VERSION).is_err());
-        let altered = manifest.replace("neat-source.zip", "different.zip");
-        assert!(verified_digest(&altered, REPO, CURRENT_VERSION).is_err());
+        assert!(verified_digest(&manifest, &PUBLISHER_KEYS, REPO, "0.0.0").is_err());
+        assert!(verified_digest(&manifest, &PUBLISHER_KEYS, "other/project", CURRENT_VERSION).is_err());
+        let altered = manifest.replace(&digest, &"0".repeat(64));
+        assert!(verified_digest(&altered, &PUBLISHER_KEYS, REPO, CURRENT_VERSION).is_err());
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("launcher-config.json"), "keep").unwrap();
         let launcher = apply_archive(File::open(root.join(ASSET_NAME)).unwrap(), dir.path()).unwrap();
@@ -998,19 +1003,58 @@ mod tests {
 
     #[test]
     fn parses_sha256sums_lines() {
-        let hash = "6d8e088e9e26c112fccf49f4655b974637f537947412da59fe8942ec71a720ae";
+        let hash = "cd00e292c5970d3c5e2f0ffa5171e555bc46bfc4faddfb4a418b6840b86e79a3";
         let text = format!("# release sums\n{hash}  neat-win64.zip\n");
         assert_eq!(parse_checksum(&text, ASSET_NAME).as_deref(), Some(hash));
-        assert_eq!(
-            verified_digest(&text, "clemthohere/NEAT-Xbox-compatibility-layer", "0.2.5").unwrap(),
-            hash
-        );
         let star = format!("{} *dist/neat-win64.zip\n", hash.to_uppercase());
         assert_eq!(parse_checksum(&star, ASSET_NAME).as_deref(), Some(hash));
         assert_eq!(parse_checksum("badhash  neat-win64.zip", ASSET_NAME), None);
-        assert!(verified_digest("badhash  neat-win64.zip", "clemthohere/NEAT-Xbox-compatibility-layer", "0.2.5").is_err());
-        let bad_sig = format!("{text}# RSA-SHA256 {}\n", "00".repeat(384));
-        assert!(verified_digest(&bad_sig, "clemthohere/NEAT-Xbox-compatibility-layer", "0.2.5").is_err());
+    }
+
+    /// `testdata` has a list as `scripts/sign-release.sh` signs one, with two keys made for this test alone, whose private halves are gone.
+    #[test]
+    fn only_a_signed_release_is_taken() {
+        const REPO: &str = "clemthohere/NEAT-Xbox-compatibility-layer";
+        const KEY: &[u8] = include_bytes!("../testdata/publisher.der");
+        const SPARE: &[u8] = include_bytes!("../testdata/publisher-spare.der");
+        let hash = "cd00e292c5970d3c5e2f0ffa5171e555bc46bfc4faddfb4a418b6840b86e79a3";
+        // (A checkout on Windows may have other ends of lines than were signed.)
+        let signed = include_str!("../testdata/SHA256SUMS.txt").replace("\r\n", "\n");
+        // Either key will do, whatever became of the other.
+        for keys in [&[KEY, SPARE][..], &[KEY], &[SPARE], &[PUBLISHER_KEYS[0], SPARE]] {
+            assert_eq!(verified_digest(&signed, keys, REPO, "0.2.5").unwrap(), hash);
+        }
+        let (list, signatures) = signed.split_once(SIGNATURE).unwrap();
+        let (first, second) = signatures.split_once(SIGNATURE).unwrap();
+        assert_eq!(verified_digest(&format!("{list}{SIGNATURE}{first}"), &[KEY, SPARE], REPO, "0.2.5").unwrap(), hash);
+        assert_eq!(verified_digest(&format!("{list}{SIGNATURE}{second}"), &[KEY, SPARE], REPO, "0.2.5").unwrap(), hash);
+
+        let refused = |text: &str, keys: &[&[u8]], repo: &str, version: &str| verified_digest(text, keys, repo, version).unwrap_err().to_string();
+        let both = &[KEY, SPARE][..];
+        assert!(refused(list, both, REPO, "0.2.5").contains("no NEAT publisher signature"));
+        assert!(refused(&signed.replace(SIGNATURE, "# RSA-SHA256 "), both, REPO, "0.2.5").contains("no NEAT publisher signature"));
+        assert!(refused(&signed.replace(hash, &"0".repeat(64)), both, REPO, "0.2.5").contains("verification failed"));
+        assert!(refused(&format!("{list}{SIGNATURE}{}\n", "00".repeat(384)), both, REPO, "0.2.5").contains("verification failed"));
+        assert!(refused(&format!("{list}{SIGNATURE}{second}"), &[KEY], REPO, "0.2.5").contains("verification failed"));
+        assert!(refused(&signed, &PUBLISHER_KEYS, REPO, "0.2.5").contains("verification failed"));
+        assert!(refused(&signed, both, REPO, "0.2.6").contains("does not match"));
+        assert!(refused(&signed, both, "somebody/else", "0.2.5").contains("does not match"));
+        // Launchers up to 0.2.0 look for this one and would check it against another key.
+        assert!(!signed.contains("# RSA-SHA256 "));
+        // What is added behind the signatures, between them or before them was not signed.
+        let more = format!("{}  neat-win64.zip\n", "0".repeat(64));
+        for text in [format!("{signed}{more}"), format!("{more}{signed}"), format!("{list}{SIGNATURE}{first}{more}{SIGNATURE}{second}")] {
+            assert!(verified_digest(&text, both, REPO, "0.2.5").is_err());
+        }
+    }
+
+    /// With the key that came with Whiskey nobody could sign a release that this launcher takes: NEAT's own have to be in `update-public.der` and
+    /// `update-public-spare.der` (GitHub has their other halves).
+    #[test]
+    fn the_publisher_keys_are_neats_own() {
+        let whiskeys = "50d0e33f8a6ea7a6b9c393d2179ebfca6c25d597916fea67fc25cfe91485ea67";
+        assert!(PUBLISHER_KEYS.iter().all(|key| key.len() == 398 && format!("{:x}", Sha256::digest(key)) != whiskeys));
+        assert_ne!(PUBLISHER_KEYS[0], PUBLISHER_KEYS[1]);
     }
 
     #[test]

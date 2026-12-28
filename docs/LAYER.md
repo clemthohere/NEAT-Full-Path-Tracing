@@ -242,7 +242,7 @@ git add --all
 git -c user.name=Builder -c user.email=builder@localhost commit -m "Import NEAT source"
 ```
 
-Release digests can be signed for your own fork via `scripts\sign-release.ps1`.
+The launcher installs only releases that GitHub has signed: `.github/workflows/sign-release.yml` does it when a release is published. For your own fork, make two RSA keys of 3072 bits, add their private halves to the repository's secrets as `NEAT_SIGNING_KEY` and `NEAT_SIGNING_KEY_SPARE`, and put the public halves, which the workflow prints when you run it without a release, into `launcher/src-tauri/update-public.der` and `update-public-spare.der`.
 
 <details>
 <summary><strong>Manual drop-in over an existing install</strong></summary>
