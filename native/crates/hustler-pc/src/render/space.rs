@@ -1239,14 +1239,15 @@ impl Space {
         self.counts.heaps_gone.fetch_add(gone.len() as u64, Relaxed);
     }
 
-    /// The granules of a heap are there for whoever needs some.
-    fn deal(b: &mut Backing, heap: Heap) {
+    /// The granules of a heap are there for whoever needs some. Its number.
+    fn deal(b: &mut Backing, heap: Heap) -> u32 {
         let n = b.vacant.pop_first().unwrap_or(b.heaps.len() as u32);
         match b.heaps.get_mut(n as usize) {
             Some(t) => *t = Tiles::dealt(heap),
             None => b.heaps.push(Tiles::dealt(heap)),
         }
         b.free.extend((0..(HEAP / GRANULE) as u32).map(|t| (n, t)));
+        n
     }
 
     /// Heaps nothing was in for [`KEPT`] frames, or for too long by the clock ([`card::is_done_with`]), go back to the card, but for [`SPARE`].
@@ -1294,6 +1295,24 @@ impl Space {
         Some(heap)
     }
 
+    /// Makes heaps until so many tiles are free. If the card has no more, those just made go like others nothing is in.
+    fn tiles_for(&self, b: &mut Backing, tiles: usize) -> Result<(), String> {
+        let mut made = Vec::new();
+        while b.free.len() < tiles {
+            let hurry = std::time::Instant::now();
+            match self.heap_of(HEAP, UPLOAD, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) {
+                Ok(heap) => made.push(Self::deal(b, heap)),
+                Err(why) => {
+                    b.empty.extend(made.into_iter().map(|n| (self.frame.load(Relaxed), n, Instant::now())));
+                    return Err(why);
+                }
+            }
+            self.counts.at_once.fetch_add(1, Relaxed);
+            slow::spent(On::Heaps, hurry.elapsed());
+        }
+        Ok(())
+    }
+
     /// (Under the backing's lock. `instead`: also behind what is shown in place, which it is no longer then.)
     fn back_locked(&self, b: &mut Backing, address: u64, len: u64, instead: bool) -> Result<(), String> {
         if !Self::holds(address, len) || len > STEP {
@@ -1304,6 +1323,13 @@ impl Space {
             return Ok(());
         }
         let began = std::time::Instant::now();
+        // (All that can fail comes first: a granule in the books that nothing stands behind would keep the title's memory from being shown there.)
+        for step in address / STEP..=(address + len.max(1) - 1) / STEP {
+            self.window_from(step, 0)?;
+        }
+        let without = |g: u64| (instead || self.shown_at(g) == 0) && self.granule(g) == 0;
+        let tiles = Self::touched(address, len).filter(|&(g, _)| without(g) && !b.places.contains_key(&g)).count();
+        self.tiles_for(b, tiles)?;
         let (mut fresh, mut over_seam): (Vec<u64>, Vec<u64>) = (Vec::new(), Vec::new());
         let mut runs = Runs::default();
         for (g, over) in Self::touched(address, len) {
@@ -1314,12 +1340,6 @@ impl Space {
             if self.granule(g) == 0 {
                 // (A mapping that failed half way left a place without a window: it is used now.)
                 if !b.places.contains_key(&g) {
-                    if b.free.is_empty() {
-                        let hurry = std::time::Instant::now();
-                        Self::deal(b, self.heap_of(HEAP, UPLOAD, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED)?);
-                        self.counts.at_once.fetch_add(1, Relaxed);
-                        slow::spent(On::Heaps, hurry.elapsed());
-                    }
                     // (The first ones first: the heaps behind them run empty.)
                     let tile = b.free.pop_first().ok_or("no tile")?;
                     b.heaps[tile.0 as usize].used += 1;
@@ -1523,6 +1543,8 @@ impl Space {
             known(n);
             return place(n);
         }
+        // (Before anything is written down that whoever puts memory there later would have to show in it.)
+        self.window(window).ok()?;
         let n = match second.free.get_mut(&count).and_then(Vec::pop) {
             Some(n) => n,
             None if second.used + count <= second.granules => {
@@ -1541,7 +1563,6 @@ impl Space {
         }
         second.of.insert((first, count), n);
         self.counts.second.fetch_add(u64::from(count), Relaxed);
-        self.window(window).ok()?;
         if !runs.is_empty() {
             self.map(b, runs).ok()?;
         }
@@ -2452,6 +2473,26 @@ mod tests {
         assert_eq!(space.show(at(9), GRANULE, Wants::Perhaps), Ok(true));
         assert_eq!((space.known(at(9) - 8, 16), space.show(at(9) - 8, 16, Wants::Always("a test"))), (false, Ok(false)));
         assert!(space.is_shown(at(9)) && !names(at(8) + 1024, 8));
+    }
+
+    /// The card has no memory for all of a buffer. (Its first granules stayed in the books with nothing behind them: they were lost for the card, and the
+    /// title's memory was not shown there either.)
+    #[test]
+    fn a_buffer_there_is_no_memory_for_leaves_nothing_behind() {
+        let paper = Paper::new();
+        let space = Space::new(&paper.device).expect("the space");
+        let piece = pieces::new(16 << 20, 0).expect("a piece") as u64;
+        paper.gives(2, u64::MAX);
+        assert!(space.hold(piece, 3 * HEAP).is_err());
+        assert_eq!((space.lock().free.len() as u64, space.backed(piece, 64)), (2 * HEAP / GRANULE, false));
+        // Who draws from it sees the title's memory, and the two heaps serve others.
+        assert_eq!(space.show(piece, 3 * HEAP, Wants::Always("a test")), Ok(true));
+        assert_eq!(space.hold(50 << 30, 2 * HEAP), Ok(false));
+        assert!(space.hold(60 << 30, 8).is_err());
+        space.let_go(50 << 30, 2 * HEAP);
+        (0..FRAMES + 1).for_each(|_| space.frame());
+        paper.gives(1, u64::MAX);
+        assert_eq!((space.hold(piece, 3 * HEAP), space.is_shown(piece)), (Ok(true), false));
     }
 
     /// Others are at work in the title's memory while it is opened for the card. (By its address it would lose some of what they write to the
