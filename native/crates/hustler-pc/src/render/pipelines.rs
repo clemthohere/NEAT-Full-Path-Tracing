@@ -108,6 +108,17 @@ pub struct Made {
     /// How often in a row there was no memory for its state, and before which turn it is not asked for again because of that ([`Self::later`]).
     short: AtomicU8,
     from: AtomicU32,
+    /// Since when a thread makes it, by [`clock`]. 0: none does. 1: [`STUCK`], and the log has it.
+    since: AtomicU64,
+}
+
+/// What the driver is at for longer than this nobody waits for any more: every frame would, for as long as it takes.
+const STUCK: Duration = Duration::from_secs(60);
+
+/// Milliseconds, and never few.
+fn clock() -> u64 {
+    static BEGAN: OnceLock<Instant> = OnceLock::new();
+    BEGAN.get_or_init(Instant::now).elapsed().as_millis() as u64 + 3_600_000
 }
 
 /// A pipeline state, and whether some list had it set before ([`Made::set`]).
@@ -259,20 +270,43 @@ impl Made {
 
     /// [`Self::state`], after waiting for it up to `most`. None when it failed or takes longer.
     pub fn wait(&self, most: Duration) -> Option<&ID3D12PipelineState> {
-        let done = lock(&self.done);
-        drop(self.told.wait_timeout_while(done, most, |done| !*done));
+        self.wait_for(Some(most));
         self.state()
     }
 
-    /// Waits, however long it takes, until it is made or it is known that it never will be: whoever makes it comes to an end.
+    /// Waits, however long it takes, until it is made or it is known that it never will be: whoever makes it comes to an end, or is [`STUCK`].
     pub(super) fn wait_until_over(&self) {
-        let done = lock(&self.done);
-        drop(self.told.wait_while(done, |done| !*done));
+        self.wait_for(None);
+    }
+
+    /// From Darner by TrustNo1 (GPL-3.0-or-later), by way of Tequila 0.8: a wait ends where the driver may never be done.
+    fn wait_for(&self, most: Option<Duration>) {
+        let began = Instant::now();
+        let mut done = lock(&self.done);
+        while !*done && !self.is_stuck() {
+            // (Nobody says when it is stuck.)
+            let left = most.map_or(Duration::MAX, |most| most.saturating_sub(began.elapsed())).min(Duration::from_secs(1));
+            if left.is_zero() {
+                return;
+            }
+            done = self.told.wait_timeout(done, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        // (Only while the lock is held: afterwards it may be made.)
+        if !*done && self.since.swap(1, Ordering::AcqRel) != 1 {
+            let programs = self.recipe.as_ref().map(|r| r.programs.to_string()).unwrap_or_default();
+            tracing::warn!("PC renderer: {programs}: the driver has been making it for {STUCK:?}; what it draws is left out until it is there");
+        }
+    }
+
+    fn is_stuck(&self) -> bool {
+        let since = self.since.load(Ordering::Acquire);
+        since != 0 && clock().saturating_sub(since) > STUCK.as_millis() as u64
     }
 
     /// For whoever began to make it.
     fn finish(&self, result: Result<ID3D12PipelineState, String>) {
         let mut done = lock(&self.done);
+        self.since.store(0, Ordering::Release);
         match result {
             Ok(state) => {
                 self.short.store(0, Ordering::Relaxed);
@@ -289,6 +323,7 @@ impl Made {
     /// False: it was so too often, and it ends like all that is refused.
     fn later(&self, turn: u32) -> bool {
         let mut done = lock(&self.done);
+        self.since.store(0, Ordering::Release);
         if self.short.fetch_add(1, Ordering::Relaxed) + 1 >= TRIES {
             return false;
         }
@@ -316,7 +351,11 @@ impl Made {
 
     /// For one thread alone: whether it is to make it now. (It stands in two queues when it was asked for ahead of its time first.)
     fn begin(&self) -> bool {
-        self.asked.fetch_update(Ordering::AcqRel, Ordering::Acquire, |a| matches!(a, AHEAD | SOON | NOW).then_some(BEGUN)).is_ok()
+        let begins = self.asked.fetch_update(Ordering::AcqRel, Ordering::Acquire, |a| matches!(a, AHEAD | SOON | NOW).then_some(BEGUN)).is_ok();
+        if begins {
+            self.since.store(clock(), Ordering::Release);
+        }
+        begins
     }
 
     /// A draw will use the state, if there is one: from here on it stays for [`STAYS`] turns. (A draw writes here first and looks for the state
@@ -370,6 +409,7 @@ impl Made {
             last: AtomicU32::new(0),
             short: AtomicU8::new(0),
             from: AtomicU32::new(0),
+            since: AtomicU64::new(0),
         }
     }
 }
@@ -1826,6 +1866,26 @@ pub(crate) mod tests {
     thread_local! {
         /// What this thread does once at each place of [`meanwhile`].
         pub(super) static MEANWHILE: std::cell::RefCell<[Option<Box<dyn FnOnce()>>; 2]> = const { std::cell::RefCell::new([None, None]) };
+    }
+
+    #[test]
+    fn nobody_waits_for_what_the_driver_is_never_done_with() {
+        let (Some(device), Some(pack)) = (device(), small_pack("stuck")) else { return };
+        let pipelines = Pipelines::new(&device, pack, 0).unwrap();
+        let made = pipelines.get(&described(V_TRIANGLE, None, depth_alone()), false);
+        assert!(!made.is_stuck(), "nobody is at it");
+        assert!(made.begin() && !made.is_stuck(), "it has only just begun");
+        // One goes on waiting that began before it was stuck, and no longer.
+        let long = STUCK.as_millis() as u64 + 1000;
+        made.since.store(clock() - long + 2000, Ordering::Release);
+        let began = Instant::now();
+        made.wait_until_over();
+        assert!(made.is_stuck() && made.state().is_none() && (1..20).contains(&began.elapsed().as_secs()));
+        // The next does not wait at all, and when it is there after all it is as ever.
+        let began = Instant::now();
+        assert!(made.wait(Duration::from_secs(20)).is_none() && began.elapsed() < Duration::from_secs(1));
+        made.finish(Err("at last".into()));
+        assert!(!made.is_stuck() && made.failed().is_some());
     }
 
     #[test]
