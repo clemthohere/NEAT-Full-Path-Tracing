@@ -4,7 +4,7 @@
 # (Frame generation, Frame Warp and Neural Rendering are left out. HDR and the resolution are for a start each: LARP_HDR=on, LARP_RESOLUTION=1280x720 and 3840x2160.)
 # To look at: every picture is whole: no black, white or pink squares, nothing left of another size at the edges, people and cars where they are in "own".
 #   size-*          sharper from "ultra performance" to "native", else the same picture. No lamp, sign or reflection comes or goes between them
-#   by-*            another upscaler: softer or sharper, and no trails behind what moves. "by-off" is the title's own
+#   by-off          the title's own upscaler: softer, and no trails behind what moves
 #   no-rr           reflections calmer and blurrier; raw-off, rays-game: the same with less in them; quality-on, beer: as "own" or crisper
 #   paths-*         more light bounces from "light" to "max": less noise, the same brightness by a few hundredths
 #   paths-native, paths-smallest    as paths-normal in another size; paths-asks-rr: Ray Reconstruction was off before, and is on again by itself
@@ -53,12 +53,6 @@ shot size-performance
 set upscaler off
 wait 5
 shot by-off
-set upscaler fsr
-wait 5
-shot by-fsr
-set upscaler xess
-wait 5
-shot by-xess
 set upscaler dlss
 wait 4
 set ray_reconstruction off
