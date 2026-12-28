@@ -171,6 +171,8 @@ fn say(words: &[u32]) {
         materials_without_a_rule = ?numbers(PATH + 1088),
         // (OFF_SHINES: in the last picture, where a mirror asked it.)
         materials_that_shone = ?numbers(2304),
+        // (OFF_GLOSS: met in a mirror or by light, and taken for matte.)
+        materials_taken_for_matte = ?numbers(3584),
         "path tracing: what it found"
     );
     // (OFF_TRUTH: of this frame or, with the other tick, the last one.)

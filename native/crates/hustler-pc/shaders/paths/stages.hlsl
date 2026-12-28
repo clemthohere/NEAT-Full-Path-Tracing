@@ -35,6 +35,7 @@ uint hitAt(uint i) { return i < PIXELS ? pathAt(i, gTick & 1u) : OFF_LIGHT + (i 
 // known yet nearly all go on: what has no room beside the heavy ones lies behind the leaves,
 // from the end on. (Should they meet there, one of two rays does without, for that frame.)
 #define GOES 0x80000000u
+#define GLOSSED 0x40000000u // of one that goes on: it is at something that shines, and "hitAt" has how in place of the sun behind a leaf ("packGloss")
 uint heavies() { return min(world.Load(OFF_RAYS + 32u), RAYS); }
 uint goings() { return min(world.Load(OFF_RAYS + 20u), RAYS - heavies() + PIXELS); }
 uint leafAt(uint k) { return endAt(k, gTick & 1u); }
@@ -582,7 +583,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
 #endif
         leaf = any(behind > 0.0);
         far = h.t; face = h.normal;
-        if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(pack9(behind * gCam.exposure), pack9(through)));
+        if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(gGloss.on ? packGloss() : pack9(behind * gCam.exposure), pack9(through)));
     }
     world.Store2(foundAt(i), packFound(light, far, face));
 }
@@ -592,10 +593,11 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     leaf = leaf && !goes;
     uint a = listed(OFF_RAYS + 16u, leaf), b = listed(OFF_RAYS + 20u, goes), sky = WaveActiveCountBits(missed), unused;
     if (leaf && a < PIXELS) world.Store(leafAt(a), i);
+    uint entry = i | GOES | (goes && gGloss.on ? GLOSSED : 0u);
 #ifdef HEAVY
-    if (goes) world.Store(goingAt(b), i | GOES);
+    if (goes) world.Store(goingAt(b), entry);
 #else
-    if (goes) world.Store(heldAt(0u, gTick & 1u) + b * 4u, i | GOES); // (none of these is heavy: there is room)
+    if (goes) world.Store(heldAt(0u, gTick & 1u) + b * 4u, entry); // (none of these is heavy: there is room)
 #endif
     if (sky && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 4u, sky, unused);
 }
@@ -750,7 +752,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint k = rowOf(group, lane), many = goings();
     if (rowOf(group, 0u) >= many) return;
     loadLamps();
-    uint i = k < many ? world.Load(goingAt(k)) ^ GOES : RAYS;
+    uint entry = k < many ? world.Load(goingAt(k)) : 0u, i = (entry & ~GLOSSED) ^ GOES;
     if (i < RAYS)
     {
         uint2 ray = world.Load2(rayAt(i)), left = world.Load2(hitAt(i) + 8u);
@@ -758,6 +760,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         Hit h = loadHit(i, s, false);
         axes(gCam);
         seedFor(ray, 0x60e50000u);
+        if (entry & GLOSSED) { unpackGloss(left.x, -s.way); left.x = 0u; }
         float away; float3 face;
         float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.003, s.spread, away, face);
         if (all(isfinite(more))) addTo(i, more * gCam.exposure);

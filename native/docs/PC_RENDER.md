@@ -1068,6 +1068,15 @@ came from, and a cache of light by place.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
+- **Metal and gloss behind the first surface**: what a bounced ray or a mirror's ray met was matte, but for car paint: chrome in a mirror was grey plaster. The
+  title's own resolve programs say how each material shines, and `rules.hlsli` has that beside its colour (`SHINES_AS`, `FINISHES`, `LAYERS_SHINE`): one picture of
+  the material says how much of a metal it is and how rough, and `materials` notes what the title's shading adds to that. It costs one more look at a picture for a
+  ray, and only where a way of the picture meets something first (`finished`, `gAsks`). `meet` and `onward` (`path.hlsl`) then split the light: metal spreads none, all
+  else what its mirror leaves (`glossWhole`); the sun and the lamps stand in it as highlights, made of the same shadow rays (`glint`, `trace.hlsl`), and the way that
+  goes on is chosen between what is spread and the mirror, by how much each sends on. What a mirror shows and is smooth sends that way on as a mirror, to the last
+  picture, the sky or the light cache; what is duller takes how light it is there. One thing is not true: nothing is taken for smoother than the way that found it
+  is wide, or matte walls would get white dots from a lamp seen in some chrome. The light cache holds light that is spread and is lit as before. Materials whose
+  program is not known stay matte; the log names those met (`materials_taken_for_matte`). `set path_glossy off` leaves it out (`paths-glossy.txt`).
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).

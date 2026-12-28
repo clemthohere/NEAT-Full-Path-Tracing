@@ -616,7 +616,7 @@ bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
 float3 albedo(Hit h, float footprint, out uint what)
 {
-    what = 0; gVarnish = false;
+    what = 0; gVarnish = false; gFinished = false;
     uint4 head = recordWord4(h.record, 0);
     gCut = cutOut(head.x, h.record) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
@@ -634,6 +634,7 @@ float3 albedo(Hit h, float footprint, out uint what)
         if (titleColour(head, h.record, h.instance, u, own))
         {
             what = 2;
+            if (gAsks && !gFinished) unshone(head.x >> 22);
             if (all(isfinite(own))) return clamp(own, 0.01, 0.9);
             what = 3;
             return 0.32;
@@ -1006,6 +1007,23 @@ void grid(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 // always. WORTH_LEAST of the picture's usual light is far below one step of it.
 static float gWorth = 0.0;
 #define WORTH_LEAST 0.004
+// Metal and gloss send the sun and the lamps on as highlights as well. For who asks (gShine: how rough, squared, above 0),
+// "direct" makes them of its own rays, beside the light that is spread: as GGX has it, with Smith's shadowing of both ways and
+// Schlick's Fresnel. "wide": the light's own size, taken for more roughness (Karis 2013). No light may count more than
+// GLINT_MOST times what comes: a path that finds the sun in chrome would be a white dot.
+#define GLINT_MOST 8.0
+static float gShine = 0.0;
+static float3 gShineTo, gShineF0, gGlints;
+// What a mirror is at a slant: white. (Whatever mirrors less than 2 % is dark for being hidden, and stays so.)
+float3 slanted(float3 f0, float vh) { return f0 + (max(saturate(50.0 * max(f0.x, max(f0.y, f0.z))), f0) - f0) * pow(1.0 - vh, 5.0); }
+float3 glint(float3 n, float3 l, float wide)
+{
+    float3 h = normalize(l + gShineTo);
+    float a = min(gShine + wide, 1.0), a2 = a * a, nh = saturate(dot(n, h)), nl = saturate(dot(n, l)), nv = max(dot(n, gShineTo), 1e-3), e = nh * nh * (a2 - 1.0) + 1.0;
+    float both = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
+    float3 v = slanted(gShineF0, saturate(dot(l, h))) * min(a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(both, 1e-4), GLINT_MOST);
+    return all(isfinite(v)) ? v : 0.0;
+}
 // MOST: no more lamps than so many are asked for ("turns").
 template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
 {
@@ -1026,7 +1044,9 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float c = dot(n, s);
     if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
     {
-        e += asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+        float3 v = asfloat(world.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(world.Load3(80))));
+        e += v;
+        if (gShine > 0.0) gGlints += v * glint(n, s, 0.0);
         gLit |= 1u;
     }
     // All that are asked for are picked in one walk over the lamps.
@@ -1056,7 +1076,11 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01))) { e += v / often; gLit |= 2u; }
+        if (clearToLamp(o, l, max(dist - LAMP_GAP, 0.01)))
+        {
+            e += v / often; gLit |= 2u;
+            if (gShine > 0.0) gGlints += v / often * glint(n, l, lampR(pick[t]).x / (3.0 * max(dist, 0.05)));
+        }
     }
     gNear = 0.0;
     return e;
@@ -1370,6 +1394,7 @@ void notes()
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
+    [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
     [loop] for (uint c = 0; c < 16u; c++) world.Store(OFF_MET + c * 64u, 0u);
