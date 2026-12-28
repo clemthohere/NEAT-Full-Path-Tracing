@@ -33,7 +33,7 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::core::Interface as _;
 
 use super::hlsl;
-use super::rrdecode::RecordError;
+use super::rrdecode::{Kept, RecordError};
 use crate::d3d::err;
 
 /// A side of the square of pixels a thread group combines.
@@ -42,8 +42,6 @@ const GROUP: u32 = 8;
 const HEAPS: usize = 16;
 /// Views in a heap: reactive, transparency and colour, then mask and colour out.
 const VIEWS: u32 = 5;
-/// Sizes of mask output kept: the current and the one before it.
-const KEPT_SIZES: usize = 2;
 
 // The shader's flag words (bits of its `flags` constant), as the old pass defines them.
 const TRANSPARENCY_ALPHA: u32 = 1 << 0;
@@ -254,17 +252,15 @@ unsafe impl Send for MaskOut {}
 // SAFETY: as above.
 unsafe impl Sync for MaskOut {}
 
-static OUTPUTS: Mutex<Vec<([u32; 2], Arc<MaskOut>)>> = Mutex::new(Vec::new());
+static OUTPUTS: Mutex<Kept<[u32; 2], Arc<MaskOut>>> = Mutex::new(Kept::new());
 
 /// The mask output for a scene of `size`, made if not kept yet. The caller
 /// puts it in unordered access around [`record`] and in shader resource
 /// for the evaluation.
 pub(crate) fn output_for(device: &ID3D12Device, size: [u32; 2]) -> Result<Arc<MaskOut>, RecordError> {
-    {
-        let kept = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, outs)) = kept.iter().find(|(s, _)| *s == size) {
-            return Ok(outs.clone());
-        }
+    let now = super::frames::now();
+    if let Some(outs) = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).of(size, now) {
+        return Ok(outs);
     }
     let device10 = device.cast::<ID3D12Device10>().map_err(|_| RecordError::Transient("the device is no ID3D12Device10"))?;
     let desc = D3D12_RESOURCE_DESC1 {
@@ -295,13 +291,7 @@ pub(crate) fn output_for(device: &ID3D12Device, size: [u32; 2]) -> Result<Arc<Ma
     }
     .map_err(|_| RecordError::Transient("no texture for the combined mask"))?;
     let outs = Arc::new(MaskOut { resource: made.ok_or(RecordError::Transient("no texture for the combined mask"))? });
-    let mut kept = OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, already)) = kept.iter().find(|(s, _)| *s == size) {
-        return Ok(already.clone());
-    }
-    kept.insert(0, (size, outs.clone()));
-    kept.truncate(KEPT_SIZES);
-    Ok(outs)
+    Ok(OUTPUTS.lock().unwrap_or_else(PoisonError::into_inner).keep(size, outs, now))
 }
 
 static HEAP_LIST: Mutex<Vec<ID3D12DescriptorHeap>> = Mutex::new(Vec::new());
