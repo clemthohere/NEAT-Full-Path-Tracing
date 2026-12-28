@@ -325,7 +325,7 @@ const ORDER_ONCE: u32 = 1;
 /// The haze runs beside "shoot", or beside "shade", and not beside the last of the long ways.
 const ORDER_HAZE_SHOOT: u32 = 2;
 const ORDER_HAZE_SHADE: u32 = 4;
-/// What windows throw and what comes through people runs beside "settle".
+/// What windows throw runs beside "settle".
 const ORDER_THROWN: u32 = 8;
 // (16, 32 and 256 are for the programs themselves, `TRIES` of `shaders/paths/trace.hlsl`.)
 /// "look" runs beside "shade", and not beside the first of the long ways.

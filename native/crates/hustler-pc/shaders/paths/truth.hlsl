@@ -429,12 +429,14 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
 // those of a tile, and without what the last frames know of them. "left": those whose own bulb the tile shows; the title lights it with these ("fitAt").
 #define LAMPS_EACH 2u
 bool leftOnes(uint2 left, uint i) { uint2 x = left ^ (i * 0x01010101u); return i < 255u && any(((x - 0x01010101u) & ~x & 0x80808080u) != 0u); }
-void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 gleam, inout float3 over)
+void lampsOn(Place o, uint lane, bool behind, uint2 left, inout float3 light, inout float3 gleam, inout float3 over)
 {
     Pixel s = o.s;
     if (behind) s.n = -s.n;
     Mirrors v = mirrorsOf(o, s, behind);
     float3 out_ = behind ? -s.g : s.g;
+    uint layers = behind ? 0u : layersOf(lane, o);
+    Given given = (Given)0;
     float total = 0.0, u[LAMPS_EACH], chosen[LAMPS_EACH];
     uint pick[LAMPS_EACH], t;
     gClose = 1e-4;
@@ -465,8 +467,9 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
         float far = max(span - gapOf(pick[t], to), 0.01);
         bool shade = behind && inShade(from + to * span - s.p, rnd());
         if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);
+        lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
+    light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
 }
 
 // ------------------------------------------------------------------- pixels
@@ -495,7 +498,7 @@ void show(uint index, Sum m)
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
-void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
+void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
 {
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
@@ -606,7 +609,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     [loop] for (k = 0u; k < (o.thin > 0.0 ? 2u : 1u); k++)
     {
         float3 lights = 0.0, shines = 0.0;
-        lampsOn(o, k == 1u, left, lights, shines, coatSpots);
+        lampsOn(o, lane, k == 1u, left, lights, shines, coatSpots);
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.

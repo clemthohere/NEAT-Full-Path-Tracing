@@ -296,7 +296,8 @@ void tileSpots(uint2 tile, uint lane)
 }
 #endif
 // For who sends ways out: what each of a hint's spots weighs at a place. ("from": where the rays start.)
-struct Spots { float weight[NEAR_SPOTS]; float sum, share; };
+struct Spots { uint many; float sum, share; };
+static float gWeighs[NEAR_SPOTS]; // (one row for all of a program: as a part of "Spots" it was copied from hand to hand, sixty words in memory for each pixel)
 #ifdef TILE_SPOTS
 #define TILE_LIGHT TILE_EACH
 #else
@@ -310,8 +311,8 @@ Spots spotsFor(bool tile, uint hint, float3 from, float3 n)
         uint e; Spot s;
         if (!nearSpot(tile, hint, j, from, e, s)) break;
         float3 v;
-        o.weight[j] = spotWeight(s, nearWorth(e), n, 0.0, v);
-        o.sum += o.weight[j];
+        float its = spotWeight(s, nearWorth(e), n, 0.0, v);
+        gWeighs[j] = its; o.sum += its; o.many = j + 1u;
     }
     o.share = spotShare(hint, o.sum);
     return o;
@@ -321,7 +322,7 @@ bool spotTaken(bool tile, uint hint, Spots o, float3 from, float pick, float2 u,
 {
     float left = pick * o.sum;
     uint j = 0u, last = 0u, e;
-    [loop] for (; j < (tile ? TILE_LIGHT : NEAR_SPOTS); j++) if (o.weight[j] > 0.0) { last = j; left -= o.weight[j]; if (left < 0.0) break; }
+    [loop] for (; j < o.many; j++) { float its = gWeighs[j]; if (its > 0.0) { last = j; left -= its; if (left < 0.0) break; } }
     Spot s;
     if (!nearSpot(tile, hint, last, from, e, s)) return false;
     float3 v = ballOf(s, s.to);
@@ -334,8 +335,10 @@ bool spotTaken(bool tile, uint hint, Spots o, float3 from, float pick, float2 u,
 }
 // For who takes in what the ways found, "count" of them from ray "first" on: how likely ways to spots were to go each one's
 // way, and which of them that would have been.
-#define SPOT_WAYS 9u
-struct SpotsMet { float chance[SPOT_WAYS]; uint which[SPOT_WAYS]; float sum, share; };
+#define SPOT_WAYS 4u
+struct SpotsMet { float sum, share; };
+static float gChance[SPOT_WAYS]; // (as "gWeighs")
+static uint gWhich[SPOT_WAYS];
 SpotsMet spotsMet(bool tile, uint hint, float3 from, float3 n, uint firstWay, uint count)
 {
     SpotsMet o = (SpotsMet)0;
@@ -343,7 +346,7 @@ SpotsMet spotsMet(bool tile, uint hint, float3 from, float3 n, uint firstWay, ui
     float most[SPOT_WAYS];
     uint k;
     count = min(count, SPOT_WAYS);
-    [unroll] for (k = 0u; k < SPOT_WAYS; k++) { d[k] = 0.0; most[k] = 0.0; }
+    [loop] for (k = 0u; k < count; k++) { most[k] = 0.0; gChance[k] = 0.0; gWhich[k] = 0u; }
     [loop] for (k = 0u; k < count; k++) d[k] = unpackNormal(world.Load(firstWay + k * 8u + 4u));
     [loop] for (uint j = 0u; j < (tile ? TILE_LIGHT : NEAR_SPOTS); j++)
     {
@@ -357,18 +360,42 @@ SpotsMet spotsMet(bool tile, uint hint, float3 from, float3 n, uint firstWay, ui
         [loop] for (k = 0u; k < count; k++)
         {
             float its = w * spotChance(s, v, d[k]);
-            o.chance[k] += its;
-            if (its > most[k]) { most[k] = its; o.which[k] = place; }
+            gChance[k] += its;
+            if (its > most[k]) { most[k] = its; gWhich[k] = place; }
         }
     }
     o.share = spotShare(hint, o.sum);
-    [loop] for (k = 0u; k < count; k++) o.chance[k] = o.share > 0.0 && isfinite(o.chance[k]) ? o.chance[k] / o.sum : 0.0;
+    [loop] for (k = 0u; k < count; k++) { float its = gChance[k]; gChance[k] = o.share > 0.0 && isfinite(its) ? its / o.sum : 0.0; }
     return o;
 }
+// The same of one way "d".
+struct MetOne { float chance, sum, share; uint which; };
+MetOne metOne(bool tile, uint hint, float3 from, float3 n, float3 d)
+{
+    MetOne o = (MetOne)0;
+    float most = 0.0;
+    [loop] for (uint j = 0u; j < (tile ? TILE_LIGHT : NEAR_SPOTS); j++)
+    {
+        uint e; Spot s;
+        if (!nearSpot(tile, hint, j, from, e, s)) break;
+        float3 v;
+        float w = spotWeight(s, nearWorth(e), n, 0.0, v);
+        if (!(w > 0.0)) continue;
+        float its = w * spotChance(s, v, d);
+        o.sum += w; o.chance += its;
+        if (its > most) { most = its; o.which = nearPlace(tile, hint, j); }
+    }
+    o.share = spotShare(hint, o.sum);
+    o.chance = o.share > 0.0 && isfinite(o.chance) ? o.chance / o.sum : 0.0;
+    return o;
+}
+float spotMixed(MetOne o, float others) { return (1.0 - o.share) * others + o.share * o.chance; }
+float spotLeft(MetOne o, float others) { return o.share > 0.0 && o.chance > 0.0 ? saturate((1.0 - o.share) * others / spotMixed(o, others)) : 1.0; }
+float spotSpare(MetOne o) { return o.share > 0.0 ? SPOT_BOUND * o.sum * INV_PI / o.share * gLevel / max(gCam.exposure, 1e-20) : 0.0; }
 // Of a way there and the others together: how likely it was. Then how much of that is the others', and what
 // a way of that kind may bring on top of the bound the others have (by hints that know nothing of what it goes for).
-float spotMixed(SpotsMet o, uint k, float others) { return (1.0 - o.share) * others + o.share * o.chance[k]; }
-float spotLeft(SpotsMet o, uint k, float others) { return o.share > 0.0 && o.chance[k] > 0.0 ? saturate((1.0 - o.share) * others / spotMixed(o, k, others)) : 1.0; }
+float spotMixed(SpotsMet o, uint k, float others) { return (1.0 - o.share) * others + o.share * gChance[k]; }
+float spotLeft(SpotsMet o, uint k, float others) { return o.share > 0.0 && gChance[k] > 0.0 ? saturate((1.0 - o.share) * others / spotMixed(o, k, others)) : 1.0; }
 float spotSpare(SpotsMet o) { return o.share > 0.0 ? SPOT_BOUND * o.sum * INV_PI / o.share * gLevel / max(gCam.exposure, 1e-20) : 0.0; }
 #ifdef TILE_SPOTS
 // A rough mirror shows what glows as a wide faint gleam: the lamps of a street in wet asphalt. Its ways met a bulb once in thousands, and the bound on what one may

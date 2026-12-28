@@ -45,7 +45,8 @@
 // 8 bytes: what it mirrors, how far that is.
 #define OFF_GLOW (OFF_LIGHT + PIXELS * 8u)
 // What lies under a varnish, water or the sheen of cloth mirrors, 4 bytes packed; on people the
-// lamps' light. 0xffffffff where the title's stays.
+// lamps' light. 0xffffffff where the title's stays. (While a frame is made: where a pixel's rays are and how many,
+// "aim" for "settle"; then its signs' light, "glitterGive" for "mix".)
 #define OFF_THRU (OFF_GLOW + PIXELS * 8u)
 // The sun: how much of it gets there, as the title keeps it (the root, 8 bits); above, how
 // far before the pixel its rays start to be outside of the simpler bodies of

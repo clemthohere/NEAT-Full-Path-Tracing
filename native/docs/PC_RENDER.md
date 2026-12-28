@@ -1151,9 +1151,17 @@ came from, and a cache of light by place.
   *And the lamps go beside the rays.* The first round of rays and the long ways after it leave the card's arithmetic idle, while `choose` and `look`, 1.1 ms by day and 1.2 on a
   wet night, stood between two waits of their own after all rays. But which lamps a pixel asks depends on nothing that the rays find. So `choose` has the lamps alone now and runs
   beside `shoot`; `look`, their rays, runs beside the ways that go on and the heavy materials; and what does need the pixels' ways, which of them is taken and whether the pixels
-  beside see its end, is a program of its own after `settle` (`ways`). `signsNear` runs beside `mix`. The lamps chosen can no longer lie where the rays' places were, so they have
+  beside see its end, is a program of its own after `settle` (`ways`). The lamps chosen can no longer lie where the rays' places were, so they have
   their own (`OFF_ASKS`, 20 bytes a pixel: 42 MB for the usual size). The lab has the same light, the same noise and the same slow noise in a street, a night, a room and a wet
   street of signs. TO BE MEASURED: 0.5 to 0.7 ms expected.
+  *No program keeps more for a pixel than a card has room for.* All threads that run at a time on one part of the card share its registers, 512 for each lane there. A program whose
+  threads need 250 has two groups of 32 running, and while both wait for memory that part of the card does nothing. The programs that trace nothing wait most of their time, so it
+  counts for them how many numbers they have at hand at once, at their fullest place. Counted in their code (DXIL, the longest that values live side by side): `mix` had 271, a
+  lamp's own words and planes on top of three surfaces of the pixel and all that was found for it, and `settle` 201. So the light is put together in parts now, each with what it needs:
+  `lampsGive` what the lamps give, 134, beside the last rays, for it needs nothing of them; `settleGleam` what the mirrors' ways found, 132, beside `settle` for the light's, 155;
+  `glitterGive` the glitter of the ground and the signs in it, 135, beside `ways`; and `mix` the rest, 91. The surfaces that mirror a lamp (the thing itself, another layer, what lies on
+  top, ground without its grain) lie in the group's shared memory and come from there one after the other. `signs` runs beside `mix` then and `signsNear` beside `skin`, for the
+  glitter reads what they put in order. No new memory: the parts leave each other what they found where a word is free by then (`lampsAt`, `sparksAt`, `otherAt`). TO BE MEASURED.
   *Pixels of a kind stand side by side* (`inTurn`). The card works on 32 pixels at once, and all of them wait for whatever one of them needs. A tile's 64 pixels came to `aim`
   and `settle` as they lie in the picture, some with a mirror's way, some that rest, some of the sky. Now the tile counts them first and each thread takes the pixel whose turn it
   is by what it needs: those with a mirror's way, then those awake, those that rest and those with nothing. Which pixel a thread has changes nothing in the picture. Raced against
