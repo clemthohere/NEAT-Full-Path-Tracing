@@ -9,8 +9,9 @@
 //! begun or finished one for a minute ([`crate::render::pipelines`]), the watchdog does what it always did. Only the watchdog reads the time, and only to
 //! see whether it is another.
 //!
-//! The driver also takes its time where nobody waits for a pipeline: the first lists with many new ones kept it for 20.4 s in one go, on 16 cores at full
-//! clocks. So while it is at lists it was given ([`hands_over`]), a thread of ours says every second that the game goes on, for [`LONGEST`] at the most.
+//! The driver also takes its time where nobody waits for a pipeline: the first frame of the world, with 1,700 new ones, kept it for 20.4 s in the 38 calls
+//! that hand its lists over, on 16 cores at full clocks. So while it is at lists it was given ([`hands_over`]), a thread of ours says every second that the
+//! game goes on, for [`LONGEST`] at the most; and so does each call that took [`WORTH`], for many such in a row are as long as one.
 //!
 //! Where the watchdog looks and what it does is from LARP's loader (`larp_loader::watchdog_heartbeat`), whose pipelines feed it in the same way.
 use std::sync::OnceLock;
@@ -25,6 +26,8 @@ const TIME: usize = 0x71B_6338;
 const LOOKS: Duration = Duration::from_secs(1);
 /// A driver that has been at them for longer does not come back.
 const LONGEST: Duration = Duration::from_secs(180);
+/// A call that took so long has come back from work, and no usual one does.
+const WORTH: Duration = Duration::from_millis(100);
 /// The log has those that took so long.
 const TOLD_OF: Duration = Duration::from_secs(3);
 
@@ -71,6 +74,9 @@ impl Drop for HandsOver {
     fn drop(&mut self) {
         let Some(since) = SINCE.get(self.0) else { return };
         let took = Duration::from_millis(clock().saturating_sub(since.swap(0, Relaxed)));
+        if took >= WORTH {
+            goes_on();
+        }
         if took >= TOLD_OF {
             tracing::info!("the engine: the driver took {:.1} s for lists of the card's queue {}; its watchdog was told that the game goes on", took.as_secs_f64(), self.0);
         }
@@ -131,6 +137,11 @@ mod tests {
         drop(hands);
         assert_eq!(SINCE[last].load(Relaxed), 0);
         drop(hands_over(SINCE.len()));
+        // One that took a while counts as soon as it is over.
+        let (before, hands) = (told(), hands_over(last));
+        std::thread::sleep(WORTH + Duration::from_millis(20));
+        drop(hands);
+        assert!(told() > before);
     }
 
     #[test]
