@@ -271,6 +271,7 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     uint rays = WaveActiveSum(gRays), unused;
     if (rays && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT, rays, unused);
+    tellWrong();
 }
 
 #ifdef WATER

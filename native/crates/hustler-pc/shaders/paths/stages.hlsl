@@ -367,6 +367,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float next = min(sure + turns, clamp(0.5 / max(asfloat(world.Load(992)), 1e-3), 2.0, CELL_OLD)), part = saturate(turns / next);
     world.Store4(OFF_LIT + c.cell * 32u, uint4(asuint(lerp(sure > 0.0 ? before : 0.0, sun, saturate(turns / min(next, 12.0)))), f32tof16(max(next, CELL_SURE)) | gTick << 16));
     world.Store4(OFF_LIT + c.cell * 32u + 16u, uint4(asuint(lerp(sure > 0.0 ? before1 : 0.0, rest, part)), f32tof16(min(quick / 16.0, 60000.0)) | f32tof16(min(strays / 16.0, 60000.0)) << 16));
+    tellWrong();
 }
 
 // How many ways a pixel looks for each kind of light.
@@ -424,6 +425,7 @@ void starts(uint3 id : SV_DispatchThreadID)
         uint its = gBlocker;
         sheetSeen(its, stuff, thin, alone(p, n), float(dice >> 8) * 0x1p-24);
     }
+    tellWrong();
 }
 groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];
@@ -687,6 +689,7 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     world.Store2(foundAt(i), uint2(uint(h.bary.x * 65535.0 + 0.5) | uint(h.bary.y * 65535.0 + 0.5) << 16, (h.instance & 0xffffffu) | (h.shaped ? 1u << 24 : 0u)));
     uint many = WaveActiveCountBits(glazed), unused;
     if (many && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 32u, many, unused);
+    tellWrong();
 }
 Hit loadHit(uint i, Start s, bool whole_)
 {
@@ -838,6 +841,7 @@ void shadeSorted()
     bool leaf, goes, missed;
     colour(i, leaf, goes, missed);
     toDo(i, leaf, goes, missed);
+    tellWrong();
 }
 #else
 // A pack of the row in the order of a key below 64, so that what is alike runs side
@@ -901,6 +905,7 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #endif
     if (here) colour(i, leaf, goes, missed);
     toDo(i, leaf, goes, missed);
+    tellWrong();
 }
 #endif
 void addTo(uint i, float3 light)
@@ -919,6 +924,7 @@ void leafSun(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (i >= RAYS) return;
     Hit h = loadHit(i, startOfRay(world.Load2(rayAt(i))), false);
     if (sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) addTo(i, unpack9(world.Load(hitAt(i) + 8u)) * gGlaze * panes());
+    tellWrong();
 }
 // (The sorted one is put in order where each of its rays has met something: "lead". Few of them go on from there, and what
 // they meet is of all materials there are.)
@@ -959,6 +965,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     uint rays = WaveActiveSum(gRays), unused;
     if (rays && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT, rays, unused);
+    tellWrong();
 }
 
 // For the log, while there is a reference: where the sums of this part of the picture are (0: there is none, and nobody counts).
@@ -1735,6 +1742,7 @@ void look(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     }
     uint sum = WaveActiveSum(l.rays), unused;
     if (WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 8u, sum, unused);
+    tellWrong();
 }
 // ------------------------------------------------------- the sun in the windows
 // What the frame's rays found of panes (suns.hlsli), put in order: once a frame, when all of them are through.
@@ -1870,6 +1878,7 @@ void sunsLook(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
     asked = WaveActiveSum(asked);
     uint unused;
     if (asked && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 36u, asked, unused);
+    tellWrong();
 }
 // For the log ("told.rs", LARP_PATH_ASK): what light has on its way to 16 places in the picture, four by two in each of
 // two parts of it. By day that from the sun, as "sunTrace" asks for it; that from the lamp that lights the place the most,

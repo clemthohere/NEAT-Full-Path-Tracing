@@ -1108,8 +1108,10 @@ came from, and a cache of light by place.
   of steps while one word comes from its memory, and a word that is asked for only after another has come ends a wait and begins the next. In HLSL `&&`, `||` and `?:`
   are such ends too, for what stands behind them is not looked at before the first part is known. So all that belongs to one thing is loaded together and chosen from
   with `select`, `and` and `or`: what every program begins with (`header`), a lamp (`lampOf`, `lampWhole`), a thing's record and what its lists are (`thingOf`,
-  `onPicture`), a pixel's own words in `mix`, both places the light cache is asked for (`lightOn`), the eight places a short ray looks at (`among`). Longest rows of
-  loads one after the other, before and after: `mix` 129 and 40, `choose` 64 and 25, `aim` 73 and 44, `settle` 110 and 78, `starts` 93 and 71, `shade` 229 and 147.
+  `onPicture`), a pixel's own words in `mix`, both places the light cache is asked for (`lightOn`), the eight places a short ray looks at (`among`), a material's
+  first pictures and the row of its palettes (`titleColour`). A view that is none is noted and told once, at a program's end (`tellWrong`): told where it was read, that stood in
+  the larger programs two hundred times. Longest rows of loads one after the other, before and after: `mix` 129 and 35, `choose` 64 and 19, `aim` 73 and 39, `look` 229 and
+  96, `starts` 93 and 44, `shade` 229 and 128, `cellsSettle` 462 and 228.
 - **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
   compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
 - **Where they run**: beside dispatches of the engine's known by their hashes (`Role`). Before one, a program of ours runs with the tables of

@@ -90,19 +90,26 @@ uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 #define IS_ROW 6u
 #define IS_LAMP 7u    // what a lamp throws, and how it looks in a mirror
 #define IS_LIST 8u    // a list of a thing's own: paints, marks, colours
-static uint gAmiss = 0u; // the last that was not, for "albedo": slot, kind << 24
+static uint gAmiss = 0u; // the last that was not, for "albedo": its slot; from 1 << 24 on it is no view at all ("named")
+static uint gWrong = 0u; // the same for the log: slot, what it was to be << 24
 static uint gReads = 16u, gAmissOf = 0u; // which of a thing's pictures is read, a bit; which were none. (Vehicles name theirs, "painted".)
 bool looked(bool so, uint slot, uint as)
 {
     // (The first ones are the title's own views of nothing, of each kind one: it names them where a thing has none.)
-    if (!so && slot >= 16u) { gAmiss = slot | kindOf(slot) << 24; gAmissOf |= gReads; }
-    if (!so && slot >= 16u && slot < NOTHING)
-    {
-        uint times;
-        world.InterlockedAdd(OFF_WRONG + as * 8u, 1u, times);
-        world.Store(OFF_WRONG + as * 8u + 4u, slot | kindOf(slot) << 24);
-    }
+    // (Told to the log at the program's end, "tellWrong", the last one alone: told here it was written into the larger programs two hundred times.)
+    bool bad = and(!so, slot >= 16u);
+    gAmiss = select(bad, slot, gAmiss); gAmissOf |= select(bad, gReads, 0u);
+    gWrong = select(and(bad, slot < NOTHING), slot | as << 24, gWrong);
     return so;
+}
+void tellWrong()
+{
+    [branch] if (gWrong != 0u)
+    {
+        uint times, at = OFF_WRONG + (gWrong >> 24) * 8u, slot = gWrong & 0xffffffu;
+        world.InterlockedAdd(at, 1u, times);
+        world.Store(at + 4u, slot | kindOf(slot) << 24);
+    }
 }
 // A buffer, and the shift of its bytes.
 uint2 bytesBy(uint slot, uint k, uint as) // ("k": what "kinds" has of it)
@@ -111,17 +118,21 @@ uint2 bytesBy(uint slot, uint k, uint as) // ("k": what "kinds" has of it)
     return uint2(select(so, slot, NO_BYTES), select(so, k & 255u, 0u));
 }
 uint2 bytesOf(uint handle, uint as) { uint slot = viewOf(handle); return bytesBy(slot, kinds.Load(slot << 2), as); }
-bool isFlat(uint slot, uint as) { uint k = kindOf(slot); return looked(k == 4u || k == 5u, slot, as); }
+bool flatBy(uint slot, uint k, uint as) { return looked(or(k == 4u, k == 5u), slot, as); }
+bool isFlat(uint slot, uint as) { return flatBy(slot, kindOf(slot), as); }
 uint flatOf(uint handle, uint as) { uint slot = viewOf(handle); return isFlat(slot, as) ? slot : NOTHING; }
 bool isRound(uint slot, uint as) { uint k = kindOf(slot); return looked(k == 9u || k == 10u, slot, as); }
-bool isRow(uint slot, uint as) { uint k = kindOf(slot); return looked(k >= 2u && k <= 5u, slot, as); }
+bool rowBy(uint slot, uint k, uint as) { return looked(and(k >= 2u, k <= 5u), slot, as); }
+bool isRow(uint slot, uint as) { return rowBy(slot, kindOf(slot), as); }
 // The numbers of the title's views that we note come from work of its own, which it leaves out where nothing asks for it, for as long as that lasts.
 // Those of views that last are good for as long (below 606784, render/views.rs). One made for that work alone is written over some frames later: its
 // number is anybody's then, and once was that of a picture that was gone. "since": the tick it was noted in.
 bool stands(uint slot, uint since)
 {
-    if (slot > 606783u) return gTick - since <= 2u && !AGED;
-    return slot > NOTHING || looked(kindOf(slot) == 1u, slot, IS_RECORDS);
+    uint k = kindOf(min(slot, NOTHING));
+    bool good = select(slot > 606783u, gTick - since <= 2u && !AGED, or(slot > NOTHING, k == 1u));
+    looked(or(good, slot > NOTHING), slot, IS_RECORDS);
+    return good;
 }
 // The same of four, asked of the card's memory all at once ("header").
 bool4 stand4(uint4 slots, uint since)
@@ -129,8 +140,7 @@ bool4 stand4(uint4 slots, uint since)
     uint4 at = min(slots, NOTHING) << 2;
     uint4 k = uint4(kinds.Load(at.x), kinds.Load(at.y), kinds.Load(at.z), kinds.Load(at.w)) >> 8;
     bool4 good = select(slots > 606783u, (bool4)(gTick - since <= 2u && !AGED), or(slots > NOTHING, k == 1u));
-    [branch] if (!all(or(good, slots > NOTHING)))
-        [unroll] for (uint i = 0u; i < 4u; i++) if (!good[i] && slots[i] <= NOTHING) looked(false, slots[i], IS_RECORDS);
+    [unroll] for (uint i = 0u; i < 4u; i++) looked(or(good[i], slots[i] > NOTHING), slots[i], IS_RECORDS);
     return good;
 }
 
@@ -179,7 +189,7 @@ void header()
     uint k = kinds.Load(min(r.x, NOTHING) << 2) >> 8;
     materialHeader(lists, looks, listed);
     bool there = select(r.x > 606783u, gTick - r.z <= 2u && !AGED, or(r.x > NOTHING, k == 1u));
-    [branch] if (!there && r.x <= NOTHING) looked(false, r.x, IS_RECORDS);
+    looked(or(there, r.x > NOTHING), r.x, IS_RECORDS);
     gRecordView = select(there, r.x, NO_BYTES); gRecordShift = select(there, r.y, 0u);
     if (EARLY)
     {
@@ -791,7 +801,7 @@ float3 albedo(Hit h, float footprint, out uint what)
             // stand in its record itself: that is what it looks like, if they are there. (Not vehicles and people: there these are masks.)
             uint at = OFF_AMISS + (head.x >> 22) % AMISS_N * 16u, times;
             world.InterlockedAdd(at, 1u, times);
-            world.Store2(at + 4u, uint2(head.x, gAmiss));
+            world.Store2(at + 4u, uint2(head.x, gAmiss | (gAmiss >> 24 ? 0u : kindOf(min(gAmiss, NOTHING)) << 24)));
             world.InterlockedOr(at + 12u, gAmissOf | (its_.its.w ? 0u : 32u), times);
             uint plain = kindOf(viewOf(its_.its.x));
             if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; }
@@ -1020,6 +1030,7 @@ void lent(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     GroupMemoryBarrierWithGroupSync();
     if (lane < 5u && gsLent[lane] * 3u >= LENT_WAYS) world.InterlockedOr(readyAt(group.x * 5u + lane) + 60u, min(gsPane[lane], 2047u) << 21);
+    tellWrong();
 }
 // How large the place is that a way stands for, squared: what is lit from nearer than that is lit evenly there ("direct").
 static float gNear = 0.0;

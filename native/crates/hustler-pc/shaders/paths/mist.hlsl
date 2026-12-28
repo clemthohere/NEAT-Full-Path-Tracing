@@ -315,4 +315,5 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         write = true;
     }
     if (write) world.Store3(mistCell(cell, side), mistKeep(now, rnd()));
+    tellWrong();
 }

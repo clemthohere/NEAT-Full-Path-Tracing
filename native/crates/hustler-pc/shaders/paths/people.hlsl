@@ -179,4 +179,5 @@ void flesh(uint3 id : SV_DispatchThreadID)
     if (hair) light = throughHair(o.s, fit, top);
     else light = throughSkin(o.s, outer.before, stuff, fit, top);
     if (all(isfinite(light))) world.Store(OFF_THRU + index * 4u, pack9(bounded(light, 8.0 * top) * gCam.exposure));
+    tellWrong();
 }
