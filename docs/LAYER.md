@@ -1,7 +1,7 @@
 # The compatibility layer (NEAT up to v0.2.0)
 
 > This page describes the older half of NEAT: the compatibility layer in `crates/` and `apps/`, which runs the console's own packets on a PC. It is what
-> [Release v0.2.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases) contains and what the `multithread` branch builds. New work goes into the
+> [Release v0.2.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.2.0) contains and what the `multithread` branch builds. New work goes into the
 > native program in `native/`: see the [front page](../README.md).
 
 <p align="center">
@@ -46,7 +46,7 @@ NEAT native RR path (automatic while RR is active):
 - **Runtime:** Microsoft Edge WebView2 (already installed on most Windows 10/11 PCs, used by the launcher)
 
 ### Getting running in 6 steps
-1. Download **`neat-win64.zip`** from [GitHub Releases](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/latest) (or build a portable package yourself with `scripts\build-release.ps1` — see [Build from source](#build-from-source) below).
+1. Download **`neat-win64.zip`** from [release v0.2.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.2.0) (or build a portable package yourself with `scripts\build-release.ps1` — see [Build from source](#build-from-source) below).
 2. Extract `neat-win64.zip` into a writable folder **outside** your game installation. Keep `neat.exe`, `neat-launcher.exe`, `shader-replace\`, and `shader-replace\raw\` together in the same folder.
 3. Launch `neat-launcher.exe`, point it to your game folder, and verify your data/cache folders in **Settings → Game & Paths**. *(Existing `%APPDATA%\app.whiskey.launcher` profiles are copied over automatically while keeping your old folder intact as a backup.)*
 4. Click **Install Missing** on **Home** (or open **Runtimes**) to fetch **Direct3D 12 Agility**, **SDL3**, **DLSS**, **DLSS Ray Reconstruction**, and **Intel XeSS 3.0.2** (used for default 2× Frame Generation).
