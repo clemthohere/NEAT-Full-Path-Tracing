@@ -1,1 +1,1 @@
-room | name=rests truth=64 ; name=all off=rests ; name=raw off=rests,light picture=raw
+room | name=quick warm=4 frames=6 truth=4 cells=12
