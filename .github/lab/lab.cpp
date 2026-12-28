@@ -551,17 +551,27 @@ int main(int argc, char** argv)
     };
     vector<V> worstOurs, worstTrue; double worstOf = -1;
     // How far that is from it: all in all, and of tiles of 8 x 8 the ones that are much too bright. (In a denoiser's mean lone dots are gone, and patches stay.)
+    // (And the ones that have hardly any of it: what the tile asked for, and what it knew of that.)
+    u32 told_ = 0, tick = 16;
+    auto hole = [&](u32 k, u32 at, double has, double wants) {
+        u32 x = at & 65535, y = at >> 16, tile = (y / 8) * ((W + 7) / 8) + x / 8;
+        begin(); list->CopyBufferRegion(back, 0, world, OFF_NEARBY + tile * 64u + 32u, 32); for (u32 side = 0; side < 2; side++) list->CopyBufferRegion(back, 64 + side * 64, world, OFF_FLUX + (side * FLUX_TILES + tile) * 64u, 64); list->CopyBufferRegion(back, 256, world, OFF_GLITTER + (y * W + x) * 16u, 128); run();
+        const u32* u = (const u32*)had; printf("hole in %u at %u %u: %.2e of %.2e; asks", k, x, y, has, wants);
+        for (u32 i = 0; i < 8; i++) if (u[i]) printf(" %u:%.4f", u[i] & 4095, ((u[i] >> 12) & 16383) / 32768.0);
+        for (u32 side = 0; side < 2; side++) { const u32* f = u + 16 + ((tick ^ side) & 1) * 16; printf(side ? "; before" : "; knows"); for (u32 i = 0; i < 8; i++) if (f[i * 2]) { u32 v = f[i * 2 + 1], c = (f[i * 2] >> 15) & 255; float e = exp2f(float(v >> 27) - 24); printf(" %u(t%u):%.1f=(%.2g %.2g %.2g)", f[i * 2] & 4095, f[i * 2] >> 23, c ? exp2f((c - 96.f) / 16) : 0, (v & 511) * e, ((v >> 9) & 511) * e, ((v >> 18) & 511) * e); } }
+        printf("; ways"); for (u32 i = 0; i < 8; i++) { const u32* g = u + 64 + i * 4; printf(" %x/%x/%u", g[3] >> 28, g[1], (g[3] >> 16) & 4095); } printf("\n");
+    };
     auto patches = [&](u32 k, const vector<V>& gleam) {
-        vector<V> t = mirrored(); double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0; vector<double> ta, tb;
-        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; else { ca = ca + gleam[i]; cb = cb + t[i]; } q += lum(gleam[i]); w += lum(t[i]); } if (in) { ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
-        double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } m = std::max(m, off / mean); }
-        printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m);
+        vector<V> t = mirrored(); double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0, holes = 0; vector<double> ta, tb; vector<u32> where_;
+        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; else { ca = ca + gleam[i]; cb = cb + t[i]; } q += lum(gleam[i]); w += lum(t[i]); } if (in) { where_.push_back(y << 16 | x); ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
+        double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } if (tb[j] > .5 * mean && ta[j] < .3 * tb[j]) { holes++; if (told_++ < 12) hole(k, where_[j], ta[j], tb[j]); } m = std::max(m, off / mean); }
+        printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f, holes %u\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m, holes);
         if (over > worstOf) { worstOf = over; worstOurs = gleam; worstTrue = t; }
     };
 
     doing = "light";
     // Ours.
-    u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
+    vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
     u32 warm = num("warm"), frames = num("frames"); double answered = 0, asked = 0, went = 0, heavy = 0, cellsLit = 0, cellsAsked = 0; t0 = GetTickCount64(); u32 bad = 0;
     // The camera comes from somewhere and stops at the scene's own place in frame "flies". What it sees in the first frames there against the mean of the last ones, when
     // all is settled, by tiles of 8 x 8: patches and light that lags behind, which a denoiser leaves, and no lone dots, which it does not.
