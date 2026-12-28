@@ -172,7 +172,7 @@ static Scene sceneOf(const string& name)
     }
     else // "street": outside by day, or by night with wet ground
     {
-        bool night = name == "night";
+        bool night = name == "night" || name == "police";
         s.boxes.push_back({{-80, -80, -.3f}, {80, 80, 0}, {.12f, .12f, .12f}, night ? .16f : .85f, night ? .04f : 0.f, 3});
         s.boxes.push_back({{-80, 4, 0}, {80, 7, .14f}, {.35f, .34f, .32f}, night ? .3f : .85f, night ? .04f : 0.f, 3});
         s.boxes.push_back({{-20, 7, 0}, {2, 18, 7}, {.55f, .4f, .3f}, .8f, 0, 3});
@@ -193,6 +193,7 @@ static Scene sceneOf(const string& name)
             s.lights.push_back({{-.5f, 6.6f, 2.4f}, {120, 130, 150}, .05f, 15});
             s.lights.push_back({{16, 6.0f, 3.6f}, {500, 460, 400}, .1f, 40});
             s.lights.push_back({{6.0f, 2.3f, .7f}, {300, 280, 240}, .06f, 25});
+            if (name == "police") s.lights.push_back({{3.6f, 13.f, 1.4f}, {60, 120, 4000}, .06f, 60}); // in the lane between two houses
         }
     }
     return s;
@@ -439,22 +440,27 @@ int main(int argc, char** argv)
             for (u32 y = 0; y < side; y++) for (u32 x = 0; x < side; x++) { V d = unoct((x + .5f) / side, (y + .5f) / side); d.z = std::max(d.z, .004f); V c = sky(norm(d)); v[(y * side + x) * 2] = half(c.x) | half(c.y) << 16; v[(y * side + x) * 2 + 1] = half(c.z); }
             put(side == 32 ? OFF_SKY : OFF_FINE, v.data(), v.size() * 4);
         }
-        for (u32 i = 0; i < s.lights.size(); i++)
+        run();
+    }
+    // (With "blinks" the last lamp is on in every other stretch of so many frames, and stands first in the list then: the others move up by one, as in the title's.)
+    auto lampsNow = [&](u32 tick) { vector<Light> v = s.lights; if (num("blinks") && !v.empty()) { Light last = v.back(); v.pop_back(); if (tick / num("blinks") & 1) v.insert(v.begin(), last); } return v; };
+    auto lamps = [&](u32 tick) {
+        const vector<Light> lit_ = lampsNow(tick);
+        for (u32 i = 0; i < lit_.size(); i++)
         {
-            const Light& l = s.lights[i]; V at = l.at - s.eye; float r2 = l.size * l.size;
+            const Light& l = lit_[i]; V at = l.at - s.eye; float r2 = l.size * l.size;
             // (Its light where it is is "rgb" times its size squared over the distance's: "rgb" here is what falls a metre away.)
             V rgb = l.rgb * (1 / r2 / 20);
-            words(OFF_LAMP + i * LAMP_SIZE, {bits(at.x), bits(at.y), bits(at.z), bits(1 / (l.radius * l.radius)), bits(rgb.x), bits(rgb.y), bits(rgb.z), 0, bits(0), bits(0), bits(-1), bits(r2), bits(1), 0, 0, 0, half(l.size), 0, i, (0x1234567u * (i + 1)) & ~3u, bits(1), 0, 0, bits(lum(rgb) * r2)});
+            words(OFF_LAMP + i * LAMP_SIZE, {bits(at.x), bits(at.y), bits(at.z), bits(1 / (l.radius * l.radius)), bits(rgb.x), bits(rgb.y), bits(rgb.z), 0, bits(0), bits(0), bits(-1), bits(r2), bits(1), 0, 0, 0, half(l.size), 0, i, (0x1234567u * u32(1 + int(l.at.x * 10) + int(l.at.y * 1000))) & ~3u, bits(1), 0, 0, bits(lum(rgb) * r2)});
             words(OFF_CLIP + i * 256u, {half(1) << 16, bits(1 / (lum(rgb) * r2)), half(l.size), 0});
             words(OFF_CLIP + i * 256u + 208u, {30u});
         }
-        run();
-    }
+    };
     auto frame = [&](u32 tick, bool faces) {
-        begin(); used = 0;
+        begin(); used = 0; lamps(tick);
         words(0, {tick, MAGIC, bits(1000), 0, W, H, 0, bits(s.exposure), RECORDS, 0, tick, 0});
         bool sun = lum(s.sunny) > 0;
-        words(48, {bits(s.sun.x), bits(s.sun.y), bits(s.sun.z), sun ? 1u : 0u, bits(s.sunny.x), bits(s.sunny.y), bits(s.sunny.z), u32(s.lights.size()), bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), tick, tick, 0, 0, 0});
+        words(48, {bits(s.sun.x), bits(s.sun.y), bits(s.sun.z), sun ? 1u : 0u, bits(s.sunny.x), bits(s.sunny.y), bits(s.sunny.z), u32(lampsNow(tick).size()), bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), tick, tick, 0, 0, 0});
         V x = right * tanx, y = up * tany;
         words(OFF_CAM + (tick & 1) * 96, {bits(x.x), bits(x.y), bits(x.z), bits(s.exposure), bits(y.x), bits(y.y), bits(y.z), 0, bits(zaxis.x), bits(zaxis.y), bits(zaxis.z), 0, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 0});
         words(984, {0, 0}); words(OFF_GRID_OF, {tick});
