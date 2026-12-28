@@ -317,9 +317,9 @@ Such a texture is written by nobody once it can be seen. It lies in the layout C
 **Work that is done only once** must not find a texture that is still on its way. The engine copies tiles of a map out of a texture it has just
 loaded, once, and lets go of it; on the console the bytes are there by then. A tile copied from nothing stays empty (a patch of the sea was
 missing at the beach, in two visits of ten). So a slot says that something is coming (`Views::is_coming`), and a draw or dispatch that is about to
-read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all. One the title has written 16 times since the slot shows it
-(a film's picture, a small map of depths) is no work that is done once: it is waited for up to 8 ms, and else the slot shows the one before, which is a frame old
-(from Darner by TrustNo1, by way of Tequila 0.8.1).
+read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all.
+(Tequila 0.8.1 stops after 8 ms for one that the title writes again and again, and shows the one before. In nine minutes of version 14 at 2560x1440 there were 17 such
+waits of all kinds, none in vain, 45 ms together and the longest 15.4: too little to show something old for it.)
 `LARP_PC_RENDER_LATE_FILES=<ms>` makes all of them late, to see what depends on it.
 
 Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
