@@ -210,6 +210,32 @@ fn presents_go_round_with_few_lists_and_let_go_of_what_they_showed() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+#[test]
+fn a_present_that_failed_does_not_stop_those_after_it() {
+    let Some(gpu) = Gpu::get() else { return };
+    let textures = Arc::new(Textures::new(&gpu.device).unwrap());
+    let screen = Screen::new(&gpu.device, gpu.queue.clone(), textures.clone(), Box::new(Never), hidden, |_| Vec::new()).unwrap();
+    let object = 0x100usize;
+    let _picture = texture(&gpu, &textures, object, [64, 32], 28, |x, y| x * y);
+    // SAFETY: as above.
+    let show = || unsafe { screen.show(1, &raw const *Box::leak(Box::new(plane(&object, 0)))) };
+    show();
+    // One that wrote on its list and got no further.
+    lock(&screen.0).air.open(&gpu.device).unwrap();
+    // One whose window has no buffers after it; the next picture is as large as the last one that was shown.
+    {
+        let s = &mut *lock(&screen.0);
+        s.settle().unwrap();
+        let chain = s.chain.as_mut().unwrap();
+        assert!(chain.change(&gpu.device, [u32::MAX; 2], chain.format).is_err());
+    }
+    for _ in 0..2 * IN_THE_AIR {
+        show();
+    }
+    let s = &*lock(&screen.0);
+    assert_eq!(s.shown, 2 * IN_THE_AIR as u64 + 1, "{:?}", s.whys);
+}
+
 /// On a screen in HDR: the engine's picture is made for it, the interface is not.
 #[test]
 fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
