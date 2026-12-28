@@ -70,6 +70,39 @@ fn a_kind_that_has_loaded_much_does_not_wait_for_the_others_to_have_loaded_as_mu
     assert!((30..=34).contains(&urgent) && (6..=9).contains(&soon) && (1..=3).contains(&sometime), "{urgent} {soon} {sometime}");
 }
 
+/// While urgent reads keep coming one thread stays free for the next of them; else all of them do what is wanted sometime.
+#[test]
+fn one_thread_stays_free_while_urgent_reads_come() {
+    assert_eq!([1, 2, 3, 6].map(kept_free), [None, None, Some(2), Some(5)]);
+    let mut there = [0; 64];
+    let left = Arc::new(Left::default());
+    let mut add = |lanes: &mut Lanes, lane: usize, n: usize| {
+        let read = read_from(Source::Memory(1), 64, Packing::None, &mut there);
+        lanes.add(lane, (0..n).map(|_| Underway { lane, ..Underway::new(read, left.clone()) }));
+    };
+    let next = |lanes: &mut Lanes| lanes.next().map(|next| next.lane);
+    let mut lanes = Lanes { most: Some(2), ..Lanes::default() };
+    // Nothing urgent came yet, as while the game loads.
+    add(&mut lanes, SOMETIME, 12);
+    for _ in 0..4 {
+        assert_eq!((next(&mut lanes), lanes.spare()), (Some(SOMETIME), true));
+    }
+    for urgent in [URGENT, SOON] {
+        add(&mut lanes, urgent, 1);
+        assert_eq!((lanes.spare(), next(&mut lanes), next(&mut lanes)), (false, Some(urgent), None));
+        // The next one finds a thread.
+        add(&mut lanes, urgent, 1);
+        assert_eq!(next(&mut lanes), Some(urgent));
+    }
+    lanes.over(URGENT);
+    assert_eq!((next(&mut lanes), lanes.sometime), (None, 4));
+    (0..3).for_each(|_| lanes.over(SOMETIME));
+    assert_eq!((lanes.spare(), next(&mut lanes), lanes.spare(), next(&mut lanes)), (true, Some(SOMETIME), false, None));
+    // None of the urgent ones for a while: whoever comes back wakes the one that sleeps.
+    lanes.pressed = Instant::now().checked_sub(Lanes::PRESSED);
+    assert_eq!((lanes.spare(), next(&mut lanes)), (true, Some(SOMETIME)));
+}
+
 #[test]
 fn it_knows_what_is_being_read_into() {
     let mut places = Places::default();
