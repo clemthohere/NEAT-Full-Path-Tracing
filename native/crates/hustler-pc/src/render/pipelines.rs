@@ -462,6 +462,9 @@ pub struct Stats {
     /// Those made by helpers ([`Pipelines::helped`]), and the most that were at it at a time.
     pub helped: u64,
     pub most_helpers: usize,
+    /// How often there was no memory for another, and the MiB that were free the last time.
+    pub no_room: u64,
+    pub free_then: u64,
 }
 
 /// The pipelines of one device.
@@ -511,6 +514,8 @@ struct Shared {
     /// So many may help at the most ([`Pipelines::helped`]).
     helpers: OnceLock<usize>,
     helped: AtomicU64,
+    no_room: AtomicU64,
+    free_then: AtomicU64,
 }
 
 #[derive(Default)]
@@ -585,6 +590,8 @@ impl Pipelines {
             gone: AtomicU64::new(0),
             helpers: OnceLock::new(),
             helped: AtomicU64::new(0),
+            no_room: AtomicU64::new(0),
+            free_then: AtomicU64::new(0),
         });
         let start = |n| {
             let shared = shared.clone();
@@ -667,6 +674,8 @@ impl Pipelines {
         Stats {
             helped: s.helped.load(Ordering::Acquire),
             most_helpers,
+            no_room: s.no_room.load(Ordering::Acquire),
+            free_then: s.free_then.load(Ordering::Acquire),
             from_disk: s.from_disk.load(Ordering::Acquire),
             from_disk_milliseconds: s.from_disk_micros.load(Ordering::Acquire) as f64 / 1000.0,
             made,
@@ -1035,6 +1044,8 @@ impl Shared {
                 q.room = memory.hands();
             }
             if q.helpers >= q.room || memory.hands() == 0 {
+                self.no_room.fetch_add(1, Ordering::AcqRel);
+                self.free_then.store(memory.free >> 20, Ordering::Release);
                 return;
             }
             q.helpers += 1;

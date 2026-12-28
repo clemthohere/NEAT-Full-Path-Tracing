@@ -563,7 +563,7 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   another thread, and that one does the same: up to one for each core but two, with the eight. (Not one for each processor: two on a core get little more done, each is
   slower, and nobody waits longer than a minute for one pipeline.) They go when there is another picture or nothing left that a draw waits for. The compiler takes a third
   of a gigabyte for each, so only as many come as there is memory for beside an eighth of the PC's, and what is free is looked at again before each pipeline
-  (`Memory::hands`). The log has how many they made and how many were at it at a time. `LARP_PC_RENDER_HELPERS=<n>`: so many at the most, `0` none.
+  (`Memory::hands`). The log has how many they made, how many were at it at a time, and how often there was no memory for another. `LARP_PC_RENDER_HELPERS=<n>`: so many at the most, `0` none.
 * **Not all stay.** The driver has 0.3 to 0.5 MB of ordinary memory for a state, none of the card's. The engine's 84,000 are out of the question, and all
   that was ever drawn with grows with every hour of play. So 4,096 stay at the most, 8,192 on a PC with 32 GB and 16,384 on one with more
   (`LARP_PC_RENDER_PIPELINES=<n>`): once a second

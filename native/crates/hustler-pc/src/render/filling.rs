@@ -35,7 +35,7 @@ pub(super) struct Memory {
     pub(super) own: u64,
     /// The PC's, all of it and what is free.
     all: u64,
-    free: u64,
+    pub(super) free: u64,
     /// What Windows can still give.
     promise: u64,
 }
