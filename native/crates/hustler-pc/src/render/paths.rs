@@ -77,7 +77,7 @@ impl Size {
         // What the engine is to keep at hand for our mirrors: twice 4 bytes for each of its 8192 things.
         let wanted = 8192 * 8;
         // (And at the end 4 bytes a pixel: the lights that stood in its mirror last. Behind it, for the log, how our light and the reference's compare.)
-        let own = n * 4 + COMPARED * 32;
+        let own = n * 4 + COMPARED * COMPARED_SIZE;
         Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own }
     }
 }
@@ -109,6 +109,8 @@ pub(crate) struct Areas {
 const FACE: u64 = 65536;
 /// So many parts of the picture the reference is compared with ours in, 8 in a row (`PARTS` of `shaders/paths/shared.hlsli`).
 const COMPARED: u64 = 48;
+/// What each of them has of numbers (`PART_SIZE`).
+const COMPARED_SIZE: u64 = 80;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -275,7 +277,7 @@ static REFERENCE_FRAMES: AtomicU32 = AtomicU32::new(0);
 const REFERENCE_BOUNCES: u32 = 12;
 /// What a picture has before the pixels in the buffer it adds up in, and what each of them has (`SUMS`, `SUM_SIZE`).
 const SUMS: u64 = 256;
-const SUM_SIZE: u64 = 56;
+const SUM_SIZE: u64 = 72;
 
 /// Makes what the reference needs and nothing else does: its sums, and its program.
 fn refer(device: &ID3D12Device, world: &World) {
@@ -879,7 +881,7 @@ mod tests {
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + 48 * 32;
+            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + 48 * 80;
             assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }

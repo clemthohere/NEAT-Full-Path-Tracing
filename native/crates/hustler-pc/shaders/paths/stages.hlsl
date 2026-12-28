@@ -922,7 +922,9 @@ uint partOf(uint2 pixel)
     uint2 part = min(((pixel & ~7u) + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
     return OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
 }
-uint told32(float3 light) { return uint(clamp(lum(light) * gCam.exposure * 32.0, 0.0, 4e6) + 0.5); }
+// (All of a wave together: most pixels of a dark place have less than one of these.)
+float toldOf(float3 light) { return clamp(lum(light) * gCam.exposure, 0.0, 1e5); }
+uint4 told32(float4 light) { return uint4(WaveActiveSum(light) * 32.0 + 0.5); }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
@@ -1013,7 +1015,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     uint own_ = SIGNS ? world.Load(ownAt(index)) : 0u; // (as "aim" has left them there)
     gPair = SIGNS ? uint2(own_ & 0xffffu, own_ >> 16) : OWN_NONE;
     uint toSpots = 0u, part_ = partOf(id.xy);
-    uint2 brought = 0u; // what the mirror's ways bring, for the log, and what the bound leaves of it
+    float2 brought = 0.0; float4 steps = 0.0; // for the log: what the mirror's ways bring, and what the bound leaves of it; what the others do ("OFF_PARTS", 8 to 10)
     [loop] for (uint k = 0; k < count; k++)
     {
         uint2 ray = world.Load2(rayAt(first + k)), found = world.Load2(foundAt(first + k));
@@ -1089,9 +1091,10 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             }
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
+            if (part_) steps += float4(toldOf(came * weight), dist > 5000.0 ? toldOf(came * weight) : 0.0, toldOf(seen), 0.0);
             float3 shone = bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny));
             gleam += shone; away += dist; // ("mix" gives back what is cut for both)
-            if (part_ && o.one) brought += uint2(told32(came * shiny), told32(shone));
+            if (part_ && o.one) brought += float2(toldOf(came * shiny), toldOf(shone));
             if (o.keep && value > 0.0)
             {
                 float3 whole_ = came * value;
@@ -1110,7 +1113,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             float3 all1 = hazed(d, dist, came, outdoors) * ((kind == 1u ? shadowing(o.m, d) : shadowing(c, d)) * its_), shone = bounded(all1, 4.0 * (top + room + spare_));
             if (kind == 1u) { gleam += shone; away += dist; }
             else { other = shone; coatAway = dist; }
-            if (part_) brought += uint2(told32(all1), told32(shone));
+            if (part_) brought += float2(toldOf(all1), toldOf(shone));
         }
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
@@ -1121,8 +1124,12 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (toSpots && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 28u, toSpots);
     if (part_)
     {
-        brought = WaveActiveSum(brought / many);
-        if (WaveIsFirstLane()) { world.InterlockedAdd(part_ + 20u, brought.x); world.InterlockedAdd(part_ + 24u, brought.y); }
+        uint4 all4 = told32(float4(brought, 0.0, 0.0) / float(many)), its4 = told32(steps / float(many));
+        if (WaveIsFirstLane())
+        {
+            world.InterlockedAdd(part_ + 20u, all4.x); world.InterlockedAdd(part_ + 24u, all4.y);
+            world.InterlockedAdd(part_ + 32u, its4.x); world.InterlockedAdd(part_ + 36u, its4.y); world.InterlockedAdd(part_ + 40u, its4.z);
+        }
     }
     light /= float(many); gleam /= float(many); away /= float(many);
     // (the hint is done with: its place tells "evenFind" what was found here)
@@ -1947,6 +1954,7 @@ void lampGives(uint i, float3 much, Pixel s, Mirrors v, inout float3 light, inou
     float3 l; float away, cosine;
     float3 e = lampLight(i, s.p, s.n, gTells || v.free ? LAMP_FACES : 0.0, l, away, cosine) * much;
     if (!any(e != 0.0) || !all(isfinite(e))) return;
+    if (v.ahead > 0.0) e *= straightOn(v.ahead, dot(l, s.back));
     float3 soft, sharp = inside(i, v.m, v.rm, l, soft);
     if (gTells || v.free)
     {
@@ -2221,7 +2229,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     float z = asfloat(g.x), away = 0.0;
     bool known = z > 0.0 && z < FAR_FADE;
     Place o = (Place)0;
-    float3 lit = 0, gleam = 0, lampLit = 0, lampSpots = 0, lampBack = 0, coatSpots = 0, open = 0;
+    float3 lit = 0, gleam = 0, lampLit = 0, lampSpots = 0, lampBack = 0, coatSpots = 0, open = 0, given = 0;
     uint bounced = 0u;
     float shade_ = 1.0, wide = 1.0, top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     if (known)
@@ -2277,7 +2285,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             Cut c = cutOf(here);
             float falls = cutFalls(c, s.n), one_ = length(c.lean), lobe;
             float3 on = back * min(falls / face, 5.0), from_ = one_ > 0.02 ? c.lean / one_ : s.n;
-            lit += on; cameFrom(dot(from_, s.n) > 0.05 ? from_ : s.n, s.n, on);
+            lit += on; given = on; cameFrom(dot(from_, s.n) > 0.05 ? from_ : s.n, s.n, on);
             // One way did for both: its highlight, if it came by nearly one.
             if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI * min(falls / cutFaces(c, s.n), 1.0) / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
@@ -2298,8 +2306,14 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         uint part_ = partOf(id.xy);
         if (part_)
         {
-            uint shone = WaveActiveSum(told32(lampSpots + (o.coatRay ? coatSpots : 0.0)));
-            if (WaveIsFirstLane()) world.InterlockedAdd(part_ + 28u, shone);
+            float all1 = toldOf(lit), back1 = toldOf(given);
+            uint4 shone = told32(float4(toldOf(lampSpots + (o.coatRay ? coatSpots : 0.0)), all1 - back1, back1, toldOf(lampLit)));
+            uint left = told32((all1 * shade_).xxxx).x;
+            if (WaveIsFirstLane())
+            {
+                world.InterlockedAdd(part_ + 28u, shone.x); world.InterlockedAdd(part_ + 44u, shone.y); world.InterlockedAdd(part_ + 48u, shone.z);
+                world.InterlockedAdd(part_ + 52u, shone.w); world.InterlockedAdd(part_ + 56u, left);
+            }
         }
         if (o.s.person)
         {

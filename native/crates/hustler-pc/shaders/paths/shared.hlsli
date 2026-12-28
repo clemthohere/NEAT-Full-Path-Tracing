@@ -339,10 +339,13 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define OFF_OWN (OFF_WANTED + THINGS * 8u)
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
 // reference has it, then what they mirror, the same two; what our mirrors' rays brought, and what the bound left of it; what of ours is lamps' highlights.
-// Exposed, in 32nds, of all frames since the last time (32 bytes).
+// Then what each step of ours makes of the light that bounces: 8 what the rays find, 9 of it the sky, 10 what the bound leaves, 11 what is there after the ways
+// were shared, 12 what is given back, 13 the lamps, 14 what the title's measure of narrow places leaves of 11 and 12. And of the reference: 15 the sky by the
+// first way, 16 the lamps, 17 what the light cache says of the places its first ways meet, 18 what it finds there itself.
+// Exposed, in 32nds, of all frames since the last time (80 bytes).
 #define OFF_PARTS (OFF_OWN + PIXELS * 4u)
 #define PARTS 48u
-#define PART_SIZE 32u
+#define PART_SIZE 80u
 #define OFF_END (OFF_PARTS + PARTS * PART_SIZE)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
