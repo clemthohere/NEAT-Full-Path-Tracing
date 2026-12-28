@@ -623,16 +623,8 @@ fn check_controllers(procs: &[String]) -> Check {
     }
 }
 
-#[cfg(windows)]
 fn free_gb(path: &Path) -> Option<f64> {
-    let drive = path.components().next()?.as_os_str().to_string_lossy().into_owned();
-    let text = run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", &format!("(Get-PSDrive '{}').Free", drive.trim_end_matches(':'))])?;
-    text.trim().parse::<f64>().ok().map(|b| b / (1u64 << 30) as f64)
-}
-
-#[cfg(not(windows))]
-fn free_gb(_path: &Path) -> Option<f64> {
-    None
+    crate::cache::drive_free_bytes(path).map(|bytes| bytes as f64 / (1u64 << 30) as f64)
 }
 
 fn check_memory(facts: &Facts, cache_dir: &Path) -> Check {

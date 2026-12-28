@@ -430,7 +430,7 @@ dd {
 
 .dot.live {
   background: var(--accent);
-  animation: pulse-dot 1.8s var(--ease) infinite;
+  animation: pulse-dot 1.8s var(--ease) 3;
 }
 
 /* (While the game runs or another window is in front nothing moves: each step would have the card put the whole window together again.) */
@@ -992,7 +992,7 @@ dd {
   width: 34%;
   position: absolute;
   left: 0;
-  animation: progress-slide 1.35s var(--ease) infinite;
+  animation: progress-slide 1.6s steps(16) infinite;
 }
 
 @keyframes progress-slide {
@@ -2734,7 +2734,7 @@ dd {
 .update-banner-track.indeterminate .update-banner-fill {
   position: absolute;
   width: 35%;
-  animation: whiskey-update-slide 1.2s ease-in-out infinite;
+  animation: whiskey-update-slide 1.6s steps(16) infinite;
 }
 
 @keyframes whiskey-update-slide {

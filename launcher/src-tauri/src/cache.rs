@@ -140,7 +140,7 @@ fn usage(parts: &[Part]) -> (u64, u64) {
 }
 
 #[cfg(windows)]
-fn drive_free_bytes(path: &Path) -> Option<u64> {
+pub fn drive_free_bytes(path: &Path) -> Option<u64> {
     use std::os::windows::ffi::OsStrExt;
 
     #[link(name = "kernel32")]
@@ -169,7 +169,7 @@ fn drive_free_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(windows))]
-fn drive_free_bytes(_path: &Path) -> Option<u64> {
+pub fn drive_free_bytes(_path: &Path) -> Option<u64> {
     None
 }
 
