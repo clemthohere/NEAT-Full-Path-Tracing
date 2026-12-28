@@ -317,7 +317,9 @@ Such a texture is written by nobody once it can be seen. It lies in the layout C
 **Work that is done only once** must not find a texture that is still on its way. The engine copies tiles of a map out of a texture it has just
 loaded, once, and lets go of it; on the console the bytes are there by then. A tile copied from nothing stays empty (a patch of the sea was
 missing at the beach, in two visits of ten). So a slot says that something is coming (`Views::is_coming`), and a draw or dispatch that is about to
-read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all.
+read it waits (`Views::bring`), up to 50 ms, for one that is on its way; never for one that is not there at all. One the title has written 16 times since the slot shows it
+(a film's picture, a small map of depths) is no work that is done once: it is waited for up to 8 ms, and else the slot shows the one before, which is a frame old
+(from Darner by TrustNo1, by way of Tequila 0.8.1).
 `LARP_PC_RENDER_LATE_FILES=<ms>` makes all of them late, to see what depends on it.
 
 Whole textures nobody shows any more are kept by their name in the files and their first level, for as long as Windows says the card has room (1 GB is left
@@ -571,6 +573,15 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     runs below normal priority, on all of the processor's threads but two. The two share a page of memory: how many are done of how many, whether the
     player quit, and at the end which files the driver and Windows have something of it in. If the game goes, the other one does, too, and one that
     gives no sign of life for two minutes before it has said how much there is to do is ended.
+  * **A pipeline the driver's compiler crashes on does not end the step** (`broken.rs`; from Darner by TrustNo1, by way of Tequila 0.8.1). Such a crash ends the
+    process that compiles, and before this the step with it, at the same place in every start. In the page of memory the two share stands what each thread has in
+    hand, so it costs no write to the drive. When the process crashes another one goes on: it makes what was in hand first, one at a time, and what crashes alone,
+    too, is left out from then on, as is what draws with it. `broken.txt` beside the kept pipelines names those, with their programs, and the log does at each
+    start. The list is for one card, driver and build of Direct3D: with another one all of them are tried again, and also when the launcher's Cache page clears the
+    compiled pipelines. After 30 crashes, or three in a row that brought nothing, the step gives up as it did before.
+  * **Compiling does not take all of the PC's memory** (`filling.rs`, from the same). A compiler can take memory over one program until Windows puts away
+    everybody else's and nothing answers any more. So the process looks at itself ten times a second and ends as after a crash when it has 16 GB, or half of the
+    PC's memory with less than an eighth of that free or less than 2 GB that Windows can still give. What was in hand is then made alone, as above.
   * How far it is goes by what is left to do and not by how many: a pipeline whose two programs the driver has just had takes it 3 ms, the first of a pair
     220 on average and one of the large programs of compute 15 seconds. The driver's time goes with the length of a program's code
     (`Pipelines::work`: so many milliseconds for each KiB, by kind), and what is expected this way was within 5 % of what it took.
@@ -595,7 +606,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back
     (`compiled.rs`, `sweep`): Windows takes it out of the middle of `pipelines.bin`, which then has holes, so next to nothing is written. A few that cannot
     be described, up to one in a hundred, do not stop that.
-  * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well.
+  * `LARP_PC_RENDER_COMPILE=<threads>` (1: all of the processor's but two) starts a process that only does this and ends, by hand as well ("Compile Pipelines" in
+    the launcher is that). It has another one compile and goes on when that crashes, as the start does.
     `LARP_PC_RENDER_PREPARE=0`: the start does not look.
 
   Known is what this PC saw (`created-pipelines.bin`, which grows with every run) and what any run saw (`<name of the pack>.pipelines` beside

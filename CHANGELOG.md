@@ -33,6 +33,12 @@ the older layer stays available beside it.
 - What stands from "Farther reflections" to here came by way of [Tequila](https://github.com/recompdev/tequila) 0.8. The farther reflections, textures sooner on the card and the
   triggers on the map are by Ememas07 there, the yellow filter is from Beer by Beer-XOF, that no frame waits for a stuck pipeline is from Darner by TrustNo1,
   and how the memory of textures is counted is from Fidelity by 808squigg.
+- **A driver that crashes on one shader no longer stops the preparation before play:** it goes on by itself, finds the one pipeline and leaves it out until the driver
+  changes. The preparation also ends before it takes all of the PC's memory, and goes on from there.
+- **Fewer crashes in full places:** two of the game's own lists that end it when they are full have more room.
+- **Cards under 10 GB:** cars that stand still keep their reflection in puddles at the lowest ray tracing quality when others are near. And on every card a texture the
+  game writes again and again holds a frame up for 8 ms at the most, not 50.
+- These three came by way of Tequila 0.8.1. The room for cars is by Ememas07 there, the others are from Darner by TrustNo1.
 - **For tests:** a switch lets a model that waits for another one ask for it again. Where the title keeps its models is from
   [VISE](https://github.com/letilav0/vise) by letilav0 (MIT), how it says that a file is loaded from [whibwhi](https://github.com/excorvus/whibwhi-own) by excorvus
   (GPL-3.0-or-later).
