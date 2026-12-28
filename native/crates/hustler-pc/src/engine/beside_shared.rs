@@ -44,11 +44,14 @@ const KINDS: usize = 256;
 const TRIES: u32 = 16;
 /// What stands for a kind that does.
 const NEEDS: u32 = u32::MAX;
-/// How long a job that turned out to need a context waits for one. (Nobody promises it that those who have them do not wait for it.)
-const PATIENCE: Duration = Duration::from_millis(100);
-/// How long one that lined up does. It is far longer than any frame, and only for the case that something else than a job keeps the contexts: the job is
-/// recorded without one then, where the engine would stand still for good.
-const ENOUGH: Duration = Duration::from_secs(2);
+/// How long a job that turned out to need a context waits for one. (Nobody promises it that those who have them do not wait for it.) A kind of job does
+/// so once: from then on it lines up.
+const PATIENCE: Duration = Duration::from_secs(2);
+/// How long one that lined up does. Whoever has a context keeps it while the driver compiles what it draws with, and a first start has dozens of programs
+/// to wait for, up to a second each: it was two seconds here, and on slow clocks the jobs behind were then recorded without a context, which the engine
+/// does not survive. So it is longer than the driver may take for a program ([`crate::render::pipelines`]), and only for the case that something else
+/// than a job keeps the contexts, where the engine would stand still for good.
+const ENOUGH: Duration = Duration::from_secs(120);
 
 /// `mov cl, [the switch]` follows this call, which makes a recording thread's second context.
 const MAKES: (usize, [u8; 5]) = (0x43C_39A3, [0xE8, 0x38, 0x50, 0x55, 0x01]);
