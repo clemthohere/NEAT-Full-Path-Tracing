@@ -34,6 +34,7 @@ mod copies;
 mod crash;
 mod driver;
 mod driver_profile;
+pub(crate) mod drops;
 pub(crate) mod created;
 pub mod desc;
 mod device;

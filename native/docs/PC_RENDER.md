@@ -671,7 +671,10 @@ Hence `sampler_places.rs`: the 27 samplers of the game's 27,649 programs are nam
 one order, and stay. **The list may only grow at its end.** A pipeline with a sampler that is not in it is not kept. Their places are also part of what a
 kept pipeline is named by, so what was kept under another order — or before the naming to the driver was written — is not read but made anew. And because
 somebody else may have been first, an overlay or a mod, one program is kept with the others (`places.bin`) that reads through all 27 and has to read what it should;
-if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms. If the next start reads the very same
+if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms. It can say so only once: the driver then compiles
+it for the places of now into its own files, and finds it there in the next start, where it reads right while `pipelines.bin` is as wrong as before (seen
+on the card, 28 December). So `places.bin` has it four times, each time as another program to the driver; one that read wrong is taken out at once, also
+by the process that only compiles, and a start that reads right fills up what is missing. Nothing left to ask counts as wrong. If the next start reads the very same
 (`places.wrong`), that will not pass by itself: somebody came to stay, or was there only when all was compiled and has gone since. Then the game begins
 `pipelines.bin` and `places.bin` anew with the places of now, and the step before play of the start after that compiles everything.
 
@@ -870,6 +873,14 @@ which never had that part of the mask, none did. So it has only the title's own 
 
 Without path traced light all of that is for smooth wet ground, and for the rest only where what the rays brought is not at hand; otherwise the next one does it.
 
+### Rain
+
+What can be seen through leaves its vector and depth in a picture of its own, and a pass before the upscaling puts them over those of the scene behind. Drops of
+rain are there too, one or two pixels wide and 20 to 30 pixels on from frame to frame. In a street in rain 2 % of the pixels had such a vector and 10 % one beside
+them, which DLSS goes by as well: all those began anew in each frame. A far sign thinner than a pixel came and went with the shifts of less than a pixel, every
+fourth frame, and stood still in dry air. The drops' program writes nothing there any more while DLSS makes the picture (`drops.rs`); the depth of clear things,
+by which the haze goes, still has them. `set rain_vectors on` in a scene is the title's way, `LARP_RAIN_VECTORS=1` always; `docs/scenes/sign.txt` shows both.
+
 ### What rough things mirror
 
 The picture has of a reflection's ray its light times what the surface mirrors: taken out of it (`tap-look`, a bathroom's wall, curtain and tiles), no speck is left
@@ -931,7 +942,9 @@ title's light, `LARP_NEAR_MIRRORS=0` always; `docs/scenes/mirrors.txt` shows bot
 
 An edge that is rounded over less than a pixel or two (a tap's, a shower rail's, a door frame's) sends each pixel's one ray another way, and was a row of bright
 dots. `along_a_rim` gives such a pixel the mean of the rays within five pixels whose normals are no farther off than the normal turns there from pixel to pixel,
-which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. The same two switches turn it off.
+which is what the edge mirrors within the pixel. A flat face right beside an edge turns to one side only and keeps its own. No ray carries that mean: each of the
+four brightest counts for no more than twice what all the others come to. As a plain mean one very bright ray lit all pixels around it, another one each frame, and
+two chrome rods at a window sparkled in short streaks. The same two switches turn it off.
 
 ### Haze in front of a surface
 
@@ -1426,6 +1439,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
+| `LARP_RAIN_VECTORS=1` | drops of rain leave their motion and depth for DLSS, as the title has it |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
 | `LARP_LAMP_RAYS=0` | rays of lamps that have a structure of their own (of a room, of what moves, of a character) hit nothing: stairs at the edge of their light |

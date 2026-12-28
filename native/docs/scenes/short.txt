@@ -11,8 +11,8 @@
 #                           (no trail of clear air behind poles and cars)
 #   fog-day, -paths         noon: the street fades step by step into one even grey, no rim around people, cars, trees and wires, no hard shadows. fog-tower: the
 #                           glass as light as the wall beside it, no dark panes
-#   fog-room, fog-window    the fog stays outdoors: no veil in the motel's front room, no blue or grey shine on doors and floor; its window mirrors trees as pale
-#                           as the real ones are at that distance: fog-window-street looks at those. (More places, dawn too: fog.txt.)
+#   fog-room                the fog stays outdoors: no veil in the motel's front room, no blue or grey shine on doors and floor. (More places, dawn too: fog.txt. In
+#                           front of the motel's window the title has no fog.)
 #   curtain, -plain         the motel's front room at night: the street's lamps come through the curtain, no thin bright line at the wall's foot
 #   sofa, -plain            the carpet between the bathroom's door and the sofa: no line there, no steps in the lamps' shadows
 #   room-walk, -plain       the player walks through the room at night: no steps nor blinking shadows around them
@@ -184,14 +184,4 @@ set path_tracing off
 wait 6
 shot fog-room
 player show
-go window-fog -5362.524 3485.619 66.743 -
-ready 60
-wait 6
-shot fog-window
-camera -5361.5 3486.1 67.4 0 299 65
-wait 5
-shot fog-window-street
-camera off
 set path_tracing normal
-wait 7
-shot fog-window-paths

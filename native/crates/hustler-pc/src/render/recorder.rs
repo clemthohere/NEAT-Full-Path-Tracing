@@ -26,6 +26,7 @@ use windows::core::Interface;
 
 use super::tape::{self, Later, List, Tape};
 use super::bindings::EVERY_ENTRY;
+use super::drops;
 use super::edges;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
@@ -703,6 +704,8 @@ pub(crate) struct Recorder {
     sun: [(u32, u32); 2],
     /// The first group of the part of a dispatch that is about to run ([`parts`]).
     first_group: u32,
+    /// What the draw in progress writes, but for its targets, goes nowhere ([`drops`]).
+    in_vain: bool,
     /// How the shadows go that the list in progress makes.
     chains: super::raw_shadows::Chains,
     /// What of the path traced light is in this segment, and the address of its buffer ([`paths`]).
@@ -836,6 +839,7 @@ impl Recorder {
             word: None,
             sun: [super::raw_shadows::NO_WORD; 2],
             first_group: 0,
+            in_vain: false,
             chains: Default::default(),
             done: Default::default(),
             world: 0,
@@ -1473,7 +1477,10 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            if !self.arguments(&list, Pipe::Graphics, made, quad) {
+            self.in_vain = drops::in_vain(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
+            let set = self.arguments(&list, Pipe::Graphics, made, quad);
+            self.in_vain = false;
+            if !set {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
                 return;
@@ -2750,6 +2757,16 @@ impl Recorder {
             && unsafe { self.cell(n, i, e) }.va != 0
         {
             copies.push((e, NO_BYTES));
+        }
+        if self.in_vain && title_slot == drops::WRITES.0 {
+            if numbers.binary_search(&drops::WRITES).is_ok() {
+                let nothing = self.ring_slots(1);
+                r.views.nothing_open(nothing);
+                copies.retain(|c| c.0 != drops::WRITES.1);
+                copies.push((drops::WRITES.1, nothing));
+            } else {
+                r.why("the drops of rain do not write where they did: they leave their motion for DLSS");
+            }
         }
         let special = every
             || if run != NONE {

@@ -7,8 +7,14 @@
 //!
 //! Somebody else may have been first all the same (an overlay, a mod). So one program is kept with the others that reads through every sampler of the
 //! list, and has to read what it should before any kept pipeline is used ([`hold`]). If it reads the same other things in two starts one after the other,
-//! what is kept was made in company that is gone, or the company is there to stay: then everything is kept anew. And the places are part of what a kept pipeline is named by
-//! ([`places`]), so what was made under another order — or before the priming here was written — is not read but made anew.
+//! what is kept was made in company that is gone, or the company is there to stay: then everything is kept anew.
+//!
+//! It can say so once only. The driver keeps what it compiled in files of its own too, by the right places: after a start in which the program read
+//! wrong it is found there, and reads right in the next one beside the same company, while all that is kept here is as wrong as before. So the program is
+//! kept several times ([`SPARES`]), each time as another one to the driver, and one that read wrong is not asked again.
+//!
+//! And the places are part of what a kept pipeline is named by ([`places`]), so what was made under another order — or before the priming here was
+//! written — is not read but made anew.
 use std::mem::ManuallyDrop;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -62,8 +68,12 @@ const READS: [f32; 27] = [
     0.5, 0.75, 1.0, 0.5, 0.75, 0.75, 0.25, 1.0, 0.5, 0.75, 0.75, 1.0, 0.75, 0.75, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 0.75, 0.25, 0.25, 1.0, 0.5, 0.5, 1.0,
 ];
 const PROBE: &[u8] = include_bytes!("../../shaders/sampler_places.dxil");
-/// The program that is kept: a number, and what the driver made of it.
+/// The program that is kept: [`HEAD`], and for each time a number, how many bytes the driver made of it, and those. (Versions before had it once, without
+/// a head and how many.)
 const FILE: &str = "places.bin";
+const HEAD: &[u8; 8] = b"places 2";
+/// So many times. Of a start in company two are spent, one by the process that only compiles, and after the second start in a row all is kept anew.
+const SPARES: usize = 4;
 /// What it read in the last start, if that was not what it should.
 const WRONG: &str = "places.wrong";
 
@@ -299,41 +309,119 @@ fn read(device: &ID3D12Device, queue: &ID3D12CommandQueue, signature: &ID3D12Roo
 ///
 /// `anew` takes everything away that is kept there. It is called when the program reads the same wrong things as in the start before, and then what is
 /// kept from here on has the places of now. (None: that is not for this process to say.)
-pub(super) fn hold(
-    device: &ID3D12Device,
-    queue: &ID3D12CommandQueue,
-    folder: &Path,
-    anew: Option<&mut dyn FnMut() -> Result<(), String>>,
-) -> Result<(), String> {
-    let path = folder.join(FILE);
-    let write = |new: Vec<u8>| std::fs::write(&path, new).map_err(|e| format!("{}: {e}", path.display()));
-    let kept = std::fs::read(&path).unwrap_or_default();
-    let kept = kept.split_first_chunk().map(|(number, blob)| (u32::from_le_bytes(*number), blob)).filter(|(_, blob)| !blob.is_empty());
-    // (Refused: by another driver, and then the others begin anew, too.)
-    let Some((signature, state)) = kept.and_then(|(number, blob)| probe(device, number, blob).ok()) else { return write(new(device, queue)?) };
-    let read = read(device, queue, &signature, &state)?;
-    let Some(wrong) = wrong(&read) else {
-        let _ = std::fs::remove_file(folder.join(WRONG));
-        return Ok(());
+pub(super) fn hold(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: &Path, anew: Option<Anew>) -> Result<(), String> {
+    settle(&mut OnCard { device, queue }, folder, anew)
+}
+
+/// Takes everything away that is kept.
+pub(super) type Anew<'a> = &'a mut dyn FnMut() -> Result<(), String>;
+
+/// The program as it is written down: its number, and what the driver made of it.
+type Program = (u32, Vec<u8>);
+
+/// Who compiles the program and lets it read.
+trait Reads {
+    /// What it reads as it is written down (none: that is refused).
+    fn kept(&mut self, program: &Program) -> Result<Option<[f32; 27]>, String>;
+    /// The program compiled in this run, with a number the driver has never heard. It reads right.
+    fn new(&mut self) -> Result<Program, String>;
+}
+
+struct OnCard<'a> {
+    device: &'a ID3D12Device,
+    queue: &'a ID3D12CommandQueue,
+}
+
+impl Reads for OnCard<'_> {
+    fn kept(&mut self, (number, blob): &Program) -> Result<Option<[f32; 27]>, String> {
+        let Ok((signature, state)) = probe(self.device, *number, blob) else { return Ok(None) };
+        read(self.device, self.queue, &signature, &state).map(Some)
+    }
+
+    fn new(&mut self) -> Result<Program, String> {
+        new(self.device, self.queue)
+    }
+}
+
+/// See [`hold`].
+fn settle(by: &mut dyn Reads, folder: &Path, anew: Option<Anew>) -> Result<(), String> {
+    let some = |by: &mut dyn Reads, n: usize| (0..n).map(|_| by.new()).collect::<Result<Vec<_>, _>>();
+    let begin = |by: &mut dyn Reads| some(by, SPARES).and_then(|new| write(folder, &new));
+    let bytes = std::fs::read(folder.join(FILE)).unwrap_or_default();
+    let Some(mut kept) = listed(&bytes) else { return begin(by) };
+    // (A version before let it read wrong, and kept it.)
+    if !bytes.starts_with(HEAD) && folder.join(WRONG).exists() {
+        kept.clear();
+    }
+    let (why, reads) = if let Some(first) = kept.first() {
+        // (Refused: by another driver, and then the others begin anew, too.)
+        let Some(reads) = by.kept(first)? else { return begin(by) };
+        let Some(wrong) = wrong(&reads) else {
+            let _ = std::fs::remove_file(folder.join(WRONG));
+            // (Its places are those of now. Without room on the disk there are as many as before.)
+            if kept.len() < SPARES
+                && let Err(why) = some(by, SPARES - kept.len()).and_then(|new| write(folder, &[kept, new].concat()))
+            {
+                tracing::warn!("PC renderer: {why}");
+            }
+            return Ok(());
+        };
+        // (Before anything else: it reads right the next time, whatever is kept.)
+        kept.remove(0);
+        write(folder, &kept).or_else(|_| write(folder, &[]))?;
+        let of = READS.len();
+        let why = "another part of this process (an overlay? a mod?) had samplers before the game's, or one had when the kept pipelines were compiled";
+        (format!("{why}: {wrong} of {of} would be others"), Some(reads))
+    } else {
+        ("nothing is left that says whether the kept pipelines read through the right samplers".to_owned(), None)
     };
-    let why = format!(
-        "another part of this process (an overlay? a mod?) had samplers before the game's, or one had when the kept pipelines were compiled: {wrong} of {} \
-         would be others",
-        READS.len()
-    );
-    let Some(anew) = anew.filter(|_| again(folder, &read)) else { return Err(why) };
-    tracing::warn!("PC renderer: {why}; that was so in the last start, too, so all pipelines are compiled and kept anew");
-    let new = new(device, queue)?;
+    let Some(anew) = anew.filter(|_| reads.is_none_or(|reads| again(folder, &reads))) else { return Err(why) };
+    tracing::warn!("PC renderer: {why}; that is no better than in the last start, so all pipelines are compiled and kept anew");
+    let new = some(by, SPARES)?;
     // (In this order: whoever is killed in between does it once more, and nothing of before is ever taken for something of now.)
     anew()?;
-    write(new)?;
+    write(folder, &new)?;
     let _ = std::fs::remove_file(folder.join(WRONG));
     Ok(())
 }
 
-/// The program, compiled in this run, as it is written down. It reads right whatever the places are, or this is not a card to keep pipelines for.
-fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> Result<Vec<u8>, String> {
-    // (A number of its own: the driver finds this in none of its own files, unless it was compiled with these very places.)
+/// What is written down. (None: nothing. What was cut off is left out.)
+fn listed(bytes: &[u8]) -> Option<Vec<Program>> {
+    fn word<'a>(rest: &mut &'a [u8]) -> Option<u32> {
+        let (word, after): (&'a [u8; 4], _) = rest.split_first_chunk()?;
+        *rest = after;
+        Some(u32::from_le_bytes(*word))
+    }
+    let Some(mut rest) = bytes.strip_prefix(HEAD) else {
+        let mut rest = bytes;
+        let number = word(&mut rest)?;
+        return (!rest.is_empty()).then(|| vec![(number, rest.to_vec())]);
+    };
+    let mut all = Vec::new();
+    while let (Some(number), Some(len)) = (word(&mut rest), word(&mut rest))
+        && let Some((blob, after)) = rest.split_at_checked(len as usize)
+    {
+        all.push((number, blob.to_vec()));
+        rest = after;
+    }
+    Some(all)
+}
+
+/// Writes it down, all or nothing.
+fn write(folder: &Path, all: &[Program]) -> Result<(), String> {
+    let (path, new) = (folder.join(FILE), folder.join("places.new"));
+    let mut bytes = HEAD.to_vec();
+    for (number, blob) in all {
+        bytes.extend(number.to_le_bytes());
+        bytes.extend((blob.len() as u32).to_le_bytes());
+        bytes.extend(blob);
+    }
+    std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &path)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The program, compiled in this run. It reads right whatever the places are, or this is not a card to keep pipelines for.
+fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> Result<Program, String> {
+    // (A number of its own: the driver finds this in none of its own files.)
     let number = std::time::UNIX_EPOCH.elapsed().map_or(1, |t| (t.as_nanos() / 100) as u32);
     let (signature, state) = probe(device, number, &[])?;
     let read = read(device, queue, &signature, &state)?;
@@ -345,7 +433,7 @@ fn new(device: &ID3D12Device, queue: &ID3D12CommandQueue) -> Result<Vec<u8>, Str
         let blob = state.GetCachedBlob().map_err(err("what was compiled"))?;
         std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize()).to_vec()
     };
-    Ok([&number.to_le_bytes()[..], &blob].concat())
+    Ok((number, blob))
 }
 
 /// How many samplers do not read what they should, if any.
@@ -441,6 +529,125 @@ mod tests {
         assert!(others.is_empty());
     }
 
+    /// NVIDIA's driver, as far as it matters here: what it compiled has the places of that time in it (here one number, the company the process is in),
+    /// and it finds its own by the right places.
+    #[derive(Default)]
+    struct Driver {
+        company: u8,
+        its_own: std::collections::BTreeSet<(u32, u8)>,
+        numbers: u32,
+    }
+
+    impl Reads for Driver {
+        fn kept(&mut self, (number, blob): &Program) -> Result<Option<[f32; 27]>, String> {
+            let &[company] = &blob[..] else { return Ok(None) };
+            let mut read = READS;
+            // (It compiles what it does not find, for the next time.)
+            if !self.its_own.contains(&(*number, self.company)) && company != self.company {
+                read[usize::from(company * 3 + self.company)] = 7.0;
+                self.its_own.insert((*number, self.company));
+            }
+            Ok(Some(read))
+        }
+
+        fn new(&mut self) -> Result<Program, String> {
+            self.numbers += 1;
+            self.its_own.insert((self.numbers, self.company));
+            Ok((self.numbers, vec![self.company]))
+        }
+    }
+
+    /// Starts one after the other, each in some company, as the game or as the process that only compiles. The kept pipelines are of the company in which
+    /// they were begun anew.
+    struct Starts {
+        driver: Driver,
+        folder: std::path::PathBuf,
+        kept: u8,
+    }
+
+    impl Starts {
+        fn new(name: &str) -> Self {
+            let folder = crate::render::compiled::tests::folder(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut it = Self { driver: Driver::default(), folder, kept: 0 };
+            assert_eq!(it.start(0, false), Ok(()));
+            it
+        }
+
+        fn start(&mut self, company: u8, only_compiles: bool) -> Result<(), String> {
+            self.driver.company = company;
+            let kept = &mut self.kept;
+            let mut anew = || {
+                *kept = company;
+                Ok(())
+            };
+            settle(&mut self.driver, &self.folder, if only_compiles { None } else { Some(&mut anew) })
+        }
+    }
+
+    #[test]
+    fn whatever_company_comes_and_goes_kept_pipelines_are_never_used_in_another_than_theirs() {
+        // Every row of four starts there is: alone or beside one of two others, the game or the process that only compiles.
+        for row in 0..6u32.pow(4) {
+            let mut s = Starts::new("places-company");
+            let row: Vec<_> = (0..4).map(|i| row / 6u32.pow(i) % 6).map(|start| ((start / 2) as u8, start % 2 == 1)).collect();
+            for &(company, only_compiles) in &row {
+                let held = s.start(company, only_compiles);
+                assert!(held.is_err() || s.kept == company, "{row:?}: those of {} beside {company}", s.kept);
+            }
+            std::fs::remove_dir_all(&s.folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn who_stays_is_lived_with_from_the_second_start_on() {
+        let mut s = Starts::new("places-stays");
+        for company in [1, 2, 0, 1] {
+            // (Before each start of the game a process compiles, and it is in the same company.)
+            assert!(s.start(company, true).is_err() && s.start(company, false).is_err(), "{company}: once is not enough");
+            assert!(s.start(company, true).is_err() && s.kept != company, "{company}: not for that one to say");
+            assert!(s.start(company, false).is_ok() && s.kept == company, "{company}: all anew");
+            assert!(s.start(company, true).is_ok() && s.start(company, false).is_ok(), "{company}: kept");
+        }
+        // Company that comes for one start and goes again: nothing is thrown away, however often.
+        for _ in 0..5 {
+            assert!(s.start(2, true).is_err() && s.start(2, false).is_err());
+            assert!(s.start(1, true).is_ok() && s.start(1, false).is_ok());
+        }
+        // The process that only compiles is always in company, the game never.
+        for _ in 0..5 {
+            assert!(s.start(2, true).is_err() && s.start(1, false).is_ok() && s.kept == 1);
+        }
+        // Nothing is left to ask: that is for the game to mend.
+        write(&s.folder, &[]).unwrap();
+        assert!(s.start(1, true).is_err() && s.start(1, false).is_ok() && s.start(1, true).is_ok());
+        std::fs::remove_dir_all(&s.folder).unwrap();
+    }
+
+    #[test]
+    fn what_versions_before_wrote_down_is_read_too() {
+        let all = [(7, vec![1, 2, 3]), (u32::MAX, vec![4])];
+        let mut s = Starts::new("places-before");
+        write(&s.folder, &all).unwrap();
+        let bytes = std::fs::read(s.folder.join(FILE)).unwrap();
+        assert_eq!(listed(&bytes).unwrap(), all);
+        assert_eq!(listed(&bytes[..bytes.len() - 1]).unwrap(), all[..1], "cut off");
+        assert_eq!([listed(b""), listed(b"abcd"), listed(HEAD)], [None, None, Some(Vec::new())]);
+        // One program, without a head.
+        let before = [&9u32.to_le_bytes()[..], &[0]].concat();
+        assert_eq!(listed(&before).unwrap(), [(9, vec![0])]);
+        std::fs::write(s.folder.join(FILE), &before).unwrap();
+        assert!(s.start(0, true).is_ok());
+        assert_eq!(listed(&std::fs::read(s.folder.join(FILE)).unwrap()).unwrap().len(), SPARES);
+        // It read wrong in the start before: whatever it reads now says nothing.
+        std::fs::write(s.folder.join(FILE), &before).unwrap();
+        std::fs::write(s.folder.join(WRONG), b"something").unwrap();
+        assert!(s.start(0, true).is_err());
+        s.kept = 1;
+        assert!(s.start(0, false).is_ok() && s.kept == 0 && !s.folder.join(WRONG).exists());
+        std::fs::remove_dir_all(&s.folder).unwrap();
+    }
+
     #[test]
     fn only_the_same_wrong_reading_in_the_start_before_counts() {
         let folder = crate::render::compiled::tests::folder("places");
@@ -463,6 +670,7 @@ mod tests {
     fn one_run() {
         let Ok(asked) = std::env::var(ASKED) else { return };
         let (others, folder) = asked.split_once(';').unwrap();
+        let (others, only_compiles) = others.strip_suffix(", only compiles").map_or((others, false), |others| (others, true));
         let gpu = Gpu::get().expect("a card");
         let _theirs = (others == "first").then(|| OTHERS.map(|w| signature(&gpu.device, &[w], 0).expect("another's root signature")));
         let _places = take(&gpu.device).expect("the places");
@@ -472,7 +680,7 @@ mod tests {
             gone = true;
             Ok(())
         };
-        let held = hold(&gpu.device, &gpu.queue, Path::new(folder), Some(&mut anew));
+        let held = hold(&gpu.device, &gpu.queue, Path::new(folder), if only_compiles { None } else { Some(&mut anew) });
         println!("HELD {held:?}{} after {:.1} ms", if gone { ", all anew" } else { "" }, began.elapsed().as_secs_f64() * 1000.0);
         // (Direct3D says itself that it cannot do anything with nonsense.)
         let complaints: Vec<_> = gpu.complaints().into_iter().filter(|c| others != "nonsense" || !c.contains("could not be understood")).collect();
@@ -509,9 +717,14 @@ mod tests {
         assert!(run("none").starts_with("Ok"), "kept again");
         if mixed.starts_with("Err") {
             // Somebody who stays: in the second start all is kept anew, for the places of now. When they are gone it is the same once more.
+            // (Before the game a process compiles, and what read wrong there reads right in the game: another one has to say it.)
             for others in ["first", "none"] {
+                let compiles = format!("{others}, only compiles");
+                assert!(run(&compiles).starts_with("Err"), "{others}: seen before the game, too");
                 assert!(run(others).starts_with("Err"), "{others}: once is not enough");
+                assert!(run(&compiles).starts_with("Err"), "{others}: not for that one to say");
                 assert!(run(others).starts_with("Ok(()), all anew"), "{others}: as in the start before");
+                assert!(run(&compiles).starts_with("Ok(()) after"), "{others}: kept");
                 assert!(run(others).starts_with("Ok(()) after"), "{others}: kept");
             }
         }

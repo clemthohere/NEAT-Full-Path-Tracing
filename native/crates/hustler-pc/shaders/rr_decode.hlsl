@@ -33,11 +33,13 @@ cbuffer Constants : register(b0)
     float2 haze_slices;         // where in haze_in a distance lies (let_through),
     float haze_reach;           // up to so many metres away; 0: it is not bound
     float near_mirrors;         // up to so many metres away what smooth things mirror gets its light from the picture (with_near_light), 0: not
+    float quickness;            // without PATHS: how quickly the denoiser is to follow the picture, -1 to 1 (quick_out)
 };
 #define LAYER_WATER 1u      // water_in, water_depth_in and water_hit_in are bound
 #define LAYER_WATER_RAYS 2u // with LAYER_WATER: water_rays_in too
 #define LAYER_GLASS 4u      // glass_in and glass_hit_in are bound
 #define LAYER_GLASS_RAYS 8u // with LAYER_GLASS: glass_rays_in too
+#define LAYER_NO_GUIDES 32u // every pixel is told of as if no surface were there (a scene's `set rr_inputs`)
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -74,6 +76,7 @@ RWTexture2D<float4> specular_out : register(u2);
 RWTexture2D<float> hit_distance_out : register(u3);
 RWTexture2D<float2> specular_mv_out : register(u4);
 RWTexture2D<float4> color_out : register(u5);
+RWTexture2D<float> quick_out : register(u6);
 // What the reflections' rays brought to blocks of pixels (larp_rr_blocks), for calm_mirrored.
 RWTexture2D<float4> blocks_light : register(u8);
 RWTexture2D<uint2> blocks_place : register(u9);
@@ -82,7 +85,6 @@ RWTexture2D<uint2> blocks_place : register(u9);
 // The path traced light (render/paths.rs): what it knows of each pixel's surface and of what that
 // mirrors goes to the guides. From noasden's VIPT (rr/convert.rs), GPL-3.0-or-later. Where things
 // lie in its buffer the lines in front of this file say (render/rrdecode.rs).
-RWTexture2D<float> quick_out : register(u6);
 RWByteAddressBuffer paths : register(u7);
 #define RAISE paths
 #define RAISE_FACE FACE_AT
@@ -1348,8 +1350,13 @@ float4 with_near_light(int2 at, float3 raw)
 // door were rows of dots, bright where a ray happened to meet the window. What such a pixel shows is all that the edge mirrors within it, and the pixels
 // along the edge have looked at that too. So where the normal turns fast to both sides (RIM_TURN, as the distance of two unit vectors; a flat face right
 // beside an edge turns to one side only) it has the mean of the rays within RIM_REACH pixels whose normals are no farther off than it turns from pixel to pixel.
+// No ray may carry that mean. Of a rougher edge one ray in a hundred brings fifty times what the others do, another one each frame: Ray Reconstruction holds
+// a single bright pixel, but as a plain mean it lit all pixels within reach, and chrome rods at a window had short bright streaks that jumped about. So each
+// of the four brightest looks counts for no more than RIM_MOST times what all the others come to: over 200 frames of such rays the mean is then as steady as
+// the pixels are without it, seen from near and from afar. (With the mean of the roots it was not.) Of few looks fewer are held, or nothing would be left.
 #define RIM_TURN float2(0.12, 0.3)
 #define RIM_REACH 5
+#define RIM_MOST 2.0
 #define RIM_FAR 40.0 // metres
 
 // How far the normal of pixel q is off, or 9 if q shows something else or it is farther off than `most`.
@@ -1378,8 +1385,13 @@ float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
                      turns_by(turned_to(at - int2(0, 1), z, normal, 8.0), turned_to(at + int2(0, 1), z, normal, 8.0)));
     if (!(turn > RIM_TURN.x))
         return float4(raw, 0.0);
-    float wide = min(0.5 * turn, 0.5), weights = 1.0;
-    float3 sum = raw;
+    float wide = min(0.5 * turn, 0.5), looks = 1.0;
+    Found found;
+    found.light = raw;
+    found.weights = 1.0;
+    found.squares = 0.0;
+    found.typical = most_of(raw); // (the sum of the brightest channels here: looks of several colours come to more than their sum shows)
+    found.tops = float4(most_of(raw), 0.0, 0.0, 0.0);
     [loop] for (int y = -RIM_REACH; y <= RIM_REACH; ++y)
         [loop] for (int x = -RIM_REACH; x <= RIM_REACH; ++x)
         {
@@ -1390,13 +1402,17 @@ float4 along_a_rim(int2 at, float3 raw, float z, float3 normal)
                 float off = turned_to(q, z, normal, 3.0 * wide) / wide;
                 [branch] if (off < 3.0)
                 {
+                    float3 light = brought(q);
                     float weight = exp(-0.5 * off * off - away);
-                    sum += weight * brought(q);
-                    weights += weight;
+                    add_to(found, light, weight, 0.0, weight * most_of(light));
+                    looks += 1.0;
                 }
             }
         }
-    return float4(sum / weights, smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(weights - 1.5));
+    float4 tops = found.tops * float4(1.0, looks >= 8.0, looks >= 12.0, looks >= 16.0);
+    float others = max(found.typical - dot(tops, 1.0), 0.0);
+    float held = others + dot(min(tops, RIM_MOST * others / found.weights), 1.0);
+    return float4(found.light / found.weights * (held / max(found.typical, 1e-12)), smoothstep(RIM_TURN.x, RIM_TURN.y, turn) * saturate(found.weights - 1.5));
 }
 
 // How much of the light of what is seen `z` metres away along the view the title's haze lets through:
@@ -1442,6 +1458,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         color_out[id.xy] = float4(left, 1.0);
         remember(id.xy, left);
     }
+#else
+    quick_out[id.xy] = quickness;
 #endif
     bool smv = (flags & 32u) != 0u;
     bool mirror = (flags & 64u) != 0u;
@@ -1468,7 +1486,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         marked = !layer.on ? 1.0 : layer.glass ? 0.5 : 0.0;
         layer = no_layer(0.0);
     }
-    if ((sky || clear) && !layer.on)
+    if (((sky || clear) && !layer.on) || (layers & LAYER_NO_GUIDES) != 0u)
     {
         // A clear texel has no surface. Use neutral diffuse albedo and no
         // specular or normal guide, also when these textures were used last frame.

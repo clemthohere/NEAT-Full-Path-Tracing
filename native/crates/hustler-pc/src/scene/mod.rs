@@ -115,6 +115,9 @@ const RAW_SHADOWS: &str = "raw_shadows";
 const LAMP_RAYS: &str = "lamp_rays";
 const CHECK: &str = "check";
 const STEADY_LIGHT: &str = "steady_light";
+const RAIN_VECTORS: &str = "rain_vectors";
+const QUICKNESS: &str = "quickness";
+const RR_INPUTS: &str = "rr_inputs";
 const HAZE_GUIDES: &str = "haze_guides";
 const LEAF_RECORDS: &str = "leaf_records";
 const HAIR_NOISE: &str = "hair_noise";
@@ -569,6 +572,9 @@ impl Scene {
             let _ = crate::render::raw_shadows::try_out("on");
             let _ = crate::render::views::structures::try_out("on");
             let _ = crate::render::steady_light::try_out("on");
+            let _ = crate::render::drops::try_out("off");
+            let _ = crate::render::rrdecode::try_quickness("off");
+            let _ = crate::render::rrdecode::try_inputs("all");
             let _ = crate::render::clear_air::try_out("on");
             let _ = crate::render::micromaps::try_out("on");
             let _ = crate::render::even_noise::try_out("on");
@@ -705,6 +711,9 @@ impl Scene {
                                 LAMP_RAYS => crate::render::views::structures::try_out(&value),
                                 CHECK => crate::render::whole::try_out(&value),
                                 STEADY_LIGHT => crate::render::steady_light::try_out(&value),
+                                RAIN_VECTORS => crate::render::drops::try_out(&value),
+                                QUICKNESS => crate::render::rrdecode::try_quickness(&value),
+                                RR_INPUTS => crate::render::rrdecode::try_inputs(&value),
                                 HAZE_GUIDES => crate::render::clear_air::try_out(&value),
                                 LEAF_RECORDS => crate::render::micromaps::try_out(&value),
                                 HAIR_NOISE => crate::render::even_noise::try_out(&value),
@@ -1451,6 +1460,9 @@ mod tests {
                     Step::Set(key, value) if key == CHECK => crate::render::whole::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LAMP_RAYS => crate::render::views::structures::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == STEADY_LIGHT => crate::render::steady_light::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == RAIN_VECTORS => crate::render::drops::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == QUICKNESS => crate::render::rrdecode::try_quickness(value).err().map(|why| format!("{}: {why}", file.display())),
+                    Step::Set(key, value) if key == RR_INPUTS => crate::render::rrdecode::try_inputs(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAZE_GUIDES => crate::render::clear_air::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == LEAF_RECORDS => crate::render::micromaps::try_out(value).err().map(|why| format!("{}: {why}", file.display())),
                     Step::Set(key, value) if key == HAIR_NOISE => crate::render::even_noise::try_out(value).err().map(|why| format!("{}: {why}", file.display())),

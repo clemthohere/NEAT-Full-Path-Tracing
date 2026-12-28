@@ -1,14 +1,21 @@
 # What each thing costs that the player can not see to be off, in one start: ten seconds of each. No pictures but one at each place.
 #   LARP_RESOLUTION=2560x1440  LARP_PC_RENDER_TIMES=1  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
 # Read: the frames' times and the programs' in the last five seconds before each "scene:" line that changes something.
-#   room      at night, the lamps' rays: as in play, lamp_rays off, path tracing (96ccb14ef981fd85 is the program of their shadows)
+#   room      at night, the lamps' rays: as in play, lamp_rays off, path tracing (96ccb14ef981fd85 is the program of their shadows).
+#             Its lamps come on when the player walks: in the picture they have to be lit
 #   street    a wet night, what mirrors: as in play, calm_mirrors off; the same at the upscaler's Quality; path tracing
 clock 22:00
 weather sunny
 set path_tracing off
 go room -5366.82 3487.82 65.85 119
-camera -5366.32 3487.71 67.51 -10 161 65
-wait 10
+ready 60
+wait 6
+stick l 0 0.5
+wait 1.5
+stick l 0 0
+player hide
+camera -5365.073 3482.704 67.286 -6 107 50
+wait 8
 ready 60
 wait 10
 shot room
@@ -18,6 +25,7 @@ set lamp_rays on
 set path_tracing normal
 ready 90
 wait 12
+player show
 set path_tracing off
 weather rain
 set wet 1

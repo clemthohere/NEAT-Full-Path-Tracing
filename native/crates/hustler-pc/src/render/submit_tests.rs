@@ -328,6 +328,8 @@ fn what_a_list_that_never_ran_was_to_bring_back_is_forgotten() {
         rings::landed(number);
         assert_eq!(bounds, [7; 16], "{why}");
     }
+    // (None of them was closed, and a card does not take the memory of such a one again.)
+    assert!(s.all_ready());
 }
 
 #[test]

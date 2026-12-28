@@ -29,6 +29,8 @@ const ARRIVES: f64 = 15.0;
 const LEAST: u32 = 30;
 /// At this size the log starts anew; the one before is kept beside it.
 const FULL: u64 = 16 << 20;
+/// Grows when more of a log is understood: what an older journal has is read again then.
+const READS: u32 = 2;
 
 const PLAY: &str = "[launcher] Play \u{2022}";
 const TOLD: &str = "[launcher] session ";
@@ -56,7 +58,7 @@ pub struct Session {
     pub low: f32,
     /// The longest frame (milliseconds), and how many took over one and a half times as long as usual.
     pub longest: f32,
-    pub long_frames: u32,
+    pub long_frames: Option<u32>,
     /// The part of the time in which the card had work, where the log says it.
     pub card: Option<f32>,
     /// The card's memory: the most in use, how much there is, and the most beside it in the PC's (MB).
@@ -67,6 +69,8 @@ pub struct Session {
     /// What was set: of the game's settings all that were not left to it, of the launcher's what differed from its defaults (unknown in older logs).
     pub settings: Values,
     pub launch: Option<Map<String, Value>>,
+    /// Played with the native program of before Hustler, whose figures say little about today's.
+    pub older: bool,
 }
 
 /// What the launcher writes into the log before a session.
@@ -83,6 +87,7 @@ struct Book {
     /// Where in the log the last session begins, and how long the log was.
     from: u64,
     size: u64,
+    reads: u32,
     sessions: Vec<Session>,
 }
 
@@ -96,6 +101,11 @@ fn book_path(base: &Path) -> PathBuf {
 
 fn log_path(base: &Path) -> PathBuf {
     base.join("logs").join("launcher.log")
+}
+
+/// The log that was full.
+fn log_before(base: &Path) -> PathBuf {
+    log_path(base).with_file_name("launcher-before.log")
 }
 
 /// The line with which a session's settings get into the log.
@@ -124,13 +134,23 @@ pub fn read(base: &Path) -> Result<Vec<Session>> {
     };
     let log = log_path(base);
     let size = fs::metadata(&log).map_or(0, |log| log.len());
-    if size == book.size {
+    let again = book.reads < READS;
+    if size == book.size && !again {
         return Ok(book.sessions);
     }
-    let from = if size < book.size { 0 } else { book.from };
-    let mut file = File::open(&log).with_context(|| format!("Reading {}", log.display()))?;
-    file.seek(SeekFrom::Start(from))?;
-    let (last, found) = sessions(BufReader::with_capacity(1 << 16, file), from)?;
+    let part = |log: &Path, from: u64| {
+        let mut file = File::open(log).with_context(|| format!("Reading {}", log.display()))?;
+        file.seek(SeekFrom::Start(from))?;
+        sessions(BufReader::with_capacity(1 << 16, file), from)
+    };
+    let before = log_before(base);
+    let mut found = if again && before.exists() { part(&before, 0)?.1 } else { Vec::new() };
+    let mut last = 0;
+    if size > 0 {
+        let more = part(&log, if again || size < book.size { 0 } else { book.from })?;
+        last = more.0;
+        found.extend(more.1);
+    }
     for one in found {
         match book.sessions.iter_mut().find(|kept| kept.began == one.began) {
             Some(kept) => *kept = one,
@@ -140,7 +160,7 @@ pub fn read(base: &Path) -> Result<Vec<Session>> {
     book.sessions.sort_by_key(|one| one.began);
     let over = book.sessions.len().saturating_sub(KEPT);
     book.sessions.drain(..over);
-    (book.from, book.size) = (last, size);
+    (book.from, book.size, book.reads) = (last, size, READS);
     settings::atomic_write(&path, serde_json::to_string(&book)?.as_bytes())?;
     Ok(book.sessions)
 }
@@ -152,7 +172,7 @@ pub fn turn(base: &Path) -> Result<()> {
         return Ok(());
     }
     read(base)?;
-    fs::rename(&log, log.with_file_name("launcher-before.log"))?;
+    fs::rename(&log, log_before(base))?;
     let path = book_path(base);
     let mut book: Book = serde_json::from_str(&settings::read_optional(&path)?)?;
     (book.from, book.size) = (0, 0);
@@ -191,7 +211,7 @@ struct Piece {
     /// What 99 of 100 of its frames stay within, and the longest (milliseconds).
     within: f64,
     longest: f64,
-    long: u32,
+    long: Option<u32>,
     empty: Option<f64>,
 }
 
@@ -205,7 +225,7 @@ struct Reader {
     pieces: Vec<Piece>,
     /// What the lines before the rate said of the same seconds: how long the card had nothing to do in a frame, and the times of its frames.
     empty: Option<f64>,
-    times: Option<(f64, f64, u32)>,
+    times: Option<(f64, f64, Option<u32>)>,
 }
 
 impl Reader {
@@ -240,8 +260,9 @@ impl Reader {
             self.empty = number(rest);
         } else if let Some(rest) = after(line, "larp_gpu::host: times between presents over ") {
             let part = |name| after(rest, name).and_then(number);
-            let long = rest.rsplit_once("; ").and_then(|(_, rest)| number(rest));
-            self.times = part(" 99th ").zip(part("longest ")).zip(long).map(|((within, longest), long)| (within, longest, long as u32));
+            // (Only today's says how many were long.)
+            let long = rest.rsplit_once("; ").and_then(|(_, rest)| number(rest)).map(|long| long as u32);
+            self.times = part(" 99th ").zip(part("longest ")).map(|(within, longest)| (within, longest, long));
         } else if let Some(rest) = after(line, "larp_gpu::host: card memory: the card's own in use ") {
             let own = number(rest);
             let room = after(rest, "budget of ").and_then(number);
@@ -255,10 +276,11 @@ impl Reader {
         }
     }
 
-    /// `30.4 fps, 32.9 ms/frame, 6161 draws/frame`, which ends what is said of some seconds.
+    /// `30.4 fps, 32.9 ms/frame, 6161 draws/frame`, which ends what is said of some seconds. (The program before Hustler had more between the last two.)
     fn rate(&mut self, line: &str) {
         let Some((fps, rest)) = line.split_once(" fps, ") else { return };
-        let (Some(fps), Some(draws)) = (number(fps), after(rest, "ms/frame, ").and_then(number)) else { return };
+        let draws = rest.split_once(" draws/frame").and_then(|(rest, _)| number(rest.rsplit(' ').next()?));
+        let (Some(fps), Some(draws)) = (number(fps), draws) else { return };
         let (times, empty) = (self.times.take(), self.empty.take());
         let Some((within, longest, long)) = times else { return };
         if draws < f64::from(WORLD) || fps <= 0.0 {
@@ -291,6 +313,7 @@ impl Reader {
             session.low = (1000.0 / mean(&|piece| piece.within)) as f32;
             session.longest = pieces.iter().map(|piece| piece.longest).fold(0.0, f64::max) as f32;
             session.long_frames = pieces.iter().map(|piece| piece.long).sum();
+            session.older = session.long_frames.is_none();
             let known: Vec<_> = pieces.iter().filter_map(|piece| Some((piece.empty? * piece.fps / 1000.0, piece.seconds))).collect();
             let time: f64 = known.iter().map(|(_, seconds)| seconds).sum();
             if time > 0.0 {
@@ -406,10 +429,43 @@ mod tests {
         assert_eq!((last, found.len()), (0, 1));
         let one = &found[0];
         assert_eq!((one.began, one.seconds, one.played, one.end), (1_798_282_800_500, 65, 65, End::Ended));
-        assert_eq!((one.fps, one.low.round(), one.longest, one.long_frames), (40.0, 32.0, 43.8, 20));
+        assert_eq!((one.fps, one.low.round(), one.longest, one.long_frames), (40.0, 32.0, 43.8, Some(20)));
         assert_eq!((one.card, one.memory), (Some(0.8), Some([10_065, 15_235, 1830])));
         assert_eq!((one.curve.as_slice(), &one.launch), ([40.0; 10].as_slice(), &None));
         assert_eq!(one.settings, Values::from([("frame_rate", "60"), ("upscaler", "dlss"), ("beer_rr", "on")].map(|(k, v)| (k.to_owned(), v.to_owned()))));
+    }
+
+    #[test]
+    fn sessions_of_the_program_before_hustler_count_too() {
+        let seconds = |second: u32, fps: &str, draws: u32| {
+            let at = format!("2026-12-15T13:{:02}:{:02}.766026Z  INFO larp_gpu::host:", second / 60, second % 60);
+            format!(
+                "{at} times between presents over 130 frames: shortest 36.6 ms, median 39.4, 95th percentile 41.6, 99th 40.0, longest 43.3; change from one to \
+                 the next: median 0.6 ms, 95th percentile 2.1, largest 2.6; total interval 5131613 us\n\
+                 {at} {fps} fps, 38.0 ms/frame (4.8 ms preparing: copies 0.0 ms 1.0 MB; 10.0 ms on the GPU; 0.0 ms copying back 0.0 MB), {draws} draws/frame; \
+                 dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions; window totals missing_draws=0 missing_indirect=0\n"
+            )
+        };
+        let text = format!("{PLAY} x\n{}", (0..12).map(|n| seconds(n * 5, "26.3", if n < 2 { 13 } else { 4104 })).collect::<String>());
+        let (_, found) = all(&text);
+        assert_eq!((found.len(), found[0].played, found[0].fps, found[0].low.round()), (1, 50, 26.3, 25.0));
+        assert_eq!((found[0].longest, found[0].long_frames, found[0].older, all(&session(40.0)).1[0].older), (43.3, None, true, false));
+
+        // A journal that did not understand them yet reads what there is once more, the full log too, and has nothing twice.
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        fs::create_dir(base.join("logs")).unwrap();
+        fs::write(log_before(base), &text).unwrap();
+        fs::write(log_path(base), session(40.0)).unwrap();
+        let old = Book { size: session(40.0).len() as u64, sessions: all(&session(40.0)).1, ..Default::default() };
+        fs::write(book_path(base), serde_json::to_string(&old).unwrap()).unwrap();
+        let now = read(base).unwrap();
+        assert_eq!(now.iter().map(|one| one.fps).collect::<Vec<_>>(), [26.3, 40.0]);
+        // From then on only what is new. A log that was deleted takes nothing with it.
+        fs::remove_file(log_before(base)).unwrap();
+        assert_eq!(read(base).unwrap(), now);
+        fs::remove_file(log_path(base)).unwrap();
+        assert_eq!(read(base).unwrap(), now);
     }
 
     #[test]
