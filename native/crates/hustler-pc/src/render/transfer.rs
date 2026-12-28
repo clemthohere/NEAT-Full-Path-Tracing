@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicU32;
 
 use super::overlap::By;
 use super::super::decode::{compressed, family, pc_format, unit};
+use super::super::ends::kept;
 use super::super::files::FileTexture;
 use super::super::files;
 use super::super::layouts::{Layout, Range};
@@ -21,7 +22,6 @@ use super::*;
 /// Memory the processor puts the bytes of its own copies into: pieces that go round.
 const CHUNK: u64 = 4 << 20;
 /// Frames after which no list reads such a piece.
-const FRAMES: u64 = 6;
 /// Pieces kept for later.
 const KEPT: usize = 8;
 
@@ -73,7 +73,7 @@ impl Uploads {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
         let mut gone = Vec::new();
         let mut c = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
-        while c.used.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+        while c.used.front().is_some_and(|(since, _)| since + kept() <= now) {
             let (_, m) = c.used.pop_front().expect("just seen");
             if m.bytes == CHUNK && c.free.len() < KEPT { c.free.push(m) } else { gone.push(m) }
         }
@@ -245,6 +245,8 @@ impl Recorder {
                 r.why(&format!("a clear: {why}"));
                 return;
             }
+            // (A view whose words are others since it was bound takes another slot, and a target behind one that is none was not bound at all.)
+            self.targets.room(&list);
             self.mark(clock::CLEARS, || "clears".into());
             self.tracker.emit_said(&list);
             let value = |view: usize| {

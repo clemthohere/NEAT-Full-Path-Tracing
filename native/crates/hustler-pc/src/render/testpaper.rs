@@ -4,8 +4,9 @@
 //!
 //! Its device says yes to all it is asked, and does nothing. What it makes are objects like itself: buffers have memory the processor sees and an address
 //! of their own, a fence is at once where a queue was told to bring it, a list's memory is not begun again while the list is open, and everything else is
-//! only there. No list copies or draws anything. How many more it makes of a kind can be told ([`Paper::gives`]). (Its objects are never freed: a test
-//! makes a few.)
+//! only there. A program is finished when a list has it set for the first time, which takes a while and is not guarded, as it seems to be with NVIDIA's
+//! driver ([`Paper::two_at_once`]). No list copies or draws anything. How many more it makes of a kind can be told ([`Paper::gives`]). (Its objects are
+//! never freed: a test makes a few.)
 use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::OnceLock;
@@ -24,7 +25,7 @@ type Table = [usize; FUNCTIONS];
 #[repr(C)]
 struct Thing {
     table: *const Table,
-    /// A fence's value. Of a list's memory: 1 while a list is written there.
+    /// A fence's value. Of a list's memory: 1 while a list is written there. Of a program: see [`sets`].
     value: AtomicU64,
     /// The memory a list is written in.
     memory: AtomicPtr<c_void>,
@@ -98,6 +99,8 @@ fn list() -> &'static Table {
         table(&[
             (offset_of!(ID3D12GraphicsCommandList_Vtbl, Close), closes as *const () as usize),
             (offset_of!(ID3D12GraphicsCommandList_Vtbl, Reset), begins as *const () as usize),
+            (offset_of!(ID3D12GraphicsCommandList_Vtbl, SetPipelineState), sets as *const () as usize),
+            (offset_of!(ID3D12GraphicsCommandList4_Vtbl, SetPipelineState1), sets as *const () as usize),
         ])
     })
 }
@@ -201,6 +204,17 @@ extern "system" fn closes(this: *mut c_void) -> HRESULT {
     }
     the(memory).value.store(0, SeqCst);
     S_OK
+}
+
+/// Of a program that no list had set: 0. While the first has it set, and from then on: 1, 2. If another had it set meanwhile: 3.
+extern "system" fn sets(_: *mut c_void, program: *mut c_void) {
+    let is = &the(program).value;
+    if is.compare_exchange(0, 1, SeqCst, SeqCst).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let _ = is.compare_exchange(1, 2, SeqCst, SeqCst);
+    } else {
+        let _ = is.compare_exchange(1, 3, SeqCst, SeqCst);
+    }
 }
 
 extern "system" fn can(_: *mut c_void, what: D3D12_FEATURE, to: *mut c_void, bytes: u32) -> HRESULT {
@@ -312,6 +326,17 @@ impl Paper {
     pub(crate) fn new() -> Paper {
         // SAFETY: an object with the functions of a device.
         Paper { device: unsafe { ID3D12Device::from_raw(made(device(), 0)) } }
+    }
+
+    /// A program of some kind that no list had set.
+    pub(crate) fn program<T: Interface>(&self) -> T {
+        // SAFETY: an object that says yes to all it is asked.
+        unsafe { T::from_raw(made(object(), 0)) }
+    }
+
+    /// Whether some list had it set while the first one had.
+    pub(crate) fn two_at_once<T: Interface>(program: &T) -> bool {
+        the(program.as_raw()).value.load(SeqCst) == 3
     }
 
     /// It makes so many of this kind from now on, and has no memory for more.

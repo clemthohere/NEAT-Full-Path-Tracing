@@ -481,7 +481,7 @@ some ten nanoseconds each, and goes on. One of six threads (`pc-tape-0` to `5`) 
 * **An ended list has its place in the engine's order at once** (`Order::Later`); whoever hands it to the card waits until it is played and closed.
 * **What a call names** stays until the card is through with the list, and a list counts as begun until then. What the API reads only during the call goes on the tape
   as a copy. The descriptors of targets are read when the call is played: before a recorder writes over its oldest ones, all tapes play what they have.
-* **A new pipeline state is still set by one thread alone the first time**, now by the player.
+* **A new pipeline state is still set by one thread alone the first time**, now by the player; one of our own programs too (`alone_at_first`).
 * While the calls themselves are looked at (the timing of the driver's calls, a frame that is written down, the crash record), no list goes over a tape.
 
 The line "recorded" in the log says how many lists were played, how often a job found no tape free, and how long a recorder waited for its player, for room on the
@@ -1655,7 +1655,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_D3D12_DRED=1` | when the card is lost: which command of which list it was at, by name; every instance of a ray list is looked at (slow) |
 | `LARP_PATH_MORE=0` | with path tracing, the near structure of the rays gets nothing of the one the lamps' rays go through |
 | `LARP_PATH_LAMPS=0` | with path tracing, our rays to lamps go through the near structure, not through the one the engine has for its own |
-| `LARP_PC_RENDER_KEEP=<frames>` | pictures the engine gave up stay on the card for so many frames, not six: a card that is no longer lost then was reading one of them. With either `LARP_D3D12_DRED` the log names each that goes and the slots that still show it, and what DLSS is given whenever that changes |
+| `LARP_PC_RENDER_KEEP=<frames>` | all that nobody wants any more (pictures, the files' textures, memory and heaps, what structures were built from, places for views) stays for so many frames that count, not six: a card that is no longer lost then, or a driver that no longer crashes, was still at one of them. 60 is enough to tell. With either `LARP_D3D12_DRED` the log names each that goes and the slots that still show it, and what DLSS is given whenever that changes |
 | `LARP_PATH_HAZE=0` | what is mirrored lies in no haze |
 | `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |

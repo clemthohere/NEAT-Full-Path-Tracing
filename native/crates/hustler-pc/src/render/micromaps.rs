@@ -33,7 +33,8 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::core::{Interface, s, w};
 
-use super::field::{ALIGN, FRAMES, Field};
+use super::ends::FRAMES;
+use super::field::{ALIGN, Field};
 use super::mapper::Mapper;
 use super::pictures;
 use super::micromaps_bake::{self as bake, Baked, MASK_WORDS, Mask, Material, RECORD};

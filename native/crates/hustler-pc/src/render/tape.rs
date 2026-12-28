@@ -22,11 +22,12 @@
 //! [`slow`]) no list does.
 use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_void;
+use std::hash::BuildHasherDefault;
 use std::marker::PhantomData;
 use std::mem::{MaybeUninit, align_of, size_of};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*, fence};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 
 use windows::Win32::Foundation::RECT;
@@ -37,6 +38,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::Interface;
 
+use super::fast::Map;
 use super::recorder::Open;
 use super::slow::{self, On};
 use super::submit::lock;
@@ -483,6 +485,22 @@ impl<T: Interface> Bare<T> {
     }
 }
 
+/// `set` has a list set the program at this address, one of ours: these stay for good. The first of all lists to have it goes alone, as with the title's
+/// ([`super::pipelines::Made::set`], which says why): lists written side by side meet them too.
+fn alone_at_first(program: *mut c_void, set: impl Fn()) {
+    static KNOWN: RwLock<Map<usize, &'static OnceLock<()>>> = RwLock::new(Map::with_hasher(BuildHasherDefault::new()));
+    let known = KNOWN.read().unwrap_or_else(|e| e.into_inner()).get(&(program as usize)).copied();
+    let once = known.unwrap_or_else(|| KNOWN.write().unwrap_or_else(|e| e.into_inner()).entry(program as usize).or_insert_with(|| Box::leak(Box::default())));
+    let mut first = false;
+    once.get_or_init(|| {
+        first = true;
+        set();
+    });
+    if !first {
+        set();
+    }
+}
+
 /// A list that is open. See the module.
 #[derive(Clone, Copy)]
 pub(crate) struct List<'a> {
@@ -616,7 +634,7 @@ impl<'a> List<'a> {
         let to = Bare::of(to);
         let set = move |l: &Api| {
             // SAFETY: the caller's, here and below.
-            to.with(|to| unsafe { l.SetPipelineState(to) });
+            alone_at_first(to.0, || to.with(|to| unsafe { l.SetPipelineState(to) }));
             true
         };
         unsafe { self.draws_from_now(set) }
@@ -625,7 +643,7 @@ impl<'a> List<'a> {
     pub(crate) unsafe fn SetPipelineState1(&self, to: &ID3D12StateObject) {
         let to = Bare::of(to);
         let set = move |l: &Api| {
-            to.with(|to| unsafe { l.SetPipelineState1(to) });
+            alone_at_first(to.0, || to.with(|to| unsafe { l.SetPipelineState1(to) }));
             true
         };
         unsafe { self.draws_from_now(set) }

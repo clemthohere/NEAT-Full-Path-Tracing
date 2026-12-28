@@ -887,7 +887,7 @@ impl Rays {
         self.structures.frame(now);
         self.pool.frame(now);
         self.micromaps.iter().for_each(|m| m.frame(now));
-        let over: Vec<_> = self.old.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |(since, _)| *since + super::field::FRAMES <= now).collect();
+        let over: Vec<_> = self.old.lock().unwrap_or_else(|e| e.into_inner()).extract_if(.., |(since, _)| *since + super::ends::kept() <= now).collect();
         if !over.is_empty() {
             let_go(over);
         }
