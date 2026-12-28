@@ -2206,6 +2206,46 @@ groupshared uint gsTally[256], gsNew[4]; // rays to each lamp, those that got th
 #define STONE_OWN 0.3
 struct Stones { float3 n[STONES]; float toEye[STONES], nv[STONES]; uint many; bool top; };
 static Stones gGround; // of the pixel, "top": of what lies on it; "many" 0 where it is no such ground
+// And what the grain of a place mirrors on the mean of many frames, each of which looks at another spot of the pixel: that stands still, and what stands still is no noise.
+// Kept is not the light, which comes and goes, but how many times as much the grain has of it as smooth ground there would. So a signal that changes is seen at once.
+#define GRAIN_KEEPS 0.91
+#define GRAIN_MOST 4.0  // no pixel gets more than so many times what it has now
+static float2 gGrain;   // of this pixel in this frame, both, over all that is worked out
+static float gGrainWide; // how rough smooth ground is that mirrors about as the nine do together, squared
+float grainless(float3 g, float3 back, float3 l) { float c = dot(g, normalize(l + back)), e = c * c * (gGrainWide - 1.0) + 1.0; return INV_PI * gGrainWide / max(e * e, 1e-9); }
+uint grainAt(uint index, uint side) { return OFF_GRAIN + (side * PIXELS + index) * 4u; }
+// How far this frame's picture is moved in itself, of its half (its axes stand upright on each other but for that).
+float2 shiftOf(Camera c) { return float2(dot(c.z, c.x) / dot(c.x, c.x), dot(c.z, c.y) / dot(c.y, c.y)); }
+// By how much more or less a pixel of ground gets than its grain has in this frame. "kept": for the next one.
+float grainKept(float3 p, out uint kept)
+{
+    kept = 0u;
+    if (!(gGrain.y > 0.0) || !all(isfinite(gGrain))) return 1.0;
+    float2 had = 0.0, was;
+    float deep;
+    Camera old;
+    float3 moved;
+    [branch] if (wasAt(p, old, moved, was, deep))
+    {
+        float2 at = (was + (shiftOf(old) - shiftOf(gCam)) * float2(0.5, -0.5)) * float2(gFull) - 0.5, near_ = round(at);
+        at = select(abs(at - near_) < 0.02, near_, at);
+        int2 b = int2(floor(at));
+        float2 f = at - float2(b);
+        [unroll] for (uint k = 0u; k < 4u; k++)
+        {
+            int2 q = b + int2(k & 1u, k >> 1);
+            bool there = all(q >= 0) && all(q < int2(gFull));
+            uint v = world.Load(grainAt(select(there, uint(q.y) * gFull.x + uint(q.x), 0u), (gTick & 1u) ^ 1u));
+            if (there) had += f16tof32(uint2(v & 65535u, v >> 16)) * ((k & 1u ? f.x : 1.0 - f.x) * (k >> 1 ? f.y : 1.0 - f.y));
+        }
+        had *= GRAIN_KEEPS * gCam.exposure / old.exposure;
+        if (!all(isfinite(had))) had = 0.0;
+    }
+    float2 all_ = had + gGrain;
+    uint2 h = f32tof16(min(all_, 60000.0));
+    kept = h.x | h.y << 16;
+    return gGrain.x > 0.0 ? min(all_.x / all_.y * gGrain.y / gGrain.x, GRAIN_MOST) : 1.0;
+}
 float stoneCounts(uint k) { return (1.0 - STONE_OWN) / float(gGround.many) + (k == 0u ? STONE_OWN : 0.0); }
 void stone(Pixel s, float3 n)
 {
@@ -2229,6 +2269,9 @@ void stonesAt(uint2 at, Pixel s, Pixel mirror, bool top)
         float3 n = endFace(v & 65535u);
         if (dot(n, mirror.n) > 0.5) stone(mirror, n);
     }
+    gGrainWide = 0.0;
+    [loop] for (uint k = 0u; k < gGround.many; k++) { float c = max(dot(gGround.n[k], s.g), 0.2); gGrainWide += 1.0 / (c * c) - 1.0; }
+    gGrainWide = clamp(gGrainWide / float(gGround.many) + mirror.alpha * mirror.alpha, 1e-3, 1.0);
 }
 // A lamp's highlight by how much of the lamp's light falls on what mirrors it.
 float shineOn(Lamp i, Pixel m, float3 r, float3 l, bool top)
@@ -2258,8 +2301,21 @@ void lampGives(Lamp i, float3 much, Pixel s, Mirrors v, inout float3 light, inou
         if ((v.free || gGround.many) && dot(s.g, l) > 0.0)
         {
             float3 unused, bare = e / faces;
-            if (v.apart || (gGround.many && !gGround.top)) gleam += bare * sharp * shineOn(i, v.m, v.rm, l, false);
-            if (v.free && v.two) over += bare * inside(i, v.c, v.rc, l, unused) * shineOn(i, v.c, v.rc, l, true);
+            float smooth_ = grainless(s.g, s.back, l);
+            if (v.apart || (gGround.many && !gGround.top))
+            {
+                float3 its = bare * sharp;
+                float shines = shineOn(i, v.m, v.rm, l, false);
+                gleam += its * shines;
+                if (gGround.many && !gGround.top) gGrain += lum(its) * gCam.exposure * float2(shines, smooth_);
+            }
+            if (v.free && v.two)
+            {
+                float3 its = bare * inside(i, v.c, v.rc, l, unused);
+                float shines = shineOn(i, v.c, v.rc, l, true);
+                over += its * shines;
+                if (gGround.many && gGround.top) gGrain += lum(its) * gCam.exposure * float2(shines, smooth_);
+            }
         }
         if (!(cosine > 0.0)) return;
         e *= cosine / faces;
@@ -2810,6 +2866,7 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
             sends += stoneCounts(k) * min(gives * wide, 1.0) * smithLeft(nl, sqrt(o2 * (1.0 - nl * nl) + nl * nl), nv, gGround.toEye[k]);
         }
         sum += flux.rgb * sends;
+        gGrain += lum(flux.rgb) * float2(sends, grainless(g, lobe.s.back, l) * wide);
     }
     gsGave[lane] = from && chance > 0.0 ? brought / (chance * met_) : 0.0;
     gsGaveFrom[lane] = own.w & GLITTER_IS ? above << 16 | from : 0u; // (who had no way tells nothing)
@@ -2878,7 +2935,9 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     bool known = z > 0.0 && z < FAR_FADE;
     Place o = (Place)0;
     float3 lit = 0, gleam = 0, coat_ = 0, lampLit = 0, lampSpots = 0, lampBack = 0, coatSpots = 0, open = 0, given = 0;
-    uint bounced = 0u, all_ = 0u;
+    uint bounced = 0u, all_ = 0u, grain_ = 0u;
+    float3 known_ = 0.0;
+    gGrain = 0.0; gGrainWide = 1.0;
     float shade_ = 1.0, wide = 1.0, top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     if (known)
     {
@@ -2929,12 +2988,11 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             uint4 own_ = world.Load4(glitterAt(index));
             Lobe lobe = lobeOf(by);
             Asks mine = asksOf(id.xy);
-            float3 end = glitterWay(own_), known_ = 0.0;
+            float3 end = glitterWay(own_);
             float chance = own_.y && (own_.z & 65535u) && dot(end, by.n) > 0.0 ? asked(mine, own_) + mine.left * lobeChance(lobe, end) : 0.0;
             stonesAt(id.xy, s, by, o.coatRay);
             if (GLINTS && mine.left < 1.0) known_ = glints(id.xy & 7u, lane, lobe, s.p, s.g, own_, chance, mine);
             glitter(id.xy, index, mine, own_, chance, lobe, s, by, its);
-            its += known_ / gCam.exposure;
             if (o.coatRay) coat_ = its; else gleam = its;
             // (How far away what it mirrors is, for the denoiser, the one beside it knows then.)
             if (o.waits) away = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + (id.x ^ 1u)) * 8u + 4u) >> 16);
@@ -2982,6 +3040,10 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (k == 0u) ahead = gLampsFrom;
         }
         gLampsFrom = ahead; // what comes from behind lights the other side
+        // (Nothing but ground has any: "stonesAt".)
+        float grain = grainKept(o.s.p, grain_);
+        known_ *= grain / gCam.exposure;
+        if (o.coatRay) { coat_ += known_; coatSpots *= grain; } else { gleam += known_; lampSpots *= grain; }
         uint part_ = partOf(id.xy);
         if (part_)
         {
@@ -3017,7 +3079,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         if (i < gCount && (gsTally[i] & 65535u) && recordOf(i) == SEEN_N) InterlockedMax(gsNew[i & 3u], (gsTally[i] & 65535u) << 8 | i);
     }
     // How much of its light "even" may change: by what was found, and with it what came back for that.
-    if (all(id.xy < gFull)) world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_));
+    if (all(id.xy < gFull)) { world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_)); world.Store(grainAt(index, side), grain_); }
     GroupMemoryBarrierWithGroupSync();
     if (lane < SEEN_N) seenTell(lane);
     if (GLINTS && lane < TILE_SHOWN) fluxTold(group.xy, lane);

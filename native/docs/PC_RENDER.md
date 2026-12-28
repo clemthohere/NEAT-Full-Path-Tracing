@@ -1420,8 +1420,9 @@ came from, and a cache of light by place.
   are the new ones, and it counts for little against what is found from then on. In the
   lab red and green of all signs change places in one frame: before, red still had 1.23, 1.19, 1.16 and 1.18 of its light in the four frames after that; now 1.18, 1.08, 1.03 and 1.04.
   *A sign that comes nearer* (`gsFluxIs`). Spots have larger boxes farther away, so a sign that comes nearer than 20 m (or 160, or 640) is another spot from that frame on. For as long as the
-  tiles remembered the one it had been they had it twice: the road of that street was up to 1.47 times as bright as it should be for eight frames when the camera passed there. Now a spot of a size that is not
-  right any more there and that nothing meets is out at once, and its heir, which knows whose it is, has all that was known of it.
+  tiles remembered the one it had been they had it twice: the road of that street was up to 1.47 times as bright as it should be for eight frames when the camera passed there. Now each
+  spot knows which one it was before, of the two only that is there which a ray met last, and it has all that was known of the other. And all of a sign turns from one size to the
+  next in one frame, by how far away the larger box is that it lies in and not each ray by itself.
   *And of a sign each pixel gets what the nine around it mirror together* (`stonesAt`, `STONES`). On the card that road still had 0.35 to 0.5 of the red hands' light and 0.7 of the street
   lamps' on the screen (`p12b`, 28 December), while the rays' own sum was 0.8 to 1.0 of the reference's. With the ways' chance gone the grain of the stone itself is what is left: each pixel of
   asphalt leans another way, one in ten has the light of ten, and which one that is changes with each picture's shift, so Ray Reconstruction still takes it for noise. The reference
@@ -1429,6 +1430,12 @@ came from, and a cache of light by place.
   stones show. The lamps' highlights on such ground do the same (`shineOn`). It is the same light all in all: in the street with the neon signs, its road of stones that lean by 0.12 each way,
   a mean of logarithms keeps 0.78 of it where 0.63 was left, and all of it is 1.02 of the exact (1.03 without); by 0.25, 0.74 where 0.46 was left (before a pixel had a part of its own), and 1.07 of the exact both ways. One mirror for all nine, as much rougher as they differ, was tried first: it had 0.89 to 0.95 of the light, for seen flat it is no
   likeness of them.
+  *And of many frames* (`grainKept`, `OFF_GRAIN`, 17 MB). Near the camera that was not enough: `t7`, `t12b` and `p12b` on r76 have 0.45 to 0.55 of the reference's light on the road in front of a signal
+  or a street lamp, while the same light far off is right. There a pixel covers a few stones, and the picture's shift, which is another in each frame, shows it others of them. So each pixel
+  keeps how many times as much its grain mirrored as ground without grain would there, summed over the last eleven frames or so (`GRAIN_KEEPS` 0.91) and followed as the camera moves, and gets that share of what smooth ground has now. What
+  is kept is no light: a signal that changes, a lamp that goes out or a car that passes is seen in the same frame. In the lab with the picture's shift on (stones that lean by 0.3 each way), what is left if only what flickers
+  is lost went from 0.86 to 0.96 in a still picture and from 0.72 to 0.88 at 0.36 m a frame with eight frames, 0.97 and 0.95 with sixteen; all of the light is 1.02 to 1.06 and 1.03 to 1.12 of what it was, for
+  what was kept is a little behind while signs come nearer. Smooth ground has to be about as rough as the grain leans: with one roughness for all (0.39) a twentieth of the light was in patches that were too bright. TO BE SEEN on the card: the road at the camera's -663 -73.7 3.9 -3 0 (`p12b`).
   A lone way to a sign counts for no more than the brightest around by now (`GLITTER_BOUND` 1, 32 before): in that street the dots that stand by themselves went from 2018 pixels of a
   million to 544 with 2 and 114 with a half, the light from 1.14 to 1.07 and 1.05 of the exact, and what the other scenes mirror stayed within 0.0004 of itself.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the

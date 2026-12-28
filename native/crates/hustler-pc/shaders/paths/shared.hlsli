@@ -405,7 +405,10 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // For each spot (OFF_SPOTS) what all tiles together found of it, 16 bytes: how much of its light a way there brings on the mean, for how many ways that stands;
 // then this frame's sums of both, in 4096ths ("fluxTold" adds to them, "signs" takes them in).
 #define OFF_POOL (OFF_ASKS + PIXELS * ASKS_SIZE)
-#define OFF_END (OFF_POOL + SPOTS * 16u)
+// For each pixel what the grain of its ground mirrored lately of all that is worked out by formula, and what smooth ground would have: two halves ("grainKept",
+// stages.hlsl), twice, for this frame and the last.
+#define OFF_GRAIN (OFF_POOL + SPOTS * 16u)
+#define OFF_END (OFF_GRAIN + PIXELS * 8u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }
