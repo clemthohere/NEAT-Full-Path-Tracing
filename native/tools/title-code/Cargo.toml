@@ -1,0 +1,15 @@
+# A look at the title's code by itself: no member of the workspace, so nothing of the game is built for it.
+[workspace]
+
+[package]
+name = "title-code"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.release]
+debug = false
+
+[dependencies]
+iced-x86 = { version = "=1.22.0", default-features = false, features = ["std", "decoder", "instr_info", "nasm"] }

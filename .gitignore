@@ -1,5 +1,6 @@
 /target/
 /native/target/
+/native/tools/*/target/
 /native/bin/
 /dist/
 /Run-Bench.ps1
