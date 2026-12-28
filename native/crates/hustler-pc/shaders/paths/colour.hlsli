@@ -35,6 +35,13 @@ void materialHeader(uint4 lists, uint4 looks, uint listed) // (what stands at 94
     gLists = select(good.xxyy, lists, 0u); gLooks = select(good.zzww, looks, 0u);
     gKnown = gListed != 0u && all(gLists.xz != 0u) && all(gLooks.xz != 0u);
 }
+#ifdef FACTS
+void materialFacts()
+{
+    gKnown = facts.Load(FACT_HEAD + 8u) != 0u; gListed = facts.Load(FACT_HEAD + 56u);
+    gLists = facts.Load4(FACT_HEAD + 16u); gLooks = facts.Load4(FACT_HEAD + 32u);
+}
+#endif
 uint rawWord(uint2 view, uint at) { ByteAddressBuffer b = ResourceDescriptorHeap[view.x]; return b.Load(at + view.y); }
 uint4 rawWord4(uint2 view, uint at) { ByteAddressBuffer b = ResourceDescriptorHeap[view.x]; return b.Load4(at + view.y); }
 uint matWord(uint at) { return rawWord(gLists.xy, at); }
@@ -131,7 +138,7 @@ uint tintRow(uint instance, uint constants)
 // this very thing (scrolling signs, or the one ad of a sheet that a screen shows).
 Uv carried(Uv u, uint instance, uint at, float2 part)
 {
-    uint2 table = world.Load2(OFF_MOVES);
+    uint2 table = facts.Load2(OFF_MOVES);
     float which = matReal(at);
     uint look = rawWord(gLooks.xy, lookOf(instance) * 48u + 4u);
     if (!stands(table.x, gListed) || table.x == 0u || !(which >= 0.0)) return u;
@@ -155,7 +162,7 @@ Uv celled(Uv u, uint number, uint instance, uint constants)
     float2 start = cell.xy, size = cell.zw, n = round(size);
     float far = matReal(apart);
     size = select(matWord(from + 16u) != 0u, select(n == 0.0, 0.0, n / select(size == 0.0, 1.0, size)), size);
-    uint4 table = world.Load4(OFF_MOVES + 8u); // "series"
+    uint4 table = facts.Load4(OFF_MOVES + 8u); // "series"
     if (table.x != 0u && stands(table.x, table.w))
     {
         ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(table.x)];
@@ -189,7 +196,7 @@ float3 sheenOf(uint picture, Uv u, uint constant)
 }
 void finished(float3 sheen)
 {
-    float more = asfloat(world.Load(OFF_GLOSS));
+    float more = asfloat(facts.Load(OFF_GLOSS));
     gFinish = float2(saturate(sheen.x), saturate(sheen.y + (abs(more) <= 1.0 ? more : 0.0)));
     gSheen = clamp(sheen.z, -1.0, 24.0);
     gFinished = sheen.y >= 0.0 && all(isfinite(sheen));
@@ -350,6 +357,7 @@ bool roomy(uint number) { return number == 64u || number == 178u || number == 22
 bool heavy(uint head)
 {
     uint number = head >> 22;
+    if (!gKnown && number == 158u) return true;
     if (!gKnown || number >= 512u) return false;
     uint kind = ruleOf(number) & 7u;
     return carPart(number) || glowing(number) || kind == 2u || kind == 3u || kind == 6u || (kind == 0u && (head & 7u) == 2u);
@@ -376,7 +384,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     uint2 coats = noted(OFF_WORN + 32u), said = noted(OFF_PATH + 568u);
     uint paints = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 48u) & 0x7ffffffu;
     // As the title does: a vehicle without paints of its own wears the plain ones.
-    if (paints == 0u) paints = world.Load(OFF_WORN + 24u) & 0x7ffffffu;
+    if (paints == 0u) paints = facts.Load(OFF_WORN + 24u) & 0x7ffffffu;
     uint2 its = bytesOf(paints, IS_LIST);
     if (coats.x == 0u || paints == 0u || its.x == NO_BYTES) return true;
     ByteAddressBuffer vb = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)];
@@ -436,7 +444,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     if (ours && !rim && !far)
     {
         uint marks = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 60u) & 0x7ffffffu;
-        if (marks == 0u) marks = world.Load(OFF_WORN + 28u) & 0x7ffffffu;
+        if (marks == 0u) marks = facts.Load(OFF_WORN + 28u) & 0x7ffffffu;
         uint2 rows = noted(OFF_WORN + 40u);
         uint2 where_ = bytesOf(marks, IS_LIST);
         if (rows.x != 0u && marks != 0u && where_.x != NO_BYTES)
@@ -462,7 +470,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
 // has. How red a corner is says its place; or, by a bit of "who", all three of its colours do, 21 places each. (Without it such people were grey dolls.)
 float3 farOne(uint who)
 {
-    uint slot = world.Load(OFF_WORN + 60u), own = (who >> 4) & 0x1fffe00u;
+    uint slot = facts.Load(OFF_WORN + 60u), own = (who >> 4) & 0x1fffe00u;
     if (slot == 0u || !(slot > 606783u ? gTick - gListed <= 2u && !AGED : looked(kindOf(viewOf(slot)) == TEXELS, slot, IS_ROW))) return 0.2;
     Buffer<uint> table = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     float3 said = vertexColour(4u).rgb * 255.0;
@@ -586,6 +594,7 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
 {
     colour = 0;
     uint number = head.x >> 22;
+    if (!gKnown && number == 158u) return true;
     if (!gKnown || number >= 512u) return false;
 #ifndef LIGHT_ONES
     if (painted(number, head.x & 7u, record, instance, colour)) return true;
@@ -728,7 +737,7 @@ float3 shown(Glow g, uint list, uint c, uint instance)
     if (g.number != 312u) return one;
     // A third picture that slides over it.
     Uv over = coordinates(56u);
-    over.at += float2(matReal(c + 64u), matReal(c + 68u)) * asfloat(world.Load(OFF_MOVES + 16u)) * 0.1591549;
+    over.at += float2(matReal(c + 64u), matReal(c + 68u)) * asfloat(facts.Load(OFF_MOVES + 16u)) * 0.1591549;
     float4 two = tap(matWord(list + 28u), over, 0.0);
     float3 screen = 1.0 - saturate(1.0 - one) * saturate(1.0 - two.rgb), both = two.rgb;
     uint how = uint(max(matReal(c + 72u), 0.0));
@@ -744,7 +753,7 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     Glow g = GLOWS[row];
     uint list = recordWord(record, 64), c = recordWord(record, 96);
     float day = matReal(c + g.hour), night = matReal(c + g.hour + 4u);
-    float amount = night < 0.0 ? day : lerp(day, night, asfloat(world.Load(OFF_PATH + 492u)));
+    float amount = night < 0.0 ? day : lerp(day, night, asfloat(facts.Load(OFF_PATH + 492u)));
     if (!(amount > 0.0) || !isfinite(amount)) return 0.0;
     float3 light = stateOf(instance) * amount;
     if (!any(light > 0.0)) return 0.0;
