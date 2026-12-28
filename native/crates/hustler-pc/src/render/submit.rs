@@ -755,8 +755,11 @@ impl Submission {
         let _ = self.mapper.before(queue);
         // (Reflex: the first flush of a frame opens its submission; this is where ours execute.)
         super::reflex::submit_begin();
-        // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
-        unsafe { queue.ExecuteCommandLists(group) };
+        {
+            let _at_it = crate::engine::watchdog::hands_over(to);
+            // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
+            unsafe { queue.ExecuteCommandLists(group) };
+        }
         match to {
             0 => queued::sent(queue),
             ALONE => queued::sent_beside(OF_ALONE, queue),
