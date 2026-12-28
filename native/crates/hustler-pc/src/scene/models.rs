@@ -8,10 +8,9 @@
 //! - whether its own file is in memory;
 //! - which other model it waits for, and what the title noted when it asked for that one: the name, how, and whether it was there. A model is set aside
 //!   while it has an addition of one kind that names another model, until that one is there. The other one is then watched as well;
-//! - the file that describes it, by its number: whether that is in memory, and whether the title calls it loaded, with all in it in its place. The other
-//!   model comes there with this file and in no other way;
-//! - what the title's list of requests has of it: how many want it, by which file, and whether it was there. The title's own mark for the entry stands
-//!   behind `mark`: one that was taken out may be found as well;
+//! - the file that describes it, by its number: whether the title calls it loaded, with all in it in its place, and what the title notes of a file it was
+//!   asked for: how far it is, how many use it, how many files need it. The other model comes there with this file and in no other way;
+//! - what the title's list of requests has of it: how many want it, by which file, and whether it was there;
 //! - the first bytes of its description.
 //!
 //! With these models named it also says how many models are set aside whenever that changes, and at each shot which, with those they wait for, and the head
@@ -41,18 +40,15 @@ const FLAGS: u64 = 0x84;
 /// In the addition that sets a model aside: the model it names, and what is noted of the asking: the name again, +8 how, +9 whether it was there.
 const NAMES: u64 = 0x38;
 const ASKED: u64 = 0x48;
-/// The title's list of requests, behind where it streams from: two tables, the second one for the models others wait for. A table is made of blocks: the
-/// marks of so many entries, then the entries.
+/// The title's list of requests, behind where it streams from: two tables, the second one for the models others wait for. +0 how many blocks a table has,
+/// a power of two, +4 how many entries, +8 where. A block has the marks of so many entries, then the entries. An entry stands in the block its name says
+/// (from the eighth bit on) or, if that was full, in one of the next; its mark is the name's first seven bits.
 const REQUESTS: u64 = 0x1_6960;
 const REQUESTS_HEAD: usize = 0x28;
+const SECOND: u64 = 0x10;
 const BLOCK: usize = 0x210;
 const MARKS: usize = 0x10;
 const ENTRY: usize = 0x20;
-/// So many blocks are looked through at once, and at the most.
-const BLOCKS: usize = 32;
-const MOST_BLOCKS: usize = 2048;
-/// Every so many frames, for it is much to read.
-const REQUEST_LOOKS: u32 = 16;
 /// So much of a description is told.
 const TOLD: usize = 0x100;
 /// Every so many frames all models that are set aside are counted.
@@ -134,26 +130,26 @@ struct Request {
     how: u16,
     kind: u8,
     there: u8,
-    mark: u8,
 }
 
 impl Request {
-    /// The first one of this name in the second table, whose head begins with where its blocks are.
     fn find(memory: &impl Memory, streams: u64, model: u64) -> Option<Request> {
-        let blocks = memory.word(streams + REQUESTS + 0x10).filter(|&at| address(at))?;
-        let mut some = vec![0; BLOCK * BLOCKS];
-        for first in (0..MOST_BLOCKS).step_by(BLOCKS) {
-            let from = blocks + (first * BLOCK) as u64;
-            // (The table may end anywhere in them.)
-            let all = if memory.read(from, &mut some) { BLOCKS } else { (0..BLOCKS).take_while(|n| memory.read(from + (n * BLOCK) as u64, &mut some[n * BLOCK..][..BLOCK])).count() };
-            for block in some.chunks_exact(BLOCK).take(all) {
-                let (marks, entries) = block.split_at(MARKS);
-                if let Some((entry, &mark)) = entries.chunks_exact(ENTRY).zip(marks).find(|(entry, _)| qword(entry, 0) == model) {
-                    let how = u16::from_le_bytes([entry[0x1C], entry[0x1D]]);
-                    return Some(Request { users: dword(entry, 8), file: dword(entry, 0xC), place: dword(entry, 0x14), how, kind: entry[0x1E], there: entry[0x1F], mark });
-                }
+        /// Nothing is there, and nothing was.
+        const EMPTY: u8 = 0x80;
+        let table: [u8; 0x10] = bytes(memory, streams + REQUESTS + SECOND)?;
+        let (blocks, at) = (dword(&table, 0), qword(&table, 8));
+        if !blocks.is_power_of_two() || !address(at) {
+            return None;
+        }
+        for n in 0..blocks.min(1 << 12) {
+            let block: [u8; BLOCK] = bytes(memory, at + u64::from((model as u32 >> 7).wrapping_add(n) & (blocks - 1)) * BLOCK as u64)?;
+            let (marks, entries) = block.split_at(MARKS);
+            let of = |(entry, mark): &(&[u8], &u8)| **mark == model as u8 & 0x7F && qword(entry, 0) == model;
+            if let Some((entry, _)) = entries.chunks_exact(ENTRY).zip(marks).find(of) {
+                let how = u16::from_le_bytes([entry[0x1C], entry[0x1D]]);
+                return Some(Request { users: dword(entry, 8), file: dword(entry, 0xC), place: dword(entry, 0x14), how, kind: entry[0x1E], there: entry[0x1F] });
             }
-            if all < BLOCKS {
+            if marks.contains(&EMPTY) {
                 break;
             }
         }
@@ -163,17 +159,26 @@ impl Request {
 
 impl std::fmt::Display for Request {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Request { users, file, place, how, kind, there, mark } = self;
-        write!(f, "wanted by {users} (file {file:#x}, place {place:#x}, how {how}, kind {kind}, there {there}, mark {mark:#04x})")
+        let Request { users, file, place, how, kind, there } = self;
+        write!(f, "wanted by {users} (file {file:#x}, place {place:#x}, how {how}, kind {kind}, there {there})")
     }
 }
 
 /// The file that describes a model.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone)]
 pub(super) struct File {
     pub(super) number: u32,
-    pub(super) in_memory: bool,
     pub(super) loaded: bool,
+    /// How far it is, and all the title notes of it. Nothing: it was not asked for.
+    pub(super) entry: Option<(u16, String)>,
+}
+
+/// (How many use it changes without end.)
+impl PartialEq for File {
+    fn eq(&self, other: &File) -> bool {
+        let of = |file: &File| (file.number, file.loaded, file.entry.as_ref().map(|entry| entry.0));
+        of(self) == of(other)
+    }
 }
 
 /// Where the models are described that are set aside.
@@ -204,7 +209,7 @@ fn bytes<const N: usize>(memory: &impl Memory, from: u64) -> Option<[u8; N]> {
 }
 
 /// What the log said last of a model.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Known {
     described: Option<Described>,
     /// Its file is in memory; `None`: the title cannot be asked.
@@ -217,8 +222,10 @@ struct Known {
 impl Known {
     /// What is known of it beside its description.
     fn beside(&self) -> String {
-        let not = |yes: bool| if yes { "" } else { "not " };
-        let file = self.file.map_or(String::new(), |f| format!(", its describing file {:#x} {}in memory and {}loaded", f.number, not(f.in_memory), not(f.loaded)));
+        let file = self.file.as_ref().map_or(String::new(), |File { number, loaded, entry }| {
+            let entry = entry.as_ref().map_or("no entry", |entry| &entry.1);
+            format!(", its describing file {number:#x} {}loaded ({entry})", if *loaded { "" } else { "not " })
+        });
         file + &self.request.map_or(String::new(), |request| format!(", {request}"))
     }
 }
@@ -269,14 +276,10 @@ impl Models {
             let model = wanted.model;
             let described = description(memory, self.base, model);
             let waits = described.and_then(|d| title.addition(d.at)).and_then(|addition| Waits::read(memory, addition));
-            let request = match wanted.known {
-                Some(known) if !all && !frame.is_multiple_of(REQUEST_LOOKS) => known.request,
-                _ => streams.and_then(|streams| Request::find(memory, streams, model)),
-            };
+            let request = streams.and_then(|streams| Request::find(memory, streams, model));
             let known = Known { described, there: described.and_then(|d| title.there(d.streamed)), waits, file: title.described_by(model), request };
             waited_for.extend(waits.map(|w| w.model).filter(|&model| model != 0));
-            if all || wanted.known != Some(known) {
-                wanted.known = Some(known);
+            if all || wanted.known.as_ref() != Some(&known) {
                 told.push(match described {
                     None => format!("model {model:016x}: not in the title's list{}", known.beside()),
                     Some(Described { at, number, aside, streamed, flag }) => {
@@ -289,7 +292,9 @@ impl Models {
                     }
                 });
             }
-            let due = wanted.asked.is_none_or(|asked| known.there == Some(false) && frame.wrapping_sub(asked) >= AGAIN);
+            let there = known.there;
+            wanted.known = Some(known);
+            let due = wanted.asked.is_none_or(|asked| there == Some(false) && frame.wrapping_sub(asked) >= AGAIN);
             if self.ask && described.is_some() && due {
                 title.ask_for(model);
                 told.push(format!("model {model:016x}: asked for{}", if wanted.asked.is_some() { " again" } else { "" }));
@@ -355,7 +360,7 @@ mod tests {
     struct Fake {
         there: Cell<bool>,
         addition: Cell<Option<u64>>,
-        file: Cell<Option<File>>,
+        file: RefCell<Option<File>>,
         streams: Cell<Option<u64>>,
         asked: RefCell<Vec<u64>>,
     }
@@ -369,7 +374,7 @@ mod tests {
             self.addition.get().filter(|_| described == 0x60_0000)
         }
         fn described_by(&self, model: u64) -> Option<File> {
-            self.file.get().filter(|_| model == 0xDEAD)
+            self.file.borrow().clone().filter(|_| model == 0xDEAD)
         }
         fn streams(&self) -> Option<u64> {
             self.streams.get()
@@ -454,25 +459,32 @@ mod tests {
         list(&memory);
         let (streams, blocks) = (0x70_0000, 0x80_0000);
         title.streams.set(Some(streams));
+        let table = streams + REQUESTS + SECOND;
         memory.put(streams + REQUESTS, &[0; REQUESTS_HEAD]);
-        memory.word(streams + REQUESTS + 0x10, blocks);
+        // Four blocks, the second of which (0xDEAD >> 7 is 0x1BD) is full: it stands in the one after that, behind another with the same mark.
+        memory.dword(table, 4);
+        memory.word(table + 8, blocks);
+        memory.put(blocks, &[0x80; 4 * BLOCK]);
+        memory.put(blocks + BLOCK as u64, &[0; BLOCK]);
         let mut models = Models::new(BASE, &[0xDEAD], false);
         assert_eq!(models.tick(&memory, 1, &title, false), ["model 000000000000dead: not in the title's list"]);
-        title.file.set(Some(File { number: 0x77, in_memory: true, loaded: false }));
-        // The third of the second block's.
-        memory.put(blocks, &[0; 2 * BLOCK]);
-        let entry = blocks + (BLOCK + MARKS + 2 * ENTRY) as u64;
-        memory.put(blocks + BLOCK as u64 + 2, &[0x5A]);
+        let file = |users: u32, state| Some(File { number: 0x77, loaded: false, entry: Some((state, format!("state {state}, {users} users"))) });
+        *title.file.borrow_mut() = file(1, 2);
+        let next = blocks + 2 * BLOCK as u64;
+        memory.put(next, &[0x2D, 0x2D]);
+        let entry = next + (MARKS + ENTRY) as u64;
         memory.word(entry, 0xDEAD);
         memory.dword(entry + 8, 1);
         memory.dword(entry + 0xC, 0x1000_0077);
         memory.dword(entry + 0x14, PLACE);
         memory.put(entry + 0x1C, &[2, 0, 0, 0]);
-        // (The list of requests is not read in every frame.)
-        assert_eq!(models.tick(&memory, 2, &title, false), ["model 000000000000dead: not in the title's list, its describing file 0x77 in memory and not loaded"]);
-        let told = models.tick(&memory, REQUEST_LOOKS, &title, false);
-        assert_eq!(told, ["model 000000000000dead: not in the title's list, its describing file 0x77 in memory and not loaded, wanted by 1 (file 0x10000077, place 0x3fffff, how 2, kind 0, there 0, mark 0x5a)"]);
-        assert!(models.tick(&memory, 2 * REQUEST_LOOKS, &title, false).is_empty());
+        let told = models.tick(&memory, 2, &title, false);
+        assert_eq!(told, ["model 000000000000dead: not in the title's list, its describing file 0x77 not loaded (state 2, 1 users), wanted by 1 (file 0x10000077, place 0x3fffff, how 2, kind 0, there 0)"]);
+        // (Another user is not worth a line, the next step is.)
+        *title.file.borrow_mut() = file(2, 2);
+        assert!(models.tick(&memory, 3, &title, false).is_empty());
+        *title.file.borrow_mut() = file(2, 4);
+        assert!(models.tick(&memory, 4, &title, false)[0].contains("(state 4, 2 users)"));
         let told = models.tick(&memory, 40, &title, true);
         assert!(told.iter().any(|line| line.starts_with("requests: 0000") && line.len() == 10 + 2 * REQUESTS_HEAD), "{told:?}");
     }

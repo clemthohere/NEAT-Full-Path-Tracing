@@ -153,10 +153,9 @@ const FOR_THINGS: usize = 5;
 /// title's things; zeros if no script has asked for it yet (what 2 is for).
 /// From VISE's documents, as those four.
 const NAME_OF_THING: usize = 0x2A_6520;
-/// `f(number, whole)`: the whole number for a model's file, out of that in its description; [`NO_FILE`] if it has none. `f(whole)`: it is in memory.
-/// (What HAS_MODEL_LOADED calls. That itself says no for a model that is set aside.)
+/// `f(number, whole)`: the whole number for a model's file, out of that in its description; [`NO_FILE`] if it has none. (HAS_MODEL_LOADED asks with that
+/// whether it is loaded, but says no for a model that is set aside.)
 const FILE_OF_MODEL: usize = 0x4F4_3730;
-const IS_IN_MEMORY: usize = 0x4E5_1F40;
 const NO_FILE: u32 = 0xFFF_FFFF;
 /// `f(description + 0x10, kind)`: a model's addition of that kind; and where the title has the number of the kind that sets a model aside.
 const ADDITION: usize = 0x4E8_F430;
@@ -295,11 +294,11 @@ impl Natives<'_> {
     /// The file of a model is in memory, by the number in its description.
     pub(super) fn file_there(&self, number: u32) -> Option<bool> {
         let mut whole = NO_FILE;
-        // SAFETY: two functions of this exact build (`install`) that only read, called on the title's script thread as HAS_MODEL_LOADED does.
-        let (file, there): (extern "system" fn(u32, *mut u32), extern "system" fn(u32) -> u8) =
-            unsafe { (std::mem::transmute::<usize, _>(self.0.base + FILE_OF_MODEL), std::mem::transmute::<usize, _>(self.0.base + IS_IN_MEMORY)) };
+        // SAFETY: a function of this exact build (`install`) that only reads, called on the title's script thread as HAS_MODEL_LOADED does.
+        let file: extern "system" fn(u32, *mut u32) = unsafe { std::mem::transmute(self.0.base + FILE_OF_MODEL) };
         file(number, &mut whole);
-        (whole != NO_FILE).then(|| there(whole) != 0)
+        // SAFETY: as above.
+        (whole != NO_FILE).then(|| unsafe { crate::engine::model_waits::is_loaded(self.0.base, whole) })
     }
 
     /// The addition that sets the model aside that is described there.
