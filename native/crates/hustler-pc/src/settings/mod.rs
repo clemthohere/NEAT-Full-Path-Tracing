@@ -10,7 +10,7 @@
 mod file;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -952,27 +952,16 @@ unsafe fn hand_over(manager: usize, m: &SettingsManager) {
         let take: extern "system" fn(usize, *const u8) -> u8 = std::mem::transmute(((table + m.set_slot) as *const usize).read());
         take(manager, block) & 1 != 0
     };
-    if took {
-        // SAFETY: by contract; both blocks are whole.
-        unsafe { rate_ahead(Block((manager + m.current_at) as *mut u8), Block(block)) };
-    }
     tracing::info!("settings: the engine {}: {given}", if took { "changes" } else { "has already" });
 }
 
-/// The engine works out how long a frame is to be, and the least step of its game's clock, each time it makes new settings current; but from those that are
-/// current just then. So a new frame rate counted one change late: 60 after 30 stayed 30 until the next one, whatever that was. It stands in the old ones
-/// already when the engine comes to that.
-///
-/// # Safety
-/// Two blocks of the engine's settings: the current one, which nobody else writes, and the one that is to follow.
-unsafe fn rate_ahead(current: Block, next: Block) {
-    let Some(def) = SETTINGS.iter().find(|def| def.key == "frame_rate") else { return };
-    // SAFETY: by contract.
-    unsafe {
-        if let Some(rate) = next.has(def.target) {
-            current.takes(def.target, rate);
-        }
-    }
+/// How long the engine's settings want a frame to be, in microseconds; none if they leave it open. (What it tells its device is a change behind:
+/// [`SettingsManager::frame_length`].)
+pub(crate) fn frame_length() -> Option<u32> {
+    let at = BASE.get()? + engine::places().ok()?.settings.as_ref()?.frame_length;
+    // SAFETY: a number of the program of this build, which is mapped at `BASE` for good.
+    let length = unsafe { (at as *const AtomicU32).as_ref()? }.load(Relaxed);
+    (length > 1000).then_some(length)
 }
 
 /// Puts [`applying`] before the engine's own function that makes settings current, and [`asked`] before the one that says whether there are new ones.
@@ -1228,21 +1217,6 @@ mod tests {
         turn(&mut s);
         assert_eq!((get("lod_scale"), get("small_cull_threshold")), (1.0, 1.0));
         assert!(s.changed.is_empty());
-    }
-
-    #[test]
-    fn a_new_frame_rate_counts_at_once_and_nothing_else_goes_ahead() {
-        let [mut old, mut new] = [0u8, 1].map(|b| vec![b; BLOCK_SIZE]);
-        let (current, next) = (Block(old.as_mut_ptr()), Block(new.as_mut_ptr()));
-        let rate = setting("frame_rate").target;
-        // SAFETY: this test's own.
-        unsafe {
-            current.takes(rate, 30.0);
-            next.takes(rate, 60.0);
-            rate_ahead(current, next);
-            assert_eq!((current.has(rate), next.has(rate)), (Some(60.0), Some(60.0)));
-        }
-        assert_eq!(old.iter().filter(|&&b| b != 0).count(), 1, "one number, and 60 is one byte of it");
     }
 
     #[test]

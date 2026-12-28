@@ -555,7 +555,7 @@ extern "system" fn command_signature(_: &Device, _: usize, _root: usize, _: usiz
 // ---------------------------------------------------------------------------
 
 extern "system" fn frames_every(this: &Device, _screen: usize, microseconds: u32, _pictures: u32, _how: u32) -> i32 {
-    this.of.pace.set(microseconds);
+    this.of.pace.set(crate::settings::frame_length().unwrap_or(microseconds));
     DONE
 }
 

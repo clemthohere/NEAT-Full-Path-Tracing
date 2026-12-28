@@ -74,7 +74,8 @@ engine lets go of its object (`Hears::gone`), and no thread has to look for thos
 
 `pace.rs`. The engine tells its device how long a frame is to be and waits for events: the beginning of a frame, which it only looks at, and the
 turn of the picture, for which it does wait before each present. One clock stands for both. It ticks once in the length of a frame, counted from
-its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
+its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. How long a
+frame is comes from where the engine puts it with new settings (`settings::frame_length`): what it tells the device is always a change of the rate behind. The
 engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`LARP_FRAME_RATE`) says.
 
 ### Reflex
@@ -832,13 +833,16 @@ on one or did last frame. A block with no pixel the lamp can light has the word 
 
 ### What glows, for Ray Reconstruction
 
-A far red sign came and went while Ray Reconstruction made the picture without path traced light: from frame to frame its rows changed by 25 of 255, and by
-4 without its paint told (`set rr_inputs albedo`). Its letters are a pixel wide there or less, so with each picture's shift another part of them is hit, or none.
-Their light is their own, but the albedo jumped with them, from red paint to the sign's grey body and back, and Ray Reconstruction goes by it. The title keeps
-what glows in the sixth of its pictures of the surfaces, a colour and how strongly. Where that is not 0, `beside_a_glow` in `rr_decode.hlsl` tells of the surface
-beside it: the albedo, the normal, the roughness and what it mirrors, from those of the 24 pixels around that do not glow, first of all those as far away. It does
-so by as much as the pixel is brighter than its paint would be in the light around it, so by day the paint counts again, and not in the middle of something
-wide that glows. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films both by turns.
+A far red sign, seen edge-on, came and went while Ray Reconstruction made the picture without path traced light. Its letters are a pixel wide there or less, so
+with each picture's shift another part of them is hit, or none, and what Ray Reconstruction is told of the place jumps as well: from red paint to the sign's grey
+body and to the bright house a mile behind it. In spells of about a minute that begin and end by themselves its rows changed by 20 to 27 of 255 from frame to
+frame, and by 1 to 8 between them; told nothing of the surfaces it was calm at once in the middle of a spell (`set rr_inputs guides`), and nearly so
+without the albedo alone. (So one calm film says nothing: what is tried has to take turns with how it is, several times.) The light of the letters is their own
+whatever stands there. The title keeps what glows in the sixth of its pictures of the surfaces, a colour and how strongly, where the kind of surface (the
+albedo's alpha) is 4; other kinds have their sheen or a second normal there. Around what glows and has pixels that do not on both sides within two,
+`beside_a_glow` in `rr_decode.hlsl` tells of the same everywhere: the mean of what does not glow within three pixels, softly weighted, as it would be told
+through the haze. It does so where the light is more than the paint would give back of the light around, so by day the paint counts again. The rim of a lit window
+is not narrow and stays sharp. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films it by turns.
 
 ### Hair's noise for Ray Reconstruction
 

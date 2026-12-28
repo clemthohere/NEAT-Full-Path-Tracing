@@ -62,7 +62,7 @@
 #   set rr_inputs all|WHAT,...  what Ray Reconstruction is not given: distances (how far the reflections' rays went), motion (of what is mirrored),
 #                               layers (water and glass in front of a surface), glow (what glows by itself), guides (what is known of the surfaces), or of these only albedo,
 #                               specular, normals or roughness
-#   set haze_guides on|off      Ray Reconstruction is told how much of each surface the haze lets through, or only of the surface
+#   set haze_guides on|off|0..1 Ray Reconstruction is told how much of each surface the haze lets through, or only of the surface; a number: so much of it at the least
 #   set hair_noise on|off       hair is drawn with noise without a pattern, or with the title's, which Ray Reconstruction shows as a net
 #   empty [on|off]              no new pedestrians or traffic. Those who are there stay: put it in front of the first `go`, and the place it goes to
 #                               is empty

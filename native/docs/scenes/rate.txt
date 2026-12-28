@@ -1,0 +1,21 @@
+# The frame rate changed while the game runs, as in the menu: each one is to count at once (28 December: each counted one change late). A minute.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit  LARP_SCENE_SHEETS=none
+# To compare, in the log after each change: "the engine wants a frame every" 16667, 33333, 16667, 25000, 8333 microseconds, and the frames a second.
+clock 12:00
+weather clear
+set path_tracing off
+go street -652.87 -182.82 2.39 0
+wait 10
+ready 60
+set frame_rate 60
+wait 6
+set frame_rate 30
+wait 6
+set frame_rate 60
+wait 6
+set frame_rate 40
+wait 6
+set frame_rate 120
+wait 6
+set frame_rate default
+wait 4
