@@ -7,7 +7,8 @@
 //! ([`super::hooks::dlss_evaluate`]) and read by what comes after, the screen included.
 //!
 //! Where DLSS is not wanted, or NGX is not loaded, or anything here fails, the title keeps its own upscaler (mode 6) as it had it:
-//! the pick is only turned to 7 while [`active`], and a failure latches that off ([`BROKEN`]) so the next pick is 6 again.
+//! the pick is only turned to 7 while [`active`], and a failure latches that off ([`BROKEN`]) so the next pick is 6 again,
+//! until the player chooses among these settings again ([`chosen`]).
 //!
 //! Ray Reconstruction (`ray_reconstruction = on`, which needs DLSS Super Resolution above) evaluates the same way
 //! where it can: NGX's Ray Reconstruction capability and library are asked for ([`super::ngx`]), the recorder notes
@@ -20,7 +21,7 @@
 //! Anything missing — no fresh G-buffer, no camera the dispatch's own planes and field of view vouch for, a pass
 //! that could not be made — falls back to Super Resolution below for that dispatch (said once per reason), and a
 //! permanent failure (no NGX Ray Reconstruction, a shader that does not compile, an evaluation NGX refuses)
-//! latches Ray Reconstruction off for the run. Super Resolution is untouched either way.
+//! latches Ray Reconstruction off, as above. Super Resolution is untouched either way.
 //!
 //! Beer RR's raw reflections are carried the way the old PC renderer carries them: not as an NGX parameter
 //! but by making the title trace them at the size that is drawn, every ray unless `reflection_rays = game`
@@ -173,6 +174,14 @@ impl RrRawRoute {
 }
 
 /// The Beer RR route as the player effectively set it.
+
+/// The upscaler, its mode or Ray Reconstruction was chosen again: what failed may do now (a card that was full at a larger size has room at this one),
+/// and says so again if not.
+pub(crate) fn chosen() {
+    BROKEN.store(false, Relaxed);
+    RR_BROKEN.store(false, Relaxed);
+}
+
 fn rr_raw_route() -> RrRawRoute {
     let on = |target: Target| crate::settings::wanted(target) == Some(1.0);
     RrRawRoute::from_effective(on(Target::BeerRr), on(Target::RrRaw), on(Target::RrRtBlend), on(Target::RtUltra))
@@ -621,7 +630,7 @@ static RR_FELL_BACK: Mutex<Option<String>> = Mutex::new(None);
 
 /// Says a fallback reason once and, where permanent, latches Ray
 /// Reconstruction off. Super Resolution is untouched.
-fn note_rr_fallback(latch: bool, why: &str) {
+pub(crate) fn note_rr_fallback(latch: bool, why: &str) {
     {
         let mut said = RR_FELL_BACK.lock().unwrap_or_else(|e| e.into_inner());
         if said.as_deref() != Some(why) {
@@ -631,7 +640,7 @@ fn note_rr_fallback(latch: bool, why: &str) {
     }
     if latch && !RR_BROKEN.swap(true, Relaxed) {
         RR_WATCHING.store(false, Relaxed);
-        tracing::warn!(why, "DLSS Ray Reconstruction: latched off for this run; Super Resolution is unchanged");
+        tracing::warn!(why, "DLSS Ray Reconstruction: latched off until it, the upscaler or its mode is chosen again; Super Resolution is unchanged");
     }
 }
 

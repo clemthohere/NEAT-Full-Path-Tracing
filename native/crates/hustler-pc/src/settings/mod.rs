@@ -261,6 +261,7 @@ fn tell(o: &Opt) {
         Target::Reflex => crate::render::reflex::set_value(value),
         // (The frame generator changing may let NVAPI Reflex rest or take its mode back.)
         Target::FrameGenerator | Target::FrameGeneration => crate::render::reflex::rest(),
+        Target::Upscaler | Target::UpscalerScale | Target::RayReconstruction => crate::render::dlss::chosen(),
         Target::DisplayMode => crate::system::window::covers(value != Some(0.0)),
         Target::Hdr => crate::render::hdr::ask(value),
         Target::HdrTonemap { field } => crate::render::hdr::ask_word(field, value),
@@ -1369,6 +1370,17 @@ mod tests {
         assert!(!text.contains("upscaler_mode = quality"), "the skipped setting is not written: {text}");
         *state() = None;
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn what_failed_in_one_mode_is_tried_again_in_another() {
+        use crate::render::dlss;
+        let all = opts("upscaler = dlss\nupscaler_mode = performance\nray_reconstruction = on\n");
+        for key in ["upscaler", "upscaler_mode", "ray_reconstruction"] {
+            dlss::note_rr_fallback(true, "the card is full (a test)");
+            tell(all.iter().find(|o| o.def.key == key).unwrap());
+            assert!(!dlss::rr_broken(), "{key}");
+        }
     }
 
     #[test]
