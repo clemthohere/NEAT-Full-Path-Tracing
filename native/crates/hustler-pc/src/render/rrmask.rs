@@ -52,7 +52,6 @@ const NO_TRANSPARENCY: u32 = 1 << 2;
 const CONTINUOUS_RR: u32 = 1 << 3;
 const USE_COLOR_FIREFLY: u32 = 1 << 4;
 const WRITE_MASK: u32 = 1 << 5;
-const DROPS: u32 = 1 << 8;
 
 /// The shader, verbatim from the old renderer's `mask_combine::SOURCE`
 /// (its `[RootSignature]` line is the root signature built in [`make`]).
@@ -357,7 +356,7 @@ pub(crate) struct Input<'a> {
 /// must be there (an absent slot is filled with another present one and
 /// zeroed by its flag, as the old pass does). The caller has the inputs in
 /// shader resource and `mask_out` in unordered access, and puts the mask
-/// in shader resource after; with `drops`, `color` is what the drops of rain did ([`super::drops`]). This leaves the list's heaps, root signature
+/// in shader resource after; this leaves the list's heaps, root signature
 /// and pipeline changed.
 pub(crate) fn record(
     list: &ID3D12GraphicsCommandList7,
@@ -365,7 +364,6 @@ pub(crate) fn record(
     reactive: Option<Input<'_>>,
     transparency: Option<Input<'_>>,
     color: Option<Input<'_>>,
-    drops: bool,
     mask_out: &ID3D12Resource,
     render: [u32; 2],
 ) -> Result<(), RecordError> {
@@ -419,7 +417,7 @@ pub(crate) fn record(
         flags |= NO_TRANSPARENCY;
     }
     if color.is_some() {
-        flags |= if drops { DROPS } else { USE_COLOR_FIREFLY };
+        flags |= USE_COLOR_FIREFLY;
     }
     let words: [u32; 9] = [
         render[0],

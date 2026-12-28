@@ -1,0 +1,1 @@
+evening | name=noshare truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
