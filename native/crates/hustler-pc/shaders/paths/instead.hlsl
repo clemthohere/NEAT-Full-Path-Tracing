@@ -313,6 +313,13 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     if (i >= 1024u || at + 512u > size || (world.Load(OFF_PATH + 392u) & 2u) == 0u) return;
     float3 place = asfloat(uint3(lampWord(at), lampWord(at + 4u), lampWord(at + 8u)));
     if (all(place == 0.0) || !all(isfinite(place))) return;
+    // Those that light nobody but people ("ALIKE" of trace.hlsl) go, and none of ours comes in their place.
+    if ((world.Load(OFF_PATH + 392u) & 16u) && (lampWord(at + 24u) & 0x20000u))
+    {
+        world.Store(OFF_NAME + i * 4u, 255u);
+        world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
+        return;
+    }
     world.InterlockedAdd(OFF_PATH + 508u, 1u);
     uint count = min(world.Load(76), 256u);
     float nearest = 3e38;

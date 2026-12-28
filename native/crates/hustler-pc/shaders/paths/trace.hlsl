@@ -32,11 +32,15 @@ cbuffer Settings : register(b0)
 #define THROUGH (tune & 0x1000000u)   // our light comes through hair and ears
 #define FINE (tune & 0x2000000u)      // the haze has a finer grid of light
 #define TINTED (tune & 0x4000000u)    // glass colours the light that comes through it, and bundles it
+// (Only with THROUGH.) A lamp shines on people as on all else: the title has lamps that light nobody but people, beside whatever is there, and some
+// that light all but them.
+#define ALIKE ((tune & 0x9000000u) == 0x9000000u)
 // What was tuned once and stays as it is, for every profile.
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
 #define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
+                              // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
@@ -712,6 +716,7 @@ float4 lampB(uint i) { return asfloat(world.Load4(readyAt(i) + 16u)); } // direc
 uint2 lampC(uint i) { return world.Load2(readyAt(i) + 32u); } // cone, type
 float2 lampR(uint i) { return asfloat(world.Load2(readyAt(i) + 40u)); } // size; strength of its gleam, below 0 if the title keeps it
 uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may shine, OFF_CLIP
+uint notFor(bool person) { return person ? (ALIKE ? 0u : 512u) : 1024u; } // of its bits the one that says it is not for them, or for them alone
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
@@ -1100,7 +1105,7 @@ void settings()
 {
     header();
     world.Store(380, asuint(cloudAt(0.0)));
-    world.Store(OFF_PATH + 392u, 15u);
+    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u));
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
     world.Store(OFF_PATH + 480u, world.Load(OFF_PATH + 456u));
     world.Store4(OFF_PATH + 440u, 0);

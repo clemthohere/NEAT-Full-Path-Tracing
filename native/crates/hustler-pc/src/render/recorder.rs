@@ -26,6 +26,7 @@ use windows::core::Interface;
 
 use super::tape::{self, Later, List, Tape};
 use super::bindings::EVERY_ENTRY;
+use super::edges;
 use super::ends::Ends;
 use super::engine::{self, Engine, Pipe, Roots, at, block};
 use super::fast::Map;
@@ -50,7 +51,7 @@ use super::space::{Space, Wants};
 use super::targets::Targets;
 use super::textures::{COMPUTE, Shape, Tex, Textures};
 use super::waits::{self, Wait};
-use super::views::{BLOCK, Blocks, Mapped, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
+use super::views::{BLOCK, Blocks, Mapped, NO_BYTES, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
 use crate::d3d::err;
 use crate::title::get;
 
@@ -708,6 +709,8 @@ pub(crate) struct Recorder {
     done: recorded::Done,
     world: u64,
     program: Option<(usize, Arc<Program>)>,
+    /// The draw being recorded lights people without the title's bright edges ([`edges`]).
+    plain: bool,
     /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
     runs: Map<(usize, [u64; 4]), (u32, u32)>,
     /// What programs are given by their tables, by plan and the tables' stamps, for this list ([`accesses`]). `None`: nobody knows.
@@ -837,6 +840,7 @@ impl Recorder {
             done: Default::default(),
             world: 0,
             program: None,
+            plain: false,
             runs: Map::default(),
             touches: Map::default(),
             copies: Map::default(),
@@ -1462,6 +1466,7 @@ impl Recorder {
                 return;
             }
             let (made, quad) = made;
+            self.plain = edges::left_out(self.hashes()[1]);
             self.mark_draw();
             let Some(work) = self.fixed_state(&list, made, work) else {
                 r.counts.left_out.fetch_add(1, Relaxed);
@@ -2736,6 +2741,15 @@ impl Recorder {
             // SAFETY: the caller's.
             unsafe { self.looks_up(n, i, std::ptr::from_ref(plan) as usize, every.then_some(plan.writes_any), [numbers, halves], &copies) };
         }
+        // (Unless it is something else that is shown there.)
+        if n == 0
+            && self.plain
+            && let Some(e) = edges::numbered(title_slot, numbers)
+            // SAFETY: the caller's.
+            && unsafe { self.cell(n, i, e) }.va != 0
+        {
+            copies.push((e, NO_BYTES));
+        }
         let special = every
             || if run != NONE {
                 !halves.is_empty() || numbers.iter().any(|&(_, e)| run + e < TITLE && r.views.is_short(r.views.of(run + e)))
@@ -2811,6 +2825,7 @@ impl Recorder {
             let mut shifts = 0u32;
             for v in &stage.raw_srvs {
                 let va = match roots.table_at(v.slot) {
+                    Some(_) if n == 0 && self.plain && edges::at(v.slot, v.entry) => 0,
                     Some(i) => self.bytes_of(n, i, v.entry),
                     None => 0,
                 };
@@ -2984,6 +2999,7 @@ impl Recorder {
                 && halves.binary_search(&(v.slot, v.entry)).is_err()
             {
                 return match roots.table_at(v.slot) {
+                    Some(_) if n == 0 && self.plain && edges::shown_by(v) => (NO_BYTES, 0),
                     Some(i) => {
                         let mut slot = self.slot_of(n, i, v.entry);
                         self.bring(slot);
@@ -2997,7 +3013,9 @@ impl Recorder {
                 };
             }
             let stamps = [0, 1, 2, 3].map(|i| self.tables[n][i].stamp);
-            let key = (std::ptr::from_ref(run) as usize, stamps);
+            // (An address is even: the bit is free.)
+            let plain = n == 0 && self.plain && run.views.iter().any(|(_, v)| edges::shown_by(v));
+            let key = (std::ptr::from_ref(run) as usize | usize::from(plain), stamps);
             if let Some(&known) = self.runs.get(&key) {
                 self.tally.runs_kept += 1;
                 return known;
@@ -3015,6 +3033,12 @@ impl Recorder {
             let mut shifts = 0;
             for (place, v) in &run.views {
                 let Some(i) = roots.table_at(v.slot) else { continue };
+                if plain && edges::shown_by(v) {
+                    if let Some(f) = from.get_mut(*place as usize) {
+                        *f = NO_BYTES;
+                    }
+                    continue;
+                }
                 let mut slot = self.slot_of(n, i, v.entry);
                 self.bring(slot);
                 if halves.binary_search(&(v.slot, v.entry)).is_ok() {

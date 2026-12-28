@@ -61,7 +61,7 @@ impl Size {
         let rise = glass + 256 + n * 20 + n / 8 + 8192 + 4096;
         let sea = rise + 16 + n / 4 + 16384;
         let shown = sea + 256 + n * 16 + CELLS_LIT * 20 + 16 + 8 * 16 * 8;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR }
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, end: shown + 96 + n * 8 + 16 + SPOTS * 260 + HINTS * NEAR + n * 4 }
     }
 }
 
@@ -199,14 +199,15 @@ pub(crate) fn try_out(value: &str) -> Result<(), String> {
 
 /// The parts of the light that a scene can switch off or set, to compare: how `set` calls them, their bits in [`words`]' last word, whether they
 /// are a share (0 to 1) and not on or off, and what they are for the player.
-const PARTS: [(&str, u32, bool, u32); 7] = [
+const PARTS: [(&str, u32, bool, u32); 8] = [
     ("path_signs", SIGNS, false, 1),
     ("path_glossy", 1 << 7, false, 1),
     ("path_shade", 0xff << 8, true, 255),
     ("path_narrow", 0xff << 16, true, 64),
-    ("path_through", 1 << 24, false, 1),
+    ("path_through", THROUGH, false, 1),
     ("path_fine", 1 << 25, false, 1),
     ("path_tinted", 1 << 26, false, 1),
+    ("path_alike", 1 << 27, false, 1),
 ];
 
 const fn usual_parts() -> u32 {
@@ -217,6 +218,9 @@ const fn usual_parts() -> u32 {
     }
     all
 }
+
+/// People as light falls on them, through them where they are thin, and through their hair (one of [`PARTS`]).
+const THROUGH: u32 = 1 << 24;
 
 static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
@@ -275,6 +279,11 @@ fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
 pub(crate) fn as_usual() {
     TRIED.store(usual_parts(), Relaxed);
     REFERRED.store(false, Relaxed);
+}
+
+/// Our light stands on people as it is, and nothing of the title's is laid over it ([`super::edges`]).
+pub(crate) fn people_as_lit() -> bool {
+    running() && TRIED.load(Relaxed) & THROUGH != 0
 }
 
 /// The bits of one of [`PARTS`] and what they become; none: there is no such part. (The reference has none.)
@@ -773,7 +782,7 @@ mod tests {
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
             let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
-            let end = near + 16384 * (32 + 24 * 12);
+            let end = near + 16384 * (32 + 24 * 12) + n * 4;
             assert_eq!([a.glass, a.rise, a.sea, a.shown, a.end], [glass, rise, water, shown, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }

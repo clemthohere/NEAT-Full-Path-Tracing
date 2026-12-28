@@ -55,7 +55,7 @@ pub(crate) const ARENA: u32 = 606_783;
 /// t252..t255 of every root signature.
 pub(crate) const SYSTEM: u32 = 606_784;
 /// Among them a buffer of nothing: [`NULL`] is a picture's, and the card finds an address in whatever is read as a buffer's bytes.
-const NO_BYTES: u32 = SYSTEM + 2;
+pub(crate) const NO_BYTES: u32 = SYSTEM + 2;
 /// What path traced light tells the engine's rays to its lamps (`shaders/replace/raw/taken_lamps.hlsli`), raw; behind it the same for writing. The
 /// buffer is there from the start, and full of nothing as long as the light is the engine's.
 pub(super) const TOLD: u32 = SYSTEM + 4;

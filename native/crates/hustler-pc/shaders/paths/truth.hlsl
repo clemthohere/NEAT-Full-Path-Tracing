@@ -14,7 +14,8 @@
 // What it still has in common with the normal way, and so can't show a fault of (docs/PC_RENDER.md, "The reference", has the same list):
 //  - the rays' scene: simpler than the picture, without grass (but "among"), hair and most of what is small; what is far away simpler still. Rays start a little
 //    before the surface ("startOf"), those behind the first at most 12 mm before it. What leans under its own surface by its normal map brings nothing.
-//  - what a surface is behind the first place: its colour by "albedo", even all around but for painted things, whose gloss is "varnish"'s. The rest has none.
+//  - what a surface is behind the first place: its colour by "albedo", its metal and gloss by "finished" or, where it is painted, by the numbers of "varnish". What
+//    neither knows is matte.
 //    Leaves let the sun through by the rule of "meet", and nothing else. Panes are solid from outside, and not there from inside.
 //  - how a lamp shines: the title's formulas for its middle ("lampLight", "shine", "inside"), what share of it bounces ("share"), and that nothing within 35 cm
 //    of it is in its way. A lamp's own glass, where it glows, is met besides.
@@ -115,15 +116,10 @@ float3 trueWay(Pixel s, float2 u)
     float3 h = facet(float3(dot(s.back, t), dot(s.back, b), s.nv), eachWay(s, s.alpha), u);
     return reflect(-s.back, t * h.x + b * h.y + s.n * h.z);
 }
-// What is left of the light on that way: of what facets hide from the light and from the eye together (Smith's rule for heights that go together, as "shine" has it
-// for lamps and as the table behind "whole" was made with) by what they hide from the eye, which the choice of the way has in it already. ("shadowing" takes the two
-// for independent. That is up to a tenth too dark on roughness 0.6 seen flat, a third on 1.)
-float smithLeft(float nl, float toLight, float nv, float toEye) { return nl * (nv + toEye) / max(nl * toEye + nv * toLight, 1e-6); }
-float trueLeft(Pixel s, float3 d) { return smithLeft(max(dot(d, s.n), 1e-4), stretch(s, s.alpha, d), s.nv, s.slant); }
 
 // ---------------------------------------------------------------------- ways
 // What the place a way has met sends on: evenly all around, and what is painted off its varnish or metal too, by the numbers "varnish" goes by.
-struct Made { float3 dull, f0; float alpha; bool shines; };
+struct Made { float3 dull, f0; float alpha; float3 more; bool shines; }; // "more": what rough metal loses between its facets ("glossWhole")
 float slope(float alpha, float c) { return sqrt(alpha * alpha * (1.0 - c * c) + c * c); }
 float3 fresnel(float3 f0, float c) { float x = 1.0 - saturate(c), x2 = x * x; return f0 + (1.0 - f0) * (x2 * x2 * x); }
 // Of light from "l" towards "v", without the cosine.
@@ -134,7 +130,7 @@ float3 sends(Made m, float3 n, float3 v, float3 l)
     if (!m.shines || !(nl > 0.0)) return f;
     float3 h = normalize(l + v);
     float nh = saturate(dot(n, h)), a2 = m.alpha * m.alpha, e = nh * nh * (a2 - 1.0) + 1.0;
-    return f + fresnel(m.f0, dot(v, h)) * (a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(nl * slope(m.alpha, nv) + nv * slope(m.alpha, nl), 1e-6));
+    return f + fresnel(m.f0, dot(v, h)) * m.more * (a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(nl * slope(m.alpha, nv) + nv * slope(m.alpha, nl), 1e-6));
 }
 // How far before a place the rays from there start: 12 mm, but no farther than half way to what is right before it ("cellsAim" has why).
 float clearOf(float3 p, float3 g)
@@ -197,16 +193,27 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         }
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
         uint what;
+        gAsks = true;
         float3 a = albedo(h, b == 0u && sharp ? 0.0015 + wide * h.t : 0.004 + 0.01 * h.t, what), v = -d;
         bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
-        Made m = { a, float3(0.0, 0.0, 0.0), 1.0, gVarnish };
+        gAsks = false;
+        bool made = gFinished && !gVarnish && !leaf;
+        light += through * glow(h, d);
+        Made m = { a, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), gVarnish || made };
         if (m.shines)
         {
             float metal = saturate(gFinish.x), rough = saturate(gFinish.y);
-            m.dull = a * (1.0 - metal); m.f0 = lerp(0.04, a, metal); m.alpha = max(rough * rough, 0.02);
+            if (!(b == 0u && sharp)) h.normal = rounded(h, d);
+            m.dull = a * (1.0 - metal);
+            if (made)
+            {
+                // (Seen from the side as much goes into the mirror as "meet" takes off.)
+                m.f0 = glossOf(a, metal); m.alpha = max(rough * rough, 0.004);
+                float3 even = glossWhole(m.f0, sqrt(m.alpha), max(dot(h.normal, v), 0.02), m.more);
+                m.dull *= 1.0 - max(even.x, max(even.y, even.z));
+            }
+            else { m.f0 = lerp(0.04, a, metal); m.alpha = max(rough * rough, 0.02); }
         }
-        light += through * glow(h, d);
-        if (m.shines && !(b == 0u && sharp)) h.normal = rounded(h, d);
         float3 n = h.normal, p = h.position, from = p + g * clearOf(p, g);
         // The sun, by any place of its disc; on the other side of a leaf through it.
         uint4 sun = world.Load4(48);
@@ -223,7 +230,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         float nv = max(dot(n, v), 1e-3), gloss = 0.0;
         if (m.shines)
         {
-            float f = lum(fresnel(m.f0, nv)), dull = lum(m.dull);
+            float f = lum(fresnel(m.f0, nv) * m.more), dull = lum(m.dull);
             gloss = dull > 1e-4 ? clamp(f / (f + dull), 0.1, 0.9) : 1.0;
         }
         if (gloss > 0.0 && rnd() < gloss)
@@ -234,7 +241,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             d = reflect(-v, face);
             float nl = dot(d, n), low = dot(d, g);
             if (!(nl > 0.0)) break;
-            through *= fresnel(m.f0, dot(v, face)) * (smithLeft(nl, slope(m.alpha, nl), nv, slope(m.alpha, nv)) / gloss);
+            through *= fresnel(m.f0, dot(v, face)) * m.more * (smithLeft(nl, slope(m.alpha, nl), nv, slope(m.alpha, nv)) / gloss);
             if (low < 0.01) d = normalize(d + g * (0.01 - low)); // (never into the thing itself, as in "aim")
         }
         else
@@ -373,7 +380,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         {
             d = trueWay(s, u); wide = MIRROR_PIXEL + 0.5 * mirrorSpread(s.rough);
             goes = dot(d, s.n) > 0.0 && dot(d, s.g) > -0.02;
-            weight = trueLeft(s, d);
+            weight = shadowing(s, d);
         }
         else if (kind == 2u)
         {
@@ -384,7 +391,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
         {
             d = trueWay(c, u); wide = MIRROR_PIXEL + 0.5 * mirrorSpread(c.rough);
             goes = dot(d, c.n) > 0.0;
-            weight = trueLeft(c, d);
+            weight = shadowing(c, d);
             float low = dot(d, s.g);
             if (low < 0.01) d = normalize(d + s.g * (0.01 - low));
         }

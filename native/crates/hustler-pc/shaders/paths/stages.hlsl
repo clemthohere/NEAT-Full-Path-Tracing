@@ -823,7 +823,9 @@ void settle(uint3 id : SV_DispatchThreadID)
     // A place that is known has a bound of its own on what one ray may bring:
     // a few times what usually comes. What that cuts is given back in "mix".
     // Until it is known how much that is nothing is cut, only counted.
-    float limit = top;
+    // (On people a dot shows most, where no other frames help: less is let through. With THROUGH no longer: it left their faces darker than what is
+    // around them, and "skin" takes the dots off.)
+    float limit = top, least = s.person && !THROUGH ? 0.4 : 1.0;
     if (here != NO_HINT)
     {
         float3 unused_;
@@ -873,8 +875,8 @@ void settle(uint3 id : SV_DispatchThreadID)
             if (met.share > 0.0) chance = mixed;
             float weight = part.x / max(chance, 1e-20), shiny = part.y / max(chance, 1e-20);
             if (!(part.x > 0.0)) continue;
-            float3 seen = bounded(came * weight, (s.person ? 0.4 * top : top) * wider + room);
-            if (all(isfinite(came * weight))) cut += max(came * weight - bounded(came * weight, (s.person ? 0.4 * limit : limit) * wider + room), 0.0);
+            float3 seen = bounded(came * weight, least * top * wider + room);
+            if (all(isfinite(came * weight))) cut += max(came * weight - bounded(came * weight, least * limit * wider + room), 0.0);
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
             gleam += bounded(came * shiny, 4.0 * (top * wider + room)); away += dist;
@@ -1305,7 +1307,7 @@ void look(uint3 id : SV_DispatchThreadID)
     float3 from = startOf(outer, p, facing_, back, z);
     float under = 0.02 + 0.0014 * z, deep = -1.0;
     uint stuff = world.Load(stuffAt(index));
-    bool person = outer.person, coat = (g.w >> 31) != 0u && !person;
+    bool person = outer.person || (THROUGH && isHair(stuff, gTick)), coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
     bool two = !person && !(coat && float((g.w >> 24) & 127u) / 127.0 < 0.55 && !(stuff & STUFF_VELVET)) && thinEnough(thinAt(index));
     uint open = 0u, rays = 0u;
@@ -1548,6 +1550,16 @@ void lampGives(uint i, float much, Pixel s, float3 r, bool two, Pixel c, float3 
     }
     float3 fell = e * soft * (INV_PI * spread(s, saturate(dot(s.n, l)), saturate(dot(normalize(l + s.back), s.back))));
     light += fell;
+    if (s.hair)
+    {
+        // Threads, no smooth skin: each has two bands of light, a white one and one of its own colour. The title gives what is called light here the
+        // hair's colour: that is taken out of the second. (The light that goes straight through: "flesh", people.hlsl.)
+        float band;
+        float3 all_ = e / max(cosine, 0.02), own = hairFront(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, saturate(lampR(i).x / max(away, 0.05)), band);
+        light += all_ * soft * own / s.dye;
+        gleam += all_ * sharp * band;
+        return;
+    }
     gleam += e * sharp * shine(i, s, r);
     if (two)
     {
@@ -1566,7 +1578,7 @@ void lampsLit(Pixel s, uint open, uint at, uint count, bool two, Pixel c, bool f
         {
             uint i = gsRecAt[k];
             float sure = i < gCount ? seenSure(gsRec[k]) : 0.0;
-            if (sure > 0.0 && !(lampClip(i) & (s.person ? 512u : 1024u))) lampGives(i, sure, s, r, two, c, rc, light, gleam, over);
+            if (sure > 0.0 && !(lampClip(i) & notFor(s.person))) lampGives(i, sure, s, r, two, c, rc, light, gleam, over);
         }
     }
     [loop] for (uint t = 0; t < count; t++)

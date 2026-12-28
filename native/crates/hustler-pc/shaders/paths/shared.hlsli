@@ -152,6 +152,9 @@ uint foundAt(uint i) { return OFF_RAYS + 64u + (RAYS + i) * 8u; }
 #define STUFF_CLOTH 0x10000u
 #define STUFF_PLANT 0xffffu
 uint stuffAt(uint index) { return OFF_STUFF + index * 4u; }
+// Somebody's hair: the way it runs in place of the threads', and a mark nothing else has. Its colour is in OFF_DYE.
+#define STUFF_HAIR 0x4000000u
+bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR && ((stuff >> 23) & 7u) == (tick & 7u); }
 // From where light comes, place by place (hints.hlsli): 16 bytes each (its key,
 // the tick it was last taught at, how much it knows, how open it is to the sky:
 // 8 bits, below them how many rays of this frame got there); for each of its 64 ways 8
@@ -248,7 +251,9 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 #define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
 uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }
 uint nearAt(uint hint) { return OFF_NEAR + hint * NEAR_BYTES; }
-#define OFF_END (OFF_NEAR + HINTS * NEAR_BYTES)
+// The colour of somebody's hair, 4 bytes: the roots of red, green and blue, and how rough it is ("matter").
+#define OFF_DYE (OFF_NEAR + HINTS * NEAR_BYTES)
+#define OFF_END (OFF_DYE + PIXELS * 4u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR) / log2(FOG_FAR / FOG_NEAR); }
 // 9216: 32 dwords, the title's lamps taken over; 9344 count and 64 marks of the

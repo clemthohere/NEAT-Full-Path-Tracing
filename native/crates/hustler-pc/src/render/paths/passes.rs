@@ -73,6 +73,7 @@ programs! {
     Look "look" None,
     Ask "ask" None,
     Mix "mix" None,
+    Flesh "flesh" None,
     EvenFind "evenFind" None,
     Even "even" None,
     Skin "skin" None,
@@ -463,10 +464,12 @@ impl<'a> Run<'a> {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
             }
             self.picture(Program::Choose);
-            (self.mark)("paths: look");
+            (self.mark)("paths: look, through people");
             if signs {
                 self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
             }
+            // (What comes through people is for "mix", and "look" has nothing to do with it.)
+            self.beside(Program::Flesh, [self.full[0], self.full[1], 1]);
             self.picture(Program::Look);
             // The haze has nothing to do with the picture: it runs beside the next one.
             (self.mark)("paths: haze and mix");

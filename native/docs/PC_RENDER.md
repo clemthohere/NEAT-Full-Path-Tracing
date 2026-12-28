@@ -991,7 +991,7 @@ came from, and a cache of light by place.
 - **The order of a frame** (`Run::light`, `paths/passes.rs`), what stands together running side by side: what is set and the lamps; the hints, the lamps near each
   place, the cells of the cache whose turn it is and where the picture's rays start; which ways the cells and the pixels look; then all rays in one go (what each meets, its
   colour, the heavy materials after the others, the sun behind leaves together with the few ways that go on); the cells and the pixels take what was found;
-  of ways and lamps some are chosen, then looked at; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
+  of ways and lamps some are chosen, then looked at, beside what comes through people from behind; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
   frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
 - **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
   compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
@@ -1033,6 +1033,17 @@ came from, and a cache of light by place.
   lampshades, thin cloth, frosted glass. The light from behind belongs to the surface's own light, by the engine's formula (`throughOf`), and is asked for by a ray
   of its own and at the lamps on the other side. Leaves and curtains had none before. Cloth of kind 19 goes by a rule with a colour of its own: `cloth`
   (`gather.hlsl`) notes it from the engine's gather, `throughCloth` goes by it.
+- **People** (`path_through` in a scene, `paths-people.txt`). The engine multiplies light and mirror on them by a drawn rim, so that they stand out: bright lines around faces
+  and arms, whatever light there is. While ours runs, its light pass finds noughts in the place of that rim (`edges.rs`: nothing is recompiled, and without path tracing all
+  is as it was). Its lamps that light nobody but people are left out too, and those that light all but them light them (`set path_alike off` for the engine's
+  way). Light on skin is given to the engine without the skin's colour and goes through its scattering with the rest. What comes through from behind is `flesh`
+  (`people.hlsl`), up to 14 m away: a ray of 16 mm straight in tells how thick the body of the rays' scene is there, and what falls on the other side, from the sun, from a
+  lamp and from all around, comes through by the profile of Christensen and Burley (2015) with the lengths Jensen and others measured (2001): red goes farthest, 3 mm leave
+  30, 6 and 0.4 hundredths. The sun is left to the engine where it calls the skin thin itself. Hair is told by the engine's kind of material (6), with the way its
+  strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
+  through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
+  the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
+  are in no structure for rays: the engine's measure of narrow places still counts on people for that reason.
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
@@ -1083,7 +1094,7 @@ came from, and a cache of light by place.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 427 MiB (937 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
+- **What it takes**: a buffer of 435 MiB (956 for the larger size), only while it is on. A driver that has never seen the programs needs half a minute for them; the
   game goes on with its own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 
 **The reference** (`shaders/paths/truth.hlsl`) is what the light is measured against: the same picture worked out without any short way, frame after frame,
@@ -1092,8 +1103,8 @@ player never meets it. It runs behind all of the normal way and writes over what
 `python native/tools/truth.py --folder FOLDER` says how far each picture is from its reference, in which tiles most, and paints it.
 
 - **What it leaves out** is what makes the normal way fast and can make it wrong: the light cache, the hints, what is taken over from other frames and pixels,
-  the bounds on what one ray may bring, all evening out, the title's measure of narrow places (`path_shade`, `path_narrow`), smooth mirrors taken for
-  flawless, and the shadowing of rough ones as `shadowing` has it.
+  the bounds on what one ray may bring, all evening out, the title's measure of narrow places (`path_shade`, `path_narrow`), and smooth mirrors taken for
+  flawless.
 - **What it asks**: for each way of the profile (one at `normal`) one all around, one that mirrors, one more off a varnish or water, one through what is thin;
   two lamps in front and two behind. A way goes on for up to 12 places, from the third on chance ends some and the others count for as much more. At each
   place it asks for the disc of the sun and for one lamp of all there are, and takes along what glows there. The sun and the lamps are only asked for and
@@ -1116,8 +1127,8 @@ What it shares with the normal way it can't show a fault of. That is:
 - **The rays' scene**: simpler than the picture, and simpler still far away; no grass (but what `among` makes of it, by the reference's own light), no hair,
   little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
   that a normal map leans under the surface itself bring nothing.
-- **What a surface is behind the first place**: its colour as `albedo` guesses it, the same all around. Only what is painted has gloss, by the numbers of
-  `varnish`, no smoother than a roughness of 0.14. Leaves let the sun through by the rule of `meet`, and nothing else lets light through. Panes are solid from
+- **What a surface is behind the first place**: its colour as `albedo` has it, its metal and gloss as `finished` has them, at every place of a way and as smooth as
+  they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves let the sun through by the rule of `meet`, and nothing else lets light through. Panes are solid from
   outside and not there from inside.
 - **The lamps**: the title's formulas for their middle (`lampLight`, `shine`, `inside`), what share of them bounces (`share`), and that nothing within 35 cm
   of a lamp is in its way. Its own glass is met besides where it glows. Shadows are those of `clearToLamp` and `seesLamp`.
