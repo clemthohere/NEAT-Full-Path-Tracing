@@ -281,7 +281,7 @@ int main(int argc, char** argv)
     auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + n + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
         for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
@@ -464,7 +464,7 @@ int main(int argc, char** argv)
         // (The lamps' light and the glitter by themselves, then "signs" behind both.)
         const bool parted = states.count("lampsGive") != 0;
         if (parted) one("lampsGive", gx, gy, 1);
-        one("cellsSettle", 64, TODO_MAX / 64 / 64, 1); one("settle", gx, gy, 1);
+        one("cellsSettle", 64, TODO_MAX / 64 / 64, 1); if (states.count("settleGleam")) one("settleGleam", gx, gy, 1); one("settle", gx, gy, 1);
         if (parted) one("glitterGive", gx, gy, 1);
         if (tune & 64 && !parted) one("signs", SPOTS / 64, 1, 1);
         one(apart ? "ways" : "choose", gx, gy, 1);
