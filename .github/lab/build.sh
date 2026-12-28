@@ -15,6 +15,6 @@ cmd //c make.bat
 cp lab.exe "$out/new/lab.exe"; cp warp/build/native/bin/x64/d3d10warp.dll "$out/new/"; cp agility/build/native/bin/x64/D3D12Core.dll agility/build/native/bin/x64/d3d12SDKLayers.dll "$out/new/D3D12/"
 dxc=$PWD/dxc/build/native/bin/x64/dxc.exe; out=$(cd "$out" && pwd); cd "$src"
 export dxc out
-sed -n "/@'/,/^'@/p" compile.ps1 | tr -d '\r' | awk -v want=" settings ready lent hints signs signsNear grid cellsFind cellsAim cellsSettle tally tallyMore starts aim shoot shade shadeHeavy leafSun goOn settle choose look ways mix evenFind even truth " 'NF >= 3 && index(want, " " $3 " ")' |
+sed -n "/@'/,/^'@/p" compile.ps1 | tr -d '\r' | awk -v want=" lampsGive glitterGive settings ready lent hints signs signsNear grid cellsFind cellsAim cellsSettle tally tallyMore starts aim shoot shade shadeHeavy leafSun goOn settle choose look ways mix evenFind even truth " 'NF >= 3 && index(want, " " $3 " ")' |
   xargs -P 4 -L 1 bash -c 'f=$0; e=$1; n=$2; shift 2; "$dxc" -T cs_6_6 -E "$e" -O3 -Ges -WX -HV 2021 "$@" -Fo "$(cygpath -w "$out/programs/$n.dxil")" "$f.hlsl" > /dev/null || { echo "FAILED $n"; exit 255; }'
 ls "$out/programs" | wc -l
