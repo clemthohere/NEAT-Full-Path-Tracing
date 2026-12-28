@@ -14,15 +14,18 @@
 //! Not all that was compiled in one process is there for a game afterwards: of 17 pairs of programs 4 were not, although Windows had their code, under
 //! another name. So a second process makes everything once more from our half, as a game does ([`Came::halves`]), which takes a fifth of the time at most.
 //!
+//! A driver's compiler may crash on a pipeline, or take memory over it without end. Then another process goes on ([`Runs`]), and that pipeline is left out
+//! ([`super::broken`], [`super::filling`]). A process that somebody started by hand, or the launcher, does as a game does here ([`compile_in_another`]).
+//!
 //! Whether something is missing takes two seconds to find out. So once nothing is, that is written down with all it depends on ([`Ready`]).
 use std::cell::Cell;
 use std::cmp::Reverse;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::ops::Deref;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,6 +34,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode};
 use windows::Win32::System::Memory::{
     CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, PAGE_READWRITE, UnmapViewOfFile,
 };
@@ -38,15 +42,17 @@ use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEM
 use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 
 use super::ahead::{OFTEN, Wanted, in_order, often};
+use super::broken::InHand;
 use super::compiled::{self, NAMELESS, Name};
 use super::desc::Pipeline;
 use super::driver::Place;
+use super::filling::{self, Memory};
 use super::finished::Finished;
 use super::ours::Ours;
 use super::pack::Pack;
 use super::paths::passes;
 use super::pipelines::{Missing, Pipelines};
-use super::start::{Places, folder, kept, known, own};
+use super::start::{Places, broken, folder, kept, known, own};
 use super::{card, created, driver, hlsl, ours, raw_shadows, trial};
 use crate::panels::waiting::{self, Wish};
 use crate::system::{gone, roomy};
@@ -77,6 +83,8 @@ const PART: u32 = 250;
 const PATIENCE: Duration = Duration::from_secs(12);
 /// How long the driver's own threads are waited for at the end.
 const BETTERED: Duration = Duration::from_secs(30);
+/// The same behind a pipeline that is made alone because it may be the one the driver crashes on.
+const CALM: Duration = Duration::from_secs(5);
 /// When so many could not be written, there is no room on the disk, and the rest would be compiled for nothing.
 const LOST: u64 = 64;
 
@@ -202,6 +210,10 @@ struct Sheet {
     /// The files the driver and Windows keep something of it in: so many bytes, a line for each.
     len: AtomicU32,
     text: [AtomicU8; 16 << 10],
+    /// So many pipelines were found that the driver's compiler crashes on, by all processes that had this sheet.
+    listed: AtomicU32,
+    /// What each thread compiles. The next process reads it when this one crashed.
+    hand: InHand,
 }
 
 impl Sheet {
@@ -413,17 +425,77 @@ struct Came {
     names: Vec<String>,
 }
 
-/// Has another process compile ([`compile_everything`]). `look` gets how far it is, again and again, and says whether to go on.
+/// The processes that compile, one after another: when one crashes, the next goes on, and how far they are counts for all of them together. From Darner by
+/// TrustNo1 (GPL-3.0-or-later), by way of Tequila 0.8.1.
+#[derive(Default)]
+struct Runs {
+    crashes: u32,
+    /// So many of them one after another that made nothing and found nothing out.
+    idle: u32,
+    listed: u32,
+    /// What those that crashed had made, and the same by what it costs.
+    made: u32,
+    done: u32,
+    shown: Far,
+}
+
+impl Runs {
+    /// With more crashes than this it is the driver or the PC, and not some pipelines.
+    const MOST: u32 = 30;
+    const IDLE: u32 = 3;
+
+    /// How far all of them are, when this one is so far. `over`: it has ended, and not because somebody wanted that.
+    fn far(&mut self, now: Far, over: bool) -> Far {
+        let Far { looked, missing, made, work, done } = now;
+        // (While another one looks for what is missing, it stays as it was.)
+        if self.crashes == 0 || missing > 0 || over && looked > 0 {
+            self.shown = Far { looked, missing: self.made + missing, made: self.made + made, work: self.done + work, done: self.done + done };
+        }
+        self.shown
+    }
+
+    /// One crashed that was so far; `listed` pipelines were found to be the cause by now. Whether to start another.
+    fn again(&mut self, now: Far, listed: u32) -> bool {
+        self.crashes += 1;
+        self.idle = if now.made > 0 || listed > self.listed { 0 } else { self.idle + 1 };
+        (self.listed, self.made, self.done) = (listed, self.made + now.made, self.done + now.done);
+        self.crashes < Self::MOST && self.idle < Self::IDLE
+    }
+}
+
+/// Whether a process that ended so crashed: Windows ended it for an error (0xc...). One that was ended from outside, or ended itself, has another code;
+/// a console that was closed and a session that ends have these three.
+fn crashed(ended: ExitStatus) -> bool {
+    const FROM_OUTSIDE: [u32; 3] = [0xc000_013a, 0xc000_0142, 0xc000_026b];
+    ended.code().is_some_and(|code| code as u32 >> 30 == 3 && !FROM_OUTSIDE.contains(&(code as u32)))
+}
+
+/// Has another process compile ([`compile_everything`]), and one more when that crashes ([`Runs`]). `look` gets how far it is, again and again, and says
+/// whether to go on.
 fn by_another(mut other: Command, look: &mut dyn FnMut(Far) -> bool) -> Result<Came, String> {
     let sheet = Shared::new()?;
     // SAFETY: a handle of this process that says no more than whether it still runs; one started from here on can have it.
     let own = Owned(unsafe { OpenProcess(PROCESS_SYNCHRONIZE, true, std::process::id()) }.map_err(|e| format!("a handle of this process: {e}"))?);
     other.env(SHARED, format!("{},{}", sheet.memory.number(), own.number())).creation_flags(BELOW_NORMAL_PRIORITY_CLASS.0);
-    let mut other = other.spawn().map_err(|e| format!("another process: {e}"))?;
+    let mut start = move || other.spawn().map_err(|e| format!("another process: {e}"));
+    let mut other = start()?;
     let ((mut heard, mut last), mut stopped) = ((Instant::now(), Far::default()), None::<Instant>);
+    let (mut runs, mut hung, mut gave_up) = (Runs::default(), false, false);
     let ended = loop {
         match other.try_wait() {
             Ok(None) => {}
+            Ok(Some(ended)) if stopped.is_none() && !hung && crashed(ended) => {
+                let far = sheet.far();
+                if !runs.again(far, sheet.listed.load(Acquire)) {
+                    gave_up = true;
+                    tracing::warn!("PC renderer: the process that compiles crashed {} times, now with {ended}; it is not started again", runs.crashes);
+                    break ended;
+                }
+                tracing::warn!("PC renderer: the process that compiles crashed ({ended}) when it had made {} of {}; another one goes on", far.made, far.missing);
+                sheet.is(Far::default());
+                (heard, last) = (Instant::now(), Far::default());
+                other = start()?;
+            }
             Ok(Some(ended)) => break ended,
             Err(e) => {
                 let _ = other.kill();
@@ -434,18 +506,18 @@ fn by_another(mut other: Command, look: &mut dyn FnMut(Far) -> bool) -> Result<C
         if far != last {
             (heard, last) = (Instant::now(), far);
         }
-        if !look(far) && stopped.is_none() {
+        if !look(runs.far(far, false)) && stopped.is_none() {
             sheet.stop.store(1, Release);
             stopped = Some(Instant::now());
         }
         // (Later on one pipeline alone may take a slow processor longer than that, and there is a window to say so.)
-        let hangs = far.missing == 0 && heard.elapsed() > SILENT;
-        if hangs || stopped.is_some_and(|since| since.elapsed() > PATIENCE) {
+        hung |= far.missing == 0 && heard.elapsed() > SILENT;
+        if hung || stopped.is_some_and(|since| since.elapsed() > PATIENCE) {
             let _ = other.kill();
         }
         std::thread::sleep(LOOK);
     };
-    let far = sheet.far();
+    let far = if gave_up { runs.shown } else { runs.far(sheet.far(), stopped.is_none()) };
     look(far);
     let names = sheet.names();
     let freed = driver::forget(&names);
@@ -523,16 +595,44 @@ impl ByGame {
     }
 }
 
+/// What a process does that only compiles and that no game started: it has another one do it, as a game does, and goes on when that crashes. Its lines on
+/// the standard output say how far that is, for the launcher. Nothing: a game started this one, or it is there for a [`trial`], so it compiles itself.
+pub fn compile_in_another(threads: usize) -> Option<Result<(), String>> {
+    if std::env::var_os(SHARED).is_some() || trial::is_asked() {
+        return None;
+    }
+    let mut last = Far::default();
+    let mut look = |far: Far| {
+        if far.missing > 0 && (far.made >= last.made + PART || (far.made == far.missing && far != last)) {
+            last = far;
+            // (Nobody may be there to read them any more.)
+            let _ = writeln!(std::io::stdout(), "PROGRESS {}/{} pipelines", far.made, far.missing);
+        }
+        true
+    };
+    let program = std::env::current_exe().map_err(|e| format!("this program: {e}"));
+    Some(program.and_then(|program| {
+        let mut other = Command::new(program);
+        other.env(COMPILES, threads.to_string());
+        by_another(other, &mut look).map(drop)
+    }))
+}
+
 /// Compiles everything that is missing. This is all such a process does; behind [`super::card`].
 pub fn compile_everything(places: &Places, threads: usize) -> Result<(), String> {
+    filling::watch(Memory::is_too_much);
+    // SAFETY: a plain call. (A crash of the driver's compiler is expected here, and whoever started this goes on from it: a window about it would keep this
+    // process from ending, and a report takes seconds and is written to the disk.)
+    unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     hlsl::keep_in(own(places));
     let (compiled, _, drawn) = kept(device, graphics, folder(places).as_deref());
     let compiled = compiled.ok_or("PC renderer: pipelines cannot be kept")?;
     let finished = finished(device, folder(places).as_deref());
+    let broken = broken(device, folder(places).as_deref());
     let pack = Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into));
     pack.read_ahead();
-    let pipelines = Pipelines::with(device, Arc::new(pack), 0, Some(compiled))?.finishing(finished);
+    let pipelines = Pipelines::with(device, Arc::new(pack), 0, Some(compiled))?.finishing(finished).without(broken);
     if let Some(over) = trial::asked(&pipelines, &drawn, &known(places), threads) {
         return over;
     }
@@ -561,18 +661,10 @@ struct Ended {
 }
 
 fn work(pipelines: Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Ours], threads: usize, game: Option<ByGame>) -> Result<(), String> {
-    let last = Cell::new(Far::default());
-    let Ended { said, whole, halves } = all(&pipelines, lists, drawn, ours, threads, &|far| match &game {
-        Some(game) => game.goes_on(far),
-        // Started by hand or by the launcher, which reads these lines. (Nobody may be there to read them any more.)
-        None => {
-            if far.missing > 0 && (far.made >= last.get().made + PART || (far.made == far.missing && far != last.get())) {
-                last.set(far);
-                let _ = writeln!(std::io::stdout(), "PROGRESS {}/{} pipelines", far.made, far.missing);
-            }
-            true
-        }
-    })?;
+    let hand = game.as_ref().map(|game| &game.sheet.hand);
+    let suspects = game.as_ref().map_or_else(HashMap::new, |game| after_a_crash(&pipelines, &game.sheet));
+    let look = |far| game.as_ref().is_none_or(|game| game.goes_on(far));
+    let Ended { said, whole, halves } = all(&pipelines, lists, drawn, ours, threads, hand, &suspects, &look)?;
     // (While they are open.)
     let files = driver::files();
     // Behind this all of it is on disk.
@@ -600,9 +692,36 @@ fn most_memory() -> usize {
     of.PeakPagefileUsage
 }
 
+/// What the process before this one left when it crashed: the pipeline it crashed on alone goes on the list, those it had in hand are to be made alone.
+fn after_a_crash(pipelines: &Pipelines, sheet: &Sheet) -> HashMap<Name, usize> {
+    let suspects = sheet.hand.left(&mut |name, of| {
+        tracing::warn!("PC renderer: the driver's compiler crashed on this again, or took too much memory, when it was made alone, so it is left out from now on: {name:032x} {of}");
+        if let Some(broken) = pipelines.broken() {
+            broken.add(name, of);
+        }
+        sheet.listed.fetch_add(1, Release);
+    });
+    if !suspects.is_empty() {
+        tracing::warn!("PC renderer: the process that compiled before crashed; {} that were in hand then are made first, one at a time:", suspects.len());
+        suspects.iter().for_each(|(name, &at)| tracing::warn!("PC renderer: was in hand: {name:032x} {}", sheet.hand.called(at)));
+    }
+    suspects
+}
+
 /// Compiles every pipeline the engine is known to create (`lists`: [`created`]; one that is not there is passed over) that is not kept on disk yet, and what
 /// of `ours` is not finished. It can be broken off at any time: what is written stays. `look` gets how far it is, again and again, and says whether to go on.
-fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Ours], threads: usize, look: &dyn Fn(Far) -> bool) -> Result<Ended, String> {
+/// `hand`: where it says what each thread compiles; `suspects`: what goes first, one at a time, with its places there ([`after_a_crash`]).
+#[allow(clippy::too_many_arguments)]
+fn all(
+    pipelines: &Pipelines,
+    lists: &[PathBuf],
+    drawn: Vec<Wanted>,
+    ours: &[Ours],
+    threads: usize,
+    hand: Option<&InHand>,
+    suspects: &HashMap<Name, usize>,
+    look: &dyn Fn(Far) -> bool,
+) -> Result<Ended, String> {
     let mut listed = Vec::new();
     for list in lists.iter().filter(|l| l.exists()) {
         match created::pipelines(list) {
@@ -617,10 +736,17 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Our
     let others = often(OFTEN, &listed, &drawn);
     let wanted = in_order(listed, [drawn, others].concat());
     let (failed, missing) = (Mutex::new(Vec::<String>::new()), Mutex::new(Vec::<(usize, Missing)>::new()));
+    let (suspected, never) = (Mutex::new(HashMap::<usize, usize>::new()), AtomicUsize::new(0));
     let mut looks = |n: usize| look(Far { looked: n as u32, ..Far::default() });
     let looked = each(wanted.len(), threads, &mut looks, &|i| match pipelines.missing(&wanted[i].1.0, wanted[i].1.1) {
-        Ok(Missing::Nothing) => {}
-        Ok(what) => lock(&missing).push((i, what)),
+        Ok((Missing::Nothing, _)) => {}
+        Ok((Missing::Never, _)) => drop(never.fetch_add(1, Relaxed)),
+        Ok((what, name)) => {
+            lock(&missing).push((i, what));
+            if let Some(&at) = suspects.get(&name) {
+                lock(&suspected).insert(i, at);
+            }
+        }
         Err(why) => lock(&failed).push(why),
     });
     // (With other programs in the place of some, those that stay away are wanted still. One that cannot be described has nothing that is kept; many of them
@@ -630,9 +756,20 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Our
     }
     let mut missing = missing.into_inner().unwrap_or_else(PoisonError::into_inner);
     missing.sort_unstable_by_key(|(i, _)| *i);
-    let there = wanted.len() - missing.len() - lock(&failed).len();
-    let turn = in_turn(&wanted, &missing, &|of| pipelines.work(of));
-    let ours = ours_in_turn(ours, &|name| pipelines.finished().is_some_and(|finished| finished.has(name)));
+    let (suspected, never) = (suspected.into_inner().unwrap_or_else(PoisonError::into_inner), never.into_inner());
+    let there = wanted.len() - missing.len() - lock(&failed).len() - never;
+    let mut turn = in_turn(&wanted, &missing, &|of| pipelines.work(of));
+    let mut ours = ours_in_turn(ours, &|name| pipelines.finished().is_some_and(|finished| finished.has(name)));
+    ours.retain(|one| !pipelines.broken().is_some_and(|broken| broken.has(one.name)));
+    // (In front of their row, where they are made alone.)
+    ours.sort_by_key(|one| !suspects.contains_key(&one.name));
+    turn.sort_by_key(|(i, _)| !suspected.contains_key(i));
+    let alone = [ours.iter().filter(|one| suspects.contains_key(&one.name)).count(), suspected.len()];
+    if let Some(hand) = hand.filter(|_| looked) {
+        // (Made after all, before the crash, or not wanted any more.)
+        let left = |at: &&usize| !suspected.values().any(|a| a == *at) && !ours.iter().any(|one| suspects.get(&one.name) == Some(*at));
+        suspects.values().filter(left).for_each(|&at| hand.ends(at));
+    }
     let total = ours.len() + turn.len();
     let halves = pipelines.finishes() && missing.iter().any(|(_, what)| *what == Missing::Whole);
     // (What the next process does of it is work, too.)
@@ -644,11 +781,12 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Our
         let (done, took, minutes, failed) = (done.load(Relaxed), took.load(Relaxed), began.elapsed().as_secs_f64() / 60.0, lock(&failed));
         format!(
             "{made} of {} compiled in {minutes:.1} minutes, {:.0} % of the work ({done} ms expected, {took} on {threads} threads), {there} of {} were \
-             there, {} cannot be; {} are programs of ours; {}{}",
+             there, {} cannot be{}; {} are programs of ours; {}{}",
             total,
             f64::from(done) / f64::from(work.max(1)) * 100.0,
             wanted.len(),
             failed.len(),
+            if never > 0 { format!(", {never} the driver's compiler crashes on") } else { String::new() },
             ours.len(),
             pipelines.kept(),
             failed.first().map_or(String::new(), |f| format!("; the first that cannot be: {f}"))
@@ -665,28 +803,53 @@ fn all(pipelines: &Pipelines, lists: &[PathBuf], drawn: Vec<Wanted>, ours: &[Our
         look(far) && pipelines.not_kept() < LOST
     };
     let longest = Mutex::new((0, ""));
-    // (Ours go first: the longest of all are among them.)
-    let whole = looked
-        && each_of(&[(ours.len(), passes::AT_ONCE), (turn.len(), usize::MAX)], threads, &mut looks, &|k| {
-            let began = Instant::now();
-            let (came, work) = if let Some(one) = ours.get(k) {
-                let came = (one.make)().map_err(|why| format!("{}: {why}", one.what));
-                if let (Ok(()), Some(finished)) = (&came, pipelines.finished()) {
-                    finished.add(one.name);
-                }
-                let mut longest = lock(&longest);
-                *longest = (*longest).max((began.elapsed().as_millis() as u32, &one.what));
-                (came, one.work)
-            } else {
-                let (i, work) = turn[k - ours.len()];
-                let (_, (of, quad)) = &wanted[i];
-                (pipelines.keep(of, *quad).map(drop), work)
-            };
-            if let Err(why) = came {
-                lock(&failed).push(why);
+    // Tells where the next process can read it what is made now, before the driver gets it.
+    let begins = |suspect: Option<usize>, place: &mut Option<usize>, name: Name, of: &dyn std::fmt::Display| {
+        if let Some(hand) = hand {
+            suspect.inspect(|&at| hand.alone(at));
+            *place = suspect.or_else(|| hand.begins(name, of));
+        }
+    };
+    let make = |k: usize| {
+        let (began, mut place) = (Instant::now(), None);
+        let suspect = match ours.get(k) {
+            Some(one) => suspects.get(&one.name).copied(),
+            None => suspected.get(&turn[k - ours.len()].0).copied(),
+        };
+        let (came, work) = if let Some(one) = ours.get(k) {
+            begins(suspect, &mut place, one.name, &one.what);
+            let came = (one.make)().map_err(|why| format!("{}: {why}", one.what));
+            if let (Ok(()), Some(finished)) = (&came, pipelines.finished()) {
+                finished.add(one.name);
             }
-            took.fetch_add(began.elapsed().as_millis() as u32, Relaxed);
-            done.fetch_add(work, Relaxed);
+            let mut longest = lock(&longest);
+            *longest = (*longest).max((began.elapsed().as_millis() as u32, &one.what));
+            (came, one.work)
+        } else {
+            let (i, work) = turn[k - ours.len()];
+            let (_, (of, quad)) = &wanted[i];
+            (pipelines.keep_told(of, *quad, &mut |name, of| begins(suspect, &mut place, name, of)).map(drop), work)
+        };
+        if let Err(why) = came {
+            lock(&failed).push(why);
+        }
+        took.fetch_add(began.elapsed().as_millis() as u32, Relaxed);
+        if suspect.is_some() {
+            // (The driver's own threads may be the ones that crash on it.)
+            let since = Instant::now();
+            driver::quiet(&mut |_| since.elapsed() < CALM);
+        }
+        if let Some((hand, at)) = hand.zip(place) {
+            hand.ends(at);
+        }
+        done.fetch_add(work, Relaxed);
+    };
+    // (Suspects first. Then ours: the longest of all are among them.)
+    let [first, behind] = alone;
+    let whole = looked
+        && each_of(&[(first, 1), (behind, 1)], 1, &mut looks, &|k| make(if k < first { k } else { ours.len() + k - first }))
+        && each_of(&[(ours.len() - first, passes::AT_ONCE), (turn.len() - behind, usize::MAX)], threads, &mut |made| looks(first + behind + made), &|k| {
+            make(if k < ours.len() - first { first + k } else { behind + first + k })
         });
     let (ms, what) = *lock(&longest);
     if ms > 0 {

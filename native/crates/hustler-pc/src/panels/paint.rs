@@ -94,6 +94,10 @@ impl Canvas {
     }
 
     fn words(&mut self, from: [f32; 2], to: [f32; 2], text: &str, height: f32, how: &How) {
+        // (Windows may look at the first letter whatever length it is told, and a row of none has no address.)
+        if text.is_empty() {
+            return;
+        }
         let font = self.font((height.round() as i32).max(1), how.bold);
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut room = RECT { left: from[0].round() as i32, top: from[1].round() as i32, right: to[0].round() as i32, bottom: to[1].round() as i32 };
