@@ -132,7 +132,9 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
             tracing::warn!("settings: {at}: nobody knows `{}`", e.key);
             continue;
         };
-        match choice(o.def, e.value) {
+        // (There was a preset for Series S too. The game always runs as Series X, so the name now is that one's; what it set stands in the file, and stays.)
+        let was_small = e.key == "graphics_preset" && e.value.eq_ignore_ascii_case("series-s");
+        match choice(o.def, if was_small { "series-x" } else { e.value }) {
             // (The size of the picture is given at the start of the program.)
             Some(pick) if o.def.at_launch() => {
                 if pick.is_some() {
@@ -268,7 +270,6 @@ fn tell(o: &Opt) {
         Target::GraphicsPreset => match value {
             Some(1.0) => apply_preset("ps5-pro"),
             Some(2.0) => apply_preset("series-x"),
-            Some(3.0) => apply_preset("series-s"),
             _ => {}
         },
         _ => {}
@@ -277,7 +278,7 @@ fn tell(o: &Opt) {
 
 // ---- Console graphics presets -----------------------------------------------------------------------------------------------------------
 //
-// Ported from LarpSandwich_Native's built-in "PS5 Pro", "Series X" and "Series S" presets
+// Ported from LarpSandwich_Native's built-in "PS5 Pro" and "Series X" presets
 // (launcher/LarpSandwich-Launcher.ps1, $GfxPresets). Their launcher fields map to the engine settings the
 // launcher itself writes into settings.ini (Sync-TitleSettingsIni), which is the mapping used below:
 //   GfxBvh -> bvh_quality, GfxDecals -> decal_quality, GfxDirShadows -> directional_shadow_quality,
@@ -293,28 +294,24 @@ fn tell(o: &Opt) {
 //   GfxWaterWaves -> water_surface_wave_sim_quality.
 // UpscalerScale maps through their Convert-LauncherScaleToIni to upscaler_mode (quality -> quality,
 // balanced -> balanced). DlssPreset has no equivalent here: there is no DLSS-model setting (render::dlss
-// hints the split-default K/M/L models; LARP_DLSS_PRESET is read only by larp-gpu's dlss), and all three
-// presets carry "default" (auto) anyway, so it is skipped and named in the applied line. Console maps to
-// the engine's start-time model only: PS5 Pro rides on Console = "series-x" in Sandwich too, so it is a
-// settings bundle on Series X, not a third model; a preset whose console differs from this run's
-// LARP_CONSOLE (see start::game) logs that the model changes at the next start. Env is empty in all
-// three presets, so no environment entries are applied. Their PresetIniOff / GfxPresetIniKeys sweep is
+// hints the split-default K/M/L models; LARP_DLSS_PRESET is read only by larp-gpu's dlss), and both
+// presets carry "default" (auto) anyway, so it is skipped and named in the applied line. Console is
+// "series-x" in both, which is what the game runs as. (Theirs for Series S is left out for that.) Env is
+// empty in both presets, so no environment entries are applied. Their PresetIniOff / GfxPresetIniKeys sweep is
 // kept (INI_SWEEP below: keys a preset does not name go back to default, vrs_enabled off), so a preset
 // taken after another does not leave the other's ini tweaks standing; their PresetFreeKeys
 // (rt_dynamic_shadows, motion_blur, manual_mip_bias, depth_of_field, vignette) are never touched.
 
-/// One ported preset: its menu name, the console it was made for, and the settings it sets, ours first
+/// One ported preset: its menu name and the settings it sets, ours first
 /// (the Gfx rows and UpscalerScale), then its Ini keys.
 struct PresetDef {
     name: &'static str,
-    console: &'static str,
     sets: &'static [(&'static str, &'static str)],
 }
 
 /// Feroz's PS5 Pro V2 preset, on the Series X console.
 const PS5_PRO: PresetDef = PresetDef {
     name: "ps5-pro",
-    console: "series-x",
     sets: &[
         ("bvh_quality", "ultra"),
         ("decal_quality", "default"),
@@ -366,7 +363,6 @@ const PS5_PRO: PresetDef = PresetDef {
 /// The game's own Series X settings: every Gfx row at default, DLSS Quality.
 const SERIES_X: PresetDef = PresetDef {
     name: "series-x",
-    console: "series-x",
     sets: &[
         ("bvh_quality", "default"),
         ("decal_quality", "default"),
@@ -400,44 +396,7 @@ const SERIES_X: PresetDef = PresetDef {
     ],
 };
 
-/// The game's own Series S settings: every Gfx row at default, DLSS Balanced.
-const SERIES_S: PresetDef = PresetDef {
-    name: "series-s",
-    console: "series-s",
-    sets: &[
-        ("bvh_quality", "default"),
-        ("decal_quality", "default"),
-        ("directional_shadow_quality", "default"),
-        ("global_illumination_quality", "default"),
-        ("grass_lod", "default"),
-        ("shadow_grass_shadows", "default"),
-        ("imposter_quality", "default"),
-        ("lighting_quality", "default"),
-        ("local_shadow_quality", "default"),
-        ("lod_scale", "default"),
-        ("mirror_quality", "default"),
-        ("particle_quality", "default"),
-        ("shadow_particle_shadows", "default"),
-        ("pom_quality", "default"),
-        ("reflection_quality", "default"),
-        ("rt_directional_shadows", "default"),
-        ("rt_local_shadows", "default"),
-        ("rt_lod_light_shadows", "default"),
-        ("shadow_soft_shadows", "default"),
-        ("subsurface_scatter_quality", "default"),
-        ("tessellation", "default"),
-        ("texture_streaming_quality", "default"),
-        ("tree_quality", "default"),
-        ("tree_tessellation_enabled", "off"),
-        ("volumetrics_quality", "default"),
-        ("water_quality", "default"),
-        ("water_tessellation_quality", "default"),
-        ("water_surface_wave_sim_quality", "default"),
-        ("upscaler_mode", "balanced"),
-    ],
-};
-
-const PRESETS: &[PresetDef] = &[PS5_PRO, SERIES_X, SERIES_S];
+const PRESETS: &[PresetDef] = &[PS5_PRO, SERIES_X];
 
 /// The ini keys a preset change rewrites even where the preset does not name them (their
 /// $GfxPresetIniKeys): the preset's value where it has one, else default; vrs_enabled off ($PresetIniOff).
@@ -465,8 +424,8 @@ fn preset_sets(name: &str) -> Option<Vec<(&'static str, &'static str)>> {
     Some(sets)
 }
 
-/// Writes one ini-only key into the settings file, as a stray the title still reads. None of the three
-/// presets needs it today (every ini key they name is a SETTINGS entry here); it is the path for one
+/// Writes one ini-only key into the settings file, as a stray the title still reads. No preset
+/// needs it today (every ini key they name is a SETTINGS entry here); it is the path for one
 /// that is not.
 fn keep_stray(path: &Path, key: &str, value: &str) -> Result<(), String> {
     let before = read(path).map_err(|e| format!("it is not kept: {e}"))?;
@@ -481,28 +440,9 @@ fn keep_stray(path: &Path, key: &str, value: &str) -> Result<(), String> {
 /// Called from [`tell`] when the preset is chosen; at load the settings the preset applied already
 /// stand in the file, so there is nothing to apply again.
 fn apply_preset(name: &str) {
-    let Some(preset) = PRESETS.iter().find(|p| p.name == name) else { return };
     if state().as_ref().is_none() {
         tracing::info!("settings: graphics_preset = {name}: the settings it applied stand in the file");
         return;
-    }
-    // (The console model is settled at start, in start::game: only series-s is the small one.)
-    let current = match std::env::var("LARP_CONSOLE") {
-        Ok(which) if which.trim().eq_ignore_ascii_case("series-s") => "series-s",
-        _ => "series-x",
-    };
-    if preset.console != current {
-        if preset.console == "series-s" {
-            tracing::info!(
-                "settings: graphics_preset = {name}: the Series S settings apply now, but this run is Series X; \
-                 the Series S console takes effect at the next start (LARP_CONSOLE=series-s: play.ps1 -Series s, or the environment)"
-            );
-        } else {
-            tracing::info!(
-                "settings: graphics_preset = {name}: the Series X settings apply now, but this run is Series S; \
-                 the Series X console takes effect at the next start (no LARP_CONSOLE=series-s: play.ps1, or the environment)"
-            );
-        }
     }
     let path = state().as_ref().map(|s| s.path.clone()).unwrap_or_default();
     let (mut applied, mut strays, mut skipped) = (0usize, 0usize, Vec::new());
@@ -1288,7 +1228,7 @@ mod tests {
 
     #[test]
     fn graphics_preset_bundles_name_only_known_choices() {
-        for name in ["ps5-pro", "series-x", "series-s"] {
+        for name in ["ps5-pro", "series-x"] {
             let sets = preset_sets(name).unwrap();
             for (key, text) in &sets {
                 let def = SETTINGS.iter().find(|d| d.key == *key).unwrap_or_else(|| panic!("{name}: {key}"));
@@ -1309,8 +1249,10 @@ mod tests {
         assert_eq!(get("ps5-pro", "vrs_enabled").as_deref(), Some("off"), "the sweep turns it off");
         assert_eq!(get("series-x", "global_illumination_quality").as_deref(), Some("default"));
         assert_eq!(get("series-x", "upscaler_mode").as_deref(), Some("quality"));
-        assert_eq!(get("series-s", "upscaler_mode").as_deref(), Some("balanced"));
-        assert_eq!(get("series-s", "tree_tessellation_enabled").as_deref(), Some("off"));
+        // A file from when there was one for Series S has the other's name, and what it set.
+        let small = opts("graphics_preset = series-s\nupscaler_mode = balanced\n");
+        let of = |key: &str| small.iter().find(|o| o.def.key == key).unwrap().value();
+        assert_eq!((of("graphics_preset"), of("upscaler_mode")), (Some(2.0), meant(setting("upscaler_mode"), "balanced")));
         // (A normal menu choice: not idle, so `shown` lists it.)
         assert!(!idle(setting("graphics_preset")));
     }
