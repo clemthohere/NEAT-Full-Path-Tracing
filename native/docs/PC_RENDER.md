@@ -617,7 +617,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     waited 35 to 43 seconds for path traced light behind a step that had just compiled all of it, and 3 seconds in the start after that. The step itself had thrown
     it away: these programs lie in the driver's own file and not in Windows', and that was deleted at the end (below). 30 of 37 were not there for the second process
     either. So with more than 2000 of the engine's to compile (`MANY`) these are left to a process of their own: the engine's, their other halves, these, and these
-    from disk, and nothing is deleted once they are made. "Compile Pipelines" does the same. In play the log names each that takes longer than a second.
+    from disk, and nothing is deleted once they are made. "Compile Pipelines" does the same. In play the log names each that takes
+    longer than five seconds (reading the largest four at once takes up to three).
     Compiled is what this card runs: the shading by the card's own order or by the compute programs, not both, and what tells the log what light meets
     (`LARP_PATH_ASK`) only where that or a scene is set.
   * After a change of the pack nearly every pipeline is another one. Once all that is wanted is known, what is kept besides gives its room back

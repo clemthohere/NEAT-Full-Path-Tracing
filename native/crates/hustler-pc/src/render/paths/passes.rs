@@ -321,7 +321,7 @@ pub(super) fn prepare(device: &ID3D12Device, size: Size) {
 }
 
 /// One that takes the driver so long is compiled.
-const LONG: Duration = Duration::from_secs(1);
+const LONG: Duration = Duration::from_secs(5);
 
 /// How many of them are made at a time: the game wants most of the processor. (Before play as well: what memory the driver takes for more is not known.)
 pub(in crate::render) const AT_ONCE: usize = 4;
