@@ -1192,10 +1192,11 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             else
             {
                 Lobe lobe_ = lobeOf(by);
-                float dense = 0.0;
+                float there = 0.0; // how likely the ways to spots were to go there, all of them
                 [branch] if (shown > 0.0)
                 {
-                    float mirrors_ = (1.0 - shown) * lobeChance(lobe_, d), all1 = mirrors_ + shownMet(s.from, d, which, dense);
+                    there = shownMet(s.from, d, which);
+                    float mirrors_ = (1.0 - shown) * lobeChance(lobe_, d), all1 = mirrors_ + there;
                     if (all1 > 0.0) { own = saturate(mirrors_ / all1); its_ = own / (1.0 - shown); }
                     [branch] if (which < TILE_SHOWN)
                     {
@@ -1221,10 +1222,19 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                     uint way_ = packNormal(d);
                     shared_.x |= ((way_ >> 4) & 4095u) | (way_ >> 20) << 12;
                     shared_.y = all(isfinite(light_)) ? pack9(light_ * gCam.exposure) : 0u;
-                    shared_.z = f32tof16(min(dist, 60000.0)) | (which < TILE_SHOWN ? uint(clamp((log2(max(dense, 1e-3)) + 4.0) * 1900.0, 0.0, 65535.0)) << 16 : 0u);
-                    if (which < TILE_SHOWN) shared_.w |= shownWhich(gsShown[which]) << 16 | GLITTER_SPOT;
-                    // (Whether what it met is that spot, or one the tile did not ask for: "glints".)
-                    if (its != NO_SPOT && (which == TILE_SHOWN || shownWhich(gsShown[which]) == shownWhich(its))) shared_.w |= shownWhich(its) << 16 | GLITTER_MET;
+                    // It is known by the spot that it met, if the tile asks for that, and else by the one that ways there were for the most likely. (Always by the latter,
+                    // what stands before each other changed its name as often as the tile asked for the one more than for the other: "glints" kept the light of a name for
+                    // the frames in which the ways brought it as nobody's. The red hand of a signal, whose face and sides are three spots, was twice as bright in wet ground.)
+                    uint of_ = its == NO_SPOT ? TILE_SHOWN : shownPlace(its);
+                    bool met_ = of_ < TILE_SHOWN || (its != NO_SPOT && which == TILE_SHOWN);
+                    if (of_ == TILE_SHOWN) of_ = which;
+                    shared_.z = f32tof16(min(dist, 60000.0));
+                    if (there > 0.0 && of_ < TILE_SHOWN)
+                    {
+                        shared_.z |= uint(clamp((log2(there / shownChance(gsShown[of_])) + 4.0) * 1900.0, 0.0, 65535.0)) << 16;
+                        shared_.w |= shownWhich(gsShown[of_]) << 16 | GLITTER_SPOT;
+                    }
+                    if (met_) shared_.w |= shownWhich(its) << 16 | GLITTER_MET;
                 }
             }
         }
