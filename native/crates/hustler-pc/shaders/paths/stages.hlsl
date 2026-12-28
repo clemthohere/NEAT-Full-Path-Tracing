@@ -1475,7 +1475,7 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
     if (!(stand > 0.0) || !isfinite(stand)) return 0u;
     light = had * stand;
     [unroll] for (i = 0; i < SHARED; i++) others |= uint(saturate(theirs[i] / max(whole_, 1e-6)) * 255.0 + 0.5) << (8u * i);
-    return CHOICE_WAY | (from >= 0 || !sure ? CHOICE_LOOK : 0u) | (from < 0 ? CHOICE_LOST : 0u);
+    return CHOICE_WAY | (gTick == 0u ? CHOICE_LOOK : 0u) | (from < 0 ? CHOICE_LOST : 0u);
 }
 // Lamps whose own bulb this tile shows: the title goes on lighting it with those.
 groupshared uint gsNear[8], gsNearN, gsFit;
