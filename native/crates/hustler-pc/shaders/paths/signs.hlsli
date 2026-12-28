@@ -335,6 +335,20 @@ float lobeMet(uint hint, float3 from, Lobe b, float3 d, out float own, out float
     spare += one * (1.0 - own) * sum / share;
     return mirrors_ / all_;
 }
+// What such a way may bring on top of the bound when it met a spot that its hint does not keep for mirrors, or that no way needs to be sent to: as much as stands
+// of that spot in the mirror. (The blades of a lawn each mirror another way, a hint keeps what stands in one of them, and the gleam of a neon tube in all others was
+// cut to a thirtieth.) What it met lies at "p", with that normal.
+float lobeFound(float3 p, float3 n, float3 from, Lobe b)
+{
+    uint which = spotOf(p, n, false);
+    if (which == NO_SPOT) return 0.0;
+    Spot s = spotFrom(which, from);
+    if (!s.there) return 0.0;
+    float3 v; float gives;
+    lobeWeight(s, s.worth, b, v, gives);
+    if (dot(v, v) <= SPOT_OUT) gives = sqrt(s.worth); // (right at it)
+    return isfinite(gives) ? SPOT_BOUND * gives * gLevel / max(gCam.exposure, 1e-20) : 0.0;
+}
 #endif
 // What one way to a spot found, for the hint it went by: by how bright the spot is, in 1024 parts, no more than 16 times that. (A whole wall may
 // ask one hint, and the sum has to hold.)

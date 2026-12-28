@@ -673,6 +673,17 @@ void bare(uint4 head, Hit h, float3 colour)
         world.Store(at + 60u, its.x | its.y << 8 | its.z << 16);
         return;
     }
+    if (ruleOf(number & 511u) == 0u)
+    {
+        // (Nobody knows how these find their colour: where on its picture that is and what the picture has there, what its corners say, and its own rows.)
+        ByteAddressBuffer corner = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)];
+        Uv its = coordinates(12u);
+        uint4 there = uint4(round(saturate(tap(picture, its, 0.0)) * 255.0));
+        world.Store4(at + 16u, uint4(f32tof16(its.at.x) | f32tof16(its.at.y) << 16, worn.x ? rawWord(worn, mine + 52u) : 0xfffffffeu, corner.Load(vertexAt(4u).x), corner.Load(vertexAt(48u).x)));
+        world.Store(at + 32u, there.x | there.y << 8 | there.z << 16 | there.w << 24);
+        world.Store4(at + 48u, uint4(rawWord(gLists.zw, said + 56u), worn.x ? rawWord(worn, mine) : 0u, kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8 | 65536u, 0u));
+        return;
+    }
     // (Of people's cloths, which the record itself says: the picture of which is where, and which parts go by it.)
     uint2 cloths = noted(OFF_WORN + 8u);
     uint cloth = recordWord(h.record, 56);

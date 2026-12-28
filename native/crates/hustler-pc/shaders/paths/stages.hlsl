@@ -949,14 +949,14 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
         // Some of a mirror's went to what glows too.
         float its_ = 1.0, own = 1.0, spare_ = 0.0;
-        if (SIGNS && hinted && (kind == 3u || (kind == 1u && !s.person)))
+        if (SIGNS && (kind == 3u || (kind == 1u && !s.person)))
         {
             uint which = NO_SPOT;
             Pixel by = o.m;
             if (kind == 3u) by = c;
             // (Next to each other all ways of a smooth one find the lamp that stands in it: it is as bright there as it is.)
             if (!dull_(by)) { if (found.y & OF_PICTURE) spare_ = lum(came); }
-            else
+            else if (hinted)
             {
                 if (shownAny(hinted >> 18)) its_ = lobeMet(hinted >> 18, s.from, lobeOf(by), d, own, spare_, which);
                 if (which != NO_SPOT)
@@ -966,6 +966,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 }
                 else if (taught != NO_HINT && dist < 5000.0) spotMissed(hinted >> 18, true, (found.y & OF_PICTURE) != 0u, s.from + d * dist, endFace(found.y >> 16), came);
             }
+            [branch] if (!(found.y & OF_PICTURE) && dist < 5000.0 && lum(came) * its_ > 4.0 * (top + room + spare_)) spare_ = max(spare_, lobeFound(s.from + d * dist, endFace(found.y >> 16), s.from, lobeOf(by)));
         }
         if (SIGNS && hinted && taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE) && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, false, false, s.from + d * dist, endFace(found.y >> 16), came);
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, own));

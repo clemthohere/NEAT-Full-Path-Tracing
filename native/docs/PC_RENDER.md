@@ -1181,6 +1181,8 @@ came from, and a cache of light by place.
   without a bound, a fifth to a fortieth of the noise.
   *A lamp's glass and its highlight* are the same light, and a wet road under a street lamp had both. In a dull mirror the glass counts only by what the highlight
   lacks (`highlightHas`): nothing near by, all of it past the lamp's reach or beside its cone. The reference has it so as well.
+  A lawn mirrors in each blade another way, and a hint keeps what stands in the mirror of one of them: what a way met that is a spot the hint does not keep may be as
+  bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.
@@ -1251,6 +1253,9 @@ came from, and a cache of light by place.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
+- **By day a room does not believe a cell that is as bright as outdoors** (`asTheDay`): cells in a window's frame or on a door's sill lie half in here and half out there,
+  where there is a thousand times as much light. A bath by day had 1.7 times the light of the reference, and what its tiles mirrored was twice too light. Where a cell
+  says more than a hundredth of the sun and 16 times what is usual in the picture, the way asks the sun and the lamps itself and goes on, as it does in corners.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").

@@ -497,6 +497,16 @@ void told(float3 light, uint from, float3 at, Lit had)
 static bool gSpotless = false; // what glows and is known as a spot has ways of its own to the haze ("mist"): it does not count here
 uint spotHit(Hit h);
 #endif
+// By day a room has what light comes in, and out there is a thousand times as much. A cell in a window's frame or on a door's sill lies half in here and half out
+// there: with a tenth of the day in it the frame gave a bath nearly twice the light there was. What is as bright as the day in a picture that is not is no cell's
+// to say: the way looks itself for the sun and goes on, as it does in corners. (Outdoors nothing is so far from what is usual there, and at night no light is.)
+#define CELL_BRIGHT 16.0 // times what is usual in the picture
+#define CELL_DAY 0.01    // of what the sun gives
+bool asTheDay(float3 light)
+{
+    float sun = world.Load(60) ? lum(asfloat(world.Load3(64))) : 0.0;
+    return sun > 5000.0 && lum(light) > max(CELL_DAY * sun, CELL_BRIGHT * PI * gLevel / max(gCam.exposure, 1e-20));
+}
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -544,6 +554,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (painted_) light += came * varnish(h, d, a, finish);
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
+    if (l.known && b + 1u < BOUNCES && asTheDay(l.all)) return false;
     if (l.known) light += through * INV_PI * l.all;
     TOLD(through * INV_PI * l.all, 2u, h, l)
     [branch] if (l.known && gGloss.on)
