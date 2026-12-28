@@ -914,7 +914,9 @@ red as the one before it, and those that told nothing of the surfaces as badly. 
 part of it and pictures without take turns, and Ray Reconstruction follows. Where the place is remembered and nothing moves, the light it is given is now the mean of a
 round of shifts (`steady_light`, a 32nd of each new picture; what it was given last is still in the output). On the drawn sign the letters' red was off by all of it
 from one picture to the next, and is by 2 in 100. Boards on which words run in dots are left alone: around them more than half of what could glow does not
-(`Beside::steady`). `set rr_inputs mean` leaves this out.
+(`Beside::steady`). `set rr_inputs mean` leaves this out. With it all eight films were calm, by 0.8 to 2.5, where three of eight without it broke up. In one of them a
+white dot stood on a letter for over 20 pictures: a drop of rain that had caught a lamp's light once. So what one picture may bring is bounded by what is around
+and by what was there.
 
 ### The sky after the clock has jumped
 

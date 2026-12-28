@@ -1582,6 +1582,8 @@ struct Beside
     bool near;  // something glows there now
     bool off;   // or could, but does not
     float steady; // how sure it is that what glows there shines as a whole, not in dots that come and go; negative: nothing there says so
+    float third; // the light of the third brightest pixel around
+    bool many;  // three of those that glow are there now
 };
 
 bool can_glow(int2 q)
@@ -1649,6 +1651,7 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
     [branch] if (b.near || kept)
     {
         float weights = 0.0, solid = 0.0, light = 0.0, lit = 0.0, dark = 0.0;
+        float3 top = 0.0;
         [loop] for (y = -GLOW_MEAN; y <= GLOW_MEAN; ++y)
         {
             [loop] for (x = -GLOW_MEAN; x <= GLOW_MEAN; ++x)
@@ -1656,6 +1659,8 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
                 int2 q = at + int2(x, y);
                 bool inside = all(q >= 0) && q.x < int(width) && q.y < int(height), on = inside && glows(q);
                 lit += on ? 1.0 : 0.0;
+                float v = inside ? most_of(light_at(q)) : 0.0;
+                top = v > top.x ? float3(v, top.xy) : v > top.y ? float3(top.x, v, top.y) : float3(top.xy, max(top.z, v));
                 [branch] if (inside && !on)
                 {
                     float w = exp(-float(x * x + y * y) / GLOW_SOFT), z = linear_depth(depth_in.Load(int3(q, 0)));
@@ -1673,7 +1678,7 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
                         b.specular += w * through * environment_brdf(s * (2.0 - s), m.w * m.w, dot(m.xyz, -ray));
                         b.normal += w * lerp(-ray, m.xyz, relief);
                         b.rough += w * lerp(1.0, m.w, relief);
-                        light += w * most_of(light_at(q)) / gives_back(q);
+                        light += w * v / gives_back(q);
                         solid += w;
                     }
                     else // (The sky, as it is told of.)
@@ -1681,6 +1686,8 @@ Beside beside_a_glow(int2 at, float3 ray, bool kept)
                 }
             }
         }
+        b.third = top.z;
+        b.many = lit >= 3.0;
         b.steady = lit + dark > 0.0 ? saturate(2.0 - 4.0 * dark / (lit + dark)) : -1.0;
         [branch] if (weights > 0.0)
         {
@@ -1780,10 +1787,27 @@ float eased_hit(uint2 at, float hit, float pace)
     return hit;
 }
 
-// `before`: what the last picture was given there.
-float3 steady_light(float3 light, float3 before, float eases)
+float3 no_more_than(float3 light, float most)
 {
-    return eases < 1.0 && all(isfinite(before)) ? lerp(before, light, eases) : light;
+    return light * min(1.0, most / max(most_of(light), 1e-6));
+}
+
+// `before`: what the last picture was given there. A drop of rain that catches a lamp's light in front of a letter is a hundred times as bright, and one such
+// picture would be seen for seconds. So a picture brings at most GLOW_MOST times what the third brightest pixel around has, or so many times what was there before
+// that a bulb that is hit in only one of so many pictures still has its light (GLOW_RARE, fewer among others that glow). And among others what was there before
+// is held to GLOW_HAD times the third brightest, for a drop may have been in the first picture.
+#define GLOW_MOST 3.0
+#define GLOW_RARE float2(32.0, 8.0)
+#define GLOW_HAD 8.0
+float3 steady_light(float3 light, float3 before, float eases, Beside b)
+{
+    [branch] if (eases < 1.0 && all(isfinite(before)))
+    {
+        before = b.many ? no_more_than(before, GLOW_HAD * b.third) : before;
+        light = no_more_than(light, max(GLOW_MOST * b.third, (b.many ? GLOW_RARE.y : GLOW_RARE.x) * most_of(before)));
+        light = lerp(before, light, eases);
+    }
+    return light;
 }
 
 [numthreads(8, 8, 1)]
@@ -1856,7 +1880,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
             tell(id.xy, lerp((float3)0.5, beside.albedo, beside.share), 1.0, beside.specular * beside.share,
                 beside.share > 0.0 ? beside.normal : (float3)0.0, beside.rough * beside.share, pace, ray);
             hit_distance_out[id.xy] = eased_hit(id.xy, (flags & 1u) != 0u ? FAR : 0.0, pace);
-            color_out[id.xy] = float4(steady_light(clean, before, eases), 1.0);
+            color_out[id.xy] = float4(steady_light(clean, before, eases, beside), 1.0);
             if (smv)
                 specular_mv_out[id.xy] = vectors_in.Load(int3(id.xy, 0)).xy;
             return;
@@ -1970,7 +1994,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     [branch] if (!ours)
         color_out[id.xy] = float4(shown, 1.0);
 #else
-    color_out[id.xy] = float4(steady_light(shown, before, eases), 1.0);
+    color_out[id.xy] = float4(steady_light(shown, before, eases, beside), 1.0);
 #endif
     // Behind a reflecting pane the room's diffuse albedo darkened (beer), so that Ray
     // Reconstruction is less likely to rebuild the room's edges over the reflection.
