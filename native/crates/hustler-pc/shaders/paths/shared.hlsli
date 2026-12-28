@@ -194,9 +194,11 @@ bool isHair(uint stuff, uint tick) { return (stuff & 0xfc7f0000u) == STUFF_HAIR 
 uint seenAt(uint2 tile, uint width, uint side) { return OFF_SEEN + 256u + ((tile.y * ((width + 7u) >> 3) + tile.x) * 2u + side) * SEEN_N * 8u; }
 // The bounced light of each tile of 8 x 8 as a whole, 48 bytes: this frame's and the
 // last's (light and for how many frames, halves; depth; which way it faces), then
-// by how much this frame's pixels are to be evened ("even"; how sure that is).
+// by how much this frame's pixels are to be evened ("even"; how sure that is), then
+// this frame's and the last's: by how much it strays, how far apart its pixels are (halves).
 #define OFF_EVEN (OFF_SEEN + 256u + PIXELS / 4u * SEEN_N + 16384u * SEEN_N)
 uint evenAt(uint2 tile, uint width, uint part) { return OFF_EVEN + ((tile.y * ((width + 7u) >> 3) + tile.x) * 3u + part) * 16u; }
+uint evenStray(uint2 tile, uint width, uint side) { return evenAt(tile, width, 2u) + 8u + side * 4u; }
 // The lamps, close together for whoever looks through them ("ready"): 64 bytes
 // each, the last 8 of them what OFF_CLIP has at 12, and nothing), then how many, how many bounce, and those that bounce. At OFF_GRID_OF how
 // often the lamps were copied, and 16 bytes behind it for which copy and which place
@@ -350,8 +352,8 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define GLITTER_MET 0x20000000u
 #define GLITTER_TURN 0x40000000u
 #define GLITTER_IS 0x80000000u
-// How much light of each spot that stands in a tile's mirrors gets to the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
-// each: which spot (12 bits) and whose turn it is there (3), for how many frames that stands (8, in 16ths), one more than the tick (9, of its last 8 bits); the light, exposed.
+// How bright each spot that stands in a tile's mirrors is seen from the ground there ("glints", stages.hlsl), of this frame and the last, eight for each tile, 8 bytes
+// each: which spot (12 bits) and whose turn it is there (3), from how many ways that is known (8, "fluxWays"), one more than the tick (9, of its last 8 bits); the light, exposed.
 #define OFF_FLUX (OFF_GLITTER + PIXELS * 16u)
 #define FLUX_TILES (PIXELS / 64u + 1024u)
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
