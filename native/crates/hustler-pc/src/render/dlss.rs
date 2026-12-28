@@ -138,6 +138,25 @@ pub(crate) fn comes_late() -> bool {
     crate::settings::wanted(Target::Upscaler) == Some(1.0) && !ngx::tried()
 }
 
+/// Why DLSS is not on although it is chosen and the game started with it, for the menu.
+pub(crate) fn hindered() -> Option<&'static str> {
+    if crate::settings::wanted(Target::Upscaler) != Some(1.0) || !ngx::tried() {
+        None
+    } else if !ngx::available() {
+        Some("DLSS could not be made ready when the game started; the log says why")
+    } else {
+        BROKEN.load(Relaxed).then_some("DLSS failed; the log says why. Choosing it or its mode again tries anew")
+    }
+}
+
+/// As [`hindered`], of Ray Reconstruction.
+pub(crate) fn rr_hindered() -> Option<&'static str> {
+    if !rr_wanted() {
+        return None;
+    }
+    hindered().or_else(|| rr_broken().then_some("Ray Reconstruction failed or is not there; the log says why. Choosing it again tries anew"))
+}
+
 /// Ray Reconstruction failed (or is known to be unavailable) once: Super Resolution goes on without it.
 static RR_BROKEN: AtomicBool = AtomicBool::new(false);
 

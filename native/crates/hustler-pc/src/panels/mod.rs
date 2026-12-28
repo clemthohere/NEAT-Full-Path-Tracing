@@ -314,9 +314,15 @@ fn item(o: &settings::Shown) -> Item {
         Target::FrameGeneration | Target::FrameGenerator => render::skodar::comes_late(),
         _ => false,
     };
-    // (What is chosen but cannot be yet says why.)
-    let why = if o.def.key == "path_tracing" { crate::render::paths::hindered() } else { None };
-    let about = why.map_or_else(|| o.def.about.into(), |why| format!("Not on yet: {why}. {}", o.def.about).into());
+    // (What is chosen but is not there says why.)
+    let why = match o.def.key {
+        "path_tracing" => crate::render::paths::hindered().map(|why| format!("Not on yet: {why}.")),
+        "upscaler" => render::dlss::hindered().map(|why| format!("Not on: {why}.")),
+        "ray_reconstruction" => render::dlss::rr_hindered().map(|why| format!("Not on: {why}.")),
+        "frame_generation" => render::skodar::hindered().map(|why| format!("Not on: {why}.")),
+        _ => None,
+    };
+    let about = why.map_or_else(|| o.def.about.into(), |why| format!("{why} {}", o.def.about).into());
     Item { key: o.def.key, label: o.def.label, about, when: when(o.def, late), is }
 }
 

@@ -152,6 +152,11 @@ pub(crate) fn comes_late() -> bool {
     late(crate::settings::wanted(Target::FrameGenerator), wanted_count(), at_start())
 }
 
+/// Why no pictures are made although the game started with NVIDIA's frame generation chosen, for the menu.
+pub(crate) fn hindered() -> Option<&'static str> {
+    MISSING.get().filter(|_| at_start() && asked() && wanted_count() > 0).map(String::as_str)
+}
+
 fn late(generator: Option<f64>, count: u32, at_start: bool) -> bool {
     let theirs = generator == Some(super::xess::GENERATOR_XESS);
     count > 0 && if at_start { theirs } else { ours(generator, count) }
