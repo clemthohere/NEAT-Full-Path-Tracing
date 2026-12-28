@@ -406,6 +406,7 @@ int main(int argc, char** argv)
     auto stones = [&](float x, float y, u32 which) { auto at = [&](int i, int j) { u32 h = u32(i) * 0x9e3779b1u ^ u32(j) * 0x85ebca77u ^ which * 0xc2b2ae3du; h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15; return float(h >> 8) / 8388608.f - 1.f; };
         int i = int(floorf(x)), j = int(floorf(y)); float u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; };
     auto leaning = [&](V p, V n, float deep_) { if (!(grain_ > 0)) return n; float wide = deep_ * 2 * tanx / W, sx = 0, sy = 0; for (float cell : {.06f, .2f}) { float a = grain_ * 1.5f / sqrtf(1 + wide * wide / (cell * cell)); sx += a * stones(p.x / cell, p.y / cell, 1); sy += a * stones(p.x / cell, p.y / cell, 2); } return norm(V{sx, sy, 1}); };
+    const bool film_ = keys.count("film") != 0;
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
         for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
@@ -417,6 +418,12 @@ int main(int argc, char** argv)
             if (h.box < 0) continue;
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
             face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
+            // "film": the ground is dull and flat, and what mirrors lies on it, as water does.
+            if (h.box == 0 && film_)
+            {
+                float ox, oy; oct(h.n, ox, oy); u32 faces = u32(roundf(sat(ox * .5f + .5f) * 4095)) | u32(roundf(sat(oy * .5f + .5f) * 4095)) << 12;
+                face[i * 4 + 1] = packNormal({0, 0, 1}); face[i * 4 + 2] = u32(.85f * 127 + .5f) | 128u | faces << 8; face[i * 4 + 3] = 0x80ffffffu | u32(s.boxes[0].rough * 127 + .5f) << 24;
+            }
             float nl = dot(h.n, s.sun);
             if (nl > 0 && lum(s.sunny) > 0 && cast(s, s.eye + d * h.t + h.n * 1e-3f, s.sun, MET).box < 0) sunny[i] = s.sunny * (nl / 3.14159265f);
         }
