@@ -1760,15 +1760,17 @@ void suns(uint slot : SV_DispatchThreadID)
     world.Store(OFF_SUNS + 16u + row * 4u, slot);
 }
 // Which of them can throw the sun onto each tile, and whether they do onto each of its pixels.
+// (Tiles of 16: of some hundred panes a few count for any place, and nearly all of the time went into finding out which.)
+#define SUN_TILE 16u
 groupshared uint gsSuns[SUN_ROOM], gsSunN;
 [RootSignature(RS)]
-[numthreads(8, 8, 1)]
+[numthreads(SUN_TILE, SUN_TILE, 1)]
 void sunsLook(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
 {
     uint many = min(world.Load(OFF_SUNS), SUNS);
     if (!many) return;
     header();
-    if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
+    if (any(group.xy * SUN_TILE >= gFull) || gFull.x * gFull.y > PIXELS) return;
     if (lane == 0u) { gsZlo = 0x7f7fffffu; gsZhi = 0u; gsSunN = 0u; }
     GroupMemoryBarrierWithGroupSync();
     uint index = id.y * gFull.x + id.x;
@@ -1783,12 +1785,12 @@ void sunsLook(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
         float3 lo = 3e38, hi = -3e38;
         [unroll] for (uint c = 0; c < 8u; c++)
         {
-            float3 p = viewRay(group.xy * 8u + uint2((c & 1u) * 7u, ((c >> 1) & 1u) * 7u)) * asfloat((c & 4u) ? gsZhi : gsZlo);
+            float3 p = viewRay(group.xy * SUN_TILE + uint2(c & 1u, (c >> 1) & 1u) * (SUN_TILE - 1u)) * asfloat((c & 4u) ? gsZhi : gsZlo);
             lo = min(lo, p); hi = max(hi, p);
         }
         float3 middle = 0.5 * (lo + hi);
-        float round_ = 0.5 * length(hi - lo) + 0.02;
-        [loop] for (uint k = lane; k < many; k += 64u)
+        float round_ = 0.5 * length(hi - lo) + 0.02, disc = sunDisc(asfloat(world.Load(380)));
+        [loop] for (uint k = lane; k < many; k += SUN_TILE * SUN_TILE)
         {
             uint slot = world.Load(OFF_SUNS + 16u + k * 4u) & (SUNS - 1u), at = sunAt(slot);
             float4 plane_ = asfloat(world.Load4(at + 64u));
@@ -1799,7 +1801,7 @@ void sunsLook(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 g
             float away = max(high, 0.0) / down, rough = asfloat(world.Load(at + 92u));
             float3 its = middle + (sun - 2.0 * down * m) * away - box;
             along(m, t, b);
-            float room = round_ * (1.0 + 1.0 / down) + (sunDisc(asfloat(world.Load(380))) + 12.0 * max(rough * rough, 0.0015)) * (away + round_) / down;
+            float room = round_ * (1.0 + 1.0 / down) + (disc + 12.0 * max(rough * rough, 0.0015)) * (away + round_) / down;
             float2 x = float2(dot(its, t), dot(its, b)), from = (1024.0 - float2(world.Load2(at + 32u))) / 1024.0, to = float2(world.Load2(at + 40u)) / 1024.0;
             from = (from - 0.5) * (2.0 * SUN_BOX) - room; to = (to - 0.5) * (2.0 * SUN_BOX) + room;
             if (any(x < from - 0.15) || any(x > to + 0.15)) continue;
@@ -2272,9 +2274,9 @@ void even(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group
     GroupMemoryBarrierWithGroupSync();
     if (any(id.xy >= gFull) || gsBy[4].w == 0.0) return;
     uint index = id.y * gFull.x + id.x;
-    uint2 given = world.Load2(evenPart(index));
+    uint3 given = world.Load3(evenPart(index));
     if (!given.x || !evenFlat(viewRay(id.xy) * depthAt(int2(id.xy)), gsTile[4], gsTurned[4])) return;
-    float3 part = unpack9(given.x) * asfloat(given.y);
+    float3 part = unpack9(given.z) * asfloat(given.y);
     float2 at = (float2(id.xy & 7u) - 3.0) / 8.0;
     int2 step_ = int2(at.x < 0.0 ? -1 : 1, at.y < 0.0 ? -1 : 1);
     at = abs(at);
@@ -2398,7 +2400,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     bool known = z > 0.0 && z < FAR_FADE;
     Place o = (Place)0;
     float3 lit = 0, gleam = 0, coat_ = 0, lampLit = 0, lampSpots = 0, lampBack = 0, coatSpots = 0, open = 0, given = 0;
-    uint bounced = 0u;
+    uint bounced = 0u, all_ = 0u;
     float shade_ = 1.0, wide = 1.0, top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     if (known)
     {
@@ -2448,6 +2450,8 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (o.coatRay) glitter(id.xy, index, s, o.c, coat_);
             else glitter(id.xy, index, s, o.m, gleam);
         }
+        // "even": all but people. (What is given back is no part of what it goes by: "settle" has it found without.)
+        if (!s.person && all(isfinite(lit))) all_ = bounced = max(pack9(lit * gCam.exposure), 1u);
         // Of this place or the next, each pixel by itself, as in "settle".
         uint here = hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
         float3 back; float face, left_;
@@ -2461,9 +2465,8 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             float3 for_ = left_ > 0.0 ? back * (its / left_) : 0.0;
             given = for_ * lum(lit); lit += given; after = 1.0 - its;
             if (o.one) gleam += for_ * lum(gleam);
+            if (bounced && all(isfinite(lit))) all_ = pack9(lit * gCam.exposure);
         }
-        // "even": all but people.
-        if (!s.person && all(isfinite(lit))) bounced = max(pack9(lit * gCam.exposure), 1u);
         [branch] if (cut_ && after > 0.001)
         {
             // Where more is cut than left hardly any way finds the light. The rest goes to all, by the way it came: given back evenly it left the folds of a bed by a
@@ -2524,8 +2527,8 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         uint i = lane + 64u * m;
         if (i < gCount && (gsTally[i] & 65535u) && recordOf(i) == SEEN_N) InterlockedMax(gsNew[i & 3u], (gsTally[i] & 65535u) << 8 | i);
     }
-    // How much of its light "even" may change.
-    if (all(id.xy < gFull)) world.Store2(evenPart(index), uint2(bounced, asuint(shade_)));
+    // How much of its light "even" may change: by what was found, and with it what came back for that.
+    if (all(id.xy < gFull)) world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_));
     GroupMemoryBarrierWithGroupSync();
     if (lane < SEEN_N) seenTell(lane);
     if (lane == 0u)
