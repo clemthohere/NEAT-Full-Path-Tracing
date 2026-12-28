@@ -213,10 +213,11 @@ float3 behindHaze(float3 v, float3 d)
     return v * lerp(1.0, min(1.0, glow / max(lum(v), 1e-20)), (1.0 - exp(-deep)) * hazeCounts(deep));
 }
 // And the light that comes down through it on what does not mirror. Haze takes next to none of that: it sends it on, from everywhere to everywhere, and only what
-// goes back up is lost. That is the usual rule for thick clouds; drops of water send on most of it nearly straight ahead (0.85). What has been sent on so often
-// comes from high up more than from low down: the sky of an overcast day has three times the light overhead that it has over the horizon (Moon and Spencer 1942,
-// the CIE's standard sky), 3 / 7 of its mean there. But low down it is at least as light as the haze is seen, up to what the sky has. (With what mirrors see in
-// place of this, walls had half the light they should have in rain by day. With as much from low down as from above they had twice as much, the ground was right.)
+// goes back up is lost. That is the usual rule for thick clouds; drops of water send on most of it nearly straight ahead (0.85). So much of it reaches the ground.
+// But not from all sides alike: over the horizon there is nothing but haze, and as light as it is seen there it shines on walls as well, up to what the sky has.
+// The rest comes from above, more and more of it the higher (by the square of the height, which has it all come to that much on the ground). An overcast day is
+// like that, with three times the light overhead (Moon and Spencer 1942); the title's haze is darker still low down. (With what mirrors see in place of this,
+// walls had half the light they should have in rain by day. With as much from low down as from above they had twice as much, and the ground was right.)
 float3 throughHaze(float3 v, float3 d)
 {
     float deep = hazeBefore(d), high = hazeBefore(float3(0.0, 0.0, 1.0)), counts = hazeCounts(deep);
@@ -228,8 +229,8 @@ float3 throughHaze(float3 v, float3 d)
         all_ += skyFrom(float3(sqrt(1.0 - up) * float2(cos(turn), sin(turn)), sqrt(up))) / 128.0;
     }
     float glow = asfloat(world.Load(OFF_AIR + 4u)), seen = isfinite(glow) ? saturate(glow / max(lum(all_), 1e-20)) : 0.0;
-    float comes = (3.0 + 6.0 * saturate(d.z)) / 7.0 / (1.0 + 0.75 * (1.0 - 0.85) * high);
-    return lerp(v, lerp(all_ * max(comes, seen), v, exp(-deep)), counts);
+    float down = max(1.0 / (1.0 + 0.75 * (1.0 - 0.85) * high), seen), comes = seen + 2.0 * (down - seen) * d.z * d.z;
+    return lerp(v, lerp(all_ * comes, v, exp(-deep)), counts);
 }
 
 // Fine enough for a mirror.
