@@ -1,0 +1,319 @@
+// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Changed for NEAT: this file is new and stands on its path tracer, its lamps and its hints.
+// The light in the haze, finely: for a column of air behind each 8 x 8 pixels or so, in 64 steps that grow with the distance.
+// The title goes through its haze for every fourth pixel by itself. There it has the sun with the sun's own shadow maps, looked up at each step: finer than any
+// grid, so that stays its own. It has each lamp's beam and picture as well, but next to no lamp of its streets has a shadow map: they shine in the haze
+// through walls, cars and people. And it has nothing of what glows. These two are found here.
+//  - How much of the lamps' light gets to each place. Of all that reach it one is taken, the likelier the more light it gives there, and one ray asks for it.
+//    What comes of it is only the part that something stands before: "fogLight" (instead.hlsl) takes that part from the title's own light. No lamp counts twice, all
+//    that the title has in its beams stays, and where nothing is in the way there is no noise. (All light worked out, only the shadows by chance, and one
+//    divided by the other: Heitz, Hill and McGuire 2018, "Combining Analytic Direct Illumination and Stochastic Shadows".)
+//  - What glows, neon, screens and lit panels, by the spots that are known of it (signs.hlsli). Of some, one is taken by how much light it promises there
+//    (resampled importance sampling: Talbot, Cline and Egbert 2005), and one way goes to it. What it meets counts if it is of that very spot; what is of no
+//    spot, "fog" (path.hlsl) finds by chance, and leaves out all that is of one ("spotHit").
+// What walls and streets send into the haze is soft, and "fog" has it on its coarse grid.
+#include "path.hlsl"
+#define MIST_TURNS 4u      // a column gets new rays in every fourth frame, what is new in the picture at once
+#define MIST_AGES 10.0     // for how many of its turns what is known of the lamps counts,
+#define GLOW_AGES 16.0     // and of what glows
+#define MIST_LEAST 0.002   // lamps that give less than this of the picture's usual light get no ray
+#define MIST_DIM 0.03      // what promises less than this gets one now and then, and counts for more
+#define MIST_OTHERS 3u     // each cell goes by one in so many of the spots that its column picked by chance, others each time
+#define MIST_MOST 64.0     // the most that one way to what glows may bring, of the picture's usual light
+#define CAR_GAP 1.2        // how near a vehicle's lamp things are its own body
+
+// A spot that shines into a column, and for how many it stands.
+struct Shiny { float3 to, i, l, face; float worth, stands; uint which; };
+groupshared Shiny gsShiny[64];
+groupshared float gsRank[64];
+groupshared float gsDeep[64]; // how far away what is seen is, over the column and as much again around it
+
+// Even rows of numbers for one cell, by its turns.
+float row1(uint use) { return float((hash32(gSeed ^ (use * 0x9e3779b9u)) + (gTick / MIST_TURNS) * 0x9e3779b9u) >> 8) / 16777216.0; }
+float2 row2(uint use)
+{
+    uint a = hash32(gSeed ^ (use * 0x9e3779b9u)), b = hash32(a ^ 0x5bd1e995u), n = gTick / MIST_TURNS;
+    return float2((a + n * 3242174889u) >> 8, (b + n * 2447445414u) >> 8) / 16777216.0;
+}
+// Where in the picture each of the 64 looks: over the column and half of those beside it.
+float2 lookAt(uint2 column, uint which) { return (float2(column) + (float2(which & 7u, which >> 3) + 0.5) * 0.25 - 0.5) / float2(MIST_X, MIST_Y); }
+
+// How much one of the title's lamps lights the haze at a place, without its colour and its brightness, as its own passes over the haze have it: what its
+// fittings take of its beam is left to those. "to": to the lamp, from there.
+float hazeLit(Lamp i, float3 p, float3 view, float g, out float3 to)
+{
+    float3 b = i.axis;
+    uint2 c = uint2(i.cone, i.type);
+    to = i.at - p;
+    if (c.y == 2u) { float len = 0.5 * f16tof32(c.x >> 16); to += b * clamp(-dot(to, b), -len, len); }
+    float d2 = dot(to, to), lit = window(d2, i.reach);
+    if (!(lit > 0.0)) return 0.0;
+    float3 l = to * rsqrt(max(d2, 1e-8));
+    float r2 = i.r2;
+    uint4 e = i.e;
+    lit *= saturate(d2 * asfloat(e.y) + asfloat(e.x));
+    if (c.y == 1u)
+    {
+        float3 o = to + b * (float(i.more >> 24) / 255.0);
+        float s = saturate(-dot(l, b.xyz) * f16tof32(c.x & 65535u) + f16tof32(c.x >> 16)), s2 = s * s;
+        uint narrow = i.g.y;
+        float along = -dot(to, b.xyz), t = saturate(max(0.0, along - f16tof32(e.w >> 16)) * f16tof32(e.w & 65535u));
+        float x = saturate(lerp(f16tof32(narrow >> 16), f16tof32(narrow & 65535u), t * t * (3.0 - 2.0 * t)) * length(to + b.xyz * along));
+        lit *= s * (s2 * s2 * (3.0 - 2.0 * s2) + s - s2) * (1.0 - x * x * (3.0 - 2.0 * x)) / (dot(o, o) + r2 + gClose);
+    }
+    // (Of a flat one it takes how large it is seen. That is no third of it, as on what is lit by it: so the title has it.)
+    else if (c.y == 3u) { lit *= min(saturate(-dot(l, b.xyz)) / (d2 + 0.25 * r2 + gClose), 6.2831853 / r2); lit *= doors(i, to); }
+    else lit /= d2 + gClose;
+    if (!(lit > 0.0)) return 0.0;
+    uint own = i.haze;
+    lit *= clipped(i, p) * r2 * f16tof32(own & 65535u) * scattered(dot(l, view), g * (1.0 - float((own >> 16) & 127u) / 127.0));
+    return isfinite(lit) ? max(lit, 0.0) : 0.0;
+}
+// The light of all lamps at a place, and how much of it something stands before.
+void lampsIn(float3 p, float3 view, float g, out float3 all_, out float3 blocked)
+{
+    all_ = 0.0; blocked = 0.0;
+    uint cell = gridAt(p);
+    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
+    uint n = cell ? low.x & 255u : 0u, count = min(n, GRID_HELD), pick = 0xffffffffu;
+    float many = n > GRID_HELD ? float(n - GRID_SURE) / float(GRID_HELD - GRID_SURE) : 1.0, total = 0.0, u = row1(1u), its = 0.0;
+    float3 way = 0.0, light = 0.0;
+    [loop] for (uint j = 0u; j < count; j++)
+    {
+        Lamp lamp = lampWhole(lampHere(low, high, j));
+        uint i = lamp.i;
+        float3 to;
+        float lit = hazeLit(lamp, p, view, g, to) * (j >= GRID_SURE ? many : 1.0);
+        if (!(lit > 0.0)) continue;
+        float3 e = lamp.rgb * lit;
+        float w = lum(e);
+        if (!(w > 0.0) || !isfinite(w)) continue;
+        all_ += e; total += w;
+        float q = w / total;
+        if (u < q) { pick = i; its = w; light = e; way = to; u /= q; }
+        else u = (u - q) / max(1.0 - q, 1e-6);
+        u = min(u, 0.99999994);
+    }
+    if (pick == 0xffffffffu || !(total * gCam.exposure > MIST_LEAST * gLevel)) return;
+    light *= total / its;
+    // To some place on it: its size makes the edge of its shadow soft.
+    Lamp taken = lampOf(pick);
+    float size = taken.size, away = length(way);
+    if (taken.type < 2u && size > 0.0 && away > 3.0 * size)
+    {
+        float2 v = row2(2u);
+        float up = 1.0 - 2.0 * v.x, r = sqrt(max(1.0 - up * up, 0.0)), phi = 6.28318530718 * v.y;
+        way += float3(r * cos(phi), r * sin(phi), up) * size;
+        away = length(way);
+    }
+    uint own = taken.haze;
+    float gap = (own & 0x800000u) ? CAR_GAP : gapOf(taken, way / max(away, 1e-4));
+    if (away <= gap + 0.01 || clear(p, way / away, away - gap)) return;
+    // Has it a shadow of its own there, the title has taken that part already.
+    float takes = float(own >> 24) / 255.0;
+    takes *= takes;
+    all_ = max(all_ - light * takes, 0.0);
+    blocked = light * (1.0 - takes); // (More than there is of a colour, now and then: that evens out with the times it takes another lamp.)
+}
+
+// How much light a spot may send into the haze there and on to the eye ("spotWeight" has it for a surface).
+float shinyWeight(Shiny s, Spot o, float3 view, float g, out float3 v)
+{
+    v = ballOf(o, o.to);
+    float v2 = dot(v, v), d2 = dot(o.to, o.to);
+    if (!(v2 > SPOT_OUT) || !(d2 > 1e-8) || !isfinite(v2)) return 0.0;
+    float k2 = v2 / d2, wide = min(6.28318530718 * ballCone(v2) * k2 * sqrt(k2) / (o.i.x * o.i.y * o.i.z), 6.28318530718);
+    float3 l = o.to * rsqrt(d2);
+    float w = sqrt(o.worth) * wide * scattered(dot(l, view), g) * clamp((1.0 - length(o.face) - dot(o.face, l)) * 8.0 + 0.2, 0.02, 1.0) * s.stands;
+    return isfinite(w) ? max(w, 0.0) : 0.0;
+}
+Spot shinyFrom(Shiny s, float3 p)
+{
+    Spot o;
+    o.there = true; o.to = s.to - p; o.i = s.i; o.l = s.l; o.face = s.face; o.worth = s.worth;
+    return o;
+}
+// (Those that gave the most count for each of its cells. Of the others, that are there so that none is missed, each cell takes its own part: the most of the work was these.)
+Shiny shinyOf(uint j)
+{
+    uint turn = (hash32(gSeed ^ 0x2545f491u) + gTick / MIST_TURNS) % MIST_OTHERS;
+    Shiny s = gsShiny[j < MIST_SPOTS ? j : MIST_SPOTS + (j - MIST_SPOTS) * MIST_OTHERS + turn];
+    if (j >= MIST_SPOTS) s.stands *= float(MIST_OTHERS);
+    return s;
+}
+#define MIST_CHOICE (MIST_SPOTS + (64u - MIST_SPOTS) / MIST_OTHERS)
+float3 glowsIn(float3 p, float3 view, float g)
+{
+    float total = 0.0, its = 0.0, u = row1(3u), all_ = 0.0;
+    uint pick = 64u, j;
+    float3 v;
+    [loop] for (j = 0u; j < MIST_CHOICE; j++)
+    {
+        Shiny s = shinyOf(j);
+        if (!(s.worth > 0.0)) continue;
+        float w = shinyWeight(s, shinyFrom(s, p), view, g, v);
+        if (!(w > 0.0)) continue;
+        total += w;
+        float q = w / total;
+        if (u < q) { pick = j; its = w; u /= q; }
+        else u = (u - q) / max(1.0 - q, 1e-6);
+        u = min(u, 0.99999994);
+    }
+    if (pick == 64u) return 0.0;
+    float often = clamp(total / MIST_DIM, 0.02, 1.0);
+    if (row1(4u) >= often) return 0.0;
+    Shiny s = shinyOf(pick);
+    Spot o = shinyFrom(s, p);
+    if (!(shinyWeight(s, o, view, g, v) > 0.0)) return 0.0;
+    float3 way = spotWay(o, v, row2(5u));
+    float chance = spotChance(o, v, way);
+    if (!(chance > 0.0) || !isfinite(chance)) return 0.0;
+    uint level, what;
+    gRays++;
+    // (Its shape lies in its box, or nearly.)
+    Hit h = beyond(p, way, 0.0, length(o.to) + spotSize(length(s.to), false, level));
+    if (h.kind == 0u || (spotHit(h) & 0x7fffu) != (s.which & 0x7fffu)) return 0.0;
+    albedo(h, 0.004 + 0.05 * h.t, what);
+    // How likely this way was: that this spot was among the 64, that it was taken of them, and this way of all to it.
+    float3 found = max(glow(h, way), 0.0) * (scattered(dot(way, view), g) * s.stands * total / (its * chance * often));
+    return bounded(found, MIST_MOST * gLevel / gCam.exposure);
+}
+
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    header();
+    loadLamps();
+    uint2 column = group.xy;
+    uint4 head = world.Load4(OFF_MIST);
+    uint side = head.y & 1u, how = head.w, j;
+    bool good = head.x == gTick && column.x < MIST_X && column.y < MIST_Y && gFull.x * gFull.y <= PIXELS && all(gFull > 0u) && gCam.exposure > 0.0;
+    bool turn = good && ((column.x + 2u * column.y) & (MIST_TURNS - 1u)) == (gTick & (MIST_TURNS - 1u));
+    MistCamera is = mistPictures(gTick), its = mistFrom(mistCameraAt(side));
+    // (Places count from the camera of the picture here, as everywhere; the cells' own may lie beside it.)
+    float3 beside = its.position - is.position;
+    float2 middle = (float2(column) + 0.5) / float2(MIST_X, MIST_Y);
+    float seen = 0.0;
+    if (good)
+    {
+        float2 at = mistPlace(is, mistWay(its, saturate(lookAt(column, lane))) * 20.0 + beside).xy / float2(MIST_X, MIST_Y);
+        seen = depthAt(int2(min(uint2(saturate(at) * float2(gFull)), gFull - 1u)));
+        if (!(seen > 0.0)) seen = 1e9;
+    }
+    gsDeep[lane] = seen;
+    GroupMemoryBarrierWithGroupSync();
+    float far = 0.0;
+    uint farthest = 0u;
+    [loop] for (j = 0u; j < 64u; j++) if (gsDeep[j] > far) { far = gsDeep[j]; farthest = j; }
+
+    // The spots that shine into this column: those that gave the most when it had its turn last, and some of the others, one out of each of 48 parts of them all.
+    Shiny own = (Shiny)0;
+    float rank = 0.0;
+    uint many = SIGNS && turn ? min(world.Load(OFF_SPOTS + 8u), SPOTS) : 0u; // (it runs before "signs", which puts them in order anew)
+    float3 along = normalize(mistWay(its, middle));
+    gSeed = hash32(column.x + (column.y << 8) + (lane << 16) + 0x6d000000u);
+    if (many)
+    {
+        uint which = 0u;
+        own.stands = 1.0;
+        if (lane < MIST_SPOTS) which = world.Load(mistColumn(column) + lane * 4u);
+        else
+        {
+            uint n = 64u - MIST_SPOTS, m = lane - MIST_SPOTS, low = m * many / n, high = (m + 1u) * many / n;
+            if (high > low)
+            {
+                uint at = low + min(uint(row1(6u) * float(high - low)), high - low - 1u);
+                which = (world.Load(OFF_SPOTS + 16u + at * 4u) & 0x7fffu) + 1u;
+                own.stands = float(high - low);
+                [loop] for (j = 0u; j < MIST_SPOTS; j++) if (world.Load(mistColumn(column) + j * 4u) == which) { which = 0u; break; }
+            }
+        }
+        if (which)
+        {
+            Spot s = spotFrom(which - 1u, 0.0);
+            float size = pow(max(s.i.x * s.i.y * s.i.z, 1e-12), -2.0 / 3.0);
+            float3 off = s.to - along * clamp(dot(s.to, along), MIST_NEAR, min(far, FOG_FAR));
+            float its_ = sqrt(max(s.worth, 0.0)) * size / (dot(off, off) + size);
+            if (s.there && its_ > 0.0 && isfinite(its_))
+            {
+                own.to = s.to; own.i = s.i; own.l = s.l; own.face = s.face; own.worth = s.worth; own.which = which - 1u;
+                rank = its_;
+            }
+        }
+    }
+    gsShiny[lane] = own;
+    gsRank[lane] = rank;
+    AllMemoryBarrierWithGroupSync();
+    if (many)
+    {
+        uint place = 0u, count = 0u;
+        [loop] for (j = 0u; j < 64u; j++)
+        {
+            float other = gsRank[j];
+            count += other > 0.0 ? 1u : 0u;
+            place += other > rank || (other == rank && j < lane) ? 1u : 0u;
+        }
+        if (rank > 0.0 && place < MIST_SPOTS) world.Store(mistColumn(column) + place * 4u, own.which + 1u);
+        if (lane < MIST_SPOTS && lane >= count) world.Store(mistColumn(column) + lane * 4u, 0u);
+    }
+    if (!good) return;
+
+    // From here on each lane has a cell of the column. What is known of it:
+    uint3 cell = uint3(column, lane);
+    MistLight now = (MistLight)0;
+    if (how == MIST_STAYS) now = mistOf(world.Load3(mistCell(cell, side)));
+    else if (how == MIST_MOVED)
+    {
+        MistCamera was = mistFrom(mistCameraAt(side ^ 1u));
+        float3 to = mistWay(its, middle) * mistDepth(float(lane) + 0.5), then = to + (its.position - was.position), at = mistPlace(was, then);
+        if (all(at.xy > 0.0) && all(at.xy < float2(MIST_X, MIST_Y)) && at.z > 0.0 && at.z < float(MIST_Z))
+        {
+            float brighter = its.exposure / max(was.exposure, 1e-20);
+            now = mistAt(side ^ 1u, at);
+            now.glows *= brighter; now.lamps *= brighter; now.blocked *= brighter;
+            // How much the haze sends on to the eye depends on from where it is seen: who goes past it close by has to look anew.
+            now.age = now.age > 1.0 ? 1.0 + (now.age - 1.0) * exp(-5.0 * distance(normalize(to), normalize(then))) : now.age;
+        }
+    }
+    if (!all(isfinite(now.glows + now.lamps + now.blocked))) now = (MistLight)0;
+    bool before = mistDepth(float(lane)) < far, write = how != MIST_STAYS;
+    // (Behind what is seen nothing is asked for. What is known there is worth little by the time it comes in sight.)
+    if (!before) { write = write || now.age > 3.0; now.age = min(now.age, 3.0); }
+    else if (turn || now.age < 1.0)
+    {
+        // A place in the cell, on the way to one of the pixels looked at: not behind what it shows, if that goes for any of them. (Behind a wall it may be bright.)
+        float3 u = float3(row2(7u), row1(8u));
+        float deep = mistDepth(float(lane) + u.z);
+        uint look = uint(u.y * 4.0 + 2.0) * 8u + uint(u.x * 4.0 + 2.0);
+        [loop] for (j = 0u; j < 6u && gsDeep[look] <= deep; j++)
+        {
+            look = hash32(gSeed ^ hash32(gTick + j));
+            look = (2u + ((look >> 8) & 3u)) * 8u + 2u + (look & 3u);
+        }
+        if (gsDeep[look] <= deep) { look = farthest; deep = min(deep, 0.97 * far); }
+        float3 p = mistWay(its, lookAt(column, look)) * deep + beside, view = normalize(p), all_, blocked;
+        float g = forward(), turns = max(now.age - 1.0, 0.0), changed = asfloat(world.Load(992));
+        changed = changed >= 0.0 ? saturate(4.0 * changed) : 0.0;
+        lampsIn(p, view, g, all_, blocked);
+        all_ *= its.exposure; blocked *= its.exposure;
+        if (all(isfinite(all_ + blocked)))
+        {
+            // Lamps that go on or off, and the lights of cars that pass: what was known of others says nothing of them. (Within a cell it is not five times as light
+            // in one place as in another, unless the lamp is right there.)
+            float had = lum(now.lamps), has = lum(all_), other = abs(had - has) / max(max(had, has), 1e-9);
+            float part = max(1.0 / min(turns + 1.0, MIST_AGES), max(saturate(5.0 * other - 4.0), 0.5 * changed));
+            now.lamps = lerp(now.lamps, all_, part);
+            now.blocked = lerp(now.blocked, blocked, part);
+        }
+        if (turn)
+        {
+            float3 found = many ? glowsIn(p, view, g) * its.exposure : 0.0;
+            if (all(isfinite(found))) now.glows = lerp(now.glows, found, 1.0 / min(turns + 1.0, lerp(GLOW_AGES, 3.0, changed)));
+        }
+        now.age = turn ? min(turns + 2.0, 200.0) : 1.0;
+        write = true;
+    }
+    if (write) world.Store3(mistCell(cell, side), mistKeep(now, rnd()));
+    tellWrong();
+}

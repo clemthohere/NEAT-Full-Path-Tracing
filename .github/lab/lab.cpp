@@ -261,12 +261,12 @@ int main(int argc, char** argv)
     // The programs.
     vector<char> first = file(programs + "/settings.dxil");
     ID3D12RootSignature* root; MUST(dev->CreateRootSignature(0, first.data(), first.size(), IID_PPV_ARGS(&root)));
-    std::map<string, ID3D12PipelineState*> states;
+    std::map<string, ID3D12PipelineState*> states, others[10]; bool races = false; // "others": the same programs from other sources, that run beside them ("raced")
     u64 t0 = GetTickCount64();
     // (A log that is only there when all is over has to say what it hangs at.)
     if (keys.count("limit")) std::thread([&]() { Sleep(num("limit") * 1000); printf("\nLIMIT, during %s\n", doing); ExitProcess(4); }).detach();
     std::mutex mine;
-    auto program = [&](const char* n) {
+    auto program = [&](const char* n, const string& programs, std::map<string, ID3D12PipelineState*>& states) {
         vector<char> code = file(programs + "/" + n + ".dxil"), had; string kept = programs + "/" + n + ".made";
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root; d.CS = {code.data(), code.size()};
         if (FILE* f = fopen(kept.c_str(), "rb")) { fclose(f); had = file(kept); d.CachedPSO = {had.data(), had.size()}; }
@@ -282,7 +282,7 @@ int main(int argc, char** argv)
         // (The long ones first, four at a time.)
         static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
-        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) program(names[i]); });
+        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) { program(names[i], programs, states); for (int v = 1; v < 10; v++) if (FILE* o = fopen((programs + std::to_string(v) + "/" + names[i] + ".dxil").c_str(), "rb")) { fclose(o); races = true; program(names[i], programs + std::to_string(v), others[v]); } } });
         for (auto& c : crew) c.join();
     }
     if (keys.count("only")) { printf("all programs %.1f s\n", (GetTickCount64() - t0) / 1000.0); ExitProcess(0); }
@@ -442,6 +442,9 @@ int main(int argc, char** argv)
         list->SetComputeRootShaderResourceView(5, as); list->SetComputeRootShaderResourceView(6, kindBuf->GetGPUVirtualAddress()); list->SetComputeRootShaderResourceView(7, as); list->SetComputeRootUnorderedAccessView(8, off); list->SetComputeRootShaderResourceView(9, as);
     };
     std::map<string, double> times;
+    // A pass that has another program runs with that first, on the same memory, which is put back for its own: what each took, and in how many words what they leave differs.
+    std::map<string, vector<double>> raceA, raceB; std::map<string, string> differs; bool compares = false;
+    ID3D12Resource *keptWorld = races ? own(u64(OFF_END)) : nullptr, *otherWorld = races ? own(u64(OFF_END)) : nullptr, *keptOrders = races ? own(65536) : nullptr;
     auto go = [&](const char* name, u32 x, u32 y, u32 z) { list->SetPipelineState(states[name]); list->Dispatch(x, y, z); done(); };
     // (Each alone on the card if they are timed.)
     const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
@@ -449,8 +452,35 @@ int main(int argc, char** argv)
     auto light = [&]() {
         LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); const char* last = nullptr;
         auto next = [&](const char* name) { if (!timed) return; run(); if (keys.count("each")) printf("[%s] ", name); doing = name; QueryPerformanceCounter(&b); if (last) times[last] += double(b.QuadPart - a.QuadPart) / f.QuadPart; last = name; QueryPerformanceCounter(&a); begin(); bind(mode); };
-        auto one = [&](const char* name, u32 x, u32 y, u32 z) { next(name); go(name, x, y, z); };
-        auto counted = [&](const char* name, u32 at) { next(name); turn(orders, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); list->SetPipelineState(states[name]); list->ExecuteIndirect(indirect, 1, orders, at, nullptr, 0); turn(orders, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON); done(); };
+        auto raced = [&](const char* name, auto record) {
+            bool any_ = false; for (auto& o : others) any_ = any_ || o.count(name);
+            if (!timed || !any_) { next(name); record(states[name]); return; }
+            next("copies"); list->CopyBufferRegion(keptWorld, 0, world, 0, OFF_END); list->CopyBufferRegion(keptOrders, 0, orders, 0, 65536); run(); begin(); bind(mode);
+            LARGE_INTEGER c, e;
+            auto back_ = [&]() { begin(); list->CopyBufferRegion(world, 0, keptWorld, 0, OFF_END); list->CopyBufferRegion(orders, 0, keptOrders, 0, 65536); run(); begin(); bind(mode); };
+            // (Its own once before all others and once more behind each, which ends with what it leaves.)
+            QueryPerformanceCounter(&c); record(states[name]); run(); QueryPerformanceCounter(&e); double own_ = double(e.QuadPart - c.QuadPart) / f.QuadPart; back_();
+            for (int v = 1; v < 10; v++) {
+            if (!others[v].count(name)) continue;
+            string its = name + ("#" + std::to_string(v));
+            QueryPerformanceCounter(&c); record(others[v][name]); run(); QueryPerformanceCounter(&e); raceB[its].push_back(double(e.QuadPart - c.QuadPart) / f.QuadPart);
+            if (compares) { begin(); list->CopyBufferRegion(otherWorld, 0, world, 0, OFF_END); run(); }
+            back_();
+            QueryPerformanceCounter(&c); record(states[name]); run(); QueryPerformanceCounter(&e); double after_ = double(e.QuadPart - c.QuadPart) / f.QuadPart; raceA[its].push_back(0.5 * (own_ + after_)); own_ = after_;
+            if (compares) {
+                const u64 part = 8u << 20; u64 off = 0; std::map<u64, u32> where; char* at_; MUST(back->Map(0, nullptr, (void**)&at_));
+                for (u64 o = 0; o < u64(OFF_END); o += part) {
+                    u64 n = std::min<u64>(part, u64(OFF_END) - o); begin(); list->CopyBufferRegion(back, 0, world, o, n); list->CopyBufferRegion(back, part, otherWorld, o, n); run();
+                    const u32 *x = (const u32*)at_, *y = (const u32*)(at_ + part); for (u64 i = 0; i < n / 4; i++) if (x[i] != y[i]) { off++; where[(o + i * 4) >> 18]++; }
+                }
+                back->Unmap(0, nullptr); char s[96]; snprintf(s, 96, "%llu words differ", (unsigned long long)off); differs[its] = s; int k_ = 0; for (auto& w : where) { if (k_++ > 5) break; snprintf(s, 96, " @%.2fM:%u", w.first / 4.0, w.second); differs[its] += s; }
+            }
+            back_();
+            }
+            record(states[name]);
+        };
+        auto one = [&](const char* name, u32 x, u32 y, u32 z) { raced(name, [&](ID3D12PipelineState* p) { list->SetPipelineState(p); list->Dispatch(x, y, z); done(); }); };
+        auto counted = [&](const char* name, u32 at) { raced(name, [&](ID3D12PipelineState* p) { turn(orders, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); list->SetPipelineState(p); list->ExecuteIndirect(indirect, 1, orders, at, nullptr, 0); turn(orders, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, D3D12_RESOURCE_STATE_COMMON); done(); }); };
         u32 gx = (W + 7) / 8, gy = (H + 7) / 8;
         begin(); bind(mode);
         one("settings", 1, 1, 1); one("ready", 1, 1, 1); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
@@ -609,7 +639,7 @@ int main(int argc, char** argv)
     for (u32 k = 0; k < warm + frames; k++)
     {
         tick++; flying = num("flies") && k <= num("flies"); if (flying) { s.eye = goal + from * (1.f - float(k) / num("flies")); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
-        timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
+        timed = k + (races ? 16 : 4) >= warm + frames ||  (k < 2 && keys.count("each")); u64 b = GetTickCount64(); compares = k + 1 == warm + frames; light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
@@ -644,6 +674,11 @@ int main(int argc, char** argv)
         printf("left to who goes by logarithms: ours %.3f, the exact one's %.3f, of the exact light; all of ours is %.3f of that\n", ours_ / trueAll, true_ / trueAll, oursAll / trueAll);
     }
     printf("flashes: %u tiles of %u pictures, %.4f of the mirrored light\n", flashes, warm + frames - 8, flashed / std::max(flashedOf, 1e-12));
+    for (auto& o : raceB) {
+        auto A = raceA[o.first], B = o.second; vector<double> ratio; for (size_t i = 0; i < A.size(); i++) ratio.push_back(B[i] / A[i]);
+        std::sort(A.begin(), A.end()); std::sort(B.begin(), B.end()); std::sort(ratio.begin(), ratio.end()); size_t h = A.size() / 2;
+        printf("race %s: %.2f ms, the other one's %.2f, %.3f of it (%.3f to %.3f, %zu frames), the best %.3f; %s\n", o.first.c_str(), A[h] * 1000, B[h] * 1000, ratio[h], ratio[h / 2], ratio[h + h / 2], A.size(), B[0] / A[0], differs[o.first].c_str());
+    }
     printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
     for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); }
 
@@ -675,7 +710,7 @@ int main(int argc, char** argv)
 if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
     else
     {
-        program("truth"); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
+        program("truth", programs, states); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
         jx = jy = 0; if (keys["jitter"] != "0") look();
         for (u32 k = 0; k < many; k++)
         {
