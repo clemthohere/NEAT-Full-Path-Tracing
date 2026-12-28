@@ -1,5 +1,1 @@
-# scene | a run ; another
-street | name=rests ; name=all off=rests
-night | name=rests ; name=all off=rests
-room | name=rests ; name=all off=rests ; name=raw off=rests,light picture=raw
-evening | name=rests ; name=all off=rests
+slit | name=before frames=24 truth=48

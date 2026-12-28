@@ -96,10 +96,10 @@ static Scene sceneOf(const string& name)
 {
     Scene s;
     V white = {.62f, .6f, .56f}, red = {.5f, .12f, .08f}, wood = {.3f, .18f, .1f}, green = {.15f, .32f, .14f}, blue = {.1f, .16f, .4f};
-    if (name == "room" || name == "evening" || name == "gap")
+    if (name == "room" || name == "evening" || name == "gap" || name == "slit")
     {
         // A room with a window, the sun through it; a glossy floor, a mirror, a bed, a cupboard; a lamp in the evening.
-        float t = .2f, lift = name == "gap" ? .012f : 0;
+        float t = .2f, lift = name == "gap" ? .012f : name == "slit" ? .02f : 0;
         s.boxes.push_back({{-t, -t, -t}, {5 + t, 4 + t, 0}, wood, .22f, .04f, 3});
         s.boxes.push_back({{-t, -t, 2.6f + lift}, {5 + t, 4 + t, 2.6f + t}, white, .9f, 0, name == "gap" ? 2 : 3});
         if (name == "gap") s.boxes.push_back({{-t, -t, 2.6f}, {5 + t, 4 + t, 2.6f + t}, white, .9f, 0, 1});
@@ -117,6 +117,12 @@ static Scene sceneOf(const string& name)
         s.boxes.push_back({{14, -12, -.35f}, {22, 16, 6}, {.55f, .42f, .33f}, .8f, 0, 3});       // the house opposite
         s.eye = {.75f, 3.3f, 1.55f}; s.look = {3.7f, 1.3f, 1.05f}; s.fov = 78;
         s.sun = norm({.62f, .12f, .52f}); s.sunny = {9, 8.2f, 7}; s.high = {.35f, .55f, 1.0f}; s.low = {.8f, .85f, .95f}; s.exposure = .8f;
+        if (name == "slit")
+        {
+            // Under the ceiling the walls leave 2 cm open; what hides that from the room is in the picture alone, and leaves a hair's breadth of it.
+            s.boxes.push_back({{4.97f, 0, 2.5f}, {5, 4, 2.61f}, wood, .8f, 0, 1}); s.boxes.push_back({{0, 0, 2.5f}, {5, .03f, 2.61f}, wood, .8f, 0, 1});
+            s.eye = {2.2f, 2.6f, 1.5f}; s.look = {5, 1.2f, 2.55f}; s.fov = 34;
+        }
         if (name == "evening")
         {
             s.sunny = {0, 0, 0}; s.high = {.004f, .005f, .009f}; s.low = {.01f, .008f, .009f}; s.exposure = 6;
