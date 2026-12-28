@@ -508,6 +508,11 @@ impl Pipelines {
         self
     }
 
+    /// What was given to [`Self::finishing`].
+    pub(super) fn finished(&self) -> Option<&Finished> {
+        self.shared.finished.get()
+    }
+
     /// Keeps so many states instead of [`KEPT`].
     pub(crate) fn at_most(mut self, most: usize) -> Self {
         self.most = most;
@@ -1266,7 +1271,7 @@ impl Recipe {
 }
 
 /// What tells one program's code from every other: the sum a container has in it of all the rest. (One without is taken whole.)
-fn mark(code: &[u8]) -> &[u8] {
+pub(super) fn mark(code: &[u8]) -> &[u8] {
     match code.get(4..20) {
         Some(sum) if sum.iter().any(|&b| b != 0) => sum,
         _ => code,

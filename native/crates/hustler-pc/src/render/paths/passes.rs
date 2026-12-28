@@ -1,18 +1,23 @@
 //! The programs of the path traced light, and the order in which they make a frame of it.
 //!
-//! Each was compiled twice, for both [`Size`]s (`shaders/paths/compile.ps1`). They are made by threads of their own when the light is asked for the first
-//! time: a driver that has never seen them needs half a minute, and the game goes on with its own light meanwhile.
-use std::sync::OnceLock;
+//! Each was compiled twice, for both [`Size`]s (`shaders/paths/compile.ps1`). A driver that has never seen them needs a minute or more for one of the two. So
+//! the step before play has them compiled with the engine's ([`ahead`]), and when the light is asked for the first time they are there in two seconds. Threads
+//! of their own make them then: whoever plays without that step has the game's own light meanwhile.
+use std::cmp::Reverse;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-use super::sorted::Sorted;
+use super::sorted::{self, Sorted};
 use super::tables::Kit;
 use super::{CELLS, CELLS_LIT, HINTS, SIGNS, SPOTS, Size, WORDS, World};
 use crate::d3d::err;
+use crate::render::compiled::{self, NAMELESS, Name};
 use crate::render::micromaps;
+use crate::render::ours::Ours;
+use crate::render::pipelines::mark;
 use crate::render::plan::Plan;
 use crate::render::rootsig;
 use crate::render::tape::List;
@@ -146,12 +151,125 @@ pub(crate) struct Given {
     pub(crate) plan: Plan,
 }
 
-/// All of it for one size.
-pub(crate) struct Own {
-    /// Of the programs that trace; see [`arguments`].
+/// What the programs of one size run on.
+struct Signatures {
+    /// Of those that trace; see [`Run::new`].
     root: ID3D12RootSignature,
     kits: Vec<Given>,
-    states: Vec<ID3D12PipelineState>,
+    /// What each kit's was made from.
+    bytes: Vec<Vec<u8>>,
+}
+
+impl Signatures {
+    fn new(device: &ID3D12Device, size: Size) -> Result<Signatures, String> {
+        // SAFETY: the program has its root signature with it.
+        let root: ID3D12RootSignature = unsafe { device.CreateRootSignature(0, Program::Settings.code(size)) }.map_err(err("the rays' root signature"))?;
+        let (mut kits, mut bytes) = (Vec::with_capacity(Kit::ALL.len()), Vec::with_capacity(Kit::ALL.len()));
+        for &kit in Kit::ALL {
+            let made = rootsig::build(&[(crate::render::desc::Stage::Compute, &kit.bindings())], false).map_err(|why| format!("{kit:?}: {why}"))?;
+            // SAFETY: the bytes were made for this.
+            let signature = unsafe { device.CreateRootSignature(0, &made.bytes) }.map_err(|e| format!("{kit:?}: {e}"))?;
+            kits.push(Given { signature, plan: made.plan });
+            bytes.push(made.bytes);
+        }
+        Ok(Signatures { root, kits, bytes })
+    }
+}
+
+/// One thing the driver has to compile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Piece {
+    One(Program),
+    /// The shading by programs the card puts in order.
+    Sorted { heavy: bool },
+}
+
+/// And what it makes of it.
+enum Made {
+    One(ID3D12PipelineState),
+    Sorted(ID3D12StateObject),
+}
+
+impl Piece {
+    /// What is run, the longest first. `sorts`: the card puts threads in order. `both`: and the other way has its turn, too. `asks`: somebody may ask what light
+    /// meets ([`super::told`]). (What is left out by them is a fifth of all there is to compile.)
+    fn all(sorts: bool, both: bool, asks: bool, size: Size) -> Vec<Piece> {
+        let wanted = |program: &&Program| match program {
+            Program::Shade | Program::ShadeHeavy => !sorts || both,
+            Program::Ask => asks,
+            _ => true,
+        };
+        let mut all: Vec<Piece> = USUAL.iter().filter(wanted).map(|&program| Piece::One(program)).collect();
+        if sorts {
+            all.extend([false, true].map(|heavy| Piece::Sorted { heavy }));
+        }
+        all.sort_by_key(|piece| Reverse(piece.code(size).len()));
+        all
+    }
+
+    fn wanted(device: &ID3D12Device, size: Size) -> Vec<Piece> {
+        Self::all(sorted::sorts(device), sorted::both_ways(), super::told::may_be_asked(), size)
+    }
+
+    fn code(self, size: Size) -> &'static [u8] {
+        match self {
+            Piece::One(program) => program.code(size),
+            Piece::Sorted { heavy } => sorted::library(size, heavy),
+        }
+    }
+
+    fn make(self, device: &ID3D12Device, on: &Signatures, size: Size) -> Result<Made, String> {
+        match self {
+            Piece::One(program) => {
+                let root = program.kit().map_or(&on.root, |kit| &on.kits[kit as usize].signature);
+                state(device, root, program, size).map(Made::One)
+            }
+            Piece::Sorted { heavy } => sorted::object(device, &on.root, size, heavy).map(Made::Sorted),
+        }
+    }
+
+    /// For all the driver is given: another name, and it has to compile again. `kits`: what their signatures were made from; `micromaps`: programs that trace
+    /// are made ready for them.
+    fn name(self, size: Size, kits: &[Vec<u8>], micromaps: bool) -> Name {
+        let (kind, on): (u8, &[u8]) = match self {
+            Piece::One(program) => match program.kit() {
+                Some(kit) => (0, &kits[kit as usize]),
+                // (These have theirs with them.)
+                None => (1 + u8::from(micromaps), &[]),
+            },
+            // (And these take that of the others.)
+            Piece::Sorted { .. } => (3, mark(Program::Settings.code(size))),
+        };
+        [&b"paths"[..], &[kind], on, mark(self.code(size))].into_iter().fold(NAMELESS, compiled::name)
+    }
+}
+
+/// How long the driver takes for a KiB of their code, in milliseconds of a thread. (From the 76 s that the usual size took in play, on a laptop with an RTX 5080,
+/// 12-28: four at a time, and the sorted ones behind them.)
+const COSTS: usize = 70;
+
+/// All of one size for the step before play.
+pub(in crate::render) fn ahead(device: &ID3D12Device, size: Size) -> Result<Vec<Ours>, String> {
+    let on = Arc::new(Signatures::new(device, size)?);
+    let micromaps = micromaps::usable(device);
+    let ours = |piece: Piece| {
+        let (device, on) = (device.clone(), on.clone());
+        Ours {
+            what: format!("path tracing: {piece:?} for {size:?}"),
+            name: piece.name(size, &on.bytes, micromaps),
+            work: (piece.code(size).len() * COSTS / 1024) as u32,
+            lacks: false,
+            make: Box::new(move || piece.make(&device, &on, size).map(drop)),
+        }
+    };
+    Ok(Piece::wanted(device, size).into_iter().map(ours).collect())
+}
+
+/// All of it for one size.
+pub(crate) struct Own {
+    on: Signatures,
+    /// By [`Program`]. Without those nobody runs ([`Piece::all`]).
+    states: Vec<Option<ID3D12PipelineState>>,
     /// The shading once more, where the card puts threads in order.
     sorted: Option<Sorted>,
     /// [`Program::Truth`], once a scene has asked for it: no player's card is given it, and if one refuses it all else goes on.
@@ -190,46 +308,55 @@ pub(super) fn prepare(device: &ID3D12Device, size: Size) {
     }
 }
 
-/// How many programs are made at a time: the game wants most of the processor.
-const AT_ONCE: usize = 4;
+/// How many of them are made at a time: the game wants most of the processor. (Before play as well: what memory the driver takes for more is not known.)
+pub(in crate::render) const AT_ONCE: usize = 4;
 
 impl Own {
     fn new(device: &ID3D12Device, size: Size) -> Result<Own, String> {
-        // SAFETY: the program has its root signature with it.
-        let root: ID3D12RootSignature = unsafe { device.CreateRootSignature(0, Program::Settings.code(size)) }.map_err(err("the rays' root signature"))?;
-        let mut kits = Vec::with_capacity(Kit::ALL.len());
-        for &kit in Kit::ALL {
-            let made = rootsig::build(&[(crate::render::desc::Stage::Compute, &kit.bindings())], false).map_err(|why| format!("{kit:?}: {why}"))?;
-            // SAFETY: the bytes were made for this.
-            let signature = unsafe { device.CreateRootSignature(0, &made.bytes) }.map_err(|e| format!("{kit:?}: {e}"))?;
-            kits.push(Given { signature, plan: made.plan });
-        }
+        let on = Signatures::new(device, size)?;
+        let pieces = Piece::wanted(device, size);
         let next = AtomicUsize::new(0);
-        let made: Vec<OnceLock<Result<ID3D12PipelineState, String>>> = USUAL.iter().map(|_| OnceLock::new()).collect();
+        let made: Vec<OnceLock<Result<Made, String>>> = pieces.iter().map(|_| OnceLock::new()).collect();
         std::thread::scope(|threads| {
             for _ in 0..AT_ONCE {
                 threads.spawn(|| {
-                    while let Some(&program) = USUAL.get(next.fetch_add(1, Relaxed)) {
-                        let root = program.kit().map_or(&root, |kit| &kits[kit as usize].signature);
-                        let _ = made[program as usize].set(state(device, root, program, size));
+                    while let Some((piece, made)) = Some(next.fetch_add(1, Relaxed)).and_then(|i| pieces.get(i).zip(made.get(i))) {
+                        let _ = made.set(piece.make(device, &on, size));
                     }
                 });
             }
         });
-        let (mut states, mut refused) = (Vec::with_capacity(made.len()), Vec::new());
-        for one in made {
-            match one.into_inner() {
-                Some(Ok(state)) => states.push(state),
-                Some(Err(why)) => refused.push(why),
-                None => refused.push("a program nobody made".into()),
+        let mut states: Vec<Option<ID3D12PipelineState>> = Program::ALL.iter().map(|_| None).collect();
+        let (mut objects, mut refused, mut unsorted) = ([None, None], Vec::new(), Vec::new());
+        for (piece, made) in pieces.iter().zip(made) {
+            match (piece, made.into_inner().unwrap_or_else(|| Err("a program nobody made".into()))) {
+                (Piece::Sorted { heavy }, Ok(Made::Sorted(object))) => objects[usize::from(*heavy)] = Some(object),
+                (Piece::Sorted { .. }, Err(why)) => unsorted.push(why),
+                (Piece::One(program), Ok(Made::One(state))) => states[*program as usize] = Some(state),
+                (_, Err(why)) => refused.push(why),
+                (_, Ok(_)) => refused.push(format!("{piece:?} became something else")),
+            }
+        }
+        let sorted = match objects {
+            [Some(first), Some(heavy)] => Sorted::new(device, [first, heavy]).map_err(|why| unsorted.push(why)).ok(),
+            _ => None,
+        };
+        if !unsorted.is_empty() {
+            tracing::warn!(why = unsorted.join("; "), "path tracing: the card sorts, but not our rays");
+        }
+        if sorted.is_none() {
+            for program in [Program::Shade, Program::ShadeHeavy] {
+                let state = &mut states[program as usize];
+                if state.is_none() {
+                    *state = self::state(device, &on.root, program, size).map_err(|why| refused.push(why)).ok();
+                }
             }
         }
         if !refused.is_empty() {
-            return Err(format!("{} of {}: {}", refused.len(), USUAL.len(), refused.join("; ")));
+            return Err(format!("{} of {}: {}", refused.len(), pieces.len(), refused.join("; ")));
         }
-        let sorted = Sorted::new(device, &root, size);
         tracing::info!(by_the_card = sorted.is_some(), "path tracing: how its hits are sorted");
-        Ok(Own { root, kits, states, sorted, truth: OnceLock::new() })
+        Ok(Own { on, states, sorted, truth: OnceLock::new() })
     }
 
     /// Begins to make the program of the reference, once: a driver that has never seen it needs some seconds.
@@ -241,7 +368,7 @@ impl Own {
         let device = device.clone();
         let make = move || {
             let began = Instant::now();
-            let made = state(&device, &self.root, Program::Truth, size);
+            let made = state(&device, &self.on.root, Program::Truth, size);
             match &made {
                 Ok(_) => tracing::info!(?size, ms = began.elapsed().as_millis() as u64, "path tracing: the reference's program is there"),
                 Err(why) => tracing::warn!(?size, why, "path tracing: the reference's program was refused"),
@@ -253,13 +380,18 @@ impl Own {
         }
     }
 
+    /// (Asked for by what runs it, so it was made: [`Piece::all`].)
     pub(crate) fn state(&self, program: Program) -> &ID3D12PipelineState {
-        &self.states[program as usize]
+        self.states[program as usize].as_ref().expect("a program that is run was made")
+    }
+
+    fn has(&self, program: Program) -> bool {
+        self.states[program as usize].is_some()
     }
 
     /// What a program that runs on the engine's tables is given.
     pub(crate) fn given(&self, program: Program) -> Option<&Given> {
-        program.kit().map(|kit| &self.kits[kit as usize])
+        program.kit().map(|kit| &self.on.kits[kit as usize])
     }
 }
 
@@ -338,7 +470,7 @@ impl<'a> Run<'a> {
     ) -> Run<'a> {
         // SAFETY: the caller's; the parameters are `RS`'s of `shaders/paths/trace.hlsl`.
         unsafe {
-            list.SetComputeRootSignature(&own.root);
+            list.SetComputeRootSignature(&own.on.root);
             list.SetComputeRoot32BitConstants(0, words, 0);
             list.SetComputeRootUnorderedAccessView(1, world.va);
             list.SetComputeRootUnorderedAccessView(2, scenes.places[0]);
@@ -475,7 +607,7 @@ impl<'a> Run<'a> {
             (self.mark)("paths: haze and mix");
             self.beside(Program::Fog, [16, 9, 6]);
             self.picture(Program::Mix);
-            if let Some([[a, b], [c, d]]) = super::told::places() {
+            if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
                 let [_, _, picks, _, _, near, reach, tune] = self.words;
                 self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune], 0);
                 self.go(Program::Ask, [2, 1, 1]);
@@ -601,6 +733,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_nobody_runs_is_not_compiled() {
+        let all = |sorts, both, asks| Piece::all(sorts, both, asks, Size::Usual);
+        let has = |all: &[Piece], program| all.contains(&Piece::One(program));
+        let (sorted, unsorted) = (all(true, false, false), all(false, false, false));
+        for heavy in [false, true] {
+            assert!(sorted.contains(&Piece::Sorted { heavy }) && !unsorted.contains(&Piece::Sorted { heavy }));
+        }
+        for program in [Program::Shade, Program::ShadeHeavy] {
+            assert!(!has(&sorted, program) && has(&unsorted, program) && has(&all(true, true, false), program));
+        }
+        assert!(!has(&sorted, Program::Ask) && has(&all(true, false, true), Program::Ask));
+        assert_eq!(all(true, true, true).len(), USUAL.len() + 2);
+        assert_eq!((sorted.len(), unsorted.len()), (USUAL.len() - 1, USUAL.len() - 1));
+        assert!(sorted.is_sorted_by_key(|piece| Reverse(piece.code(Size::Usual).len())), "the longest first");
+    }
+
+    /// One name for two that differ, and the step before play would leave out one of them.
+    #[test]
+    fn what_the_driver_is_given_has_a_name_of_its_own() {
+        let kits: Vec<Vec<u8>> = Kit::ALL.iter().map(|kit| rootsig::build(&[(crate::render::desc::Stage::Compute, &kit.bindings())], false).unwrap().bytes).collect();
+        let mut of = std::collections::HashMap::<Name, Vec<(Piece, Size)>>::new();
+        for size in [Size::Usual, Size::Large] {
+            for piece in Piece::all(true, true, true, size) {
+                of.entry(piece.name(size, &kits, true)).or_default().push((piece, size));
+                let traces = matches!(piece, Piece::One(program) if program.kit().is_none());
+                assert_eq!(piece.name(size, &kits, true) != piece.name(size, &kits, false), traces, "{piece:?}");
+                let other: Vec<Vec<u8>> = kits.iter().map(|bytes| [bytes, &[0][..]].concat()).collect();
+                let on_a_kit = matches!(piece, Piece::One(program) if program.kit().is_some());
+                assert_eq!(piece.name(size, &kits, true) != piece.name(size, &other, true), on_a_kit, "{piece:?}");
+            }
+        }
+        // (Some are the same for both sizes. Two kits may be the same to the driver as well.)
+        for same in of.values().filter(|same| same.len() > 1) {
+            let [first, ..] = same[..] else { unreachable!() };
+            assert!(same.iter().all(|&(piece, size)| piece.code(size) == first.0.code(first.1)), "{same:?}");
+        }
+    }
+
     /// What the card asks for before it takes a program, without a card: one register that no place in [`Kit::bindings`] names, and all of the light is refused.
     #[test]
     fn every_register_of_a_program_is_named_where_it_runs() {
@@ -627,13 +798,15 @@ mod tests {
         for size in [Size::Usual, Size::Large] {
             match Own::new(&gpu.device, size) {
                 Ok(own) => {
-                    let sorts = super::super::sorted::sorts(&gpu.device);
-                    println!("{size:?}: all {} there; the card sorts: {sorts}, by programs of ours: {}", own.states.len(), own.sorted.is_some());
-                    if let Err(why) = state(&gpu.device, &own.root, Program::Truth, size) {
+                    let sorts = sorted::sorts(&gpu.device);
+                    let there = own.states.iter().flatten().count();
+                    println!("{size:?}: {there} of {} there; the card sorts: {sorts}, by programs of ours: {}", own.states.len(), own.sorted.is_some());
+                    if let Err(why) = state(&gpu.device, &own.on.root, Program::Truth, size) {
                         refused.push(format!("{size:?}: the reference: {why}"));
                     }
                     if sorts && own.sorted.is_none() {
-                        refused.push(format!("{size:?}: the sorted ones: {}", Sorted::made(&gpu.device, &own.root, size).err().unwrap_or_default()));
+                        let why = [false, true].map(|heavy| sorted::object(&gpu.device, &own.on.root, size, heavy).err().unwrap_or_default());
+                        refused.push(format!("{size:?}: the sorted ones: {why:?}"));
                     }
                 }
                 Err(why) => refused.push(format!("{size:?}: {why}")),

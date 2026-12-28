@@ -200,6 +200,11 @@ pub(super) fn places() -> Option<[[u32; 2]; 2]> {
     *ASKED.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Whether anybody may ask that while this runs: only then is there a program for it.
+pub(super) fn may_be_asked() -> bool {
+    ["LARP_SCENE", "LARP_PATH_ASK"].iter().any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
 static ASKED: LazyLock<Mutex<Option<[[u32; 2]; 2]>>> = LazyLock::new(|| Mutex::new(std::env::var("LARP_PATH_ASK").ok().and_then(|said| parts(&said))));
 
 pub(crate) fn ask(value: &str) -> Result<(), String> {
