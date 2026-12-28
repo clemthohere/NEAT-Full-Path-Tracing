@@ -14,6 +14,7 @@ pub mod budget;
 pub mod crowds;
 pub mod effects;
 pub mod exit_game;
+mod far_objects;
 pub mod first_person;
 mod hair;
 pub(crate) mod job_trace;
@@ -146,6 +147,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         order::install(base, hooks)?;
         ray_scene::install(base)?;
         ray_pool::install(base, crate::render::card_memory());
+        far_objects::install(base);
         phone::install(base)?;
         save_wait::install(base)?;
         effects::install(base)?;
