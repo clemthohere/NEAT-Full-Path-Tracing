@@ -1368,7 +1368,7 @@ came from, and a cache of light by place.
   the raw light of that road was whole: 0.98 to 1.03 of the reference's, and 1.0 in the red hand's streak. On the screen that streak had 0.64 and the street lamp's 0.67 to 0.72
   (`paths17a`, 28 December; 0.4 and 0.5 before). For the glitter is the grain of the stone, and in the reference it is the same in every frame; ours came and went by which pixel's way
   had met the lamp, and Ray Reconstruction keeps the first and takes the second for noise. But all that has to be found by chance is how much light of a sign gets to the ground
-  there, and that is nearly the same for all of a tile: what differs from pixel to pixel is which way its grain faces, and that is known. So the ways of a tile tell together how much
+  there, by what stands between, and that is nearly the same for all of a tile: what differs from pixel to pixel is which way its grain faces, and that is known. So the ways of a tile tell together how much
   comes from each of the eight spots it asks for, the tile remembers that for up to twelve frames (`OFF_FLUX`, 128 bytes a tile; taken along with the picture from the nine
   tiles around), and each pixel has the light of all eight in its mirror by formula, the lobe taken for wider by an eighth of the spot's own width. `glitter` has only what is
   left: ways that met no such spot. (Light by a formula and what hides it by rays: Heitz, Hill and McGuire 2018, "Combining analytic direct illumination and stochastic shadows".)
@@ -1376,6 +1376,19 @@ came from, and a cache of light by place.
   where lights change it remembers less, and one that no ray has met for four frames is out. The same sums on a processor, with asphalt of roughness 0.15 to 0.35: a pixel strays by 0.03 to
   0.08 of its light from one frame to the next and not by 1.2 to 2.8 times it, a mean of logarithms, as a denoiser's, keeps 0.96 to 0.99 and not 0.1 to 0.3, and the formula is within
   0.02 of the integral, 0.12 where a sign is as wide as the lobe. TO BE SEEN: `streak` in `docs/scenes/paths-glitter.txt`.
+  *What a tile knows of a sign counts by how many ways it sent there* (`FLUX_SURE`, `fluxTold`), no longer by for how many frames it asked. A drive at night (28 December) ended with
+  magenta patches as wide as a lane on the wet road, from a neon frame on a tower half a kilometre away that is thirty pixels large. A tile that sends one way in ten thousand to a
+  sign was taken to know as much of it as one that sends every fifth, and when that one way met it, it stood for all that never went: a thousand times the light, for seconds, and as the
+  tiles around take it over, for a patch of the road. Now each way brings no more than the sign has as it is seen from there, twelve have to have gone before the formula is used, and the
+  signs asked less than that are left to the mirrors' own ways. How likely a way was has all spots in it that lie before each other (`shownMet`), not only the one it met: the pieces of
+  one neon frame each counted as if the others sent none. And what it brought has the name of the spot it met (`shownPlace`) and not of the one it was most likely sent to.
+  *And what it knows is how bright the sign is*, on the mean over the ellipsoid it is seen as, and not how much light of it lies on the ground. Down a street a tile is ten metres long:
+  its near end lies right below a sign, and at its far end that is mirrored, with a tenth of the light. The mean of the two made a sign's streak half as bright again as it is.
+  Both were found and measured on GitHub's computers, in a scene made for it: a wet street with twenty-four neon signs, two red hands, a green light and that tower, through which the
+  camera flies; what the road mirrors of them is worked out for each pixel beside it. The road had 1.67 of that light at first, a fifth of it in patches that belong nowhere, up to 39 times
+  as bright as the road is on the mean. It has 1.09 to 1.14 now, with a twentieth in patches (rays alone: 1.08 to 1.12). A tile on new ground, whose hints know nothing yet, goes on with the signs
+  it had: it asked for none before, and 18 tiles of the first picture there had a hole in the light for a frame. TO BE SEEN on the
+  card: `p15-neon`, `d3-night-paths-16s`.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the
   card (`cost16`) it took the streaks from 0.66 to 0.5 and from 0.6 to 0.4 and made smooth veils of them. It is gone.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
