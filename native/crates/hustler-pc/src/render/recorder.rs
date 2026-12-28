@@ -684,8 +684,8 @@ pub(crate) struct Recorder {
     sun: [(u32, u32); 2],
     /// The first group of the part of a dispatch that is about to run ([`parts`]).
     first_group: u32,
-    /// What the draw in progress writes, but for its targets, goes nowhere ([`drops`]).
-    in_vain: bool,
+    /// The draw in progress is that of the rain: what it writes in the place of the title's picture ([`drops`]).
+    rain: Option<drops::Instead>,
     /// How the shadows go that the list in progress makes.
     chains: super::raw_shadows::Chains,
     /// What of the path traced light is in this segment, and the address of its buffer ([`paths`]).
@@ -815,7 +815,7 @@ impl Recorder {
             word: None,
             sun: [super::raw_shadows::NO_WORD; 2],
             first_group: 0,
-            in_vain: false,
+            rain: None,
             chains: Default::default(),
             done: Default::default(),
             world: 0,
@@ -1446,9 +1446,11 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            self.in_vain = drops::in_vain(self.program.as_ref().and_then(|(_, p)| p.of.pixel));
+            if drops::drawn_by(self.program.as_ref().and_then(|(_, p)| p.of.pixel)) {
+                self.rain = Some(self.first_target().map_or(drops::Instead::Nothing, drops::instead));
+            }
             let set = self.arguments(&list, Pipe::Graphics, made, quad);
-            self.in_vain = false;
+            self.rain = None;
             if !set {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
@@ -2024,6 +2026,19 @@ impl Recorder {
             let made = r.programs.ready(p, quad.is_some(), || self.goes_on())?;
             Some((made, quad.unwrap_or(0xf)))
         }
+    }
+
+    /// The size of the first target that is bound.
+    fn first_target(&mut self) -> Option<[u32; 2]> {
+        let (views, colours) = self.targets_of?;
+        let view = views[0];
+        if colours == 0 {
+            return None;
+        }
+        let r = self.shared();
+        // SAFETY: a target view the engine has bound: [`Self::bind_targets`] had it.
+        let (tex, _) = unsafe { self.targets.get(&r.textures, view, false) }.ok()?;
+        Some([u32::try_from(tex.title.width).ok()?, tex.title.height])
     }
 
     /// Binds the context's targets, in their layouts.
@@ -2719,12 +2734,13 @@ impl Recorder {
         {
             copies.push((e, NO_BYTES));
         }
-        if self.in_vain && title_slot == drops::WRITES.0 {
+        if self.rain.is_some() && title_slot == drops::WRITES.0 {
             if numbers.binary_search(&drops::WRITES).is_ok() {
-                let nothing = self.ring_slots(1);
-                r.views.nothing_open(nothing);
+                let slot = self.ring_slots(1);
+                let ours = if let Some(drops::Instead::Ours(ours)) = &self.rain { Some(ours) } else { None };
+                r.views.ours_open(slot, ours);
                 copies.retain(|c| c.0 != drops::WRITES.1);
-                copies.push((drops::WRITES.1, nothing));
+                copies.push((drops::WRITES.1, slot));
             } else {
                 r.why("the drops of rain do not write where they did: they leave their motion for DLSS");
             }

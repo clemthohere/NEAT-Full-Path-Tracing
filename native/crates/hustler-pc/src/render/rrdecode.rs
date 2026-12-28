@@ -45,14 +45,14 @@ const GROUP: u32 = 8;
 /// Descriptor heaps in turn: one per evaluation, none rewritten while a
 /// frame in flight may still read it (the old renderer's heap ring).
 const HEAPS: usize = 16;
-/// Views in a heap: the seventeen inputs (the three guides, the hit snapshot, the depth, the motion
-/// vectors, the water and glass layers with their rays, the picture, what the haze lets through, what the reflections' rays brought and what they went by),
+/// Views in a heap: the eighteen inputs (the three guides, the hit snapshot, the depth, the motion
+/// vectors, the water and glass layers with their rays, the picture, what the haze lets through, what the reflections' rays brought, what they went by and what glows),
 /// then the seven outputs, and last the two textures of [`Outputs::blocks`].
-const VIEWS: u32 = 26;
-const BLOCKS: usize = 24;
+const VIEWS: u32 = 27;
+const BLOCKS: usize = 25;
 const BLOCKS_FORMATS: [DXGI_FORMAT; 2] = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32_UINT];
 /// The inputs among them, and the words of the shader's constants.
-const INPUTS: usize = 17;
+const INPUTS: usize = 18;
 /// Which of them is a volume.
 const HAZE: usize = 14;
 const WORDS: usize = 45;
@@ -262,15 +262,26 @@ pub(crate) const DISTANCES: u32 = 1;
 pub(crate) const MOTION: u32 = 1 << 1;
 pub(crate) const LAYERS: u32 = 1 << 2;
 const GUIDES: u32 = 1 << 3;
-/// The shader's word for the last (`LAYER_NO_GUIDES`).
-const NO_GUIDES: u32 = 32;
+/// Of what is known of the surfaces only one thing.
+const ALBEDO: u32 = 1 << 4;
+const SPECULAR: u32 = 1 << 5;
+const NORMALS: u32 = 1 << 6;
+const ROUGHNESS: u32 = 1 << 7;
+/// What glows: its paint is told of as any other's then.
+pub(crate) const GLOW: u32 = 1 << 8;
+
+/// The shader's words for these: `LAYER_NO_GUIDES` and those behind it.
+fn not_told() -> u32 {
+    [GUIDES, ALBEDO, SPECULAR, NORMALS, ROUGHNESS].into_iter().enumerate().filter(|&(_, what)| left_out(what)).map(|(i, _)| 32 << i).sum()
+}
 static LEFT_OUT: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn left_out(what: u32) -> bool {
     LEFT_OUT.load(Relaxed) & what != 0
 }
 
-/// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers` and `guides`, with commas.
+/// For a scene: `all` (as in play), or what is kept back: one or more of `distances`, `motion`, `layers`, `glow` and `guides`, or of the last only `albedo`, `specular`,
+/// `normals` or `roughness`, with commas.
 pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
     let mut without = 0;
     for word in value.split(',').map(str::trim) {
@@ -279,8 +290,13 @@ pub(crate) fn try_inputs(value: &str) -> Result<(), String> {
             "distances" => DISTANCES,
             "motion" => MOTION,
             "layers" => LAYERS,
+            "glow" => GLOW,
             "guides" => GUIDES,
-            _ => return Err("it is all, or what is kept back: distances, motion, layers, guides, with commas between".into()),
+            "albedo" => ALBEDO,
+            "specular" => SPECULAR,
+            "normals" => NORMALS,
+            "roughness" => ROUGHNESS,
+            _ => return Err("it is all, or what is kept back: distances, motion, layers, glow, guides, albedo, specular, normals, roughness, with commas between".into()),
         };
     }
     LEFT_OUT.store(without, Relaxed);
@@ -433,7 +449,7 @@ impl RecordError {
 
 /// The root signature ([`ROOT`] in the old renderer, widened as
 /// LarpSandwich Native's `guides.hlsl` widens it, and by four words and a view for the haze): [`WORDS`] root constants
-/// at `b0`, one table of SRV `t0..t16`, UAV `u0..u6` and at [`BLOCKS`] `u8..u9`. `paths`: at `u7` the buffer of the
+/// at `b0`, one table of SRV `t0..t17`, UAV `u0..u6` and at [`BLOCKS`] `u8..u9`. `paths`: at `u7` the buffer of the
 /// path traced light by its address.
 fn root_signature(device: &ID3D12Device, paths: bool) -> Result<ID3D12RootSignature, String> {
     let bytes = root_bytes(paths)?;
@@ -580,7 +596,7 @@ fn output(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT) -> Result<
     texture(device, size, format, D3D12_BARRIER_LAYOUT_COMMON)
 }
 
-fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
+pub(super) fn texture(device: &ID3D12Device, size: [u32; 2], format: DXGI_FORMAT, home: D3D12_BARRIER_LAYOUT) -> Result<ID3D12Resource, RecordError> {
     let desc = D3D12_RESOURCE_DESC1 {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size[0]),
@@ -736,6 +752,8 @@ pub(crate) struct Extra<'a> {
     pub light: Option<Input<'a>>,
     /// What the title sends those rays by: the normal and the roughness of what mirrors.
     pub films: Option<Input<'a>>,
+    /// What glows by itself: the title's sixth picture of the surfaces.
+    pub glow: Option<Input<'a>>,
     pub vectors: Option<Input<'a>>,
     pub water: Option<(Input<'a>, Input<'a>, Input<'a>)>,
     pub water_rays: Option<Input<'a>>,
@@ -830,7 +848,7 @@ pub(crate) fn record(
     if let Some(spec_mv) = spec_mv {
         words[20..36].copy_from_slice(&spec_mv.map(f32::to_bits));
     }
-    (words[36], words[37]) = (layers | if left_out(GUIDES) { NO_GUIDES } else { 0 }, extra.bias.to_bits());
+    (words[36], words[37]) = (layers | not_told(), extra.bias.to_bits());
     (words[38], words[39], words[19]) = (TRIED[0].load(Relaxed), TRIED[1].load(Relaxed), TRIED[2].load(Relaxed));
     if let Some((_, rule)) = &extra.haze {
         words[40..43].copy_from_slice(&[rule.slices[0], rule.slices[1], rule.reach].map(f32::to_bits));
@@ -856,7 +874,7 @@ pub(crate) fn record(
         }
     };
     // (What is not there reads as nought, in a format of the kind the program declares.)
-    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26, 87];
+    const NONE: [u32; INPUTS] = [28, 28, 28, 10, 41, 34, 28, 41, 34, 42, 17, 34, 42, 10, 10, 26, 87, 28];
     let depth_input = depth.map(|(resource, format)| Input { resource, format });
     let slots: [Option<Input<'_>>; INPUTS] = [
         Some(inputs[0]),
@@ -876,6 +894,7 @@ pub(crate) fn record(
         extra.haze.map(|h| h.0),
         extra.light,
         extra.films,
+        extra.glow,
     ];
     // SAFETY: an open list of ours; views of live textures in a heap no
     // frame in flight reads (taken in turn); the inputs are in shader
@@ -1007,6 +1026,8 @@ mod tests {
         assert!(["", "2", "nan", "on"].iter().all(|v| try_quickness(v).is_err()) && quickness() == Some(-0.5));
         assert!(try_quickness("off").is_ok() && quickness().is_none());
         assert!(try_inputs("motion, layers").is_ok() && left_out(MOTION) && left_out(LAYERS) && !left_out(DISTANCES | GUIDES));
+        assert!(try_inputs("albedo,roughness").is_ok() && not_told() == 0x240 && try_inputs("guides").is_ok() && not_told() == 32);
+        assert!(try_inputs("glow").is_ok() && not_told() == 0 && left_out(GLOW));
         assert!(try_inputs("some").is_err() && try_inputs("all").is_ok() && !left_out(!0));
     }
 

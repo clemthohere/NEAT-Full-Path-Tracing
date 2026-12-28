@@ -830,6 +830,16 @@ pixel where a block of 8 x 8 and the eight around it had one light last frame, f
 on one or did last frame. A block with no pixel the lamp can light has the word 0, and the pass behind takes the lamp out of it. Of the sun, a room's blocks get
 4 rays a pixel, and 8 on an edge.
 
+### What glows, for Ray Reconstruction
+
+A far red sign came and went while Ray Reconstruction made the picture without path traced light: from frame to frame its rows changed by 25 of 255, and by
+4 without its paint told (`set rr_inputs albedo`). Its letters are a pixel wide there or less, so with each picture's shift another part of them is hit, or none.
+Their light is their own, but the albedo jumped with them, from red paint to the sign's grey body and back, and Ray Reconstruction goes by it. The title keeps
+what glows in the sixth of its pictures of the surfaces, a colour and how strongly. Where that is not 0, `beside_a_glow` in `rr_decode.hlsl` tells of the surface
+beside it: the albedo, the normal, the roughness and what it mirrors, from those of the 24 pixels around that do not glow, first of all those as far away. It does
+so by as much as the pixel is brighter than its paint would be in the light around it, so by day the paint counts again, and not in the middle of something
+wide that glows. `set rr_inputs glow` in a scene leaves it out; `docs/scenes/sign-still.txt` films both by turns.
+
 ### Hair's noise for Ray Reconstruction
 
 The title draws strand hair with noise: it chooses which strands a pixel sees, and turns each pixel's strand normal. The noise is a fine grating
@@ -877,8 +887,11 @@ Without path traced light all of that is for smooth wet ground, and for the rest
 What can be seen through leaves its vector and depth in a picture of its own, and a pass before the upscaling puts them over those of the scene behind. Drops of
 rain are there too, one or two pixels wide and 20 to 30 pixels on from frame to frame. In a street in rain 2 % of the pixels had such a vector and 10 % one beside
 them, which DLSS goes by as well: all those began anew in each frame. A far sign thinner than a pixel came and went with the shifts of less than a pixel, every
-fourth frame, and stood still in dry air. The drops' program writes nothing there any more while DLSS makes the picture (`drops.rs`); the depth of clear things,
-by which the haze goes, still has them. `set rain_vectors on` in a scene is the title's way, `LARP_RAIN_VECTORS=1` always; `docs/scenes/sign.txt` shows both.
+fourth frame, and stood still in dry air. With no vector at all, on the other hand, a drop has the past of the wall behind it, and DLSS takes it for noise there: of
+the thin ones far away it showed a seventh of those the title has without DLSS, near ones were as many. So while DLSS makes the picture the drops' program writes
+a picture of ours, from which their vectors go into a copy of the scene's, and their depth goes nowhere (`drops.rs`): a drop's own pixels go by it and none beside
+them. The depth of clear things, by which the haze goes, still has them. `set rain_vectors on` in a scene is the title's way, `off` leaves the vectors out as well,
+`LARP_RAIN_VECTORS=1` and `=0` always; `docs/scenes/sign.txt` shows both sides.
 
 ### What rough things mirror
 
@@ -1443,7 +1456,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PC_RENDER_WAIT=0` | a draw whose pipeline is not made yet is left out instead of waiting up to 5 s |
 | `LARP_RAW_SHADOWS=0`, `=sun` | the shadows stay as the title smooths them while Ray Reconstruction makes the picture; only the sun's do not |
 | `LARP_STEADY_LIGHT=0` | the light from all around loses its history beside things, as the title has it, also while Ray Reconstruction makes the picture |
-| `LARP_RAIN_VECTORS=1` | drops of rain leave their motion and depth for DLSS, as the title has it |
+| `LARP_RAIN_VECTORS=1`, `=0` | drops of rain leave their motion and depth for DLSS, as the title has it, or neither of them |
 | `LARP_RR_HAZE=0` | the guides of Ray Reconstruction say nothing of the haze in front of a surface |
 | `LARP_LAMP_SHADOWS=0`, `=cars` | lamps shine through walls where the engine lets them; cars' lamps throw shadows too |
 | `LARP_LAMP_RAYS=0` | rays of lamps that have a structure of their own (of a room, of what moves, of a character) hit nothing: stairs at the edge of their light |

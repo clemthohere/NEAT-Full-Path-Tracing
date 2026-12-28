@@ -40,6 +40,10 @@ cbuffer Constants : register(b0)
 #define LAYER_GLASS 4u      // glass_in and glass_hit_in are bound
 #define LAYER_GLASS_RAYS 8u // with LAYER_GLASS: glass_rays_in too
 #define LAYER_NO_GUIDES 32u // every pixel is told of as if no surface were there (a scene's `set rr_inputs`)
+#define LAYER_NO_ALBEDO 64u // of the surfaces one of these is not told: the same is said of every pixel
+#define LAYER_NO_SPECULAR 128u
+#define LAYER_NO_NORMALS 256u
+#define LAYER_NO_ROUGHNESS 512u
 #define LAYER_ASIDE 16u     // the guides of what is behind the layers, whose place is only marked: 0 water, 0.5 glass in albedo_out.a (never set by rrdecode.rs, as in theirs)
 
 static const float FAR = 65504.0;
@@ -70,6 +74,8 @@ Texture3D<float4> haze_in : register(t14);
 Texture2D<float4> mirrored_in : register(t15);
 // What the title sends those rays by: the normal of what mirrors at each pixel and in alpha how rough it is (mirrors_at).
 Texture2D<float4> films_in : register(t16);
+// What glows by itself, the sixth of the title's pictures of the surfaces: its colour and in alpha how strongly, 0 where nothing does (beside_a_glow).
+Texture2D<float4> glow_in : register(t17);
 RWTexture2D<float4> albedo_out : register(u0);
 RWTexture2D<float4> normal_roughness_out : register(u1);
 RWTexture2D<float4> specular_out : register(u2);
@@ -963,6 +969,73 @@ Block kept_block(int2 block, bool large)
 }
 
 // Before all else, a thread for each 8 x 8 pixels: its four blocks of 4 x 4, and what of them is of one surface with the fullest as one of 8 x 8.
+// The letters of a lit sign and the wires of a lamp are a pixel wide from afar, or less: each picture is shifted by a part of a pixel, and has one part of them or
+// another or none. Their light is their own whatever their paint is; but where Ray Reconstruction was told of red paint in one picture and of the sign's
+// grey body in the next, it let the letters come and go as fast. So of what glows it is told the surface beside it, that of those around which do not glow
+// themselves, and of these rather the ones as far away: the same in every picture. As much so as the pixel is brighter than its own paint would be in the light
+// around it; and what is wide enough to have only its own kind around it stays as it is.
+#define GLOW_LEAST 0.002
+#define GLOW_NEAR 0.05    // as far away as the pixel, to such a part
+#define GLOW_ELSE 0.1     // what the others count
+#define GLOW_BESIDE 3.0   // so many around speak for the surface
+struct Beside
+{
+    float share;
+    float3 albedo;
+    float3 f0;
+    float3 normal;
+    float rough;
+};
+
+bool glows(int2 q)
+{
+    float4 g = glow_in.Load(int3(q, 0));
+    return g.a * most_of(g.rgb) > GLOW_LEAST;
+}
+
+Beside beside_a_glow(int2 at, float z)
+{
+    Beside b = (Beside)0;
+    float many = 0.0, weights = 0.0, solid = 0.0, light = 0.0;
+    [loop] for (int y = -2; y <= 2; ++y)
+    {
+        [loop] for (int x = -2; x <= 2; ++x)
+        {
+            int2 q = at + int2(x, y);
+            [branch] if (all(q >= 0) && q.x < int(width) && q.y < int(height) && !glows(q))
+            {
+                float3 a = albedo_in.Load(int3(q, 0)).rgb, s = specular_in.Load(int3(q, 0)).rgb;
+                float zq = linear_depth(depth_in.Load(int3(q, 0)));
+                float w = abs(zq - z) < GLOW_NEAR * z ? 1.0 : GLOW_ELSE;
+                many += 1.0;
+                weights += w;
+                [branch] if (zq > 0.0)
+                {
+                    float4 m = mirrors_at(q);
+                    s *= s;
+                    b.albedo += w * a;
+                    b.f0 += w * s * (2.0 - s);
+                    b.normal += w * m.xyz;
+                    b.rough += w * m.w;
+                    light += w * most_of(light_at(q)) / gives_back(q);
+                    solid += w;
+                }
+                else // (The sky, as it is told of.)
+                    b.albedo += w * 0.5;
+            }
+        }
+    }
+    [branch] if (many > 0.0)
+    {
+        float seen = most_of(light_at(at)), painted = solid > 0.0 ? light / solid * gives_back(at) : 0.0;
+        b.share = saturate(many / GLOW_BESIDE) * saturate(1.0 - painted / max(seen, 1e-6));
+        b.albedo /= weights;
+        b.f0 /= max(solid, 1e-3);
+        b.rough = solid > 0.0 ? b.rough / solid : 1.0;
+    }
+    return b;
+}
+
 [numthreads(8, 8, 1)]
 void larp_rr_blocks(uint3 id : SV_DispatchThreadID)
 {
@@ -1595,6 +1668,18 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     [branch] if (!ours)
 #endif
         color_out[id.xy] = float4(shown, 1.0);
+    [branch] if (glows(int2(id.xy)))
+    {
+        Beside beside = beside_a_glow(int2(id.xy), dot_away);
+        alb = lerp(alb, beside.albedo, beside.share);
+        [branch] if (!layer.on)
+        {
+            float3 between = lerp(normal, beside.normal, beside.share);
+            normal = dot(between, between) > 1e-4 ? normalize(between) : normal;
+            rough = lerp(rough, beside.rough, beside.share);
+            specular = lerp(specular, environment_brdf(beside.f0, beside.rough * beside.rough, dot(normal, -ray)), beside.share);
+        }
+    }
     // Behind a reflecting pane the room's diffuse albedo darkened (beer), so that Ray
     // Reconstruction is less likely to rebuild the room's edges over the reflection.
     if (layer.glass)
@@ -1612,6 +1697,15 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     albedo_out[id.xy] = float4(lerp((float3)0.5, alb, through), marked);
     normal_roughness_out[id.xy] = float4(relief < 1.0 ? facing : normal, lerp(1.0, rough, relief));
     specular_out[id.xy] = float4(specular * through, 1.0);
+    [branch] if ((layers & (LAYER_NO_ALBEDO | LAYER_NO_SPECULAR | LAYER_NO_NORMALS | LAYER_NO_ROUGHNESS)) != 0u)
+    {
+        if ((layers & LAYER_NO_ALBEDO) != 0u)
+            albedo_out[id.xy] = float4(0.5, 0.5, 0.5, marked);
+        if ((layers & LAYER_NO_SPECULAR) != 0u)
+            specular_out[id.xy] = float4(0.0, 0.0, 0.0, 1.0);
+        normal_roughness_out[id.xy] = float4((layers & LAYER_NO_NORMALS) != 0u ? -ray : relief < 1.0 ? facing : normal,
+                                             (layers & LAYER_NO_ROUGHNESS) != 0u ? 1.0 : lerp(1.0, rough, relief));
+    }
 
     // The hit distance (after rickestrickster/larp's `DLSSD.SpecularHitDistance` fill, GPL-3.0) and,
     // with it, the mean the specular motion vectors take unfaded. A layer takes its own rays' distance,
