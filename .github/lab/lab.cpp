@@ -102,14 +102,14 @@ static Scene sceneOf(const string& name)
     if (name == "room" || name == "evening" || name == "gap" || name == "slit")
     {
         // A room with a window, the sun through it; a glossy floor, a mirror, a bed, a cupboard; a lamp in the evening.
-        float t = .2f, lift = name == "gap" ? .012f : name == "slit" ? .02f : 0;
+        float t = .2f, lift = name == "gap" ? .012f : name == "slit" ? .04f : 0, wide = name == "slit" ? .02f : t;
         s.boxes.push_back({{-t, -t, -t}, {5 + t, 4 + t, 0}, wood, .22f, .04f, 3});
         s.boxes.push_back({{-t, -t, 2.6f + lift}, {5 + t, 4 + t, 2.6f + t}, white, .9f, 0, name == "gap" ? 2 : 3});
         if (name == "gap") s.boxes.push_back({{-t, -t, 2.6f}, {5 + t, 4 + t, 2.6f + t}, white, .9f, 0, 1});
         s.boxes.push_back({{-t, 0, 0}, {0, 4, 2.6f}, white, .8f, 0, 3});
         s.boxes.push_back({{-t, -t, 0}, {5 + t, 0, 2.6f}, red, .5f, .04f, 3});
         s.boxes.push_back({{-t, 4, 0}, {5 + t, 4 + t, 2.6f}, white, .8f, 0, 3});
-        wallWithHole(s, 5, 5 + t, 0, 4, 0, 2.6f, 1.3f, 2.7f, .95f, 2.1f, white);
+        wallWithHole(s, 5, 5 + wide, 0, 4, 0, 2.6f, 1.3f, 2.7f, .95f, 2.1f, white);
         s.boxes.push_back({{2.6f, 2.5f, 0}, {4.4f, 4, .55f}, green, .9f, 0, 3});                  // bed
         s.boxes.push_back({{2.6f, 3.6f, .55f}, {4.3f, 3.95f, .72f}, {.75f, .75f, .72f}, .9f, 0, 3}); // pillow
         s.boxes.push_back({{0, .4f, 0}, {.6f, 1.5f, 2.0f}, wood, .35f, .04f, 3});                 // cupboard
@@ -122,8 +122,8 @@ static Scene sceneOf(const string& name)
         s.sun = norm({.62f, .12f, .52f}); s.sunny = {9, 8.2f, 7}; s.high = {.35f, .55f, 1.0f}; s.low = {.8f, .85f, .95f}; s.exposure = .8f;
         if (name == "slit")
         {
-            // Under the ceiling the walls leave 2 cm open; what hides that from the room is in the picture alone, and leaves a hair's breadth of it.
-            s.boxes.push_back({{4.97f, 0, 2.5f}, {5, 4, 2.61f}, wood, .8f, 0, 1}); s.boxes.push_back({{0, 0, 2.5f}, {5, .03f, 2.61f}, wood, .8f, 0, 1});
+            // Under the ceiling the walls leave 4 cm open; what hides that from the room is in the picture alone, and leaves a hair's breadth of it.
+            s.boxes.push_back({{4.99f, 0, 2.5f}, {5, 4, 2.615f}, wood, .8f, 0, 1}); s.boxes.push_back({{0, 0, 2.5f}, {5, .01f, 2.615f}, wood, .8f, 0, 1});
             s.eye = {2.2f, 2.6f, 1.5f}; s.look = {5, 1.2f, 2.55f}; s.fov = 34;
         }
         if (name == "evening")
