@@ -121,6 +121,7 @@ pub(crate) mod space;
 mod start;
 pub(crate) mod steady_light;
 mod stock;
+mod strayed;
 pub(crate) mod submit;
 pub(crate) mod targets;
 pub(crate) mod textures;
@@ -193,6 +194,11 @@ pub(crate) fn card_memory() -> u64 {
 /// What the game has of the card's memory, and what Windows gives it.
 pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
     card::memory_used()
+}
+
+/// How many bytes of the card's memory Windows has moved out of it, if they are worth a word.
+pub(crate) fn card_memory_moved_out() -> Option<u64> {
+    strayed::bytes()
 }
 
 /// How busy the card is, in percent, if its driver says so.

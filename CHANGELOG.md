@@ -37,7 +37,9 @@ the older layer stays available beside it.
   changes. The preparation also ends before it takes all of the PC's memory, and goes on from there.
 - **Fewer crashes in full places:** two of the game's own lists that end it when they are full have more room.
 - **Cards under 10 GB:** cars that stand still keep their reflection in puddles at the lowest ray tracing quality when others are near.
-- These three came by way of Tequila 0.8.1. The room for cars is by Ememas07 there, the others are from Darner by TrustNo1.
+- **Cards that run out of memory recover:** textures that Windows moved out of the graphics card's memory come back once there is room, so the frame rate does, too. This is
+  for cards with 8 to 12 GB and has not been measured on one yet. The figures in the corner show how much is outside.
+- These four came by way of Tequila 0.8.1. The room for cars is by Ememas07 there, the others are from Darner by TrustNo1.
 - **For tests:** a switch lets a model that waits for another one ask for it again. Where the title keeps its models is from
   [VISE](https://github.com/letilav0/vise) by letilav0 (MIT), how it says that a file is loaded from [whibwhi](https://github.com/excorvus/whibwhi-own) by excorvus
   (GPL-3.0-or-later).

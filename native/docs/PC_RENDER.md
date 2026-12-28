@@ -171,8 +171,8 @@ six frames after the last one went (frames that count, see below). It is card me
 * **When there is not enough**, Windows puts some of it away into ordinary memory, and what it put away stays there for a while after there is
   room again. It begins with what counts least, and by itself Direct3D counts only textures that are drawn to for more than the rest: structures
   for rays in a heap of ours went first, and the light then read them from there, at 3 frames a second. So those come above everything, the
-  engine's buffers beside the drawn textures (`card::stays`), and the textures of the files are the first to go. Every five seconds the
-  log says what lies on the card and beside it.
+  engine's buffers beside the drawn textures (`card::stays`), and the textures of the files are the first to go. Those are brought back
+  ("The files' textures"). Every five seconds the log says what lies on the card and beside it.
 * **The old pictures go before the new ones come.** After a change of some settings the engine gives up 2 GB of pictures and makes as much in one
   frame. A texture that is given up otherwise waits for six frames to pass; both sets were more than the card had, and who went through such
   settings quickly had one more with each, until there was no memory at all. The engine puts the new ones into the memory of the old ones: so when it
@@ -329,6 +329,15 @@ Memory comes in heaps of 64 MiB, dealt out in steps of 64 KiB; textures whose fi
 first heap with room is taken, so that the last ones run empty and go. When the card is short of memory, and when many heaps have holes, the textures that are
 left in the emptiest move together: each is copied into a new place, its slots change over, and the old one goes when the last list that read it
 is done. (A trip into the rain went 824 MB over the card's memory before, 52 MB with it.)
+
+**What Windows moved out comes back** (`strayed.rs`; from Darner by TrustNo1, by way of Tequila 0.8.1). When the card's memory is not enough, Windows puts these textures
+into ordinary memory first, and may leave them there when there is room again. DXGI counts them as if they lay on the card still; the counter of Task Manager
+(`GPU Process Memory`, `Shared Usage`) does not. When that has 192 MiB more than DXGI says lies beside the card, and 384 MiB have been free for ten seconds, all heaps
+from before then are emptied into new ones, the oldest first and one of each kind at a time. With less than 64 MiB free it stops, and goes on when there is room again.
+What is outside after that is something else, and no reason to do it once more. The counter is asked for every three seconds, on a thread of its own, and only while
+the card's memory is short and for two minutes after: on a card with room for everything never. The log's line of the frames and the figures in the corner say how
+much is outside. No card of 8 to 12 GB has shown yet what it brings. `LARP_PC_RENDER_FETCH_BACK=1024` acts as if 1,024 MiB were outside, once, so any card shows that the
+move does no harm; `=0` leaves everything where it is.
 
 **Nobody hands a slot what it is to show.** A slot hears "look again" and looks itself, under its own lock (`Shows::arrived`, `awaited`: they get a
 function to ask, not an answer). Two threads that each carry an answer of their own time to a slot may arrive in the wrong order: the older one stood
@@ -1769,6 +1778,7 @@ may make the same one at once; the first in stays), and each of the engine's sha
 | `LARP_PATH_ASK=0.79,0.5,0.88,0.55;0.8,0.9,0.95,0.97` | the log says what light meets on its way to eight places in each of these two parts of the picture (left, top, right, bottom) |
 | `LARP_PC_RENDER_SWAP=<folder>` | `<hash>.<stage>.dxil` in it run in the place of the pack's |
 | `LARP_PC_RENDER_EVERY=<frames>` | how often the counts are logged |
+| `LARP_PC_RENDER_FETCH_BACK=0` | textures that Windows moved out of the card's memory stay outside; `=<MiB>`: as if so many had been, once |
 | `LARP_PC_RENDER_LATE_FILES=<ms>` | every texture of the files comes so much later (to find work that does not wait for one) |
 | `LARP_PC_RENDER_LATE_FRAMES=<ms>` | the data of every frame is copied so much later (to find work that does not wait for it) |
 | `LARP_PC_RENDER_LOOKS=1` | while a long frame goes on, the log gets the stacks of all threads ("Long frames") |
