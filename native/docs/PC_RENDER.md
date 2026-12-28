@@ -358,6 +358,9 @@ nothing of the kind it had (`emptied`), for lists on their way still read it as 
 tables themselves. Right behind a jump of the camera the number of a thing and the table that says what it is made of may be of different frames, so
 they look into a list of what every persistent slot shows (`Kind`, `kindOf` of `shaders/paths/trace.hlsl`) before they read it; what does not fit counts as
 nothing, and the log says how often that was and where ("views of another kind than they are read as").
+Of a thing a picture of which is none that way, the colour is taken from what the engine's own rays know it by, one picture and one row of colours in its record
+(not of vehicles and people, whose pictures there are masks): white or grey stood in for it before, in mirrors and in the light it throws. The log names the
+materials ("things whose pictures are none, since the last time").
 
 **A number of the ring is good for its own frame.** Its slots are written over when their block comes round again, and only where something else needs
 room there. What our programs noted of the engine's views they therefore take for two frames at most if it lies there (`stands`), and textures that nobody

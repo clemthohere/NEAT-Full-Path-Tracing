@@ -141,7 +141,11 @@ fn say(words: &[u32]) {
         tracing::info!(tick = word(0), wrong = ?wrong, "path tracing: views of another kind than they are read as");
     }
     if word(2368 + 72) != 0 {
-        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing without a list of corners");
+        tracing::info!(tick = word(0), material = word(2368 + 72) >> 22, head = format_args!("{:#x}", word(2368 + 72)), triangle = word(2368 + 76), "path tracing: a thing with a picture, but without a list of corners");
+    }
+    let amiss = amiss(&words[2560 / 4..2560 / 4 + 48 * 4]);
+    if !amiss.is_empty() {
+        tracing::info!(tick = word(0), amiss = ?amiss, "path tracing: things whose pictures are none, since the last time");
     }
     // The passes' own counters, from here on ([`shaders/paths/shared.hlsli`], OFF_PATH).
     const PATH: usize = 1024;
@@ -233,6 +237,18 @@ fn parts(said: &str) -> Option<[[u32; 2]; 2]> {
     let mut parts = said.split(';');
     let first = one(parts.next()?)?;
     Some([first, parts.next().map_or(Some(first), one)?])
+}
+
+/// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).
+fn amiss(rows: &[u32]) -> Vec<String> {
+    let mut rows: Vec<_> = rows.chunks_exact(4).filter(|r| r[0] != 0).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r[0]));
+    let one = |r: &&[u32]| {
+        let (slot, kind) = (r[2] & 0xff_ffff, r[2] >> 24);
+        let shows = if kind == 255 { "that cannot be".to_owned() } else { format!("of kind {kind}") };
+        format!("{} rays to material {} (family {}, {:#x}), the last read {slot} {shows}, its list at {}", r[0], r[1] >> 22, r[1] & 7, r[1], r[3])
+    };
+    rows.iter().take(8).map(one).collect()
 }
 
 /// What `ask` of `shaders/paths/stages.hlsl` found, a line for each place.

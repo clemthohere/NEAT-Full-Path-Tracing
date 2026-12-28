@@ -84,9 +84,11 @@ uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 #define IS_ROW 6u
 #define IS_LAMP 7u    // what a lamp throws, and how it looks in a mirror
 #define IS_LIST 8u    // a list of a thing's own: paints, marks, colours
+static uint gAmiss = 0u; // the last that was not, for "albedo": slot, kind << 24
 bool looked(bool so, uint slot, uint as)
 {
     // (The first ones are the title's own views of nothing, of each kind one: it names them where a thing has none.)
+    if (!so && slot >= 16u) gAmiss = slot | kindOf(slot) << 24;
     if (!so && slot >= 16u && slot < NOTHING)
     {
         uint times;
@@ -246,7 +248,6 @@ uint3 corners(uint4 head, uint prim)
         return (head.y & 64u) ? w.zyx : w;
     }
     uint2 view = bytesOf(head.w, IS_CORNERS);
-    if (view.x == NO_BYTES) world.Store2(OFF_WRONG + 72u, uint2(head.x, prim)); // whose has none, for the log
     uint slot = view.x, s = view.y;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint2 h = b.Load2(s);
@@ -648,12 +649,27 @@ float3 albedo(Hit h, float footprint, out uint what)
     gVb = vb.x; gVs = vb.y;
     gV = corners(head, h.prim);
     gW3 = float3(1.0 - h.bary.x - h.bary.y, h.bary);
+    // A thing with a picture whose corners are nowhere, for the log: it has one colour all over. (Simplified trees have neither.)
+    uint list = kindOf(viewOf(head.w));
+    if (list != 1u && list != TEXELS && recordWord(h.record, 52) != 0u) world.Store2(OFF_WRONG + 72u, uint2(head.x, h.prim));
     gArea = h.stretch * madeArea(gVb, gV); gFoot = footprint; gShaped = h.shaped && gArea > 0.0;
     if (gKnown)
     {
         float3 own;
         float u = float(hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0x85ebca6bu)) >> 8) * (1.0 / 16777216.0);
-        if (titleColour(head, h.record, h.instance, u, own))
+        gAmiss = 0u;
+        bool ruled = titleColour(head, h.record, h.instance, u, own);
+        if (gAmiss != 0u)
+        {
+            // One of its pictures is none, and white or grey stood in for it. The title's own rays know a thing by one picture and one row of colours, which
+            // stand in its record itself: that is what it looks like, if they are there. (Not vehicles and people: there these are masks.)
+            uint at = OFF_AMISS + (head.x >> 22) % AMISS_N * 16u, times;
+            world.InterlockedAdd(at, 1u, times);
+            world.Store3(at + 4u, uint3(head.x, gAmiss, recordWord(h.record, 64)));
+            uint plain = kindOf(viewOf(recordWord(h.record, 52)));
+            if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; }
+        }
+        if (ruled)
         {
             what = 2;
             if (gAsks && !gFinished) unshone(head.x >> 22);
@@ -1465,6 +1481,7 @@ void notes()
     dump.Store4(2256u, uint4(world.Load(OFF_WORN + 40u), world.Load(OFF_WORN + 48u), world.Load(OFF_SILH), world.Load(OFF_SILH + 8u)));
     // What did not turn out to be what it was read as ("looked").
     [loop] for (uint w = 0; w < 5u; w++) dump.Store4(2368u + w * 16u, world.Load4(OFF_WRONG + w * 16u));
+    [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store(OFF_AMISS + m * 16u, 0u); }
     [loop] for (uint l = 0; l < 4u; l++) { dump.Store4(2304u + l * 16u, world.Load4(OFF_SHINES + l * 16u)); world.Store4(OFF_SHINES + l * 16u, 0u); }
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     // Told once: the next ones may be of another place.
