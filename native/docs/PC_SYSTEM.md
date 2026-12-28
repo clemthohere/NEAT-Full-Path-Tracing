@@ -65,9 +65,10 @@ read it too: a key we do not know is said in the log and left as it is, and a ch
 Whoever has it open just then is waited for, up to three seconds; if it cannot be read at the start, the panel says so.
 
 Most options are fields of the engine's own settings, for which the console's version has no menu. They go into every block of settings the engine is
-about to make current, the first one included. Some are ours: `frame_rate` also sets how long a frame takes (`render/frames.rs`), `display_mode` the
-window, `texture_detail`, `first_person` (F7), the people and cars in the streets, and the four effects of the screen that the engine has no setting
-for. The rest belong to things this program does not have yet: reflex, upscalers, frame generation, the high range. The log names those that are set.
+about to make current, the first one included; one that only counts from the next start on goes in as the first had it. Some are ours: `frame_rate`
+also sets how long a frame takes (`render/frames.rs`), `display_mode` the window, `texture_detail`, `first_person` (F7), the people and cars in the
+streets, and the four effects of the screen that the engine has no setting for. The rest belong to things this program does not have: Frame
+Warp, neural rendering, and two switches of the old one's Ray Reconstruction. The menu leaves them out, and the log names those that are set.
 
 One of the engine's is better than its own where the player says nothing, if the card has 16 GB: `imposter_quality` is `ultra`, so trees far off have finer
 leaves and twigs (465 MB on the card, no time that could be measured).
@@ -75,7 +76,7 @@ leaves and twigs (465 MB on the card, no time that could be measured).
 **While the game runs** the player changes them in the menu (F10, `src/panels/`). Ours change by themselves. For the engine's own, the function its
 keeper of settings is asked by once a frame, whether there is anything to do (+0x4F6C90), gets a step before it: a copy of what is current with the
 new values in it goes to the keeper's own function for that, the way the console's menus would do it, and it makes them current when it is time. It is
-given one change at a time: while a former one still waits, the next one does too.
+given one change at a time: while a former one still waits, the next one does too. All that a graphics preset sets is one change.
 
 **The four effects** (`engine/effects.rs`) are left out at their source, so that no work is done for them and no program of the game's is another one:
 
@@ -174,7 +175,8 @@ would want one. **Their number must stay 0009000000000001: the saves are filed u
   backup looks into every file that is a moment old, and Windows renames no folder as long as anybody has a file of it open.
 - **A slot Windows keeps from being read**, all of it or a part, is an error at first and not an empty slot, or the next automatic save would go over it.
   But the game asks for the list of slots before all it does with saves, and reads a part of each; so only the first time: from then on the slot is left
-  out until all of it can be read, the others can be played, and nothing is written to one whose names cannot be read.
+  out until all of it can be read, the others can be played, and nothing is written to one whose names cannot be read. The list of a slot's parts
+  is such an error too. (Of a slot none of whose versions is whole it is empty: the next save into it loses nothing.)
 - A file that leads elsewhere is no save's. One that OneDrive looks after is marked as well, but it is itself.
 - Everybody who touches the saves waits for those who asked before, updates under way included.
 - 256 MiB in all, 16 MiB in one update.
@@ -273,7 +275,7 @@ the rest of the screen; the two lie over the taskbar as long as the game is in f
 
 Another thread of the engine's ends the game when the first one has not come by for half a minute. Windows holds that thread for as long as a menu of the
 window is open or somebody holds its title or an edge. So none of the ways to such a menu opens one, and while the window is moved a timer says for the
-thread that it goes on.
+thread that it goes on. The renderer holds it too, in front of the title's first screens until the pipelines that wait are made, and says the same meanwhile.
 
 Before the game's window there may be a small one, while graphics programs are compiled (PC_RENDER.md, "Pipelines before play"). It stays until the game's
 is in front.
@@ -283,6 +285,12 @@ is in front.
 `system/ending.rs`. However the game ends, three things happen in this order: the engine is told that it is put aside (it has a routine for that,
 which gets a second), saves on their way go to disk (eight seconds at the most), gamepads stop shaking. Then the process goes at once, with all threads as they
 are. Nothing is taken down, for everything runs until the last moment. A game that begins anew starts the same program with the new arguments.
+
+When Windows shuts down, begins anew or signs its user out, it ends every process as soon as its window has answered, and waits some five seconds for that.
+So the answer comes only when the same three things are done, or after three and a half seconds.
+
+Stop in the launcher closes the game's window, so it is the same end; only a game that is still there after twelve seconds is ended from outside. The
+launcher itself may be closed at any time: the game goes on and writes into the log as before.
 
 If the card stops answering, what is known of it is written down and the game ends (`render/crash.rs`). The game's own reporter of crashes would send
 them away; it is kept and never called.
@@ -321,8 +329,9 @@ asks for from Windows, its memory from the engine's heap, and its threads from u
 
 `crates/hustler-input`. Ten functions of the engine's, one level above the console's library, are ours: they give it one pad, which all pads, keys and
 the mouse are together, and the keyboard, all read once as a frame begins. Pads come through XInput, Sony's directly (triggers, light bar, touch pad,
-feel). A report to one of those that did not go out is sent again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where
-the game can take them as they are (the camera, menus, the map, driving), it gets them so.
+feel); of several of Sony's, the one something was pressed or moved on last plays and shakes. A report to one of those that did not go out is sent
+again: it may be the one that stops the motors. Keys and mouse follow `bindings.ini`; where the game can take them as they are (the camera, menus, the
+map, driving), it gets them so.
 
 What the player wrote into `bindings.ini` is theirs. A line that is not understood is left out by itself, and the panel (F10) says which. A file that
 cannot be read is played without, never written to, and counts as soon as it can be. Another text takes its place only as a whole and once it is on

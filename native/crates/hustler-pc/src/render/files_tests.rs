@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 
 use super::super::files_tiles::tests::{described, painted};
 use super::super::testgpu::Gpu;
+use super::super::testpaper::{Kind as Of, Paper};
 use super::*;
 
 /// A name the books give a texture.
@@ -584,4 +585,114 @@ fn blocks_of_memory_are_used_again() {
     assert_ne!(other.at, at);
     drop(other);
     assert_eq!(lock(&all.0).1, 8192 + 4096);
+}
+
+/// The books on a card of paper, and what a handle shows there: the first level, if anything.
+fn on_paper() -> (Paper, Arc<Files>) {
+    let paper = Paper::new();
+    let files = Files::new(&paper.device).expect("the books");
+    (paper, files)
+}
+
+fn shown_from(f: &Files, handle: u64) -> Option<u32> {
+    f.books().get(handle).and_then(|r| r.shown.as_ref().map(|t| t.held))
+}
+
+/// A change to the levels from `first` on, of which those up to `end` are read (none: nothing is).
+fn brings(f: &Files, handle: u64, file: &File, first: u32, end: u32) {
+    if first < end {
+        let (from, to) = file.levels(first, end, 0);
+        let at = f.read_into(handle, from, to - from) as usize;
+        let Landing::Texture(memory, begins) = f.landing(at, (to - from) as usize) else { panic!("a read without a place") };
+        // SAFETY: memory of the read, whose request this is.
+        unsafe { std::ptr::copy_nonoverlapping(file.tiled[from as usize..].as_ptr(), at as *mut u8, (to - from) as usize) };
+        f.bytes_landed(&memory, begins, (to - from) as usize, true);
+    }
+    f.issued(handle);
+}
+
+/// The card has no memory for a texture once. (It was in the books as whole and good: the same one was never read again, and finer ones were made from it.)
+#[test]
+fn a_texture_the_card_had_no_memory_for_is_read_again() {
+    let (paper, f) = on_paper();
+    let file = File::new(described(3, 1024, 1024, 1, 11, 98), 2);
+    let mips = file.layout.desc.mips;
+    let handle = f.hand_out(&file.range(Kind::InPlace, 4, Some(1)));
+    brings(&f, handle, &file, 4, mips);
+    f.settle();
+    assert_eq!(shown_from(&f, handle), Some(4));
+    paper.gives(Of::Textures, 0);
+    f.set_levels(handle, 1);
+    brings(&f, handle, &file, 1, 4);
+    f.settle();
+    paper.gives(Of::Textures, u64::MAX);
+    assert_eq!(shown_from(&f, handle), Some(4), "the picture stays");
+    // Another handle asks for the same: nobody finds what there is not.
+    let other = f.hand_out(&file.range(Kind::Whole, 1, Some(1)));
+    assert!(f.wants_reads(other));
+    // A finer one is not made from it. When it had fewer levels in between, it gets them all again.
+    f.set_levels(handle, 0);
+    brings(&f, handle, &file, 0, 1);
+    f.settle();
+    assert_eq!(shown_from(&f, handle), Some(4));
+    f.set_levels(handle, 5);
+    f.issued(handle);
+    f.set_levels(handle, 1);
+    brings(&f, handle, &file, 1, 5);
+    brings(&f, other, &file, 1, mips);
+    f.settle();
+    assert_eq!([handle, other].map(|h| shown_from(&f, h)), [Some(1); 2]);
+    // Nor is one that was on its way behind it already.
+    f.set_levels(handle, 3);
+    f.issued(handle);
+    f.books().get(handle).and_then(|r| r.latest.clone()).expect("the last").fails();
+    f.set_levels(handle, 2);
+    brings(&f, handle, &file, 2, 3);
+    f.settle();
+    assert_eq!(shown_from(&f, handle), Some(1));
+    f.release(handle);
+    f.release(other);
+    f.books().store.trim(0);
+    assert!(f.books().store.named.is_empty() && f.books().store.kept_bytes == 0);
+}
+
+/// The same for a texture in the title's memory: it is looked at again, though it is as it was.
+#[test]
+fn a_texture_in_the_titles_memory_that_did_not_arrive_is_brought_again() {
+    let (paper, f) = on_paper();
+    let file = File::new(described(3, 300, 200, 1, 9, 28), 70);
+    let handle = f.plain(file.tiled.as_ptr() as u64, &file.key).expect("a handle");
+    paper.gives(Of::Textures, 0);
+    f.settle();
+    paper.gives(Of::Textures, u64::MAX);
+    assert_eq!(shown_from(&f, handle), None);
+    f.memory_written(file.tiled.as_ptr() as u64);
+    f.settle();
+    assert_eq!(shown_from(&f, handle), Some(0));
+}
+
+/// No room to lay rows out in, or no list to copy them with. (The texture was shown all the same, with whatever lay in its place before.)
+#[test]
+fn a_texture_nothing_was_copied_into_is_not_shown() {
+    let file = File::new(described(3, 256, 256, 1, 9, 99), 8);
+    let loaded = |f: &Files| f.hand_out_loaded(&Loaded { desc: file.key, memory: file.tiled.as_ptr() as usize, size: file.tiled.len() as u64, row_prefix_len: 4096 });
+    for what in [Of::Buffers, Of::Lists] {
+        let (paper, f) = on_paper();
+        paper.gives(what, 0);
+        let handle = loaded(&f);
+        f.settle();
+        assert_eq!((shown_from(&f, handle), f.books().get(handle).map(|r| r.flying)), (None, Some(0)), "{what:?}");
+        paper.gives(what, u64::MAX);
+        let next = loaded(&f);
+        f.settle();
+        assert_eq!(shown_from(&f, next), Some(0), "{what:?}");
+    }
+    // A finest level with room of its own, and none for what stands for the others, which never came.
+    let (paper, f) = on_paper();
+    let large = File::new(described(3, 4096, 2560, 1, 13, 98), 3);
+    let handle = f.hand_out(&large.range(Kind::InPlace, 0, None));
+    paper.gives(Of::Buffers, 1);
+    brings(&f, handle, &large, 0, 1);
+    f.settle();
+    assert_eq!(shown_from(&f, handle), None);
 }

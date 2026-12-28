@@ -771,7 +771,11 @@ pub(super) fn rumble_report_with_lightbar(
     };
     // DualSense: compatible vibration and haptics select, plus the triggers
     // that carry an effect. DualShock 4: motors, plus RGB light bar when set.
+    // While the DualSense's two are set its actuators play motors and not the
+    // sounds of its USB audio (`crate::haptics`). Without them a motor stops at
+    // once and the sounds are back, as in SDL's `SDL_hidapi_ps5.c`.
     r[common] = match pad {
+        Sony::DualSense if (low, high) == (0, 0) => 0x00,
         Sony::DualSense => 0x03,
         Sony::DualShock4 => 0x01,
     };
@@ -2027,20 +2031,29 @@ mod tests {
     }
 
     #[test]
+    fn a_dualsense_plays_its_haptic_sounds_while_no_motor_turns() {
+        for (bluetooth, length, flags) in [(false, 48, 1), (true, 547, 3)] {
+            let mode = |low, high| rumble_report(Sony::DualSense, bluetooth, length, low, high, Triggers::default())[flags] & 0x03;
+            // (0x00FF is no speed for the pad, which takes the upper byte.)
+            assert_eq!([mode(0, 0), mode(0x00FF, 0), mode(0x0100, 0), mode(0, 0x8000)], [0, 0, 3, 3]);
+        }
+    }
+
+    #[test]
     fn dualsense_reports_carry_trigger_effects() {
         let triggers = Triggers {
             right: [0x06, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
             left: [0x03, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
         };
         let r = rumble_report(Sony::DualSense, false, 48, 0, 0, triggers);
-        assert_eq!(r[1], 0x03 | 0x04 | 0x08);
+        assert_eq!(r[1], 0x04 | 0x08);
         assert_eq!(&r[11..22], &triggers.right);
         assert_eq!(&r[22..33], &triggers.left);
 
         // Bluetooth moves the shared part three bytes in, so the effects do
         // too.
         let r = rumble_report(Sony::DualSense, true, 547, 0, 0, triggers);
-        assert_eq!(r[3], 0x03 | 0x04 | 0x08);
+        assert_eq!(r[3], 0x04 | 0x08);
         assert_eq!(&r[13..24], &triggers.right);
         assert_eq!(&r[24..35], &triggers.left);
 
@@ -2176,7 +2189,7 @@ mod tests {
     fn exit_release_report_releases_both_triggers_and_stops_motors() {
         let usb = release_report(Sony::DualSense, false, 48, false);
         assert_eq!(usb[0], 0x02);
-        assert_eq!(usb[1], 0x03 | 0x04 | 0x08);
+        assert_eq!(usb[1], 0x04 | 0x08);
         assert_eq!(usb[2] & 0x04, 0); // lightbar untouched
         assert_eq!((usb[3], usb[4]), (0, 0)); // motors off
         assert_eq!(&usb[11..22], &effect_off()); // R2 off (0x05)
@@ -2184,7 +2197,7 @@ mod tests {
 
         let bt = release_report(Sony::DualSense, true, 547, true);
         assert_eq!(bt[0], 0x31);
-        assert_eq!(bt[3], 0x03 | 0x04 | 0x08);
+        assert_eq!(bt[3], 0x04 | 0x08);
         assert_eq!(bt[4] & 0x04, 0x04); // lightbar reset requested
         assert_eq!((bt[5], bt[6]), (0, 0));
         assert_eq!(&bt[13..24], &effect_off());

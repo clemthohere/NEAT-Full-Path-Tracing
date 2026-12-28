@@ -1,6 +1,8 @@
 use super::super::tape::Later;
 use super::super::rays::own_buffer;
+use super::super::rings;
 use super::super::testgpu::Gpu;
+use super::super::testpaper::Paper;
 use super::*;
 
 /// Numbers in a buffer that lists copy from place to place: what is in the last says in which order they ran.
@@ -293,6 +295,39 @@ fn a_missing_tail_needs_a_wait_before_an_independent_list() {
     b.until("the batch", || done.now() == 1);
     assert_eq!(lock(&b.s.free[0]).len(), 3);
     b.quiet();
+}
+
+/// A list copies bytes for the engine's processor and never runs, whyever. The next one with its number does not bring them. (It did: whatever lay in the
+/// place they were to come through went over the engine's own.)
+#[test]
+fn what_a_list_that_never_ran_was_to_bring_back_is_forgotten() {
+    // (That place is made once in this process, for the first who asks: on the card, if there is one.)
+    let (gpu, paper) = (Gpu::get(), Paper::new());
+    let device = gpu.as_ref().map_or(&paper.device, |g| &g.device);
+    // SAFETY: a plain creation.
+    let queue = unsafe { device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC::default()) }.unwrap();
+    let s = Submission::new(device, queue, Mapper::new(device).unwrap()).unwrap();
+    let ways: [(&str, &dyn Fn(Open)); 6] = [
+        ("the engine began its list anew", &|o| s.forgotten(vec![Order::Run(o)])),
+        ("it could not be closed", &|o| {
+            let later = Later::new();
+            later.is(Err(o));
+            s.go(0, vec![Order::Later(later)]);
+        }),
+        ("it is for another queue", &|o| s.go(1, vec![Order::Run(o)])),
+        ("the engine has no list for it", &|o| s.send(o, 0)),
+        ("the one before it did not run", &|o| s.go(0, vec![Order::Run(Open { behind: 17, ..o })])),
+        ("nobody wants it", &|o| s.waste(o)),
+    ];
+    for (why, goes) in ways {
+        let open = s.open(false).unwrap();
+        let (number, mut bounds) = (open.number, [7u8; 16]);
+        assert!(rings::place(device, number, 0x7000, bounds.as_mut_ptr() as u64, 16).is_some());
+        goes(open);
+        assert_eq!((lock(&s.pairs)[number].begun, lock(&s.free[0]).contains(&number)), (false, true), "{why}");
+        rings::landed(number);
+        assert_eq!(bounds, [7; 16], "{why}");
+    }
 }
 
 #[test]

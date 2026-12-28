@@ -617,7 +617,7 @@ pub(super) fn line() -> Option<String> {
     let each = |us: i64, of: u32| us as f64 / 1e3 / f64::from(of.max(1));
     let ms = |us| each(us, sums.frames);
     let who = match by() {
-        _ if !super::reflex::asked_for() => "nobody (Reflex is off)",
+        _ if !super::reflex::asked_for() && !super::reflex::streamline_generates() => "nobody (Reflex is off)",
         By::Title if super::reflex::title_paces() => "the engine's threads and the card",
         By::None => "nobody",
         _ => "the driver",

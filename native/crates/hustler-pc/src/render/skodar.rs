@@ -57,11 +57,12 @@ use std::ffi::{CStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use larp_game::settings::Target;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, IDXGIFactory2};
+use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
 use windows::core::Interface;
 
 use crate::d3d::err;
@@ -79,7 +80,7 @@ const VIEWPORT: u32 = 0;
 pub(crate) const INPUT_STATE: u32 = 0x40;
 
 /// The value of the `skodar` choice of the `frame_generator` setting, in
-/// `larp_game::settings`: `dlss` 1, `fsr` 2, `xess` 3, `skodar` 4 in this
+/// `larp_game::settings`: `dlss` 1, `xess` 3, `skodar` 4 in this
 /// fork (the package's own numbering had two more generators before it).
 pub(crate) const GENERATOR_SKODAR: f64 = 4.0;
 /// The value of `dlss`, which is this too.
@@ -145,6 +146,22 @@ pub(crate) fn capturing() -> bool {
     at_start()
 }
 
+/// Pictures are asked for of another generator than this run can have: Streamline went in before the device, or did not
+/// ([`AT_START`]). They come from the next start on.
+pub(crate) fn comes_late() -> bool {
+    late(crate::settings::wanted(Target::FrameGenerator), wanted_count(), at_start())
+}
+
+/// Why no pictures are made although the game started with NVIDIA's frame generation chosen, for the menu.
+pub(crate) fn hindered() -> Option<&'static str> {
+    MISSING.get().filter(|_| at_start() && asked() && wanted_count() > 0).map(String::as_str)
+}
+
+fn late(generator: Option<f64>, count: u32, at_start: bool) -> bool {
+    let theirs = generator == Some(super::xess::GENERATOR_XESS);
+    count > 0 && if at_start { theirs } else { ours(generator, count) }
+}
+
 /// The folder of Streamline's files.
 fn folder() -> PathBuf {
     for name in ["LARP_SKODAR_PATH", "LARP_STREAMLINE_PATH", "LARP_STREAMLINE_DIR"] {
@@ -170,6 +187,7 @@ struct Sl {
     get_native_interface: abi::SlGetNativeInterface,
     get_feature_function: abi::SlGetFeatureFunction,
     get_new_frame_token: abi::SlGetNewFrameToken,
+    free_resources: abi::SlFreeResources,
     set_d3d_device: abi::SlSetD3DDevice,
 }
 
@@ -372,7 +390,8 @@ fn load_and_init() -> Result<(), String> {
     if code != abi::RESULT_OK {
         return Err(format!("slInit failed: {} ({code})", abi::result_name(code)));
     }
-    let luid = default_adapter_luid().ok_or("no graphics adapter")?;
+    // (The one the device is made on, which need not be the first that is plugged in.)
+    let luid = super::card::cards()?.first().ok_or("no graphics adapter")?.1.AdapterLuid;
     let supported = |feature: u32, name: &str| -> Result<(), String> {
         let info = abi::AdapterInfo {
             base: abi::BaseStructure::new(abi::ADAPTER_INFO, 1),
@@ -490,17 +509,6 @@ fn requirements(sl: &Sl, feature: u32) -> String {
     )
 }
 
-/// The adapter the card's device is made on (the first: `D3D12CreateDevice`
-/// with none named), by its LUID.
-fn default_adapter_luid() -> Option<windows::Win32::Foundation::LUID> {
-    // SAFETY: plain DXGI queries.
-    unsafe {
-        let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
-        let adapter = factory.EnumAdapters1(0).ok()?;
-        Some(adapter.GetDesc1().ok()?.AdapterLuid)
-    }
-}
-
 fn wide(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     path.as_os_str().encode_wide().chain(Some(0)).collect()
@@ -542,6 +550,7 @@ fn load(path: &Path) -> Result<Sl, String> {
         get_native_interface: get!(c"slGetNativeInterface", abi::SlGetNativeInterface),
         get_feature_function: get!(c"slGetFeatureFunction", abi::SlGetFeatureFunction),
         get_new_frame_token: get!(c"slGetNewFrameToken", abi::SlGetNewFrameToken),
+        free_resources: get!(c"slFreeResources", abi::SlFreeResources),
         set_d3d_device: get!(c"slSetD3DDevice", abi::SlSetD3DDevice),
     })
 }
@@ -1046,6 +1055,7 @@ fn constants(f: &Frame, before: Option<&Eye>, reset: bool) -> abi::Constants {
 /// options for `count` frames generated to it (0 off; `auto`: as many as the
 /// driver picks, where it does), given when they change. `number` is the frame's number in Reflex's markers. True if
 /// frames are generated to it.
+/// One present goes without where it is to be switched off and on again ([`Stuck`]).
 pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffers: u32, count: u32, auto: bool) -> bool {
     if !ready() {
         return false;
@@ -1080,8 +1090,9 @@ pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffer
         }
         fit
     });
+    let rests = RESTS.swap(false, Relaxed);
     let tagged = match frame {
-        Some(f) if count > 0 => {
+        Some(f) if count > 0 && !rests => {
             let sizes = [f.render, f.vectors_size, size];
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
             // No frame before it, or one of other sizes: start anew.
@@ -1218,13 +1229,53 @@ unsafe extern "C" fn present_error(error: *const i32) {
 /// How often [`presented`] asks Streamline for its state, in presents.
 const STATE_POLL_EVERY: u64 = 30;
 
+/// Frames are asked for at a fixed rate, and the driver shows the title's alone: DLSS-G can stay like that after Alt+Tab, until it is switched off
+/// and on again. The old renderer met it and had this remedy.
+struct Stuck {
+    /// So often in a row it said so.
+    polls: u32,
+    tried: Option<Instant>,
+}
+
+impl Stuck {
+    /// Of 30 presents each ([`STATE_POLL_EVERY`]).
+    const POLLS: u32 = 3;
+    const AGAIN: Duration = Duration::from_secs(15);
+
+    /// It showed `shown` for a present. (Windows shows no more than that of a window that is not in `front`.) Whether to switch it off and on now.
+    fn heard(&mut self, shown: u32, given: Given, front: bool, now: Instant) -> bool {
+        self.polls = if shown <= 1 && given.mode == abi::DLSSG_ON && front { self.polls + 1 } else { 0 };
+        let now = (self.polls >= Self::POLLS && self.tried.is_none_or(|t| now - t >= Self::AGAIN)).then_some(now);
+        if now.is_some() {
+            *self = Stuck { polls: 0, tried: now };
+        }
+        now.is_some()
+    }
+}
+
+static STUCK: Mutex<Stuck> = Mutex::new(Stuck { polls: 0, tried: None });
+/// The next present is to go without generated frames.
+static RESTS: AtomicBool = AtomicBool::new(false);
+
+/// Presents since the driver was last asked what it showed.
+static UNASKED: AtomicU32 = AtomicU32::new(0);
+
+/// How many frames it showed for a present, where it says `said` after `presents` of them. NVIDIA's guide has it say the count of the last present, its
+/// header the count since the last question: one present never has more than the title's frame and [`MOST_GENERATED`].
+fn each(said: u32, presents: u32) -> u32 {
+    let presents = presents.max(1);
+    if said <= MOST_GENERATED + 1 { said } else { ((said + presents / 2) / presents).min(MOST_GENERATED + 1) }
+}
+
 /// After the screen's present through Streamline's swap chain: what the
 /// driver showed for it, and a change of its status, for the log. Asked for
 /// only every [`STATE_POLL_EVERY`]th present (the first, and the first after
 /// a resize, included): this runs under the screen's lock
 /// ([`super::screen`]'s `show`), where a Streamline call every present stalls it.
 pub(crate) fn presented() {
-    if !ready() || *given() == OFF {
+    let given = *given();
+    let unasked = UNASKED.fetch_add(1, Relaxed) + 1;
+    if !ready() || given == OFF {
         return;
     }
     let Some(functions) = FUNCTIONS.get() else { return };
@@ -1238,9 +1289,16 @@ pub(crate) fn presented() {
     if code != abi::RESULT_OK {
         return;
     }
-    SHOWN.store(state.num_frames_actually_presented, Relaxed);
+    UNASKED.store(0, Relaxed);
+    let shown = each(state.num_frames_actually_presented, unasked);
+    SHOWN.store(shown, Relaxed);
     // (More than it said before counts at the next present.)
     heard(&state);
+    let front = crate::system::window::in_front();
+    if STUCK.lock().unwrap_or_else(PoisonError::into_inner).heard(shown, given, front, Instant::now()) {
+        RESTS.store(true, Relaxed);
+        tracing::warn!(status = format_args!("{:#x}", state.status), "Streamline frame generation: only the title's own frames are shown; it is switched off and on again");
+    }
     let before = STATUS.swap(state.status, Relaxed);
     if state.status != before {
         tracing::warn!(
@@ -1346,12 +1404,31 @@ static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
 static KEPT: Mutex<VecDeque<Option<CopySet>>> = Mutex::new(VecDeque::new());
 
 /// Keeps `set` (or the lack of one) for [`KEPT_PRESENT_COUNT`] presents.
-/// Called at every present Streamline's proxy shows, as in the package.
+/// Called at every present that Streamline's proxy or Intel's shows.
 pub(crate) fn keep(set: Option<&CopySet>) {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     kept.push_back(set.cloned());
     while kept.len() > KEPT_PRESENT_COUNT {
         kept.pop_front();
+    }
+    if kept.iter().all(Option::is_none) {
+        drop(kept);
+        free_unwanted();
+    }
+}
+
+/// Nothing Streamline was given is on its way any more. If the player switched frame generation off, what it took goes: the copies, and DLSS-G's own
+/// pictures, which it keeps while it is off ([`present`] asks for that: in a menu it is only off for a while).
+fn free_unwanted() {
+    let mut copies = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+    if copies.is_none() || wanted_count() > 0 {
+        return;
+    }
+    *copies = None;
+    if let Some(sl) = SL.get().filter(|_| ready() && *given() == OFF) {
+        // SAFETY: a viewport of ours, on the presenting thread, which has no work of Streamline's left.
+        let code = unsafe { (sl.free_resources)(abi::FEATURE_DLSS_G, &abi::ViewportHandle::new(VIEWPORT)) };
+        tracing::info!(result = abi::result_name(code), "Streamline frame generation: switched off, and what it had on the card is free");
     }
 }
 
@@ -1586,6 +1663,15 @@ mod tests {
     }
 
     #[test]
+    fn a_generator_that_was_not_there_at_the_start_comes_with_the_next_one() {
+        let xess = Some(crate::render::xess::GENERATOR_XESS);
+        for dlss in [None, Some(GENERATOR_DLSS), Some(GENERATOR_SKODAR)] {
+            assert!(late(dlss, 1, false) && !late(dlss, 1, true) && !late(dlss, 0, false), "{dlss:?}");
+        }
+        assert!(late(xess, 1, true) && !late(xess, 1, false) && !late(xess, 0, true));
+    }
+
+    #[test]
     fn the_driver_gets_what_it_can_do_of_what_is_asked_for() {
         let on = |count| Given { mode: abi::DLSSG_ON, count };
         let picked = Given { mode: abi::DLSSG_DYNAMIC, count: 1 };
@@ -1600,6 +1686,27 @@ mod tests {
         assert_eq!(less(on(5)), Some(on(4)));
         assert_eq!(less(picked), Some(on(1)));
         assert_eq!((less(on(1)), less(OFF)), (None, None));
+    }
+
+    #[test]
+    fn frame_generation_that_shows_nothing_more_is_switched_on_again() {
+        let start = Instant::now();
+        let on = Given { mode: abi::DLSSG_ON, count: 1 };
+        let mut stuck = Stuck { polls: 0, tried: None };
+        let mut heard = |seconds, shown, given, front| stuck.heard(shown, given, front, start + Duration::from_secs(seconds));
+        // Behind another window, or where the driver picks the rate, one frame is no fault; nor is it once.
+        assert!((0..9).all(|n| !heard(n, 1, on, false) && !heard(n, 1, Given { mode: abi::DLSSG_DYNAMIC, count: 1 }, true)));
+        assert_eq!([1, 1, 2, 1, 1, 1].map(|shown| heard(10, shown, on, true)), [false, false, false, false, false, true]);
+        // If that was of no use, not at once again.
+        assert_eq!([11, 12, 13, 24, 25, 26].map(|at| heard(at, 1, on, true)), [false, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn what_is_shown_for_a_present_is_known_whatever_the_driver_counts() {
+        // Of the last present alone.
+        assert_eq!([(0, 30), (1, 30), (2, 30), (6, 30), (2, 1)].map(|(said, presents)| each(said, presents)), [0, 1, 2, 6, 2]);
+        // Since the last question. (One of the presents went without, or there were many while it was off.)
+        assert_eq!([(30, 30), (60, 30), (59, 30), (180, 30), (24, 12), (905, 900), (900, 0)].map(|(said, presents)| each(said, presents)), [1, 2, 2, 6, 2, 1, 6]);
     }
 
     /// A camera at `at`, turned by `yaw` about the world's third axis, from level.

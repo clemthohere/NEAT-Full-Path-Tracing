@@ -275,6 +275,15 @@ impl Store {
         }
     }
 
+    /// A texture that came to nothing: nobody finds it any more.
+    fn forget(&mut self, tex: &Arc<Tex>) {
+        let Some(name) = self.named.iter().find(|(_, s)| Arc::ptr_eq(&s.tex, tex)).map(|(&name, _)| name) else { return };
+        if let Some(s) = self.named.remove(&name).filter(|s| s.users == 0) {
+            self.kept.remove(&s.since);
+            self.kept_bytes -= s.bytes;
+        }
+    }
+
     /// Lets go of those nobody has, but for so many bytes. How many went.
     fn trim(&mut self, bytes: u64) -> u64 {
         let mut n = 0;
@@ -789,8 +798,12 @@ impl Files {
                     self.counts.refused.fetch_add(1, Relaxed);
                     return self.odd("levels with pieces missing", || format!("{handle:#x} from {} on, new {:?}: {:?}", c.first, c.new, &missing[..missing.len().min(4)]));
                 }
+                let Some(rows) = self.card.blank(&tex, &l, &missing) else {
+                    self.counts.refused.fetch_add(1, Relaxed);
+                    return self.odd("no room for what stands for levels that are missing", || format!("{handle:#x} from {} on", c.first));
+                };
                 self.counts.patched.fetch_add(1, Relaxed);
-                uploads.extend(self.card.blank(&tex, &l, &missing));
+                uploads.push(rows);
             }
             name = name.filter(|&n| whole && store.enter(n, r.key, &tex));
         }
@@ -903,16 +916,24 @@ impl Files {
         let began = Instant::now();
         let read = Read { bytes, offset: 0, image: layout, shift: 0 };
         let (pieces, partly) = read.pieces((0, layout.desc.mips));
-        let (mut uploads, done) = match (!pieces.is_empty()).then(|| self.card.lay(tex, &read, &pieces)).flatten() {
+        let laid = (!pieces.is_empty()).then(|| self.card.lay(tex, &read, &pieces));
+        let mut room = !matches!(laid, Some(None));
+        let (mut uploads, done) = match laid.flatten() {
             Some((upload, done)) => (vec![upload], done),
             None => (Vec::new(), Vec::new()),
         };
         let all = (0..layout.desc.mips).flat_map(|level| (0..tiles::slices(layout)).map(move |s| (level, s)));
         let missing: Vec<(u32, u32)> = all.filter(|p| !done.contains(p)).collect();
-        if partly || !missing.is_empty() {
+        if room && (partly || !missing.is_empty()) {
             self.odd("a loaded texture whose bytes are not all there", || format!("{handle:#x}: {} bytes of {:?} ({}), {} pieces missing", bytes.len(), layout.desc, layout.size, missing.len()));
             self.counts.patched.fetch_add(1, Relaxed);
-            uploads.extend(self.card.blank(tex, layout, &missing));
+            let rows = (!missing.is_empty()).then(|| self.card.blank(tex, layout, &missing));
+            room = !matches!(rows, Some(None));
+            uploads.extend(rows.flatten());
+        }
+        if !room {
+            // (Shown without its rows it would be whatever lay in its place before, or black, for good.)
+            tex.fails();
         }
         self.counts.laid.fetch_add(bytes.len() as u64, Relaxed);
         self.counts.laying.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
@@ -1074,6 +1095,9 @@ impl Files {
         let Job { handle, into: tex, uploads, kept, since } = job;
         drop((uploads, kept));
         let there = tex.there().is_some();
+        if !there {
+            self.came_to_nothing(handle, &tex);
+        }
         let late = late_files();
         if !late.is_zero() {
             std::thread::sleep(late.saturating_sub(since.elapsed()));
@@ -1083,6 +1107,23 @@ impl Files {
         c.shown.fetch_add(1, Relaxed);
         c.way.fetch_add(way, Relaxed);
         c.way_most.fetch_max(way, Relaxed);
+    }
+
+    /// The card has not got a texture, or not what was to be in it. The books go by the one that is shown again: what is asked for next is read, and is
+    /// not made from this one.
+    fn came_to_nothing(&self, handle: u64, tex: &Arc<Tex>) {
+        let mut books = self.books();
+        let Books { all, store, .. } = &mut *books;
+        store.forget(tex);
+        let Some(r) = record(all, handle) else { return };
+        // (A loaded one has no other, and its objects go by it.)
+        if r.loaded.is_none() && r.latest.as_ref().is_some_and(|t| Arc::ptr_eq(t, tex)) {
+            (r.latest, r.name, r.whole) = (r.shown.clone(), None, false);
+        }
+        // (The title's own memory is looked at again.)
+        if let Some(p) = &mut r.own {
+            p.sum = None;
+        }
     }
 
     /// What was on its way to a handle is there, or came to nothing.

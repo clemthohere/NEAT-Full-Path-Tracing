@@ -160,6 +160,42 @@ impl HidPresses {
     }
 }
 
+/// Which PlayStation pad the player holds: the one something was pressed or moved on last. Another may lie beside it on its cable, perhaps on its
+/// triggers, and reports all the time.
+#[derive(Default)]
+pub(crate) struct InHand {
+    id: Option<u64>,
+    /// The buttons of each pad now, and its triggers and sticks when they moved last.
+    known: Vec<(u64, PadState)>,
+}
+
+impl InHand {
+    /// Puts that pad in front of the others.
+    pub(crate) fn first(&mut self, reports: &mut [(u64, PadState)]) {
+        self.known.retain(|(id, _)| reports.iter().any(|report| report.0 == *id));
+        let mut used = None;
+        for &(id, pad) in &*reports {
+            // (What a new one reads is where it begins.)
+            let Some((_, known)) = self.known.iter_mut().find(|known| known.0 == id) else {
+                self.known.push((id, pad));
+                continue;
+            };
+            let pressed = pad.buttons & !known.buttons != 0;
+            let axes = |of: &PadState| [of.left_trigger, of.right_trigger, of.left_x, of.left_y, of.right_x, of.right_y];
+            let moved = axes(&pad).iter().zip(axes(known)).any(|(now, then)| (now - then).abs() > 0.25);
+            *known = if moved { pad } else { PadState { buttons: pad.buttons, ..*known } };
+            // (Two at once: the one that was in front stays there.)
+            if (pressed || moved) && (used.is_none() || self.id == Some(id)) {
+                used = Some(id);
+            }
+        }
+        self.id = used.or(self.id);
+        if let Some(at) = reports.iter().position(|report| Some(report.0) == self.id) {
+            reports[..=at].rotate_right(1);
+        }
+    }
+}
+
 /// The PlayStation pad beside the Windows pads.
 #[derive(Default)]
 pub(crate) struct AutoHid {
@@ -285,7 +321,7 @@ impl AutoHid {
         use playstation::Mode;
         targets.clear();
         if mode == Mode::Auto {
-            // The first HID report supplies input. Do not also vibrate
+            // The first HID report supplies input ([`InHand`]). Do not also vibrate
             // a second HID pad, an idle host or the virtual counterpart.
             if let Some(slot) = self.host {
                 targets.push(MotorTarget::Host(slot));

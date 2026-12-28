@@ -148,6 +148,7 @@ six frames after the last one went (frames that count, see below). It is card me
   64 KiB. What was named within its bytes was this buffer, before the engine said so, or is gone: no two things lie at one address. The engine writes a
   buffer's views before it says that it made it; a view nobody has said anything about for 0.2 ms shows the title's memory until then
   (`Views::settle`), and when a buffer takes the place the views written before are written again (`Views::moved`).
+  A neighbour's in the same 64 KiB are when that one is announced.
 * Until 12-23 the whole piece stayed shown for good: after a few changes of the lighting's settings its work buffers lay behind the bus, or partly nowhere,
   and the picture was blurred, dark, and took up to five times as long. The log's `space:` line counts what is named and which buffers lie with
   others; `LARP_PC_RENDER_SPACE=1` writes down each (`vtest\named_memory.py` reads that).
@@ -163,6 +164,9 @@ six frames after the last one went (frames that count, see below). It is card me
   card is through with every list that was begun before the last three frames that counted (`Submission::through`, which pipelines go by as well). Until
   then a frame of the engine's changes nothing. After ten seconds they go on all the same, and the log warns: there is a list that does not
   end. The log's line with the frames says how many did not count.
+* **DLSS's features go too.** Each size, quality and kind (Super Resolution, Ray Reconstruction) has one of its own in NGX, with a history and working
+  textures. After a change of mode the one before stays for 300 frames that count, in case the player goes back, and is released then (`dlss::frame`);
+  so is Ray Reconstruction's when that is switched off, and all of them without DLSS. (Before, each mode that was tried kept its own until the end.)
 * **When there is not enough**, Windows puts some of it away into ordinary memory, and what it put away stays there for a while after there is
   room again. It begins with what counts least, and by itself Direct3D counts only textures that are drawn to for more than the rest: structures
   for rays in a heap of ours went first, and the light then read them from there, at 3 frames a second. So those come above everything, the
@@ -550,6 +554,8 @@ stuttered for half a minute. So, as other games of the PC do it, everything is c
     of the two always sees the other. A draw that finds none asks for it behind the same lock the state is taken away under.
   * A list does not hold on to the states set in it. One that was taken away goes when the card is through with all lists begun before that
     (`Submission::through`).
+  * One there was no memory for is asked for again by the draws that want it, ten seconds later and five times in all. What the card refuses for any other
+    reason it will always refuse: that is left out for good.
 * **`prepare.rs`: the step before play.** What is kept is of use to one driver only, so a first start and every new driver leave nothing. The start then has
   everything compiled that the engine is known to create, and shows a window (`panels/waiting.rs`): how far it is, how long that takes, and "Quit" for
   whoever does not want to wait. The game begins only when everything is compiled; what is done by then stays either way, and the next start goes on
@@ -665,7 +671,9 @@ Hence `sampler_places.rs`: the 27 samplers of the game's 27,649 programs are nam
 one order, and stay. **The list may only grow at its end.** A pipeline with a sampler that is not in it is not kept. Their places are also part of what a
 kept pipeline is named by, so what was kept under another order — or before the naming to the driver was written — is not read but made anew. And because
 somebody else may have been first, an overlay or a mod, one program is kept with the others (`places.bin`) that reads through all 27 and has to read what it should;
-if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms.
+if it does not, the kept pipelines are left alone in this run, and the log says why. That takes 5 ms. If the next start reads the very same
+(`places.wrong`), that will not pass by itself: somebody came to stay, or was there only when all was compiled and has gone since. Then the game begins
+`pipelines.bin` and `places.bin` anew with the places of now, and the step before play of the start after that compiles everything.
 
 ## Structures for rays
 

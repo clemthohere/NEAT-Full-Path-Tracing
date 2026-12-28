@@ -979,7 +979,8 @@ impl Views {
             self.why_of("a view of streamed memory nobody has said anything about yet", || format!("slot {slot}: {len} bytes at {address:#x}"));
             return;
         }
-        if !self.space.backed(address, len) && (ring || last) {
+        let missing = if ring { !self.space.known(address, len) } else { last && !self.space.backed(address, len) };
+        if missing {
             // (What a draw names has no buffer, or nobody will say so any more.)
             let wants = if ring { Wants::Always("a draw's view") } else { Wants::Perhaps };
             if let Err(why) = self.space.show(address, len, wants) {
@@ -1666,6 +1667,14 @@ impl Views {
         if matches!(now, Seen::Here { what: None, .. }) {
             no_view();
         }
+        if !matches!(now, Seen::Here { what: Some(_), .. }) {
+            // (A picture of the same kind stays until then. What else was in this place before, a buffer or constants, is no picture for a program.)
+            let asked = words.map(|w| w[1].clamp(2, 10));
+            let is = u32::from(self.kind_of[slot as usize].load(Relaxed));
+            if asked.map_or(!(2..=10).contains(&is), |asked| asked != is) {
+                self.null(slot, asked.unwrap_or(4));
+            }
+        }
         self.see(slot, now);
     }
 
@@ -1673,7 +1682,7 @@ impl Views {
     fn see(&self, slot: u32, now: Seen) {
         match now {
             Seen::Here { what, coming } => self.show(slot, what, coming),
-            // (Until then it shows what it did: as a rule the same texture with fewer levels.)
+            // (Until then it shows what it did: as a rule the same texture with fewer levels, or nothing.)
             Seen::Coming => self.waits_for(slot, true),
             Seen::Nothing => self.show(slot, None, false),
         }
@@ -1705,6 +1714,8 @@ impl Views {
             Some(t) => self.texture(slot, t.resource(), Some(&t.words), false),
             None => self.emptied(slot),
         }
+        // (One of ours it showed until now is let go: no list that copies this slot holds that any more.)
+        self.texture_of[slot as usize].store(0, Relaxed);
         let before = {
             let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
             match what {
@@ -2086,8 +2097,20 @@ mod whole;
 mod tests {
     use super::*;
     use crate::render::testgpu::Gpu;
+    use crate::render::testpaper::Paper;
 
     const NOTHING: Says = Says::Constant { address: 0, size: 0 };
+
+    /// The views and all they need, on a card of paper.
+    fn on_paper() -> (Arc<Space>, Arc<Textures>, Arc<Files>, Arc<Views>) {
+        let device = Paper::new().device;
+        let space = Arc::new(Space::new(&device).expect("space"));
+        let textures = Arc::new(Textures::new(&device).expect("textures"));
+        let tables = Arc::new(Mapped::new(&device, WORDS + 65536).expect("tables"));
+        let files = Files::new(&device).expect("the books");
+        let v = Views::new(&device, space.clone(), textures.clone(), tables, files.clone()).expect("views");
+        (space, textures, files, v)
+    }
 
     #[test]
     fn blocks_go_round_and_say_when_they_are_too_few() {
@@ -2413,6 +2436,60 @@ mod tests {
         assert_eq!(gpu.complaints(), Vec::<String>::new());
     }
 
+    /// The engine takes the place that was given back last, whatever that was. (The slot went on showing the buffer or the constants until the texture was
+    /// there, to programs that read a picture.)
+    #[test]
+    fn a_texture_on_its_way_to_a_place_of_another_kind_is_a_picture_of_nothing() {
+        use crate::render::files_tiles::{self as tiles, tests as painted};
+        let (space, _, files, v) = on_paper();
+        let address = 20u64 << 30;
+        space.hold(address, 4096).expect("held");
+        let key = painted::described(3, 256, 256, 1, 9, 28);
+        let (tiled, _) = painted::painted(&tiles::layout(&key).expect("a layout"), 9);
+        let mut desc = [0; 16];
+        (desc[0], desc[1], desc[2], desc[5], desc[10], desc[11]) = (28, 4, 0x1688, u32::MAX, tiled.as_ptr() as u32, (tiled.as_ptr() as u64 >> 32) as u32);
+        let texture = Says::Placed { unordered: false, resource: key, desc };
+        let mut desc = [0; 16];
+        (desc[0], desc[1], desc[2], desc[6], desc[8]) = (39, 1, 0x1688, 16, 1);
+        (desc[10], desc[11]) = (address as u32, (address >> 32) as u32);
+        let buffer = Says::Placed { unordered: false, resource: [1; 14], desc };
+        let is = |slot: u32| (v.kind_of[slot as usize].load(Relaxed), v.va(slot) != 0, v.stands_in[slot as usize].load(Relaxed) != 0);
+        v.describe(60, &buffer);
+        v.describe(61, &Says::Constant { address, size: 256 });
+        assert_eq!([60, 61].map(is), [(1, true, false), (13, true, false)]);
+        for slot in [60, 61] {
+            v.describe(slot, &texture);
+            assert_eq!((v.is_coming(slot), is(slot)), (true, (4, false, false)));
+        }
+        files.settle();
+        assert_eq!([60, 61].map(is), [(4, false, true); 2]);
+        // A slot that has a picture keeps it while another one is on its way.
+        files.memory_written(tiled.as_ptr() as u64);
+        v.describe(60, &texture);
+        assert_eq!((v.is_coming(60), is(60)), (true, (4, false, true)));
+    }
+
+    /// A screen shows a picture that is drawn, and then one of the game's files. (The slot kept the number of the first: every list with a copy of it held
+    /// that one's memory for good.)
+    #[test]
+    fn a_slot_that_shows_a_files_texture_is_no_reader_of_the_one_before() {
+        use crate::render::files_tiles::{self as tiles, tests as painted};
+        let (_, textures, files, v) = on_paper();
+        let shape = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 28, 1, 0, 0, 1, 0];
+        let ours = textures.of(0x7000, &shape).expect("a texture");
+        v.own(60, 0x7000, &shape, None, false);
+        assert_eq!(v.texture_in(60), ours.id);
+        let key = painted::described(3, 256, 256, 1, 9, 28);
+        let (tiled, _) = painted::painted(&tiles::layout(&key).expect("a layout"), 9);
+        let mut desc = [0; 16];
+        (desc[0], desc[1], desc[2], desc[5], desc[10], desc[11]) = (28, 4, 0x1688, u32::MAX, tiled.as_ptr() as u32, (tiled.as_ptr() as u64 >> 32) as u32);
+        v.describe(60, &Says::Placed { unordered: false, resource: key, desc });
+        // (Until it is there the slot shows the other.)
+        assert_eq!((v.is_coming(60), v.texture_in(60)), (true, ours.id));
+        files.settle();
+        assert_eq!((v.is_coming(60), v.texture_in(60)), (false, 0));
+    }
+
     /// Corners' positions begin on any four bytes of the game's buffers. A program reads two of them through each view.
     #[test]
     fn three_floats_are_read_wherever_they_begin() {
@@ -2461,6 +2538,41 @@ mod tests {
             assert_eq!(read, all[first as usize..][..6], "from number {first} on");
         }
         assert_eq!((v.counts.between.load(Relaxed), gpu.complaints()), (0, Vec::new()));
+    }
+
+    /// Two buffers in one 64 KiB, and views of the second that show the title's memory because nobody has said yet that it is there. The first one takes
+    /// the memory along: when the second is announced its views follow. (They stayed where they were, and the card had it twice.)
+    #[test]
+    fn a_view_follows_its_buffer_that_a_neighbour_was_announced_before() {
+        let (space, _, _, v) = on_paper();
+        let piece = pieces::new(1 << 20, 0).expect("a piece") as u64;
+        let memory = vec![0u64; 4 * TITLE as usize];
+        let heap = memory.as_ptr() as u64;
+        let device = Writer::new(v.clone(), (&raw const heap) as usize);
+        let (a, b) = (piece + 256, piece + 4096);
+        for (slot, address) in [(100, a), (101, b)] {
+            let mut desc = [0u32; 16];
+            (desc[0], desc[1], desc[2], desc[4], desc[6], desc[8]) = (39, 1, 0x1688, 0, 16, 1);
+            (desc[10], desc[11]) = (address as u32, (address >> 32) as u32);
+            device.placed(heap + 32 * u64::from(slot), false, &[1; 14], &desc);
+            // SAFETY: a record in memory of this test's.
+            unsafe { v.record(slot, heap + 32 * u64::from(slot)) };
+        }
+        std::thread::sleep(2 * ANNOUNCED);
+        v.settle();
+        assert_eq!([(100, a), (101, b)].map(|(slot, at)| (space.is_shown(at), v.va(slot) == space.va(at))), [(true, true); 2]);
+        // (As `Buffers::created` does it.)
+        for (slot, at) in [(100, a), (101, b)] {
+            if space.hold(at, 1024).expect("memory") {
+                v.moved(at, 1024);
+            }
+            assert_eq!((space.is_shown(at), v.va(slot) == space.va(at)), (false, true), "slot {slot}");
+        }
+        // Nobody has anything of such a place when it is dealt out again.
+        space.let_go(a, 1024);
+        space.let_go(b, 1024);
+        (0..10).for_each(|_| space.frame());
+        assert_eq!(space.hold(b, 1024), Ok(false));
     }
 
     /// The engine writes a buffer's views before it says that it made it. When it takes its time they show the title's memory until then.

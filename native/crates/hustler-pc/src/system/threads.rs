@@ -32,12 +32,10 @@ pub(super) fn process() {
         // It counts in the screen's own pixels.
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         // The engine paces itself with waits of a few milliseconds, which take up to sixteen unless one asks. And it is not slowed down when its
-        // window is behind another. (Each by itself: older versions of Windows know only the first.)
-        for what in [PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION] {
-            let never = PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: what, StateMask: 0 };
-            let bytes = size_of_val(&never) as u32;
-            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const never).cast(), bytes);
-        }
+        // window is behind another.
+        never_slowed_down(|never| {
+            SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, never.cast(), size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32) != 0
+        });
         timeBeginPeriod(1);
         // The screen stays on. (Somebody with a gamepad touches neither keys nor mouse.)
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
@@ -51,6 +49,15 @@ pub(super) fn process() {
         }
     }
     near_nothing_is_nothing();
+}
+
+/// Asks for both at once, for each call takes back what the one before it asked for. Older versions of Windows know only the first, and take nothing
+/// with the other in it.
+fn never_slowed_down(ask: impl Fn(*const PROCESS_POWER_THROTTLING_STATE) -> bool) {
+    const SPEED: u32 = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+    [SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, SPEED]
+        .into_iter()
+        .any(|what| ask(&PROCESS_POWER_THROTTLING_STATE { Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION, ControlMask: what, StateMask: 0 }));
 }
 
 /// On this thread numbers too small to be written in the usual way count as zero, as in every thread of the game's on the console.
@@ -154,6 +161,26 @@ mod tests {
             assert!(GetExitCodeThread(thread, &mut code) != 0 && code == 41);
         }
         assert_eq!((seen, control()), (0x8040, 0));
+    }
+
+    #[test]
+    fn full_speed_and_short_waits_are_asked_for_in_one_call() {
+        const SPEED: u32 = 1;
+        const WAITS: u32 = 4;
+        let asked_of = |knows: u32| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            never_slowed_down(|state| {
+                // SAFETY: what is handed to Windows.
+                let PROCESS_POWER_THROTTLING_STATE { Version: version, ControlMask: what, StateMask: slowed } = unsafe { *state };
+                asked.borrow_mut().push((version, what, slowed));
+                what & !knows == 0
+            });
+            asked.into_inner()
+        };
+        assert_eq!(asked_of(SPEED | WAITS), [(1, SPEED | WAITS, 0)]);
+        // An older Windows.
+        assert_eq!(asked_of(SPEED), [(1, SPEED | WAITS, 0), (1, SPEED, 0)]);
+        assert_eq!(asked_of(0).len(), 2);
     }
 
     #[test]

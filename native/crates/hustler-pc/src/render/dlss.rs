@@ -7,7 +7,8 @@
 //! ([`super::hooks::dlss_evaluate`]) and read by what comes after, the screen included.
 //!
 //! Where DLSS is not wanted, or NGX is not loaded, or anything here fails, the title keeps its own upscaler (mode 6) as it had it:
-//! the pick is only turned to 7 while [`active`], and a failure latches that off ([`BROKEN`]) so the next pick is 6 again.
+//! the pick is only turned to 7 while [`active`], and a failure latches that off ([`BROKEN`]) so the next pick is 6 again,
+//! until the player chooses among these settings again ([`chosen`]).
 //!
 //! Ray Reconstruction (`ray_reconstruction = on`, which needs DLSS Super Resolution above) evaluates the same way
 //! where it can: NGX's Ray Reconstruction capability and library are asked for ([`super::ngx`]), the recorder notes
@@ -20,7 +21,7 @@
 //! Anything missing — no fresh G-buffer, no camera the dispatch's own planes and field of view vouch for, a pass
 //! that could not be made — falls back to Super Resolution below for that dispatch (said once per reason), and a
 //! permanent failure (no NGX Ray Reconstruction, a shader that does not compile, an evaluation NGX refuses)
-//! latches Ray Reconstruction off for the run. Super Resolution is untouched either way.
+//! latches Ray Reconstruction off, as above. Super Resolution is untouched either way.
 //!
 //! Beer RR's raw reflections are carried the way the old PC renderer carries them: not as an NGX parameter
 //! but by making the title trace them at the size that is drawn, every ray unless `reflection_rays = game`
@@ -46,6 +47,7 @@
 //! traced-at-drawn-size chain above, the blend a shader strip it only logs at Ray Reconstruction creation, and
 //! RT ultra a denoiser preset of its own — so the parameter-level part here remains Ray Reconstruction's
 //! creation set.
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -116,6 +118,12 @@ fn rr_preset_hints(preset: u32) -> [(&'static std::ffi::CStr, u32); 6] {
 /// A gap between dispatches over this restarts DLSS's history, as in the old renderer.
 const PAUSED: Duration = Duration::from_secs(1);
 
+/// Whether the history of a context begins anew with its dispatch `now`, as a reset has it: with the first one (the feature may be one of an earlier
+/// context), and after a gap.
+fn begins_anew(seen: &mut Option<Instant>, now: Instant) -> bool {
+    seen.replace(now).is_none_or(|t| now.duration_since(t) > PAUSED)
+}
+
 /// DLSS failed once: the pick goes back to the title's own upscaler (see the module's).
 static BROKEN: AtomicBool = AtomicBool::new(false);
 
@@ -123,6 +131,30 @@ static BROKEN: AtomicBool = AtomicBool::new(false);
 /// nothing has failed yet. Read at every pick, so a change in the settings counts at the next frame reset.
 pub(crate) fn active() -> bool {
     !BROKEN.load(Relaxed) && crate::settings::wanted(Target::Upscaler) == Some(1.0) && ngx::available()
+}
+
+/// DLSS is chosen, but was not when the game started, where NGX is made ready: it is there from the next start on.
+pub(crate) fn comes_late() -> bool {
+    crate::settings::wanted(Target::Upscaler) == Some(1.0) && !ngx::tried()
+}
+
+/// Why DLSS is not on although it is chosen and the game started with it, for the menu.
+pub(crate) fn hindered() -> Option<&'static str> {
+    if crate::settings::wanted(Target::Upscaler) != Some(1.0) || !ngx::tried() {
+        None
+    } else if !ngx::available() {
+        Some("DLSS could not be made ready when the game started; the log says why")
+    } else {
+        BROKEN.load(Relaxed).then_some("DLSS failed; the log says why. Choosing it or its mode again tries anew")
+    }
+}
+
+/// As [`hindered`], of Ray Reconstruction.
+pub(crate) fn rr_hindered() -> Option<&'static str> {
+    if !rr_wanted() {
+        return None;
+    }
+    hindered().or_else(|| rr_broken().then_some("Ray Reconstruction failed or is not there; the log says why. Choosing it again tries anew"))
 }
 
 /// Ray Reconstruction failed (or is known to be unavailable) once: Super Resolution goes on without it.
@@ -158,6 +190,13 @@ impl RrRawRoute {
     fn from_effective(beer_rr: bool, raw_reflections: bool, rt_blend: bool, rt_ultra: bool) -> Self {
         Self { beer_rr, raw_reflections, rt_blend, rt_ultra }
     }
+}
+
+/// The upscaler, its mode or Ray Reconstruction was chosen again: what failed may do now (a card that was full at a larger size has room at this one),
+/// and says so again if not.
+pub(crate) fn chosen() {
+    BROKEN.store(false, Relaxed);
+    RR_BROKEN.store(false, Relaxed);
 }
 
 /// The Beer RR route as the player effectively set it.
@@ -297,18 +336,61 @@ impl Captured {
     }
 }
 
-/// The last dispatch noted for a present, until the screen takes it
-/// ([`take_captured`]). One dispatch comes to a present.
-static CAPTURED: Mutex<Option<Captured>> = Mutex::new(None);
+/// How many dispatches whose list has not gone to the card are kept at the most.
+const RECORDED: usize = 4;
 
-/// Notes a dispatch's depth and motion vectors for the next present.
-pub(crate) fn note_captured(captured: Captured) {
-    *CAPTURED.lock().unwrap_or_else(PoisonError::into_inner) = Some(captured);
+/// Dispatches on their way to their present. The engine records a frame while the one before it waits for its present, so what was noted last is not
+/// the frame's that is shown: a dispatch comes to the present with the list it was recorded in, which goes to the card in front of that present, on
+/// the same thread.
+struct OnTheWay<T> {
+    /// By the name of their list, with whether each begins anew. The oldest first.
+    recorded: VecDeque<(u64, T, bool)>,
+    /// The last whose list went to the card.
+    sent: Option<(T, bool)>,
 }
 
-/// Takes what [`note_captured`] noted, for a present.
+impl<T> OnTheWay<T> {
+    const fn new() -> OnTheWay<T> {
+        OnTheWay { recorded: VecDeque::new(), sent: None }
+    }
+
+    fn note(&mut self, list: u64, of: T, reset: bool) {
+        if self.recorded.len() == RECORDED {
+            self.recorded.pop_front();
+        }
+        self.recorded.push_back((list, of, reset));
+    }
+
+    /// `list` goes to the card. Those noted before it never came there, and if one that no present took began anew, this one does.
+    fn goes(&mut self, list: u64) {
+        let Some(at) = self.recorded.iter().position(|r| r.0 == list) else { return };
+        let mut anew = self.sent.take().is_some_and(|(_, reset)| reset);
+        for (name, of, reset) in self.recorded.drain(..=at) {
+            anew |= reset;
+            if name == list {
+                self.sent = Some((of, anew));
+            }
+        }
+    }
+}
+
+static CAPTURED: Mutex<OnTheWay<Captured>> = Mutex::new(OnTheWay::new());
+
+/// Notes a dispatch's depth and motion vectors for the present its frame comes to; `list`: the name of the list of ours it is in.
+pub(crate) fn note_captured(list: u64, captured: Captured) {
+    let reset = captured.reset;
+    CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).note(list, captured, reset);
+}
+
+/// The list with this name goes to the card, on the thread that presents.
+pub(crate) fn goes(list: u64) {
+    CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).goes(list);
+}
+
+/// Takes what [`note_captured`] noted of the frame a present shows: the last whose list went to the card.
 pub(crate) fn take_captured() -> Option<Captured> {
-    CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).take()
+    let (captured, reset) = CAPTURED.lock().unwrap_or_else(PoisonError::into_inner).sent.take()?;
+    Some(Captured { reset, ..captured })
 }
 
 // ---- The title's G-buffer, noted for Ray Reconstruction ----------------------------------------------------------------------------------
@@ -566,7 +648,7 @@ static RR_FELL_BACK: Mutex<Option<String>> = Mutex::new(None);
 
 /// Says a fallback reason once and, where permanent, latches Ray
 /// Reconstruction off. Super Resolution is untouched.
-fn note_rr_fallback(latch: bool, why: &str) {
+pub(crate) fn note_rr_fallback(latch: bool, why: &str) {
     {
         let mut said = RR_FELL_BACK.lock().unwrap_or_else(|e| e.into_inner());
         if said.as_deref() != Some(why) {
@@ -576,7 +658,7 @@ fn note_rr_fallback(latch: bool, why: &str) {
     }
     if latch && !RR_BROKEN.swap(true, Relaxed) {
         RR_WATCHING.store(false, Relaxed);
-        tracing::warn!(why, "DLSS Ray Reconstruction: latched off for this run; Super Resolution is unchanged");
+        tracing::warn!(why, "DLSS Ray Reconstruction: latched off until it, the upscaler or its mode is chosen again; Super Resolution is unchanged");
     }
 }
 
@@ -894,7 +976,11 @@ const MAX_TILES: i32 = 256;
 /// performance 1/3 (`larp-game`'s choices, whose values are the scales). None set: the title's own two thirds, as DLSS had it
 /// before the modes were wired.
 fn wanted_scale() -> f64 {
-    match crate::settings::wanted(Target::UpscalerScale) {
+    scale_of(crate::settings::wanted(Target::UpscalerScale))
+}
+
+fn scale_of(said: Option<f64>) -> f64 {
+    match said {
         Some(scale) if scale.is_finite() && (0.2..=1.0).contains(&scale) => scale,
         _ => 2.0 / 3.0,
     }
@@ -1039,13 +1125,7 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     let quality = sr_quality(render, upscale);
     let by_itself = sr_auto_exposure(quality);
     let exposure_given = exposure != 0;
-    // A gap over a second restarts the history, as a reset does.
-    let paused = {
-        let mut seen = ctx.seen.lock().unwrap_or_else(PoisonError::into_inner);
-        let paused = seen.is_some_and(|t| t.elapsed() > PAUSED);
-        *seen = Some(Instant::now());
-        paused
-    };
+    let paused = begins_anew(&mut ctx.seen.lock().unwrap_or_else(PoisonError::into_inner), Instant::now());
     let ask = Ask {
         color,
         depth,
@@ -1111,9 +1191,8 @@ pub(crate) extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u
     }
 }
 
-/// A feature made for one (render, output) pair: its handle and the parameter map it evaluates with, kept for the run. What a
-/// size change leaves behind is not released here (NGX releases on its own schedule in the old renderer; a handle a size); the
-/// sizes a run asks for are few.
+/// A feature made for one (render, output) pair: its handle and the parameter map it evaluates with. What a change of size leaves
+/// behind goes some time later ([`let_go`]): each has a history and working textures of its own, hundreds of MB at 4K.
 struct Feature {
     wanted_render: [u32; 2],
     upscale: [u32; 2],
@@ -1125,6 +1204,8 @@ struct Feature {
     handle: usize,
     params: usize,
     evaluated: bool,
+    /// The frame a list last had it in ([`FRAMES`]).
+    used: u64,
     /// A Ray Reconstruction feature's camera matrices, kept at a stable
     /// address (boxed, updated in place): the evaluation hands NGX their
     /// pointers ([`evaluate_rr`]). Unused by Super Resolution.
@@ -1135,6 +1216,49 @@ static FEATURES: Mutex<Vec<Feature>> = Mutex::new(Vec::new());
 
 fn features() -> std::sync::MutexGuard<'static, Vec<Feature>> {
     FEATURES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The frames that count so far: with each the card is through with the lists of those some frames before it ([`super::ends`]).
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// So many of them a feature nobody uses stays. The six that everything else waits for would do for the card; whoever goes to and
+/// fro between two modes finds it still there.
+const LEFT: u64 = 300;
+
+/// Takes out what is for nothing any more: not used for [`LEFT`] frames, and of another size than the last one, or of a kind that
+/// is not wanted (`on`: DLSS is, `rr`: Ray Reconstruction). Super Resolution stays beside Ray Reconstruction of the same size: it
+/// stands in for it from one picture to the next.
+fn let_go(made: &mut Vec<Feature>, now: u64, on: bool, rr: bool) -> Vec<Feature> {
+    let size = |f: &Feature| (f.wanted_render, f.upscale, f.quality);
+    let last = made.iter().max_by_key(|f| f.used).map(size);
+    made.extract_if(.., |f| now >= f.used + LEFT && (!on || (f.rr && !rr) || Some(size(f)) != last)).collect()
+}
+
+/// Another frame that counts is over: the renderer's, where everything goes that lists used.
+pub(super) fn frame() {
+    let now = FRAMES.fetch_add(1, Relaxed) + 1;
+    // (Whoever records with one of them just now has the lock: the next frame does as well.)
+    let Ok(mut made) = FEATURES.try_lock() else { return };
+    if made.iter().all(|f| now < f.used + LEFT) {
+        return;
+    }
+    let left = let_go(&mut made, now, active(), rr_wanted() && !rr_broken());
+    drop(made);
+    let Some(ngx) = ngx::loaded().filter(|_| !left.is_empty()) else { return };
+    let _held = ngx::lock();
+    for f in left {
+        // SAFETY: a handle and a map of the core's, under its lock. Nobody finds them any more, and the card is through with every list that had them.
+        let result = unsafe {
+            let result = (ngx.release)(f.handle as *mut c_void);
+            (ngx.destroy)(f.params as *mut ngx::Params);
+            result
+        };
+        let ([width, height], [out_width, out_height]) = (f.wanted_render, f.upscale);
+        if ngx::succeeded(result) {
+            tracing::info!(ray_reconstruction = f.rr, "DLSS: the feature for {width}x{height} to {out_width}x{out_height} went, nobody uses it any more");
+        } else {
+            tracing::warn!("DLSS: the feature for {width}x{height} to {out_width}x{out_height} could not be released ({})", ngx::result_text(result));
+        }
+    }
 }
 
 /// The create flags for one dispatch, from what its context was made with.
@@ -1723,6 +1847,7 @@ fn feature_at(
         .iter()
         .position(|f| f.rr == rr && f.wanted_render == wanted_render && f.upscale == upscale && f.flags == flags && f.quality == quality)
     {
+        made[at].used = FRAMES.load(Relaxed);
         return Ok(at);
     }
     let (handle, params) = create(
@@ -1745,9 +1870,16 @@ fn feature_at(
         handle,
         params,
         evaluated: false,
+        used: FRAMES.load(Relaxed),
         camera: Box::new([[[0.0; 4]; 4]; 2]),
     });
     Ok(made.len() - 1)
+}
+
+/// The dispatch was the feature's at `at`: its history goes on with the next one. That of every other ([`Feature::evaluated`]) has a gap from here on
+/// and begins anew when it is used again, be it Super Resolution that stands in for Ray Reconstruction for one picture.
+fn evaluated<'a>(at: usize, all: impl Iterator<Item = &'a mut bool>) {
+    all.enumerate().for_each(|(i, it)| *it = i == at);
 }
 
 /// The parameters every evaluation of either feature takes of this dispatch. `colour` is the dispatch's
@@ -1790,7 +1922,7 @@ fn evaluate_sr(list: &ID3D12GraphicsCommandList7, ngx: &ngx::Ngx, input: &Inputs
     if !ngx::succeeded(result) {
         return Err(format!("DLSS: evaluating failed ({})", ngx::result_text(result)));
     }
-    feature.evaluated = true;
+    evaluated(at, made.iter_mut().map(|f| &mut f.evaluated));
     Ok(())
 }
 
@@ -1881,7 +2013,7 @@ fn evaluate_rr(
             ngx::result_text(result)
         )));
     }
-    feature.evaluated = true;
+    evaluated(at, made.iter_mut().map(|f| &mut f.evaluated));
     Ok(())
 }
 
@@ -1985,6 +2117,56 @@ mod tests {
     }
 
     #[test]
+    fn a_history_with_a_gap_in_it_begins_anew() {
+        let (mut seen, start) = (None, Instant::now());
+        let mut at = |ms| begins_anew(&mut seen, start + Duration::from_millis(ms));
+        assert_eq!([at(0), at(16), at(900), at(2000), at(2016)], [true, false, false, true, false]);
+        // Super Resolution, Ray Reconstruction from its first moment on, one picture of the first again, and back.
+        let mut histories = [false; 2];
+        let resets = [0, 0, 1, 1, 0, 1, 1].map(|used: usize| {
+            let reset = !histories[used];
+            evaluated(used, histories.iter_mut());
+            reset
+        });
+        assert_eq!(resets, [true, false, true, false, true, true, false]);
+    }
+
+    #[test]
+    fn a_present_gets_the_dispatch_of_its_own_frame() {
+        let mut way = OnTheWay::new();
+        let shown = |way: &mut OnTheWay<&'static str>| way.sent.take();
+        way.note(11, "first", true);
+        way.goes(10);
+        way.goes(11);
+        // The next frame is recorded before the first one is presented.
+        way.note(21, "second", false);
+        way.goes(12);
+        assert_eq!(shown(&mut way), Some(("first", true)));
+        // (A picture that comes once more, or a menu.)
+        assert_eq!(shown(&mut way), None);
+        way.goes(21);
+        assert_eq!(shown(&mut way), Some(("second", false)));
+    }
+
+    #[test]
+    fn what_no_present_took_is_dropped_but_not_that_it_began_anew() {
+        let mut way = OnTheWay::new();
+        // One whose list never went to the card, and one that went and was not shown.
+        way.note(1, "lost", true);
+        way.note(2, "not shown", false);
+        way.goes(2);
+        way.note(3, "shown", false);
+        way.goes(3);
+        assert_eq!(way.sent.take(), Some(("shown", true)));
+        way.note(4, "after it", false);
+        way.goes(4);
+        assert_eq!(way.sent.take(), Some(("after it", false)));
+        // Lists that never go do not pile up.
+        (5..50).for_each(|n| way.note(n, "", false));
+        assert_eq!(way.recorded.len(), RECORDED);
+    }
+
+    #[test]
     fn quality_follows_the_ratio_and_dlaa_is_only_native() {
         assert_eq!(sr_quality([2560, 1440], [2560, 1440]), DLAA);
         assert_eq!(sr_quality([1706, 960], [2560, 1440]), MAX_QUALITY);
@@ -2018,6 +2200,41 @@ mod tests {
                 assert!([(rw - 1) / GRID, (rh - 1) / GRID].iter().all(|&t| t < MAX_TILES), "{w}x{h} at {scale}: {rw}x{rh}");
             }
         }
+    }
+
+    #[test]
+    fn the_mode_the_menu_names_where_none_is_chosen_is_the_one_that_is_drawn() {
+        let mode = larp_game::settings::SETTINGS.iter().find(|s| s.target == Target::UpscalerScale).unwrap();
+        let named = mode.choices.iter().find(|c| Some(c.text) == mode.target.layer_default()).unwrap();
+        assert_eq!((named.value, scale_of(Some(0.5)), scale_of(Some(7.0))), (scale_of(None), 0.5, scale_of(None)));
+    }
+
+    #[test]
+    fn what_a_change_of_mode_leaves_behind_goes_after_a_while() {
+        let of = |side: u32, rr, used| Feature {
+            wanted_render: [side; 2],
+            upscale: [2160; 2],
+            flags: 0,
+            quality: 0,
+            rr,
+            handle: used as usize,
+            params: 0,
+            evaluated: true,
+            used,
+            camera: Box::default(),
+        };
+        let gone = |now, on, rr| {
+            let mut made = vec![of(1440, true, 100), of(1080, false, 160), of(1080, true, 700)];
+            let left: Vec<_> = let_go(&mut made, now, on, rr).iter().map(|f| f.used).collect();
+            assert_eq!(left.len() + made.len(), 3);
+            left
+        };
+        // The one of the mode before, once no list has had it for so long; what stands in for the one that is used stays.
+        assert_eq!((gone(99 + LEFT, true, true), gone(100 + LEFT, true, true), gone(710, true, true)), (vec![], vec![100], vec![100]));
+        // A long time nothing was upscaled (the game loads): the last size stays.
+        assert_eq!(gone(90_000, true, true), [100]);
+        // Without Ray Reconstruction its features go, without DLSS all of them.
+        assert_eq!((gone(90_000, true, false), gone(90_000, false, false)), (vec![100, 700], vec![100, 160, 700]));
     }
 
     #[test]

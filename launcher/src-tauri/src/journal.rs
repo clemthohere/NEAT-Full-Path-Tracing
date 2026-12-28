@@ -111,7 +111,17 @@ pub fn told(launch: &LaunchOptions, settings: Values) -> Result<String> {
 /// All sessions there are, the oldest first: those kept, and what the log has since.
 pub fn read(base: &Path) -> Result<Vec<Session>> {
     let path = book_path(base);
-    let mut book: Book = settings::read_optional(&path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    let text = settings::read_optional(&path)?;
+    let mut book: Book = match serde_json::from_str(&text) {
+        Ok(book) => book,
+        Err(_) => {
+            // (Written anew from the log below. A text that is no journal is kept.)
+            if !text.is_empty() {
+                settings::keep_copy(&path, "broken")?;
+            }
+            Book::default()
+        }
+    };
     let log = log_path(base);
     let size = fs::metadata(&log).map_or(0, |log| log.len());
     if size == book.size {
@@ -347,6 +357,9 @@ pub fn save_setups(base: &Path, setups: &[Setup]) -> Result<()> {
     for setup in setups {
         ensure!(!setup.name.trim().is_empty() && setup.name.chars().count() <= 40, "Give the setup a name of at most 40 letters");
     }
+    if load_setups(base).is_err() {
+        settings::keep_copy(&setups_path(base), "broken")?;
+    }
     settings::atomic_write(&setups_path(base), serde_json::to_string_pretty(setups)?.as_bytes())
 }
 
@@ -446,6 +459,25 @@ mod tests {
         assert!(!log_path(base).exists() && read(base).unwrap() == now);
         write(&session(60.0).replace("T11:", "T13:"));
         assert_eq!(read(base).unwrap().iter().map(|one| one.fps).collect::<Vec<_>>(), [40.0, 50.0, 60.0]);
+    }
+
+    #[test]
+    fn what_cannot_be_understood_is_kept_before_it_is_written_anew() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        fs::create_dir(base.join("logs")).unwrap();
+        fs::write(log_path(base), session(40.0)).unwrap();
+        fs::write(book_path(base), "{\"sessions\": [").unwrap();
+        assert_eq!(read(base).unwrap().len(), 1);
+        assert_eq!(fs::read_to_string(base.join("sessions.json.broken")).unwrap(), "{\"sessions\": [");
+        fs::write(setups_path(base), "[{").unwrap();
+        assert!(load_setups(base).is_err());
+        save_setups(base, &[]).unwrap();
+        assert_eq!((fs::read_to_string(base.join("setups.json.broken")).unwrap(), load_setups(base).unwrap()), ("[{".to_owned(), Vec::new()));
+        // A new one is no broken one.
+        assert!(!base.join("sessions.json.broken2").exists());
+        save_setups(base, &[]).unwrap();
+        assert!(!base.join("setups.json.broken2").exists());
     }
 
     #[test]

@@ -3,7 +3,11 @@ use std::{
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -63,7 +67,25 @@ pub struct Line {
 struct Active {
     kind: Option<Kind>,
     child: Option<Child>,
+    /// It is the game itself that runs, not what prepares it.
+    plays: bool,
     cancelled: bool,
+}
+
+impl Active {
+    fn cancel(&mut self) -> Result<()> {
+        if self.kind.is_some() {
+            self.cancelled = true;
+            // (Whoever waits for the game sees to its end: [`Ending`].)
+            if !self.plays
+                && let Some(child) = self.child.as_mut()
+                && child.try_wait()?.is_none()
+            {
+                child.kill().context("Stopping neat.exe")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Default)]
@@ -81,8 +103,14 @@ pub fn command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
-fn ps_single_quote(text: &str) -> String {
-    format!("'{}'", text.replace('\'', "''"))
+/// A text for PowerShell, which takes each of the typographic apostrophes for the plain one, also where a text ends.
+pub(crate) fn ps_single_quote(text: &str) -> String {
+    let mut quoted = String::from("'");
+    for mark in text.chars() {
+        quoted.extend(std::iter::repeat_n(mark, if matches!(mark, '\'' | '\u{2018}'..='\u{201B}') { 2 } else { 1 }));
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// What has NVIDIA's driver keep enough room for the game's shaders: exits with 0 if that is so, 2 if only an administrator may say it, 3 where there is
@@ -186,6 +214,30 @@ fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
     }
 }
 
+/// The game keeps the file `playing` in its folder of the player's to itself for as long as it runs (`system/alone.rs` of the native program). An
+/// error: it runs, whoever started it. Else it cannot begin with what is in `data_dir` until the answer is dropped.
+#[cfg(windows)]
+pub(crate) fn keep_game_out(data_dir: &Path) -> Result<Option<File>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    const SHARING_VIOLATION: i32 = 32;
+    if !data_dir.is_absolute() {
+        return Ok(None);
+    }
+    let file = data_dir.join("7952987A").join("playing");
+    match OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).custom_flags(DELETE_ON_CLOSE).open(file) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.raw_os_error() == Some(SHARING_VIOLATION) => anyhow::bail!("The game is running. End it first."),
+        // (No game was played there yet, or nobody can say it.)
+        Err(_) => Ok(None),
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn keep_game_out(_data_dir: &Path) -> Result<Option<File>> {
+    Ok(None)
+}
+
 pub fn runtime_dir(exe: &Path) -> Result<PathBuf> {
     config::validate_path("larpExe", exe)?;
     Ok(exe
@@ -209,8 +261,8 @@ fn resolve_mfg_unlocker(
     if !launch.use_mfg_unlocker || !streamline_present {
         return Ok(None);
     }
-    if !launch.mfg_unlocker.as_os_str().is_empty() {
-        config::validate_path("mfgUnlocker", &launch.mfg_unlocker)?;
+    // (No row is left to change the file: one that is gone must not keep the game from starting.)
+    if !launch.mfg_unlocker.as_os_str().is_empty() && config::validate_path("mfgUnlocker", &launch.mfg_unlocker).is_ok() {
         return Ok(Some(launch.mfg_unlocker.clone()));
     }
     Ok([
@@ -473,7 +525,6 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         return Ok(child);
     }
 
-    config::validate_path("bindings", &paths.bindings)?;
     let data = config::data_dir(&paths.data_dir)?;
     child.env("LARP_DATA_DIR", data);
     let dlss_dir = resolve_runtime_dir(root, &paths.game_dir, "dlss", "nvngx_dlss.dll")
@@ -489,19 +540,17 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     if let Some(ref dir) = streamline_dir {
         child.env("LARP_STREAMLINE_DIR", dir);
     }
-    let bindings_file = if !paths.bindings.as_os_str().is_empty() {
-        Some(paths.bindings.clone())
+    let bindings_file = if let Some(chosen) = crate::bindings::chosen(&paths.bindings) {
+        Some(chosen.to_owned())
     } else {
         let candidate = paths.game_dir.join("bindings.ini");
         if candidate.is_file() {
             Some(candidate)
-        } else if crate::bindings::save(&candidate, crate::bindings::Bindings::default()).is_ok() {
+        } else if crate::bindings::create(&candidate).is_ok() {
             Some(candidate)
         } else {
             let fallback = paths.data_dir.join("bindings.ini");
-            if fallback.is_file()
-                || crate::bindings::save(&fallback, crate::bindings::Bindings::default()).is_ok()
-            {
+            if fallback.is_file() || crate::bindings::create(&fallback).is_ok() {
                 Some(fallback)
             } else {
                 None
@@ -821,6 +870,90 @@ fn read_lines(stream: impl Read, source: &'static str, output: mpsc::Sender<Line
     }
 }
 
+/// The log from where the game began, for whoever shows it: its end is waited at until the game is `over`.
+struct Followed {
+    log: File,
+    over: Arc<AtomicBool>,
+}
+
+impl Read for Followed {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            // (Asked first: what was written until then is read before this ends.)
+            let over = self.over.load(Ordering::Acquire);
+            let read = self.log.read(buffer)?;
+            if read > 0 || over {
+                return Ok(read);
+            }
+            thread::sleep(Duration::from_millis(60));
+        }
+    }
+}
+
+/// The game puts its saves on disk and Windows' HDR back when it ends, and takes ten seconds for that at the most (`system/ending.rs` of the native
+/// program). So it is asked to end, and only one that is still there after this time is ended from outside.
+const ENDS_WITHIN: Duration = Duration::from_secs(12);
+/// The engine's own name for its window.
+const GAME_WINDOW: &str = "sgaWindowClass";
+
+/// The end of a game that the player stops: until when it may take.
+#[derive(Default)]
+struct Ending(Option<Instant>);
+
+impl Ending {
+    /// To be called until the game is gone. Whether that was ended from outside: it had no window yet, or took too long.
+    fn go_on(&mut self, game: &mut Child) -> bool {
+        let id = game.id();
+        let until = *self.0.get_or_insert_with(|| Instant::now() + if ask_to_end(id, GAME_WINDOW) { ENDS_WITHIN } else { Duration::ZERO });
+        let late = Instant::now() >= until;
+        if late {
+            let _ = game.kill();
+        }
+        late
+    }
+}
+
+/// Closes the windows of this `class` that the process has, as a click on their cross does. Whether there was one.
+#[cfg(windows)]
+fn ask_to_end(process: u32, class: &str) -> bool {
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE},
+        },
+        core::BOOL,
+    };
+    struct Search<'a> {
+        process: u32,
+        class: &'a str,
+        asked: bool,
+    }
+    unsafe extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: the search below, which lives until all windows were looked at.
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        let (mut process, mut class) = (0, [0; 64]);
+        // SAFETY: plain questions about a window that may be gone at any time, with room for the answers.
+        let length = unsafe {
+            GetWindowThreadProcessId(window, Some(&mut process));
+            GetClassNameW(window, &mut class)
+        };
+        if process == search.process && String::from_utf16_lossy(&class[..length.max(0) as usize]) == search.class {
+            // SAFETY: a message without anything that would have to live until it comes.
+            search.asked |= unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }.is_ok();
+        }
+        true.into()
+    }
+    let mut search = Search { process, class, asked: false };
+    // SAFETY: as above.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(&raw mut search as isize)) };
+    search.asked
+}
+
+#[cfg(not(windows))]
+fn ask_to_end(_process: u32, _class: &str) -> bool {
+    false
+}
+
 struct RunReport {
     exit: ExitStatus,
     unknown_prepare: bool,
@@ -878,6 +1011,11 @@ impl Output {
         for line in lines {
             let _ = writeln!(self.log, "[{}] {}", line.source, line.text);
         }
+        self.show(lines);
+    }
+
+    /// (What is in the log already.)
+    fn show(&self, lines: &[Line]) {
         let _ = self.app.emit("process-log", lines);
     }
 
@@ -899,16 +1037,13 @@ impl Runner {
     }
 
     pub fn stop(&self) -> Result<()> {
+        self.active.lock().unwrap().cancel()
+    }
+
+    /// The launcher is closed: a game goes on without it, and what was only being prepared ends.
+    pub fn leave(&self) -> Result<()> {
         let mut active = self.active.lock().unwrap();
-        if active.kind.is_some() {
-            active.cancelled = true;
-            if let Some(child) = active.child.as_mut()
-                && child.try_wait()?.is_none()
-            {
-                child.kill().context("Stopping neat.exe")?;
-            }
-        }
-        Ok(())
+        if active.plays { Ok(()) } else { active.cancel() }
     }
 
     pub fn start(
@@ -958,11 +1093,7 @@ impl Runner {
                 failed: false,
             },
         };
-        *active = Active {
-            kind: Some(kind),
-            child: None,
-            cancelled: false,
-        };
+        *active = Active { kind: Some(kind), ..Active::default() };
         drop(active);
         let runner = self.clone();
         output.message(format!("Starting {}", kind.label()));
@@ -972,6 +1103,10 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            let bindings = &config.paths.bindings;
+            if matches!(kind, Kind::Play | Kind::Pipelines) && !bindings.as_os_str().is_empty() && crate::bindings::chosen(bindings).is_none() {
+                output.note(format!("There is no {} any more: the keys are those of the game's folder.", bindings.display()));
+            }
             if kind == Kind::Play {
                 // For the journal, not for the player.
                 let set = config::data_dir(&config.paths.data_dir).and_then(|dir| settings::load(&dir)).unwrap_or_default();
@@ -1165,18 +1300,21 @@ impl Runner {
         if !launch.close_on_launch {
             return self.execute(title, output).map(RunOutcome::Finished);
         }
-        ensure!(!self.active.lock().unwrap().cancelled, "Operation canceled");
         output.message("Starting the game");
         let before = output.log.metadata().map_or(0, |log| log.len());
+        let mut active = self.active.lock().unwrap();
+        ensure!(!active.cancelled, "Operation canceled");
         let mut child = spawn_detached_to_log(&mut title, &output.log)?;
-        let began = Instant::now();
-        while began.elapsed() < STARTS_WITHIN {
+        active.plays = true;
+        drop(active);
+        let (began, mut ending, mut stopped) = (Instant::now(), Ending::default(), false);
+        while stopped || began.elapsed() < STARTS_WITHIN {
             thread::sleep(Duration::from_millis(100));
-            if self.active.lock().unwrap().cancelled {
-                let _ = child.kill();
-                anyhow::bail!("Operation canceled");
-            }
-            if let Some(exit) = child.try_wait()? {
+            stopped = self.active.lock().unwrap().cancelled;
+            let ended = stopped && ending.go_on(&mut child);
+            let exit = child.try_wait()?;
+            ensure!(!ended && !(stopped && exit.is_some()), "Operation canceled");
+            if let Some(exit) = exit {
                 let said = read_from(&output.log_path, before);
                 ensure!(exit.success(), "{}", native::why(&said).unwrap_or_else(|| diagnose_exit_code(kind, exit.code(), &said)));
                 break;
@@ -1190,10 +1328,28 @@ impl Runner {
         let mut active = self.active.lock().unwrap();
         ensure!(!active.cancelled, "Operation canceled");
         let program = Path::new(command.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let mut child = command.spawn().with_context(|| format!("Starting {program}"))?;
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        active.child = Some(child);
+        let (send, receive) = mpsc::channel();
+        let plays = output.status.kind == Kind::Play;
+        let over = Arc::new(AtomicBool::new(false));
+        let mut ending = Ending::default();
+        active.child = Some(if plays {
+            // It writes into the log itself, for it goes on when the launcher is closed. What it writes there is shown.
+            let mut log = File::open(&output.log_path)?;
+            log.seek(SeekFrom::End(0))?;
+            let child = spawn_detached_to_log(&mut command, &output.log)?;
+            let followed = Followed { log, over: over.clone() };
+            thread::spawn(move || read_lines(followed, "stdout", send));
+            child
+        } else {
+            let mut child = command.spawn().with_context(|| format!("Starting {program}"))?;
+            let stdout = child.stdout.take().unwrap();
+            let stderr = child.stderr.take().unwrap();
+            let error_send = send.clone();
+            thread::spawn(move || read_lines(stdout, "stdout", send));
+            thread::spawn(move || read_lines(stderr, "stderr", error_send));
+            child
+        });
+        active.plays = plays;
         drop(active);
 
         if output.status.kind == Kind::Play {
@@ -1205,10 +1361,6 @@ impl Runner {
         } else if !["Translating", "Preparing"].iter().any(|begins| output.status.message.starts_with(begins)) {
             output.message("Preparing shaders");
         }
-        let (send, receive) = mpsc::channel();
-        let error_send = send.clone();
-        thread::spawn(move || read_lines(stdout, "stdout", send));
-        thread::spawn(move || read_lines(stderr, "stderr", error_send));
         let mut unknown_prepare = false;
         let mut panic: Option<String> = None;
         let mut fault: Vec<String> = Vec::new();
@@ -1277,7 +1429,7 @@ impl Runner {
                 }
             }
             if !lines.is_empty() {
-                output.lines(&lines);
+                if plays { output.show(&lines) } else { output.lines(&lines) }
             }
             if let Some(message) = update {
                 output.message(message);
@@ -1285,16 +1437,16 @@ impl Runner {
                 let _ = output.app.emit("process-status", &output.status);
             }
             if exit.is_none() {
-                exit = self
-                    .active
-                    .lock()
-                    .unwrap()
-                    .child
-                    .as_mut()
-                    .unwrap()
-                    .try_wait()?;
+                let mut active = self.active.lock().unwrap();
+                let stopped = active.cancelled;
+                let child = active.child.as_mut().unwrap();
+                if plays && stopped {
+                    ending.go_on(child);
+                }
+                exit = child.try_wait()?;
                 if exit.is_some() {
                     exited_at = Some(Instant::now());
+                    over.store(true, Ordering::Release);
                 }
             }
             if exited_at.is_some_and(|time| time.elapsed() > Duration::from_secs(1)) {
@@ -1304,7 +1456,10 @@ impl Runner {
                 thread::sleep(Duration::from_millis(60));
             }
         }
-        self.active.lock().unwrap().child = None;
+        let mut active = self.active.lock().unwrap();
+        active.child = None;
+        active.plays = false;
+        drop(active);
         Ok(RunReport {
             exit: exit.unwrap(),
             unknown_prepare,
@@ -1532,6 +1687,14 @@ mod tests {
         assert!(old.script(root).contains("-ArgumentList 'nvprofile' -WorkingDirectory 'C:\\Games\\NEAT O''Neil'"), "{}", old.script(root));
         let native = Profile { exe: "hustler.exe".into(), args: vec!["driver-room".into(), r"C:\NEAT O'Neil\larp.exe".into()] };
         assert!(native.script(root).contains("-ArgumentList 'driver-room','\"C:\\NEAT O''Neil\\larp.exe\"'"), "{}", native.script(root));
+    }
+
+    #[test]
+    fn no_mark_that_powershell_takes_for_an_apostrophe_ends_a_text() {
+        assert_eq!(ps_single_quote("O'Neil"), "'O''Neil'");
+        for mark in ["\u{2018}", "\u{2019}", "\u{201A}", "\u{201B}"] {
+            assert_eq!(ps_single_quote(&format!("Clem{mark}s")), format!("'Clem{mark}{mark}s'"));
+        }
     }
 
     #[test]
@@ -1779,6 +1942,41 @@ mod tests {
     }
 
     #[test]
+    fn play_goes_on_without_a_bindings_file_that_is_gone() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+        let chosen = temp.path().join("old game").join("bindings.ini");
+        let config = Config {
+            paths: config::Paths {
+                game_dir: game.clone(),
+                larp_exe: root.join("neat.exe"),
+                data_dir: temp.path().join("data"),
+                cache_dir: temp.path().join("cache"),
+                bindings: chosen.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let played_with = || {
+            let child = prepare_command(&config, &root, Kind::Play).unwrap();
+            child.get_envs().find(|(key, _)| *key == "LARP_MNK_BINDINGS").and_then(|(_, file)| file.map(PathBuf::from)).unwrap()
+        };
+        let own = game.join("bindings.ini");
+        assert_eq!(played_with(), own);
+        assert_eq!(fs::read_to_string(&own).unwrap(), crate::bindings::new_file());
+        assert!(!chosen.exists());
+        // The page shows and changes that one as well.
+        assert_eq!(crate::bindings::resolve_path(&chosen, &game, temp.path()), own);
+        fs::create_dir(chosen.parent().unwrap()).unwrap();
+        fs::write(&chosen, "MoveUp = Z").unwrap();
+        assert_eq!(played_with(), chosen);
+        assert_eq!(crate::bindings::resolve_path(&chosen, &game, temp.path()), chosen);
+    }
+
+    #[test]
     fn mfg_first_launch_menu_is_marked_seen() {
         assert_eq!(mfg_menu_marked_seen("").unwrap(), "[Overlay]\r\nFirstLaunchMenuShown=1\r\n");
         assert_eq!(
@@ -1821,6 +2019,15 @@ mod tests {
             resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(),
             Some(mfg.clone())
         );
+
+        // A file chosen in an older version comes first for as long as it is there.
+        launch.mfg_unlocker = temp.path().join("chosen.dll");
+        assert_eq!(resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(), Some(mfg.clone()));
+        fs::write(&launch.mfg_unlocker, b"dll").unwrap();
+        assert_eq!(resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(), Some(launch.mfg_unlocker.clone()));
+        fs::remove_file(&launch.mfg_unlocker).unwrap();
+        fs::remove_file(&mfg).unwrap();
+        assert_eq!(resolve_mfg_unlocker(&root, &game, &launch, true).unwrap(), None);
     }
 
     /// Every `"LARP_*"` key literal in `prepare_command`'s source, so a key added there later
@@ -1928,6 +2135,92 @@ mod tests {
             assert_eq!(env_map.get("LARP_CACHE_MAX_GB").map(String::as_str), Some("10"));
             assert_eq!(env_map.get("LARP_D3D_IMPLICIT_CACHE").map(String::as_str), Some("0"));
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn nothing_begins_with_the_players_folder_while_it_is_worked_in() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(keep_game_out(temp.path()).unwrap().is_none(), "nobody has played there");
+        assert!(keep_game_out(Path::new("")).unwrap().is_none());
+        let folder = temp.path().join("7952987A");
+        fs::create_dir(&folder).unwrap();
+        let mine = keep_game_out(temp.path()).unwrap();
+        assert!(mine.is_some() && File::open(folder.join("playing")).is_err());
+        assert!(keep_game_out(temp.path()).is_err(), "as the game has it");
+        drop(mine);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0, "nothing stays behind");
+    }
+
+    fn waits(seconds: u32) -> Child {
+        command("cmd.exe").args(["/C", &format!("ping -n {} 127.0.0.1 >nul", seconds + 1)]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap()
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_game_goes_on_when_the_launcher_is_closed_and_a_tool_does_not() {
+        let runner = Runner::default();
+        let running = |plays| Active { kind: Some(Kind::Play), child: Some(waits(30)), plays, cancelled: false };
+        let ended = || {
+            thread::sleep(Duration::from_millis(300));
+            runner.active.lock().unwrap().child.as_mut().unwrap().try_wait().unwrap().is_some()
+        };
+        *runner.active.lock().unwrap() = running(true);
+        runner.leave().unwrap();
+        assert!(!runner.active.lock().unwrap().cancelled && !ended());
+        // Stopped, it is asked to end by whoever waits for it, and is not gone already.
+        runner.stop().unwrap();
+        assert!(runner.active.lock().unwrap().cancelled && !ended());
+        // This one has no window that could be asked.
+        assert!(Ending::default().go_on(runner.active.lock().unwrap().child.as_mut().unwrap()) && ended());
+        *runner.active.lock().unwrap() = running(false);
+        runner.leave().unwrap();
+        assert!(runner.active.lock().unwrap().cancelled && ended());
+    }
+
+    /// (Without a desktop there are no windows, and nothing to ask.)
+    #[test]
+    #[cfg(windows)]
+    fn only_a_window_of_the_game_itself_is_asked_to_close() {
+        use windows::{
+            Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, MSG, PM_REMOVE, PeekMessageW, WINDOW_EX_STYLE, WM_CLOSE, WS_OVERLAPPED},
+            core::w,
+        };
+        let own = std::process::id();
+        assert!(!ask_to_end(own, GAME_WINDOW));
+        // SAFETY: a window of this thread's, of a class that Windows has.
+        let Ok(window) = (unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("Static"), w!(""), WS_OVERLAPPED, 0, 0, 9, 9, None, None, None, None) }) else { return };
+        let asked = || {
+            let mut message = MSG::default();
+            // SAFETY: as above, with room for a message.
+            unsafe { PeekMessageW(&mut message, Some(window), WM_CLOSE, WM_CLOSE, PM_REMOVE) }.as_bool()
+        };
+        assert!(!ask_to_end(own, GAME_WINDOW) && !ask_to_end(own + 1, "Static") && !asked());
+        assert!(ask_to_end(own, "Static") && asked());
+        // SAFETY: as above.
+        unsafe { DestroyWindow(window) }.unwrap();
+    }
+
+    #[test]
+    fn what_the_game_writes_into_the_log_is_shown_until_it_is_over() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("launcher.log");
+        fs::write(&path, "[launcher] Play\n").unwrap();
+        let mut log = File::open(&path).unwrap();
+        log.seek(SeekFrom::End(0)).unwrap();
+        let over = Arc::new(AtomicBool::new(false));
+        let (send, receive) = mpsc::channel();
+        let followed = Followed { log, over: over.clone() };
+        thread::spawn(move || read_lines(followed, "stdout", send));
+        let mut game = OpenOptions::new().append(true).open(&path).unwrap();
+        let next = || receive.recv_timeout(Duration::from_secs(10)).map(|line| line.text);
+        game.write_all(b"one\r\ntw").unwrap();
+        assert_eq!(next().unwrap(), "one");
+        assert!(receive.recv_timeout(Duration::from_millis(200)).is_err(), "not before it is whole");
+        game.write_all(b"o\nthree").unwrap();
+        over.store(true, Ordering::Release);
+        assert_eq!((next().unwrap(), next().unwrap()), ("two".into(), "three".into()));
+        assert_eq!(next(), Err(mpsc::RecvTimeoutError::Disconnected));
     }
 
     #[test]

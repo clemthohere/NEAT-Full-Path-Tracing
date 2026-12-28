@@ -1,12 +1,14 @@
 //! The engine's own view through the player's eyes, which none of its controls reaches: the setting `first_person`, or F7.
 //!
 //! Its camera is chosen anew every frame, and one of the choices is made when the mode of the view is 2. While the setting is on the mode is held at
-//! 2 from right before that choice; when it goes off, the engine has the mode back that was there.
+//! 2 from right before that choice; when it goes off, the engine has the mode back that was there, or the view from behind if that was 2 already.
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*};
 
 use larp_game::hooks::Hooks;
 
 const THROUGH_THE_EYES: u32 = 2;
+/// From behind the person played.
+const FROM_BEHIND: u32 = 1;
 
 static ON: AtomicBool = AtomicBool::new(false);
 /// The mode is held, and what the engine's was.
@@ -32,11 +34,9 @@ unsafe fn hold(mode: *mut u32) {
     // SAFETY: by contract.
     let now = unsafe { mode.read_unaligned() };
     let then = if on() {
-        if now == THROUGH_THE_EYES {
-            return;
-        }
         if !HELD.swap(true, Relaxed) {
-            ENGINES.store(now, Relaxed);
+            // (The engine saves its mode, ours too: one that is 2 already would leave no way out.)
+            ENGINES.store(if now == THROUGH_THE_EYES { FROM_BEHIND } else { now }, Relaxed);
         }
         THROUGH_THE_EYES
     } else if HELD.swap(false, Relaxed) {
@@ -125,6 +125,18 @@ mod tests {
         assert_eq!(choose(), 1);
         set(true);
         // (A second look does not take the 2 for the engine's.)
+        assert_eq!([choose(), choose()], [2, 2]);
+        set(false);
+        assert_eq!([choose(), choose()], [1, 1]);
+        // It was on when the game was saved, and is gone back to: it can be switched off all the same.
+        mode = 2;
+        let mut choose = || unsafe {
+            hold(&mut mode);
+            mode
+        };
+        // (While it is off, whoever chose the view in the game itself keeps it.)
+        assert_eq!([choose(), choose()], [2, 2]);
+        set(true);
         assert_eq!([choose(), choose()], [2, 2]);
         set(false);
         assert_eq!([choose(), choose()], [1, 1]);

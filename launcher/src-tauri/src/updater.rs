@@ -30,6 +30,8 @@ pub struct UpdateInfo {
     pub current_version: String,
     pub latest_version: String,
     pub update_available: bool,
+    /// The release that is installed is offered again, for it is not whole ([`native_missing`]).
+    pub repair: bool,
     pub release_name: String,
     pub release_url: String,
     pub notes: String,
@@ -239,6 +241,20 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// The launcher of this version knows of no folder `native`, and leaves it out when it installs a newer release.
+const LAST_WITHOUT_NATIVE: &str = "0.2.0";
+
+/// Whether this launcher is an installed one whose native program is missing or not whole: the update that brought the launcher left it out, or an
+/// antivirus took it away. Play would start the older layer.
+pub fn native_missing() -> bool {
+    std::env::current_exe().is_ok_and(|exe| lacks_native(&exe))
+}
+
+fn lacks_native(launcher: &Path) -> bool {
+    launcher.file_name().is_some_and(|name| name.eq_ignore_ascii_case("neat-launcher.exe"))
+        && launcher.parent().is_some_and(|root| root.join("neat.exe").is_file() && !crate::native::present(root))
+}
+
 /// Only the fork selected at build time can supply an update.
 pub fn check() -> Result<UpdateInfo> {
     ensure!(!REPO.is_empty(), "This build has no NEAT update repository configured.");
@@ -258,6 +274,7 @@ pub fn check() -> Result<UpdateInfo> {
             current_version: CURRENT_VERSION.to_owned(),
             latest_version: CURRENT_VERSION.to_owned(),
             update_available: false,
+            repair: false,
             release_name: "No release yet".to_owned(),
             release_url: format!("https://github.com/{REPO}"),
             notes: String::new(),
@@ -290,7 +307,9 @@ pub fn check() -> Result<UpdateInfo> {
         .assets
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case(CHECKSUMS_NAME));
-    let update_available = is_newer(CURRENT_VERSION, &latest_version);
+    let newer = is_newer(CURRENT_VERSION, &latest_version);
+    let repair = !newer && latest_version == CURRENT_VERSION && is_newer(LAST_WITHOUT_NATIVE, &latest_version) && native_missing();
+    let update_available = newer || repair;
     if update_available {
         for (file, entry) in [(ASSET_NAME, asset), (CHECKSUMS_NAME, checksums)] {
             ensure!(entry.is_some_and(|a| release_asset(REPO, &release.tag_name, file, &a.browser_download_url)),
@@ -309,6 +328,7 @@ pub fn check() -> Result<UpdateInfo> {
         current_version: CURRENT_VERSION.to_owned(),
         latest_version,
         update_available,
+        repair,
         release_name: release.name.filter(|n| !n.is_empty()).unwrap_or(release.tag_name),
         release_url: if !release.html_url.starts_with(&format!("https://github.com/{REPO}/releases/")) {
             format!("https://github.com/{REPO}/releases/latest")
@@ -468,6 +488,21 @@ fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(|e| anyhow!("Replacing {}: {}", dest.display(), e.error))
 }
 
+/// Renames, and tries again for a while when somebody just looks into what is there (a virus scanner does with what is new).
+pub(crate) fn rename_patiently(from: &Path, to: &Path) -> std::io::Result<()> {
+    /// Windows' answers for that: access denied, a sharing violation, a lock violation.
+    const HELD: [i32; 3] = [5, 32, 33];
+    let began = Instant::now();
+    loop {
+        match fs::rename(from, to) {
+            Err(e) if e.raw_os_error().is_some_and(|code| HELD.contains(&code)) && began.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
+}
+
 // Keep the previous package until the new launcher actually starts.
 // Publish the rollback directory with one rename, before the first live write.
 const JOURNAL: &str = ".neat-rollback";
@@ -527,11 +562,15 @@ fn recover(root: &Path, launched: Option<&Path>) -> Result<()> {
                 "Unexpected rollback destination");
             let dest = root.join(path);
             if let Some(expected) = old {
-                let bytes = fs::read(dir.join(i.to_string()))?;
-                ensure!(&format!("{:x}", Sha256::digest(&bytes)) == expected, "Damaged update backup");
-                if fs::read(&dest).ok().as_ref() != Some(&bytes) {
-                    write_atomic_file(&dest, &bytes)?;
+                let is_it = |file: &Path| fs::read(file).is_ok_and(|bytes| &format!("{:x}", Sha256::digest(bytes)) == expected);
+                if is_it(&dest) {
+                    continue; // Never replaced, or put back by a try that was cut short.
                 }
+                let backup = dir.join(i.to_string());
+                ensure!(is_it(&backup), "Damaged update backup of {}", path.display());
+                // Moved, not copied: the disk may be full, which is how most updates fail.
+                fs::create_dir_all(dest.parent().context("Missing destination parent directory")?)?;
+                rename_patiently(&backup, &dest).with_context(|| format!("Putting back {}", dest.display()))?;
             } else if dest.try_exists()? {
                 fs::remove_file(dest)?;
             }
@@ -539,10 +578,12 @@ fn recover(root: &Path, launched: Option<&Path>) -> Result<()> {
     }
     // A second interruption during cleanup can only leave an inert temp dir.
     let retired = tempfile::Builder::new().prefix(".neat-done-").tempdir_in(root)?;
-    fs::rename(dir, retired.path().join("completed"))?;
+    rename_patiently(&dir, &retired.path().join("completed"))?;
     Ok(())
 }
 
+/// Puts the version before back after an update that was cut short, or lets go of its copy after one that was not. While this fails NEAT's files may be
+/// of two versions: nothing may be started or installed.
 pub fn recover_installation() -> Result<()> {
     let exe = std::env::current_exe()?;
     let root = exe.parent().context("Missing install directory")?;
@@ -659,6 +700,13 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<Vec<u8>> {
     if !new_shader_files.is_empty() {
         collect_retired_shaders(install_dir, Path::new(""), &new_shader_files, &mut destinations)?;
     }
+    // The native program's shader pack is made with every file that lies there: what this release does not have any more has to go.
+    let native_shaders = Path::new("native").join("shader-replace");
+    let incoming: std::collections::HashSet<_> =
+        entries.iter().filter(|(rel, _)| rel.starts_with(&native_shaders)).map(|(rel, _)| rel.as_os_str().to_ascii_lowercase()).collect();
+    if !incoming.is_empty() {
+        collect_left_over(install_dir, &native_shaders, &incoming, &mut destinations)?;
+    }
 
     plan_rollback(install_dir, &launcher, &destinations)?;
     for (rel, bytes) in entries {
@@ -669,6 +717,34 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<Vec<u8>> {
     }
     File::create(install_dir.join(JOURNAL).join("complete"))?.sync_all()?;
     Ok(launcher)
+}
+
+/// All files in `folder` of the installation and below it that are not `incoming`. (Links are left alone: what they lead to is not ours.)
+fn collect_left_over(
+    root: &Path,
+    folder: &Path,
+    incoming: &std::collections::HashSet<std::ffi::OsString>,
+    destinations: &mut Vec<PathBuf>,
+) -> Result<()> {
+    let there = match fs::read_dir(root.join(folder)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        there => there?,
+    };
+    for entry in there {
+        let entry = entry?;
+        let rel = folder.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            collect_left_over(root, &rel, incoming, destinations)?;
+        } else if kind.is_file()
+            && !incoming.contains(&rel.as_os_str().to_ascii_lowercase())
+            // (Any other name the recovery would refuse.)
+            && rel.to_str().and_then(allowed_release_entry).as_ref() == Some(&rel)
+        {
+            destinations.push(rel);
+        }
+    }
+    Ok(())
 }
 
 /// Walk `shader-replace/` (and its packaged `nvidia-od/` subtree) to prune
@@ -894,6 +970,21 @@ mod tests {
         recover(root, Some(&launcher)).unwrap();
         assert_eq!(fs::read(&core).unwrap(), b"original");
         assert!(!added.exists());
+        // Cut short behind the first file, which is back in its place (its copy is that file now): the next try goes on from there.
+        plan_rollback(root, b"next", &paths).unwrap();
+        fs::write(&added, b"partial").unwrap();
+        fs::remove_file(root.join(JOURNAL).join("0")).unwrap();
+        recover(root, Some(&launcher)).unwrap();
+        assert_eq!((fs::read(&core).unwrap(), added.exists()), (b"original".to_vec(), false));
+        // A copy that is damaged is not put anywhere, and the try after that can still have the right one.
+        plan_rollback(root, b"next", &paths).unwrap();
+        fs::write(&core, b"incomplete").unwrap();
+        fs::write(root.join(JOURNAL).join("0"), b"damaged").unwrap();
+        assert!(recover(root, Some(&launcher)).is_err());
+        assert_eq!((fs::read(&core).unwrap(), root.join(JOURNAL).exists()), (b"incomplete".to_vec(), true));
+        fs::write(root.join(JOURNAL).join("0"), b"original").unwrap();
+        recover(root, Some(&launcher)).unwrap();
+        assert_eq!(fs::read(&core).unwrap(), b"original");
         plan_rollback(root, b"next", &paths).unwrap();
         fs::write(&core, b"complete").unwrap();
         fs::write(root.join(JOURNAL).join("complete"), b"").unwrap();
@@ -960,6 +1051,59 @@ mod tests {
         // User data untouched!
         assert_eq!(fs::read(&save_file).unwrap(), b"heat_haze=off\n");
         assert!(!dir.path().parent().unwrap().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn an_installation_without_its_native_program_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, launcher) = (dir.path(), dir.path().join("neat-launcher.exe"));
+        // (A launcher that is just built has nothing beside it: nothing is missing there.)
+        assert!(!lacks_native(&launcher));
+        fs::write(root.join("neat.exe"), b"").unwrap();
+        assert!(lacks_native(&launcher));
+        assert!(!lacks_native(&root.join("another.exe")));
+        fs::create_dir(root.join("native")).unwrap();
+        for file in ["hustler.exe", "pack-builder.exe"] {
+            fs::write(root.join("native").join(file), b"").unwrap();
+        }
+        // (As an antivirus leaves it.)
+        assert!(lacks_native(&launcher));
+        fs::write(root.join("native").join("hustler_game.dll"), b"").unwrap();
+        assert!(!lacks_native(&launcher));
+    }
+
+    #[test]
+    fn a_native_shader_the_new_release_no_longer_has_goes_and_comes_back_with_the_version_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |name: &str, what: &[u8]| {
+            fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+            fs::write(root.join(name), what).unwrap();
+        };
+        let old = ["native/shader-replace/00000000000000aa.pixel.dxil", "native/shader-replace/meshes/packed/00000000000000BB.mesh.dxil"];
+        let not_ours = ["native/mods/load-order.txt", "native/render.pack"];
+        for name in old.iter().chain(&not_ours).chain(&["neat.exe", "native/shader-replace/raw/00000000000000cc.compute.dxil"]) {
+            put(name, b"old");
+        }
+        let release = |names: &[&str]| {
+            let mut zip = zip::ZipWriter::new(tempfile::tempfile().unwrap());
+            for name in names {
+                zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+                zip.write_all(b"new").unwrap();
+            }
+            zip.finish().unwrap()
+        };
+        // (A release without the native program says nothing about its shaders.)
+        apply_archive(release(&["neat.exe", "neat-launcher.exe"]), root).unwrap();
+        assert!(old.iter().all(|name| root.join(name).is_file()));
+        recover(root, None).unwrap();
+
+        apply_archive(release(&["neat.exe", "neat-launcher.exe", "native/shader-replace/raw/00000000000000CC.compute.dxil"]), root).unwrap();
+        assert!(old.iter().all(|name| !root.join(name).exists()));
+        assert!(not_ours.iter().all(|name| fs::read(root.join(name)).unwrap() == b"old"));
+        assert_eq!(fs::read(root.join("native/shader-replace/raw/00000000000000cc.compute.dxil")).unwrap(), b"new");
+        recover(root, None).unwrap();
+        assert!(old.iter().chain(&["neat.exe"]).all(|name| fs::read(root.join(name)).unwrap() == b"old"));
     }
 
     #[test]

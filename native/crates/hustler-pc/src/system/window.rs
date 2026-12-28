@@ -68,6 +68,11 @@ pub(super) unsafe fn watched(base: usize) {
     let _ = GOES_ON.set(unsafe { std::mem::transmute::<usize, extern "C" fn()>(base + SAYS_SO) });
 }
 
+/// Says for the first thread that it goes on, where that one is held for a good reason. (It only notes the time.)
+pub(crate) fn goes_on() {
+    GOES_ON.get().inspect(|says| says());
+}
+
 fn ours() -> Option<HWND> {
     let window = WINDOW.load(Acquire);
     (window != 0).then_some(window as HWND)
@@ -361,6 +366,8 @@ extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam:
 #[derive(Debug, PartialEq)]
 enum Wish {
     End,
+    /// The same, and the process is gone once this is answered.
+    EndNow,
     /// Alt+Enter, and what else comes of that key while it is down.
     Change,
     /// It would do harm: Alt or F10 alone, or a click on the title's right or left end, opens a menu and holds the thread until something closes it. The
@@ -378,11 +385,14 @@ const HELD: usize = 0x850;
 fn wish(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Wish> {
     const ALT: isize = 1 << 29;
     const ENTER: usize = 13;
+    const F4: usize = 0x73;
     const SC_SCREENSAVE: u32 = 0xF140;
     /// (Windows' own name for what a click on the taskbar asks for.)
     const WM_POPUPSYSTEMMENU: u32 = 0x0313;
     match message {
         WM_CLOSE | WM_DESTROY => Some(Wish::End),
+        // (Nought: somebody else kept Windows from it.)
+        WM_ENDSESSION if wparam != 0 => Some(Wish::EndNow),
         WM_SYSCOMMAND => match (wparam & 0xFFF0) as u32 {
             SC_CLOSE => Some(Wish::End),
             SC_KEYMENU | SC_MOUSEMENU | SC_SCREENSAVE | SC_MONITORPOWER => Some(Wish::Nothing),
@@ -391,6 +401,8 @@ fn wish(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Wish> {
         // (Two clicks on the icon close a window; one opens that menu.)
         WM_NCLBUTTONDOWN if wparam as u32 == HTSYSMENU => Some(Wish::Nothing),
         WM_NCRBUTTONDOWN | WM_NCRBUTTONUP | WM_POPUPSYSTEMMENU => Some(Wish::Nothing),
+        // (Windows would make a wish to close of it, but an open menu takes every key before.)
+        WM_SYSKEYDOWN if wparam == F4 && lparam & ALT != 0 => Some(Wish::End),
         WM_SYSKEYDOWN if wparam == ENTER && lparam & (ALT | STILL_DOWN) == ALT => Some(Wish::Change),
         WM_SYSKEYDOWN | WM_SYSCHAR if wparam == ENTER && lparam & ALT != 0 => Some(Wish::Nothing),
         _ => None,
@@ -401,6 +413,10 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
     match wish(message, wparam, lparam) {
         Some(Wish::End) => {
             super::ending::end("the window was closed");
+            return Some(0);
+        }
+        Some(Wish::EndNow) => {
+            super::ending::end_with_windows();
             return Some(0);
         }
         Some(Wish::Change) => {
@@ -456,7 +472,7 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
         // SAFETY: as above.
         WM_EXITSIZEMOVE => _ = unsafe { KillTimer(window, HELD) },
         WM_TIMER if wparam == HELD => {
-            GOES_ON.get().inspect(|says| says());
+            goes_on();
             return Some(0);
         }
         _ => {}
@@ -474,6 +490,12 @@ pub(crate) fn handle() -> Option<usize> {
 pub(crate) fn lives(window: usize) -> bool {
     // SAFETY: Windows takes any number for a window.
     unsafe { IsWindow(window as HWND) != 0 }
+}
+
+/// It is the one the player is in.
+pub(crate) fn in_front() -> bool {
+    // SAFETY: a plain question.
+    ours().is_some_and(|window| unsafe { GetForegroundWindow() } == window)
 }
 
 /// It shows pictures of this size from here on.
@@ -545,6 +567,8 @@ mod tests {
         assert_eq!(of(WM_CLOSE, 0, 0), Some(Wish::End));
         // (Windows uses the lowest four bits itself.)
         assert_eq!(of(WM_SYSCOMMAND, SC_CLOSE | 3, 0), Some(Wish::End));
+        // Windows asks whether it may end, then says that it does or that it does not.
+        assert_eq!((of(WM_QUERYENDSESSION, 0, 0), of(WM_ENDSESSION, 1, 0), of(WM_ENDSESSION, 0, 0)), (None, Some(Wish::EndNow), None));
         assert_eq!(of(WM_SYSCOMMAND, SC_KEYMENU, 0), Some(Wish::Nothing));
         assert_eq!(of(WM_SYSCOMMAND, SC_MINIMIZE, 0), None);
         // What holds the thread until a key or a click ends it.
@@ -555,6 +579,7 @@ mod tests {
         assert_eq!(of(WM_SYSKEYDOWN, 13, ALT | 1 << 30), Some(Wish::Nothing));
         assert_eq!(of(WM_SYSCHAR, 13, ALT), Some(Wish::Nothing));
         assert_eq!(of(WM_SYSKEYDOWN, 13, 0), None);
+        assert_eq!((of(WM_SYSKEYDOWN, 0x73, ALT), of(WM_SYSKEYDOWN, 0x73, 0), of(WM_KEYDOWN, 0x73, 0)), (Some(Wish::End), None, None));
         assert_eq!(of(WM_KEYDOWN, 13, ALT), None);
     }
 }
