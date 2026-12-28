@@ -565,6 +565,8 @@ pub(crate) struct Guides {
     pub(crate) targets: [Arc<Tex>; 3],
     /// The albedo target was bound sRGB.
     pub(crate) albedo_srgb: bool,
+    /// So many frames before this one's they were drawn.
+    before: u64,
 }
 
 pub(crate) fn guides_for(render: [u32; 2], vectors: usize, depth: usize) -> Result<Guides, &'static str> {
@@ -578,7 +580,7 @@ pub(crate) fn guides_for(render: [u32; 2], vectors: usize, depth: usize) -> Resu
     if !guides_cover(seen.sizes, render) {
         return Err("a guide is missing or smaller than the scene");
     }
-    Ok(Guides { targets: seen.guides.clone(), albedo_srgb: seen.albedo_srgb })
+    Ok(Guides { targets: seen.guides.clone(), albedo_srgb: seen.albedo_srgb, before: super::frames::now().saturating_sub(seen.frame) })
 }
 
 /// Ray Reconstruction's readiness at a dispatch, said once (and latched
@@ -1601,6 +1603,8 @@ struct Given {
     ms: f32,
     reset: bool,
     rr: bool,
+    /// The guides: the numbers of their textures, and how many frames before.
+    guides: Option<([u32; 3], u64)>,
 }
 /// As many as [`lately`] looks back on.
 const LOOKS_BACK: usize = 64;
@@ -1611,7 +1615,7 @@ fn note(input: &Inputs, rr: bool) {
     if given.len() == LOOKS_BACK {
         given.pop_front();
     }
-    given.push_back(Given { jitter: input.jitter, ms: input.frame_ms, reset: input.reset, rr });
+    given.push_back(Given { jitter: input.jitter, ms: input.frame_ms, reset: input.reset, rr, guides: input.guides.as_ref().map(|g| (g.targets.each_ref().map(|t| t.id), g.before)) });
 }
 
 /// What the last pictures were made from, in one line: a picture that stands still gets its detail only from many shifts of less than a pixel, one after
@@ -1627,8 +1631,14 @@ fn said(given: &[Given]) -> String {
     let of = |of: fn(&Given) -> bool| given.iter().filter(|g| of(g)).count();
     let last: Vec<String> = given.iter().rev().take(4).map(|g| format!("{:.3} {:.3}", g.jitter[0], g.jitter[1])).collect();
     let ms = given.iter().map(|g| g.ms);
+    let mut sets: Vec<_> = given.iter().filter_map(|g| g.guides).collect();
+    let old = sets.iter().filter(|(_, before)| *before > 0).count();
+    let latest: Vec<String> = sets.iter().rev().take(4).map(|(ids, before)| format!("{ids:?} -{before}")).collect();
+    sets.sort_unstable();
+    sets.dedup_by_key(|(ids, _)| *ids);
+    let surfaces = if sets.is_empty() { String::new() } else { format!(" told of surfaces from {} sets of textures ({old} times of the frame before; newest first {})", sets.len(), latest.join(", ")) };
     format!(
-        "the last {} pictures: {} different shifts (newest first {}), {} resets, {} by Ray Reconstruction, {:.1} to {:.1} ms each",
+        "the last {} pictures: {} different shifts (newest first {}), {} resets, {} by Ray Reconstruction{surfaces}, {:.1} to {:.1} ms each",
         given.len(),
         shifts.len(),
         last.join(", "),
@@ -2111,9 +2121,10 @@ mod tests {
 
     #[test]
     fn the_last_pictures_are_told_in_one_line() {
-        let of = |x: f32, reset, rr| Given { jitter: [x, -0.25], ms: 30.0 + x, reset, rr };
+        let of = |x: f32, reset, rr| Given { jitter: [x, -0.25], ms: 30.0 + x, reset, rr, guides: rr.then_some(([1, if reset { 3 } else { 2 }, 4], u64::from(x == 0.0))) };
         let line = said(&[of(0.0, true, false), of(0.5, false, true), of(0.0, false, true)]);
         assert!(line.starts_with("the last 3 pictures: 2 different shifts (newest first 0.000 -0.250, 0.500 -0.250, 0.000 -0.250), 1 resets, 2 by Ray"), "{line}");
+        assert!(line.contains("surfaces from 1 sets of textures (1 times of the frame before; newest first [1, 2, 4] -1, [1, 2, 4] -0)"), "{line}");
         assert!(line.ends_with("30.0 to 30.5 ms each"), "{line}");
     }
 
