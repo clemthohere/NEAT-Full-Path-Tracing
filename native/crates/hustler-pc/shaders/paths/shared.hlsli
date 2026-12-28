@@ -353,7 +353,9 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // 19 is ours again: what is mirrored once the pixels around have shared what their ways found ("glitter"). Exposed, in 32nds, of all frames since the last time (80 bytes).
 // How much light curtains, lampshades and awnings let through ("sheetSeen"), 8 bytes each: 24 bits of what it is, 7 of how much, 1 for the title's cloth; its material's number,
 // from bit 16 on how often it hangs in the air (8 bits).
-#define OFF_SHEETS (OFF_GLITTER + PIXELS * 16u)
+// Which way the surface of each pixel faces as it is drawn, 2 x 11 bits, and how rough it is, 10 bits, as "starts" finds them for all that come after it ("planeAt").
+#define OFF_PLANE (OFF_GLITTER + PIXELS * 16u)
+#define OFF_SHEETS (OFF_PLANE + PIXELS * 4u)
 #define SHEETS 1024u
 // For the log: what glows by its rule, or is as bright as a lamp without one, beside what the last picture shows there ("glowTold"), 16 bytes for each material (its
 // number modulo GLOWN_N; those farther than GLOWN_FAR metres apart, behind the others): the number and one more, how many rays, the light of the rule and that of the
@@ -368,7 +370,11 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // cache says is sent on there of what comes straight, the sun and lamps, and of all else; the same two as the reference finds them itself. Exposed, in 256ths.
 #define OFF_SAID (OFF_PARTS + PARTS * PART_SIZE)
 #define SAID_N 64u
-#define OFF_END (OFF_SAID + SAID_N * 32u)
+// Behind them the place where what comes straight is most above what is found, 64 bytes ("saidWorst", truth.hlsl): by how much; the material's number and one more; where
+// it is and which way it faces (16); where its cell got its light and which way that faces (16); what the cell has, straight and around; whether the sun gets to where
+// that is; what comes straight to there now, and what of that windows and mirrors throw; how sure the cell is.
+#define OFF_WORST (OFF_SAID + SAID_N * 32u)
+#define OFF_END (OFF_WORST + 64u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

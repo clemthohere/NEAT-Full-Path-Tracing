@@ -33,6 +33,7 @@ float depthAt(int2 q)
 {
     return any(q < 0) || any(q >= int2(gFull)) ? 0.0 : asfloat(world.Load(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u));
 }
+float depthOf(int2 q) { return asfloat(world.Load(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u)); } // (of one that is in the picture)
 // The normal of the surface as drawn, from the nearer neighbours' places.
 float3 plane(int2 id, float3 p, float z, float3 n)
 {
@@ -58,6 +59,18 @@ float roughnessAt(uint2 id, float bound)
         return saturate(1.0 - t.Load(int3(id, 0)).x);
     }
     return bound;
+}
+// Both as "starts" keeps them (OFF_PLANE): nearly every program asks for them, and to work them out takes the four pixels around and the title's own picture.
+uint packPlane(float3 g, float rough)
+{
+    uint2 q = uint2(round(saturate(octEncode(g)) * 2047.0));
+    return q.x | q.y << 11 | uint(round(saturate(rough) * 1023.0)) << 22;
+}
+float3 planeAt(uint index, out float rough)
+{
+    uint v = world.Load(OFF_PLANE + index * 4u);
+    rough = float(v >> 22) / 1023.0;
+    return octDecode(float2(v & 2047u, (v >> 11) & 2047u) / 2047.0);
 }
 
 uint pack9(float3 rgb)
@@ -181,17 +194,19 @@ float3 skyFine(float3 d)
 bool airLeft(float3 d, float away, out float3 left)
 {
     left = 1.0;
-    if (!MISTY || !(away > AIR_NEAR) || away > 4900.0 || gTick - world.Load(OFF_AIR) > 8u) return false;
+    if (!MISTY || !(away > AIR_NEAR) || away > 4900.0) return false;
     float2 at = float2(clamp((d.z + 0.15) * 10.0, 0.0, float(AIR_UP - 1u)), clamp(2.0 * log2(away / AIR_NEAR), 0.0, float(AIR_FAR - 1u)));
     uint2 low = min(uint2(at), uint2(AIR_UP, AIR_FAR) - 2u);
     float2 f = at - float2(low);
     float3 takes = 0.0;
+    bool known = gTick - world.Load(OFF_AIR) <= 8u;
     [unroll] for (uint i = 0u; i < 4u; i++)
     {
         uint2 v = world.Load2(airAt(low.x + (i & 1u), low.y + (i >> 1)));
-        if (!(v.y >> 16)) return false;
+        known = and(known, (v.y >> 16) != 0u);
         takes += float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y)) * (((i & 1u) ? f.x : 1.0 - f.x) * ((i >> 1) ? f.y : 1.0 - f.y));
     }
+    if (!known) return false;
     left = exp(-takes * (away * 0.001));
     return all(isfinite(left));
 }
@@ -205,9 +220,10 @@ bool airLeft(float3 d, float away, out float3 left)
 float3 airLight(float3 d, float away, float3 left, float3 light, float open, float seen = 0.0)
 {
     float3 sky = skyFine(float3(d.xy, 0.03 * length(d.xy) + 1e-4));
-    float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20)), glow = asfloat(world.Load(OFF_AIR + 4u));
-    float outdoors = max(open, smoothstep(40.0, 120.0, away));
-    if (glow > 0.0 && gTick - world.Load(OFF_AIR + 8u) <= AIR_KEPT)
+    float lit = saturate(lum(light) / max(0.02 * lum(sky), 1e-20));
+    uint2 near = world.Load2(OFF_AIR + 4u);
+    float outdoors = max(open, smoothstep(40.0, 120.0, away)), glow = asfloat(near.x);
+    if (glow > 0.0 && gTick - near.y <= AIR_KEPT)
         sky *= lerp(1.0, glow / max(lum(sky), 1e-20), max(outdoors, seen) * (1.0 - smoothstep(HAZE_NEAR.x, HAZE_NEAR.y, away)));
     return sky * (1.0 - left) * max(lit * lit, outdoors);
 }
@@ -233,8 +249,8 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
 {
     light = 0.0;
     uint3 of = world.Load3(OFF_SHOWN + 80u);
-    if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u) return false;
     Camera c = seenFrom(OFF_SHOWN);
+    if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u) return false;
     float3 p = place + (gCam.position - c.position);
     float3 yz = cross(c.y, c.z), zx = cross(c.z, c.x), xy = cross(c.x, c.y);
     float det = 1.0 / dot(c.x, yz), z = dot(p, xy) * det, long_ = length(p);
@@ -251,8 +267,8 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
         uint2 had = world.Load2(OFF_SHOWN + 96u + (uint(q.y) * gFull.x + uint(q.x)) * 8u);
         float2 to = (float2(q) + 0.5) / float2(gFull) * float2(2.0, -2.0) + float2(-1.0, 1.0);
         float far = asfloat(had.y);
-        if (!(far > 0.0) || far > z + behind || dot(n, (c.x * to.x + c.y * to.y + c.z) * far - p) > before) continue;
-        float w = ((i & 1u) ? f.x : 1.0 - f.x) * ((i >> 1) ? f.y : 1.0 - f.y);
+        bool there = and(and(far > 0.0, far <= z + behind), dot(n, (c.x * to.x + c.y * to.y + c.z) * far - p) <= before);
+        float w = select(there, ((i & 1u) ? f.x : 1.0 - f.x) * ((i >> 1) ? f.y : 1.0 - f.y), 0.0);
         light += unpack9(had.x) * w; sum += w;
     }
     if (!(sum > 0.2)) return false;
@@ -292,19 +308,32 @@ bool among(Pixel s, float3 o, float3 d, float u, out uint at)
 {
     float far = clamp(0.06 * s.z, 0.3, 1.5);
     at = 0u;
-    [loop] for (uint i = 0; i < 8u; i++)
+    // (All eight places are asked for at once, and the first that has something counts.)
+    uint which[8];
+    float far_[8], had[8], along[8];
+    bool in_ = true;
+    uint i;
+    [unroll] for (i = 0; i < 8u; i++)
     {
         float k = (float(i) + u) / 8.0, t = far * k * sqrt(k) + 0.004;
         float3 p = o + d * t;
         float c = dot(p, gZ);
-        if (c <= 0.05) return false;
-        float2 uv = float2(dot(p, gX), -dot(p, gY)) / c * 0.5 + 0.5;
-        if (any(uv < 0.0) || any(uv >= 1.0)) return false;
-        uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u);
-        float gap = c - depthAt(int2(q));
-        if (gap > 0.006 + 0.0025 * s.z && gap < 0.12 + 0.25 * t + 0.004 * s.z) { at = q.y * gFull.x + q.x; return depthAt(int2(q)) > 0.0; }
+        float2 uv = float2(dot(p, gX), -dot(p, gY)) / max(c, 0.05) * 0.5 + 0.5;
+        in_ = and(and(in_, c > 0.05), and(all(uv >= 0.0), all(uv < 1.0)));
+        uint2 q = min(uint2(saturate(uv) * float2(gFull)), gFull - 1u);
+        which[i] = q.y * gFull.x + q.x; along[i] = t;
+        far_[i] = select(in_, c, 0.0); // (outside of the picture nothing is before it)
+        had[i] = asfloat(world.Load(OFF_FG + which[i] * 16u));
     }
-    return false;
+    bool found = false;
+    [unroll] for (i = 8u; i-- > 0u;)
+    {
+        float gap = far_[i] - had[i];
+        bool here = and(gap > 0.006 + 0.0025 * s.z, gap < 0.12 + 0.25 * along[i] + 0.004 * s.z);
+        at = select(here, which[i], at);
+        found = select(here, had[i] > 0.0, found);
+    }
+    return found;
 }
 // Whether a ray from a place that is seen goes into a surface that is seen as well, within the first few centimetres. Things
 // in the rays' scenes lie a little beside those of the picture: next to a wall that stands farther into the room there, a ray
@@ -314,20 +343,28 @@ bool among(Pixel s, float3 o, float3 d, float u, out uint at)
 bool intoSeen(float3 p, float3 d, float3 n, float most)
 {
     float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ), far = min(SEEN_REACH + 1.5 * pixel, most), least = 0.003 + 0.6 * pixel;
-    [loop] for (uint i = 1u; i < 5u; i++)
+    uint2 where[4], g[4];
+    float deep[4];
+    bool in_ = true, found = false;
+    uint i;
+    [unroll] for (i = 0u; i < 4u; i++)
     {
-        float3 to = p + d * (far * 0.25 * float(i));
+        float3 to = p + d * (far * 0.25 * float(i + 1u));
         float c = dot(to, gZ);
-        if (c <= 0.05) return false;
-        float2 uv = float2(dot(to, gX), -dot(to, gY)) / c * 0.5 + 0.5;
-        if (any(uv < 0.0) || any(uv >= 1.0)) return false;
-        uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u), g = world.Load2(OFF_FG + (q.y * gFull.x + q.x) * 16u);
-        float z = asfloat(g.x);
-        float3 it = viewRay(q) * z, face = unpackNormal(g.y);
-        // (What lies as the place itself does is the same surface.)
-        if (z > 0.0 && c > z && dot(face, n) < SAME_FACE && dot(it - to, face) > least && dot(it - p, face) < least) return true;
+        float2 uv = float2(dot(to, gX), -dot(to, gY)) / max(c, 0.05) * 0.5 + 0.5;
+        in_ = and(and(in_, c > 0.05), and(all(uv >= 0.0), all(uv < 1.0)));
+        where[i] = min(uint2(saturate(uv) * float2(gFull)), gFull - 1u);
+        deep[i] = select(in_, c, 0.0); // (outside of the picture nothing is before it)
+        g[i] = world.Load2(OFF_FG + (where[i].y * gFull.x + where[i].x) * 16u);
     }
-    return false;
+    [unroll] for (i = 0u; i < 4u; i++)
+    {
+        float z = asfloat(g[i].x);
+        float3 to = p + d * (far * 0.25 * float(i + 1u)), it = viewRay(where[i]) * z, face = unpackNormal(g[i].y);
+        // (What lies as the place itself does is the same surface.)
+        found = or(found, and(and(and(z > 0.0, deep[i] > z), dot(face, n) < SAME_FACE), and(dot(it - to, face) > least, dot(it - p, face) < least)));
+    }
+    return found;
 }
 // What such a thing sends on: of the light it had, and of the sun if it has it.
 bool isPlant(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_PLANT)) == STUFF_PLANT; }
@@ -737,7 +774,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
         [unroll] for (uint i = 0u; i < 4u; i++)
         {
             float2 u = (rnd2() - 0.5) * 3.0 * size;
-            Lit q = cellLight(cellAt(h.position + gCam.position + t_ * u.x + k_ * u.y, h.normal, size, level, false));
+            Lit q = cellLight(cellSeen(h.position + gCam.position + t_ * u.x + k_ * u.y, h.normal, size, level));
             if (q.known) { all_ += q.rest; n_ += 1.0; }
         }
         if (n_ > 0.0)
@@ -864,35 +901,35 @@ void cellsFind(uint cell : SV_DispatchThreadID)
 // --------------------------------------------------------------------- lamps
 // The lamp's highlight without its colour and the mirror's share. A lamp has a
 // size: its nearest place to the mirrored ray counts, spread as wide as it is.
-float shine(uint i, Pixel s, float3 r)
+float shine(Lamp o, Pixel s, float3 r)
 {
-    float3 v = lampA(i).xyz - s.p;
-    float size = lampR(i).x;
+    float3 v = o.at - s.p;
+    float size = o.size;
     float3 off = dot(v, r) * r - v;
     v += off * saturate(size * rsqrt(max(dot(off, off), 1e-8)));
     float away = rsqrt(max(dot(v, v), 1e-6));
     float3 l = v * away, h = normalize(l + s.back);
     float nl = max(saturate(dot(s.n, l)), 1e-3);
     // Some lamps are made to shine softer on everything.
-    float more = float((lampMore(i) >> 16) & 255u) / 255.0, alpha = s.alpha;
+    float more = float((o.more >> 16) & 255u) / 255.0, alpha = s.alpha;
     if (more > 0.0) { alpha = lerp(s.rough, 1.0, more); alpha = max(alpha * alpha, 0.0025); }
-    float a2 = alpha * alpha, soft = f16tof32(lampMore(i)) * away, e = (0.001 + saturate(dot(s.back, h))) * a2;
+    float a2 = alpha * alpha, soft = f16tof32(o.more) * away, e = (0.001 + saturate(dot(s.back, h))) * a2;
     e /= max(0.25 * soft * (3.0 * alpha + soft) + e, 1e-12);
     float away_ = stretch(s, alpha, l), slant = s.slant;
     if (more > 0.0) slant = stretch(s, alpha, s.back);
-    return facets(s, alpha, h) * e * 0.5 / max(nl * slant + s.nv * away_, 1e-6) * lampR(i).y;
+    return facets(s, alpha, h) * e * 0.5 / max(nl * slant + s.nv * away_, 1e-6) * o.gleam;
 }
-// What the lamp's picture of itself makes of its highlight, and of its light.
-float3 inside(uint i, Pixel s, float3 r, float3 l, out float3 soft)
+// What the lamp's picture of itself makes of its highlight, and of its light. ("o": as "lampWhole" has it.)
+float3 inside(Lamp o, Pixel s, float3 r, float3 l, out float3 soft)
 {
-    uint4 w = world.Load4(OFF_CLIP + i * 256u + 192u);
+    uint4 w = o.looks;
     soft = 1.0;
     if (w.x == 0u) return 1.0;
-    uint a = OFF_LAMP + i * LAMP_SIZE, type = lampC(i).y, slot = min(w.x, NOTHING);
+    uint type = o.type, slot = min(w.x, NOTHING);
     if (!(type == 0u || type == 2u ? isRound(slot, IS_LAMP) : isFlat(slot, IS_LAMP))) return 1.0;
-    float3 axis = lampB(i).xyz, side = asfloat(world.Load3(a + 80u)), across = cross(axis, side);
-    float size = max(lampR(i).x, 1e-3), sizes = float((w.y >> 8) & 15u), more = float((lampMore(i) >> 16) & 255u) / 255.0;
-    float3 v = lampA(i).xyz - s.p, off = dot(v, r) * r - v, t, u;
+    float3 axis = o.axis, side = o.side, across = cross(axis, side);
+    float size = max(o.size, 1e-3), sizes = float((w.y >> 8) & 15u), more = float((o.more >> 16) & 255u) / 255.0;
+    float3 v = o.at - s.p, off = dot(v, r) * r - v, t, u;
     off *= min(1.0, (type == 3u ? 2.0 : 1.0) * size * rsqrt(max(dot(off, off), 1e-10)));
     float blur = sizes * lerp(s.rough, 1.0, more);
     if (type == 0u || type == 2u)
@@ -924,9 +961,9 @@ struct Mirrors
 groupshared uint gsList[256], gsListed, gsZlo, gsZhi;
 // How much a lamp counts at a place, unseen what stands between: the lamps are
 // chosen by it.
-float weigh(uint i, Pixel s, Mirrors v)
+float weigh(Lamp i, Pixel s, Mirrors v)
 {
-    if (lampClip(i) & notFor(s.person)) return 0.0;
+    if (i.clip & notFor(s.person)) return 0.0;
     [branch] if (v.free)
     {
         // Each layer by its own normal: a ripple faces lamps that what is under it turns away from.
@@ -981,9 +1018,8 @@ float bent(float3 way, float far, float3 to, float r2, float3 face)
 bool wasAt(float3 place, out Camera old, out float3 moved, out float2 at, out float deep)
 {
     uint side = (gTick & 1u) ^ 1u;
-    old = (Camera)0; moved = 0.0; at = 0.0; deep = 0.0;
+    old = gOld; moved = 0.0; at = 0.0; deep = 0.0;
     if (world.Load(OFF_SLOT + 1032u + 4u * side) + 1u != gTick) return false;
-    old = camera(side);
     moved = old.position - gCam.position;
     float3 p = place - moved;
     axes(old);
@@ -1044,12 +1080,8 @@ groupshared uint gsMirrored, gsPeople; // what people of the tile mirror, all to
 // What of the second of two layers that mirror is not the thing itself, where water is one of them ("secondLayer", matter.hlsl, "paint", gather.hlsl). 0: no water,
 // or it does not matter ("WET"); FILM_ALONE: the title's first mirror is the water, the second the thing itself. Else the word of the second: from bit 30 on
 // 1 and 2 water beside the thing itself, which is the first then, 3 the varnish under the water.
-uint filmAt(uint4 g, uint index)
-{
-    if (!WET || (g.w >> 31) == 0u || (g.z & 128u) == 0u || isHair(world.Load(stuffAt(index)), gTick)) return 0u;
-    uint other = world.Load(OFF_DYE + index * 4u);
-    return other >> 30 ? other : FILM_ALONE;
-}
+uint filmBy(uint4 g, uint stuff, uint other) { return !WET || (g.w >> 31) == 0u || (g.z & 128u) == 0u || isHair(stuff, gTick) ? 0u : other >> 30 ? other : FILM_ALONE; }
+uint filmAt(uint4 g, uint index) { uint stuff = world.Load(stuffAt(index)), other = world.Load(OFF_DYE + index * 4u); return filmBy(g, stuff, other); }
 bool filmIsSecond(uint film) { return film >> 30 == 1u || film >> 30 == 2u; }
 // How rough what lies on it is, and that varnish: water leaves so much of the roughness of what is below it.
 float filmRough(uint4 g, uint film)
@@ -1098,12 +1130,12 @@ float3 throughCloth(uint stuff)
     float3 e = exp2(-0.48089835 * lerp(how.y, how.z, left > 0.0 ? pow(left, how.x) : 0.0) / max(colour, 1e-4)), t = 0.75 * e * (e * e + 3.0);
     return any(colour > 0.0) && all(isfinite(t)) ? t : 0.0;
 }
-float thinAt(uint index)
+float thinBy(uint stuff)
 {
-    uint stuff = world.Load(stuffAt(index));
     if (((stuff >> 23) & 7u) != (gTick & 7u)) return 0.0;
     return isCloth(stuff) ? (lum(throughCloth(stuff)) > 0.01 ? 1.0 : 0.0) : float(stuff >> 26) / 63.0;
 }
+float thinAt(uint index) { return thinBy(world.Load(stuffAt(index))); }
 bool thinEnough(float thin) { return thin > 0.08; } // (less lets some hundredths through)
 // One that is seen: how thin it is there counts a little, and whether it hangs in the air ("free"). "by": 0 to 1, by chance.
 void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
@@ -1125,13 +1157,12 @@ Place place(uint2 id, uint index, uint4 g, float z)
     Place o;
     Pixel s;
     s.z = z; s.n = unpackNormal(g.y); s.p = viewRay(id) * z; s.back = -normalize(s.p);
-    s.g = plane(int2(id), s.p, z, s.n);
-    s.rough = roughnessAt(id, float(g.z & 127u) / 127.0);
+    uint outside_ = world.Load(OFF_SUN + index * 4u), said = world.Load(stuffAt(index)), stuff = said, dye = world.Load(OFF_DYE + index * 4u);
+    s.g = planeAt(index, s.rough);
     // Normal maps lean surfaces away from the eye: never quite.
     s.nv = dot(s.n, s.back);
     if (s.nv < 0.02) { s.n = normalize(s.n + s.back * (0.02 - s.nv)); s.nv = max(dot(s.n, s.back), 0.02); }
     Outer outer;
-    uint outside_ = world.Load(OFF_SUN + index * 4u), stuff = world.Load(stuffAt(index));
     unpackOuter(outside_, outer);
     // (Locks that hang free have nobody right behind them, where "outside" looks.)
     s.hair = THROUGH && isHair(stuff, gTick);
@@ -1145,7 +1176,6 @@ Place place(uint2 id, uint index, uint4 g, float z)
     s.t = 0.0; s.much = 0.0; s.runs = s.dye = 0.0; s.sure = 0.0;
     [branch] if (s.hair)
     {
-        uint dye = world.Load(OFF_DYE + index * 4u);
         float3 root = float3(dye & 255u, (dye >> 8) & 255u, (dye >> 16) & 255u) / 255.0;
         s.dye = hairDye(root * root);
         s.runs = octDecode(float2(stuff & 255u, (stuff >> 8) & 255u) / 255.0);
@@ -1168,7 +1198,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     if (s.hair && abs(dot(s.runs, s.n)) < 0.95) { s.t = normalize(s.runs - s.n * dot(s.runs, s.n)); s.much = -0.8; }
     s.slant = stretch(s, s.alpha, s.back);
     s.even = s.person ? 0.0 : spreads(s.alpha, s.nv);
-    uint film = filmAt(g, index);
+    uint film = filmBy(g, said, dye);
     // (Velvet that is wet has the water for its first mirror, not its sheen.)
     o.velvet = o.coat && (stuff & STUFF_VELVET) && !film;
     Pixel c = s, m = s;
@@ -1180,7 +1210,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
     o.farOfTop = o.coatRay && film >> 30 != 1u;
     o.layers = !o.coat ? (o.apart ? 8u : 0u) : !film ? 1u : o.swapped ? 3u : o.apart ? 4u : 2u;
-    o.thin = s.person || o.coatRay ? 0.0 : thinAt(index);
+    o.thin = s.person || o.coatRay ? 0.0 : thinBy(said);
     if (!thinEnough(o.thin)) o.thin = 0.0;
     bool cloth = o.thin > 0.0 && isCloth(stuff);
     o.through = cloth ? throughCloth(stuff) : throughOf(o.thin);

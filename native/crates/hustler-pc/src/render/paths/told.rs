@@ -8,7 +8,8 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = SAID_AT as u64 + super::SAID * 32;
+pub(super) const BYTES: u64 = WORST_AT as u64 + 64;
+const WORST_AT: usize = SAID_AT + super::SAID as usize * 32;
 const SAID_AT: usize = PARTS_END + super::GLOWN as usize * 16;
 const PARTS_END: usize = 5120 + (super::COMPARED * super::COMPARED_SIZE) as usize;
 fn every() -> u64 {
@@ -242,6 +243,9 @@ fn say(words: &[u32]) {
         tracing::info!(tick = word(0), ?shared, "path tracing: how much of what the reference mirrors is there of rays once the pixels around have shared them");
         let said = said(&words[SAID_AT / 4..SAID_AT / 4 + super::SAID as usize * 8]);
         tracing::info!(tick = word(0), ?said, "path tracing: what the light cache says of what the reference's first ways meet, by material");
+        if let Some(worst) = worst(&words[WORST_AT / 4..WORST_AT / 4 + 16]) {
+            tracing::info!(tick = word(0), worst, "path tracing: where the light cache has most light that comes straight, and the reference finds none");
+        }
     }
     met(words);
 }
@@ -380,6 +384,33 @@ fn said(rows: &[u32]) -> Vec<String> {
         format!("{}: {:.3} + {:.3} said, {:.3} + {:.3} found, {} ways", r[0].wrapping_sub(1), mean(r[2]), mean(r[3]), mean(r[4]), mean(r[5]), r[1])
     };
     rows.iter().take(24).map(one).collect()
+}
+
+/// The place where what the light cache says of the sun and the lamps is most above what the reference finds there, and why it says so (`OFF_WORST` of
+/// `shaders/paths/shared.hlsli`). All light is exposed.
+fn worst(r: &[u32]) -> Option<String> {
+    if r[0] == 0 || r[1] == 0 {
+        return None;
+    }
+    let f = |i: usize| f32::from_bits(r[i]);
+    let bit = |i: usize| r[i] & 1;
+    // ("OFF_PLACE": the lowest bits of a place say whose it is.)
+    let whose = format!("{}{}{}", if bit(6) != 0 { "of the other side, " } else { "" }, if bit(7) != 0 { "inner, " } else { "" }, if bit(8) != 0 { "asked by the picture" } else { "asked by other ways" });
+    Some(format!(
+        "{:.3} too much on material {} at [{:.2}, {:.2}, {:.2}] that faces {:.2?}; its cell is lit at [{:.2}, {:.2}, {:.2}] that faces {:.2?} ({whose}): {:.3} straight + {:.3} around, after {:.0} turns; \
+         now there is {:.3}, of it {:.3} thrown, and the sun {}",
+        f(0), r[1] - 1, f(2), f(3), f(4), way(r[5]), f(6), f(7), f(8), way(r[9]), f(10), f(11), half(r[15] as u16), f(13), f(14), if r[12] != 0 { "gets there" } else { "does not" }
+    ))
+}
+
+/// A way as `packNormal` of `shaders/paths/shared.hlsli` packs it.
+fn way(v: u32) -> [f32; 3] {
+    let [x, y] = [v & 0xffff, v >> 16].map(|n| n as f32 / 32767.5 - 1.0);
+    let z = 1.0 - x.abs() - y.abs();
+    let t = (-z).clamp(0.0, 1.0);
+    let n = [if x >= 0.0 { x - t } else { x + t }, if y >= 0.0 { y - t } else { y + t }, z];
+    let long = n.iter().map(|c| c * c).sum::<f32>().sqrt();
+    n.map(|c| c / long)
 }
 
 /// What lets light through, as `notes` of `shaders/paths/trace.hlsl` packs it: the material, how thin it is, whether it is the engine's cloth (that says how much

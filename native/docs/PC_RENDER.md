@@ -1119,6 +1119,14 @@ came from, and a cache of light by place.
   by what they met, the ways that go on anew at each place, `paths/sorted.rs`); the cells and the pixels take what was found;
   of ways and lamps some are chosen, then looked at, beside what comes through people from behind; the haze and all light put together; skin and the tiles as a whole. What rays meet lies meanwhile where the last
   frame's light and this frame's kept ways are, which nothing reads any more by then: no memory of its own, and no second round for what had no room.
+- **How the programs ask for what they need.** The programs that trace nothing take half of the time, far more than what they work out would: the card does hundreds
+  of steps while one word comes from its memory, and a word that is asked for only after another has come ends a wait and begins the next. In HLSL `&&`, `||` and `?:`
+  are such ends too, for what stands behind them is not looked at before the first part is known. So all that belongs to one thing is loaded together and chosen from
+  with `select`, `and` and `or`: what every program begins with (`header`), a lamp (`lampOf`, `lampWhole`), a thing's record and what its lists are (`thingOf`,
+  `onPicture`), a pixel's own words in `mix`, both places the light cache is asked for (`lightOn`), the eight places a short ray looks at (`among`), a material's
+  first pictures and the row of its palettes (`titleColour`). A view that is none is noted and told once, at a program's end (`tellWrong`): told where it was read, that stood in
+  the larger programs two hundred times. Longest rows of loads one after the other, before and after: `mix` 129 and 35, `choose` 64 and 19, `aim` 73 and 39, `look` 229 and
+  96, `starts` 93 and 44, `shade` 229 and 128, `cellsSettle` 462 and 228.
 - **What differs between the profiles** is eight words (`Settings` of `trace.hlsl`, `set` of `paths.rs`). All else that was tuned once is built into the programs: the
   compiler leaves out what is never asked for. The list of the lamps near each place is made once for each copy of the lamps, so what glass and water made of it does for the picture too.
 - **Where they run**: beside dispatches of the engine's known by their hashes (`Role`). Before one, a program of ours runs with the tables of
@@ -1324,6 +1332,7 @@ came from, and a cache of light by place.
   - *What glows*: each column keeps the 16 spots that shine the most into it and looks at 48 of the others by turns; each cell picks one by what it promises there and
     sends one way to it. `fog` leaves out what is of a spot, by where that lies and not by from where it is seen (`spotHit`), so the two never count the same. `fog` itself
     sends its rays as the haze scatters, with the engine's own number for how much it does so forwards (`forward`; `haze_forward` in the log).
+    Each cell chooses among those 16 and a third of the 48, another third each time, each of them for three: the same light for half the work.
   - *Where it is kept*: the cells belong to a camera of their own, and are laid out anew only when the picture's camera is half a cell away from there. Laid out in
     each frame they got softer each time, for the picture shakes by parts of a pixel. A jump of the camera, a rest or a new size of the picture forgets all; a lamp that goes
     on or off and a passing car's light are taken as they are at once. `mistSums` adds a column up from the eye on, for the engine's own camera of that pass, and

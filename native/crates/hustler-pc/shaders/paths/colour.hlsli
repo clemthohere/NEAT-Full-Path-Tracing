@@ -28,13 +28,15 @@ void unshone(uint number)
 
 static uint gListed; // the tick "materials" noted all of these in
 uint2 noted(uint at) { uint2 view = world.Load2(at); return stands(view.x, gListed) ? view : 0u; }
-void materialHeader()
+void materialHeader(uint4 lists, uint4 looks, uint listed) // (what stands at 944, 960 and 976)
 {
-    gListed = world.Load(976);
-    gLists = uint4(noted(944u), noted(952u)); gLooks = uint4(noted(960u), noted(968u));
+    gListed = listed;
+    bool4 good = stand4(uint4(lists.xz, looks.xz), listed);
+    gLists = select(good.xxyy, lists, 0u); gLooks = select(good.zzww, looks, 0u);
     gKnown = gListed != 0u && all(gLists.xz != 0u) && all(gLooks.xz != 0u);
 }
 uint rawWord(uint2 view, uint at) { ByteAddressBuffer b = ResourceDescriptorHeap[view.x]; return b.Load(at + view.y); }
+uint4 rawWord4(uint2 view, uint at) { ByteAddressBuffer b = ResourceDescriptorHeap[view.x]; return b.Load4(at + view.y); }
 uint matWord(uint at) { return rawWord(gLists.xy, at); }
 float matReal(uint at) { return asfloat(matWord(at)); }
 uint3 vertexAt(uint header)
@@ -50,17 +52,19 @@ float4 vertexColour(uint header)
     uint3 at = vertexAt(header);
     return (bytes4(b.Load(at.x)) * gW3.x + bytes4(b.Load(at.y)) * gW3.y + bytes4(b.Load(at.z)) * gW3.z) / 255.0;
 }
-uint3 paletteIndex(uint shift)
+uint3 paletteIndex(uint shift, uint form) // ("form": the word at 4 of what stands at its corners)
 {
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)];
-    uint3 at = vertexAt(4u);
+    uint3 at = ((form >> 3) & 60u) * gV + ((form >> 7) & 0x1fffffcu) + gVs;
     return (uint3(b.Load(at.x), b.Load(at.y), b.Load(at.z)) >> shift) & 255u;
 }
+uint3 paletteIndex(uint shift) { ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)]; return paletteIndex(shift, b.Load(4u + gVs)); }
 struct Uv { float2 at, e, f; };
 Uv coordinates(uint header)
 {
     float2 a, b, c;
-    texcoords(gVb, gV, a, b, c, header);
+    uint2 view = uint2(gVb, gVs);
+    pairsBy(view, formOf(view, header), gV, a, b, c);
     Uv u; u.at = a * gW3.x + b * gW3.y + c * gW3.z; u.e = b - a; u.f = c - a;
     if (!all(isfinite(u.at))) { u.at = 0; u.e = 0; u.f = 0; }
     return u;
@@ -86,10 +90,11 @@ bool named(uint slot)
     if (slot >= NOTHING && slot != 0x7ffffffu) { gAmiss = min(slot, 0xffffffu) | 0xff000000u; gAmissOf |= gReads; }
     return slot != 0u && slot < NOTHING;
 }
-float4 tap(uint handle, Uv u, float4 none)
+uint kindHere(uint handle) { return kindOf(min(handle & 0x7ffffffu, NOTHING)); }
+float4 tap(uint handle, uint kind, Uv u, float4 none) // ("kind": "kindHere" of it, for who asks for several at once)
 {
     uint slot = handle & 0x7ffffffu;
-    if (!named(slot) || !isFlat(slot, IS_COLOUR)) return none;
+    if (!named(slot) || !flatBy(slot, kind, IS_COLOUR)) return none;
     Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     float2 size; float mips;
     t.GetDimensions(0, size.x, size.y, mips);
@@ -99,10 +104,11 @@ float4 tap(uint handle, Uv u, float4 none)
     float4 v = t.SampleLevel(wrapLinear, u.at, levelOf(density, gFoot, mips));
     return all(isfinite(v)) ? v : none;
 }
-float3 paletteTint(uint handle, uint row, uint3 index)
+float4 tap(uint handle, Uv u, float4 none) { return tap(handle, kindHere(handle), u, none); }
+float3 paletteTint(uint handle, uint kind, uint row, uint3 index)
 {
     uint slot = handle & 0x7ffffffu;
-    if (!named(slot) || !isRow(slot, IS_ROW)) return 1.0;
+    if (!named(slot) || !rowBy(slot, kind, IS_ROW)) return 1.0;
     Texture1D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
     uint w; p.GetDimensions(w);
     uint k = w & 7u, rows = w >> (8u - k);
@@ -112,24 +118,24 @@ float3 paletteTint(uint handle, uint row, uint3 index)
              + p.Load(int2(from + index.z, 0)).rgb * gW3.z;
     return all(isfinite(v)) ? v : 1.0;
 }
+float3 paletteTint(uint handle, uint row, uint3 index) { return paletteTint(handle, kindHere(handle), row, index); }
+// How this instance looks: the title's number for that.
+uint lookOf(uint instance) { return rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u); }
 // Which row of its palettes this instance wears; the material's own if none.
 uint tintRow(uint instance, uint constants)
 {
-    uint look = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u);
-    uint which = rawWord(gLooks.xy, look * 48u) & 65535u;
-    float row = asfloat(rawWord(gLooks.zw, which << 3));
-    if (!(row >= 0.0)) row = matReal(constants);
-    return uint(clamp(row, 0.0, 65535.0));
+    float row = asfloat(rawWord(gLooks.zw, (rawWord(gLooks.xy, lookOf(instance) * 48u) & 65535u) << 3)), own = matReal(constants);
+    return uint(clamp(select(row >= 0.0, row, own), 0.0, 65535.0));
 }
 // A picture as its surface wears it now: turned, shifted or scaled by a matrix of
 // this very thing (scrolling signs, or the one ad of a sheet that a screen shows).
 Uv carried(Uv u, uint instance, uint at, float2 part)
 {
-    uint2 table = noted(OFF_MOVES);
+    uint2 table = world.Load2(OFF_MOVES);
     float which = matReal(at);
-    if (table.x == 0u || !(which >= 0.0)) return u;
-    uint look = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u);
-    uint row = (rawWord(gLooks.xy, look * 48u + 4u) >> 16) * 96u + min(uint(which), 3u) * 12u + table.y;
+    uint look = rawWord(gLooks.xy, lookOf(instance) * 48u + 4u);
+    if (!stands(table.x, gListed) || table.x == 0u || !(which >= 0.0)) return u;
+    uint row = (look >> 16) * 96u + min(uint(which), 3u) * 12u + table.y;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(table.x)];
     float3 x = asfloat(b.Load3(row)), y = asfloat(b.Load3(row + 48u));
     if (!all(isfinite(x)) || !all(isfinite(y)) || !(any(x.xy != 0.0) || any(y.xy != 0.0))) return u;
@@ -145,14 +151,16 @@ Uv celled(Uv u, uint number, uint instance, uint constants)
 {
     uint apart = constants + (number == 34u ? 72u : (number == 322u ? 76u : (number == 167u ? 68u : 24u)));
     uint from = constants + (number == 167u ? 72u : ((number == 34u || number == 322u) ? 80u : 32u));
-    float2 start = float2(matReal(from), matReal(from + 4u)), size = float2(matReal(from + 8u), matReal(from + 12u));
-    if (matWord(from + 16u) != 0u) { float2 n = round(size); size = select(n == 0.0, 0.0, n / select(size == 0.0, 1.0, size)); }
+    float4 cell = asfloat(rawWord4(gLists.xy, from));
+    float2 start = cell.xy, size = cell.zw, n = round(size);
+    float far = matReal(apart);
+    size = select(matWord(from + 16u) != 0u, select(n == 0.0, 0.0, n / select(size == 0.0, 1.0, size)), size);
     uint4 table = world.Load4(OFF_MOVES + 8u); // "series"
     if (table.x != 0u && stands(table.x, table.w))
     {
         ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(table.x)];
         uint3 own = b.Load3((instance & 1023u) * 128u + 108u + table.y);
-        float2 step_ = float2(f16tof32(own.x & 65535u), f16tof32(own.x >> 16)) * matReal(apart);
+        float2 step_ = float2(f16tof32(own.x & 65535u), f16tof32(own.x >> 16)) * far;
         if (own.z >> 31 && all(abs(step_) < 64.0)) start += step_;
     }
     if (!all(isfinite(start)) || !all(isfinite(size))) return u;
@@ -535,6 +543,16 @@ bool said(uint number, uint instance, uint at, out float4 its)
     its = bytes4(rows) / 255.0;
     return true;
 }
+// The first eight pictures of a thing's material, which nearly all of them are ("titleColour").
+static uint4 gFirst, gNext;
+uint fromList(uint list, uint k)
+{
+    uint4 v = select((k & 4u) != 0u, gNext, gFirst);
+    uint2 w = select((k & 2u) != 0u, v.zw, v.xy);
+    uint its = select((k & 1u) != 0u, w.y, w.x);
+    [branch] if (k > 7u) its = matWord(list + k * 4u);
+    return its;
+}
 // How a material shines that one picture, or none, says it of: "uv0" as its colour has it.
 void shines(uint number, uint instance, uint list, uint constants, Uv uv0)
 {
@@ -548,10 +566,10 @@ void shines(uint number, uint instance, uint list, uint constants, Uv uv0)
         finished(float3(its.zw, 0.0));
         return;
     }
-    float3 sheen = sheenOf(matWord(list + ((row >> 8) & 255u) * 4u), uv0, (row >> 16) == 255u ? NO_SHEEN : constant);
+    float3 sheen = sheenOf(fromList(list, (row >> 8) & 255u), uv0, (row >> 16) == 255u ? NO_SHEEN : constant);
     if (how == 2u && sheen.y >= 0.0)
     {
-        if (number == 251u) sheen.y = lerp(sheen.y, saturate(sheenOf(matWord(list + 20u), coordinates(16u), NO_SHEEN).y), vertexColour(48u).g);
+        if (number == 251u) sheen.y = lerp(sheen.y, saturate(sheenOf(gNext.y, coordinates(16u), NO_SHEEN).y), vertexColour(48u).g);
         sheen.xy = float2(0.0, 1.0 - sheen.y);
     }
     if (how == 4u && sheen.y >= 0.0) sheen.y = 0.0;
@@ -585,7 +603,12 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
         unruled(number);
         return false;
     }
-    uint list = recordWord(record, 64), constants = recordWord(record, kind == 3u ? 56 : 96);
+    uint list = recordWord(record, 64), constants = recordWord(record, 96), others = recordWord(record, 56);
+    constants = select(kind == 3u, others, constants);
+    gFirst = rawWord4(gLists.xy, list); gNext = rawWord4(gLists.xy, list + 16u);
+    // (Which row of its palettes this instance wears is found on the way to where on its pictures the place is: three words, each by the one before. The material's
+    // own if none.)
+    float row_ = asfloat(rawWord(gLooks.zw, (rawWord(gLooks.xy, lookOf(instance) * 48u) & 65535u) << 3)), row1 = matReal(constants);
     Uv uv0 = placed(coordinates(12u), number, instance, constants);
 #ifndef LIGHT_ONES
     if (kind == 6u) { colour = person(record, instance, rule >> 3); return true; }
@@ -601,34 +624,39 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
             colour = its.rgb;
             return known;
         }
-        colour = tap(matWord(list + ((rule >> 3) & 7u) * 4u), uv0, float4(0.3, 0.3, 0.3, 1)).rgb;
+        colour = tap(fromList(list, (rule >> 3) & 7u), uv0, float4(0.3, 0.3, 0.3, 1)).rgb;
         // Ground of two sorts: how much of the second, the vertices' green says.
-        if (rule & 64u) colour = lerp(colour, tap(matWord(list + 28u), coordinates(16u), float4(0.3, 0.3, 0.3, 1)).rgb, vertexColour(48u).g);
+        if (rule & 64u) colour = lerp(colour, tap(gNext.w, coordinates(16u), float4(0.3, 0.3, 0.3, 1)).rgb, vertexColour(48u).g);
         return true;
     }
-    uint row = tintRow(instance, constants);
+    uint row = uint(clamp(select(row_ >= 0.0, row_, row1), 0.0, 65535.0));
 #ifndef LIGHT_ONES
     if (kind == 2u) { colour = layered(list, constants, uv0, row, rule >> 3); return true; }
 #endif
-    uint palette = matWord(list + (kind == 1u ? 8u : (kind == 5u ? 12u : 4u)));
-    float3 tint = paletteTint(palette, row, paletteIndex(16u));
+    uint palette = select(kind == 1u, gFirst.z, select(kind == 5u, gFirst.w, gFirst.y)), picture = select(kind == 5u, gFirst.y, gFirst.x);
+    uint kind1 = kindHere(palette), kind2 = kindHere(picture);
+    float3 tint = paletteTint(palette, kind1, row, paletteIndex(16u));
     if (kind == 4u) { colour = tint; return true; }
-    float3 base = tap(matWord(list + (kind == 5u ? 4u : 0u)), uv0, float4(1, 1, 1, 1)).rgb;
+    float3 base = tap(picture, kind2, uv0, float4(1, 1, 1, 1)).rgb;
     uint edge = EDGES[rule >> 3];
     if (edge != 0u)
     {
         // Worn edges: the tint gives way, or another paint takes over.
-        float width = (edge & 255u) == 255u ? 0.0 : matReal(constants + (edge & 255u) * 4u);
+        uint at = constants + (edge >> 16) * 4u;
+        float3 paint = float3(matReal(at), matReal(at + 4u), matReal(at + 8u));
+        float width = select((edge & 255u) == 255u, 0.0, matReal(constants + (edge & 255u) * 4u));
         float amount = matReal(constants + ((edge >> 8) & 255u) * 4u);
         if (width != 0.0 || amount != 0.0)
         {
             float wear = 0.0;
-            if (width != 0.0) wear = kind == 5u ? tap(matWord(list + 16u), uv0, 0.0).z : 1.0 - tap(matWord(list + 4u), uv0, float4(1, 1, 1, 1)).w;
+            if (width != 0.0) 
+            {
+                float4 its = tap(select(kind == 5u, gNext.x, gFirst.y), uv0, select(kind == 5u, 0.0, 1.0).xxxx);
+                wear = select(kind == 5u, its.z, 1.0 - its.w);
+            }
             float keep = 1.0 - wear * width, sharp = smooth3(saturate(2.0 * keep));
             tint = lerp(1.0, tint, amount * (sharp - keep) + keep);
-            uint at = constants + (edge >> 16) * 4u;
-            float3 other = linearOf(float3(matReal(at), matReal(at + 4u), matReal(at + 8u)));
-            tint = lerp(tint, other, saturate(amount * smooth3(saturate(1.0 - 2.0 * wear * width))));
+            tint = lerp(tint, linearOf(paint), saturate(amount * smooth3(saturate(1.0 - 2.0 * wear * width))));
         }
     }
     colour = saturate(tint * base);

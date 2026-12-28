@@ -40,16 +40,22 @@ uint2 cellKey(float3 p, float3 n, float size, uint level)
     uint check = hash32(h ^ (uint(c.x) * 0x9e3779b1u + uint(c.y) * 0x85ebca77u + uint(c.z) * 0xc2b2ae3du + side)) | 1u;
     return uint2(check, h & (CELLS - 8u));
 }
+// Which of the eight it is, whose keys "a" and "b" are.
+uint cellIn(uint2 key, uint4 a, uint4 b)
+{
+    bool4 c = a == key.x, d = b == key.x;
+    uint low = select(c.x, 0u, select(c.y, 1u, select(c.z, 2u, 3u))), high = select(d.x, 4u, select(d.y, 5u, select(d.z, 6u, 7u)));
+    return select(any(c), key.y + low, select(any(d), key.y + high, NO_CELL));
+}
 uint cellFind(uint2 key)
 {
     uint4 a = world.Load4(OFF_KEY + key.y * 4u), b = world.Load4(OFF_KEY + key.y * 4u + 16u);
-    bool4 c = a == key.x, d = b == key.x;
-    if (any(c)) return key.y + (c.x ? 0u : c.y ? 1u : c.z ? 2u : 3u);
-    return any(d) ? key.y + (d.x ? 4u : d.y ? 5u : d.z ? 6u : 7u) : NO_CELL;
+    return cellIn(key, a, b);
 }
-// The cell of a place (absolute). "make": a new one if there is none, in the
+// The cell of a place (absolute), if there is one. "cellMade": else a new one, in the
 // place of one that nothing asked for lately if there is no room.
-uint cellAt(float3 p, float3 n, float size, uint level, bool make)
+uint cellSeen(float3 p, float3 n, float size, uint level) { return cellFind(cellKey(p, n, size, level)); }
+uint cellMade(float3 p, float3 n, float size, uint level)
 {
     uint2 key = cellKey(p, n, size, level);
     uint check = key.x, first = key.y, i;
@@ -57,7 +63,6 @@ uint cellAt(float3 p, float3 n, float size, uint level, bool make)
     uint4 a = world.Load4(OFF_KEY + first * 4u), b = world.Load4(OFF_KEY + first * 4u + 16u);
     keys[0] = a.x; keys[1] = a.y; keys[2] = a.z; keys[3] = a.w; keys[4] = b.x; keys[5] = b.y; keys[6] = b.z; keys[7] = b.w;
     [unroll] for (i = 0; i < 8u; i++) if (keys[i] == check) return first + i;
-    if (!make) return NO_CELL;
     a = world.Load4(OFF_ASKED + first * 4u); b = world.Load4(OFF_ASKED + first * 4u + 16u);
     uint asked[8];
     asked[0] = a.x; asked[1] = a.y; asked[2] = a.z; asked[3] = a.w; asked[4] = b.x; asked[5] = b.y; asked[6] = b.z; asked[7] = b.w;
@@ -92,15 +97,36 @@ uint cellAt(float3 p, float3 n, float size, uint level, bool make)
 // how many turns it counts (half) and when it last had one (16 bits); the light
 // that comes from all else, and how both go lately (2 halves).
 struct Lit { bool known; float3 all, rest; }; // "rest": what of it has bounced
-Lit cellLight(uint cell)
+Lit litOf(uint cell, uint4 v, uint3 rest)
 {
     Lit l;
-    uint4 v = cell == NO_CELL ? 0u : world.Load4(OFF_LIT + cell * 32u);
-    l.known = f16tof32(v.w) >= CELL_SURE;
-    l.rest = l.known ? asfloat(world.Load3(OFF_LIT + cell * 32u + 16u)) : 0.0;
-    l.all = l.known ? asfloat(v.xyz) + l.rest : 0.0;
-    if (!all(isfinite(l.all))) l.known = false;
+    l.known = and(cell != NO_CELL, f16tof32(v.w) >= CELL_SURE);
+    l.rest = select(l.known, asfloat(rest), 0.0);
+    l.all = select(l.known, asfloat(v.xyz) + asfloat(rest), 0.0);
+    l.known = and(l.known, all(isfinite(l.all)));
     return l;
+}
+Lit cellLight(uint cell)
+{
+    uint at = OFF_LIT + min(cell, CELLS - 1u) * 32u;
+    uint4 v = world.Load4(at);
+    uint3 rest = world.Load3(at + 16u);
+    return litOf(cell, v, rest);
+}
+// What four places have at once: the keys of all are asked for together, and then their light.
+struct Lit4 { Lit of[4]; };
+Lit4 cellsLight(float3 p0, float3 p1, float3 p2, float3 p3, float3 n, float size, uint level)
+{
+    uint2 key[4] = { cellKey(p0, n, size, level), cellKey(p1, n, size, level), cellKey(p2, n, size, level), cellKey(p3, n, size, level) };
+    uint4 a[4], b[4];
+    uint cell[4], i;
+    uint3 rest[4];
+    [unroll] for (i = 0u; i < 4u; i++) { a[i] = world.Load4(OFF_KEY + key[i].y * 4u); b[i] = world.Load4(OFF_KEY + key[i].y * 4u + 16u); }
+    [unroll] for (i = 0u; i < 4u; i++) cell[i] = cellIn(key[i], a[i], b[i]);
+    [unroll] for (i = 0u; i < 4u; i++) { uint at = OFF_LIT + min(cell[i], CELLS - 1u) * 32u; a[i] = world.Load4(at); rest[i] = world.Load3(at + 16u); }
+    Lit4 o;
+    [unroll] for (i = 0u; i < 4u; i++) o.of[i] = litOf(cell[i], a[i], rest[i]);
+    return o;
 }
 // The light on a place (from the camera) as the cache has it. Who asks leaves the place behind, for the light the cell gets next: one place each time, and
 // what a cell says is the mean of them. A cell on a ledge, a frame or a balcony lies half in the sun, so it matters whose places they are. The first to ask in a frame
@@ -110,20 +136,27 @@ static bool gCoarse = false; // the way has bounced before, or comes from a cell
 Lit lightOn(float3 p, float3 n, float size, uint level)
 {
     float3 at = p + gCam.position, t, k;
-    uint own = cellAt(at, n, size, level, true);
+    uint dice = hash32((gSeed + gDimension) ^ gTick * 0x9e3779b9u);
+    // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
+    // floors are never near that.)
+    frame(n, t, k);
+    float2 u = float2(rnd(), rnd()) - 0.5;
+    // (Both are looked for at once, and what is known of both is asked for at once.)
+    uint2 key = cellKey(at, n, size, level), key1 = cellKey(at + (t * u.x + k * u.y) * size, n + FACING_SOFT * float3(u.y, -u.x, u.x + u.y), size, level);
+    uint4 a = world.Load4(OFF_KEY + key.y * 4u), b = world.Load4(OFF_KEY + key.y * 4u + 16u), a1 = world.Load4(OFF_KEY + key1.y * 4u), b1 = world.Load4(OFF_KEY + key1.y * 4u + 16u);
+    uint own = cellIn(key, a, b), beside = cellIn(key1, a1, b1);
+    [branch] if (own == NO_CELL) own = cellMade(at, n, size, level);
+    uint to = OFF_LIT + min(beside, CELLS - 1u) * 32u, old = world.Load(OFF_ASKED + min(own, CELLS - 1u) * 4u);
+    a = world.Load4(to);
+    uint3 rest = world.Load3(to + 16u);
+    Lit l = litOf(beside, a, rest);
     if (own != NO_CELL)
     {
-        uint old = world.Load(OFF_ASKED + own * 4u), dice = hash32((gSeed + gDimension) ^ gTick * 0x9e3779b9u);
         bool first = false;
         if (old != gTick) { world.InterlockedMax(OFF_ASKED + own * 4u, gTick, old); first = old != gTick; }
         // (A cell that was not asked in the last frame may be another one's there: whoever is the first has to say where it is.)
         if (gCoarse ? first && (gTick - old > 1u || !(dice & 7u)) : first || !(dice & 3u)) world.Store4(OFF_PLACE + own * 16u, uint4((asuint(at.x) & ~1u) | (gOtherSide ? 1u : 0u), (asuint(at.y) & ~1u) | (gInner & 1u), (asuint(at.z) & ~1u) | (gCoarse ? 0u : 1u), packNormal(n)));
     }
-    // One of the cells around, by how near they are: no edge of a cell shows. (Nor, on what is round, where one way to face ends and the next begins: walls and
-    // floors are never near that.)
-    frame(n, t, k);
-    float2 u = float2(rnd(), rnd()) - 0.5;
-    Lit l = cellLight(cellAt(at + (t * u.x + k * u.y) * size, n + FACING_SOFT * float3(u.y, -u.x, u.x + u.y), size, level, false));
-    if (!l.known) l = cellLight(own);
+    [branch] if (!l.known) l = cellLight(own);
     return l;
 }

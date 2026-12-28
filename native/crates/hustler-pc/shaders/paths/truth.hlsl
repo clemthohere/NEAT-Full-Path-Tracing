@@ -167,7 +167,7 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     }
     if (pick == ~0u) return 0.0;
     float3 l; float away;
-    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * (1.0 - ownLight(pick, p)) * total / chosen);
+    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * (1.0 - ownLight(lampOf(pick), p)) * total / chosen);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
     float3 to = onThisLamp(pick, p, rnd2()) - from;
     float span = max(length(to), 1e-4);
@@ -179,6 +179,25 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
 // For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
 // is no such place.
 static float3 gSaid, gThere, gStraight;
+static uint gCellOf;           // the cell that says it
+static float3 gCellAt, gCellN; // of which place, and which way that faces
+// The place where the cache is most above what is found there straight, with all that says why (OFF_WORST).
+void saidWorst(uint number, float by)
+{
+    uint had;
+    if (!(by > 0.01) || gCellOf == NO_CELL) return;
+    world.InterlockedMax(OFF_WORST, asuint(by), had);
+    if (had >= asuint(by)) return;
+    uint4 from = world.Load4(OFF_PLACE + gCellOf * 16u), lit = world.Load4(OFF_LIT + gCellOf * 32u);
+    float3 rest = asfloat(world.Load3(OFF_LIT + gCellOf * 32u + 16u)), p = asfloat(from.xyz) - gCam.position, n = unpackNormal(from.w), s = asfloat(world.Load3(48));
+    float power = gCam.exposure;
+    bool sun = world.Load(60) != 0u && dot(n, s) > 0.0 && sunny(p + n * CELL_OUT, s);
+    float now = lum(direct<4>(p, n, 4u, 0.0016)), thrown = lum(thrownOn(p, p + n * CELL_OUT, n, n, world.Load(OFF_SUNS), SUNS));
+    world.Store4(OFF_WORST + 4u, uint4(number + 1u, asuint(gCellAt + gCam.position)));
+    world.Store4(OFF_WORST + 20u, uint4(packNormal(gCellN), from.xyz));
+    world.Store4(OFF_WORST + 36u, uint4(from.w, asuint(float2(lum(asfloat(lit.xyz)), lum(rest)) * power), sun ? 1u : 0u));
+    world.Store3(OFF_WORST + 52u, uint3(asuint(float2(now, thrown) * power), lit.w));
+}
 void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 foundRest)
 {
     if (hash32(gSeed + 0x5851f42du) & 63u) return;
@@ -189,6 +208,7 @@ void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 fo
     if (had && had != number + 1u) return;
     uint4 v = uint4(clamp(all_, 0.0, 12800.0) + 0.5);
     world.InterlockedAdd(at + 4u, 1u); world.InterlockedAdd(at + 8u, v.x); world.InterlockedAdd(at + 12u, v.y); world.InterlockedAdd(at + 16u, v.z); world.InterlockedAdd(at + 20u, v.w);
+    [branch] if (all_.z < 0.25 * all_.x) saidWorst(number, (all_.x - all_.z) / 256.0);
 }
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
@@ -261,7 +281,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 t, k;
             frame(g, t, k);
             float2 u = float2(rnd(), rnd()) - 0.5;
-            Lit l = cellLight(cellAt(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level, false));
+            gCellOf = cellSeen(h.position + gCam.position + (t * u.x + k * u.y) * size, g, size, level);
+            gCellAt = h.position; gCellN = g;
+            Lit l = cellLight(gCellOf);
             told = l.known; before = light;
             number = recordWord(h.record, 0) >> 22;
             if (told)
@@ -272,7 +294,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             [branch] if (told && !leaf && sheet.through > 0.01)
             {
                 gOtherSide = true;
-                Lit o_ = cellLight(cellAt(h.position + gCam.position, -g, size, level, false));
+                Lit o_ = cellLight(cellSeen(h.position + gCam.position, -g, size, level));
                 gOtherSide = false;
                 if (o_.known) gSaid += through * INV_PI * m.dull * (max(o_.all - o_.rest, 0.0) * sheet.through + o_.rest * passes);
             }
@@ -363,7 +385,7 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
     [loop] for (uint i = 0u; i < min(gCount, 256u); i++)
     {
         if (lampR(i).y < 0.0 || leftOnes(left, i)) continue;
-        float w = weigh(i, s, v);
+        float w = weigh(lampOf(i), s, v);
         if (!(w > 0.0)) continue;
         total += w;
         float q = w / total;
@@ -386,7 +408,7 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
         float far = max(span - gapOf(pick[t], to), 0.01);
         bool shade = behind && inShade(from + to * span - s.p, rnd());
         if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        lampGives(pick[t], total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);
+        lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);
     }
 }
 

@@ -115,9 +115,14 @@ uint hintNear(float3 p, float3 n, float away, uint turn)
     float3 t, k; frame(n, t, k);
     uint level, side = hintSide(n, turn);
     float2 u = (float2(turn & 65535u, turn >> 16) / 65536.0 - 0.5) * (4.0 * cellSize(away, level));
-    uint hint = hintAt(p + gCam.position + t * u.x + k * u.y, n, side, away, false);
-    if (hint == NO_HINT) hint = hintAt(p + gCam.position, n, side, away, false);
-    return hint != NO_HINT && hintKnows(world.Load(OFF_HINT + hint * 16u + 8u)) >= HINT_LEAST ? hint : NO_HINT;
+    // (Both rows of four at once, and with them how much each knows.)
+    float size = 4.0 * cellSize(away, level);
+    uint3 one = hintKey(p + gCam.position + t * u.x + k * u.y, n, side, size, level), two = hintKey(p + gCam.position, n, side, size, level), first[4], second[4];
+    uint hint = NO_HINT, knows = 0u, i;
+    [unroll] for (i = 0u; i < 4u; i++) { first[i] = world.Load3(OFF_HINT + (one.y + i) * 16u); second[i] = world.Load3(OFF_HINT + (two.y + i) * 16u); }
+    [unroll] for (i = 4u; i-- > 0u;) { bool its = second[i].x == two.x; hint = select(its, two.y + i, hint); knows = select(its, second[i].z, knows); }
+    [unroll] for (i = 4u; i-- > 0u;) { bool its = first[i].x == one.x; hint = select(its, one.y + i, hint); knows = select(its, first[i].z, knows); }
+    return hintKnows(knows) >= HINT_LEAST ? hint : NO_HINT;
 }
 uint hintBin(float3 d) { uint2 q = min(uint2(octEncode(d) * 8.0), 7u); return q.y * 8u + q.x; }
 float3 hintWay(uint bin, float2 u) { return octDecode((float2(bin & 7u, bin >> 3) + u) / 8.0); }
@@ -214,9 +219,10 @@ void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float
 bool cutKnown(uint hint, out float3 back, out float face, out float left)
 {
     uint4 v = world.Load4(OFF_HINT_CUT + hint * CUT_BYTES + 32u);
+    uint falls = world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 60u), stays = world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 76u);
     bool known = cutWays(v.w) > CUT_LEAST && all(isfinite(asfloat(v.xyz)));
-    face = max(asfloat(world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 60u)), 1e-3);
-    left = asfloat(world.Load(OFF_HINT_CUT + hint * CUT_BYTES + 76u)) * (gLevel / max(gCam.exposure, 1e-20));
+    face = max(asfloat(falls), 1e-3);
+    left = asfloat(stays) * (gLevel / max(gCam.exposure, 1e-20));
     if (!isfinite(left)) left = 0.0;
     back = known ? asfloat(v.xyz) * (gLevel / max(gCam.exposure, 1e-20)) : 0.0;
     return known;
