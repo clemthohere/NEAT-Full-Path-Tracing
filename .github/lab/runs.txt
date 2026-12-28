@@ -1,4 +1,7 @@
-street | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
+evening | name=base truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
+evening | name=norests off=rests truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
+evening | name=noalike off=alike truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
+evening | name=nolight off=light truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
+evening | name=nohalf off=half,rests truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
+evening | name=nosigns off=signs,shown,glints,glitter truth=0 flies=40 warm=40 frames=64 limit=1500 from=1.6,-0.6,0
+night | name=nbase truth=0 flies=40 warm=40 frames=64 limit=1500 from=-8,0,0
