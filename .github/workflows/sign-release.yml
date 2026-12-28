@@ -1,0 +1,35 @@
+# NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+# Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+#
+# Signs a release as soon as it is published, so that launchers install it. By hand (Run workflow) it signs the release that is named, a draft too,
+# and without a name it only prints the public halves of the keys. No pull request can start it, and nothing here is anyone else's action.
+name: Sign a release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to sign, such as v1.2.3 (empty = only show the public keys)
+        required: false
+        type: string
+permissions:
+  contents: write
+concurrency: sign-release
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the source
+        run: |
+          git init --quiet .
+          git fetch --quiet --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+      - name: Sign
+        run: scripts/sign-release.sh "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          NEAT_SIGNING_KEY: ${{ secrets.NEAT_SIGNING_KEY }}
+          NEAT_SIGNING_KEY_SPARE: ${{ secrets.NEAT_SIGNING_KEY_SPARE }}
