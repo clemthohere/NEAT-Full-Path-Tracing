@@ -498,16 +498,21 @@ static Sheet gSheet = { 0.0, 1.0, 0.0 };
 static bool gLeaf = false; // it is a leaf
 // Curtains, lampshades and awnings that a ray meets do so as well: a room with its curtains drawn has its daylight from them. How thin one is only the title's picture
 // says ("matter"), so where one is seen near it is kept, by its material and its picture ("sheetSeen"); what was never seen is as good as a wall.
+// Only what hangs in the air, though: the title has the same number for a wall's wood or tiles, where it does nothing, for a lamp behind a wall lights it for nobody.
+// So each time it is asked what is behind ("alone"), and what stands free less often than SHEET_FREE of the times is a wall. (The partition before a bath let the bath's
+// daylight through: a dark room was twice as light as it is, and its ceiling glowed along it.)
 #define CLOTH_MOST 3.0
+#define SHEET_FREE 0.3
 uint2 sheetKey(uint record, uint head) { uint k = hash32(recordWord(record, 52) * 0x9e3779b1u + (head >> 22)); return uint2(OFF_SHEETS + (k >> 22) * 8u, k << 8); }
 Sheet sheetOf(uint record)
 {
     uint head = recordWord(record, 0);
     if ((head & 7u) != 0u) return noSheet(); // (people, vehicles, plants)
     uint2 key = sheetKey(record, head);
-    uint v = world.Load(key.x);
+    uint2 both = world.Load2(key.x);
+    uint v = both.x;
     float thin = float((v >> 1) & 127u) / 127.0;
-    if (((v ^ key.y) >> 8) || !(thin > 0.02)) return noSheet();
+    if (((v ^ key.y) >> 8) || !(thin > 0.02) || float((both.y >> 16) & 255u) < SHEET_FREE * 255.0) return noSheet();
     if (!(v & 1u)) return sheetAs(thin);
     Sheet s = noSheet();
     s.through = thin * CLOTH_MOST;
@@ -1100,17 +1105,19 @@ float thinAt(uint index)
     return isCloth(stuff) ? (lum(throughCloth(stuff)) > 0.01 ? 1.0 : 0.0) : float(stuff >> 26) / 63.0;
 }
 bool thinEnough(float thin) { return thin > 0.08; } // (less lets some hundredths through)
-// One that is seen: how thin it is there counts a little. "by": 0 to 1, by chance.
-void sheetSeen(uint record, uint stuff, float thin, float by)
+// One that is seen: how thin it is there counts a little, and whether it hangs in the air ("free"). "by": 0 to 1, by chance.
+void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
 {
     uint head = recordWord(record, 0);
     if ((head & 7u) != 0u) return;
     bool cloth = isCloth(stuff);
     if (cloth) thin = saturate(lum(throughCloth(stuff)) / CLOTH_MOST);
     uint2 key = sheetKey(record, head);
-    uint was = world.Load(key.x);
-    if (!((was ^ key.y) >> 8)) thin = lerp(float((was >> 1) & 127u) / 127.0, thin, 1.0 / 16.0);
-    world.Store2(key.x, uint2(key.y | uint(saturate(thin) * 126.0 + by) << 1 | (cloth ? 1u : 0u), head >> 22));
+    uint2 was = world.Load2(key.x);
+    float share = 0.25;
+    if (!((was.x ^ key.y) >> 8)) { thin = lerp(float((was.x >> 1) & 127u) / 127.0, thin, free ? 1.0 / 16.0 : 0.0); share = float((was.y >> 16) & 255u) / 255.0; }
+    share = lerp(share, free ? 1.0 : 0.0, 1.0 / 16.0);
+    world.Store2(key.x, uint2(key.y | uint(saturate(thin) * 126.0 + by) << 1 | (cloth ? 1u : 0u), head >> 22 | uint(share * 254.0 + by) << 16));
 }
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)

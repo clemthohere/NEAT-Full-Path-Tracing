@@ -383,12 +383,13 @@ fn said(rows: &[u32]) -> Vec<String> {
 }
 
 /// What lets light through, as `notes` of `shaders/paths/trace.hlsl` packs it: the material, how thin it is, whether it is the engine's cloth (that says how much
-/// comes through, and not how thin it is).
+/// comes through, and not how thin it is). "free": how often it hangs in the air, or it is a wall.
 fn sheets(rows: &[u32]) -> Vec<String> {
     let one = |v: &u32| {
         let part = (v >> 1 & 127) as f32 / 127.0;
         let number = v >> 16 & 1023;
-        if v & 1 != 0 { format!("{number}: cloth {:.2}", 3.0 * part) } else { format!("{number}: {part:.2}") }
+        let free = (v >> 8 & 255) as f32 / 255.0;
+        if v & 1 != 0 { format!("{number}: cloth {:.2}, free {free:.2}", 3.0 * part) } else { format!("{number}: {part:.2}, free {free:.2}") }
     };
     rows.iter().filter(|v| **v != 0).map(one).collect()
 }
