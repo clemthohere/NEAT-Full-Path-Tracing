@@ -13,9 +13,12 @@
 // `places`: the three corners of each triangle in the texture, six floats. The corners' numbers lie in clusters and their places in the texture
 // in a stream of the corners', the way the title's own programs read them (shaders/replace/sun_leaf_alpha.hlsli has the same lookup and says
 // what the words are).
+// (The sampler is written out as one of src/render/sampler_places.rs, where the driver has a place for it before all others.)
 #define ROOT                                                                                                                                   \
     "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants = 12, b0), UAV(u0), "                                       \
-    "StaticSampler(s0, filter = FILTER_MIN_MAG_MIP_POINT, addressU = TEXTURE_ADDRESS_WRAP, addressV = TEXTURE_ADDRESS_WRAP, addressW = TEXTURE_ADDRESS_WRAP)"
+    "StaticSampler(s0, filter = FILTER_MIN_MAG_MIP_POINT, addressU = TEXTURE_ADDRESS_WRAP, addressV = TEXTURE_ADDRESS_WRAP, "                  \
+    "addressW = TEXTURE_ADDRESS_WRAP, mipLODBias = 0, maxAnisotropy = 1, comparisonFunc = COMPARISON_NEVER, "                                  \
+    "borderColor = STATIC_BORDER_COLOR_TRANSPARENT_BLACK, minLOD = 0, maxLOD = 12)"
 
 RWByteAddressBuffer to : register(u0);
 SamplerState texel : register(s0);

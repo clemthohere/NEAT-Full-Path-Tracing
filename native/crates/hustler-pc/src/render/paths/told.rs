@@ -8,7 +8,7 @@ use crate::render::rays::own_buffer;
 use crate::render::sheet;
 
 /// What `notes` of `shaders/paths/trace.hlsl` writes, and after how many frames it is asked for again.
-pub(super) const BYTES: u64 = 5120 + super::COMPARED * 20;
+pub(super) const BYTES: u64 = 5120 + super::COMPARED * 32;
 fn every() -> u64 {
     if places().is_some() || super::referred() { 120 } else { 600 }
 }
@@ -211,8 +211,10 @@ fn say(words: &[u32]) {
             off_by = word(half) as f32 / (word(half + 4) as f32 * 256.0),
             "path tracing: the reference"
         );
-        let (light, mirrored) = compared(&words[5120 / 4..]);
+        let [light, mirrored, kept] = [[1, 2], [3, 4], [6, 5]].map(|of| compared(&words[5120 / 4..], of));
         tracing::info!(tick = word(0), ?light, ?mirrored, "path tracing: how much of the reference's light ours has (and how much that is), in 8 x 6 parts of the picture");
+        let lamps = compared(&words[5120 / 4..], [7, 3]);
+        tracing::info!(tick = word(0), ?kept, ?lamps, "path tracing: what the bound leaves of all that mirrors' rays bring, and how much of what ours mirror is lamps' highlights, in the same parts");
     }
     met(words);
 }
@@ -314,17 +316,14 @@ fn of_blue_alone(words: &[u32]) {
     }
 }
 
-/// Row by row what of the reference's light ours has in each part of the picture, and in brackets that light itself, exposed; the same of what mirrors
-/// (`OFF_PARTS` of `shaders/paths/shared.hlsli`).
-fn compared(words: &[u32]) -> (Vec<String>, Vec<String>) {
-    let rows = |ours: usize| {
-        let one = |p: &[u32]| match (p[0], p[ours], p[ours + 1]) {
-            (0, ..) => "-".to_owned(),
-            (many, a, b) => format!("{:.2} ({:.3})", f64::from(a) / f64::from(b.max(1)), f64::from(b) / 32.0 / f64::from(many)),
-        };
-        words.chunks_exact(5 * 8).map(|row| row.chunks_exact(5).map(one).collect::<Vec<_>>().join(", ")).collect()
+/// Row by row how much one sum is of another in each part of the picture, and in brackets a pixel's part of that other, exposed (`OFF_PARTS` of
+/// `shaders/paths/shared.hlsli`: which sum is which).
+fn compared(words: &[u32], [ours, all]: [usize; 2]) -> Vec<String> {
+    let one = |p: &[u32]| match (p[0], p[ours], p[all]) {
+        (0, ..) => "-".to_owned(),
+        (many, a, b) => format!("{:.2} ({:.3})", f64::from(a) / f64::from(b.max(1)), f64::from(b) / 32.0 / f64::from(many)),
     };
-    (rows(1), rows(3))
+    words.chunks_exact(8 * 8).map(|row| row.chunks_exact(8).map(one).collect::<Vec<_>>().join(", ")).collect()
 }
 
 /// Things a picture of which was no picture, those that most rays came to first (`OFF_AMISS` of `shaders/paths/shared.hlsli`).

@@ -199,7 +199,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         {
             h.normal = rounded(h, d);
             float3 seen;
-            if (shownThen(h.position, h.normal, seen)) return seen * (1.0 - highlightHas(h.position, h.normal, o, wide)) * through;
+            if (shownThen(h.position, h.normal, false, seen)) return seen * (1.0 - highlightHas(h.position, h.normal, o, wide)) * through;
         }
         wanted(h, b == 0u && sharp, true);
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
@@ -325,12 +325,12 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
 
 // ------------------------------------------------------------------- pixels
 // What the title's shading takes, as "together" leaves it: people's light all in one place, for nothing smooths it here.
-static uint gPart = 0u; // of the picture, for the log (OFF_PARTS)
+static uint gPart = 0u; // where the sums of this part of the picture are, for the log (OFF_PARTS)
 void show(uint index, Sum m)
 {
     float4 both = float4(lum(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb), lum(m.light) * gCam.exposure, lum(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb), lum(m.gleam) * gCam.exposure);
     uint4 told = uint4(WaveActiveSum(min(max(both, 0.0), 50.0)) * 32.0 + 0.5);
-    uint many = WaveActiveCountBits(true), part = OFF_PARTS + gPart * 20u;
+    uint many = WaveActiveCountBits(true), part = gPart;
     if (WaveIsFirstLane())
     {
         world.InterlockedAdd(part, many);
@@ -351,7 +351,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     loadLamps();
     axes(gCam);
     uint2 part = min((group.xy * 8u + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
-    gPart = part.y * 8u + part.x;
+    gPart = OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
     uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
     if (all(id.xy == 0u))
     {
