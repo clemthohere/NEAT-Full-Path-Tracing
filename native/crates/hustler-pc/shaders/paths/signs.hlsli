@@ -178,7 +178,7 @@ uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + (NEAR_ALL + NEAR_
 // How many of all ways go to spots, by what comes from them and what else there is.
 float spotShare(uint hint, float sum)
 {
-    float x = sum * INV_PI, share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)));
+    float x = sum * INV_PI, usual = hint == NO_HINT ? 0.0 : hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)), share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * usual);
     return share > 0.02 ? share : 0.0;
 }
 // One of a hint's spots, and what the hint keeps of it (false: it has no more). "tile": one of those the tile has chosen, those for mirrors from TILE_EACH on.
@@ -427,10 +427,17 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     uint3 lean = 0u;
     float weight = 0.0, key = 0.0;
     uint4 last0 = world.Load4(nearbyAt(tile) + 32u), last1 = world.Load4(nearbyAt(tile) + 48u);
-    if (SIGNS && gsSpotHint[0] != NO_HINT)
+    if (SIGNS)
     {
         float worth_ = -1.0, best = 0.0;
-        if (lane < 2u * NEAR_SHOWN)
+        if (gsSpotHint[0] == NO_HINT && lane < TILE_SHOWN)
+        {
+            // (Where none of the hints there knows enough yet, as the camera goes along a street, the tile goes on with what it had. It asked for
+            // nothing there, and a sign had a hole of eight pixels in the road for a frame.)
+            uint had = lane < 4u ? last0[lane & 3u] : last1[lane & 3u], its = world.Load(spotAt(shownWhich(had)) + 44u);
+            if (shownChance(had) > 0.0 && (its >> 31)) which = shownWhich(had) | ((its >> 24) & 7u) << 12;
+        }
+        else if (lane < 2u * NEAR_SHOWN)
         {
             uint slot = lane / NEAR_SHOWN, hint = gsSpotHint[slot], j = lane % NEAR_SHOWN;
             uint e = hint == NO_HINT || (slot && hint == gsSpotHint[0]) ? 0u : world.Load(nearRow(hint, NEAR_SPOTS + j));
