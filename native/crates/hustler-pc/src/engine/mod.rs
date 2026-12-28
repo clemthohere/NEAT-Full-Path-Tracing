@@ -22,6 +22,7 @@ pub(crate) mod job_trace;
 pub(crate) mod jobs;
 pub(crate) mod lamp_shadows;
 pub(crate) mod mirror_trees;
+pub(crate) mod model_waits;
 mod more_workers;
 mod occlusion;
 pub(crate) mod order;
@@ -151,6 +152,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         far_objects::install(base);
         phone::install(base)?;
         save_wait::install(base)?;
+        model_waits::install(base)?;
         effects::install(base)?;
         first_person::install(base, hooks)?;
         view_angle::install(base)?;

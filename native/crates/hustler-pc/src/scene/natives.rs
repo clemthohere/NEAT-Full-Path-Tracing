@@ -161,6 +161,8 @@ const NO_FILE: u32 = 0xFFF_FFFF;
 /// `f(description + 0x10, kind)`: a model's addition of that kind; and where the title has the number of the kind that sets a model aside.
 const ADDITION: usize = 0x4E8_F430;
 const SETS_ASIDE: usize = 0x999_E6CC;
+/// `f()`: where the title has what it streams from.
+const STREAMS: usize = 0x4D9_EDA0;
 
 /// The offsets `i` in `code` where `48 B9 <8-byte id>` (`mov rcx, id`) starts,
 /// in order, with the id inside `code`.
@@ -309,6 +311,19 @@ impl Natives<'_> {
             std::mem::transmute::<usize, extern "system" fn(u64, u32) -> u64>(self.0.base + ADDITION)(described + 0x10, kind)
         };
         (addition != 0).then_some(addition)
+    }
+
+    /// The file that describes the model of this name.
+    pub(super) fn described_by(&self, model: u64) -> Option<crate::engine::model_waits::File> {
+        // SAFETY: the title of this exact build (`install`), on its script thread, where its natives look models up too.
+        unsafe { crate::engine::model_waits::described_by(self.0.base, model) }
+    }
+
+    /// Where the title has what it streams from.
+    pub(super) fn streams(&self) -> Option<u64> {
+        // SAFETY: a function of this exact build (`install`) that gives an address, called by all of its threads.
+        let streams = unsafe { std::mem::transmute::<usize, extern "system" fn() -> u64>(self.0.base + STREAMS)() };
+        (streams != 0).then_some(streams)
     }
 
     /// Calls the title's handler of `native` with `argc` argument cells and

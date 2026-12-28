@@ -103,6 +103,14 @@ pub(super) trait World {
     fn sets_aside(&self, _described: u64) -> Option<u64> {
         None
     }
+    /// The file that describes the model of this name.
+    fn described_by(&self, _model: u64) -> Option<super::models::File> {
+        None
+    }
+    /// Where the title has what it streams from.
+    fn streams(&self) -> Option<u64> {
+        None
+    }
     /// Asks the title for a model's file, as its scripts do: it stays until the script that runs in this tick ends.
     fn ask_for_model(&self, _model: u64) {}
 }
@@ -258,6 +266,12 @@ impl World for Natives<'_> {
     }
     fn sets_aside(&self, described: u64) -> Option<u64> {
         self.addition(described)
+    }
+    fn described_by(&self, model: u64) -> Option<super::models::File> {
+        Natives::described_by(self, model).map(|file| super::models::File { number: file.number, in_memory: file.in_memory, loaded: file.loaded })
+    }
+    fn streams(&self) -> Option<u64> {
+        Natives::streams(self)
     }
     fn ask_for_model(&self, model: u64) {
         if self.has(Native::RequestModel) {

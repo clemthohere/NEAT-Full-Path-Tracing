@@ -106,6 +106,7 @@ given one change at a time: while a former one still waits, the next one does to
 | `rain_range` | the ground's fog jumped in the rain |
 | `first_person`, `view_angle`, `crowds`, `effects`, `color_filter` | what the player's settings ask for |
 | `phone`, `save_wait` | the exposure goes on while the phone's camera comes and goes; a save waits for its memory as long as on a console at every frame rate; on unless `LARP_PHONE_EXPOSURE=0`, `LARP_BUFFER_DEADLINE=0` say otherwise |
+| `model_waits` | a model that names another one is kept back until that is there, and the engine asks for the other only once: if it does not come, all things of the first are missing. With `LARP_MODEL_WAITS=1` what has not come in ten seconds is given back and asked for again; `tell` only says so on the log; off so far |
 | `ray_pool` | room for 1,024 moving objects among what rays can hit, not 384, on a card with 10 GiB or more; off with `LARP_BVH_LARGE_POOL=0` |
 | `far_objects` | cars and people come into the reflections from about 150 m on, not 75 to 100, at every quality; off with `LARP_RT_FAR_OBJECTS=0` |
 | `lamp_shadows` | every lamp throws shadows, of walls too, where the engine left them out (PC_RENDER.md, "Lamps behind walls"); off with `LARP_LAMP_SHADOWS=0` |

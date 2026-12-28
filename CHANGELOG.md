@@ -33,6 +33,9 @@ the older layer stays available beside it.
 - What stands from "Farther reflections" to here came by way of [Tequila](https://github.com/recompdev/tequila) 0.8. The farther reflections, textures sooner on the card and the
   triggers on the map are by Ememas07 there, the yellow filter is from Beer by Beer-XOF, that no frame waits for a stuck pipeline is from Darner by TrustNo1,
   and how the memory of textures is counted is from Fidelity by 808squigg.
+- **For tests:** a switch lets a model that waits for another one ask for it again. Where the title keeps its models is from
+  [VISE](https://github.com/letilav0/vise) by letilav0 (MIT), how it says that a file is loaded from [whibwhi](https://github.com/excorvus/whibwhi-own) by excorvus
+  (GPL-3.0-or-later).
 - **The launcher's journal** shows how each session ran, from the game's own log: frame rate, 1% lows, memory, how busy the card was, what was changed since
   the session before and what that brought, with suggestions to apply in one click. The log no longer grows without end.
 - **Setups** keep all graphics settings under a name and share them as a short code. A street that the launcher draws shows texture filtering and sharpness
