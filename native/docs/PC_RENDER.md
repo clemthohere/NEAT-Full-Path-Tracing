@@ -1146,8 +1146,15 @@ came from, and a cache of light by place.
   pixel and of a cell go to spots, evenly through the ellipsoid as it is seen from there. No light is asked for by itself: such a way brings what it meets, as every
   other, and counts by how likely all sorts of ways together were to take it. So nothing counts twice, what has gone, moved or gone out costs noise and never
   light, what blinks is as bright as it is right then, and what no spot covers is found by chance as before. Only the first stretch of a way is sent so;
-  mirrors, glass and where ways go on do without, and the haze has ways of its own (below). Tried with the programs' own code on a processor (a street of 96 signs, 72 of them behind walls): the
+  glass and where ways go on do without, and the haze has ways of its own (below). Tried with the programs' own code on a processor (a street of 96 signs, 72 of them behind walls): the
   same mean, a ninth of the variance. The engine's lamps beside many signs shine as well, as they do for the engine's own bounced light.
+  *Rough mirrors* send up to half of their ways there too (`Lobe`): wet asphalt at night shows the lamps of the street as wide bands of glitter. Its ways met a bulb
+  once in thousands, the bound on what one may bring took all but a tenth of that away, and in the test of a bus stop in rain the road had 0.02 of the 0.35 that
+  the reference has. Each spot counts by how much of it stands in that mirror. Those the mirror's own ways find by themselves one time in four and more are left to
+  them bit by bit, so a smooth mirror sends none and shows what it showed. Which 24 spots a place keeps goes by that as well: one that a wet floor there would show
+  the eye counts up to sixteen times (`nearGives`), or a street lamp far down the road would make room for the shop window beside it. There are no more rays than before. The bound goes up by what the spot in that direction is
+  known to give, for smooth mirrors as well: a lamp in a puddle, in car paint or in a pane is as bright as it is and not grey. Tried with 400,000 ways each on
+  roughnesses from 0.1 to 0.45 seen from flat to steep: the same mean as without spots and without a bound, a fifth to a fortieth of the noise.
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are and how many ways went where one is.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
   or are not known): lit windows with a room behind them are still dark for the rays, but not in mirrors, which have them from the picture.

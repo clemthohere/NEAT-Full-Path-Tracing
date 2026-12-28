@@ -472,6 +472,9 @@ static bool gCoarse = false;
 #define FIRST(b) ((b) == 0u)
 #endif
 static float3 gGlows; // what the last place met gives off by itself
+#ifdef LENSES
+static float3 gShown; // and what a sharp way's first place shows by itself or in the picture: no chance is in that
+#endif
 static uint gFlat; // whether that is part of a pane that may throw the sun (1), and mirrors where it was met (2): "mirrorLike"
 static bool gFromPlace = false; // the way comes from a place that asks such panes for the sun
 #ifdef HAZE
@@ -506,6 +509,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     float2 finish = gFinish;
     gGlows = glow(h, d);
 #ifdef LENSES
+    if (FIRST(b)) gShown = gGlows;
     [branch] if (b == 0u) gGlows += lens(h, a);
 #endif
 #ifdef HAZE
@@ -683,7 +687,13 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             {
                 float3 seen;
                 h.normal = rounded(h, d);
-                if (shownThen(h.position, h.normal, seen)) { light += through * seen; break; }
+                if (shownThen(h.position, h.normal, seen))
+                {
+#ifdef LENSES
+                    if (FIRST(b)) gShown = seen;
+#endif
+                    light += through * seen; break;
+                }
             }
             ends = meet(h, d, b, spread, through, light, behind);
         }

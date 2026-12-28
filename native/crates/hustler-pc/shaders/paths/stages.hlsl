@@ -223,7 +223,7 @@ void cellsAim(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         {
             float pick = rnd();
             u = rnd2();
-            if (pick < spots.share) spotTaken(hint, spots, from, c.n, pick / spots.share, u, d);
+            if (pick < spots.share) spotTaken(hint, spots, from, pick / spots.share, u, d);
         }
         world.Store2(rayAt(at * CELL_RAYS + i), uint2(at | i << 25 | OF_CELL, packNormal(d)));
     }
@@ -450,6 +450,8 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         world.Store(OFF_HINTED + index * 4u, hinted);
         Spots spots = (Spots)0;
         if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, s.from, s.n);
+        Spots shown = (Spots)0; // (those that stand in its mirror)
+        if (SIGNS && hinted && !o.one && !s.person) shown = spotsFor(hinted >> 18, s.from, lobeOf(o.m));
         bool plants = !s.person && z < 150.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
@@ -485,7 +487,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 {
                     float pick = rnd();
                     u = rnd2();
-                    if (pick < spots.share) spotTaken(hinted >> 18, spots, s.from, s.n, pick / spots.share, u, d);
+                    if (pick < spots.share) spotTaken(hinted >> 18, spots, s.from, pick / spots.share, u, d);
+                }
+                if (kind == 1u && shown.share > 0.0)
+                {
+                    float pick = rnd();
+                    u = rnd2();
+                    if (pick < shown.share) spotTaken(hinted >> 18, shown, s.from, pick / shown.share, u, d);
                 }
                 float nl = dot(d, s.n);
                 go = nl > 0.0 && dot(d, s.g) > (kind == 0u ? 0.0 : -0.02);
@@ -506,6 +514,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             else if (kind == 3u)
             {
                 d = mirrorWay(c, rnd2());
+                if (SIGNS && hinted)
+                {
+                    shown = spotsFor(hinted >> 18, s.from, lobeOf(c));
+                    float pick = rnd();
+                    float2 u = rnd2();
+                    if (pick < shown.share) spotTaken(hinted >> 18, shown, s.from, pick / shown.share, u, d);
+                }
                 float low = dot(d, s.g);
                 go = dot(d, c.n) > 0.0;
                 // Never into the car itself: that would be a black dot.
@@ -917,8 +932,23 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 if (float(luck >> 16) >= left * 65536.0) left = -1.0;
             }
         }
+        // Some of a mirror's went to what glows too.
+        float its_ = 1.0, own = 1.0, spare_ = 0.0;
+        if (SIGNS && hinted && (kind == 3u || (kind == 1u && !s.person)))
+        {
+            uint which = NO_SPOT;
+            Pixel by = o.m;
+            if (kind == 3u) by = c;
+            Lobe mirror = lobeOf(by);
+            if (mirror.on || lum(came) > 4.0 * top) its_ = lobeMet(hinted >> 18, s.from, mirror, d, own, spare_, which);
+            if (which != NO_SPOT)
+            {
+                toSpots++;
+                if (taught != NO_HINT && !(found.y & OF_PICTURE)) spotTold(hinted >> 18, which, came, hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu));
+            }
+        }
         if (SIGNS && hinted && taught != NO_HINT && kind < 2u && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, s.from + d * dist, endFace(found.y >> 16), came);
-        if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * left);
+        if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, own));
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         // Outdoors all that the shade gets counts for less than it is.
         if (kind == 0u) came *= shaded;
@@ -948,8 +978,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 }
             }
         }
-        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * shadowing(o.m, d), 4.0 * (top + room)); away += dist; }
-        else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * shadowing(c, d), 4.0 * (top + room)); coatAway = dist; }
+        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * (shadowing(o.m, d) * its_), 4.0 * (top + room + spare_)); away += dist; }
+        else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * (shadowing(c, d) * its_), 4.0 * (top + room + spare_)); coatAway = dist; }
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), top); coatAway = dist; }
     }

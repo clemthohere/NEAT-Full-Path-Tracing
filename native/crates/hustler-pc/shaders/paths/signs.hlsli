@@ -204,15 +204,15 @@ Spots spotsFor(bool tile, uint hint, float3 from, float3 n)
     return o;
 }
 // A way to one of them (false: none, and the way is the other sorts').
-bool spotTaken(uint hint, Spots o, float3 from, float3 n, float pick, float2 u, inout float3 d)
+bool spotTaken(uint hint, Spots o, float3 from, float pick, float2 u, inout float3 d)
 {
     float left = pick * o.sum;
     uint j = 0u, last = 0u;
     [loop] for (; j < NEAR_SPOTS; j++) if (o.weight[j] > 0.0) { last = j; left -= o.weight[j]; if (left < 0.0) break; }
     uint e = world.Load(nearRow(hint, last));
     Spot s = spotFrom(e, from);
-    float3 v;
-    if (!(spotWeight(s, nearWorth(e), n, 0.0, v) > 0.0)) return false;
+    float3 v = ballOf(s, s.to);
+    if (!s.there || !(dot(v, v) > SPOT_OUT)) return false;
     // (As the row of rays keeps it. One that this puts out of the ellipsoid would count as a way of the other sorts.)
     float3 way = unpackNormal(packNormal(spotWay(s, v, u)));
     if (!(spotChance(s, v, way) > 0.0)) return false;
@@ -256,6 +256,82 @@ SpotsMet spotsMet(bool tile, uint hint, float3 from, float3 n, uint firstWay, ui
 float spotMixed(SpotsMet o, uint k, float others) { return (1.0 - o.share) * others + o.share * o.chance[k]; }
 float spotLeft(SpotsMet o, uint k, float others) { return o.share > 0.0 && o.chance[k] > 0.0 ? saturate((1.0 - o.share) * others / spotMixed(o, k, others)) : 1.0; }
 float spotSpare(SpotsMet o) { return o.share > 0.0 ? SPOT_BOUND * o.sum * INV_PI / o.share * gLevel / max(gCam.exposure, 1e-20) : 0.0; }
+#ifdef TILE_SPOTS
+// A rough mirror shows what glows as a wide faint gleam: the lamps of a street in wet asphalt. Its ways met a bulb once in thousands, and the bound on what one may
+// bring took nearly all of that away. So some of them go to the spots as well, each spot by how much of it stands in that mirror; one that the mirror's own ways
+// find often enough, as all in a smooth one, is left to those.
+struct Lobe { Pixel s; float3 r; float alpha, seen; bool on; }; // the way it mirrors; how wide ("mirrorWay"), how much of its facets the eye sees
+#define LOBE_LEAST 0.004 // smoother mirrors send none
+Lobe lobeOf(Pixel s)
+{
+    Lobe b;
+    b.s = s; b.r = 2.0 * s.nv * s.n - s.back; b.alpha = max(mirrorSpread(s.rough), LOBE_LEAST);
+    b.on = mirrorSpread(s.rough) * (1.0 - abs(s.much)) > LOBE_LEAST;
+    b.seen = 0.5 / (s.nv + stretch(s, b.alpha, s.back));
+    return b;
+}
+// How likely "mirrorWay" is to go there.
+float lobeChance(Lobe b, float3 d) { return dot(d, b.s.n) > 0.0 ? facets(b.s, b.alpha, normalize(d + b.s.back)) * b.seen : 0.0; }
+// ("gives": how much of its light there is in the mirror, all in all.)
+float lobeWeight(Spot s, float worth_, Lobe b, out float3 v, out float gives)
+{
+    v = ballOf(s, s.to); gives = 0.0;
+    float v2 = dot(v, v), d2 = dot(s.to, s.to);
+    if (!s.there || !(d2 > 1e-8) || !(v2 > SPOT_OUT) || !isfinite(v2)) return 0.0;
+    float k2 = v2 / d2, wide = min(6.28318530718 * ballCone(v2) * k2 * sqrt(k2) / (s.i.x * s.i.y * s.i.z), 6.28318530718);
+    // (By the way to it that is the nearest to the mirrored one.)
+    float3 l = s.to * rsqrt(d2), off = b.r - l * dot(b.r, l);
+    float away = length(off), its = dot(b.r, l) > 0.0 && away <= sqrt(wide * INV_PI) ? 1.0 : sqrt(wide * INV_PI) / max(away, 1e-6);
+    float met = wide * lobeChance(b, its >= 1.0 ? b.r : normalize(l + off * its)); // how often the mirror's own ways meet it, 1 and more: nearly always
+    gives = sqrt(worth_) * min(met, 1.0) * saturate((1.0 - length(s.face) - dot(s.face, l)) * 8.0 + 0.2);
+    if (!isfinite(gives)) gives = 0.0;
+    return gives / (1.0 + 16.0 * met * met);
+}
+Spots spotsFor(uint hint, float3 from, Lobe b)
+{
+    Spots o = (Spots)0;
+    if (!b.on) return o;
+    [loop] for (uint j = 0u; j < NEAR_SPOTS; j++)
+    {
+        uint e; Spot s;
+        if (!nearSpot(true, hint, j, from, e, s)) break;
+        float3 v; float gives;
+        o.weight[j] = lobeWeight(s, nearWorth(e), b, v, gives);
+        o.sum += o.weight[j];
+    }
+    o.share = spotShare(hint, o.sum * PI);
+    return o;
+}
+// For who takes in what such a way found: by how much it counts for one of the mirror's own ("own": how much of that is theirs, 1 all), what it may bring on top of
+// their bound, and which spot it would have gone to (NO_SPOT: none). A lamp that stands in a mirror for sure, as in puddles and on cars, is as bright there as it
+// is: the bound left a tenth of it.
+float lobeMet(uint hint, float3 from, Lobe b, float3 d, out float own, out float spare, out uint which)
+{
+    float sum = 0.0, chance = 0.0, most = 0.0, sure = 0.0;
+    own = 1.0; spare = 0.0; which = NO_SPOT;
+    [loop] for (uint j = 0u; j < NEAR_SPOTS; j++)
+    {
+        uint e; Spot s;
+        if (!nearSpot(true, hint, j, from, e, s)) break;
+        float3 v; float gives;
+        float w = lobeWeight(s, nearWorth(e), b, v, gives);
+        if (!(w > 0.0)) continue;
+        sum += w;
+        float its = w * spotChance(s, v, d);
+        chance += its;
+        if (its > 0.0) sure += gives;
+        if (its > most) { most = its; which = j; }
+    }
+    float share = b.on ? spotShare(hint, sum * PI) : 0.0, one = SPOT_BOUND * gLevel / max(gCam.exposure, 1e-20);
+    spare = one * sure;
+    if (!(share > 0.0)) { which = NO_SPOT; return 1.0; }
+    float mirrors_ = lobeChance(b, d), all_ = (1.0 - share) * mirrors_ + share * (isfinite(chance) ? chance / sum : 0.0);
+    if (!(all_ > 0.0)) return 1.0;
+    own = saturate((1.0 - share) * mirrors_ / all_);
+    spare += one * (1.0 - own) * sum / share;
+    return mirrors_ / all_;
+}
+#endif
 // What one way to a spot found, for the hint it went by: by how bright the spot is, in 1024 parts, no more than 16 times that. (A whole wall may
 // ask one hint, and the sum has to hold.)
 void spotTold(uint hint, uint j, float3 came, uint turn)
@@ -347,6 +423,15 @@ void signs(uint spot : SV_DispatchThreadID)
 #define NEAR_LOOKS 64u
 #define NEAR_LEAN 0.4
 #define NEAR_LEAST 0.002 // a spot that gives nothing there is asked again now and then: doors open
+// One that would stand in a wet floor there, as the eye sees it, counts for more: a street lamp far down the road gives next to no light here, and yet its gleam is the
+// brightest thing on the asphalt.
+#define NEAR_SHOWN 15.0
+float nearGives(Spot s, float worth_, float3 n, float3 from)
+{
+    float3 v;
+    float c = dot(normalize(s.to * rsqrt(max(dot(s.to, s.to), 1e-8)) - from * rsqrt(max(dot(from, from), 1e-8))), n);
+    return spotWeight(s, worth_, n, NEAR_LEAN, v) * (1.0 + NEAR_SHOWN * sq(saturate((c - 0.95) * 20.0)));
+}
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void signsNear(uint hint : SV_DispatchThreadID)
@@ -355,7 +440,7 @@ void signsNear(uint hint : SV_DispatchThreadID)
     if (hint >= HINTS) return;
     uint4 head = world.Load4(OFF_HINT + hint * 16u), place = world.Load4(nearAt(hint));
     if (head.x == 0u || gTick - head.y > 1u || all(place.xyz == 0u)) return;
-    float3 n = sideWay(head.z >= HINT_NEW ? head.z & 7u : head.z >> 29), from = asfloat(place.xyz) - gCam.position, v;
+    float3 n = sideWay(head.z >= HINT_NEW ? head.z & 7u : head.z >> 29), from = asfloat(place.xyz) - gCam.position;
     // How much of what new ones promise does come: in a room with a street of signs outside next to nothing.
     float comes = f16tof32(place.w & 65535u), sure = f16tof32(place.w >> 16), got = 0.0, tries = 0.0;
     if (!(sure > 0.0) || !isfinite(comes)) { comes = 0.3; sure = 8.0; }
@@ -382,7 +467,7 @@ void signsNear(uint hint : SV_DispatchThreadID)
         }
         worth_ = max(worth_, NEAR_LEAST * s.worth);
         // (One that was tried and gave nothing makes room for any other.)
-        gives[have] = ways > 8.0 && worth_ < 4.0 * NEAR_LEAST * s.worth ? 0.0 : spotWeight(s, worth_, n, NEAR_LEAN, v);
+        gives[have] = ways > 8.0 && worth_ < 4.0 * NEAR_LEAST * s.worth ? 0.0 : nearGives(s, worth_, n, from);
         own[have] = nearPack(e, worth_, ways);
         have++;
     }
@@ -396,7 +481,7 @@ void signsNear(uint hint : SV_DispatchThreadID)
         // (First the one that a way found by chance: nothing stands before that.)
         uint which = k == 0u ? missed & 0x7fffu : world.Load(OFF_SPOTS + 16u + ((start % many + k) % many) * 4u);
         Spot s = spotFrom(which, from);
-        float promise = (k == 0u ? 1.0 : comes) * s.worth, its = spotWeight(s, promise, n, NEAR_LEAN, v);
+        float promise = (k == 0u ? 1.0 : comes) * s.worth, its = nearGives(s, promise, n, from);
         // (By a little more, or two that are alike would take turns.)
         if (!(its > 0.0) || (have == NEAR_SPOTS && !(its > 1.2 * gives[least]))) continue;
         bool known = false;
