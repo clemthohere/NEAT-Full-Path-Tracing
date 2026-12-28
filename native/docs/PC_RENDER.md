@@ -74,7 +74,8 @@ engine lets go of its object (`Hears::gone`), and no thread has to look for thos
 
 `pace.rs`. The engine tells its device how long a frame is to be and waits for events: the beginning of a frame, which it only looks at, and the
 turn of the picture, for which it does wait before each present. One clock stands for both. It ticks once in the length of a frame, counted from
-its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. The
+its start, so being late once does not add up; an event happens once a tick; and what has happened since the last wait is not waited for again. How long a
+frame is comes from where the engine puts it with new settings (`settings::frame_length`): what it tells the device is always a change of the rate behind. The
 engine's settings end at 60 a second: what is as short as that is as short as the player's frame rate (`LARP_FRAME_RATE`) says.
 
 ### Reflex
