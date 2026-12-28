@@ -1225,6 +1225,10 @@ came from, and a cache of light by place.
   to no light on the ground before us, and yet they are what it glitters with: a tenth of that was left on rough asphalt. So where more than a tenth of a mirror's
   ways would go to spots, a rough pixel has a second way for its mirror in that frame, like a smooth one (`TWO_FROM`, `aim`, which leaves word of it in `OUT_TWO`).
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
+  *Eight for a tile*: each pixel weighed the 24 spots of its hint for the light and 16 more for its mirror, in `aim` and again in `settle`, by day too, where one way in a hundred
+  goes to a spot. Now each tile of 8 x 8 pixels takes eight of both sorts for each of its two hints (`tileChosen`): those that give the most at one of its places, by chance
+  among those that are nearly alike, others in each frame, and none at all where all of them together would get no way. `aim` leaves word of them (`OFF_NEARBY`, half a
+  byte a pixel) and `settle` goes by the same, so a way still counts by how likely it was to be taken and the mean stays what it is.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
   Which kinds glow, and how, is known from the engine's resolve programs alone (`GLOWS` and `shinyPaint` of `colour.hlsli`, where those are named that do not
@@ -1302,6 +1306,9 @@ came from, and a cache of light by place.
   found it. Whether they see where it ends was not asked: light that comes in by a narrow gap is seen by each of them another way, so up to half of it was lost,
   and a motel room by day had 0.92, 0.83 and 0.78 of the reference's light, its bed 0.7. `look` asks now, by a ray from each of the pixels beside whose share is
   worth it, and what does not see the end does not count. A way of a pixel beside that is blocked here brings nothing, for the same reason.
+  These rays were half of all that `look` sends, and nearly all of them say what was believed anyway. So one pixel of four asks first, others in each frame, and the rest of its
+  tile only if something was in the way (`gsBlocked`). Then all of the tile have asked, so it is known in how many of four frames that comes about, and what is
+  found counts by so much more: the mean is as if all asked always.
 - **Where cells begin**: a cell of the light cache is 12.5 cm wide near the camera and more farther away. Its rays start 12 mm before its place, but no
   farther than half way to what is right before it: from the underside of a bin or a paper roll they began below the floor it stands on, and the floor
   mirrored a bin that glowed with the sky; rooms had pale patches along their ceilings for the same reason (`cellsAim`; `paths-foot.txt`, `paths-leaks.txt`).
@@ -1326,6 +1333,10 @@ came from, and a cache of light by place.
   was cut. And all pixels of a place together get back what they lost. (The best fit to each, as it was first, gave a tenth to a third more than that where
   windows are at the side: a bath by day was 14 % too light.) Tried with the same sums on a processor (one window or two, faces up to 42 degrees apart, three
   bounds): those that face it most have 0.9 to 1.0 of their light and had 0.6 to 0.9, those half way 0.94 to 1.08 and had up to twice as much.
+  A place is half a metre wide, though, and half of it may lie in the shade: the back wall, the tub's side and the floor of that bath got 1.3 to 2.2 times their light, the darker
+  the more, and all of it was light the bright tiles beside them had lost. So a place keeps how bright what is left of the ways is on the mean, too, and what was cut goes
+  back to each pixel in proportion to what is left of its own light. Only where more is cut than left, so where hardly any way finds the light, the rest goes to all
+  by the way it came, as above.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
