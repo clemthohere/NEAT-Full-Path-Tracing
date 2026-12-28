@@ -24,7 +24,7 @@
 //  - how a lamp shines: the title's formulas for its middle ("lampLight", "shine", "inside"), what share of it bounces ("share"), and that nothing within 35 cm
 //    of it is in its way. A lamp's own glass, where it glows, is met besides. What a lamp gives to its own holder is left out of dull mirrors, as its glass is: they
 //    have its highlight ("ownLight").
-//  - the sky's two pictures without the sun's disc; no air on the ways of light but on the first stretch of a mirror ("hazed").
+//  - the sky's two pictures without the sun's disc; the title's own haze on the ways of light ("aired"), and on the first stretch of a mirror what is seen of it ("hazed").
 //  - what mirrors show that the last picture had ("shownThen": that picture has this light in it by then). "set mirrors_ask_picture off" leaves it out here too.
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
 //    of its two mirrors ("secondLayer", matter.hlsl).
@@ -268,9 +268,21 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         Hit h = beyond(o, d, start, reach);
         gSees = LIGHT_SEES;
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
-        if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) return 0.0;
+        if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { away = 5000.0; return 0.0; }
         through *= panes();
-        if (!h.kind) { light += through * (b == 0u && (sharp || !(gFromPlace || behind)) ? skyFine(d) : skyLight(d)); if (b == 0u) gStraight = light; break; } // (As "shoot" has it.)
+        // (As "shoot" has it. The haze on the first stretch is for who asks.)
+        if (!h.kind)
+        {
+            light += through * (b == 0u ? (sharp || !(gFromPlace || behind) ? skyFine(d) : skyLight(d)) : aired(o, d, 10000.0, skyLight(d), 0.0));
+            if (b == 0u) gStraight = light;
+            break;
+        }
+        if (b > 0u)
+        {
+            float3 left, own;
+            airOn(o, d, h.t, false, 0.0, left, own);
+            light += through * own; through *= left;
+        }
         float3 g = h.normal;
         gRoundWas = 1.0;
         if (b == 0u) away = h.t;
@@ -572,7 +584,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
             came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
         }
         else came = truly(from, d, begin, wide, kind == 2u, away);
-        if (!(kind & 1u)) came *= covered;
+        if (!(kind & 1u)) came = (grown ? came : aired(from, d, away, came, outdoors)) * covered;
         if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }
         else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
