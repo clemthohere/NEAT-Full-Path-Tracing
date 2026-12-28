@@ -1155,7 +1155,10 @@ came from, and a cache of light by place.
   day behind them, while the curtain itself glowed in the picture. Only the picture says how thin a thing is, so one pixel of 64 that shows such a thing near looks up which
   of the rays' things it is and keeps that by its material and its picture (`sheetSeen`, `OFF_SHEETS`, `sheets` in the log); one that was never seen near stays a wall. What
   shines on its other side is what the light cache has there: a cell of its own, that faces the other way and whose rays start behind the folds (`behindThin`, `cellsAim`).
-  If the thing lies on a wall that cell stays empty (`buried`). Its front gives back less of the sun and the lamps, as in the picture. The reference has it too.
+  If the thing lies on a wall that cell stays empty (`buried`). The engine has the same number for wood and tiles on walls, where it does nothing. So it is also kept how
+  often a thing hangs in the air (`alone`, `free` in the log): below 0.3 it is a wall. And the cell of the other side has a key of its own: the wall of the next room, 10 cm on,
+  faces the same way and lay in the same cell, so the partition before a bath let the bath's daylight through (`cost15`, 28 December: a room by day twice as light as it is,
+  with an orange glow along the ceiling). Its front gives back less of the sun and the lamps, as in the picture. The reference has it too.
 - **People** (`path_through` in a scene, `paths-people.txt`). The engine multiplies light and mirror on them by a drawn rim, so that they stand out: bright lines around faces
   and arms, whatever light there is. While ours runs, its light pass finds noughts in the place of that rim (`edges.rs`: nothing is recompiled, and without path tracing all
   is as it was). Its lamps that light nobody but people are left out too, and those that light all but them light them (`set path_alike off` for the engine's

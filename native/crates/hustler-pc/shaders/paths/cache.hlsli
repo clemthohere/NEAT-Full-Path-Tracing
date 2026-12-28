@@ -15,6 +15,7 @@
 // half out there, and one answer for both is a lamp in the dark: behind the curtain of a bath there was three to five times the light there is. So who asks from a
 // place that has little of the day has cells of its own ("innerBy"): what these know is what the ways from in there meet. 1: that is so; 2: it is not; 0: nobody knows.
 static uint gInner = 0u;
+static bool gOtherSide = false; // of something thin: it has cells of its own, for a wall as thin as a cell has the light of the next room there; "cellsAim" looks for where that is
 float cellSize(float away, out uint level)
 {
     level = uint(clamp(ceil(log2(max(away, 1e-3) / CELL_NEAR)), 0.0, 15.0));
@@ -34,7 +35,7 @@ uint facing(float3 n)
 uint2 cellKey(float3 p, float3 n, float size, uint level)
 {
     int3 c = int3(floor((p + n * (0.13 * size)) / size));
-    uint side = level | facing(n) << 4 | (gInner == 1u ? 1024u : 0u);
+    uint side = level | facing(n) << 4 | (gInner == 1u ? 1024u : 0u) | (gOtherSide ? 2048u : 0u);
     uint h = hash32(uint(c.x) ^ hash32(uint(c.y) ^ hash32(uint(c.z) ^ hash32(side + 0x51ed270bu))));
     uint check = hash32(h ^ (uint(c.x) * 0x9e3779b1u + uint(c.y) * 0x85ebca77u + uint(c.z) * 0xc2b2ae3du + side)) | 1u;
     return uint2(check, h & (CELLS - 8u));
@@ -106,7 +107,6 @@ Lit cellLight(uint cell)
 // chose, and those were always the rays of other cells, which come first in the row: they see far more of what lies in the sun than the picture's do, and the shade in a
 // street had up to twice the light it has. So the picture's own come before them: each of its rays has one chance in four, and the last one counts.
 static bool gCoarse = false; // the way has bounced before, or comes from a cell
-static bool gOtherSide = false; // of something thin: "cellsAim" looks for where that is
 Lit lightOn(float3 p, float3 n, float size, uint level)
 {
     float3 at = p + gCam.position, t, k;

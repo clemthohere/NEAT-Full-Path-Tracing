@@ -271,7 +271,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             }
             [branch] if (told && !leaf && sheet.through > 0.01)
             {
+                gOtherSide = true;
                 Lit o_ = cellLight(cellAt(h.position + gCam.position, -g, size, level, false));
+                gOtherSide = false;
                 if (o_.known) gSaid += through * INV_PI * m.dull * (max(o_.all - o_.rest, 0.0) * sheet.through + o_.rest * passes);
             }
         }

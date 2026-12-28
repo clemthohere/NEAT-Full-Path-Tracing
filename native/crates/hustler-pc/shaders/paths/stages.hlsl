@@ -322,7 +322,8 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (sure > 0.0)
     {
         float3 t, k, all_ = before1; float parts = 1.0;
-        gInner = world.Load(OFF_PLACE + c.cell * 16u + 4u) & 1u;
+        uint2 whose = world.Load2(OFF_PLACE + c.cell * 16u);
+        gInner = whose.y & 1u; gOtherSide = (whose.x & 1u) != 0u;
         uint level; cellSize(length(c.p), level);
         frame(c.n, t, k);
         [unroll] for (uint j = 0u; j < 4u; j++)
@@ -412,7 +413,11 @@ void starts(uint3 id : SV_DispatchThreadID)
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));
     float thin = (dice & 63u) || outer.person || isPlant(stuff) || isHair(stuff, gTick) ? 0.0 : thinAt(index);
-    [branch] if (thinEnough(thin) && isNear(p) && block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.06) >= 0.0) sheetSeen(gBlocker, stuff, thin, float(dice >> 8) * 0x1p-24);
+    [branch] if (thinEnough(thin) && isNear(p) && block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.06) >= 0.0)
+    {
+        uint its = gBlocker;
+        sheetSeen(its, stuff, thin, alone(p, n), float(dice >> 8) * 0x1p-24);
+    }
 }
 groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];

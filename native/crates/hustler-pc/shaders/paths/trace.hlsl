@@ -1653,6 +1653,12 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
     if (t > SHEET || (met && tmax - t < 0.03)) return true;
     return leaves_(o, d, t + 0.003, tmax) >= 0.0;
 }
+// Whether what shows at "p" hangs in the air: a sheet, or two not far from each other, and no wall behind.
+bool alone(float3 p, float3 n)
+{
+    float t = leaves_(p, -n, 0.002, 0.5);
+    return t < 0.0 || (t < 0.08 && leaves_(p, -n, t + 0.003, 0.5) < 0.0);
+}
 float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {
     // (Normal maps lean: a little more than the way straight out.)
@@ -1728,7 +1734,7 @@ void notes()
     [loop] for (uint h = 0; h < SHEETS && sheets < 24u; h++)
     {
         uint2 v = world.Load2(OFF_SHEETS + h * 8u);
-        if (v.x) dump.Store(2448u + sheets++ * 4u, v.y << 16 | (v.x & 255u) | 0x80000000u);
+        if (v.x) dump.Store(2448u + sheets++ * 4u, (v.y & 1023u) << 16 | ((v.y >> 16) & 255u) << 8 | (v.x & 255u) | 0x80000000u);
     }
     [loop] for (; sheets < 24u; sheets++) dump.Store(2448u + sheets * 4u, 0u);
     [loop] for (uint m = 0; m < AMISS_N; m++) { dump.Store4(2560u + m * 16u, world.Load4(OFF_AMISS + m * 16u)); world.Store4(OFF_AMISS + m * 16u, 0u); }
