@@ -167,6 +167,12 @@ function press(button: number): void {
   }
 }
 
+/** Looks once more: with the next picture while something is held, and otherwise often enough for a short press. */
+function again(soon: boolean): void {
+  if (soon) requestAnimationFrame(look)
+  else window.setTimeout(() => look(performance.now()), 40)
+}
+
 function look(time: number): void {
   const pads = navigator.getGamepads().filter(pad => pad?.connected && pad.mapping === 'standard') as Gamepad[]
   // (Nobody looks while the game runs or another window is in front: that alone would keep the page awake. `wakeCouch` goes on.)
@@ -175,18 +181,23 @@ function look(time: number): void {
     down.clear()
     return
   }
-  requestAnimationFrame(look)
   if (host.busy()) {
     down.clear()
+    again(false)
     return
   }
   const held = new Set<number>()
+  let scrolls = false
   for (const pad of pads) {
     pad.buttons.forEach((button, n) => (button.pressed || button.value > 0.5) && held.add(n))
     const [x = 0, y = 0, , scroll = 0] = pad.axes
     if (Math.max(Math.abs(x), Math.abs(y)) > 0.55) held.add(Math.abs(x) > Math.abs(y) ? (x < 0 ? LEFT : RIGHT) : y < 0 ? UP : DOWN)
-    if (Math.abs(scroll) > 0.2) document.getElementById('canvas')?.scrollBy(0, scroll * 18)
+    if (Math.abs(scroll) > 0.2) {
+      scrolls = true
+      document.getElementById('canvas')?.scrollBy(0, scroll * 18)
+    }
   }
+  again(scrolls || held.size > 0)
   for (const button of down.keys()) if (!held.has(button)) down.delete(button)
   if (woken) {
     // What is held since before was meant for the game or the other window, and does nothing here until it is let go.

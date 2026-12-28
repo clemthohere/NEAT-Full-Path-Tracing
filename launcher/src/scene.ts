@@ -16,8 +16,10 @@
  *
  * (The coast's sky has colours of its own, laid over the theme's.)
  *
- * Motion stops while the game runs, while the window is hidden, and when the
- * system asks for reduced motion, so the launcher costs nothing next to play.
+ * A backdrop moves for some seconds when it comes up and then rests: each
+ * step of it has the whole window drawn again, for as long as the launcher is
+ * open. Nothing moves while the game runs, while the window is hidden or behind
+ * another, and when the system asks for reduced motion.
  * ============================================================================ */
 
 export type SceneId = 'coast' | 'rays' | 'wavefront' | 'off'
@@ -37,6 +39,10 @@ const H = 1000
 let host: HTMLElement | null = null
 let current: SceneId = 'coast'
 let pointerFrame = 0
+let restTimer = 0
+let still = false
+/** So long a backdrop moves (milliseconds; shell.css has how). */
+const MOVES = 8000
 
 /** Seeded PRNG so procedural geometry stays identical on every launch. */
 function rng(seed: number): () => number {
@@ -177,7 +183,7 @@ function wavefrontSvg(): string {
     if (dist < -40) continue
     const edgeFade = Math.max(0.08, Math.min(0.65, dist / 420))
     const rad = r() < 0.14 ? 1.7 : 0.9 + r() * 0.6
-    dots.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(rad)}" opacity="${edgeFade.toFixed(2)}"/>`)
+    dots.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(rad)}" fill-opacity="${edgeFade.toFixed(2)}"/>`)
   }
 
   // Smooth reconstructed curves on the right side
@@ -261,7 +267,7 @@ export function coastSvg(hour: number): string {
 
   const stars = Array.from({ length: 110 }, () => {
     const [x, y, size] = [r() * W, r() * (SEA - 60), 0.5 + r() * 0.9]
-    return `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(size)}" opacity="${(0.25 + r() * 0.7).toFixed(2)}"/>`
+    return `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(size)}" fill-opacity="${(0.25 + r() * 0.7).toFixed(2)}"/>`
   }).join('')
 
   // Two rows of houses, the far one paler, with windows in the near one.
@@ -283,7 +289,7 @@ export function coastSvg(hour: number): string {
   const houses = near.map(({ x, w, top }) => {
     for (let y = top + 6; y < SEA - 7; y += 6.5) {
       for (let at = x + 4; at < x + w - 5; at += 5.5) {
-        if (r() < 0.34) windows.push(`<rect x="${f1(at)}" y="${f1(y)}" width="2.4" height="3" opacity="${(0.35 + r() * 0.65).toFixed(2)}"/>`)
+        if (r() < 0.34) windows.push(`<rect x="${f1(at)}" y="${f1(y)}" width="2.4" height="3" fill-opacity="${(0.35 + r() * 0.65).toFixed(2)}"/>`)
       }
     }
     const mast = r() < 0.18 ? `<path d="M${f1(x + w / 2)},${f1(top)}v${f1(-9 - r() * 15)}" class="coast-mast"/>` : ''
@@ -295,11 +301,11 @@ export function coastSvg(hour: number): string {
     const down = (i / 46) ** 1.5
     const y = SEA + 5 + down * 420
     const w = (12 + down * 150) * (0.4 + r())
-    return `<path d="M${f1(sunX - w / 2 + (r() - 0.5) * (18 + down * 130))},${f1(y)}h${f1(w)}" opacity="${((1 - down) * (0.35 + r() * 0.5)).toFixed(2)}" style="animation-delay:${f1(-r() * 6)}s"/>`
+    return `<path d="M${f1(sunX - w / 2 + (r() - 0.5) * (18 + down * 130))},${f1(y)}h${f1(w)}" opacity="${((1 - down) * (0.35 + r() * 0.5)).toFixed(2)}" style="animation-delay:${f1(r() * 1.9)}s"/>`
   }).join('')
   const waves = Array.from({ length: 60 }, () => {
     const down = r()
-    return `<path d="M${f1(r() * W)},${f1(SEA + 8 + down * down * 640)}h${f1(20 + down * 130)}" opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`
+    return `<path d="M${f1(r() * W)},${f1(SEA + 8 + down * down * 640)}h${f1(20 + down * 130)}" stroke-opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`
   }).join('')
 
   // Palms in front, each leaf a curve from the crown.
@@ -374,6 +380,7 @@ export function setScene(id: SceneId): void {
   }
   current = id
   draw()
+  if (!still) stir()
 }
 
 function draw(): void {
@@ -384,7 +391,7 @@ function draw(): void {
 
 /** Shifts optical layers subtly with the pointer, at most once a frame. */
 function onPointer(event: PointerEvent): void {
-  if (!host || pointerFrame || host.classList.contains('is-still')) return
+  if (!host || pointerFrame || !host.classList.contains('is-moving')) return
   const x = event.clientX / window.innerWidth - 0.5
   const y = event.clientY / window.innerHeight - 0.5
   pointerFrame = requestAnimationFrame(() => {
@@ -394,14 +401,30 @@ function onPointer(event: PointerEvent): void {
   })
 }
 
+function rest(): void {
+  window.clearTimeout(restTimer)
+  host?.classList.remove('is-moving')
+}
+
+/** It moves, for a while. */
+function stir(): void {
+  window.clearTimeout(restTimer)
+  host?.classList.add('is-moving')
+  restTimer = window.setTimeout(rest, MOVES)
+}
+
 export function mountScene(target: HTMLElement): void {
   host = target
   current = readScene()
   draw()
+  stir()
   window.addEventListener('pointermove', onPointer, { passive: true })
   // (Behind another window, the game's too where it was started without the launcher, nobody sees it move.)
   for (const [event, away] of [['blur', true], ['focus', false]] as const) {
-    window.addEventListener(event, () => document.documentElement.classList.toggle('is-away', away))
+    window.addEventListener(event, () => {
+      document.documentElement.classList.toggle('is-away', away)
+      if (!away && !still) stir()
+    })
   }
   document.addEventListener('visibilitychange', () => {
     host?.classList.toggle('is-hidden', document.hidden)
@@ -409,11 +432,14 @@ export function mountScene(target: HTMLElement): void {
   })
   // The sun moves on.
   window.setInterval(() => {
-    if (current === 'coast' && !document.hidden && !host?.classList.contains('is-still')) draw()
+    if (current === 'coast' && !document.hidden && !still) draw()
   }, 5 * 60_000)
 }
 
 /** Stops every animation (the game is running, or the scene sits behind a page). */
-export function setSceneStill(still: boolean): void {
-  host?.classList.toggle('is-still', still)
+export function setSceneStill(now: boolean): void {
+  if (now === still) return
+  still = now
+  if (still) rest()
+  else stir()
 }

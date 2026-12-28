@@ -51,7 +51,8 @@
   --well: color-mix(in srgb, var(--bg) 55%, transparent);
   --line: color-mix(in srgb, var(--fg) 8%, transparent);
   --line-hi: color-mix(in srgb, var(--fg) 14%, transparent);
-  --glass: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
+  /* (Nearly solid instead of blurred: blurring what is behind has the card draw every panel anew with each picture, and keep it twice.) */
+  --glass: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
   --glass-line: var(--line);
   --float-shadow: 0 24px 48px -28px rgba(0, 0, 0, 0.6);
   --accent-hi: color-mix(in oklab, var(--accent) 88%, var(--bg));
@@ -107,7 +108,6 @@ select:disabled {
   border: 1px solid var(--glass-line);
   border-radius: var(--r-lg);
   box-shadow: var(--float-shadow);
-  backdrop-filter: blur(24px) saturate(1.15);
 }
 
 /* ---------------------------------------------------------------------------
@@ -142,7 +142,8 @@ select:disabled {
 }
 
 .scene {
-  overflow: hidden;
+  /* (Not hidden: that makes it a scroller, which keeps a picture of its own, and so does all that lies above it.) */
+  overflow: clip;
   transition: opacity 0.6s var(--ease);
 }
 
@@ -194,13 +195,12 @@ select:disabled {
 .optic-beam-out { stop-color: var(--fg); stop-opacity: 0; }
 
 .optic-layer {
-  transform: translate3d(calc(var(--px, 0) * var(--depth) * -6px), calc(var(--py, 0) * var(--depth) * -3px), 0);
+  /* (Not translate3d: with that each layer keeps a picture as large as the window.) */
+  transform: translate(calc(var(--px, 0) * var(--depth) * -6px), calc(var(--py, 0) * var(--depth) * -3px));
   transition: transform 1.2s var(--ease);
 }
 
-.optic-bloom {
-  animation: neat-pulse 11s ease-in-out infinite alternate;
-}
+.optic-bloom { opacity: 0.5; }
 
 .optic-rings circle {
   fill: none;
@@ -267,7 +267,6 @@ select:disabled {
   stroke: var(--accent);
   stroke-width: 1;
   opacity: 0.42;
-  animation: neat-pulse 7s ease-in-out infinite alternate;
 }
 
 /* wavefront scene: stochastic samples resolving into optical contours */
@@ -297,24 +296,28 @@ select:disabled {
 .contour-set {
   transform-box: fill-box;
   transform-origin: center;
-  animation: scene-turn 240s linear infinite;
 }
 
-.contour-1 { animation-direction: reverse; animation-duration: 300s; }
+/* Each moves once and ends where it stands without: then it is no layer of its own any more, and nothing is drawn again. */
+.scene.is-moving .optic-bloom { animation: neat-pulse 8s ease-in-out; }
+.scene.is-moving .optic-focus-halo { animation: neat-pulse 4s ease-in-out 2; }
+.scene.is-moving .contour-set { animation: scene-turn 8s ease-in-out; }
+.scene.is-moving .contour-1 { animation-direction: reverse; }
+.scene.is-moving .coast-glints path { animation: coast-glint 3s ease-in-out 2; }
+.scene.is-moving .coast-palm { animation: coast-sway 8s ease-in-out; }
+.scene.is-moving .coast-palm:nth-child(2) { animation-duration: 7s; }
 
-.scene.is-still *,
 .scene.is-hidden *,
 .is-away .scene * {
   animation-play-state: paused !important;
 }
 
 @keyframes neat-pulse {
-  from { opacity: 0.34; }
-  to { opacity: 0.78; }
+  50% { opacity: 0.78; }
 }
 
 @keyframes scene-turn {
-  to { transform: rotate(360deg); }
+  50% { transform: rotate(5deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -587,9 +590,8 @@ select:disabled {
   align-items: center;
   gap: 14px;
   padding: 0 calc(var(--page-inset) - 10px) 0 var(--page-inset);
-  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
   border-top: 1px solid var(--line);
-  backdrop-filter: blur(16px);
 }
 
 .foot-status {
@@ -814,7 +816,6 @@ select:disabled {
   background: var(--glass);
   color: var(--fg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
-  backdrop-filter: blur(24px);
 }
 
 .hero-play.is-running:hover:not(:disabled) {
@@ -1101,7 +1102,6 @@ select:disabled {
   border-radius: var(--r);
   background: var(--glass);
   box-shadow: inset 2px 0 0 var(--accent);
-  backdrop-filter: blur(16px);
 }
 
 .notice {
@@ -1252,7 +1252,6 @@ select:disabled {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   box-shadow: none;
-  backdrop-filter: blur(20px);
 }
 
 /* the launch settings */
@@ -2043,7 +2042,6 @@ select:disabled {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--glass);
-  backdrop-filter: blur(16px);
 }
 
 .readiness-pill,
@@ -2370,19 +2368,15 @@ select:disabled {
 .coast-windows { fill: #ffd694; opacity: calc(0.12 + var(--dark) * 0.85); }
 .coast-waves { stroke: color-mix(in oklab, var(--low) 60%, #ffffff); stroke-width: 1.4; stroke-linecap: round; }
 .coast-glints { stroke: color-mix(in oklab, var(--low) 45%, #fff4dc); stroke-width: 2.2; stroke-linecap: round; }
-.coast-glints path { animation: coast-glint 6s ease-in-out infinite alternate; }
 .coast-front { fill: #07080f; }
-.coast-palm { animation: coast-sway 9s ease-in-out infinite alternate; }
-.coast-palm:nth-child(2) { animation-duration: 11s; }
 
 @keyframes coast-glint {
-  from { transform: translateX(-5px); }
-  to { transform: translateX(7px); stroke-opacity: 0.45; }
+  50% { transform: translateX(9px); stroke-opacity: 0.45; }
 }
 
 @keyframes coast-sway {
-  from { transform: rotate(-0.5deg); }
-  to { transform: rotate(0.8deg); }
+  30% { transform: rotate(-0.6deg); }
+  70% { transform: rotate(0.8deg); }
 }
 
 :root[data-theme="paper"] .coast,

@@ -1511,7 +1511,7 @@ came from, and a cache of light by place.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
-- **What it takes**: a buffer of 490 MiB (1065 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
+- **What it takes**: a buffer of 544 MiB (1166 for the larger size), only while it is on. Its programs are compiled before play (`ours.rs`), and then
   there two seconds after it is turned on. Without that step (`LARP_PC_RENDER_PREPARE=0`) a driver that has never seen them needs a minute; the game goes on with its
   own light meanwhile. The line `path tracing:` of the log says how many rays there were and what they met.
 

@@ -1,6 +1,6 @@
 # NEAT changelog
 
-## Unreleased
+## 0.15.0
 
 NEAT is now based on Hustler: a native Windows program (`native/`) in the place of the compatibility layer. The launcher uses it wherever it is installed, and
 the older layer stays available beside it.
@@ -22,7 +22,7 @@ the older layer stays available beside it.
 - **Trophies:** the game's 54 are kept on the PC, with a notice and a chime when you get one. The launcher's Trophies page and a page in the F10 menu show how far
   you are with each.
 - **Mods:** the launcher has a Mods page: drop a .zip, a folder or a file on it, set the order, turn single mods off, and read why one cannot load.
-- **Farther reflections:** cars and people show in reflections from about 150 m on, not 75 to 100.
+- **Farther reflections:** cars and people show in reflections up to about 150 m away, not 75 to 100.
 - **Yellow filter:** a setting takes away as much of the game's warm yellow-green tint as you like. It is untouched at 100%.
 - **5.1 and 7.1 sound:** a receiver with loudspeakers gets all of its channels. Until now every output was mixed for headphones.
 - **Smoother:** textures you are about to see no longer wait behind scenery, and no frame waits for the log, for old memory to go, or for a pipeline the

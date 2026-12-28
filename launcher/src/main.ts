@@ -5359,8 +5359,11 @@ function wireEvents(): void {
     void trophiesPage.refresh()
   })
 
+  let turn = 0
   window.setInterval(() => {
-    if (document.hidden) return
+    // (Behind another window every ten seconds will do, and it reads at once when it comes to the front.)
+    turn = (turn + 1) % 4
+    if (document.hidden || (turn && !document.hasFocus())) return
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Settings' && settingsTab === 'keybinds') void refreshBindings()
     void trophiesPage.refresh()
