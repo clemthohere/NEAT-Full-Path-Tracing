@@ -1,2 +1,3 @@
-neon | name=fly truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
-night | name=nfly truth=0 flies=40 warm=40 frames=64 limit=1500 from=-8,0,0
+room | name=room truth=0 flies=0 warm=60 frames=64 limit=1500
+evening | name=evening truth=0 flies=0 warm=60 frames=64 limit=1500
+neon | name=still dark=1 truth=0 flies=0 warm=60 frames=64 limit=1500

@@ -227,7 +227,7 @@ uint ownAt(uint index) { return OFF_OWN + index * 4u; }
 uint glitterAt(uint index) { return OFF_GLITTER + index * 16u; }
 uint fluxAt(uint2 tile, uint wide, uint side) { return OFF_FLUX + (side * FLUX_TILES + tile.y * ((wide + 7u) >> 3) + tile.x) * 64u; }
 #define GLITTER_LEAST 0.02 // smoother mirrors find by themselves what stands in them ("mirrorSpread")
-#define GLITTER_BOUND 8.0 // times what one of its own may bring
+#define GLITTER_BOUND 2.0 // times what one of its own may bring
 uint shownWhich(uint v) { return v & (SPOTS - 1u); }
 float shownChance(uint v) { return float((v >> 12) & 16383u) / 32768.0; }
 void shownLoad(uint i, uint v)
