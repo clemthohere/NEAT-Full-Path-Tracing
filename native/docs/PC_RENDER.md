@@ -1444,6 +1444,8 @@ came from, and a cache of light by place.
   between. (A bath had light straight from the sun on its walls, which the reference finds nowhere there.) Now a place of the picture's rays stays until they have another,
   for 32 frames at least, and the rays of other cells, of ways that have bounced and of the haze choose only where there is none; the place has with it whose it is and
   since when. What the picture's rays have not asked for lately is lit half as often (`cellsFind`): nothing in the picture has its light from there directly.
+  And so is, from 28 December on, a cell that remembers all it can, which is one whose light did not change of late: it is as sure as before and only later to follow, by some
+  six frames until it notices. Cells have a sixth of all rays and a third of the ways that go on, about 0.8 ms by day and 1 ms at night together. TO BE MEASURED.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
