@@ -1745,7 +1745,7 @@ impl Space {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testpaper::Paper;
+    use super::super::testpaper::{Kind, Paper};
     use windows::Win32::System::ProcessStatus::{K32GetPerformanceInfo, PERFORMANCE_INFORMATION};
 
     use super::*;
@@ -2482,7 +2482,7 @@ mod tests {
         let paper = Paper::new();
         let space = Space::new(&paper.device).expect("the space");
         let piece = pieces::new(16 << 20, 0).expect("a piece") as u64;
-        paper.gives(2, u64::MAX);
+        paper.gives(Kind::Heaps, 2);
         assert!(space.hold(piece, 3 * HEAP).is_err());
         assert_eq!((space.lock().free.len() as u64, space.backed(piece, 64)), (2 * HEAP / GRANULE, false));
         // Who draws from it sees the title's memory, and the two heaps serve others.
@@ -2491,7 +2491,7 @@ mod tests {
         assert!(space.hold(60 << 30, 8).is_err());
         space.let_go(50 << 30, 2 * HEAP);
         (0..FRAMES + 1).for_each(|_| space.frame());
-        paper.gives(1, u64::MAX);
+        paper.gives(Kind::Heaps, 1);
         assert_eq!((space.hold(piece, 3 * HEAP), space.is_shown(piece)), (Ok(true), false));
     }
 

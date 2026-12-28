@@ -4,7 +4,7 @@
 //!
 //! Its device says yes to all it is asked, and does nothing. What it makes are objects like itself: buffers have memory the processor sees and an address
 //! of their own, a fence is at once where a queue was told to bring it, and everything else is only there. No list copies or draws anything. How many
-//! more heaps and buffers it makes can be told ([`Paper::gives`]). (Its objects are never freed: a test makes a few.)
+//! more it makes of a kind can be told ([`Paper::gives`]). (Its objects are never freed: a test makes a few.)
 use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::OnceLock;
@@ -29,8 +29,19 @@ struct Thing {
     bytes: u64,
     seen: OnceLock<usize>,
     va: u64,
-    /// So many heaps and committed resources a device makes yet.
-    left: [AtomicU64; 2],
+    /// So many of each [`Kind`] a device makes yet.
+    left: [AtomicU64; 4],
+}
+
+/// What a device may have no memory for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Kind {
+    Heaps,
+    /// (And other resources with memory of their own.)
+    Buffers,
+    /// In a heap.
+    Textures,
+    Lists,
 }
 
 /// See the module.
@@ -103,7 +114,7 @@ fn made(table: &'static Table, bytes: u64) -> *mut c_void {
     /// The next address of the card's that nobody has.
     static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
     let va = NEXT.fetch_add((bytes + 1).next_multiple_of(1 << 16), SeqCst);
-    let left = [AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX)];
+    let left = std::array::from_fn(|_| AtomicU64::new(u64::MAX));
     Box::into_raw(Box::new(Thing { table, value: AtomicU64::new(0), bytes, seen: OnceLock::new(), va, left })).cast()
 }
 
@@ -119,8 +130,8 @@ fn hand_out(to: *mut *mut c_void, it: *mut c_void) -> HRESULT {
 }
 
 /// One less of a kind, if there are more.
-fn gives(this: *mut c_void, kind: usize) -> bool {
-    the(this).left[kind].fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok()
+fn gives(this: *mut c_void, kind: Kind) -> bool {
+    the(this).left[kind as usize].fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_ok()
 }
 
 // (Whoever calls clears the stack himself, however many arguments there are.)
@@ -168,8 +179,8 @@ extern "system" fn a_queue(_: *mut c_void, _: *const D3D12_COMMAND_QUEUE_DESC, _
 extern "system" fn an_allocator(_: *mut c_void, _: D3D12_COMMAND_LIST_TYPE, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
     hand_out(to, made(object(), 0))
 }
-extern "system" fn a_list(_: *mut c_void, _: u32, _: D3D12_COMMAND_LIST_TYPE, _: *mut c_void, _: *mut c_void, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
-    hand_out(to, made(object(), 0))
+extern "system" fn a_list(this: *mut c_void, _: u32, _: D3D12_COMMAND_LIST_TYPE, _: *mut c_void, _: *mut c_void, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
+    if gives(this, Kind::Lists) { hand_out(to, made(object(), 0)) } else { E_OUTOFMEMORY }
 }
 extern "system" fn descriptors(_: *mut c_void, _: *const D3D12_DESCRIPTOR_HEAP_DESC, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
     hand_out(to, made(object(), 0))
@@ -180,7 +191,7 @@ extern "system" fn a_fence(_: *mut c_void, value: u64, _: D3D12_FENCE_FLAGS, _: 
     hand_out(to, it)
 }
 extern "system" fn a_heap(this: *mut c_void, _: *const D3D12_HEAP_DESC, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
-    if gives(this, 0) { hand_out(to, made(object(), 0)) } else { E_OUTOFMEMORY }
+    if gives(this, Kind::Heaps) { hand_out(to, made(object(), 0)) } else { E_OUTOFMEMORY }
 }
 extern "system" fn opened(_: *mut c_void, _: *const c_void, _: usize, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
     hand_out(to, made(object(), 0))
@@ -197,7 +208,7 @@ extern "system" fn committed(
     to: *mut *mut c_void,
 ) -> HRESULT {
     // SAFETY: the caller's description, here and below.
-    if gives(this, 1) { hand_out(to, made(resource(), unsafe { (*desc).Width })) } else { E_OUTOFMEMORY }
+    if gives(this, Kind::Buffers) { hand_out(to, made(resource(), unsafe { (*desc).Width })) } else { E_OUTOFMEMORY }
 }
 extern "system" fn committed_3(
     this: *mut c_void,
@@ -213,7 +224,7 @@ extern "system" fn committed_3(
     to: *mut *mut c_void,
 ) -> HRESULT {
     // SAFETY: as above.
-    if gives(this, 1) { hand_out(to, made(resource(), unsafe { (*desc).Width })) } else { E_OUTOFMEMORY }
+    if gives(this, Kind::Buffers) { hand_out(to, made(resource(), unsafe { (*desc).Width })) } else { E_OUTOFMEMORY }
 }
 extern "system" fn placed(
     _: *mut c_void,
@@ -229,7 +240,7 @@ extern "system" fn placed(
     hand_out(to, made(resource(), unsafe { (*desc).Width }))
 }
 extern "system" fn placed_2(
-    _: *mut c_void,
+    this: *mut c_void,
     _: *mut c_void,
     _: u64,
     desc: *const D3D12_RESOURCE_DESC1,
@@ -241,7 +252,7 @@ extern "system" fn placed_2(
     to: *mut *mut c_void,
 ) -> HRESULT {
     // SAFETY: as above.
-    hand_out(to, made(resource(), unsafe { (*desc).Width }))
+    if gives(this, Kind::Textures) { hand_out(to, made(resource(), unsafe { (*desc).Width })) } else { E_OUTOFMEMORY }
 }
 extern "system" fn reserved(
     _: *mut c_void,
@@ -261,10 +272,8 @@ impl Paper {
         Paper { device: unsafe { ID3D12Device::from_raw(made(device(), 0)) } }
     }
 
-    /// It makes so many heaps and so many committed resources from now on, and has no memory for more.
-    pub(crate) fn gives(&self, heaps: u64, resources: u64) {
-        let left = &the(self.device.as_raw()).left;
-        left[0].store(heaps, SeqCst);
-        left[1].store(resources, SeqCst);
+    /// It makes so many of this kind from now on, and has no memory for more.
+    pub(crate) fn gives(&self, kind: Kind, many: u64) {
+        the(self.device.as_raw()).left[kind as usize].store(many, SeqCst);
     }
 }
