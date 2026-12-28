@@ -23,8 +23,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
 use crate::title::{get, put};
 
 /// `(description)`: whether a model that is set aside may go. It finds the addition and asks [`IS_THERE`].
-const MAY_GO: (usize, &[u8]) = (0x6E_2EB0, &[0x8B, 0x15, 0x16, 0xB8, 0x2B, 0x09, 0x48, 0x83, 0xC1, 0x10]);
-/// `(addition)`: whether what it names is there. Asks for that if nobody has.
+const MAY_GO: (usize, &[u8]) = (0x6E_2EB0, &[0x48, 0x83, 0xEC, 0x28, 0x8B, 0x15, 0x12, 0xB8, 0x2B, 0x09, 0x48, 0x83, 0xC1, 0x10]);
+/// `(addition)`: whether what it names is there. Asks for that if nobody has. (If the engine knows neither the other one nor a file that describes it, it
+/// stops there at a breakpoint.)
 const IS_THERE: (usize, &[u8]) = (0x6E_2ED0, &[0x56, 0x48, 0x83, 0xEC, 0x20]);
 /// The number of the kind of addition that sets a model aside, and `(description + 0x10, kind)`: the one of that kind.
 const KIND: usize = 0x999_E6CC;
@@ -38,13 +39,15 @@ const DESCRIBED_BY: usize = 0xE2_A370;
 const FIRST: usize = 0x7C2_1AD0;
 /// `(first, number, place)`: the number the engine streams a file by.
 const NUMBER: usize = 0x4D9_EDB0;
-/// `(number)`: the file is in memory. `(handle)`: it is loaded, what is in it is in its place too.
-const IN_MEMORY: usize = 0x4E5_1F40;
-const LOADED: usize = 0x4E7_AC10;
+/// `(number)`: the file is loaded, and what is in it is in its place.
+const LOADED: usize = 0x4DA_2360;
 /// No place, among those of models and those of files.
 const NO_PLACE: u32 = 0x3F_FFFF;
-/// A handle that is in use.
-const IN_USE: u32 = 0x1000_0000;
+/// Where the engine has the address of all it streams. The files it was asked for stand there in [`PARTS`] lists by their numbers, 0xA0 bytes from one
+/// to the next, each twice; +0x14 says which of the two counts. +0x24 how many of a list, +0x28 where.
+const STREAMS: usize = 0x764_B240;
+const PARTS: u32 = 0x1F7;
+const NUMBERS: u32 = 0xFFF_FFFF;
 /// Milliseconds, but not while the game is paused.
 const CLOCK: usize = 0xA94_3768;
 
@@ -141,9 +144,48 @@ impl Book {
 pub(crate) struct File {
     /// The engine streams it by this.
     pub(crate) number: u32,
-    pub(crate) in_memory: bool,
-    /// What is in it is in its place as well.
+    /// It is in memory, and what is in it is in its place.
     pub(crate) loaded: bool,
+    /// Nothing: nobody has asked for it, or it is gone again.
+    pub(crate) entry: Option<Entry>,
+}
+
+/// What the engine has of a file it was asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Entry(pub(crate) [u8; 0x1C]);
+
+impl Entry {
+    /// `copied` reads memory that may be gone by then.
+    fn find(streams: u64, number: u32, copied: impl Fn(u64, &mut [u8]) -> bool) -> Option<Entry> {
+        let number = number & NUMBERS;
+        let dword = |from: u64| {
+            let mut word = [0; 4];
+            copied(from, &mut word).then(|| u32::from_le_bytes(word))
+        };
+        let list = streams + u64::from(number % PARTS) * 0xA0 + u64::from(dword(streams + 0x14)? & 1) * 0x10;
+        let (count, mut at) = (dword(list + 0x24)?, [0; 8]);
+        if number == NUMBERS || !(1..=1 << 16).contains(&count) || !copied(list + 0x28, &mut at) {
+            return None;
+        }
+        let mut all = vec![0; count as usize * 0x1C];
+        if !copied(u64::from_le_bytes(at), &mut all) {
+            return None;
+        }
+        all.chunks_exact(0x1C).find(|entry| u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]) & NUMBERS == number).map(|entry| Entry(entry.try_into().unwrap()))
+    }
+
+    /// How far it is: 5 is in memory.
+    pub(crate) fn state(&self) -> u16 {
+        u16::from_le_bytes([self.0[0x1A], self.0[0x1B]]) >> 5 & 0xF
+    }
+}
+
+impl std::fmt::Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let count = |at: usize| u16::from_le_bytes([self.0[at], self.0[at + 1]]);
+        write!(f, "state {}, {} users, {} files need it, ", self.state(), count(0xC), count(0x14))?;
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
 }
 
 /// The file that describes this model, if the engine knows one.
@@ -151,7 +193,7 @@ pub(crate) struct File {
 /// # Safety
 /// `base` is where the title of this build runs, and this is one of its own threads, at a place where it looks models up.
 pub(crate) unsafe fn described_by(base: usize, model: u64) -> Option<File> {
-    // SAFETY: functions of the engine's that only read, with what it gives them (title+0x258D130); the bit one of them notes in a handle is in ours.
+    // SAFETY: functions of the engine's that only read, with what it gives them (title+0x258D130).
     unsafe {
         let mut place = NO_PLACE;
         std::mem::transmute::<usize, extern "system" fn(*mut u32, u64) -> u64>(base + DESCRIBED_BY)(&mut place, model);
@@ -160,13 +202,17 @@ pub(crate) unsafe fn described_by(base: usize, model: u64) -> Option<File> {
         }
         let mut number = 0;
         std::mem::transmute::<usize, extern "system" fn(u32, *mut u32, u32) -> u64>(base + NUMBER)(get(base + FIRST), &mut number, place);
-        let mut handle = number & (IN_USE - 1) | IN_USE;
-        Some(File {
-            number,
-            in_memory: std::mem::transmute::<usize, extern "system" fn(u32) -> u8>(base + IN_MEMORY)(number) != 0,
-            loaded: std::mem::transmute::<usize, extern "system" fn(*mut u32) -> u8>(base + LOADED)(&mut handle) != 0,
-        })
+        Some(File { number, loaded: is_loaded(base, number), entry: Entry::find(get(base + STREAMS), number, crate::render::files::copied) })
     }
+}
+
+/// Whether the file the engine streams by this number is loaded.
+///
+/// # Safety
+/// As [`described_by`].
+pub(crate) unsafe fn is_loaded(base: usize, number: u32) -> bool {
+    // SAFETY: a function of the engine's that only reads, with a word of ours.
+    unsafe { std::mem::transmute::<usize, extern "system" fn(*const u32) -> u8>(base + LOADED)(&number) != 0 }
 }
 
 /// Whether the engine has a model of this name, `also` one that is set aside.
@@ -178,6 +224,15 @@ unsafe fn is_known(base: usize, model: u64, also: bool) -> bool {
     // SAFETY: as above.
     let at = unsafe { std::mem::transmute::<usize, extern "system" fn(u64, *mut u32, u8) -> u64>(base + LOOK_UP)(model, &mut place, also.into()) };
     at != 0 && place & NO_PLACE != NO_PLACE
+}
+
+/// Whether the engine can be asked for a model of this name. It stops at a breakpoint if it finds nothing.
+///
+/// # Safety
+/// As [`described_by`].
+unsafe fn can_be_asked_for(base: usize, model: u64) -> bool {
+    // SAFETY: by contract.
+    unsafe { is_known(base, model, false) || described_by(base, model).is_some() }
 }
 
 /// In the place of [`MAY_GO`].
@@ -192,7 +247,12 @@ extern "system" fn may_go(description: usize) -> u8 {
         let names: Names = [get(description + NAME), get(addition + OTHER)];
         let now: u32 = get(base + CLOCK);
         let mut book = BOOK.lock().unwrap_or_else(|e| e.into_inner());
-        if !book.may_ask(description, names, get::<u64>(addition + ASKED) != 0, now) {
+        let asked = get::<u64>(addition + ASKED) != 0;
+        if !book.may_ask(description, names, asked, now) {
+            return 0;
+        }
+        let mends = MENDS.load(Relaxed);
+        if mends && !asked && names[1] != 0 && !can_be_asked_for(base, names[1]) {
             return 0;
         }
         let yes = std::mem::transmute::<usize, extern "system" fn(usize) -> u8>(base + IS_THERE.0)(addition);
@@ -204,7 +264,6 @@ extern "system" fn may_go(description: usize) -> u8 {
         if get::<u64>(addition + ASKED) != 0
             && let Some((waited, times)) = book.late(description, names, now, || is_known(base, names[1], false))
         {
-            let mends = MENDS.load(Relaxed);
             if mends {
                 std::mem::transmute::<usize, extern "system" fn(usize) -> u64>(base + GIVE_BACK)(addition + ASKED);
                 put(addition + ASKED, 0u64);
@@ -226,8 +285,9 @@ unsafe fn tell(base: usize, [model, other]: Names, waited: u32, times: u32, mend
     // SAFETY: by contract.
     let (there, known, file) = unsafe { (is_known(base, other, false), is_known(base, other, true), described_by(base, other)) };
     let has = if there { "is there" } else if known { "is set aside itself" } else { "is not there" };
-    let file = file.map_or("no file is known to describe it".into(), |File { number, in_memory, loaded }| {
-        format!("the file that describes it ({number:#x}) is {}in memory and {}loaded", if in_memory { "" } else { "not " }, if loaded { "" } else { "not " })
+    let file = file.map_or("no file is known to describe it".into(), |File { number, loaded, entry }| {
+        let entry = entry.map_or("not asked for".into(), |entry| entry.to_string());
+        format!("the file that describes it ({number:#x}) is {}loaded ({entry})", if loaded { "" } else { "not " })
     });
     let does = if mends { format!("it is asked for again ({times})") } else { "it is left at that".into() };
     tracing::warn!("the engine: the model {model:016x} has waited {waited} ms for {other:016x}, which {has}; {file}; {does}");
@@ -345,6 +405,7 @@ mod tests {
         static CALLS: Mutex<Vec<(&str, u64)>> = Mutex::new(Vec::new());
         static ADDED: AtomicUsize = AtomicUsize::new(0);
         static COMES: AtomicBool = AtomicBool::new(false);
+        static DESCRIBED: AtomicBool = AtomicBool::new(true);
         fn note(what: &'static str, a: u64) {
             CALLS.lock().unwrap().push((what, a));
         }
@@ -373,7 +434,7 @@ mod tests {
         extern "system" fn described_by(place: *mut u32, model: u64) -> u64 {
             assert_eq!(model, 0xB);
             // SAFETY: the caller's word.
-            unsafe { *place = 6 };
+            unsafe { *place = if DESCRIBED.load(Relaxed) { 6 } else { NO_PLACE } };
             0
         }
         extern "system" fn number(first: u32, number: *mut u32, place: u32) -> u64 {
@@ -381,12 +442,9 @@ mod tests {
             unsafe { *number = first + place };
             0
         }
-        extern "system" fn in_memory(number: u32) -> u8 {
-            (number == 1006).into()
-        }
-        extern "system" fn loaded(handle: *mut u32) -> u8 {
+        extern "system" fn loaded(number: *const u32) -> u8 {
             // SAFETY: as above.
-            assert_eq!(unsafe { *handle }, 1006 | IN_USE);
+            assert_eq!(unsafe { *number }, 1006);
             0
         }
         let image = super::super::tests::Image::new(CLOCK + 0x1000);
@@ -396,7 +454,6 @@ mod tests {
             (LOOK_UP, look_up as *const () as usize),
             (DESCRIBED_BY, described_by as *const () as usize),
             (NUMBER, number as *const () as usize),
-            (IN_MEMORY, in_memory as *const () as usize),
             (LOADED, loaded as *const () as usize),
         ] {
             image.put(rva, &[&[0xFF, 0x25, 0, 0, 0, 0][..], &stand_in.to_le_bytes()].concat());
@@ -412,9 +469,22 @@ mod tests {
         image.put(0x10_0200 + OTHER, &0xBu64.to_le_bytes());
         ADDED.store(described, Relaxed);
         BASE.store(image.base, Relaxed);
+        // The second of the two files in the list of 1006 and all numbers 0x1F7 apart, in the second of its two forms.
+        let (streams, list) = (0x20_0000, 0x21_0000);
+        image.put(STREAMS, &((image.base + streams) as u64).to_le_bytes());
+        image.put(streams, &[0; 0x50]);
+        image.put(streams + 0x14, &1u32.to_le_bytes());
+        image.put(streams + (1006 % 0x1F7) * 0xA0 + 0x34, &2u32.to_le_bytes());
+        image.put(streams + (1006 % 0x1F7) * 0xA0 + 0x38, &((image.base + list) as u64).to_le_bytes());
+        let mut entry = [0; 0x1C];
+        entry[..4].copy_from_slice(&(1006u32 | 0x3000_0000).to_le_bytes());
+        (entry[0xC], entry[0x14], entry[0x1A]) = (2, 1, 0x47);
+        image.put(list, &1007u32.to_le_bytes());
+        image.put(list + 0x1C, &entry);
         // SAFETY: the stand-ins above are what it calls.
         let file = unsafe { super::described_by(image.base, 0xB) };
-        assert_eq!(file, Some(File { number: 1006, in_memory: true, loaded: false }));
+        assert_eq!(file, Some(File { number: 1006, loaded: false, entry: Some(Entry(entry)) }));
+        assert!(Entry(entry).to_string().starts_with("state 2, 2 users, 1 files need it, ee030030"));
         let ask_at = |ms: u32, mends| {
             MENDS.store(mends, Relaxed);
             image.put(CLOCK, &ms.to_le_bytes());
@@ -424,7 +494,11 @@ mod tests {
         assert_eq!(ask_at(9_999, true), (0, vec![]));
         assert_eq!(ask_at(10_000, true), (0, vec![("give back", 0xB)]));
         assert_eq!(ask_at(10_499, true), (0, vec![]));
-        assert_eq!(ask_at(10_500, true), (0, vec![("ask", 0xB)]));
+        // While nothing is known that could be asked for, the engine is not let to its breakpoint.
+        DESCRIBED.store(false, Relaxed);
+        assert_eq!(ask_at(10_500, true), (0, vec![]));
+        DESCRIBED.store(true, Relaxed);
+        assert_eq!(ask_at(10_516, true), (0, vec![("ask", 0xB)]));
         // Only told: nothing is given back.
         assert_eq!(ask_at(99_000, false), (0, vec![]));
         COMES.store(true, Relaxed);
