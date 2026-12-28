@@ -319,7 +319,7 @@ struct Part {
     /// For each granule the block of the title's own memory that stands for it (its number and one, and [`LOOSE`] or [`NAMED`]; 0: none).
     shown_at: Box<[AtomicU16]>,
     /// For each granule that shows it, the bytes that are needed there and written down ([`Named`], as [`span`] has them), or all while a buffer lies there:
-    /// an address alone that names others is news ([`Space::known`]).
+    /// an address alone that names others is news ([`Space::known`]). Of one that does not show it: nought, in which no bytes lie.
     known: Box<[AtomicU32]>,
     /// How often each granule was written, or got other memory.
     written: Box<[AtomicU32]>,
@@ -861,11 +861,18 @@ impl Space {
     /// All of the bytes are the title's own memory, shown in place, and who names them by an address alone need not say so (any more).
     fn written_down(&self, address: u64, len: u64) -> bool {
         let end = address + len.max(1);
-        Self::touched(address, len).all(|(g, _)| {
-            let (from, to) = in_granule(g, address, end);
-            self.part(g / PER).is_some_and(|p| {
-                let i = (g % PER) as usize;
-                p.shown_at[i].load(Acquire) != 0 && within(span(from, to), p.known[i].load(Acquire))
+        let (first, last) = (address / GRANULE, (end - 1) / GRANULE);
+        // (Draws name whole buffers of many MiB: no more than one look at one word for each 64 KiB of them.)
+        (first / PER..=last / PER).all(|step| {
+            let (from, to) = (first.max(step * PER), last.min(step * PER + PER - 1));
+            self.part(step).is_some_and(|p| {
+                p.known[(from % PER) as usize..=(to % PER) as usize].iter().zip(from..).all(|(known, g)| {
+                    let known = known.load(Acquire);
+                    known == u32::MAX || {
+                        let (from, to) = in_granule(g, address, end);
+                        within(span(from, to), known)
+                    }
+                })
             })
         })
     }
@@ -989,10 +996,7 @@ impl Space {
             if self.granule(g) == 0 {
                 let (p, i) = (self.part_of(g / PER), (g % PER) as usize);
                 let loose = match p.shown_at[i].load(Relaxed) {
-                    0 => {
-                        p.known[i].store(0, Release);
-                        LOOSE
-                    }
+                    0 => LOOSE,
                     before => before & !BLOCK,
                 };
                 p.shown_at[i].store((n as u16 + 1) | loose, Release);
@@ -1379,7 +1383,9 @@ impl Space {
                 b.taken.insert(g);
             }
             self.set_granule(g, cpu);
-            self.part_of(g / PER).shown_at[(g % PER) as usize].store(0, Release);
+            let (p, i) = (self.part_of(g / PER), (g % PER) as usize);
+            p.known[i].store(0, Release);
+            p.shown_at[i].store(0, Release);
         }
         for g in over_seam {
             self.set_also_before(g, true);
@@ -2469,6 +2475,15 @@ mod tests {
         }
         space.let_go(at(1), 256);
         assert_eq!((space.hold(at(8) + 1024, 8), space.hold(at(1), 4160)), (Ok(true), Ok(true)));
+        // Over many granules: each has to be written down as far as it is named, those in the middle too.
+        // (The last ones: all is written down, but there is no one address for it yet.)
+        let wide = [(10, 8, 3), (10, 8, 3), (11, 0, 2), (10, 0, 2), (12, 0, 3), (12, 0, 3), (10, 0, 5), (10, 0, 5)];
+        assert_eq!(wide.map(|(g, off, granules)| names(at(g) + off, granules * GRANULE)), [true, false, false, true, true, false, true, false]);
+        // (And where one of the space's parts ends and the next begins.)
+        space.part_of(1).known[PER as usize - 1].store(u32::MAX, Release);
+        space.part_of(2).known[0].store(span(0, 100), Release);
+        let over = [(1, GRANULE + 100), (1, GRANULE + 101), (2, 2 * GRANULE + 100), (0, 100), (0, GRANULE + 1)];
+        assert_eq!(over.map(|(before, len)| space.written_down(2 * STEP - before * GRANULE, len)), [true, false, false, true, false]);
         // Beside memory of the card's nothing is shown, and nobody is asked again and again.
         assert_eq!(space.show(at(9), GRANULE, Wants::Perhaps), Ok(true));
         assert_eq!((space.known(at(9) - 8, 16), space.show(at(9) - 8, 16, Wants::Always("a test"))), (false, Ok(false)));
