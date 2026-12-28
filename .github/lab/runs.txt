@@ -1,4 +1,4 @@
-street | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
+street | name=street truth=0 flies=60 warm=60 frames=32 limit=1500 from=-12,0,0
+night | name=night grain=.12 truth=0 flies=40 warm=40 frames=32 limit=1500 from=-8,0,0
+neon | name=neon grain=.12 truth=0 flies=60 warm=60 frames=32 limit=1500 from=-40,0,0
+room | name=room truth=0 flies=0 warm=60 frames=32 limit=1500
