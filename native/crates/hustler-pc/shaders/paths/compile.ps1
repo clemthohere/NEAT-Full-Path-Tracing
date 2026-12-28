@@ -36,9 +36,13 @@ stages leafSun leafSun
 stages goOn goOn -DGOING
 stages goOnSorted goOnSorted -DGOING -DSORTED
 stages settle settle
+stages settleGleam settleGleam
 stages choose choose
 stages look look
+stages lampsGive lampsGive
+stages ways ways
 stages ask ask
+stages glitterGive glitterGive
 stages mix mix
 people flesh flesh
 stages evenFind evenFind
@@ -46,6 +50,8 @@ stages even even
 truth truth truth
 trace settings settings
 trace ready ready
+trace tellFacts tellFacts
+trace tellFacts tellFactsWet -DWATER
 trace lent lent
 trace grid grid
 trace notes notes
@@ -68,6 +74,7 @@ lamps lampsCopy lampsCopy
 lamps sky sky
 lamps skyFine skyFine
 lamps clouds clouds
+theirs theirHaze theirHaze
 instead putLight putLight -DLIGHT
 instead putWaves putWaves -DWAVES
 instead putGleam putGleam -DGLEAM -DTABLES
