@@ -106,6 +106,9 @@ extern "system" fn look_up(key: *const u8, _: u8) -> usize {
     // SAFETY: the key begins with the layout, one of these tests'.
     unsafe { get::<usize>(key.cast::<usize>().read() + 0x80) }
 }
+extern "system" fn unshifted() -> u32 {
+    0
+}
 /// Rows of 256 bytes, the levels 4096 bytes apart.
 extern "system" fn location(out: *mut [u64; 6], _: *const [u16; 3], mip: u32, _: u32, _: u32, object: usize) {
     // SAFETY: a texture object of these tests, and room for the answer.
@@ -212,6 +215,7 @@ impl Desk {
             take_async: take,
             resolve: [resolve; 4],
             pipeline: look_up,
+            shift: unshifted,
             views: m.of(records as u64),
             views_delta: m.of(0x7000_0000_0000u64),
             nulls: [nulls, nulls + 24, nulls + 56],

@@ -249,6 +249,8 @@ pub(crate) struct Engine {
     pub(crate) resolve: [Resolve; 4],
     /// Looks a graphics pipeline up by the state in the context.
     pub(crate) pipeline: extern "system" fn(*const u8, u8) -> usize,
+    /// The number of the picture's shift by parts of a pixel.
+    pub(crate) shift: extern "system" fn() -> u32,
     /// The variable with the address of the first persistent view record, and with what lies between the processor's and the card's address
     /// of one.
     pub(crate) views: usize,
@@ -286,6 +288,8 @@ pub(crate) mod rva {
     pub(crate) const ROOM_ASYNC: usize = 0x4E3_2420;
     pub(super) const RESOLVE: [usize; 4] = [0x4D9_F1F0, 0x4D9_F500, 0x4EE_CB20, 0x4EE_CB30];
     pub(super) const PIPELINE: usize = 0xB5_A5D0;
+    /// Which of its shifts by parts of a pixel the picture has (0 to 31), for the thread that asks: what it moves the masks of what fades by.
+    pub(super) const SHIFT: usize = 0x4E5_8110;
     pub(super) const VIEWS: usize = 0x75E_7398;
     pub(super) const VIEWS_DELTA: usize = 0x75E_73B0;
     /// The pool of places for single views, its first record, and which place is free next (below a count of the changes).
@@ -435,6 +439,7 @@ impl Engine {
                 take_async: block(rva::TAKE_ASYNC),
                 resolve: rva::RESOLVE.map(|r| std::mem::transmute::<usize, Resolve>(base + r)),
                 pipeline: std::mem::transmute::<usize, extern "system" fn(*const u8, u8) -> usize>(base + rva::PIPELINE),
+                shift: std::mem::transmute::<usize, extern "system" fn() -> u32>(base + rva::SHIFT),
                 views: base + rva::VIEWS,
                 views_delta: base + rva::VIEWS_DELTA,
                 nulls: rva::NULLS.map(|r| base + r),
@@ -566,13 +571,16 @@ pub(crate) fn quad_pixels(quad: u64, samples: u32, mask: u32) -> Option<u32> {
     Some(fields.iter().enumerate().fold(0, |b, (i, &f)| b | u32::from(f != 0) << i))
 }
 
-/// The same mask for this frame's picture. The engine has a net of one, two or three pixels of four for what fades in or out, and moves it by one pixel a frame, around
-/// the four. But the picture's shifts by parts of a pixel come around in four frames as well (a quarter of a pixel each, and a little), so each half of a pixel met
-/// the same places of the net for good: Ray Reconstruction and DLSS had nothing to even out, and somebody who came into sight was a net of dots. One pixel more every
-/// four frames, and each shift meets all four places in sixteen. What is drawn with the mask and what with all but it stay each other's rest.
-pub(crate) fn turned(quad: u32, frame: u64) -> u32 {
+/// The same mask for the picture with this shift. The engine has a net of one, two or three pixels of four for what fades in or out, and moves it by one pixel a frame,
+/// around the four. But the picture's shifts by parts of a pixel come around in four frames as well (a quarter of a pixel each, and a little), so each half of a pixel met
+/// the same places of the net for good: Ray Reconstruction and DLSS had nothing to even out, and somebody who came into sight was a net of dots. Now it goes on by more
+/// than one every four frames, and each shift meets all four places in sixteen. What is drawn with the mask and what with all but it stay each other's rest, and so do the
+/// passes of a frame: the engine tells all of them the same `shift` ([`Engine::shift`]), while our own count of frames may go on between two of its lists.
+pub(crate) fn turned(quad: u32, shift: u32) -> u32 {
     const AROUND: [u32; 4] = [0, 1, 3, 2];
-    let by = (frame >> 2) as usize;
+    // (In this order the 32 shifts come out even to the side and up. One after the other, up was twice as far off.)
+    const TURNS: [usize; 8] = [0, 1, 3, 2, 0, 1, 2, 3];
+    let by = TURNS[(shift >> 2) as usize % 8];
     (0..4).fold(0, |b, i| b | (quad >> AROUND[i] & 1) << AROUND[(i + by) % 4])
 }
 
@@ -632,29 +640,29 @@ mod tests {
         assert_eq!(Entry::of(0x3000).null, 3);
     }
 
-    /// The engine's masks (a quarter, a half, three quarters of the pixels) in the four frames it goes through, and the picture's 32 shifts to one side.
+    /// The engine's masks (a quarter, a half, three quarters of the pixels) in the four frames it goes through, and the picture's 32 shifts to the side and up.
     #[test]
     fn what_fades_is_as_much_there_in_every_part_of_a_pixel() {
         const MASKS: [[u32; 4]; 3] = [[1, 2, 8, 4], [6, 9, 6, 9], [11, 14, 13, 7]];
-        // How far from its share a pixel's left or right half is at the most, of those of 32 pictures whose shift leads there.
-        let off = |ours: bool| {
+        // How far from its share half a pixel is at the most, over those of the 32 pictures whose shift leads there.
+        let off = |ours: bool, step: f32| {
             let mut most = 0f32;
             for (share, masks) in MASKS.iter().enumerate() {
-                for (pixel, half) in (0..4).flat_map(|p| [(p, 0), (p, 1)]) {
-                    let shift = |n: u32| (n as f32 * 0.245_122_33 + 0.5).fract() - 0.5;
+                for (pixel, half) in (0..4).flat_map(|p| [(p, false), (p, true)]) {
                     let met: Vec<u32> = (0..32u32)
-                        .filter(|&n| (shift(n) >= 0.0) == (half == 1))
-                        .map(|n| if ours { turned(masks[n as usize % 4], n.into()) } else { masks[n as usize % 4] } >> pixel & 1)
+                        .filter(|&n| ((n as f32 * -step + 0.5).rem_euclid(1.0) >= 0.5) == half)
+                        .map(|n| if ours { turned(masks[n as usize % 4], n) } else { masks[n as usize % 4] } >> pixel & 1)
                         .collect();
                     most = most.max((met.iter().sum::<u32>() as f32 / met.len() as f32 - (share + 1) as f32 / 4.0).abs());
                 }
             }
             most
         };
-        assert!(off(false) > 0.2 && off(true) < 0.07, "{} {}", off(false), off(true));
-        for (quad, frame) in (0..16).flat_map(|q| (0..20).map(move |f| (q, f))) {
-            assert_eq!(turned(quad, frame) ^ turned(quad ^ 15, frame), 15);
-            assert_eq!(turned(quad, frame).count_ones(), quad.count_ones());
+        let [side, up] = [0.754_877_7, 0.569_840_3];
+        assert!(off(false, side) > 0.2 && off(true, side) < 0.07 && off(true, up) < 0.07, "{} {} {}", off(false, side), off(true, side), off(true, up));
+        for (quad, shift) in (0..16).flat_map(|q| (0..40).map(move |s| (q, s))) {
+            assert_eq!(turned(quad, shift) ^ turned(quad ^ 15, shift), 15);
+            assert_eq!(turned(quad, shift).count_ones(), quad.count_ones());
         }
     }
 

@@ -465,8 +465,10 @@ each quad of pixels is drawn by the program's own form for it (stage `Quad`).
 *What fades is no net* (`engine::turned`). The engine draws what fades in or out in a quarter, a half or three quarters of the pixels, by a mask over each four, and has four such
 masks for each, one frame after the other, so that the pictures together make it half there. But the picture's own shifts by parts of a pixel (`n` times 0.2451 to the side, in 32 frames) are all
 but the same again every four frames: each half of a pixel met the same places of the mask for good, one of them had three quarters where the other had none, and somebody
-who came into sight 10 m away was a net of dots, with DLSS and with Ray Reconstruction. So the mask goes on by one pixel more every four frames, and each shift meets all four places within
-sixteen: no part of a pixel is off its share by more than 0.05, it was 0.28. What fades in and what fades out in its stead stay each other's rest. TO BE SEEN: somebody who comes into sight.
+who came into sight 10 m away was a net of dots, with DLSS and with Ray Reconstruction. So the mask goes on by more than one pixel every four frames, and each shift meets all four places within
+sixteen: no half of a pixel is off its share by more than 0.06, it was 0.28. By how much says the number of the picture's shift, asked of the engine itself (`Engine::shift`,
+which its own masks go by): all lists of a frame have the same one, so what lays down the depth and what draws the surface behind it agree, while our count of frames can go
+on between two lists. What fades in and what fades out in its stead stay each other's rest. TO BE SEEN: somebody who comes into sight.
 
 ### Dispatches in parts
 
