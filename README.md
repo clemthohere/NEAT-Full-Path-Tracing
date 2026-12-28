@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Windows x64 · NVIDIA RTX · Direct3D 12 · GPL-3.0-or-later</strong><br>
+  <strong>Xbox Series X · Windows x64 · NVIDIA RTX · Direct3D 12 · GPL-3.0-or-later</strong><br>
   Hustler's native renderer, lit by path tracing, at an even pace.
 </p>
 
@@ -21,6 +21,9 @@ tracing**, raw ray traced shadows for DLSS Ray Reconstruction, and much work on 
 
 The title's x64 code runs as it is. The 84 functions of its engine that wrote packets for the console's graphics chip are replaced by ours, which make
 ordinary Direct3D 12 calls. No console is imitated, and no shader is translated while you play: all of them are rebuilt once, before the first start.
+
+**Always Xbox Series X.** The title has settings for two consoles. NEAT runs it as on the Series X, with that console's 4K picture and graphics settings. There is
+no Series S to choose.
 
 ## NEAT next to the other builds
 
