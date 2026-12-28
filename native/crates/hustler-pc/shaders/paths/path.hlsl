@@ -868,11 +868,18 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             else through *= panes();
             if (h.kind == 0u)
             {
-                if (!FIRST(b) || !gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
+                if (!FIRST(b)) light += through * (sharp ? skyFine(d) : aired(o, d, 10000.0, skyLight(d), 0.0));
+                else if (!gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
                 if (FIRST(b)) gMissed++;
                 break;
             }
             if (FIRST(b)) { away = h.t; face = h.normal; }
+            else if (!sharp)
+            {
+                float3 left, own;
+                airOn(o, d, h.t, false, 0.0, left, own);
+                light += through * own; through *= left;
+            }
             if (sharp)
             {
                 float3 seen;
@@ -1467,9 +1474,9 @@ void fog(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (any(id >= uint3(FOG_X, FOG_Y, FOG_Z)) || gFull.x * gFull.y > PIXELS) return;
     uint side = gTick & 1u;
     // Where the title's own light in the haze reaches past the whole cell there is nothing to do.
-    if (all(id == 0u)) { world.Store(OFF_FOG + 4u * side, gTick); world.Store(OFF_FOG + 8u, TWICE); }
+    if (all(id == 0u)) world.Store(OFF_FOG + 4u * side, gTick);
     uint3 theirs = world.Load3(OFF_FOG + 16u);
-    if (!TWICE && gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
+    if (gTick - theirs.z < 8u && !(oursInHaze(fogDepth(float(id.z) + 1.0), asfloat(theirs.xy)) > 0.0))
     {
         world.Store2(fogCell(id, side), 0u);
         return;

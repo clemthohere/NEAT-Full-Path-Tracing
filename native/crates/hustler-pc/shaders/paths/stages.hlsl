@@ -306,11 +306,11 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     sun += thrownOn(c.p, c.p + c.n * CELL_OUT, c.n, c.n, world.Load(OFF_SUNS + 4u), 32u);
     [loop] for (uint i = 0; i < CELL_RAYS; i++)
     {
-        float3 came = unpack9(world.Load(foundAt(first + i))) / gCam.exposure;
+        uint2 found = world.Load2(foundAt(first + i));
+        float3 d = unpackNormal(world.Load(rayAt(first + i) + 4u)), came = aired(c.p + c.n * CELL_OUT, d, f16tof32(found.y & 32767u), unpack9(found.x) / gCam.exposure, 0.0);
         float room = 0.0;
         if (hinted)
         {
-            float3 d = unpackNormal(world.Load(rayAt(first + i) + 4u));
             float even = max(dot(d, c.n), 0.0) * INV_PI;
             float chance = lerp(even, hintChance(hinted, d, c.n), CELL_SHARE);
             if (met.share > 0.0)
@@ -1162,6 +1162,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         uint kind = (ray.x >> 23) & 3u;
         float3 d = unpackNormal(ray.y), came = unpack9(found.x) / gCam.exposure;
         float dist = f16tof32(found.y & 32767u);
+        if (!(kind & 1u)) came = aired(s.from, d, dist, came, outdoors); // (what is mirrored has its own: "hazed")
         // (Not from the picture: a lamp's own glass is in that, and the ways of light that
         // the hints are for have it from the lamp.)
         float left = 1.0, room = 0.0, mixed = 0.0;
@@ -2659,13 +2660,41 @@ float4 fluxHere(uint i, float2 at)
     float all_ = dot(w, 1.0);
     return all_ > 0.0 ? float4((v0.rgb * w.x + v1.rgb * w.y + v2.rgb * w.z + v3.rgb * w.w) / all_, all_) : 0.0;
 }
+// How the ground leans at a pixel and at those around it. Each stone of asphalt leans another way, and in a wet street at night one pixel in ten had the light of
+// ten, another one with each picture's shift: DLSS Ray Reconstruction takes that for noise, and left a road two fifths of the lights it mirrors. So a pixel gets
+// what a sign brings to the nine on average: the same light, all in all. (One mirror as much rougher as they differ is not: seen flat it had half of it.)
+#define STONES 9u
+struct Stones { float3 n[STONES]; float toEye[STONES], nv[STONES]; uint many; };
+void stone(inout Stones b, Pixel s, float3 n)
+{
+    float nv = dot(n, s.back);
+    if (nv < 0.02) { n = normalize(n + s.back * (0.02 - nv)); nv = max(dot(n, s.back), 0.02); }
+    b.n[b.many] = n; b.nv[b.many] = nv; b.toEye[b.many] = sqrt(s.alpha * s.alpha * (1.0 - nv * nv) + nv * nv); b.many++;
+}
+Stones stonesAt(uint2 at, Pixel s, Pixel mirror)
+{
+    static const int2 beside[STONES - 1u] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(2, 1), int2(-2, -1), int2(1, -2), int2(-1, 2) };
+    Stones b = (Stones)0;
+    stone(b, mirror, mirror.n);
+    [loop] for (uint i = 0u; i < STONES - 1u; i++)
+    {
+        int2 q = int2(at) + beside[i];
+        if (any(q < 0) || any(q >= int2(gFull))) continue;
+        uint which = uint(q.y) * gFull.x + uint(q.x), v = world.Load(glitterAt(which) + 12u);
+        float z = asfloat(world.Load(OFF_FG + which * 16u));
+        if (!(v & (GLITTER_IS | GLITTER_TURN)) || !(z > 0.0) || abs(dot(viewRay(uint2(q)) * z - s.p, s.g)) > 0.02 + 0.01 * s.z) continue;
+        float3 n = endFace(v & 65535u);
+        if (dot(n, mirror.n) > 0.5) stone(b, mirror, n);
+    }
+    return b;
+}
 // The light of those that are known, in the mirror of a pixel, "in_" of its tile. ("mine": which those are. "own", "chance": what its own way found, and how likely that
 // one was to go there, for the tile.)
-float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, float chance, inout Asks mine)
+float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, Stones ground, uint4 own, float chance, inout Asks mine)
 {
     float2 at = gsFluxFrom + (float2(in_) - 3.5) / 8.0;
     float3 sum = 0.0, brought = unpack9(own.y);
-    float a2 = lobe.alpha * lobe.alpha;
+    float a2 = lobe.alpha * lobe.alpha, o2 = lobe.s.alpha * lobe.s.alpha;
     float met_ = 1.0;
     uint above = 0u, from = 0u, lit = 0u, met = own.w & GLITTER_MET ? (own.w >> 16) & (SPOTS - 1u) : 0xffffffffu;
     [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
@@ -2684,12 +2713,19 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
         float4 flux = fluxHere(i, at);
         if (!(flux.w >= FLUX_SURE)) continue;
         lit |= 1u << i;
-        // How much of light from there it sends to the eye, taken for as much rougher as the spot is wide.
-        float3 l = s.to * rsqrt(d2);
-        if (!(dot(l, lobe.s.n) > 0.0)) continue;
-        float wider = a2 + 0.125 * min(wide * INV_PI, 1.0), c = dot(lobe.s.n, normalize(l + lobe.s.back)), e = c * c * (wider - 1.0) + 1.0;
-        float sends = INV_PI * wider / max(e * e, 1e-12) * 0.5 / (lobe.s.nv + sqrt(wider + (1.0 - wider) * lobe.s.nv * lobe.s.nv));
-        sum += flux.rgb * (min(sends * wide, 1.0) * shadowing(lobe.s, l));
+        // How much of light from there each stone sends to the eye, taken for as much rougher as the spot is wide.
+        float3 l = s.to * rsqrt(d2), h = normalize(l + lobe.s.back);
+        float wider = a2 + 0.125 * min(wide * INV_PI, 1.0), sends = 0.0;
+        [loop] for (uint k = 0u; k < ground.many; k++)
+        {
+            float3 n = ground.n[k];
+            float nl = dot(l, n), nv = ground.nv[k], c = dot(n, h), e = c * c * (wider - 1.0) + 1.0;
+            if (!(nl > 0.0)) continue;
+            float gives = INV_PI * wider / max(e * e, 1e-12) * 0.5 / (nv + sqrt(wider + (1.0 - wider) * nv * nv));
+            nl = max(nl, 1e-4);
+            sends += min(gives * wide, 1.0) * smithLeft(nl, sqrt(o2 * (1.0 - nl * nl) + nl * nl), nv, ground.toEye[k]);
+        }
+        sum += flux.rgb * (sends / float(ground.many));
     }
     gsGave[lane] = from && chance > 0.0 ? brought / (chance * met_) : 0.0;
     gsGaveFrom[lane] = own.w & GLITTER_IS ? above << 16 | from : 0u; // (who had no way tells nothing)
@@ -2805,7 +2841,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             Asks mine = asksOf(id.xy);
             float3 end = glitterWay(own_), known_ = 0.0;
             float chance = own_.y && (own_.z & 65535u) && dot(end, by.n) > 0.0 ? asked(mine, own_) + mine.left * lobeChance(lobe, end) : 0.0;
-            if (GLINTS && mine.left < 1.0) known_ = glints(id.xy & 7u, lane, lobe, s.p, s.g, own_, chance, mine);
+            if (GLINTS && mine.left < 1.0) known_ = glints(id.xy & 7u, lane, lobe, s.p, s.g, stonesAt(id.xy, s, by), own_, chance, mine);
             glitter(id.xy, index, mine, own_, chance, lobe, s, by, its);
             its += known_ / gCam.exposure;
             if (o.coatRay) coat_ = its; else gleam = its;
