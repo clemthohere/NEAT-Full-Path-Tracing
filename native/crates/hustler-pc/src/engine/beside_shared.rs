@@ -265,8 +265,13 @@ impl Pool {
     fn at_once(&self, patience: Duration) -> Option<usize> {
         let began = Instant::now();
         let (mut free, in_vain) = self.until(patience, |_| !self.spares());
-        // (One that was put aside is there: `left` goes up after a context came back.)
-        let context = if in_vain { None } else { free.contexts.pop() };
+        // (One that was put aside is there: `left` goes up with the context that came back.)
+        let context = match in_vain {
+            false => free.contexts.pop(),
+            // Whoever cannot do without takes the last one, too: those who have the others may wait for this very job.
+            true if patience >= ENOUGH => free.contexts.pop().inspect(|_| _ = self.left.fetch_sub(1, Relaxed)),
+            true => None,
+        };
         drop(free);
         self.stood(began);
         let which = if context.is_some() { &self.late } else { &self.refused };
@@ -275,8 +280,11 @@ impl Pool {
     }
 
     fn gives_back(&self, context: usize) {
-        self.free().contexts.push(context);
+        let mut free = self.free();
+        free.contexts.push(context);
+        // (Before the lock goes: who looks at the number and then sleeps would miss the call otherwise.)
         self.left.fetch_add(1, Relaxed);
+        drop(free);
         self.came.notify_all();
     }
 
@@ -721,6 +729,24 @@ mod tests {
         assert_eq!((pool.left.load(Relaxed), pool.late.load(Relaxed), pool.refused.load(Relaxed)), (0, 1, 2));
         all.iter().for_each(|&context| pool.gives_back(context));
         assert_eq!(pool.left.load(Relaxed), 3);
+    }
+
+    #[test]
+    fn who_cannot_do_without_takes_the_last_one_in_the_end() {
+        let pool = Pool::new();
+        [0x100, 0x200].into_iter().for_each(|context| pool.has(context));
+        // The other one's job waits for this one's, which did not line up.
+        let kept = pool.wait(pool.lines_up(false).unwrap(), Duration::ZERO).0.unwrap();
+        assert_eq!((pool.at_once(Duration::from_millis(1)), pool.left.load(Relaxed)), (None, 1), "it can do without");
+        let last = pool.at_once(ENOUGH).unwrap();
+        assert_eq!((pool.left.load(Relaxed), pool.free().contexts.len()), (0, 0));
+        // Whoever comes now waits for the next that comes back.
+        let next = pool.lines_up(false).unwrap();
+        assert_eq!(pool.left.load(Relaxed), -1);
+        pool.gives_back(last);
+        assert_eq!(pool.wait(next, Duration::ZERO).0, Some(last));
+        [kept, last].into_iter().for_each(|context| pool.gives_back(context));
+        assert_eq!((pool.left.load(Relaxed), pool.free().contexts.len()), (2, 2));
     }
 
     #[test]

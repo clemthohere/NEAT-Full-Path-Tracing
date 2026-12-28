@@ -2565,17 +2565,24 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
 // "Combining analytic direct illumination and stochastic shadows". In the same sums on a processor, a street's signs in asphalt of roughness 0.2 to 0.5, each pixel
 // strays by a tenth from one frame to the next and not by one and a half times its light, and a mean of logarithms keeps 0.97 of that and not 0.28. The formula itself
 // is within 0.02.)
-#define FLUX_SURE 2.0  // from so many frames of a whole tile's ways on it is believed
-#define FLUX_LONG 12.0 // and no more than so many are remembered
+// How much a tile knows of a spot is how many ways it has sent there, and not for how many frames it asks. By frames, a tile that sent one way in ten thousand to a
+// far neon tube counted for as much as one that sent every fifth: and when that lone way met it, it stood for all the others that never went, a thousand times the
+// light, for seconds. A drive at night had magenta patches as wide as a lane from a tube three pixels wide. By ways, each brings no more than the tube has where
+// it is seen, and both sums stay without bias, for how many go there is settled before they do.
+#define FLUX_SURE 12.0 // from so many ways on what they found is believed: less is left to the mirror's own ("glitter")
+#define FLUX_LONG 12.0 // and half of this frame's count for as much as so many frames before
 #define FLUX_LEAST 0.5 // how much wider a mirror blurs than the spot is, squared: one that shows what is on the sign, a puddle, finds that itself
 #define FLUX_SPREAD 0.3 // how much of the kernel that takes over the last frame's is one tile wider: the ways of the tiles around count too
-groupshared float4 gsFlux[9u * TILE_SHOWN]; // of nine tiles of the last frame, for each spot of this one: the light, for how many frames it stands
+groupshared float4 gsFlux[9u * TILE_SHOWN]; // of nine tiles of the last frame, for each spot of this one: the light, from how many ways that is known
 groupshared float2 gsFluxFrom;              // where the middle of this tile was, in tiles from the middle of the first of those nine; below 0: nowhere
 groupshared int2 gsFluxFirst;
 groupshared float gsFluxAs;                 // by how much more light is exposed now
 groupshared uint gsFluxMet[TILE_SHOWN];     // when a ray met the spot last
 groupshared float3 gsGave[64];              // what each pixel's way brought,
 groupshared uint gsGaveFrom[64];            // from which spot (one more than its place, 0: none), and from bit 16 on 1 for each spot above the pixel's ground
+// (The number of ways in 8 bits, up to a thousand, rounded up or down by chance: always the same way it would stand still far from where it belongs.)
+float fluxWays(uint v) { return v ? exp2((float(v) - 96.0) / 16.0) : 0.0; }
+uint fluxCode(float ways, float chance) { return ways > 0.0 ? uint(clamp(log2(ways) * 16.0 + 96.0 + chance, 1.0, 255.0)) : 0u; }
 uint fluxId(uint i) { return shownWhich(gsShown[i]) | ((gsShownIs[i].w >> 24) & 7u) << 12; }
 // Before the first wait of all: what the tile asked for, and where it was.
 void fluxFirst(uint2 tile, uint lane)
@@ -2611,10 +2618,10 @@ void fluxLast(uint lane)
         uint2 v = world.Load2(fluxAt(uint2(q), gFull.x, (gTick & 1u) ^ 1u) + (k % TILE_SHOWN) * 8u);
         if (!v.x || (v.x >> 23) != ((gTick - 1u) & 255u) + 1u) continue;
         [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
-            if (((v.x ^ fluxId(i)) & 0x7fffu) == 0u && shownChance(gsShown[i]) > 0.0) { gsFlux[t * TILE_SHOWN + i] = float4(unpack9(v.y) * gsFluxAs, float((v.x >> 15) & 255u) / 16.0); break; }
+            if (((v.x ^ fluxId(i)) & 0x7fffu) == 0u && shownChance(gsShown[i]) > 0.0) { gsFlux[t * TILE_SHOWN + i] = float4(unpack9(v.y) * gsFluxAs, fluxWays((v.x >> 15) & 255u)); break; }
     }
 }
-// What was known of one of them at a place, "x" and "y" how much each of three rows of tiles counts for: the light, for how many frames.
+// What was known of one of them at a place, "x" and "y" how much each of three rows of tiles counts for: the light, from how many ways.
 float4 fluxThere(uint i, float3 x, float3 y)
 {
     float4 sum = 0.0;
@@ -2690,12 +2697,12 @@ void fluxTold(uint2 tile, uint i)
     x = lerp(x, max(float3(0.5 * sq(0.5 - d.x), 0.75 - d.x * d.x, 0.5 * sq(0.5 + d.x)), 0.0), FLUX_SPREAD); y = lerp(y, max(float3(0.5 * sq(0.5 - d.y), 0.75 - d.y * d.y, 0.5 * sq(0.5 + d.y)), 0.0), FLUX_SPREAD);
     float4 had = gsFluxFrom.x >= 0.0 ? fluxThere(i, x, y) : 0.0;
     // (Less where lights around come and go. One that no ray meets any more is out, and what comes from it is new when it is lit again: a hand that blinks.)
-    float turns = min(had.w, clamp(0.5 / max(asfloat(world.Load(992)), 1e-3), 2.0, FLUX_LONG)), new_ = ways / 64.0;
-    if (gTick - gsFluxMet[i] > 4u) turns = min(turns, 1.0);
-    float3 now = (had.rgb * turns + gave / 64.0) / max(turns + new_, 1e-6);
-    turns = min(turns + new_, FLUX_LONG);
-    bool good = shownChance(gsShown[i]) > 0.0 && turns > 0.0 && all(isfinite(now));
-    world.Store2(fluxAt(tile, gFull.x, gTick & 1u) + i * 8u, good ? uint2(fluxId(i) | uint(turns * 16.0 + 0.5) << 15 | ((gTick & 255u) + 1u) << 23, pack9(now)) : 0u);
+    float asks = shownChance(gsShown[i]), new_ = ways * asks, turns = had.w * (1.0 - 0.5 / clamp(0.5 / max(asfloat(world.Load(992)), 1e-3), 2.0, FLUX_LONG));
+    if (gTick - gsFluxMet[i] > 4u) turns = min(turns, new_);
+    float3 now = (had.rgb * turns + gave * asks) / max(turns + new_, 1e-9);
+    turns += new_;
+    bool good = asks > 0.0 && turns > 0.0 && all(isfinite(now));
+    world.Store2(fluxAt(tile, gFull.x, gTick & 1u) + i * 8u, good ? uint2(fluxId(i) | fluxCode(turns, float(hash32((tile.x << 16 | tile.y) ^ hash32(gTick * 8u + i)) >> 8) * 0x1p-24) << 15 | ((gTick & 255u) + 1u) << 23, pack9(now)) : 0u);
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]

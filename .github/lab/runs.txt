@@ -1,1 +1,0 @@
-neon | name=fly truth=0 flies=60 warm=60 frames=24 limit=1500 from=-40,0,0
