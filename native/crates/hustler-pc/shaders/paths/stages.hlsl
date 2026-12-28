@@ -2173,23 +2173,68 @@ static bool gTells;
 void cameFrom(float3 way, float3 n, float3 light) { gFrom += way * (lum(light) / max(dot(way, n), 0.15)); }
 groupshared float3 gsCameFrom[16], gsLampsFrom[16];
 groupshared uint gsTally[256], gsNew[4]; // rays to each lamp, those that got there above
+// How the ground leans at a pixel and at those around it. Each stone of asphalt leans another way, and in a wet street at night one pixel in ten had the light of
+// ten, another one with each picture's shift: DLSS Ray Reconstruction takes that for noise, and left a road two fifths of the lights it mirrors. So a pixel gets
+// what a sign or a lamp brings to the nine on average, but for STONE_OWN of it, which is its own: the same light all in all, and the stones still show. (One
+// mirror as much rougher as they differ is not the same: seen flat it had half of it.)
+#define STONES 9u
+#define STONE_OWN 0.3
+struct Stones { float3 n[STONES]; float toEye[STONES], nv[STONES]; uint many; bool top; };
+static Stones gGround; // of the pixel, "top": of what lies on it; "many" 0 where it is no such ground
+float stoneCounts(uint k) { return (1.0 - STONE_OWN) / float(gGround.many) + (k == 0u ? STONE_OWN : 0.0); }
+void stone(Pixel s, float3 n)
+{
+    float nv = dot(n, s.back);
+    if (nv < 0.02) { n = normalize(n + s.back * (0.02 - nv)); nv = max(dot(n, s.back), 0.02); }
+    uint k = gGround.many++;
+    gGround.n[k] = n; gGround.nv[k] = nv; gGround.toEye[k] = sqrt(s.alpha * s.alpha * (1.0 - nv * nv) + nv * nv);
+}
+void stonesAt(uint2 at, Pixel s, Pixel mirror, bool top)
+{
+    static const int2 beside[STONES - 1u] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1), int2(2, 1), int2(-2, -1), int2(1, -2), int2(-1, 2) };
+    gGround.top = top;
+    stone(mirror, mirror.n);
+    [loop] for (uint i = 0u; i < STONES - 1u; i++)
+    {
+        int2 q = int2(at) + beside[i];
+        if (any(q < 0) || any(q >= int2(gFull))) continue;
+        uint which = uint(q.y) * gFull.x + uint(q.x), v = world.Load(glitterAt(which) + 12u);
+        float z = asfloat(world.Load(OFF_FG + which * 16u));
+        if (!(v & (GLITTER_IS | GLITTER_TURN)) || !(z > 0.0) || abs(dot(viewRay(uint2(q)) * z - s.p, s.g)) > 0.02 + 0.01 * s.z) continue;
+        float3 n = endFace(v & 65535u);
+        if (dot(n, mirror.n) > 0.5) stone(mirror, n);
+    }
+}
+// A lamp's highlight by how much of the lamp's light falls on what mirrors it.
+float shineOn(Lamp i, Pixel m, float3 r, float3 l, bool top)
+{
+    float sum = saturate(dot(m.n, l)) * shine(i, m, r);
+    if (gGround.many < 2u || gGround.top != top) return sum;
+    sum *= stoneCounts(0u);
+    [loop] for (uint k = 1u; k < gGround.many; k++)
+    {
+        m.n = gGround.n[k]; m.nv = gGround.nv[k]; m.slant = gGround.toEye[k];
+        sum += stoneCounts(k) * (saturate(dot(m.n, l)) * shine(i, m, 2.0 * m.nv * m.n - m.back));
+    }
+    return sum;
+}
 void lampGives(Lamp i, float3 much, Pixel s, Mirrors v, inout float3 light, inout float3 gleam, inout float3 over)
 {
     float3 l; float away, cosine;
-    float3 e = lampLight(i, s.p, s.n, gTells || v.free ? LAMP_FACES : 0.0, l, away, cosine) * much;
+    float3 e = lampLight(i, s.p, s.n, gTells || v.free || gGround.many ? LAMP_FACES : 0.0, l, away, cosine) * much;
     if (!any(e != 0.0) || !all(isfinite(e))) return;
     if (v.ahead > 0.0) e *= straightOn(v.ahead, dot(l, s.back));
     float3 soft, sharp = inside(i, v.m, v.rm, l, soft);
-    if (gTells || v.free)
+    if (gTells || v.free || gGround.many)
     {
         float faces = max(cosine, LAMP_FACES);
         if (gTells) gLampsFrom += l * (lum(e * soft) * INV_PI / faces);
         // What each layer mirrors goes by how that layer faces the lamp: a drop stands in the light of one that the paint under it turns away from.
-        if (v.free && dot(s.g, l) > 0.0)
+        if ((v.free || gGround.many) && dot(s.g, l) > 0.0)
         {
             float3 unused, bare = e / faces;
-            if (v.apart) gleam += bare * sharp * (saturate(dot(v.m.n, l)) * shine(i, v.m, v.rm));
-            if (v.two) over += bare * inside(i, v.c, v.rc, l, unused) * (saturate(dot(v.c.n, l)) * shine(i, v.c, v.rc));
+            if (v.apart || (gGround.many && !gGround.top)) gleam += bare * sharp * shineOn(i, v.m, v.rm, l, false);
+            if (v.free && v.two) over += bare * inside(i, v.c, v.rc, l, unused) * shineOn(i, v.c, v.rc, l, true);
         }
         if (!(cosine > 0.0)) return;
         e *= cosine / faces;
@@ -2206,7 +2251,7 @@ void lampGives(Lamp i, float3 much, Pixel s, Mirrors v, inout float3 light, inou
         gleam += all_ * sharp * band;
         return;
     }
-    if (!v.apart) gleam += e * sharp * shine(i, s, v.rm);
+    if (!v.apart && (!gGround.many || gGround.top)) gleam += e * sharp * shine(i, s, v.rm);
     if (v.two && !v.free)
     {
         float3 unused, clearly = inside(i, v.c, v.rc, l, unused);
@@ -2666,7 +2711,7 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
 {
     float2 at = gsFluxFrom + (float2(in_) - 3.5) / 8.0;
     float3 sum = 0.0, brought = unpack9(own.y);
-    float a2 = lobe.alpha * lobe.alpha;
+    float a2 = lobe.alpha * lobe.alpha, o2 = lobe.s.alpha * lobe.s.alpha;
     float met_ = 1.0;
     uint above = 0u, from = 0u, lit = 0u, met = own.w & GLITTER_MET ? (own.w >> 16) & (SPOTS - 1u) : 0xffffffffu;
     [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
@@ -2685,12 +2730,19 @@ float3 glints(uint2 in_, uint lane, Lobe lobe, float3 p, float3 g, uint4 own, fl
         float4 flux = fluxHere(i, at);
         if (!(flux.w >= FLUX_SURE)) continue;
         lit |= 1u << i;
-        // How much of light from there it sends to the eye, taken for as much rougher as the spot is wide.
-        float3 l = s.to * rsqrt(d2);
-        if (!(dot(l, lobe.s.n) > 0.0)) continue;
-        float wider = a2 + 0.125 * min(wide * INV_PI, 1.0), c = dot(lobe.s.n, normalize(l + lobe.s.back)), e = c * c * (wider - 1.0) + 1.0;
-        float sends = INV_PI * wider / max(e * e, 1e-12) * 0.5 / (lobe.s.nv + sqrt(wider + (1.0 - wider) * lobe.s.nv * lobe.s.nv));
-        sum += flux.rgb * (min(sends * wide, 1.0) * shadowing(lobe.s, l));
+        // How much of light from there each stone sends to the eye, taken for as much rougher as the spot is wide.
+        float3 l = s.to * rsqrt(d2), h = normalize(l + lobe.s.back);
+        float wider = a2 + 0.125 * min(wide * INV_PI, 1.0), sends = 0.0;
+        [loop] for (uint k = 0u; k < gGround.many; k++)
+        {
+            float3 n = gGround.n[k];
+            float nl = dot(l, n), nv = gGround.nv[k], c = dot(n, h), e = c * c * (wider - 1.0) + 1.0;
+            if (!(nl > 0.0)) continue;
+            float gives = INV_PI * wider / max(e * e, 1e-12) * 0.5 / (nv + sqrt(wider + (1.0 - wider) * nv * nv));
+            nl = max(nl, 1e-4);
+            sends += stoneCounts(k) * min(gives * wide, 1.0) * smithLeft(nl, sqrt(o2 * (1.0 - nl * nl) + nl * nl), nv, gGround.toEye[k]);
+        }
+        sum += flux.rgb * sends;
     }
     gsGave[lane] = from && chance > 0.0 ? brought / (chance * met_) : 0.0;
     gsGaveFrom[lane] = own.w & GLITTER_IS ? above << 16 | from : 0u; // (who had no way tells nothing)
@@ -2806,6 +2858,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             Asks mine = asksOf(id.xy);
             float3 end = glitterWay(own_), known_ = 0.0;
             float chance = own_.y && (own_.z & 65535u) && dot(end, by.n) > 0.0 ? asked(mine, own_) + mine.left * lobeChance(lobe, end) : 0.0;
+            stonesAt(id.xy, s, by, o.coatRay);
             if (GLINTS && mine.left < 1.0) known_ = glints(id.xy & 7u, lane, lobe, s.p, s.g, own_, chance, mine);
             glitter(id.xy, index, mine, own_, chance, lobe, s, by, its);
             its += known_ / gCam.exposure;
@@ -2848,7 +2901,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         [loop] for (uint k = 0; k < (o.thin > 0.0 ? 2u : 1u); k++)
         {
             float3 lights = 0, spots = 0;
-            if (k == 1u) s.n = -s.n;
+            if (k == 1u) { s.n = -s.n; gGround.many = 0u; }
             lampsLit(s, seen >> (1u + k * n), at + 16u + k * n * 4u, o.thin > 0.0 ? n : min(2u * n, 4u), blues >> (4u * k * n), mirrorsOf(o, s, k == 1u), k == 0u, lights, spots, coatSpots);
             if (k == 0u && TINTED && suns_) lights += unpack9(sunlit_) / gCam.exposure;
             if (k == 0u) { lampLit = bounded(lights, 8.0 * top); lampSpots = bounded(spots, 32.0 * top); }

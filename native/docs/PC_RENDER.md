@@ -1393,6 +1393,15 @@ came from, and a cache of light by place.
   as bright as the road is on the mean. It has 1.09 to 1.14 now, with a twentieth in patches (rays alone: 1.08 to 1.12). A tile on new ground, whose hints know nothing yet, goes on with the signs
   it had: it asked for none before, and 18 tiles of the first picture there had a hole in the light for a frame. TO BE SEEN on the
   card: `p15-neon`, `d3-night-paths-16s`.
+  *And of a sign each pixel gets what the nine around it mirror together* (`stonesAt`, `STONES`). On the card that road still had 0.35 to 0.5 of the red hands' light and 0.7 of the street
+  lamps' on the screen (`p12b`, 28 December), while the rays' own sum was 0.8 to 1.0 of the reference's. With the ways' chance gone the grain of the stone itself is what is left: each pixel of
+  asphalt leans another way, one in ten has the light of ten, and which one that is changes with each picture's shift, so Ray Reconstruction still takes it for noise. The reference
+  is the mean of many shifts. So the formula is worked out for how the pixel and eight around it lean and the mean of that is taken, with three tenths of a pixel's own (`STONE_OWN`), so that the
+  stones show. The lamps' highlights on such ground do the same (`shineOn`). It is the same light all in all: in the street with the neon signs, its road of stones that lean by 0.12 each way,
+  a mean of logarithms keeps 0.78 of it where 0.63 was left, and all of it is 1.02 of the exact (1.03 without); by 0.25, 0.74 where 0.46 was left (before a pixel had a part of its own), and 1.07 of the exact both ways. One mirror for all nine, as much rougher as they differ, was tried first: it had 0.89 to 0.95 of the light, for seen flat it is no
+  likeness of them.
+  A lone way to a sign counts for no more than the brightest around by now (`GLITTER_BOUND` 1, 32 before): in that street the dots that stand by themselves went from 2018 pixels of a
+  million to 544 with 2 and 114 with a half, the light from 1.14 to 1.07 and 1.05 of the exact, and what the other scenes mirror stayed within 0.0004 of itself.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the
   card (`cost16`) it took the streaks from 0.66 to 0.5 and from 0.6 to 0.4 and made smooth veils of them. It is gone.
   Two lamps in one spot stay poor, for ways go between them, so what only the picture knows has boxes half as large (`spotSize`): the two headlights of a car are two.
