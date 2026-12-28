@@ -86,3 +86,17 @@ pub fn detect() -> Hardware {
         os: std::env::consts::OS.to_owned(),
     }
 }
+
+/// The number of this Windows' build; 0 if it does not say.
+#[cfg(windows)]
+pub fn windows_build() -> u32 {
+    use windows::{Wdk::System::SystemServices::RtlGetVersion, Win32::System::SystemInformation::OSVERSIONINFOW};
+    let mut version = OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+    // SAFETY: ntdll fills the structure, whose size it is told.
+    if unsafe { RtlGetVersion(&mut version) }.is_ok() { version.dwBuildNumber } else { 0 }
+}
+
+#[cfg(not(windows))]
+pub fn windows_build() -> u32 {
+    0
+}

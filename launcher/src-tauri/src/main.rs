@@ -22,14 +22,16 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc,
     },
 };
 
 use anyhow::{Context, Result, ensure};
 use config::{Config, LaunchOptions, validate_path};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use settings::Values;
-use tauri::{AppHandle, Manager, State, WindowEvent, async_runtime};
+use tauri::{AppHandle, Listener, Manager, State, WindowEvent, async_runtime};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 #[derive(Clone)]
 struct Launcher {
@@ -459,11 +461,79 @@ fn open_license(state: State<'_, Launcher>, larp_exe: PathBuf) -> Reply<()> {
 #[used]
 static BUILD_ID: &str = concat!("WHISKEY-BUILD-ID:", env!("WHISKEY_BUILD_ID"), ";");
 
+/// `--play`, behind the program's own name: the game starts with the saved settings, without the launcher's window (for a shortcut, or Steam).
+/// (From Tequila, as what belongs to it below.)
+fn wants_play(args: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    args.into_iter().skip(1).any(|arg| arg.eq_ignore_ascii_case("--play"))
+}
+
+/// How the game ended, from what the runner says of it (`process-status`); nothing while it runs.
+fn play_ended(payload: &str) -> Option<Result<()>> {
+    #[derive(Deserialize)]
+    struct Said {
+        active: bool,
+        failed: bool,
+        message: String,
+    }
+    let said: Said = serde_json::from_str(payload).ok()?;
+    (!said.active).then(|| if said.failed { Err(anyhow::anyhow!(said.message)) } else { Ok(()) })
+}
+
+/// Returns once the game has ended: its output comes through this process, and Steam counts the time for as long as this one runs.
+fn play_saved(app: &AppHandle) -> Result<()> {
+    let state = app.state::<Launcher>();
+    let (send, ended) = mpsc::channel();
+    app.listen("process-status", move |event| {
+        if let Some(end) = play_ended(event.payload()) {
+            let _ = send.send(end);
+        }
+    });
+    let start = || {
+        let config = Config::load(&state.base)?;
+        updater::recover_installation()?;
+        state.runner.start(app.clone(), &state.base, config, process::Kind::Play, Values::new())
+    };
+    start().context("The game could not be started. Open the launcher without --play to check its settings")?;
+    ended.recv().context("The game is no longer watched")?
+}
+
+/// `--play` from its start to its end, not on the main thread, which the message box needs.
+fn play_and_exit(app: &AppHandle) {
+    let result = play_saved(app);
+    if let Err(error) = &result {
+        app.dialog().message(format!("{error:#}")).title("NEAT").kind(MessageDialogKind::Error).blocking_show();
+    }
+    app.exit(i32::from(result.is_err()));
+}
+
+#[cfg(test)]
+mod play_tests {
+    use super::*;
+
+    #[test]
+    fn the_word_is_found_behind_the_programs_name_only() {
+        let wants = |args: &[&str]| wants_play(args.iter().map(std::ffi::OsString::from));
+        assert!(wants(&["neat-launcher.exe", "--play"]) && wants(&["neat-launcher.exe", "--other", "--PLAY"]));
+        for args in [&[][..], &["neat-launcher.exe"], &["--play"], &["neat-launcher.exe", "play"], &["neat-launcher.exe", "--player"], &["neat-launcher.exe", "--play=1"]] {
+            assert!(!wants(args), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn it_waits_for_the_games_end_and_says_what_went_wrong() {
+        let said = |active: bool, failed: bool| format!(r#"{{"kind":"play","active":{active},"message":"why","done":null,"total":null,"failed":{failed}}}"#);
+        assert!(play_ended(&said(true, false)).is_none() && play_ended("null").is_none());
+        assert!(play_ended(&said(false, false)).unwrap().is_ok());
+        assert_eq!(play_ended(&said(false, true)).unwrap().unwrap_err().to_string(), "why");
+    }
+}
+
 fn main() {
     std::hint::black_box(BUILD_ID);
+    let play = wants_play(std::env::args_os());
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
             // (Not a reason to end: without a window nobody would learn why.)
             let unfinished = updater::recover_installation().err().map(|error| {
                 format!(
@@ -504,6 +574,11 @@ fn main() {
                 config_unkept: Arc::default(),
                 runner: process::Runner::default(),
             });
+            if play {
+                let app = app.handle().clone();
+                std::thread::Builder::new().name("play".into()).spawn(move || play_and_exit(&app))?;
+                return Ok(());
+            }
             let window = &app.config().app.windows[0];
             tauri::WebviewWindowBuilder::from_config(app, window)?
                 .data_directory(webview_data)

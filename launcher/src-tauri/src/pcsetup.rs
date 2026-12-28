@@ -439,12 +439,19 @@ fn check_hags(facts: &Facts) -> Option<Check> {
     if facts.vendor != 0x10de {
         return None;
     }
+    Some(hags_check(reg_value(GRAPHICS_KEY, "HwSchMode").and_then(|d| dword(&d)), crate::hardware::windows_build()))
+}
+
+/// `HwSchMode` is 2 for on and 1 for off. Windows writes it only once somebody chose: without it Windows 11 has it on, and Windows 10 off. (From
+/// Tequila.)
+fn hags_check(mode: Option<u32>, build: u32) -> Check {
+    const WINDOWS_11: u32 = 22000;
     let title = "Hardware-accelerated GPU scheduling";
-    let mode = reg_value(GRAPHICS_KEY, "HwSchMode").and_then(|d| dword(&d));
-    Some(match mode {
+    match mode {
         Some(2) => Check::new("hags", title, Status::Ok, "On (needed for DLSS Frame Generation)."),
+        None if build >= WINDOWS_11 => Check::new("hags", title, Status::Ok, "On by default in Windows 11 (needed for DLSS Frame Generation)."),
         _ => Check::new("hags", title, Status::Warn, "Off: DLSS Frame Generation cannot run without it.").fix("Turn on", true, true),
-    })
+    }
 }
 
 /// Files of the game dump whose absence the title asserts on.
@@ -914,6 +921,20 @@ mod tests {
             vec!["G:"]
         );
         assert_eq!(managed_pagefile_drives(r"?:\pagefile.sys", None, "C:"), vec!["C:"]);
+    }
+
+    #[test]
+    fn gpu_scheduling_nobody_chose_is_on_in_windows_11() {
+        let said = |mode, build| { let check = hags_check(mode, build); (check.status, check.fix) };
+        for build in [0, 19045, 21999] {
+            assert_eq!(said(None, build), (Status::Warn, Some("Turn on")), "{build}");
+        }
+        for build in [22000, 26100] {
+            assert_eq!(said(None, build), (Status::Ok, None), "{build}");
+        }
+        for build in [19045, 26100] {
+            assert_eq!([Some(1), Some(2)].map(|mode| said(mode, build).0), [Status::Warn, Status::Ok], "{build}");
+        }
     }
 
     #[test]
