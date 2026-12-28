@@ -1222,7 +1222,8 @@ came from, and a cache of light by place.
   *For which pixel a hint keeps them.* Each frame another one says how the place mirrors, and wet asphalt faces a little everywhere: what stood in the mirror of one had
   no place in the next one's, so each frame put out what the ones before had found, and the wet road by a bus stop had 0.42 of what it should mirror. A spot counts for
   as much now as the best of the pixels had of it lately (`SHOWN_KEEP`, `nearBest`), there is room for 16 instead of 8, and a hint looks each frame at the list of
-  one beside it, for both sorts of spots (`nearPick`), so a road that comes into view has its gleam within some 30 frames. Tried on a processor with 140 lamps, signs and windows
+  one beside it, for both sorts of spots (`nearPick`), so a road that comes into view has its gleam within some 30 frames.
+  A hint that has some does this every other frame: what its ways are told meanwhile adds up. Tried on a processor with 140 lamps, signs and windows
   along a street, seen in ground of roughness 0.2 to 0.55 whose pixels lean by 3 to 15 degrees: the lists held 0.33 to 0.54 of all glitter before and hold 0.77 to 0.89 now.
   Rough things have one way for their light and their mirror, and where that goes the light alone decides. The headlights of a car 60 m down a wet street give next
   to no light on the ground before us, and yet they are what it glitters with: a tenth of that was left on rough asphalt. So where more than a tenth of a mirror's

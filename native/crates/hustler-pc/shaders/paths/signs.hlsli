@@ -756,6 +756,8 @@ void signsNear(uint hint : SV_DispatchThreadID)
     if (hint >= HINTS) return;
     uint4 head = world.Load4(OFF_HINT + hint * 16u), place = world.Load4(nearAt(hint));
     if (head.x == 0u || gTick - head.y > 1u || all(place.xyz == 0u)) return;
+    // (Every other frame is enough for one that has some: what its ways are told meanwhile adds up.)
+    if (((hint ^ gTick) & 1u) && nearHas(world.Load(nearRow(hint, 0u)))) return;
     float3 n = sideWay(head.z >= HINT_NEW ? head.z & 7u : head.z >> 29), from = asfloat(place.xyz) - gCam.position;
     // How much of what new ones promise does come: in a room with a street of signs outside next to nothing.
     float comes, sure;

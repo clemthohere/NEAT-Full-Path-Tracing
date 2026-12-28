@@ -599,8 +599,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
     // the cells do, it looks itself for the sun and the lamps and goes on. (A
-    // mirror's way that is as wide as a cell where it ends shows no more.)
-    bool wide = !FIRST(b) || spread >= 0.1, all_ = gCoarse || (wide ? h.t : foot) * (wide ? 1.0 : 2.0) > size * (1.0 + rnd());
+    // mirror's way that is as wide as a cell where it ends shows no more: what
+    // it shows is five times as wide as "foot" says, to half its height.)
+    bool wide = !FIRST(b) || spread >= 0.1, all_ = gCoarse || (wide ? h.t : foot) * (wide ? 1.0 : 3.0) > size * (1.0 + rnd());
     // Leaves with the sun behind them glow: it comes through, yellower.
     behind = 0.0;
     bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;

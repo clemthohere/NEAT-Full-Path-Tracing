@@ -861,26 +861,36 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         world.Store4(MIST_THEIRS + 16u, uint4(asuint(is.y), 0u)); world.Store4(MIST_THEIRS + 32u, uint4(asuint(is.z), 0u)); world.Store4(MIST_THEIRS + 48u, uint4(asuint(is.position), 0u));
     }
     if (!good) return;
-    float3 light = 0.0, sumLamps = 0.0, sumLeft = 0.0, before = 1.0;
-    glows = 0.0; around = 0.0; lamps = 0.0; left = 0.0;
-    [loop] for (i = 0u; i <= lane; i++)
+    // (One thread adds them up for all: each by itself went over the same cells, two thousand steps to a column.)
+    [branch] if (lane == 0u)
     {
-        // (A cell that nothing is known of is as light as the one before it.)
-        uint its = gsKnown[i];
-        if (its & 1u) around = gsAround[i];
-        if (its & 2u) { glows = gsGlows[i]; lamps = gsLamps[i]; left = gsLeft[i]; }
-        float3 t = gsThrough[i];
-        if (!all(isfinite(t))) break;
-        t = clamp(t, 0.0, before);
-        float3 takes = before - t;
-        light += (glows + around) * takes; sumLamps += lamps * takes; sumLeft += left * takes;
-        before = t;
+        float3 light = 0.0, sumLamps = 0.0, sumLeft = 0.0, before = 1.0;
+        bool ends = false;
+        glows = 0.0; around = 0.0; lamps = 0.0; left = 0.0;
+        [loop] for (i = 0u; i < 64u; i++)
+        {
+            // (A cell that nothing is known of is as light as the one before it.)
+            uint its = gsKnown[i];
+            if (its & 1u) around = gsAround[i];
+            if (its & 2u) { glows = gsGlows[i]; lamps = gsLamps[i]; left = gsLeft[i]; }
+            float3 t = gsThrough[i];
+            ends = ends || !all(isfinite(t));
+            if (!ends)
+            {
+                t = clamp(t, 0.0, before);
+                float3 takes = before - t;
+                light += (glows + around) * takes; sumLamps += lamps * takes; sumLeft += left * takes;
+                before = t;
+            }
+            gsGlows[i] = light; gsLamps[i] = sumLamps; gsLeft[i] = sumLeft;
+        }
     }
+    GroupMemoryBarrierWithGroupSync();
     // (Rounded up as often as down, by another number for each column: else the sums would have steps.)
     uint seed = (group.x * 0x9e3779b1u) ^ (group.y * 0x85ebca77u) ^ (now * 0xc2b2ae3du);
     seed ^= seed >> 15; seed *= 0x2c1b3c6du; seed ^= seed >> 12;
     float by = float(seed >> 8) / 16777216.0;
-    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(light, by), mistPack(sumLamps, by), mistPack(sumLeft, by)));
+    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(gsGlows[lane], by), mistPack(gsLamps[lane], by), mistPack(gsLeft[lane], by)));
 }
 [numthreads(8, 8, 1)]
 void fogSlices(uint3 id : SV_DispatchThreadID)
