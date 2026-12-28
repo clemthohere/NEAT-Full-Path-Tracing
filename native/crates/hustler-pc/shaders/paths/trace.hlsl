@@ -652,7 +652,20 @@ void bare(uint4 head, Hit h, float3 colour)
     world.Store3(at + 4u, uint3(head.x, picture, palette));
     world.Store4(at + 16u, uint4(recordWord(h.record, 56), recordWord(h.record, 92), recordWord(h.record, 96), recordWord(h.record, 108)));
     world.Store4(at + 32u, uint4(recordWord(h.record, 112), h.instance, who, worn.x ? rawWord(worn, mine + 4u) : 0xfffffffeu));
-    world.Store4(at + 48u, uint4(worn.x ? rawWord(worn, mine) : 0u, worn.x ? rawWord(worn, mine + 28u) : 0u, kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8, its.x | its.y << 8 | its.z << 16));
+    if (row > 3u)
+    {
+        // (How strongly such a thing glows must be in there somewhere: all that is not known yet, and how its picture lies.)
+        world.Store4(at + 16u, uint4(recordWord(h.record, 4), recordWord(h.record, 24), recordWord(h.record, 88), recordWord(h.record, 100)));
+        world.Store4(at + 32u, recordWord4(h.record, 68));
+        world.Store3(at + 48u, uint3(recordWord(h.record, 104), recordWord(h.record, 56), kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8));
+        world.Store(at + 60u, its.x | its.y << 8 | its.z << 16);
+        return;
+    }
+    // (Of people's cloths, which the record itself says: the picture of which is where, and which parts go by it.)
+    uint2 cloths = noted(OFF_WORN + 8u);
+    uint cloth = recordWord(h.record, 56);
+    bool wears = cloths.x != 0u && (head.x & 7u) == 1u && cloth % 3840u == 0u;
+    world.Store4(at + 48u, uint4(wears ? rawWord(cloths, cloth) : 0u, wears ? rawWord(cloths, cloth + 3600u) : 0u, kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8, its.x | its.y << 8 | its.z << 16));
 }
 #endif
 float3 albedo(Hit h, float footprint, out uint what)
@@ -775,15 +788,53 @@ uint lampClip(uint i) { return world.Load(readyAt(i) + 48u); } // where it may s
 uint notFor(bool person) { return person && !ALIKE ? 512u : 1024u; } // of its bits the one that says it is not for them, or for them alone (as light falls on all alike, the latter shine on nobody)
 uint lampMore(uint i) { return world.Load(readyAt(i) + 52u); } // its size for highlights, roughening, start of its cone
 uint lampHaze(uint i) { return world.Load(readyAt(i) + 56u); } // how it shines in the haze
-// How near it things are its own housing: LAMP_GAP, or as the title has it for this one if that is more. (Above, whether and how it throws shadows there: "lampsCopy".)
+// How near it things are its own housing, seen on the way "l" to it: LAMP_GAP, or as the title has it for this one if that is more; or all that
+// lies before the lit pane it stands behind ("lentTo"). (Its bits from 16 on: whether and how it throws shadows there, "lampsCopy".)
+#define LENT_FAR 2.5
 uint lampHeld(uint i) { return world.Load(readyAt(i) + 60u); }
-float gapOf(uint i) { return max(LAMP_GAP, float(lampHeld(i) & 65535u) * 0.001); }
+float gapOf(uint i, float3 l)
+{
+    uint held = lampHeld(i);
+    float gap = max(LAMP_GAP, float(held & 65535u) * 0.001);
+    [branch] if (held >> 21) gap = max(gap, min(float(held >> 21) * 0.001 / max(-dot(l, lampB(i).xyz), 0.2), LENT_FAR));
+    return gap;
+}
 uint lampFar(uint j) { return world.Load(OFF_READY + 16400u + j * 4u); }
 void loadLamps()
 {
     uint2 v = world.Load2(OFF_READY + 16384u);
     gCount = v.x; gFarN = v.y;
     gLampMove = asfloat(world.Load3(80)) - gCam.position;
+}
+// A lit poster, a shop's window: the title has them shine by a lamp that stands up to a metre behind them, and has it throw no shadow at all. To ours the poster
+// and its box were in its way, and who waits beside it stood in the dark. How far before a lamp the farthest such pane is, along its axis: what glows itself and turns its back
+// to it, where at least a third of its light goes. 0: none. (Walls, tables and what else does not glow keep its light in: the title lets it through those too.)
+#define LENT_REACH 2.0
+#define LENT_WAYS 12u
+float lentTo(float3 o, float3 axis, uint type, uint cone)
+{
+    // (Of a wide one the middle.)
+    float low = type == 1u ? max(-f16tof32(cone >> 16) / max(f16tof32(cone & 65535u), 1e-4), 0.8) : 0.8, pane = 0.0;
+    float3 t, k;
+    frame(axis, t, k);
+    uint many = 0u;
+    [loop] for (uint i = 0u; i < LENT_WAYS; i++)
+    {
+        float up = lerp(1.0, min(low, 1.0), (float(i) + 0.5) / float(LENT_WAYS)), side = sqrt(max(1.0 - up * up, 0.0)), phi = 2.39996323 * float(i), found = 0.0;
+        RayDesc w = { o, 0.0, axis * up + (t * cos(phi) + k * sin(phi)) * side, LENT_REACH };
+        [loop] for (uint met = 0u; met < 8u; met++)
+        {
+            QUERY(RAY_FLAG_NONE) q;
+            if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LAMP_SEES, w);
+            else q.TraceRayInline(scene, RAY_FLAG_NONE, LAMP_SEES, w);
+            WALKS(q, 48u, solid(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+            if (!q.CommittedTriangleFrontFace() && glowing(recordWord(BLOCKER(q), 0) >> 22)) found = q.CommittedRayT() * up;
+            w.TMin = q.CommittedRayT() + 0.002;
+        }
+        if (found > 0.0) { many++; pane = max(pane, found); }
+    }
+    return many * 3u >= LENT_WAYS ? pane + 0.02 : 0.0;
 }
 groupshared uint gsFarSoFar;
 [RootSignature(RS)]
@@ -795,6 +846,8 @@ void ready(uint lane : SV_GroupIndex)
     [unroll] for (uint none = 0u; none < 4u; none++) world.Store(OFF_SLOT + (lane + 64u * none) * 4u, 0xffffffffu);
     AllMemoryBarrierWithGroupSync();
     uint known = min(world.Load(76), 256u);
+    header();
+    float3 move = asfloat(world.Load3(80)) - gCam.position;
     [loop] for (uint k = 0; k < 4; k++)
     {
         uint i = lane + 64u * k, a = OFF_LAMP + i * LAMP_SIZE, to = readyAt(i);
@@ -808,7 +861,10 @@ void ready(uint lane : SV_GroupIndex)
         world.Store4(to, p);
         world.Store4(to + 16u, uint4(d.xyz, asuint(asfloat(world.Load(a + 92)) * felt(rgb) / max(lum(rgb), 1e-12))));
         world.Store4(to + 32u, uint4(type == 2u ? half_ : world.Load(a + 56), type, asuint(f16tof32(half_)), asuint(gleam)));
-        world.Store4(to + 48u, uint4(own.x, own.z, own.w, world.Load(OFF_CLIP + i * 256u + 208u)));
+        uint held = world.Load(OFF_CLIP + i * 256u + 208u) & 0x1fffffu;
+        // (Those alone that the title marks as throwing none.)
+        [branch] if ((held & 0x20000u) && (type & 1u)) held |= min(uint(lentTo(asfloat(p.xyz) + move, asfloat(d.xyz), type, world.Load(a + 56)) * 1000.0), 2047u) << 21;
+        world.Store4(to + 48u, uint4(own.x, own.z, own.w, held));
         if (!(own.x >> 16)) continue;
         uint at;
         InterlockedAdd(gsFarSoFar, 1u, at);
@@ -1168,7 +1224,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - gapOf(pick[t]), 0.01)))
+        if (clearToLamp(o, l, max(dist - gapOf(pick[t], l), 0.01)))
         {
             v *= panes();
             e += v / often; gLit |= 2u;

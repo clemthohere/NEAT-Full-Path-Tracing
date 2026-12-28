@@ -171,7 +171,7 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v)
     to /= span;
     if (!(dot(to, g) > 0.0)) return 0.0;
     gSkip = 0.004;
-    return clearToLamp(from, to, max(span - gapOf(pick), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
+    return clearToLamp(from, to, max(span - gapOf(pick, to), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
@@ -310,8 +310,9 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
     {
         float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from;
         to -= from;
-        float span = max(length(to), 1e-4), far = max(span - gapOf(pick[t]), 0.01);
+        float span = max(length(to), 1e-4);
         to /= span;
+        float far = max(span - gapOf(pick[t], to), 0.01);
         bool shade = behind && inShade(from + to * span - s.p, rnd());
         if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
         lampGives(pick[t], total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, v, light, gleam, over);

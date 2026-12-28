@@ -1450,7 +1450,7 @@ void look(uint3 id : SV_DispatchThreadID)
             }
             to -= o;
             float span = max(length(to), 1e-4);
-            d = to / span; far = max(span - gapOf(a[slot] & 255u), 0.01);
+            d = to / span; far = max(span - gapOf(a[slot] & 255u, d), 0.01);
         }
         if (!(dot(d, gn) > 0.0)) continue;
         if (shade) { open |= 1u << k; continue; }
@@ -1709,7 +1709,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     there -= begin;
                     float span = max(length(there), 1e-4);
                     if (!(dot(there, facing_) > 0.0) && other) continue;
-                    if ((outer.person || other || !intoSeen(p, there / span, around, span - gapOf(m))) && seesLamp(begin, there / span, facing_, max(span - gapOf(m), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
+                    if ((outer.person || other || !intoSeen(p, there / span, around, span - gapOf(m, there / span))) && seesLamp(begin, there / span, facing_, max(span - gapOf(m, there / span), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
                 }
             }
             shines = lamp != NO_LAMP;
@@ -1717,7 +1717,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (lamp != NO_LAMP)
             {
                 float3 there = shines ? spot : lampNear(lamp, p) - o;
-                d = normalize(there); far = max(length(there) - gapOf(lamp), 0.01);
+                d = normalize(there); far = max(length(there) - gapOf(lamp, d), 0.01);
                 w[2] = asuint(most * gCam.exposure);
                 w[5] = f32tof16(best * gCam.exposure) | first << 16; // what would give the most if nothing were in its way
             }
@@ -1751,7 +1751,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             w[14] = all_ == 2u ? pack9(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb) : world.Load(evenPart(index));
             w[15] = world.Load(OFF_SHOWN + 96u + index * 8u);
         }
-        w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8 | (under ? 1u << 16 : 0u) | (lamp != NO_LAMP ? min(uint(gapOf(lamp) * 100.0), 127u) << 17 | ((lampHeld(lamp) >> 16) & 15u) << 24 : 0u) | (shines ? 3u : all_) << 28;
+        w[0] = 1u | (sun ? 2u : 0u) | (outer.found ? 4u : 0u) | (outer.person ? 8u : 0u) | (lamp != NO_LAMP ? (lampC(lamp).y & 15u) << 4 : 0u) | lamp << 8 | (under ? 1u << 16 : 0u) | (lamp != NO_LAMP ? min(uint(gapOf(lamp, d) * 100.0), 127u) << 17 | ((lampHeld(lamp) >> 16) & 15u) << 24 : 0u) | (shines ? 3u : all_) << 28;
         w[3] = f32tof16(z) | f32tof16(min(far, 60000.0)) << 16;
         w[6] = packNormal(d);
         // The glass before it, and what the rays' scene has there.

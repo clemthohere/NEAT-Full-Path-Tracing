@@ -449,7 +449,8 @@ float3 person(uint record, uint instance, uint how)
     uint mine = (((rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 52u) >> 13) & 8191u) + ((recordWord(record, 92) >> 8) & 255u)) * 48u;
     if (how >= 32u)
     {
-        uint at = how == 32u ? rawWord(worn, mine + 28u) : recordWord(record, 56), which;
+        // (Theirs, too, stand in the record itself where there is no list. Those of thing number 0, plain white, were taken for them.)
+        uint at = how == 32u && list != 0u ? rawWord(worn, mine + 28u) : recordWord(record, 56), which;
         if (rawWord(cloths, at + 3600u) & (1u << (((recordWord(record, 108) >> 24) + 1u) & 31u)))
         {
             uint slot = rawWord(cloths, at) & 0x7ffffffu;
