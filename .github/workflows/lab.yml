@@ -1,0 +1,21 @@
+name: Lab
+on: { push: { branches: ['paths-lab-20'] } }
+permissions: { contents: read }
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { CARGO_TARGET_DIR: '${{ github.workspace }}\target' }
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init --quiet .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+      - working-directory: native
+        run: |
+          cargo test --profile quick --locked -p hustler-pc --lib --target x86_64-pc-windows-msvc -- --nocapture render::drops:: render::shown:: render::sharpen:: 2>&1 | grep -v Compiling | tail -150
+          exit ${PIPESTATUS[0]}
