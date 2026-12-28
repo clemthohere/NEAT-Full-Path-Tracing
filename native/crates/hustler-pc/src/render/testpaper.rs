@@ -3,14 +3,15 @@
 //! A card of paper, for tests of the books on a PC without a card, and of what happens when a card has no memory left.
 //!
 //! Its device says yes to all it is asked, and does nothing. What it makes are objects like itself: buffers have memory the processor sees and an address
-//! of their own, a fence is at once where a queue was told to bring it, and everything else is only there. No list copies or draws anything. How many
-//! more it makes of a kind can be told ([`Paper::gives`]). (Its objects are never freed: a test makes a few.)
+//! of their own, a fence is at once where a queue was told to bring it, a list's memory is not begun again while the list is open, and everything else is
+//! only there. No list copies or draws anything. How many more it makes of a kind can be told ([`Paper::gives`]). (Its objects are never freed: a test
+//! makes a few.)
 use std::ffi::c_void;
 use std::mem::offset_of;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering::SeqCst};
 
-use windows::Win32::Foundation::{E_OUTOFMEMORY, S_OK};
+use windows::Win32::Foundation::{E_FAIL, E_OUTOFMEMORY, S_OK};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::{BOOL, GUID, HRESULT, IUnknown_Vtbl, Interface};
@@ -23,8 +24,10 @@ type Table = [usize; FUNCTIONS];
 #[repr(C)]
 struct Thing {
     table: *const Table,
-    /// A fence's value.
+    /// A fence's value. Of a list's memory: 1 while a list is written there.
     value: AtomicU64,
+    /// The memory a list is written in.
+    memory: AtomicPtr<c_void>,
     /// A buffer's bytes: how many, where the processor sees them (once somebody maps it), and the card's address of them.
     bytes: u64,
     seen: OnceLock<usize>,
@@ -84,6 +87,21 @@ fn fence() -> &'static Table {
     })
 }
 
+fn allocator() -> &'static Table {
+    static T: OnceLock<&Table> = OnceLock::new();
+    T.get_or_init(|| table(&[(offset_of!(ID3D12CommandAllocator_Vtbl, Reset), empties as *const () as usize)]))
+}
+
+fn list() -> &'static Table {
+    static T: OnceLock<&Table> = OnceLock::new();
+    T.get_or_init(|| {
+        table(&[
+            (offset_of!(ID3D12GraphicsCommandList_Vtbl, Close), closes as *const () as usize),
+            (offset_of!(ID3D12GraphicsCommandList_Vtbl, Reset), begins as *const () as usize),
+        ])
+    })
+}
+
 fn queue() -> &'static Table {
     static T: OnceLock<&Table> = OnceLock::new();
     T.get_or_init(|| table(&[(offset_of!(ID3D12CommandQueue_Vtbl, Signal), signal_from as *const () as usize)]))
@@ -115,7 +133,7 @@ fn made(table: &'static Table, bytes: u64) -> *mut c_void {
     static NEXT: AtomicU64 = AtomicU64::new(1 << 40);
     let va = NEXT.fetch_add((bytes + 1).next_multiple_of(1 << 16), SeqCst);
     let left = std::array::from_fn(|_| AtomicU64::new(u64::MAX));
-    Box::into_raw(Box::new(Thing { table, value: AtomicU64::new(0), bytes, seen: OnceLock::new(), va, left })).cast()
+    Box::into_raw(Box::new(Thing { table, value: AtomicU64::new(0), memory: AtomicPtr::default(), bytes, seen: OnceLock::new(), va, left })).cast()
 }
 
 fn the(this: *mut c_void) -> &'static Thing {
@@ -166,6 +184,25 @@ extern "system" fn signal_from(_: *mut c_void, fence: *mut c_void, value: u64) -
     signal(fence, value)
 }
 
+extern "system" fn empties(this: *mut c_void) -> HRESULT {
+    if the(this).value.load(SeqCst) == 0 { S_OK } else { E_FAIL }
+}
+extern "system" fn begins(this: *mut c_void, memory: *mut c_void, _: *mut c_void) -> HRESULT {
+    if the(memory).value.swap(1, SeqCst) != 0 {
+        return E_FAIL;
+    }
+    the(this).memory.store(memory, SeqCst);
+    S_OK
+}
+extern "system" fn closes(this: *mut c_void) -> HRESULT {
+    let memory = the(this).memory.swap(std::ptr::null_mut(), SeqCst);
+    if memory.is_null() {
+        return E_FAIL;
+    }
+    the(memory).value.store(0, SeqCst);
+    S_OK
+}
+
 extern "system" fn can(_: *mut c_void, what: D3D12_FEATURE, to: *mut c_void, bytes: u32) -> HRESULT {
     if what == D3D12_FEATURE_D3D12_OPTIONS16 && bytes as usize == size_of::<D3D12_FEATURE_DATA_D3D12_OPTIONS16>() {
         // SAFETY: the structure this is asked with.
@@ -177,10 +214,15 @@ extern "system" fn a_queue(_: *mut c_void, _: *const D3D12_COMMAND_QUEUE_DESC, _
     hand_out(to, made(queue(), 0))
 }
 extern "system" fn an_allocator(_: *mut c_void, _: D3D12_COMMAND_LIST_TYPE, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
-    hand_out(to, made(object(), 0))
+    hand_out(to, made(allocator(), 0))
 }
-extern "system" fn a_list(this: *mut c_void, _: u32, _: D3D12_COMMAND_LIST_TYPE, _: *mut c_void, _: *mut c_void, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
-    if gives(this, Kind::Lists) { hand_out(to, made(object(), 0)) } else { E_OUTOFMEMORY }
+extern "system" fn a_list(this: *mut c_void, _: u32, _: D3D12_COMMAND_LIST_TYPE, memory: *mut c_void, state: *mut c_void, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
+    if !gives(this, Kind::Lists) {
+        return E_OUTOFMEMORY;
+    }
+    let it = made(list(), 0);
+    let begun = begins(it, memory, state);
+    if begun.is_ok() { hand_out(to, it) } else { begun }
 }
 extern "system" fn descriptors(_: *mut c_void, _: *const D3D12_DESCRIPTOR_HEAP_DESC, _: *const GUID, to: *mut *mut c_void) -> HRESULT {
     hand_out(to, made(object(), 0))

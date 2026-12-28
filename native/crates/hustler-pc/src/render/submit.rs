@@ -909,14 +909,29 @@ impl Submission {
 
     /// Begins a pair anew that nobody uses.
     fn anew(&self, number: usize) -> Result<(), String> {
-        let (allocator, list) = {
+        let (allocator, list, kind) = {
             let p = &lock(&self.pairs)[number];
-            (p.allocator.clone(), p.list.clone())
+            (p.allocator.clone(), p.list.clone(), p.kind)
         };
         // SAFETY: the card is through with them, and nobody else has them.
+        let again = unsafe { allocator.Reset().and_then(|()| list.Reset(&allocator, None)) };
+        let Err(why) = again else { return Ok(()) };
+        // (The memory of a list that did not close cannot be used again: another pair has its number from here on.)
+        let (allocator, list) = self.make(kind).map_err(|new| format!("a list again: {why}; {new}"))?;
+        tracing::warn!("PC renderer: a list that cannot be begun again: {why}; another one takes its place");
+        let p = &mut lock(&self.pairs)[number];
+        (p.allocator, p.list) = (allocator, list);
+        Ok(())
+    }
+
+    /// Memory for a list and a list of this kind, begun.
+    fn make(&self, kind: usize) -> Result<(ID3D12CommandAllocator, ID3D12GraphicsCommandList7), String> {
+        let kind = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE][kind];
+        // SAFETY: plain creations.
         unsafe {
-            allocator.Reset().map_err(err("a list's memory again"))?;
-            list.Reset(&allocator, None).map_err(err("a list again"))
+            let allocator: ID3D12CommandAllocator = self.device.CreateCommandAllocator(kind).map_err(err("memory for a list"))?;
+            let list: ID3D12GraphicsCommandList = self.device.CreateCommandList(0, kind, &allocator, None).map_err(err("a list"))?;
+            Ok((allocator, list.cast().map_err(err("a list that knows barriers"))?))
         }
     }
 
@@ -1029,13 +1044,7 @@ impl Lists for Submission {
             (p.begun, p.since) = (true, Instant::now());
             return Ok(Open { list: p.list.clone(), number, name: 0, marks: Vec::new(), crumbs: Vec::new(), behind: 0, leads: None, traces: false, touch: None });
         }
-        let kind_of = [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE][kind];
-        // SAFETY: plain creations.
-        let (allocator, list) = unsafe {
-            let allocator: ID3D12CommandAllocator = self.device.CreateCommandAllocator(kind_of).map_err(err("memory for a list"))?;
-            let list: ID3D12GraphicsCommandList = self.device.CreateCommandList(0, kind_of, &allocator, None).map_err(err("a list"))?;
-            (allocator, list.cast::<ID3D12GraphicsCommandList7>().map_err(err("a list that knows barriers"))?)
-        };
+        let (allocator, list) = self.make(kind)?;
         let mut pairs = lock(&self.pairs);
         pairs.push(Pair { allocator, list: list.clone(), kind, begun: true, sent: false, since: Instant::now(), ending: None });
         Ok(Open { list, number: pairs.len() - 1, name: 0, marks: Vec::new(), crumbs: Vec::new(), behind: 0, leads: None, traces: false, touch: None })
