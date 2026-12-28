@@ -412,8 +412,8 @@ uint waysOf(Pixel s, uint2 at)
 // Of how many frames a place's light has a new way in one: 1, 2 or 4. Where the sun or a lamp gives most of the light, what comes from around is a small part of
 // what is seen, and its noise a smaller one: the way it has does for that. The last picture says how much it is, there where the pixel is now: where that was
 // something else a way is kept or not kept for a frame, and both are right.
-#define REST_HALF 0.45 // so much of the light from around, and it has a new one every other frame
-#define REST_MOST 0.2  // and here every fourth
+#define REST_HALF 0.7 // so much of the light from around, and it has a new one every other frame
+#define REST_MOST 0.35  // and here every fourth
 uint turnsOf(uint2 id, uint index, float3 n)
 {
     uint2 v = world.Load2(evenAt(id >> 3, gFull.x, (gTick & 1u) ^ 1u));
