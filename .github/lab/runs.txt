@@ -1,1 +1,5 @@
-room | name=ours ; name=before off=light picture=raw
+# scene | a run ; another
+street | name=rests ; name=all off=rests
+night | name=rests ; name=all off=rests
+room | name=rests ; name=all off=rests ; name=raw off=rests,light picture=raw
+evening | name=rests ; name=all off=rests

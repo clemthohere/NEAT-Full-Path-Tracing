@@ -218,8 +218,8 @@ int main(int argc, char** argv)
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
     const u32 W = num("w"), H = num("h"), N = W * H;
-    const std::map<string, u32> parts = {{"misty", 1}, {"half", 2}, {"shown", 8}, {"signs", 64}, {"glossy", 128}, {"glints", 1u << 13}, {"light", 1u << 15}, {"cover", 1u << 21}, {"through", 1u << 24}, {"alike", 1u << 27}, {"glitter", 1u << 29}, {"wet", 1u << 30}};
-    u32 tune = 1 | 8 | 64 | 128 | 16u << 8 | 1u << 13 | 1u << 15 | 1u << 27 | 1u << 29 | 1u << 30;
+    const std::map<string, u32> parts = {{"misty", 1}, {"half", 2}, {"shown", 8}, {"signs", 64}, {"glossy", 128}, {"glints", 1u << 13}, {"light", 1u << 15}, {"cover", 1u << 21}, {"through", 1u << 24}, {"alike", 1u << 27}, {"glitter", 1u << 29}, {"wet", 1u << 30}, {"rests", 1u << 23}};
+    u32 tune = 1 | 8 | 64 | 128 | 16u << 8 | 1u << 13 | 1u << 15 | 1u << 27 | 1u << 29 | 1u << 30 | 1u << 23;
     for (auto& p : parts) { if (("," + keys["off"] + ",").find("," + p.first + ",") != string::npos) tune &= ~p.second; if (("," + keys["on"] + ",").find("," + p.first + ",") != string::npos) tune |= p.second; }
 
     IDXGIFactory4* factory; MUST(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
@@ -235,13 +235,13 @@ int main(int argc, char** argv)
     ID3D12RootSignature* root; MUST(dev->CreateRootSignature(0, first.data(), first.size(), IID_PPV_ARGS(&root)));
     std::map<string, ID3D12PipelineState*> states;
     u64 t0 = GetTickCount64();
-    for (const char* n : {"settings", "ready", "lent", "hints", "signs", "signsNear", "grid", "cellsFind", "cellsAim", "cellsSettle", "tally", "tallyMore", "starts", "aim", "shoot", "shade", "shadeHeavy", "leafSun", "goOn", "settle", "choose", "look", "mix", "evenFind", "even", "truth"})
-    {
+    auto program = [&](const char* n) {
         vector<char> code = file(programs + "/" + n + ".dxil");
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root; d.CS = {code.data(), code.size()};
         doing = n; u64 b = GetTickCount64(); must(dev->CreateComputePipelineState(&d, IID_PPV_ARGS(&states[n])), n);
         if (GetTickCount64() - b > 2000) printf("%s took %llu ms\n", n, GetTickCount64() - b);
-    }
+    };
+    for (const char* n : {"settings", "ready", "lent", "hints", "signs", "signsNear", "grid", "cellsFind", "cellsAim", "cellsSettle", "tally", "tallyMore", "starts", "aim", "shoot", "shade", "shadeHeavy", "leafSun", "goOn", "settle", "choose", "look", "mix", "evenFind", "even"}) program(n);
     printf("programs: %.1f s\n", (GetTickCount64() - t0) / 1000.0);
     D3D12_INDIRECT_ARGUMENT_DESC arg = {}; arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH; D3D12_COMMAND_SIGNATURE_DESC sd = {}; sd.ByteStride = 12; sd.NumArgumentDescs = 1; sd.pArgumentDescs = &arg;
     ID3D12CommandSignature* indirect; MUST(dev->CreateCommandSignature(&sd, nullptr, IID_PPV_ARGS(&indirect)));
@@ -371,7 +371,7 @@ int main(int argc, char** argv)
         V x = right * tanx, y = up * tany;
         words(OFF_CAM + (tick & 1) * 96, {bits(x.x), bits(x.y), bits(x.z), bits(s.exposure), bits(y.x), bits(y.y), bits(y.z), 0, bits(zaxis.x), bits(zaxis.y), bits(zaxis.z), 0, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 0});
         words(984, {0, 0}); words(OFF_GRID_OF, {tick});
-        if (faces) put(OFF_FG, face.data(), face.size() * 4);
+        if (faces) { put(OFF_FG, face.data(), face.size() * 4); vector<u32> had_(N); for (u32 i = 0; i < N; i++) had_[i] = lum(sunny[i]) > 0 ? 255u : 0u; put(OFF_SUN, had_.data(), N * 4); }
         run();
     };
     auto bind = [&](const u32* w) {
@@ -441,7 +441,7 @@ int main(int argc, char** argv)
     doing = "light";
     // Ours.
     u32 tick = 16; vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0); vector<V> before;
-    u32 warm = num("warm"), frames = num("frames"); double answered = 0; t0 = GetTickCount64(); u32 bad = 0;
+    u32 warm = num("warm"), frames = num("frames"); double answered = 0, asked = 0, went = 0, heavy = 0; t0 = GetTickCount64(); u32 bad = 0;
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
     for (u32 k = 0; k < warm + frames; k++)
     {
@@ -453,7 +453,7 @@ int main(int argc, char** argv)
         if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
         if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
         if (k < warm) continue;
-        answered += extra[0];
+        answered += extra[0]; asked += extra[4]; went += extra[13]; heavy += extra[12];
         for (u32 i = 0; i < N; i++)
         {
             sumLit[i] = sumLit[i] + lit[i]; sumGleam[i] = sumGleam[i] + gleam[i]; double l = lum(lit[i]), g = lum(gleam[i]); sq[i] += l * l; sqGleam[i] += g * g;
@@ -461,16 +461,17 @@ int main(int argc, char** argv)
         }
         before = lit;
     }
-    printf("%u frames %.1f s, by the picture %.0f ways a frame, %u no numbers\n", warm + frames, (GetTickCount64() - t0) / 1000.0, answered / frames, bad);
+    printf("%u frames %.1f s, a frame: %.0f rays of pixels, %.0f heavy, %.0f went on, %.0f by the picture; %u no numbers\n", warm + frames, (GetTickCount64() - t0) / 1000.0, asked / frames, heavy / frames, went / frames, answered / frames, bad);
     printf("ms of a frame:"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000 / 4); printf("\n");
     for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); }
 
+    { double a = 0, g = 0, v = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { double m = lum(sumLit[i]); a += m; g += lum(sumGleam[i]); v += std::max(sq[i] / frames - m * m, 0.0); n++; } printf("light %.4f noise %.3f mirror %.4f\n", a / n, sqrt(v / n) / (a / n), g / n); }
     // And the reference, if nobody has it yet for this scene.
     vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}); string kept_ = out + "/" + which + "-truth.bin", keptG = out + "/" + which + "-truthg.bin";
     if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
     else
     {
-        t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
+        program("truth"); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
         jx = jy = 0; if (keys["jitter"] != "0") look();
         for (u32 k = 0; k < many; k++)
         {
@@ -486,16 +487,16 @@ int main(int argc, char** argv)
 
     // How they compare: all of it, each thing, each part of 8 x 6.
     auto told = [&](const char* name, std::function<bool(u32)> of) {
-        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
+        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
         for (u32 i = 0; i < N; i++)
         {
             if (what[i] < 0 || !of(i)) continue;
             double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i];
-            var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t);
+            var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t); { double all1 = t + lum(sunny[i]) * s.exposure; shows += std::max(sq[i] / frames - m * m, 0.0) / std::max(all1 * all1, 1e-12); }
         }
         if (!n) return;
-        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
-               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
+        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
+               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
     };
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
     told("all", [](u32) { return true; });
