@@ -1297,8 +1297,11 @@ came from, and a cache of light by place.
 - **What the bound cuts comes back by the way it came** (`teachCut`, `cutFalls`, `mix`): in a room by day most of a window's light is found by few rays that are each
   worth too much, so a good part of it is cut and given to all pixels of the place, half a metre wide. It went to all of them alike: the folds of a bed cover and the
   sides of a lamp had neither the light nor the dark side they have in the reference. The place keeps by which way the light came now, and each pixel gets it by
-  how much it faces there, with the highlight of it where one way does for light and mirror. The fit is the one with the least squares over all pixels of the
-  place. Tried with the same sums on a processor (one window or two, faces up to 42 degrees apart): from half to three times what there is before, 0.9 to 1.2 now.
+  how much it faces there, with the highlight of it where one way does for light and mirror. The bound is the same for all of them, so those that hardly face the
+  window lost nothing and those that face it most lost most: the place keeps how much one has to face there at least, too, from how much was left of each way that
+  was cut. And all pixels of a place together get back what they lost. (The best fit to each, as it was first, gave a tenth to a third more than that where
+  windows are at the side: a bath by day was 14 % too light.) Tried with the same sums on a processor (one window or two, faces up to 42 degrees apart, three
+  bounds): those that face it most have 0.9 to 1.0 of their light and had 0.6 to 0.9, those half way 0.94 to 1.08 and had up to twice as much.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_fine`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1, `path_layers` on to see which layer is in which mirror,
   `path_air` on for what walls and streets send into the haze near by a second time ("The haze's light from walls and streets").
@@ -1371,6 +1374,9 @@ player never meets it. The scene goes on once it has a frame (a new driver or bu
   added up (2 mm, what the trembling for DLSS does to the view, 2 % of the sun's light). Nothing else is watched: what moves in the picture, lamps that go on
   and off or clouds are averaged, so a scene has to `freeze` first. `set path_reference off` and `on` begins anew too. Since the picture trembles, a pixel at
   an edge shows two surfaces in turn: each pixel adds up the one it had first, and shows a neighbour's mean while it has the other.
+- **How ours compares**: with each such line goes another, for 8 x 6 parts of the picture: how much of the reference's light ours has there, and what it
+  mirrors, both before the exposure's curve. That is the number to go by. In a picture the curve and the 8 bits take light from a reference that is still
+  grainy: a bath tub looked twice too light beside one of 361 frames.
 - **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
   `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
   ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels.

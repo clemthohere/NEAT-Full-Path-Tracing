@@ -325,8 +325,18 @@ void lampsOn(Place o, bool behind, uint2 left, inout float3 light, inout float3 
 
 // ------------------------------------------------------------------- pixels
 // What the title's shading takes, as "together" leaves it: people's light all in one place, for nothing smooths it here.
+static uint gPart = 0u; // of the picture, for the log (OFF_PARTS)
 void show(uint index, Sum m)
 {
+    float4 both = float4(lum(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb), lum(m.light) * gCam.exposure, lum(unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb), lum(m.gleam) * gCam.exposure);
+    uint4 told = uint4(WaveActiveSum(min(max(both, 0.0), 50.0)) * 32.0 + 0.5);
+    uint many = WaveActiveCountBits(true), part = OFF_PARTS + gPart * 20u;
+    if (WaveIsFirstLane())
+    {
+        world.InterlockedAdd(part, many);
+        world.InterlockedAdd(part + 4u, told.x); world.InterlockedAdd(part + 8u, told.y);
+        world.InterlockedAdd(part + 12u, told.z); world.InterlockedAdd(part + 16u, told.w);
+    }
     uint far = world.Load(OFF_GLOW + index * 8u + 4u) & 0xffff0000u; // (how far away what is mirrored is stays the normal way's: the denoiser goes by it)
     world.Store2(OFF_LIGHT + index * 8u, packHalf4(m.light * gCam.exposure, 0.0));
     world.Store2(OFF_GLOW + index * 8u, packHalf4(m.gleam * gCam.exposure, 0.0) | uint2(0u, far));
@@ -340,6 +350,8 @@ void truth(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID)
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
     loadLamps();
     axes(gCam);
+    uint2 part = min((group.xy * 8u + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
+    gPart = part.y * 8u + part.x;
     uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
     if (all(id.xy == 0u))
     {
