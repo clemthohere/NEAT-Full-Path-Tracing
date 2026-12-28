@@ -92,8 +92,8 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
         // What glows there ("signs") as well: spots know by themselves whether they still are the same.
         uint near_ = nearAt(to), i_;
         bool goes_on = hintKnows(knew.x) >= HINT_LEAST;
-        [unroll] for (i_ = 1u; i_ < 2u + NEAR_ALL / 4u; i_++) world.Store4(near_ + i_ * 16u, goes_on ? world.Load4(nearAt(from) + i_ * 16u) : 0u);
-        [unroll] for (i_ = 2u + NEAR_ALL / 4u; i_ < NEAR_BYTES / 16u; i_++) world.Store4(near_ + i_ * 16u, 0u);
+        [unroll] for (i_ = 1u; i_ < 2u + (NEAR_ALL + NEAR_SHOWN) / 4u; i_++) world.Store4(near_ + i_ * 16u, goes_on ? world.Load4(nearAt(from) + i_ * 16u) : 0u);
+        [unroll] for (i_ = 2u + (NEAR_ALL + NEAR_SHOWN) / 4u; i_ < NEAR_BYTES / 16u; i_++) world.Store4(near_ + i_ * 16u, 0u);
         world.Store(near_ + 16u, 0u); world.Store(near_ + 28u, 0u);
         world.Store4(near_, uint4(asuint(at), goes_on ? world.Load(nearAt(from) + 12u) : 0u));
     }

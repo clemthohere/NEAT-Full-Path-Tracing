@@ -509,6 +509,14 @@ bool asTheDay(float3 light)
     float sun = world.Load(60) ? lum(asfloat(world.Load3(64))) : 0.0;
     return sun > 5000.0 && lum(light) > max(CELL_DAY * sun, CELL_BRIGHT * PI * gLevel / max(gCam.exposure, 1e-20));
 }
+// But a cell that has nearly all the sun can give lies out there as a whole, and is believed: most ways out of a window end on such ground.
+#define CELL_SUNNY 0.75
+bool sunnyAll(float3 place, float3 n, Lit l)
+{
+    float nl = dot(n, asfloat(world.Load3(48)));
+    if (!(nl > 0.05)) return false;
+    return lum(max(l.all - l.rest, 0.0)) > CELL_SUNNY * nl * lum(asfloat(world.Load3(64))) * cloudAt(place + gCam.position - asfloat(world.Load3(80)));
+}
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     uint what, level;
@@ -578,7 +586,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     gWhy = l.known ? 2u : 3u;
-    if (l.known && b + 1u < BOUNCES && asTheDay(l.all)) return false;
+    if (l.known && b + 1u < BOUNCES && asTheDay(l.all) && !sunnyAll(h.position, h.normal, l)) return false;
     // (Beside a lamp it is far brighter than usual.)
     [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
     if (l.known) light += through * INV_PI * l.all + (dimmed ? came * even * INV_PI * l.rest : 0.0);

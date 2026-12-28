@@ -1183,8 +1183,8 @@ came from, and a cache of light by place.
   *Rough mirrors* send up to half of their ways there too (`Lobe`): wet asphalt at night shows the lamps of the street as wide bands of glitter. Its ways met a bulb
   once in thousands, and the bound on what one may bring took all but a tenth of that away. Most of what a wet road shows is known to the last picture alone, for the glass
   of a street lamp or a headlight gives off nothing for our rays: such places are spots as well, eight times brighter than usual and more, but for mirrors only
-  (`SHOWN_ALONE`), or the light all around would be sent to lamps that it asks for anyway. Each hint keeps the 8 spots of both sorts that stand out the most in the mirror
-  of its place, by how the last pixel there mirrors: a street lamp far down the road gives next to no light here, and yet its gleam is the brightest thing on the
+  (`SHOWN_ALONE`), or the light all around would be sent to lamps that it asks for anyway. Each hint keeps the 16 spots of both sorts that stand out the most in the mirror
+  of its place, by how the pixels there mirror (below): a street lamp far down the road gives next to no light here, and yet its gleam is the brightest thing on the
   asphalt. In a list for both it was one of 490 and never came in. Each spot counts by how much of it stands in that mirror. Those the mirror's own ways find by
   themselves one time in four and more are left to them bit by bit, so a smooth mirror sends none and shows what it showed. There are no more rays than before. The
   bound goes up by what the spot in that direction is known to give, and is none for what the picture shows in a smooth one: a lamp in a puddle, in car paint or in a
@@ -1204,11 +1204,16 @@ came from, and a cache of light by place.
   bright as it stands in that mirror (`lobeFound`). The gleam of a neon tube in the grass at its foot was cut to a thirtieth before.
   A spot's brightness is kept up to 65,000 times the picture's usual (`SPOT_MOST`). It was 4000 at first, enough for signals and neon. The glass of a headlight at night
   goes far beyond that, and the bound, which goes by it, took most of its glitter off the wet road before a car, where the beam itself no longer falls.
-  And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside the eight of its hint: one that a way of its
+  And *each pixel keeps two spots of its own* for its mirror (`ownPick`, `ownMet`, `OFF_OWN`, 4 bytes a pixel), beside those of its hint: one that a way of its
   mirror met it remembers, and each frame it asks one of the pixels around, up to 13 away, for those that one has met itself; the two that stand out the most in its
-  own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint's eight are for one of them: of a traffic light in wet asphalt a
+  own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint had eight then, for one of them: of a traffic light in wet asphalt a
   third was left, and on paint it was single white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how
   likely it was; what is old in it goes when ways find nothing there. After a cut it starts anew, for it is read by where the last picture had the place.
+  *For which pixel a hint keeps them.* Each frame another one says how the place mirrors, and wet asphalt faces a little everywhere: what stood in the mirror of one had
+  no place in the next one's, so each frame put out what the ones before had found, and the wet road by a bus stop had 0.42 of what it should mirror. A spot counts for
+  as much now as the best of the pixels had of it lately (`SHOWN_KEEP`, `nearBest`), there is room for 16 instead of 8, and a hint looks each frame at the list of
+  one beside it, for both sorts of spots (`nearPick`), so a road that comes into view has its gleam within some 30 frames. Tried on a processor with 140 lamps, signs and windows
+  along a street, seen in ground of roughness 0.2 to 0.55 whose pixels lean by 3 to 15 degrees: the lists held 0.33 to 0.54 of all glitter before and hold 0.77 to 0.89 now.
   Rough things have one way for their light and their mirror, and where that goes the light alone decides. The headlights of a car 60 m down a wet street give next
   to no light on the ground before us, and yet they are what it glitters with: a tenth of that was left on rough asphalt. So where more than a tenth of a mirror's
   ways would go to spots, a rough pixel has a second way for its mirror in that frame, like a smooth one (`TWO_FROM`, `aim`, which leaves word of it in `OUT_TWO`).
@@ -1296,6 +1301,7 @@ came from, and a cache of light by place.
 - **By day a room does not believe a cell that is as bright as outdoors** (`asTheDay`): cells in a window's frame or on a door's sill lie half in here and half out there,
   where there is a thousand times as much light. A bath by day had 1.7 times the light of the reference, and what its tiles mirrored was twice too light. Where a cell
   says more than a hundredth of the sun and 16 times what is usual in the picture, the way asks the sun and the lamps itself and goes on, as it does in corners.
+  A cell that has three quarters and more of all the sun can give there lies out there as a whole and is believed (`sunnyAll`): most ways out of a window end on such ground.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to
