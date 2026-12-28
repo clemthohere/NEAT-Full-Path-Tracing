@@ -38,6 +38,7 @@ stages goOnSorted goOnSorted -DGOING -DSORTED
 stages settle settle
 stages choose choose
 stages look look
+stages ways ways
 stages ask ask
 stages mix mix
 people flesh flesh
@@ -68,6 +69,7 @@ lamps lampsCopy lampsCopy
 lamps sky sky
 lamps skyFine skyFine
 lamps clouds clouds
+theirs theirHaze theirHaze
 instead putLight putLight -DLIGHT
 instead putWaves putWaves -DWAVES
 instead putGleam putGleam -DGLEAM -DTABLES
