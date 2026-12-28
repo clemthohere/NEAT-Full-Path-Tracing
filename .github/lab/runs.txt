@@ -1,4 +1,4 @@
-street | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
+avenue | name=film-a dark=1 film=1 grain=.12 truth=0 warm=120 frames=60 tick=4000
+avenue | name=film-b dark=1 film=1 grain=.12 truth=0 warm=120 frames=60 tick=9000
+avenue | name=damp-a dark=1 grain=.12 truth=0 warm=120 frames=60 tick=4000
+avenue | name=damp-b dark=1 grain=.12 truth=0 warm=120 frames=60 tick=9000
