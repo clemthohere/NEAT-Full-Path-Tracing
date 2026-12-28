@@ -228,7 +228,8 @@ float3 hazed(float3 d, float away, float3 light, float open = 0.0)
 // something before it, and the side that the mirror sees. Glass is in the rays' scene but not in the
 // picture's depth: what lies a little behind the place counts as well. (The haze between the
 // eye and the place is taken off again: the mirror has another.)
-bool shownThen(float3 place, float3 n, out float3 light)
+// "close": only what lies right there counts, for light and no mirror.
+bool shownThen(float3 place, float3 n, bool close, out float3 light)
 {
     light = 0.0;
     uint3 of = world.Load3(OFF_SHOWN + 80u);
@@ -243,7 +244,7 @@ bool shownThen(float3 place, float3 n, out float3 light)
     if (!(min(rim.x, rim.y) > 0.05 * rnd())) return false;
     float2 at = uv * float2(gFull) - 0.5, f = frac(at);
     int2 base = int2(floor(at));
-    float sum = 0.0, before = 0.03 + 0.004 * z, behind = 4.0 + 0.15 * z;
+    float sum = 0.0, before = 0.03 + 0.004 * z, behind = close ? 0.03 + 0.01 * z : 4.0 + 0.15 * z;
     [unroll] for (uint i = 0u; i < 4u; i++)
     {
         int2 q = clamp(base + int2(i & 1u, i >> 1), 0, int2(gFull) - 1);
@@ -531,8 +532,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     TOLD(through * gGlows, 1u, h, (Lit)0)
     // A wide way that went farther than a cell is large takes all the light
     // the cache has there. In corners, and where a mirror shows more than
-    // the cells do, it looks itself for the sun and the lamps and goes on.
-    bool wide = !FIRST(b) || spread >= 0.1, all_ = gCoarse || (wide ? h.t > size * (1.0 + rnd()) : foot > size);
+    // the cells do, it looks itself for the sun and the lamps and goes on. (A
+    // mirror's way that is as wide as a cell where it ends shows no more.)
+    bool wide = !FIRST(b) || spread >= 0.1, all_ = gCoarse || (wide ? h.t : foot) * (wide ? 1.0 : 2.0) > size * (1.0 + rnd());
     // Leaves with the sun behind them glow: it comes through, yellower.
     behind = 0.0;
     if (gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r)
@@ -566,6 +568,13 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     through *= painted_ ? a * (1.0 - saturate(finish.x)) : a;
     if (painted_) light += came * varnish(h, d, a, finish);
     gWhy = wide ? 0u : 1u;
+#ifndef GOING
+    // The other side of a corner or a fold stands in the last picture, with all its light: that is closer to it than what three more rays find. (Not what
+    // mirrors: it has another light for the eye than for the place beside it.)
+    float3 seen;
+    [branch] if (!all_ && wide && b == 0u && !painted_ && gFlat == 0u && !any(gGlows > 0.0) && !any(behind > 0.0) && (!shines_ || (finish.x < 0.5 && finish.y > 0.5))
+        && shownThen(h.position, h.normal, true, seen)) { light += came * seen; return true; }
+#endif
     if (!all_) return false;
     Lit l = lightOn(h.position, h.normal, size, level);
     gWhy = l.known ? 2u : 3u;
@@ -714,7 +723,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             {
                 float3 seen;
                 h.normal = rounded(h, d);
-                if (shownThen(h.position, h.normal, seen))
+                if (shownThen(h.position, h.normal, false, seen))
                 {
 #ifdef LENSES
                     if (FIRST(b)) gShown = seen;
@@ -1019,8 +1028,8 @@ Place place(uint2 id, uint index, uint4 g, float z)
     s.nv = dot(s.n, s.back);
     if (s.nv < 0.02) { s.n = normalize(s.n + s.back * (0.02 - s.nv)); s.nv = max(dot(s.n, s.back), 0.02); }
     Outer outer;
-    unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-    uint stuff = world.Load(stuffAt(index));
+    uint outside_ = world.Load(OFF_SUN + index * 4u), stuff = world.Load(stuffAt(index));
+    unpackOuter(outside_, outer);
     // (Locks that hang free have nobody right behind them, where "outside" looks.)
     s.hair = THROUGH && isHair(stuff, gTick);
     s.person = outer.person || s.hair;
@@ -1076,7 +1085,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.plant = o.thin > 0.0 && isPlant(stuff);
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
-    o.one = !o.apart && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM);
+    o.one = !o.apart && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM) && !(outside_ & OUT_TWO);
     // People move by themselves: nothing is taken over on them.
     o.keep = !s.person;
     o.s = s; o.c = c; o.m = m;

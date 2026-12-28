@@ -695,6 +695,10 @@ by the process that only compiles, and a start that reads right fills up what is
 (`places.wrong`), that will not pass by itself: somebody came to stay, or was there only when all was compiled and has gone since. Then the game begins
 `pipelines.bin` and `places.bin` anew with the places of now, and the step before play of the start after that compiles everything.
 
+Our own programs have to keep to the list as well: a sampler in their root signature is written out as one of the 27 (`trace.hlsl`, `micromaps.hlsl`, a test looks into each
+program). Path tracing's was not, so it had another place in the process that only compiles than in play, where DLSS and the panel come first, and the driver
+compiled all of it a second time in the first start after an update, for some two minutes.
+
 ## Structures for rays
 
 On the console the engine builds these with programs of its own, in the console's format. Ours are the card's: `rays.rs` (memory and what is in it),
@@ -1205,6 +1209,9 @@ came from, and a cache of light by place.
   own mirror stay. A curb, the side of a bus and the blades of a lawn face many ways, and the hint's eight are for one of them: of a traffic light in wet asphalt a
   third was left, and on paint it was single white dots, once in a hundred frames a full hit. The memory only says where to look, as in ReSTIR, and each way counts by how
   likely it was; what is old in it goes when ways find nothing there. After a cut it starts anew, for it is read by where the last picture had the place.
+  Rough things have one way for their light and their mirror, and where that goes the light alone decides. The headlights of a car 60 m down a wet street give next
+  to no light on the ground before us, and yet they are what it glitters with: a tenth of that was left on rough asphalt. So where more than a tenth of a mirror's
+  ways would go to spots, a rough pixel has a second way for its mirror in that frame, like a smooth one (`TWO_FROM`, `aim`, which leaves word of it in `OUT_TWO`).
   `set path_signs off` in a scene leaves it out (`paths-signs.txt`); `glowing` in the log is how many spots there are, how many of the picture alone, and how many ways went where one is.
   How bright a thing is to a wide ray is the mean of its picture, but over no more than its triangle (`glow`): signals, lamps and small signs are parts of a sheet of
   pictures, and the mean of the sheet is not theirs.
@@ -1380,7 +1387,8 @@ player never meets it. The scene goes on once it has a frame (a new driver or bu
   an edge shows two surfaces in turn: each pixel adds up the one it had first, and shows a neighbour's mean while it has the other.
 - **How ours compares**: with each such line goes another, for 8 x 6 parts of the picture: how much of the reference's light ours has there, and what it
   mirrors, both before the exposure's curve. That is the number to go by. In a picture the curve and the 8 bits take light from a reference that is still
-  grainy: a bath tub looked twice too light beside one of 361 frames.
+  grainy: a bath tub looked twice too light beside one of 361 frames. A second line says in the same parts what the bound on one ray leaves of all that
+  mirrors' rays bring (little: they meet bright things by chance only, and no spot is known there), and how much of what ours mirror is lamps' highlights.
 - **How far it is**: the line `path tracing: the reference` of the log, every 120 frames, has `frames`, `ways` (of each kind, for each pixel), `rays`, and
   `off_by`: how far chance may still put the light of the mean pixel off, as a part of it. A frame has some 36 rays for a pixel and is reckoned at 60 to 150
   ms on an RTX 4080 at 1280x720 (not measured yet), a minute at some 600 frames. It grows with the pixels.
@@ -1401,7 +1409,7 @@ What it shares with the normal way it can't show a fault of. That is:
   its light through, and nothing else does. The log says it with what light meets (`gap`). Shadows are those of `clearToLamp` and `seesLamp`.
 - **The sky and the air**: the title's two pictures of the sky, less light below the horizon, clouds before the sun as `cloudAt` has them, and air only on the
   first stretch of what is mirrored (`hazed`).
-- **What mirrors take from the last picture** (`shownThen`), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of
+- **What mirrors take from the last picture** (`shownThen`; for the light only what lies within a few centimetres, the other side of a corner or a fold), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of
   both.
 - **How light, mirror and layers are put together**: the title's shading, with the share of light its table gives a mirror (`whole`, within 0.03 of it), which layer
   each of its two mirrors is of (`secondLayer`), light through thin things by its thickness, and the ground under low plants. The sun on the pixel itself and its gleam there are the title's.

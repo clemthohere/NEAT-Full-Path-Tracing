@@ -476,6 +476,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         world.Store(OFF_HINTED + index * 4u, hinted);
         Spots spots = (Spots)0;
         if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, s.from, s.n);
+        // A rough thing has one way for its light and its mirror, and what the hints know of is the light. The headlights of a car far down a wet road give next to
+        // no light there, and yet that is where the road glitters: no way went to them, and what one brought by chance was cut. So there the mirror has its own.
+        if (SIGNS && hinted && o.one && !o.coat && !s.person && shownAny(hinted >> 18) && spotsFor(hinted >> 18, s.from, lobeOf(o.m)).share > TWO_FROM)
+        {
+            o.one = false;
+            world.Store(OFF_SUN + index * 4u, world.Load(OFF_SUN + index * 4u) | OUT_TWO);
+        }
         Spots shown = (Spots)0; // (those that stand in its mirror)
         bool mirrors_ = SIGNS && hinted && (o.coatRay || (!o.one && !s.person));
         if (mirrors_)
@@ -733,7 +740,7 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     asks = true;
     seedFor(ray, 0x5ee70000u);
     float3 light;
-    if (!shownThen(h.position, h.normal, light)) return false;
+    if (!shownThen(h.position, h.normal, false, light)) return false;
     if (SIGNS && spotBright(light) > SPOT_SHOWN)
     {
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
@@ -908,6 +915,14 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (rays && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT, rays, unused);
 }
 
+// For the log, while there is a reference: where the sums of this part of the picture are (0: there is none, and nobody counts).
+uint partOf(uint2 pixel)
+{
+    if (world.Load(OFF_TRUTH + ((gTick ^ 1u) & 1u) * 32u + 16u) + 1u != gTick) return 0u;
+    uint2 part = min(((pixel & ~7u) + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
+    return OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
+}
+uint told32(float3 light) { return uint(clamp(lum(light) * gCam.exposure * 32.0, 0.0, 4e6) + 0.5); }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
@@ -971,7 +986,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 // (For "signsNear", and by how the place mirrors which it keeps for that.)
                 world.Store3(nearAt(taught), asuint(s.p + gCam.position));
                 if (o.coatRay) world.Store(nearAt(taught) + 20u, packEnd(c.n) | f32tof16(c.rough) << 16);
-                else if (!o.one && !s.person) world.Store(nearAt(taught) + 20u, packEnd(o.m.n) | f32tof16(o.m.rough) << 16);
+                else if (!s.person && !(o.one && o.coat)) world.Store(nearAt(taught) + 20u, packEnd(o.m.n) | f32tof16(o.m.rough) << 16);
             }
         }
     }
@@ -997,7 +1012,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float spare = spotSpare(met), wider = 1.0 / (1.0 - met.share); // (the others are fewer then, each for more)
     uint own_ = SIGNS ? world.Load(ownAt(index)) : 0u; // (as "aim" has left them there)
     gPair = SIGNS ? uint2(own_ & 0xffffu, own_ >> 16) : OWN_NONE;
-    uint toSpots = 0u;
+    uint toSpots = 0u, part_ = partOf(id.xy);
+    uint2 brought = 0u; // what the mirror's ways bring, for the log, and what the bound leaves of it
     [loop] for (uint k = 0; k < count; k++)
     {
         uint2 ray = world.Load2(rayAt(first + k)), found = world.Load2(foundAt(first + k));
@@ -1047,7 +1063,12 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             }
             [branch] if (!(found.y & OF_PICTURE) && dist < 5000.0 && lum(came) * its_ > 4.0 * (top + room + spare_)) spare_ = max(spare_, lobeFound(s.from + d * dist, endFace(found.y >> 16), s.from, lobeOf(by)));
         }
-        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE) && met.chance[k] == 0.0 && dist < 5000.0) spotMissed(hinted >> 18, false, spotMet(false, s.from + d * dist, endFace(found.y >> 16), came));
+        if (SIGNS && hinted && taught != NO_HINT && kind < 2u && !(found.y & OF_PICTURE) && met.chance[k] == 0.0 && dist < 5000.0)
+        {
+            uint its = spotMet(false, s.from + d * dist, endFace(found.y >> 16), came);
+            spotMissed(hinted >> 18, false, its);
+            if (o.one && !o.coat && !s.person) spotMissed(hinted >> 18, true, its); // (half of them are its mirror's: see "TWO_FROM")
+        }
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, own));
         if (taught != NO_HINT && kind < 2u && left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         // Outdoors all that the shade gets counts for less than it is.
@@ -1068,7 +1089,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             }
             float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
             light += seen;
-            gleam += bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny)); away += dist; // ("mix" gives back what is cut for both)
+            float3 shone = bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny));
+            gleam += shone; away += dist; // ("mix" gives back what is cut for both)
+            if (part_ && o.one) brought += uint2(told32(came * shiny), told32(shone));
             if (o.keep && value > 0.0)
             {
                 float3 whole_ = came * value;
@@ -1082,8 +1105,13 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 }
             }
         }
-        else if (kind == 1u) { gleam += bounded(hazed(d, dist, came, outdoors) * (shadowing(o.m, d) * its_), 4.0 * (top + room + spare_)); away += dist; }
-        else if (kind == 3u) { other = bounded(hazed(d, dist, came, outdoors) * (shadowing(c, d) * its_), 4.0 * (top + room + spare_)); coatAway = dist; }
+        else if (kind & 1u)
+        {
+            float3 all1 = hazed(d, dist, came, outdoors) * ((kind == 1u ? shadowing(o.m, d) : shadowing(c, d)) * its_), shone = bounded(all1, 4.0 * (top + room + spare_));
+            if (kind == 1u) { gleam += shone; away += dist; }
+            else { other = shone; coatAway = dist; }
+            if (part_) brought += uint2(told32(all1), told32(shone));
+        }
         // Under low plants it is dark: the bare ground there is not.
         else { other = bounded(came * (o.plant && z < 150.0 ? saturate(dist / 0.6) : 1.0), all_); coatAway = dist; } // (what usually comes from before says nothing of that)
     }
@@ -1091,6 +1119,11 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (SIGNS && (gPair.x | gPair.y << 16) != own_) world.Store(ownAt(index), gPair.x | gPair.y << 16);
     toSpots = WaveActiveSum(toSpots);
     if (toSpots && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 28u, toSpots);
+    if (part_)
+    {
+        brought = WaveActiveSum(brought / many);
+        if (WaveIsFirstLane()) { world.InterlockedAdd(part_ + 20u, brought.x); world.InterlockedAdd(part_ + 24u, brought.y); }
+    }
     light /= float(many); gleam /= float(many); away /= float(many);
     // (the hint is done with: its place tells "evenFind" what was found here)
     world.Store(OFF_HINTED + index * 4u, rest || s.person || !all(isfinite(light)) ? 0u : max(pack9(light * gCam.exposure), 1u));
@@ -2262,6 +2295,12 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (k == 0u) ahead = gLampsFrom;
         }
         gLampsFrom = ahead; // what comes from behind lights the other side
+        uint part_ = partOf(id.xy);
+        if (part_)
+        {
+            uint shone = WaveActiveSum(told32(lampSpots + (o.coatRay ? coatSpots : 0.0)));
+            if (WaveIsFirstLane()) world.InterlockedAdd(part_ + 28u, shone);
+        }
         if (o.s.person)
         {
             InterlockedAdd(gsMirrored, uint(min(lum(gleam) * gCam.exposure / gLevel, 1000.0) * 256.0));

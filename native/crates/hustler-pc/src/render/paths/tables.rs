@@ -263,8 +263,8 @@ impl Kit {
 
 impl Reads<'_> {
     fn bindings(self) -> Bindings {
-        // Trilinear between pixels, the nearest picture, held at the edges.
-        let sampler = StaticSampler { filter: 20, address: [3; 3], lod_bias: 0.0, max_anisotropy: 1, comparison: 8, border: 0, min_lod: 0.0, max_lod: f32::MAX };
+        // Trilinear between pixels, the nearest picture, held at the edges. (One of `sampler_places`.)
+        let sampler = StaticSampler { filter: 20, address: [3; 3], lod_bias: 0.0, max_anisotropy: 1, comparison: 1, border: 0, min_lod: 0.0, max_lod: 12.0 };
         let mut words = self.words;
         if self.count > 0 && words.iter().all(|w| w.0 != self.count - 1) {
             words.push((self.count - 1, Source::Zero));
@@ -309,6 +309,7 @@ mod tests {
             bits.sort_unstable();
             assert!(bits.windows(2).all(|w| w[0] < w[1]), "{kit:?}: {bits:?}");
             assert_eq!(bits.is_empty(), b.words.iter().all(|w| w.1 != Source::RawShifts), "{kit:?}");
+            assert!(crate::render::sampler_places::lasting(&b.static_samplers), "{kit:?}: a sampler without a lasting place");
             let made = rootsig::build(&[(Stage::Compute, &b)], false).unwrap_or_else(|why| panic!("{kit:?}: {why}"));
             assert_eq!(made.plan.stages.len(), 1);
         }

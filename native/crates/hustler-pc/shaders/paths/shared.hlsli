@@ -337,10 +337,12 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // none; OWN_FOUND: a way of this very pixel met it.
 #define OFF_OWN (OFF_WANTED + THINGS * 8u)
 // For the log, while there is a reference ("truth", truth.hlsl): of each of 8 x 6 parts of the picture so many pixels, and their light as we have it and as the
-// reference has it, then what they mirror, the same two; exposed, in 32nds, of all frames since the last time (20 bytes).
+// reference has it, then what they mirror, the same two; what our mirrors' rays brought, and what the bound left of it; what of ours is lamps' highlights.
+// Exposed, in 32nds, of all frames since the last time (32 bytes).
 #define OFF_PARTS (OFF_OWN + PIXELS * 4u)
 #define PARTS 48u
-#define OFF_END (OFF_PARTS + PARTS * 20u)
+#define PART_SIZE 32u
+#define OFF_END (OFF_PARTS + PARTS * PART_SIZE)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

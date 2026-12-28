@@ -3,9 +3,11 @@
 // own material records, textures, tint palettes, lights, sun and sky.
 #include "shared.hlsli"
 
+// (The sampler is written out as one the driver has a place for before all others, src/render/sampler_places.rs: it compiles that place into the program.)
 #define RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants=8,b0), " \
     "UAV(u0), UAV(u1), UAV(u2), UAV(u3), SRV(t0), SRV(t1), SRV(t2), UAV(u4), SRV(t3), " \
-    "StaticSampler(s0,filter=FILTER_MIN_MAG_MIP_LINEAR,addressU=TEXTURE_ADDRESS_WRAP,addressV=TEXTURE_ADDRESS_WRAP,addressW=TEXTURE_ADDRESS_WRAP)"
+    "StaticSampler(s0,filter=FILTER_MIN_MAG_MIP_LINEAR,addressU=TEXTURE_ADDRESS_WRAP,addressV=TEXTURE_ADDRESS_WRAP,addressW=TEXTURE_ADDRESS_WRAP," \
+    "mipLODBias=0,maxAnisotropy=1,comparisonFunc=COMPARISON_NEVER,borderColor=STATIC_BORDER_COLOR_TRANSPARENT_BLACK,minLOD=0,maxLOD=12)"
 
 cbuffer Settings : register(b0)
 {
@@ -48,6 +50,7 @@ cbuffer Settings : register(b0)
                               // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
+#define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
 RWByteAddressBuffer worldBytes : register(u0);
@@ -1675,7 +1678,8 @@ float building(float3 o, float3 d, float tmin, float tmax)
     gBlocker = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;
     return q.CommittedRayT();
 }
-// What "outside" found is kept beside the sun, for the passes after it.
+// What "outside" found is kept beside the sun, for the passes after it. (One more bit is "aim"'s: this rough pixel has a way of its own for its mirror.)
+#define OUT_TWO 0x10000000u
 uint packOuter(Outer o)
 {
     return 0x80000000u | (o.person ? 0x40000000u : 0u) | (o.found ? 0x20000000u : 0u) | min(uint(ceil(o.before * 4096.0)), 4095u) << 16 | min(uint(ceil(o.off * 2048.0)), 255u) << 8;
@@ -1726,6 +1730,6 @@ void notes()
     [loop] for (uint g = 0; g < 4u; g++) { dump.Store4(3584u + g * 16u, world.Load4(OFF_GLOSS + 16u + g * 16u)); world.Store4(OFF_GLOSS + 16u + g * 16u, 0u); }
     // Told once: the next ones may be of another place.
     [loop] for (uint k = 0; k < 64u; k++) dump.Store4(4096u + k * 16u, world.Load4(OFF_MET + k * 16u));
-    [loop] for (uint q = 0; q < PARTS * 5u; q += 4u) { dump.Store4(5120u + q * 4u, world.Load4(OFF_PARTS + q * 4u)); world.Store4(OFF_PARTS + q * 4u, 0u); }
+    [loop] for (uint q = 0; q < PARTS * PART_SIZE / 4u; q += 4u) { dump.Store4(5120u + q * 4u, world.Load4(OFF_PARTS + q * 4u)); world.Store4(OFF_PARTS + q * 4u, 0u); }
     [loop] for (uint c = 0; c < 16u; c++) world.Store(OFF_MET + c * 64u, 0u);
 }

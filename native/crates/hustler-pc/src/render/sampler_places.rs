@@ -476,6 +476,31 @@ mod tests {
         assert!(!lasting(&[of(12.0), of(11.0)]));
     }
 
+    /// The driver compiles a program for the place its sampler has. One that is not in the list has another place in the process that only compiles than in
+    /// play, and all of path tracing was compiled twice.
+    #[test]
+    fn our_own_programs_have_samplers_of_the_list() {
+        let word = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        let shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("shaders");
+        let mut read = 0;
+        for folder in ["", "paths/usual", "paths/large"] {
+            for file in std::fs::read_dir(shaders.join(folder)).unwrap().map(|f| f.unwrap().path()).filter(|f| f.extension().is_some_and(|e| e == "dxil")) {
+                let bytes = std::fs::read(&file).unwrap();
+                let parts = (0..word(&bytes, 28) as usize).map(|n| word(&bytes, 32 + 4 * n) as usize);
+                for own in parts.filter(|&at| &bytes[at..at + 4] == b"RTS0").map(|at| &bytes[at + 8..]) {
+                    // (Its version, how many parameters and where, how many samplers and where.)
+                    assert!(word(own, 0) <= 2, "{}: a sampler is longer there", file.display());
+                    for n in 0..word(own, 12) as usize {
+                        let sampler: Words = std::array::from_fn(|i| word(own, word(own, 16) as usize + 52 * n + 4 * i));
+                        assert!(ORDER.contains(&sampler), "{}: {sampler:x?}", file.display());
+                        read += 1;
+                    }
+                }
+            }
+        }
+        assert!(read > 80, "{read}");
+    }
+
     #[test]
     fn places_in_a_name_are_the_lists_and_another_samplers_are_this_runs() {
         let sampler = |w: &Words| StaticSampler {
