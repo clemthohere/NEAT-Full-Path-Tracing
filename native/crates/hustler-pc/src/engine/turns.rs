@@ -25,6 +25,7 @@
 //! * `barriers=draws`, `dispatches` or `every`: each of these waits on the card for everything before it, to see what waiting costs
 //!   ([`crate::render::wait_by`]).
 //! * `beside=off`: nothing of the engine's is computed beside its drawing ([`super::beside`]).
+//! * `driver=one`, `two` or `any`: so many cores for the threads on which the driver compiles again beside the game ([`super::driver_threads`]).
 //! * `old=waits`, `lists`, `depth`, `end` or `all`: these of the renderer's savings are not made, to see what they save ([`crate::render::old_by`]).
 //!
 //! What a way doesn't name is as usual. With one way there are no turns: the whole run is so. What the frames of each took is in the log; the first second of a turn doesn't count.
@@ -64,6 +65,8 @@ struct Way {
     old: u8,
     /// Whether what the engine can compute beside its drawing is.
     beside: bool,
+    /// How many cores the driver's threads have (0: they go where all others go).
+    driver: u32,
 }
 
 /// So many threads a chip needs for one of the two groups: thirteen workers and the update thread, or eight that record, the render thread, the one
@@ -90,7 +93,7 @@ fn place(text: &str) -> Option<Chips> {
 }
 
 fn way(text: &str, usual: Chips) -> Option<Way> {
-    let mut way = Way { name: text.trim().to_string(), workers: WORKERS_USUAL, chips: usual, waits: [false; 2], old: 0, beside: true };
+    let mut way = Way { name: text.trim().to_string(), workers: WORKERS_USUAL, chips: usual, waits: [false; 2], old: 0, beside: true, driver: 0 };
     for part in text.split(',').map(str::trim) {
         match part.split_once('=') {
             None if part == "usual" => {}
@@ -99,6 +102,7 @@ fn way(text: &str, usual: Chips) -> Option<Way> {
             Some(("barriers", what)) => way.waits = crate::render::wait_by(what)?,
             Some(("old", what)) => way.old |= crate::render::old_by(what)?,
             Some(("beside", "off")) => way.beside = false,
+            Some(("driver", cores)) => way.driver = super::driver_threads::cores(cores)?,
             _ => return None,
         }
     }
@@ -171,7 +175,7 @@ thread_local! {
 }
 
 /// The processors that share a cache of the third level, chip by chip.
-fn chips() -> Vec<Vec<u32>> {
+pub(super) fn chips() -> Vec<Vec<u32>> {
     let mut bytes = 0u32;
     // SAFETY: asks how much there is, and then for it, into words that are aligned for it.
     let (all, bytes) = unsafe {
@@ -216,6 +220,7 @@ impl State {
             crate::render::wait(self.ways[way].waits);
             crate::render::go_old(self.ways[way].old);
             super::beside::turn_off(!self.ways[way].beside);
+            super::driver_threads::have(self.ways[way].driver);
         }
         let change = NOW.load(Relaxed) / MOST as u32 + 1;
         NOW.store(change * MOST as u32 + way as u32, Relaxed);
@@ -291,16 +296,25 @@ pub(super) fn install() {
     let turns = text.as_deref().and_then(|text| {
         let turns = asked(text, place);
         if turns.is_none() {
-            tracing::warn!("the engine: LARP_PC_TURNS={text} says nothing: [seconds[+after]:]way/way, up to {MOST}, each `usual` or of workers=AxB, chips=any|one|two|swapped, barriers=draws|dispatches|every, beside=off and old=waits|lists|depth|end|all");
+            tracing::warn!("the engine: LARP_PC_TURNS={text} says nothing: [seconds[+after]:]way/way, up to {MOST}, each `usual` or of workers=AxB, chips=any|one|two|swapped, barriers=draws|dispatches|every, beside=off, driver=one|two|any and old=waits|lists|depth|end|all");
         }
         turns
     });
     tracing::info!("the engine: the processor has {} chips of {:?} threads; once the world is drawn, its threads go by {place:?}", chips.len(), chips.iter().map(Vec::len).collect::<Vec<_>>());
     let asked = turns.is_some();
+    // (The workers' chip: what is on it waits for a thread that records less often than the other way round.)
+    let theirs = if place == Chips::Swapped || place == Chips::Any { chips.last() } else { chips.first() };
+    super::driver_threads::install(theirs.cloned().unwrap_or_default(), asked);
+    if let Ok(text) = std::env::var("LARP_PC_DRIVER_THREADS") {
+        match super::driver_threads::cores(&text) {
+            Some(cores) => super::driver_threads::have(cores),
+            None => tracing::warn!("the engine: LARP_PC_DRIVER_THREADS={text} says nothing: any, one or two"),
+        }
+    }
     let ([turn, after], ways) = match turns {
         Some(turns) => turns,
         None if place == Chips::Any => return,
-        None => ([Duration::ZERO; 2], vec![Way { name: String::new(), workers: WORKERS_USUAL, chips: place, waits: [false; 2], old: 0, beside: true }]),
+        None => ([Duration::ZERO; 2], vec![Way { name: String::new(), workers: WORKERS_USUAL, chips: place, waits: [false; 2], old: 0, beside: true, driver: 0 }]),
     };
     if asked {
         tracing::info!("the engine: its threads go by turns: {ways:?}, {} s each", turn.as_secs());
@@ -314,14 +328,15 @@ mod tests {
 
     #[test]
     fn what_can_be_asked() {
-        let of = |name: &str, workers, chips| Way { name: name.into(), workers, chips, waits: [false; 2], old: 0, beside: true };
+        let of = |name: &str, workers, chips| Way { name: name.into(), workers, chips, waits: [false; 2], old: 0, beside: true, driver: 0 };
         assert_eq!(asked("usual", Chips::Any), Some(([10, 0].map(Duration::from_secs), vec![of("usual", [8, 5], Chips::Any)])));
         let (times, ways) = asked("8+60:usual/workers=8x8/chips=two, workers=8x7", Chips::Any).unwrap();
         assert_eq!((times.map(|t| t.as_secs()), ways), ([8, 60], vec![of("usual", [8, 5], Chips::Any), of("workers=8x8", [8, 8], Chips::Any), of("chips=two, workers=8x7", [8, 7], Chips::Two)]));
         assert_eq!(asked("barriers=dispatches/barriers=every", Chips::Any).map(|(_, ways)| ways.iter().map(|w| w.waits).collect::<Vec<_>>()), Some(vec![[false, true], [true; 2]]));
         assert_eq!(asked("old=waits/old=waits,old=depth/old=all", Chips::Any).map(|(_, ways)| ways.iter().map(|w| w.old).collect::<Vec<_>>()), Some(vec![1, 5, 15]));
         assert_eq!(asked("usual/beside=off,old=end", Chips::Any).map(|(_, ways)| ways.iter().map(|w| (w.beside, w.old)).collect::<Vec<_>>()), Some(vec![(true, 0), (false, 8)]));
-        for not in ["", "old=new", "barriers=none", "chips=three", "beside=on", "workers=9x5", "0:usual", "x:usual", "8+:usual", "usual//usual", "usual/usual/usual/usual/usual/usual/usual/usual/usual"] {
+        assert_eq!(asked("usual/driver=one/driver=two", Chips::Any).map(|(_, ways)| ways.iter().map(|w| w.driver).collect::<Vec<_>>()), Some(vec![0, 1, 2]));
+        for not in ["", "driver=four", "old=new", "barriers=none", "chips=three", "beside=on", "workers=9x5", "0:usual", "x:usual", "8+:usual", "usual//usual", "usual/usual/usual/usual/usual/usual/usual/usual/usual"] {
             assert_eq!(asked(not, Chips::Any), None, "{not}");
         }
     }

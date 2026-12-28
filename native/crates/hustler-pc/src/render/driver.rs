@@ -224,8 +224,8 @@ pub(super) fn empty(local: &Path, name: &str) -> std::io::Result<u64> {
     Ok(bytes)
 }
 
-/// The time the threads of this process took that the driver compiles on with behind everybody.
-pub(super) fn behind() -> Duration {
+/// The threads of this process that the driver compiles on with behind everybody, and the time each has taken.
+pub(super) fn threads() -> Vec<(u32, Duration)> {
     let of = |id| {
         // SAFETY: a handle for the one question, closed behind it.
         unsafe {
@@ -238,7 +238,12 @@ pub(super) fn behind() -> Duration {
             Some(Duration::from_nanos((hundreds(kernel) + hundreds(user)) * 100))
         }
     };
-    larp_loader::Thread::others().iter().filter(|t| t.name().starts_with("D3D Background")).filter_map(|t| of(t.id())).sum()
+    larp_loader::Thread::others().iter().filter(|t| t.name().starts_with("D3D Background")).filter_map(|t| Some((t.id(), of(t.id())?))).collect()
+}
+
+/// The time all of them took.
+pub(super) fn behind() -> Duration {
+    threads().into_iter().map(|(_, time)| time).sum()
 }
 
 /// Waits until those threads have nothing more to do. `look` gets the time they have taken, again and again, and says whether to go on waiting.

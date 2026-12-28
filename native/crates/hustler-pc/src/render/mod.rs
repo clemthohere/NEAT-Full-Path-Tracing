@@ -206,6 +206,11 @@ pub(crate) fn card_busy() -> Option<f32> {
     driver_profile::busy()
 }
 
+/// The threads on which the driver compiles again beside the game, and the time each has taken.
+pub(crate) fn driver_threads() -> Vec<(u32, std::time::Duration)> {
+    driver::threads()
+}
+
 /// Where so many bytes of the game's files go that somebody wants at this address.
 pub(crate) fn landing(at: usize, bytes: usize) -> Landing {
     handles::files().map_or(Landing::There, |files| files.landing(at, bytes))
