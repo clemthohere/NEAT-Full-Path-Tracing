@@ -1,4 +1,4 @@
-street | name=all off=rests truth=0 frames=160 ; name=rests truth=0 base=all frames=160 ; name=half on=half truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=rests truth=0 base=all frames=160 ; name=half on=half truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=rests truth=0 base=all frames=160 ; name=half on=half truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=rests truth=0 base=all frames=160 ; name=half on=half truth=0 base=all frames=160
+street | name=all off=rests truth=0 frames=160 ; name=more truth=0 base=all frames=160
+night | name=all off=rests truth=0 frames=160 ; name=more truth=0 base=all frames=160
+room | name=all off=rests truth=0 frames=160 ; name=more truth=0 base=all frames=160
+evening | name=all off=rests truth=0 frames=160 ; name=more truth=0 base=all frames=160
