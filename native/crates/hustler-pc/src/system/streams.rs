@@ -210,7 +210,9 @@ extern "system" fn hand_in(_device: usize, this: *mut Stream) -> u64 {
         if stream.count == 0 {
             static SAID: AtomicU32 = AtomicU32::new(0);
             if SAID.fetch_add(1, Relaxed) < 32 {
-                tracing::warn!("files: {} reads of a stream that counted as empty are handed in all the same", stream.new.len());
+                let from: Vec<String> = stream.new.iter().take(4).map(Underway::from).collect();
+                let (n, urgent, memory) = (stream.new.len(), stream.urgent, stream.memory);
+                tracing::warn!("files: {n} reads of a stream that counted as empty are handed in all the same (urgent {urgent}, from memory {memory}): {}", from.join(", "));
             }
         }
         let new = std::mem::take(&mut stream.new);
@@ -230,6 +232,14 @@ extern "system" fn done(_device: usize, this: *mut Stream) -> u8 {
     let stream = unsafe { stream(this) };
     if !stream.handed_in || !stream.left.none() {
         return 0;
+    }
+    // (Yes for those before. Whoever asks because of these goes on without them.)
+    if !stream.new.is_empty() {
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        if SAID.fetch_add(1, Relaxed) < 32 {
+            let (n, urgent, memory) = (stream.new.len(), stream.urgent, stream.memory);
+            tracing::warn!("files: a stream is said to be done while {n} new reads are in it (urgent {urgent}, from memory {memory})");
+        }
     }
     stream.reset();
     1

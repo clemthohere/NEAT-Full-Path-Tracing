@@ -45,6 +45,16 @@ pub(super) struct Read {
     pub(super) bytes: u32,
 }
 
+impl Read {
+    /// Where its bytes are, for the log.
+    fn place(&self) -> String {
+        match self.from {
+            Source::File(file, at) => format!("{} at {at:#x}", file.name),
+            Source::Memory(at) => format!("memory at {at:#x}"),
+        }
+    }
+}
+
 /// How many reads somebody waits for are still on their way.
 #[derive(Default)]
 pub(super) struct Left {
@@ -99,6 +109,11 @@ impl Underway {
     /// (The renderer is asked at once where it goes: what a texture is read into is known by its address only until all of it is there.)
     pub(super) fn new(read: Read, left: Arc<Left>) -> Underway {
         Underway { landing: landing(read.to, read.bytes as usize), read, left, since: Instant::now(), number: 0, lane: URGENT }
+    }
+
+    /// Where its bytes are, for the log.
+    pub(super) fn from(&self) -> String {
+        self.read.place()
     }
 
     /// What it takes of the threads' time, more or less.
@@ -462,11 +477,7 @@ impl Reads {
 fn said(read: &Read, why: &str) {
     static SAID: AtomicU64 = AtomicU64::new(0);
     if SAID.fetch_add(1, Relaxed) < 32 {
-        let from = match read.from {
-            Source::File(file, at) => format!("{} at {at:#x}", file.name),
-            Source::Memory(at) => format!("memory at {at:#x}"),
-        };
-        tracing::error!("files: {} bytes of {from} ({:?}, {} unpacked) cannot be read: {why}", read.stored, read.packing, read.bytes);
+        tracing::error!("files: {} bytes of {} ({:?}, {} unpacked) cannot be read: {why}", read.stored, read.place(), read.packing, read.bytes);
     }
 }
 
