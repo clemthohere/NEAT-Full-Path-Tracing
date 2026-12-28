@@ -74,7 +74,9 @@ impl Size {
         let [x, y, z] = self.mist();
         let columns = x as u64 * y as u64;
         let mist = 256 + columns * z as u64 * 36 + columns * 64 + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist }
+        // What the engine is to keep at hand for our mirrors: twice 4 bytes for each of its 8192 things.
+        let wanted = 8192 * 8;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, end: dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted }
     }
 }
 
@@ -117,7 +119,7 @@ const HINTS: u64 = 1 << 14;
 /// Places that glow (`shaders/paths/signs.hlsli`).
 const SPOTS: u64 = 1 << 12;
 /// What is kept of them for each place that is known (`NEAR_BYTES` of `shaders/paths/shared.hlsli`).
-const NEAR: u64 = 32 + 24 * 12;
+const NEAR: u64 = 32 + (24 + 8) * 12;
 /// Panes that throw the sun about (`shaders/paths/suns.hlsli`).
 const SUNS: u64 = 512;
 
@@ -573,13 +575,17 @@ pub(crate) enum Role {
     /// Where it puts its light probes, and its lists of tiles that mirror.
     ProbePlaces,
     MirrorTiles,
+    /// Its rays for what mirrors (`RaytraceVBuffer`), put in order before or not.
+    MirrorRays,
+    MirrorRaysUnsorted,
     /// The last pass over the lamps that shine in the haze (its kinds run from 31 down to 0), and any other one: before the first of them ours keeps what
     /// the haze had without them.
     Haze,
     HazeLamps,
     /// The last of the passes that march through the haze: each fills the columns of its kind of tiles in the volume of the haze's light.
     HazeSlices,
-    /// The last pass over what glass and water mirror.
+    /// Its lists of tiles with glass, whose rays ours take the place of too, and the last pass over what glass and water mirror.
+    PaneTiles,
     Glass,
     Water,
     /// Only to be left out, of its probes, of its mirrors or of the gather.
@@ -624,6 +630,8 @@ impl Role {
             0x1171_43a2_78e9_a631 => Cones,
             0xb538_852f_58c9_9307 => ProbePlaces,
             0x2cc4_c197_ee29_e291 => MirrorTiles,
+            0x6d7f_e774_5ab9_c6d8 | 0x41d9_4341_5588_0e8a | 0x8e5d_070d_8d47_93ea | 0x08e5_0a38_1bf0_a55d => MirrorRays,
+            0x381e_f164_94cc_782d | 0x0fa0_a1fc_b90a_8d21 => MirrorRaysUnsorted,
             0x9c15_f00b_c280_65f6 => Haze,
             0xdafa_edf3_b3cf_3c09
             | 0xab8b_d5a9_904b_af76
@@ -658,6 +666,7 @@ impl Role {
             | 0x9523_3550_c259_a69e => HazeLamps,
             // (Its kinds run from 31 down to this one, 0.)
             0xc7fe_ccae_4e01_e454 => HazeSlices,
+            0xa14c_1da4_be7b_9837 => PaneTiles,
             0x3499_2f2b_65a7_89a5 => Glass,
             0x9a33_a94e_2820_9a2f => Water,
             0x39f0_e9ae_b156_a61c
@@ -851,11 +860,11 @@ mod tests {
             assert_eq!([a.face, a.light, a.mirrored, a.sun, a.stuff], [65536, light, glow, sun, stuff]);
             let shown = water + 256 + n * 16 + 131072 * 20 + 1040;
             let near = shown + 96 + n * 8 + 16 + 4096 * 4 + 4096 * 256;
-            let dye = near + 16384 * (32 + 24 * 12);
+            let dye = near + 16384 * (32 + (24 + 8) * 12);
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
+            let end = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8;
             assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.end], [glass, rise, water, shown, dye, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }

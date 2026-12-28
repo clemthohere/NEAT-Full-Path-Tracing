@@ -73,6 +73,7 @@ instead putGleam putGleamB -DGLEAM -DBLUR
 instead wideCone wideCone -DCONE
 instead noProbes noProbes -DPROBES
 instead noTiles noTiles -DTILES
+instead tellWanted tellWanted -DWANTED
 instead lampsSame lampsSame -DSAME
 instead lampsNone lampsNone -DLAMPS -DTABLES
 instead lampsKnown lampsKnown -DLAMPS -DTABLES
@@ -87,6 +88,7 @@ instead mistSums mistSums -DFOG_SLICES
 matter matter matter
 pane glassInputs glassInputs
 pane glassPut glassPut -DPUT
+pane noPanes noPanes -DTILES
 pane waterBegin waterBegin -DWATER
 pane waterInputs waterInputs -DWATER
 pane waterPut waterPut -DPUT -DWATER

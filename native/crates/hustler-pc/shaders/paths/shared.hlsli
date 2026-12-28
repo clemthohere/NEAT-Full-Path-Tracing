@@ -265,10 +265,14 @@ uint airAt(uint up, uint far) { return OFF_AIR + 16u + (up * AIR_FAR + far) * 8u
 // middle and how bright it is, squared, at 32 and 48 its ellipsoid, with which way it faces (16 bits), how much all of it does (8), and whose turn it
 // is once more; at 64 for how many finds that stands, their mean, at 80 and 96 their squares, all in its box; at 112 its box; at 128 what
 // this frame finds on it, 16 x 8 bytes. Then for each hint NEAR_BYTES: a place there, how much of what is promised comes there; at 16 a spot
-// that a way found by chance; at 32 those that give the most there (4 each), behind them for each what this frame's ways to it found (the sum of the squares, how many).
+// that a way found by chance, how the place mirrors (which way it faces, how rough it is), how much comes of what is promised to its mirror, and a spot that a
+// mirror's way found; at 32 those that give the most there (4 each), then those that stand out the most in its mirror; behind them for each what this frame's ways to it found (the sum of the squares, how many).
+// What only the last picture knows to be bright, a lamp's glass above all, are spots for mirrors alone: how many is at 4, which they are goes from the end back.
 #define SPOTS 4096u
 #define NEAR_SPOTS 24u
-#define NEAR_BYTES (32u + NEAR_SPOTS * 12u)
+#define NEAR_SHOWN 8u
+#define NEAR_ALL (NEAR_SPOTS + NEAR_SHOWN)
+#define NEAR_BYTES (32u + NEAR_ALL * 12u)
 #define OFF_SPOTS (OFF_SHOWN + 96u + PIXELS * 8u)
 #define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
 uint spotAt(uint i) { return OFF_SPOTS + 16u + SPOTS * 4u + i * 256u; }
@@ -319,7 +323,13 @@ uint sunAt(uint i) { return OFF_SUNS + 16u + SUNS * 4u + i * 128u; }
 uint mistColumn(uint2 c) { return OFF_MIST_COLUMN + (c.y * MIST_X + c.x) * 64u; }
 uint mistCell(uint3 c, uint side) { return OFF_MIST + 256u + (side * MIST_CELLS + (c.y * MIST_X + c.x) * MIST_Z + c.z) * 12u; }
 uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c.z) * 12u; }
-#define OFF_END (OFF_MIST_AIR + MIST_AIR * 4u)
+// Which things of the title's list a mirror showed lately, or shine and were met, 2 x THINGS x 4 bytes: the tick of that ("wanted", trace.hlsl). The title has
+// the pictures, the glow and the colours at hand only of what the camera sees and of what its own rays for its mirrors write down, and those are left out.
+// The second half is for those of which only the title's list of what stands where says whether they are written down.
+#define THINGS 8192u
+#define WANTED_FOR 32u // frames
+#define OFF_WANTED (OFF_MIST_AIR + MIST_AIR * 4u)
+#define OFF_END (OFF_WANTED + THINGS * 8u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

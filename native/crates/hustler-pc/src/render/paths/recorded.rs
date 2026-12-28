@@ -22,6 +22,8 @@ pub(super) struct Done {
     told: bool,
     /// What the haze had without the engine's lamps is kept.
     hazed: bool,
+    /// The engine was told what our mirrors show.
+    wanted: bool,
 }
 
 impl Done {
@@ -35,6 +37,8 @@ impl Done {
 type Step = (Program, [u32; 3]);
 
 const ONCE: [u32; 3] = [1; 3];
+/// Of `tellWanted`: 128 each of the 32768 things that can stand somewhere.
+const TELL: [u32; 3] = [256, 1, 1];
 
 fn every([w, h]: [u32; 2]) -> [u32; 3] {
     [w, h, 1]
@@ -137,6 +141,7 @@ impl Recorder {
             Role::Water => self.done.water = false,
             Role::LampTiles => self.done.told = false,
             Role::Haze => self.done.hazed = false,
+            Role::MirrorRays | Role::MirrorRaysUnsorted => self.done.wanted = true,
             Role::HazeLamps => return,
             _ => {}
         }
@@ -169,6 +174,10 @@ impl Recorder {
             Role::Cones => &[(WideCone, full)],
             Role::ProbePlaces if Role::OfProbes.skipped() => &[(NoProbes, [64, 32, 1])],
             Role::MirrorTiles if Role::OfMirrors.skipped() => &[(NoTiles, ONCE)],
+            Role::PaneTiles if Role::OfMirrors.skipped() => &[(NoPanes, ONCE)],
+            // (Once is enough: it has these rays for the glass and the water too.)
+            Role::MirrorRays if !done.wanted => &[(TellWanted, TELL)],
+            Role::MirrorRaysUnsorted if !done.wanted => &[(TellWantedUnsorted, TELL)],
             Role::Glass if done.glass => &[(GlassPut, full)],
             Role::Water if done.water => &[(WaterPut, full)],
             Role::LampTiles if done.told => &[(LampsTaken, every(groups(picture, 64)))],

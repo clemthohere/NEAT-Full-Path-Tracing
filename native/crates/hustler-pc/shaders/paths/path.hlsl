@@ -695,6 +695,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
                     light += through * seen; break;
                 }
             }
+            wanted(h, sharp, sharp);
             ends = meet(h, d, b, spread, through, light, behind);
         }
         if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(world.Load3(48)))) light += behind * panes();
@@ -1205,7 +1206,7 @@ void skin(uint3 id : SV_DispatchThreadID)
 // finds one by chance leaves it to them. The place alone decides that, not from where it is seen: so nothing counts twice, and nothing is missed.
 uint spotHit(Hit h)
 {
-    uint which = spotOf(h.position, h.normal);
+    uint which = spotOf(h.position, h.normal, false);
     if (which == NO_SPOT) return NO_SPOT;
     Spot s = spotFrom(which, h.position);
     float3 v = ballOf(s, s.to);

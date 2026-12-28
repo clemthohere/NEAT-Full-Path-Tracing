@@ -637,6 +637,18 @@ static bool gMirrored = false; // whether the place is seen in a mirror
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
 static bool gCut; // whether it is a sheet with holes: leaves, or a fence
+// Has the title keep what a thing looks like that the camera does not see (OFF_WANTED): what a mirror shows, by its own rule for that, and what shines,
+// for its light comes from behind the camera too.
+void wanted(Hit h, bool mirrored, bool sharp)
+{
+#ifdef LIGHT_ONES
+    if (!mirrored) return; // (none of these shines: "heavy")
+#endif
+    uint2 head = recordWord4(h.record, 0).xy;
+    if ((head.y & 272u) || !((mirrored && (sharp || (head.y & 512u))) || glowing(head.x >> 22))) return;
+    uint at = OFF_WANTED + ((head.x & 1u ? 0u : THINGS) + ((h.instance >> 10) & (THINGS - 1u))) * 4u;
+    if (world.Load(at) != gTick) world.Store(at, gTick);
+}
 #ifdef HEAVY
 // For the log: what stands in the record of a thing that has no list of pictures ("person").
 void bare(uint4 head, Hit h, float3 colour)
@@ -1234,10 +1246,10 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     gNear = 0.0;
     return e;
 }
+#define LENS_NEAR 0.35
 #ifdef LENSES
 // The glass of a lamp, as a mirror shows it: the lamp is right behind it, and its light comes through. (Where the light goes from there is not counted by
 // this: the lamps are asked for by themselves.) Ceiling lamps were dark in windows, for their glass has no glow of its own.
-#define LENS_NEAR 0.35
 #define LENS_THROUGH 2.0 // what the title's shading makes of light through something thin at most is 2.9 ("throughOf")
 float3 lens(Hit h, float3 a)
 {
@@ -1260,6 +1272,27 @@ float3 lens(Hit h, float3 a)
     return light * a * (LENS_THROUGH * INV_PI);
 }
 #endif
+// What the last picture shows of a lamp's glass is the light that the lamp behind it sends through, and a dull mirror has that light already, as the lamp's highlight:
+// a wet road had both. By how much the highlight stands for it at "from", 0 to 1: nothing where the lamp does not shine, past its reach or beside its cone, so
+// the lamps far down a street are their glass there, and those near by their highlight. A smooth mirror shows the glass as it looks, with the highlight as a point in it.
+float highlightHas(float3 place, float3 n, float3 from, float spread_)
+{
+    if (!(spread_ > 0.01)) return 0.0;
+    uint cell = gridAt(place), count = cell ? min(world.Load(cell) & 255u, GRID_SURE) : 0u;
+    float most = 0.0;
+    [loop] for (uint j = 0u; j < count; j++)
+    {
+        uint i = (world.Load(cell + ((j + 1u) & ~3u)) >> (((j + 1u) & 3u) * 8u)) & 255u, a = OFF_LAMP + i * LAMP_SIZE;
+        float3 to = lampNear(i, place) - place, l;
+        float d2 = dot(to, to), away, cosine;
+        if (!(d2 < LENS_NEAR * LENS_NEAR) || !(dot(to, n) < 0.0)) continue;
+        float its = lum(lampLight(i, from, 0.0, 1.0, l, away, cosine)), all_ = lum(asfloat(world.Load3(a + 16u))) * asfloat(world.Load(a + 44u)) / max(away * away, 1e-4);
+        if (lampC(i).y == 3u) all_ *= INV_PI;
+        its = saturate(its / max(all_, 1e-20)) * saturate(abs(lampR(i).y));
+        if (isfinite(its)) most = max(most, its);
+    }
+    return most * smoothstep(0.02, 0.06, spread_);
+}
 float3 skyLight(float3 d)
 {
     float2 at = octEncode(normalize(float3(d.xy, max(d.z, 0.012)))) * float(SKY_N) + rnd2() - 1.0;
@@ -1311,7 +1344,7 @@ void settings()
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
-    world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS)); // (for the log)
+    world.Store(OFF_CNT + 24u, world.Load(OFF_SPOTS) | world.Load(OFF_SPOTS + 4u) << 16); // (for the log)
     world.Store4(OFF_SPOTS, 0);
     world.Store2(OFF_SUNS, uint2(0u, world.Load(OFF_SUNS)));
     world.Store(OFF_CNT + 40u, world.Load(OFF_SUNS + 4u)); // (for the log)

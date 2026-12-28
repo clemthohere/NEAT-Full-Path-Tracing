@@ -196,8 +196,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         {
             h.normal = rounded(h, d);
             float3 seen;
-            if (shownThen(h.position, h.normal, seen)) return seen * through;
+            if (shownThen(h.position, h.normal, seen)) return seen * (1.0 - highlightHas(h.position, h.normal, o, wide)) * through;
         }
+        wanted(h, b == 0u && sharp, true);
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
         uint what;
         gAsks = true;
@@ -205,7 +206,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
         gAsks = false;
         bool made = gFinished && !gVarnish && !leaf;
-        light += through * glow(h, d);
+        light += through * glow(h, d) * (b == 0u && !gFromPlace && !behind ? 1.0 - highlightHas(h.position, g, o, wide) : 1.0);
         Made m = { a, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), gVarnish || made };
         if (m.shines)
         {
