@@ -278,11 +278,12 @@ int main(int argc, char** argv)
         std::lock_guard<std::mutex> l(mine); states[n] = made;
         if (GetTickCount64() - b > 2000) printf("%s took %.1f s, %zu bytes kept\n", n, (GetTickCount64() - b) / 1000.0, blob ? blob->GetBufferSize() : 0);
     };
+    auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + n + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
-        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) program(names[i]); });
+        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
     }
     if (keys.count("only")) { printf("all programs %.1f s\n", (GetTickCount64() - t0) / 1000.0); ExitProcess(0); }
@@ -455,12 +456,17 @@ int main(int argc, char** argv)
         begin(); bind(mode);
         one("settings", 1, 1, 1); one("ready", 1, 1, 1); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
         one("cellsAim", 64, TODO_MAX / 64 / 64, 1); one("aim", gx, gy, 1);
-        one("tally", 1, 1, 1); counted("shoot", 0); counted("shade", 48); one("tallyMore", 1, 1, 1); counted("goOn", 32); counted("shadeHeavy", 64); one("tallyMore", 1, 1, 1); counted("goOn", 32); counted("leafSun", 16);
+        // ("choose" and "look" beside the rays, if "ways" is a program of its own.)
+        const bool apart = states.count("ways") != 0;
+        one("tally", 1, 1, 1); counted("shoot", 0); if (apart) one("choose", gx, gy, 1);
+        counted("shade", 48); one("tallyMore", 1, 1, 1); counted("goOn", 32); counted("shadeHeavy", 64); if (apart) one("look", gx, gy, 1);
+        one("tallyMore", 1, 1, 1); counted("goOn", 32); counted("leafSun", 16);
         one("cellsSettle", 64, TODO_MAX / 64 / 64, 1); one("settle", gx, gy, 1);
         if (tune & 64) one("signs", SPOTS / 64, 1, 1);
-        one("choose", gx, gy, 1);
+        one(apart ? "ways" : "choose", gx, gy, 1);
         if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
-        one("look", gx, gy, 1); one("mix", gx, gy, 1); one("evenFind", gx, gy, 1); one("even", gx, gy, 1);
+        if (!apart) one("look", gx, gy, 1);
+        one("mix", gx, gy, 1); one("evenFind", gx, gy, 1); one("even", gx, gy, 1);
         next("end"); run();
     };
     char* had; MUST(back->Map(0, nullptr, (void**)&had));
