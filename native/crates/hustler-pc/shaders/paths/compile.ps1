@@ -26,7 +26,7 @@ stages signsNear signsNear
 stages suns suns
 stages sunsLook sunsLook
 stages starts starts
-stages aim aim
+seen_aim aim aim
 stages shoot shoot
 stages shade shade -DLIGHT_ONES
 stages shadeHeavy shadeHeavy -DHEAVY
@@ -35,11 +35,12 @@ stages shadeSorted heavySorted -DHEAVY -DSORTED
 stages leafSun leafSun
 stages goOn goOn -DGOING
 stages goOnSorted goOnSorted -DGOING -DSORTED
-stages settle settle
-stages choose choose
-stages look look
+seen_settle settle settle
+seen_choose choose choose
+seen_look look look
+seen_ways ways ways
 stages ask ask
-stages mix mix
+seen_mix mix mix
 people flesh flesh
 stages evenFind evenFind
 stages even even
@@ -68,6 +69,7 @@ lamps lampsCopy lampsCopy
 lamps sky sky
 lamps skyFine skyFine
 lamps clouds clouds
+theirs theirHaze theirHaze
 instead putLight putLight -DLIGHT
 instead putWaves putWaves -DWAVES
 instead putGleam putGleam -DGLEAM -DTABLES
