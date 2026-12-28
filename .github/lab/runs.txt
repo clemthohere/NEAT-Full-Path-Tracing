@@ -1,6 +1,2 @@
-night | name=nfly truth=0 flies=60 warm=60 frames=4 limit=1500 from=-12,0,0
-night | name=noglints off=glints truth=0 flies=60 warm=60 frames=4 limit=1500 from=-12,0,0
-night | name=noglitter off=glints,glitter truth=0 flies=60 warm=60 frames=4 limit=1500 from=-12,0,0
-evening | name=efly truth=0 flies=60 warm=60 frames=4 limit=1500 from=1.6,-0.6,0
-street | name=sfly truth=0 flies=60 warm=60 frames=4 limit=1500 from=-12,0,0
-neon | name=fly truth=0 flies=60 warm=60 frames=4 limit=1500 from=-40,0,0
+night | name=ngrain grain=.12 truth=0 flies=0 warm=60 frames=48 limit=1500
+night | name=ncoarse grain=.25 truth=0 flies=0 warm=60 frames=48 limit=1500
