@@ -1382,12 +1382,17 @@ came from, and a cache of light by place.
   of the cells out there above all, went on at every step, 130,000 to 146,000 a frame. Now the key of a cell says whether it was asked from a place that has less than
   a fiftieth of what the sun gives (by its hint's usual light), so a frame is known twice, as it is met from in there and from out there, and each kind is believed.
   Where no hint knows that, as for the haze, the first mend holds, but for a cell that has three quarters and more of all the sun can give there (`sunnyAll`).
+  A cell that lies partly in the sun is not believed from in there either (`sunnyPart`): the sill of a window has the sun on its outer edge, its cell a little of that all
+  over, and the tub behind the curtain, which sees the inner edge alone, was 2.7 times as light as the reference has it.
   At night there is one kind.
 - **Whose place a cell is lit at** (`lightOn`): a cell gets its light at one place in each frame, that of a ray which asked for it, and says the mean of them. On a ledge, a
   frame or a balcony half of them lie in the sun, so it matters whose they are. The first ray to ask in a frame chose, and those were always the rays of other cells, for
   they come first in the row; they see far more of what lies in the sun than the picture's do. In a street at five in the afternoon the cells said 1.3 to 2.4 times what the
-  reference finds where the picture's rays end. Now each of the picture's rays has one chance in four, and the last one counts; other cells choose where none of them asks.
-  What only the rays of other cells asked for at last is lit half as often (`cellsFind`): nothing in the picture has its light from there directly.
+  reference finds where the picture's rays end. With one chance in four for each of the picture's rays, and the other cells' only where none of them had asked in the last
+  frame, it still was 1.2 to 2.1 times: a frame has about two such rays for each cell that is asked for, so many cells meet one only now and then, and the others chose in
+  between. (A bath had light straight from the sun on its walls, which the reference finds nowhere there.) Now a place of the picture's rays stays until they have another,
+  for 32 frames at least, and the rays of other cells, of ways that have bounced and of the haze choose only where there is none; the place has with it whose it is and
+  since when. What the picture's rays have not asked for lately is lit half as often (`cellsFind`): nothing in the picture has its light from there directly.
 - **What a mirror may show**: the bound on what one ray may bring, a few times what usually comes to a place, is for the light on it, and what it cuts is given back as
   a mean over the place. Mirrors had the bound and got nothing back: by day the window of a room stood in no dull wall, ceiling or bed cover, and they were a fifth to a
   half too dark and too red, for what they mirror is blue there and what they spread has their own colour. Now a mirror's way may bring eight times what is known to

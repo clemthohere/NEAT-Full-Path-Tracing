@@ -374,7 +374,12 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // it is and which way it faces (16); where its cell got its light and which way that faces (16); what the cell has, straight and around; whether the sun gets to where
 // that is; what comes straight to there now, and what of that windows and mirrors throw; how sure the cell is.
 #define OFF_WORST (OFF_SAID + SAID_N * 32u)
-#define OFF_END (OFF_WORST + 64u)
+// And why the cache says something else than is found, of the same ways, 64 bytes for those whose cell is lit at a place of other ways' and for those of the picture's
+// ("whyTold", truth.hlsl): how many; what comes straight as the cell has it, as it is at its place now (and what of that is thrown), as the same rule has it where the
+// way ends (and thrown), and as the reference finds it (and thrown); what comes from around as the cell has it and as it is found; how many of the cells' places and of
+// the ways' ends the sun gets to.
+#define OFF_WHY (OFF_WORST + 64u)
+#define OFF_END (OFF_WHY + 128u)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

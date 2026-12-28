@@ -198,9 +198,36 @@ void saidWorst(uint number, float by)
     world.Store4(OFF_WORST + 36u, uint4(from.w, asuint(float2(lum(asfloat(lit.xyz)), lum(rest)) * power), sun ? 1u : 0u));
     world.Store3(OFF_WORST + 52u, uint3(asuint(float2(now, thrown) * power), lit.w));
 }
+bool toldOf() { return !(hash32(gSeed + 0x5851f42du) & 63u); } // (of a few ways)
+static float gWhyOf[8]; // straight: as the cell has it, at its place now, thrown there, here by the same rule, thrown here; around as the cell has it; the sun there, here
+static float3 gThrown;  // what the reference finds thrown there
+static bool gWhy_;
+// What the cell of a way's end has, asked again: "part" is what the end sends on of what comes to it. ("size": the cell's.)
+void whyOf(float3 p, float3 n, float3 part, Lit l, float size)
+{
+    uint4 whose = world.Load4(OFF_PLACE + gCellOf * 16u);
+    float3 s = asfloat(world.Load3(48)), at[2] = { asfloat(whose.xyz) - gCam.position, p }, way[2] = { unpackNormal(whose.w), n };
+    gWhyOf[0] = lum(part * max(l.all - l.rest, 0.0)); gWhyOf[5] = lum(part * l.rest);
+    [loop] for (uint i = 0u; i < 2u; i++)
+    {
+        // (As "cellsAim" and "cellsSettle" have it.)
+        float3 q = at[i] - way[i] * (CELL_OUT - clearOf(at[i], way[i]));
+        float3 straight = direct<4>(q, way[i], 4u, min(0.09 * size * size, 1.0)), thrown = thrownOn(q, q + way[i] * CELL_OUT, way[i], way[i], world.Load(OFF_SUNS), SUNS);
+        gWhyOf[1u + 2u * i] = lum(part * (straight + thrown)); gWhyOf[2u + 2u * i] = lum(part * thrown);
+        gWhyOf[6u + i] = world.Load(60) != 0u && dot(way[i], s) > 0.0 && sunny(q + way[i] * CELL_OUT, s) ? 1.0 : 0.0;
+    }
+}
+void whyTold(float3 found, float3 around)
+{
+    uint at = OFF_WHY + (placeOfPicture(world.Load(OFF_PLACE + gCellOf * 16u + 8u)) ? 64u : 0u), i;
+    float v[11] = { gWhyOf[0], gWhyOf[1], gWhyOf[2], gWhyOf[3], gWhyOf[4], lum(found), lum(gThrown), gWhyOf[5], lum(around), gWhyOf[6], gWhyOf[7] };
+    [unroll] for (i = 0u; i < 9u; i++) { v[i] *= gCam.exposure; if (!isfinite(v[i])) return; }
+    world.InterlockedAdd(at, 1u);
+    [unroll] for (i = 0u; i < 11u; i++) world.InterlockedAdd(at + 4u + i * 4u, uint(clamp(v[i] * (i < 9u ? 256.0 : 1.0), 0.0, 12800.0) + 0.5));
+}
 void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 foundRest)
 {
-    if (hash32(gSeed + 0x5851f42du) & 63u) return;
+    if (!toldOf()) return;
     uint at = OFF_SAID + (number % SAID_N) * 32u, had;
     float4 all_ = float4(lum(said), lum(saidRest), lum(found), lum(foundRest)) * gCam.exposure * 256.0;
     if (!all(isfinite(all_))) return;
@@ -219,7 +246,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
     bool sharp = wide < 0.1, told = false, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
     away = 10000.0;
     gEye = o;
-    gSaid = 0.0; gThere = 0.0; gStraight = 0.0;
+    gSaid = 0.0; gThere = 0.0; gStraight = 0.0; gThrown = 0.0; gWhy_ = false;
     [loop] for (uint b = 0u; b < bounces; b++)
     {
         gEyeWide = b == 0u && !gFromPlace && !behind ? wide : 0.0;
@@ -285,6 +312,8 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             gCellAt = h.position; gCellN = g;
             Lit l = cellLight(gCellOf);
             told = l.known; before = light;
+            gWhy_ = told && !leaf && !(sheet.through > 0.01) && toldOf();
+            [branch] if (gWhy_) whyOf(h.position, g, through * INV_PI * m.dull, l, size);
             number = recordWord(h.record, 0) >> 22;
             if (told)
             {
@@ -316,7 +345,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         }
         Made f_ = m;
         f_.dull *= front;
-        light += through * (lampThere(f_, p, from, n, g, v) + f_.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS));
+        float3 thrown = through * f_.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS);
+        if (b == 0u) gThrown = thrown;
+        light += through * lampThere(f_, p, from, n, g, v) + thrown;
         [branch] if (!leaf && sheet.through > 0.01)
         {
             Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
@@ -364,6 +395,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         o = from; start = 0.003;
     }
     if (told) { gThere = light - before; saidTold(number, gSaid - saidRest, saidRest, straight_, gThere - straight_); }
+    if (gWhy_) whyTold(straight_, gThere - straight_);
     return light;
 }
 
