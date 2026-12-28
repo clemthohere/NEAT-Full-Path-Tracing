@@ -1795,9 +1795,9 @@ impl Recorder {
         unsafe { self.begin() }
     }
 
-    /// Sees to it that memory stands behind bytes named by an address alone.
+    /// Sees to it that memory stands behind bytes named by an address alone, and that it is known they are needed.
     fn reach(&self, who: &'static str, address: u64, len: u64) {
-        if address != 0 && !self.r.space.backed(address, len) {
+        if address != 0 && !self.r.space.known(address, len) {
             if let Err(why) = self.r.space.show(address, len, Wants::Always(who)) {
                 self.r.why_of(&format!("an address without memory: {}", why.split(" at ").next().unwrap_or(&why)), || why.clone());
             }

@@ -979,7 +979,8 @@ impl Views {
             self.why_of("a view of streamed memory nobody has said anything about yet", || format!("slot {slot}: {len} bytes at {address:#x}"));
             return;
         }
-        if !self.space.backed(address, len) && (ring || last) {
+        let missing = if ring { !self.space.known(address, len) } else { last && !self.space.backed(address, len) };
+        if missing {
             // (What a draw names has no buffer, or nobody will say so any more.)
             let wants = if ring { Wants::Always("a draw's view") } else { Wants::Perhaps };
             if let Err(why) = self.space.show(address, len, wants) {
