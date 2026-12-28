@@ -567,6 +567,9 @@ int main(int argc, char** argv)
         double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } if (tb[j] > .5 * mean && ta[j] < .3 * tb[j]) { holes++; if (told_++ < 12) hole(k, where_[j], ta[j], tb[j]); } m = std::max(m, off / mean); }
         printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f, holes %u\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m, holes);
         if (over > worstOf) { worstOf = over; worstOurs = gleam; worstTrue = t; }
+        // Lone dots: pixels eight times as bright as they are and as the road is on the mean, and how much of all light that is.
+        double much = 0; u32 dots = 0, big = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { double q = lum(gleam[i]), w = lum(t[i]); if (q > 8 * (w + mean)) { dots++; much += q - w; if (q > 64 * (w + mean)) big++; } }
+        printf("dots at %u: %u and %u in a million, %.3f of the light\n", k, u32(dots * 1e6 / (64.0 * std::max(n, 1u))), u32(big * 1e6 / (64.0 * std::max(n, 1u))), much / std::max(b, 1e-12));
     };
 
     doing = "light";
