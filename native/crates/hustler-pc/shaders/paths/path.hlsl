@@ -906,7 +906,11 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
     uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
     if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
-    bool young = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u)) < CELL_SURE;
+    // (And so does one that remembers all it can: its light did not change of late, or it would know less, "cellsSettle". What it finds is as much as before and takes
+    // twice as long; as soon as it is other than it was, or lamps around come and go, it has its turn as often as all.)
+    float sure = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u));
+    if (sure >= CELL_OLD && !(asfloat(world.Load(992)) > 0.05)) often *= 0.5;
+    bool young = sure < CELL_SURE;
     if (!young && frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) >= often) return;
     world.InterlockedAdd(OFF_CACHE, 1u, at);
     if (at < TODO_MAX) world.Store(OFF_TODO + at * 4u, cell);

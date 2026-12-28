@@ -451,7 +451,7 @@ groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2];
 groupshared float3 gsHintAt[2], gsHintNormal[2];
 groupshared float4 gsHintMirror[2]; // which way what mirrors there faces, and how rough it is
-groupshared float4 gsHintWay[128]; // the way; what it is worth
+groupshared float gsHintWay[128]; // what each way is worth (which way it is: "hintWay", a number the compiler knows where the loop is written out)
 groupshared float gsHintFine[128]; // the same of the parts of those four that are known more finely
 groupshared uint gsHintFines[2];
 bool hintFits(uint which, float3 p, float3 n, float z) { return gsHint[which] != NO_HINT && dot(n, gsHintNormal[which]) > 0.5 && abs(dot(p - gsHintAt[which], gsHintNormal[which])) < 0.02 * z + 0.1; }
@@ -503,7 +503,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     [unroll] for (uint v = 0; v < 2u; v++)
     {
         uint table = OFF_HINT_WAY + gsHint[v] * HINT_BYTES + lane * 8u;
-        gsHintWay[v * 64u + lane] = float4(hintWay(lane, 0.5), gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table)));
+        gsHintWay[v * 64u + lane] = gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table));
         gsHintFine[v * 64u + lane] = gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table + 512u));
         if (lane == 0u) gsHintFines[v] = gsHint[v] == NO_HINT ? 0u : finesOf(gsHint[v]);
     }
@@ -540,7 +540,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         {
             [unroll] for (uint r = 0; r < 8u; r++)
             {
-                [unroll] for (uint b = 0; b < 8u; b++) { float4 v = gsHintWay[which * 64u + r * 8u + b]; rows[r] += v.w * hintFaces(v.xyz, s.n); }
+                [unroll] for (uint b = 0; b < 8u; b++) rows[r] += gsHintWay[which * 64u + r * 8u + b] * hintFaces(hintWay(r * 8u + b, 0.5), s.n);
                 all_ += rows[r];
             }
             if (all_ > 1e-12 && isfinite(all_)) { hinted = gsHint[which] << 18 | asuint(all_) >> 13; all_ = hintTotal(hinted); }
@@ -586,8 +586,8 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     float its = 0.0, worth_ = 0.0;
                     [loop] for (end = b + 8u; b < end; b++)
                     {
-                        float4 v = gsHintWay[which * 64u + b];
-                        its = v.w * hintFaces(v.xyz, s.n); worth_ = v.w;
+                        worth_ = gsHintWay[which * 64u + b];
+                        its = worth_ * hintFaces(hintWay(b, 0.5), s.n);
                         if (left < its || b + 1u == end) break;
                         left -= its;
                     }
