@@ -511,9 +511,10 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 {
     uint what, level;
     float foot = (FIRST(b) && spread < 0.1 ? 0.0015 : 0.004) + (FIRST(b) ? spread : gFine < 0.1 ? gFine : 0.15) * h.t, size = cellSize(length(h.position), level);
-    gAsks = FIRST(b) && GLOSSY && !gCoarse && spread < 0.3;
+    gAsks = GLOSSY;
     float3 a = albedo(h, foot, what), came = through, even = 0.0, more = 1.0;
-    gGloss.on = gAsks && gFinished;
+    bool shines_ = gAsks && gFinished, dimmed = false;
+    gGloss.on = shines_ && FIRST(b) && !gCoarse && spread < 0.3;
     gAsks = false;
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
@@ -550,6 +551,17 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
         even = glossWhole(gGloss.f0, sqrt(glossAlpha(spread)), saturate(-dot(h.normal, d)), more);
         a *= (1.0 - finish.x) * (1.0 - max(even.x, max(even.y, even.z)));
     }
+    // Every other place sends that on with its colour, as much of it as goes all around: matte, a brown room gave back a twentieth less of its light at each step,
+    // and more of its blue, for what mirrors has no colour. (Not leaves, which the sun comes through. A pane that throws the sun mirrors the rest alone: "thrownOn"
+    // has the sun.)
+    else if (shines_ && !painted_ && !(gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r))
+    {
+        float metal = saturate(finish.x), rough = clamp(finish.y, 0.06, 1.0);
+        even = glossWhole(glossOf(a, metal), rough, saturate(-dot(h.normal, d)), more);
+        a *= (1.0 - metal) * (1.0 - max(even.x, max(even.y, even.z)));
+        dimmed = rough < MIRROR_ROUGH && mirrorLike(h);
+        if (!dimmed) a += even;
+    }
     through *= painted_ ? a * (1.0 - saturate(finish.x)) : a;
     if (painted_) light += came * varnish(h, d, a, finish);
     if (!all_) return false;
@@ -557,7 +569,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     if (l.known && b + 1u < BOUNCES && asTheDay(l.all)) return false;
     // (Beside a lamp it is far brighter than usual.)
     [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
-    if (l.known) light += through * INV_PI * l.all;
+    if (l.known) light += through * INV_PI * l.all + (dimmed ? came * even * INV_PI * l.rest : 0.0);
     TOLD(through * INV_PI * l.all, 2u, h, l)
     [branch] if (l.known && gGloss.on)
     {
