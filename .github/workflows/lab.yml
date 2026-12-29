@@ -1,0 +1,24 @@
+name: Lab
+on: { push: { branches: ['paths-lab-121'] } }
+permissions: { contents: read }
+jobs:
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { CARGO_TARGET_DIR: '${{ github.workspace }}\target' }
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init --quiet .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+      - working-directory: native
+        run: |
+          cargo test --profile quick --locked -p hustler-pc --lib --target x86_64-pc-windows-msvc --no-run 2>&1 | grep -v "Compiling\|Downloaded" | tail -5
+          t=$(ls -t "$(cygpath -u "$CARGO_TARGET_DIR")"/x86_64-pc-windows-msvc/quick/deps/hustler_pc-*.exe | head -1)
+          cd crates/hustler-pc; code=0
+          for f in render::sparks; do echo "== $f"; timeout 300 "$t" --nocapture --test-threads=1 $f 2>&1 | grep "result\|panick\|FAILED"; [ ${PIPESTATUS[0]} = 0 ] || { echo "FAILED $f"; code=1; }; done
+          exit $code

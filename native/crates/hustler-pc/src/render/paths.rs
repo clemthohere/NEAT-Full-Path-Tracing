@@ -340,6 +340,13 @@ const ORDER_CELLS_WAYS: u32 = 128;
 
 /// The picture that the denoiser is given has the grain of ground in it, and nothing goes back into what it makes.
 const ORDER_NO_SPARKS: u32 = 1024;
+/// What Ray Reconstruction loses of light that comes by formula stays lost.
+const ORDER_LOST: u32 = 2048;
+
+/// Whether that comes back with the grain (`shaders/sparks.hlsl`).
+pub(super) fn sparks_whole() -> bool {
+    !ordered(ORDER_LOST)
+}
 
 pub(super) fn ordered(so: u32) -> bool {
     ORDERED.load(Relaxed) & so != 0
