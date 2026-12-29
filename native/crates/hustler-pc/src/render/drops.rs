@@ -537,10 +537,17 @@ mod tests {
         }
     }
 
+    /// Windows' software device fell (d3d10warp.dll, on a thread of its own) when two devices had the same new programs of ours at once.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// On the card: the drops are taken out of the picture and fall as lines into the larger one, also from under a glow; where they can not be had apart a drop's
     /// motion is there for its own pixel; one behind a pane is none, and nothing of them is left for the next picture.
     #[test]
     fn drops_fall_into_the_finished_picture() {
+        let _one = one_at_a_time();
         let Some(gpu) = Gpu::get() else { return };
         const SIZE: [u32; 2] = [64, 16];
         let (device, whole) = (&gpu.device, SIZE.map(|n| 2 * n));
@@ -655,6 +662,7 @@ mod tests {
     /// bounded, and its streak is smooth.
     #[test]
     fn a_streak_lies_as_the_drop_falls_through_the_world() {
+        let _one = one_at_a_time();
         let Some(gpu) = Gpu::get() else { return };
         const SIZE: [u32; 2] = [256, 128];
         const FAR: f32 = 5000.0;
