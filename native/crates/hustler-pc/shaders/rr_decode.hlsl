@@ -569,13 +569,16 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
         {
             // On vehicles the water is beside the thing itself. Whichever mirrors more is the one that is seen, and how far away what it mirrors is they say.
             float3 wet = oct_bits(film);
-            float left = float((film >> 24) & 63u) / 63.0 * float(over.x & 127u) / 127.0;
-            float3 sheen = environment_brdf((float3)0.02, left * left, dot(wet, -ray));
+            float dry = float((film >> 24) & 63u) / 63.0;
+            float wet_w = sqrt(saturate(1.0 - dry));
+            float left = dry * float(over.x & 127u) / 127.0;
+            float seen = left <= 0.02 ? left : saturate((left + 0.1) / 1.1);
+            float3 sheen = environment_brdf((float3)0.02, seen * seen, dot(wet, -ray)) * wet_w;
             specular = specular * (1.0 - sheen) + sheen;
-            if ((film >> 30) == 2u && left < rough)
+            if ((film >> 30) == 2u && left < rough && wet_w > 0.5)
             {
                 normal = wet;
-                rough = left;
+                rough = seen;
             }
         }
         else if (velvet && film == 0u)
@@ -586,9 +589,27 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
             specular = specular * (1.0 - max(sheen.r, max(sheen.g, sheen.b))) + sheen * raise;
             rough = max(rough, second);
         }
+        else if (film == 1u)
+        {
+            // Wet clothing, skin and asphalt: weight the water film by actual wetness (matching film_mirrors).
+            float3 coat = oct_bits(over.x >> 8);
+            float wet_w = second <= 0.02 ? 1.0 : sqrt(saturate(1.0 - second / max(rough, 1e-3)));
+            float seen = second <= 0.02 ? second : saturate((second + 0.1) / 1.1);
+            float3 sheen = environment_brdf((float3)0.02, seen * seen, dot(coat, -ray)) * wet_w;
+            specular = specular * (1.0 - sheen) + sheen;
+            if (second < rough && wet_w > 0.5)
+            {
+                normal = coat;
+                rough = seen;
+            }
+            else if (second < rough)
+            {
+                rough = lerp(rough, seen, wet_w);
+            }
+        }
         else
         {
-            // Car paint and wet things: what mirrors is the varnish or the water on them, smoother than
+            // Car paint and varnish: what mirrors is the varnish or the water on them, smoother than
             // the surface the normals' picture is of.
             float3 coat = oct_bits(over.x >> 8);
             float3 sheen = environment_brdf((float3)(film != 0u ? 0.02 : 0.04), second * second, dot(coat, -ray));

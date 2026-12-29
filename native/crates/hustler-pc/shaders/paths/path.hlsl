@@ -1400,8 +1400,9 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // faces and throats mirror was gone by it, though the rays had met the
         // chin and the collar themselves. What lies deeper than FOLD_DEEP, a
         // nostril, an ear, hair under hair, keeps shade: rays start outside of it.
-        float dull = max(smoothstep(0.2, 0.55, m.rough), 0.75 * crevice);
-        float left = s.person ? min(shade / FOLD_DEEP, 1.0) : lerp(1.0, shade, dull);
+        float dull = max(smoothstep(0.2, 0.55, m.rough), m.rough >= 0.15 ? 0.75 * crevice : 0.0);
+        float left = s.person ? (o.apart ? min(min(shade / FOLD_DEEP, 1.0), lerp(1.0, shade, dull)) : min(shade / FOLD_DEEP, 1.0))
+                              : lerp(1.0, shade, max(smoothstep(0.2, 0.55, m.rough), 0.75 * crevice));
         float over = 1.0;
         float3 third = 0.0; // the layer on top
         if (o.coat)

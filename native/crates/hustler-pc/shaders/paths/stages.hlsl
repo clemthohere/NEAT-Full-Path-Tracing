@@ -101,7 +101,7 @@ Start startOfRay(uint2 ray)
         float rough = o.kind == 3u ? topRough(g, film) : (personTop || (film && outer.person)) ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
             : coat ? float(g.z & 127u) / 127.0 : own;
         o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
-        if (o.kind == 1u && outer.person && !film && rough >= 0.15)
+        if (o.kind == 1u && outer.person && rough >= 0.15)
             o.begin = lerp(0.03, 0.005, smoothstep(0.15, 0.35, rough));
     }
     return o;
@@ -1036,11 +1036,22 @@ bool fromThem(uint at, out float3 light)
 }
 bool closeHere(uint i, uint2 ray)
 {
-    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || ((ray.x >> 23) & 3u)) return false;
+    uint kind = (ray.x >> 23) & 3u;
+    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || kind > 1u) return false;
     uint index = ray.x & 0x7fffffu, stuff = world.Load(stuffAt(index)), at;
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     if (!isClose(outer, stuff)) return false;
+    if (kind == 1u)
+    {
+        uint4 g = world.Load4(OFF_FG + index * 16u);
+        uint film = filmBy(g, stuff, world.Load(OFF_DYE + index * 4u));
+        bool velvet = !isHair(stuff, gTick) && ((stuff >> 23) & 7u) == (gTick & 7u) && (stuff & STUFF_VELVET) != 0u && !film;
+        bool personTop = !isHair(stuff, gTick) && (g.w >> 31) != 0u && !velvet;
+        float own;
+        planeAt(index, own);
+        if (((personTop || film) ? topRough(g, 0u) : own) < 0.20) return false;
+    }
     axes();
     seedFor(ray, 0x5ee80000u);
     float far, met = asfloat(world.Load(hitAt(i)) & 0x7fffffffu);
@@ -3636,7 +3647,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     GroupMemoryBarrierWithGroupSync();
     // One pixel of four a frame tells where its light comes from.
     if (gTells) gsCameFrom[lane >> 2] = clamp(gFrom * (gCam.exposure / gLevel), -64.0, 64.0);
-    float crevice = known && !o.s.person && !o.s.hair ? 1.0 - smoothstep(0.12, 0.42, wide) : 0.0;
+    float crevice = known && !o.s.hair ? 1.0 - smoothstep(0.12, 0.42, wide) : 0.0;
     if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, shade_, top, sparked, signs2_, lamps2_, crevice);
     // How much of its light "even" may change: by what was found, and with it what came back for that.
     if (all(id.xy < gFull)) { world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_)); world.Store2(sparksAt(index), gSparks); }
