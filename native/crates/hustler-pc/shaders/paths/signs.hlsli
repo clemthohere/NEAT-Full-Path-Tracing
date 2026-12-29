@@ -149,6 +149,7 @@ uint spotOf(float3 p, float3 n, bool alone)
 // at one of them, by chance where they are alike, others in each frame. "settle" goes by the same as "aim" (OFF_NEARBY). Which ones these are is noise and never
 // light, as with all of this: a way counts by how likely it was to be taken by those that were there. ("tileShown" does so for mirrors.)
 #define TILE_EACH 8u
+#define TILE_LEANS 0.97 // the cosine of how far a pixel leans away from another of its tile and is asked for its lamps as well
 #define TILE_LEAN 0.3   // so much the pixels of a tile may lean to each other
 #define TILE_BEST 0.1   // how much it counts what a spot gave the best of the pixels there lately ("nearBest")
 #define TILE_SURE 3.0   // and so many times as much as at that one place all of them may give at others of the tile
