@@ -133,6 +133,40 @@ static Scene sceneOf(const string& name)
             s.lights.push_back({{9.0f, 3.0f, 4.2f}, {240, 170, 90}, .08f, 30});
         }
     }
+    else if (name == "bath" || name == "bathday" || name == "bathlamp")
+    {
+        // A bath without a window: its light comes through an open door from the bed room, where the sun falls in. A tub stands behind a curtain, so what is in there
+        // has light that came round two or three corners alone, a twentieth to a fiftieth of what the tiles by the door have. ("bathday": the door shows the window.)
+        V tile = {.72f, .7f, .66f}, cloth = {.62f, .56f, .48f}, tub = {.8f, .79f, .77f}; float t = .2f, w0 = name == "bathday" ? .1f : 1.6f, w1 = w0 + 1.7f;
+        s.boxes.push_back({{-t, -5.4f, -t}, {4.2f, 3 + t, 0}, {.42f, .4f, .37f}, .35f, .04f, 3});     // 0 floor
+        s.boxes.push_back({{-t, -5.4f, 2.4f}, {4.2f, 3 + t, 2.6f}, white, .9f, 0, 3});                  // 1 ceiling
+        s.boxes.push_back({{-t, 3, 0}, {4.2f, 3 + t, 2.4f}, tile, .25f, .04f, 3});                       // 2 the wall behind the tub
+        s.boxes.push_back({{-t, -5.4f, 0}, {0, 3, 2.4f}, tile, .3f, .04f, 3});                           // 3 the wall on the left
+        s.boxes.push_back({{2.6f, 0, 0}, {2.8f, 3, 2.4f}, tile, .3f, .04f, 3});                          // 4 the wall on the right
+        s.boxes.push_back({{1.0f, -t, 0}, {4.2f, 0, 2.4f}, white, .8f, 0, 3});                           // 5 the wall with the door
+        s.boxes.push_back({{0, -t, 0}, {.15f, 0, 2.4f}, white, .8f, 0, 3}); s.boxes.push_back({{.15f, -t, 2.05f}, {1.0f, 0, 2.4f}, white, .8f, 0, 3}); // 6 7
+        s.boxes.push_back({{0, 2.2f, 0}, {2.6f, 2.28f, .55f}, tub, .2f, .04f, 3});                       // 8 the tub's front with its rim
+        s.boxes.push_back({{0, 2.94f, 0}, {2.6f, 3, .55f}, tub, .2f, .04f, 3});                          // 9 its back
+        s.boxes.push_back({{0, 2.28f, 0}, {.06f, 2.94f, .55f}, tub, .2f, .04f, 3}); s.boxes.push_back({{2.5f, 2.28f, 0}, {2.6f, 2.94f, .55f}, tub, .2f, .04f, 3}); // 10 11
+        s.boxes.push_back({{.06f, 2.28f, 0}, {2.5f, 2.94f, .12f}, tub, .2f, .04f, 3});                    // 12 its floor
+        s.boxes.push_back({{.8f, 2.16f, .3f}, {2.58f, 2.18f, 2.05f}, cloth, .9f, 0, 3});                  // 13 the curtain
+        s.boxes.push_back({{0, 2.5f, .75f}, {.16f, 2.56f, .81f}, {.03f, .03f, .03f}, .15f, .9f, 3});      // 14 the spout
+        s.boxes.push_back({{2.05f, .5f, 0}, {2.6f, 1.2f, .8f}, white, .3f, .04f, 3});                    // 15 the basin
+        s.boxes.push_back({{4.0f, -5.4f, 0}, {4.2f, 0, 2.4f}, white, .8f, 0, 3});                        // 16 the bed room's right wall
+        s.boxes.push_back({{0, -5.4f, 0}, {w0, -5.2f, 2.4f}, white, .8f, 0, 3}); s.boxes.push_back({{w1, -5.4f, 0}, {4.0f, -5.2f, 2.4f}, white, .8f, 0, 3}); // 17 18
+        s.boxes.push_back({{w0, -5.4f, 0}, {w1, -5.2f, .9f}, white, .8f, 0, 3}); s.boxes.push_back({{w0, -5.4f, 2.1f}, {w1, -5.2f, 2.4f}, white, .8f, 0, 3}); // 19 20
+        s.boxes.push_back({{2.2f, -2.4f, 0}, {4.0f, -.5f, .55f}, red, .9f, 0, 3});                        // 21 the bed
+        s.boxes.push_back({{-60, -60, -.6f}, {60, 60, -.35f}, {.3f, .29f, .27f}, .8f, 0, 3});            // 22 ground
+        s.boxes.push_back({{-14, -26, -.35f}, {18, -18, 7}, {.55f, .42f, .33f}, .8f, 0, 3});              // 23 the house opposite
+        s.eye = {.32f, .12f, 1.62f}; s.look = {1.2f, 2.7f, .78f}; s.fov = 74;
+        s.sun = norm({.18f, -.72f, .6f}); s.sunny = {9, 8.2f, 7}; s.high = {.35f, .55f, 1.0f}; s.low = {.8f, .85f, .95f}; s.exposure = 6;
+        if (name == "bathlamp")
+        {
+            // By night, with a lamp over the basin.
+            s.sunny = {0, 0, 0}; s.high = {.002f, .003f, .006f}; s.low = {.006f, .005f, .006f}; s.exposure = 3;
+            s.lights.push_back({{2.3f, .85f, 2.0f}, {40, 30, 20}, .05f, 12});
+        }
+    }
     else if (name == "neon")
     {
         // A wet street at night, half a kilometre of it: a thin neon frame high on a tower far away, signals, and small signs on both sides that all want ways.
@@ -582,10 +616,23 @@ int main(int argc, char** argv)
         f = fopen((out + "/" + name + ".bin").c_str(), "wb"); fwrite(p.data(), 12, p.size(), f); fclose(f);
     };
     // The last picture, for mirrors and light: as clean as if a denoiser had made it (a running mean), or as it is.
-    vector<V> cleanLit, cleanGleam; bool flying = false;
+    vector<V> cleanLit, cleanGleam, logLit, logGleam; bool flying = false;
+    // ("picture=logs": the mean of logarithms, of 3 x 3 pixels of the same thing and over the frames, which is about what Ray Reconstruction leaves of light that few find.)
+    auto byLogs = [&](const vector<V>& from, vector<V>& had, vector<V>& to) {
+        double usual = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { usual += lum(from[i]); n++; } const float least = float(usual / std::max(n, 1u)) * .002f + 1e-9f;
+        const bool first = had.empty() || flying; if (first) had.assign(N, V{0, 0, 0}); to.resize(N);
+        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; V a = {0, 0, 0}; float m = 0;
+            for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (what[o] != what[i]) continue; a = a + from[o]; m++; }
+            a = a * (1 / std::max(m, 1.f)); V l = {logf(a.x + least), logf(a.y + least), logf(a.z + least)};
+            had[i] = first ? l : had[i] + (l - had[i]) * .12f; to[i] = {std::max(expf(had[i].x) - least, 0.f), std::max(expf(had[i].y) - least, 0.f), std::max(expf(had[i].z) - least, 0.f)};
+        }
+    };
     auto showed = [&](u32 tick, const vector<V>& lit, const vector<V>& gleam) {
         if (cleanLit.empty() || flying || keys["picture"] == "raw") { cleanLit = lit; cleanGleam = gleam; }
         for (u32 i = 0; i < N; i++) { cleanLit[i] = cleanLit[i] + (lit[i] - cleanLit[i]) * .12f; cleanGleam[i] = cleanGleam[i] + (gleam[i] - cleanGleam[i]) * .12f; }
+        if (keys["picture"] == "logs") { byLogs(lit, logLit, cleanLit); byLogs(gleam, logGleam, cleanGleam); }
         vector<V> p = pictureOf(cleanLit, cleanGleam); vector<u32> v(N * 2);
         for (u32 i = 0; i < N; i++) { bool matte = what[i] >= 0 && s.boxes[what[i]].rough > .5f; v[i * 2] = pack9(p[i]); v[i * 2 + 1] = (bits(deep[i]) & ~1u) | (matte ? 1u : 0u); }
         V x = right * tanx, y = up * tany;
@@ -745,7 +792,7 @@ int main(int argc, char** argv)
     };
     doing = "light";
     // Ours.
-    vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
+    vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; vector<double> byLog(N, 0); double leastSum = 0; u32 inBlock = 0, manyBlocks = 0;
     u32 warm = num("warm"), frames = num("frames"); double answered = 0, asked = 0, went = 0, heavy = 0, cellsLit = 0, cellsAsked = 0; t0 = GetTickCount64(); u32 bad = 0;
     // The camera comes from somewhere and stops at the scene's own place in frame "flies". What it sees in the first frames there against the mean of the last ones, when
     // all is settled, by tiles of 8 x 8: patches and light that lags behind, which a denoiser leaves, and no lone dots, which it does not.
@@ -789,6 +836,16 @@ int main(int argc, char** argv)
             if (!before.empty()) { double d = l - lum(before[i]); step2[i] += d * d; }
         }
         before = lit;
+        // (What is left of the light to who takes the mean of logarithms of 3 x 3 pixels: "logs" in the table. Ray Reconstruction does about that where few ways find much.)
+        {
+            double usual = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { usual += lum(lit[i]); n++; } const double least = usual / std::max(n, 1u) * .002 + 1e-9; leastSum += least;
+            for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+            {
+                u32 i = y * W + x, m = 0; double a = 0; if (what[i] < 0) continue;
+                for (int j = -1; j <= 1; j++) for (int q = -1; q <= 1; q++) { int c = int(x) + q, r = int(y) + j; if (c < 0 || r < 0 || c >= int(W) || r >= int(H) || what[u32(r) * W + u32(c)] != what[i]) continue; a += lum(lit[u32(r) * W + u32(c)]); m++; }
+                byLog[i] += log(a / m + least);
+            }
+        }
         // (What a denoiser with a memory of some frames has left of the noise: how far the means of eight frames stray.)
         for (u32 i = 0; i < N; i++) block[i] += lum(lit[i]);
         if (++inBlock == 8) { inBlock = 0; manyBlocks++; for (u32 i = 0; i < N; i++) { double b = block[i] / 8; blocks[i] += b * b; block[i] = 0; } }
@@ -851,16 +908,16 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
 
     // How they compare: all of it, each thing, each part of 8 x 6.
     auto told = [&](const char* name, std::function<bool(u32)> of) {
-        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0, slow = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
+        double a = 0, b = 0, ga = 0, gb = 0, dim = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0, slow = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
         for (u32 i = 0; i < N; i++)
         {
             if (what[i] < 0 || !of(i)) continue;
-            double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i];
+            double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i]; dim += std::max(exp(byLog[i] / frames) - leastSum / frames, 0.0);
             var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t); { double all1 = t + lum(sunny[i]) * s.exposure; shows += std::max(sq[i] / frames - m * m, 0.0) / std::max(all1 * all1, 1e-12); slow += std::max(blocks[i] / std::max(manyBlocks, 1u) - m * m, 0.0) / std::max(all1 * all1, 1e-12); }
         }
         if (!n) return;
-        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
-               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
+        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f logs %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
+               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), dim / std::max(b, 1e-9), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
     };
     for (u32 c = 0; c < 48; c++) { if (c % 8 == 0) printf("mirror in parts:"); if (partTrue[c] > 0) printf(" %.2f (%.3f)", partOurs[c] / partTrue[c], partTrue[c] * 48 / N); else printf("  --         "); if (c % 8 == 7) printf("\n"); }
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
