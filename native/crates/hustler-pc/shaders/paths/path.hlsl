@@ -1415,7 +1415,7 @@ void weighLevel()
 
 // ---------------------------------------------------------------------- skin
 // The light on people that came from around, not from the lamps, evened over
-// the few centimetres that skin and cloth would spread it anyway: a lone ray
+// a centimetre or two, as skin and cloth would spread it anyway: a lone ray
 // that found something bright is no dot on a face. How much of it gets into each
 // fold and between the locks of hair is not evened: hair was one smooth patch then.
 // The title's measure of narrow places says how the light lies between folds and between strands: each pixel gets its part by it, and all of them together what their rays found,
@@ -1426,6 +1426,7 @@ void weighLevel()
 // But light leans: what faces it has more, and that is the relief of skin and cloth in the shade, which goes with what is evened. So each place says as well by how much
 // ("settle"), that is evened as the light is, and each pixel has as much more or less as its own fine normal leans away from the others'. (The first two terms of the light around,
 // as in "An Efficient Representation for Irradiance Environment Maps", Ramamoorthi and Hanrahan 2001.) No light comes or goes by it: over all looks it is 0 on the mean.
+#define SKIN_WIDE 0.015 // metres, and at most 12 pixels. (Twice as wide, the glow of sunlit skin on the shade beside it was spread thin, and more of the looks met what faces another way.)
 #define FOLD_LEAST 0.05
 #define FOLD_BOUND 0.5
 bool ofHair(float4 light) { return light.w > 2.5; }
@@ -1444,7 +1445,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     uint2 g = world.Load2(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     float3 n = unpackNormal(g.y), p = viewRay(id.xy) * z;
-    float wide = clamp(0.03 * float(gFull.y) / max(2.0 * z * length(gCam.y), 1e-3), 2.0, 12.0);
+    float wide = clamp(SKIN_WIDE * float(gFull.y) / max(2.0 * z * length(gCam.y), 1e-3), 2.0, 12.0);
     float turn = 6.28318530718 * float(hash32(index ^ hash32(gTick)) >> 8) / 16777216.0;
     bool hair = ofHair(own);
     float fold = foldOf(own), near = 1.0, looks = 1.0; // "near": the neighbours by their distance alone, "looks": and those that met hair
