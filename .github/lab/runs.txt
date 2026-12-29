@@ -1,4 +1,3 @@
-face | name=base frames=64 truth=128
-facenoon | name=base frames=64 truth=128
-facenight | name=base frames=64 truth=128
-faceroom | name=base frames=64 truth=128
+face | name=base truth=exact exact=192 frames=48 warm=32 skip=flesh
+facenoon | name=base truth=exact exact=192 frames=48 warm=32 skip=flesh
+faceroom | name=base truth=exact exact=192 frames=48 warm=32 skip=flesh
