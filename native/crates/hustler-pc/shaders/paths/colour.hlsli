@@ -449,7 +449,8 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         uint marks = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 60u) & 0x7ffffffu;
         if (marks == 0u) marks = facts.Load(OFF_WORN + 28u) & 0x7ffffffu;
         uint2 rows = noted(OFF_WORN + 40u);
-        uint2 where_ = bytesOf(marks, IS_LIST);
+        // (All ones: it has none. Asked for as a list, that was told to the log as a picture that is none, with an atomic addition for every ray to a car.)
+        uint2 where_ = marks < NOTHING ? bytesOf(marks, IS_LIST) : uint2(NO_BYTES, 0u);
         if (rows.x != 0u && marks != 0u && where_.x != NO_BYTES)
         {
             ByteAddressBuffer m = ResourceDescriptorHeap[NonUniformResourceIndex(marks)];
