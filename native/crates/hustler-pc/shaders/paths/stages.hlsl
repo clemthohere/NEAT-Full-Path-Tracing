@@ -858,8 +858,6 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 #ifndef HEAVY
-// Whether the last picture shows what a mirror's ray met: its colour is known then, and
-// nothing is left to do for it.
 // What touches somebody is finer in the picture than in the rays' scene: lips, lids, the seam of a collar, a lock of hair on the brow. So the first CLOSE metres of a way
 // from people are looked for in the picture's own depth as well. Whichever of both finds something, it counts once: each way brings the light of one place. "at": the
 // pixel that shows it; "far": how far that is. ("axes" of this frame. What is seen has a front only: a way that goes in behind it, from beside, is the rays' to know.)
@@ -924,6 +922,8 @@ bool closeHere(uint i, uint2 ray)
     world.Store2(foundAt(i), packFound(light, far, unpackNormal(world.Load(OFF_FG + at * 16u + 4u))) | uint2(0u, OF_PICTURE));
     return true;
 }
+// Whether the last picture shows what a mirror's ray met: its colour is known then, and
+// nothing is left to do for it.
 // A way of light that ends at something matte that the picture shows is done as well: from there it looks as it does from the camera, with all the light that it
 // has, as fine as the picture and as clean ("remember_matte", rr_decode.hlsl). The light cache knows the same place by one number for a hand's breadth. Not what
 // glows, which has ways of its own, nor what is as bright as a lamp. The ways of the cache's own cells as well: what bounces twice and more is clean then too, and so

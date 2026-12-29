@@ -1422,6 +1422,7 @@ void weighLevel()
 // that found something bright is no dot on a face. How much of it gets into each
 // fold and between the locks of hair is not evened: hair was one smooth patch then.
 #define FOLD_LEAST 0.05
+#define FOLD_LOOKS 3u // the title's measure trembles by a tenth from frame to frame: the pixel's own fold goes by the nearest of these looks as well
 float foldOf(float4 light) { return max(light.w - 1.0, FOLD_LEAST); }
 float3 unfolded(float4 light) { return light.rgb / foldOf(light); }
 [RootSignature(RS)]
@@ -1441,7 +1442,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     float4 v[17];
     // (Each counts by its fold: the sum is all the light around over all the folds around, and none is lost or won by how those are.)
     v[0] = float4(unfolded(own), foldOf(own));
-    float mean = v[0].w * lum(v[0].rgb), total = v[0].w;
+    float mean = v[0].w * lum(v[0].rgb), total = v[0].w, fold = v[0].w, folds = 1.0;
     [loop] for (uint i = 1u; i < 17u; i++)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
@@ -1454,7 +1455,9 @@ void skin(uint3 id : SV_DispatchThreadID)
         if (c.w < 0.5 || !all(isfinite(c.rgb))) continue;
         float same = saturate(dot(n, unpackNormal(f.y)));
         same *= same; same *= same;
-        float w = same * foldOf(c) * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
+        float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z)), its = foldOf(c);
+        if (i <= FOLD_LOOKS) { fold += w * its; folds += w; }
+        w *= its;
         v[i] = float4(unfolded(c), w);
         mean += w * lum(v[i].rgb); total += w;
     }
@@ -1465,7 +1468,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     even /= total;
     float3 sum = 0;
     [loop] for (k = 0u; k < 17u; k++) sum += v[k].w * bounded(v[k].rgb, 4.0 * even);
-    world.Store(OFF_THRU + index * 4u, pack9(sum / total * foldOf(own) + unpack9(beside)));
+    world.Store(OFF_THRU + index * 4u, pack9(sum / total * (fold / folds) + unpack9(beside)));
 }
 
 // ---------------------------------------------------------------------- haze
