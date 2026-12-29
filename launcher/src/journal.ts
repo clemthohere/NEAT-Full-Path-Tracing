@@ -205,9 +205,15 @@ export function curveSvg(session: Session): string {
     return `<text class="curve-tick" x="${x}" y="${TALL - 5}" text-anchor="${anchor}">${part ? duration(Math.round(session.played * part)) : 'Start'}</text>`
   })
   return `
-    <svg class="curve" viewBox="0 0 ${WIDE} ${TALL}" role="img" aria-label="Frames a second over the session: ${session.fps.toFixed(0)} on average">
+    <svg class="curve" viewBox="0 0 ${WIDE} ${TALL}" role="img" aria-label="Average frame rate over session: ${session.fps.toFixed(0)} fps">
+      <defs>
+        <linearGradient id="journal-curve-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
       ${rows.join('')}${times.join('')}
-      <path class="curve-fill" d="${line}L${all.at(-1)!.x},${floor}L${all[0].x},${floor}Z"/>
+      <path class="curve-fill" d="${line}L${all.at(-1)!.x},${floor}L${all[0].x},${floor}Z" fill="url(#journal-curve-grad)"/>
       <path class="curve-line" d="${line}"/>
       <line class="curve-cross" x1="0" x2="0" y1="${TOP}" y2="${floor}" hidden/>
       <circle class="curve-dot" r="4.5" hidden/>
@@ -249,44 +255,44 @@ function tile(label: string, value: string, unit: string, below: string): string
 function against(now: number, before: number | undefined, unit: string, digits = 0): string {
   if (before === undefined) return ''
   const by = now - before
-  if (Math.abs(by) < 0.5 / 10 ** digits) return 'as before'
-  return `${by > 0 ? '+' : '−'}${Math.abs(by).toFixed(digits)} ${unit} since the one before`
+  if (Math.abs(by) < 0.5 / 10 ** digits) return 'unchanged'
+  return `${by > 0 ? '+' : '−'}${Math.abs(by).toFixed(digits)} ${unit} vs. previous`
 }
 
 function tiles(session: Session, before: Session | undefined): string {
-  if (!session.fps) return '<p class="journal-none">It ended before there was anything to measure.</p>'
+  if (!session.fps) return '<p class="journal-none">Session ended before frame timing could be recorded.</p>'
   const other = before?.fps && before.older === session.older ? before : undefined
   const each = shownEach(session)
   const memory = session.memory
   return `
     <div class="journal-tiles">
-      ${tile('Frame rate', session.fps.toFixed(0), 'fps', each > 1 ? `${(session.fps * each).toFixed(0)} shown with ${each}× frame generation` : against(session.fps, other?.fps, 'fps'))}
-      ${tile('1% lows', session.low.toFixed(0), 'fps', against(session.low, other?.low, 'fps'))}
-      ${tile('Longest frame', session.longest.toFixed(0), 'ms', session.longFrames === null ? '' : `${session.longFrames.toLocaleString()} ${session.longFrames === 1 ? 'frame' : 'frames'} over 1.5× the usual`)}
-      ${memory ? tile('Card memory', (memory[0] / 1024).toFixed(1), 'GiB', `of ${(memory[1] / 1024).toFixed(1)} at the most`) : ''}
-      ${session.card !== null ? tile('Card busy', String(Math.round(session.card * 100)), '%', session.card >= 0.9 ? 'the card is the limit' : 'the card has time left') : ''}
+      ${tile('Average FPS', session.fps.toFixed(0), 'fps', each > 1 ? `${(session.fps * each).toFixed(0)} fps output (${each}× FG)` : against(session.fps, other?.fps, 'fps'))}
+      ${tile('1% Lows', session.low.toFixed(0), 'fps', against(session.low, other?.low, 'fps'))}
+      ${tile('Worst Frame', session.longest.toFixed(0), 'ms', session.longFrames === null ? '' : `${session.longFrames.toLocaleString()} ${session.longFrames === 1 ? 'hitch' : 'hitches'} > 1.5× median`)}
+      ${memory ? tile('Peak VRAM', (memory[0] / 1024).toFixed(1), 'GiB', `of ${(memory[1] / 1024).toFixed(1)} GiB available`) : ''}
+      ${session.card !== null ? tile('GPU Load', String(Math.round(session.card * 100)), '%', session.card >= 0.9 ? 'GPU-bound' : 'GPU headroom available') : ''}
     </div>`
 }
 
 /** What changed since the session before, and what came of it. */
 function changes(session: Session, before: Session | undefined, host: JournalHost): string {
   if (!before) return ''
-  if (before.older !== session.older) return '<p class="journal-line">The session before was played with an older NEAT, so the two do not compare.</p>'
+  if (before.older !== session.older) return '<p class="journal-line">Previous session used the legacy compatibility layer, so timings are not directly comparable.</p>'
   const found = differences(before, session, host)
-  if (!found.length) return '<p class="journal-line">Same settings as the session before.</p>'
+  if (!found.length) return '<p class="journal-line">Same configuration as the previous session.</p>'
   let came = ''
   if (session.fps && before.fps) {
     const by = session.fps - before.fps
     const what = found.length === 1 ? 'With this change' : `With these ${found.length} changes`
     came =
       Math.abs(by) < before.fps * 0.03
-        ? `${what} it ran as fast as before.`
-        : `${what} the game drew ${Math.abs(by).toFixed(0)} frames a second ${by > 0 ? 'more' : 'less'} (${before.fps.toFixed(0)} → ${session.fps.toFixed(0)}). Other places and weather count too.`
+        ? `${what}, average frame rate stayed essentially unchanged.`
+        : `${what}, average frame rate shifted by ${by > 0 ? '+' : '−'}${Math.abs(by).toFixed(0)} fps (${before.fps.toFixed(0)} → ${session.fps.toFixed(0)} fps). Scene and weather also vary.`
   }
   const few = found.slice(0, 8)
   return `
     <div class="journal-changes">
-      <h3>Changed since the session before</h3>
+      <h3>Changed since last session</h3>
       <ul>${few.map(one => `<li><span>${host.esc(host.label(one.key))}</span> <b>${host.esc(one.from)} → ${host.esc(one.to)}</b></li>`).join('')}${found.length > few.length ? `<li>and ${found.length - few.length} more</li>` : ''}</ul>
       ${came ? `<p class="journal-line">${came}</p>` : ''}
     </div>`
