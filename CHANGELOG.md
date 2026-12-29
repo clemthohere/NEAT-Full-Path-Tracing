@@ -1,7 +1,9 @@
 # NEAT changelog
 
-## Version 16 (in the source, no download yet)
+## 0.16.0
 
+- **Path tracing is on by default**, on Normal, with DLSS on. Whoever chose Off or another level keeps it. The launcher has a table of what the levels do, and F10
+  says it too. Where path tracing cannot run, the game keeps its own light and F10 says why.
 - **Path tracing beside the exact light:** by day a street is within 1 % of the same picture computed for many seconds. Curtains with the day behind them have
   their colour, no line of light is left where a wall meets the ceiling, and dark bathroom corners are no longer too bright (now somewhat too dark).
 - **Wet roads at night:** signs, signals and street lamps stand in them as streaks as bright as they are, a signal that changes colour changes it there at once, and
@@ -13,7 +15,7 @@
   (11.2). All four drives, with path tracing and without, were as fast as with version 15 or faster.
 - **First starts:** the engine's watchdog knows when the graphics driver compiles, so a long first picture does not end the game, and work beside the drawing waits
   for its turn instead of going on without it.
-- **The launcher** takes next to no computing power while it is open.
+- **The launcher** has a new design, and takes next to no computing power while it is open.
 
 ## 0.15.0
 
