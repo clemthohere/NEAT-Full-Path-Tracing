@@ -8,7 +8,7 @@
 //  - Hair: a lamp behind it, and what comes from all around there, go on through each hair towards the eye. A head in the way stops them, and so does more
 //    hair: the rays' scene has a closed shell of it around the heads, for mirrors.
 // The sun on hair is the title's own, and it knows of the side that is turned away; so is the sun through skin that it calls thin itself.
-// It lies in OFF_THRU, where "settle" has nothing for people; "together" adds it to what comes from around, and "skin" takes the noise off.
+// It lies where "settle" has nothing for people ("otherAt"); "together" adds it to what comes from around, and "skin" takes the noise off.
 #include "stages.hlsl"
 
 #define SKIN_FAR 14.0  // an ear is less than a pixel from there on,
@@ -126,11 +126,11 @@ float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
     float3 lets = fleshLets(t + before * saturate(dot(s.back, s.g))) * (1.0 - smoothstep(0.6 * SKIN_FAR, SKIN_FAR, s.z));
     if (!(lets.r > 0.01)) return 0.0;
     float3 n = -s.g, p = s.p + n * t, from = p + n * 0.003, e = 0.0;
-    uint4 sun = world.Load4(48);
+    uint4 sun = facts.Load4(48);
     float3 way = asfloat(sun.xyz);
     float faces = dot(n, way);
     // (Its light through what the title calls thin is in the title's own already.)
-    if (sun.w && !theirs && faces > 0.0 && sunny(from, inSun(way))) e = asfloat(world.Load3(64)) * (faces * cloudAt(p + gCam.position - asfloat(world.Load3(80)))) * panes();
+    if (sun.w && !theirs && faces > 0.0 && sunny(from, inSun(way))) e = asfloat(facts.Load3(64)) * (faces * cloudAt(p + gCam.position - asfloat(facts.Load3(80)))) * panes();
     e += oneLamp(s, p, n, from, fit);
     float away;
     gClose = 0.01;
@@ -172,7 +172,7 @@ void flesh(uint3 id : SV_DispatchThreadID)
     Place o = place(id.xy, index, g, z);
     if (!isNear(o.s.p)) return;
     loadLamps();
-    axes(gCam);
+    axes();
     gSeed = hash32(index + 0x1f83d9abu) ^ hash32(gTick >> 10u);
     gDimension = 0u;
     float top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
@@ -180,6 +180,6 @@ void flesh(uint3 id : SV_DispatchThreadID)
     float3 light;
     if (hair) light = throughHair(o.s, fit, top);
     else light = throughSkin(o.s, outer.before, stuff, fit, top);
-    if (all(isfinite(light))) world.Store(OFF_THRU + index * 4u, pack9(bounded(light, 8.0 * top) * gCam.exposure));
+    if (all(isfinite(light))) world.Store(otherAt(index), pack9(bounded(light, 8.0 * top) * gCam.exposure));
     tellWrong();
 }
