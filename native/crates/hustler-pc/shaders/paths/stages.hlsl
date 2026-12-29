@@ -2790,8 +2790,6 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
 #define FLUX_FINDS 6.0 // and with that this many finds count for as much as what is expected
 #define FLUX_LONG 12.0 // and half of this frame's count for as much as so many frames before
 #define FLUX_LEAST 0.5 // how much wider a mirror blurs than the spot is, squared: one that shows what is on the sign, a puddle, finds that itself
-#define REST_BRIGHT 4e6 // one find of it is no brighter, against the picture's usual,
-#define REST_FINE 32.0  // and is counted in such parts
 #define REST_LONG 96.0  // what stands on no list is known for so many frames,
 #define REST_TURNS 1.0  // and for as much less as the eye goes on, in parts of how far away the ground is
 #define FLUX_SPREAD 0.3 // how much of the kernel that takes over the last frame's is one tile wider: the ways of the tiles around count too
