@@ -1,2 +1,4 @@
-# Somebody's head in four lights, one after the other on one computer (8 minutes). More of it: face.h and the keys at the top of lab.cpp.
-face | name=base frames=64 ; name=base frames=64 scene=facenoon ; name=base frames=64 scene=facenight ; name=base frames=64 scene=faceroom
+face | round=204 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 name=far-brown scene=face order=0 ; round=204 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 hair=.02,.018,.016 name=far-black scene=face order=0
+face | round=204 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 name=far-brown scene=facenight order=0 ; round=204 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 hair=.02,.018,.016 name=far-black scene=facenight order=0
+face | round=204 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 name=far-brown scene=faceroom order=0 ; round=114 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 name=side-brown scene=faceroom order=0
+face | round=204 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 name=far-brown scene=facenoon order=0 ; round=114 dist=2.5 fov=16 told=hair exact=1 frames=48 warm=16 name=side-brown scene=face order=0
