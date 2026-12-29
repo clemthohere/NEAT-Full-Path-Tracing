@@ -300,12 +300,35 @@ impl Recorder {
         // (The engine asked how big it gets, and was told more: `Rays::sizes_of`.)
         let some = second.of.at_most(MORE);
         let (needs, room) = (r.rays.sizes(&first.of.and(some.count), &[])[0], r.rays.at(near).map_or(0, |(room, _)| room));
-        if some.count < second.of.count || needs > room {
-            r.example(WHY, 4, || format!("{} and {} instances take {needs} bytes of {room}", first.of.count, second.of.count));
-            r.why(WHY);
+        if needs <= room {
+            if some.count < second.of.count {
+                r.example(WHY, 4, || format!("{} and {} instances take {needs} bytes of {room}", first.of.count, second.of.count));
+                r.why(WHY);
+            }
+            // (Of too many the last ones stay out, the same in every frame.)
+            return Some((near, some));
         }
+        let base = r.rays.sizes(&first.of, &[])[0];
+        let fit = if room >= base {
+            let (mut lo, mut hi) = (0, some.count);
+            while lo + 1 < hi {
+                let mid = lo + (hi - lo) / 2;
+                if r.rays.sizes(&first.of.and(mid), &[])[0] <= room {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            lo
+        } else {
+            0
+        };
+        r.example(WHY, 4, || {
+            format!("{} and {} instances take {needs} bytes of {room} (keeping {fit})", first.of.count, second.of.count)
+        });
+        r.why(WHY);
         // (Of too many the last ones stay out, the same in every frame.)
-        (needs <= room).then_some((near, some))
+        (fit > 0).then_some((near, second.of.at_most(fit)))
     }
 
     /// Keeps all that rays can hit for files beside the frame's list, if it is wanted ([`listing::rays`]).

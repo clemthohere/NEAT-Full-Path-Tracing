@@ -45,6 +45,7 @@ RWTexture2D<uint2> kept_at : register(u5);
 #define LOST_LONG 24.0 // over so many frames
 
 groupshared float4 gsGiven[64], gsMade[64];
+groupshared float3 gsMoved[64];
 groupshared float3 gsLost;
 groupshared uint gsAny;
 
@@ -128,28 +129,37 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
     float2 far = abs(at - (float2(from) + 0.5 - shift)) * ratio;
     uint2 v = in_ ? sparks[uint2(from)] : 0u;
     float4 light = in_ ? made[id.xy] : 0.0;
-    float3 its = given[uint2(from)].rgb;
+    float3 madeRgb = all(isfinite(light.rgb)) ? max(light.rgb, 0.0) : 0.0;
+    float3 itsRaw = given[uint2(from)].rgb;
+    float3 its = all(isfinite(itsRaw)) ? max(itsRaw, 0.0) : 0.0;
+    float itsSum = dot(its, 1.0), madeSum = dot(madeRgb, 1.0);
     // (Not on what stands before the ground: at its edge the light of the ground behind it was given in some frames.)
-    if (dot(its, 1.0) > 4.0 * dot(light.rgb, 1.0)) v = 0u;
+    bool blocked = itsSum > 4.0 * madeSum;
+    float edge = 1.0 - smoothstep(LOST_MOST, 4.0, itsSum / max(madeSum, 1e-9));
+    if (blocked) v = 0u;
     // Beside the ground's edge that spot is in some frames another thing's, and so far away then that it says nothing of this pixel: it keeps what it has.
     float2 moved = vectors.Load(int3(from, 0)) * scale * ratio;
     float speed = length(moved), near = max(1.0 - far.x, 0.0) * max(1.0 - far.y, 0.0);
-    uint keeps = v.y == 0u && near < 0.25 && speed < 0.02 && in_ && had_at[group.xy].x == tick - 1u ? had[id.xy] : 0u;
-    if (!(speed < 4096.0)) { moved = 1e6; speed = 4096.0; }
-    float known = v.y ? smoothstep(KNOWN_FROM, KNOWN_TO, dot(unpack9(v.y), 1.0) / max(dot(its, 1.0), 1e-9)) : 0.0;
-    gsGiven[lane] = float4(its * known, known); gsMade[lane] = float4(light.rgb * known, v.y ? 1.0 : 0.0);
+    uint keeps = !blocked && v.y == 0u && near < 0.25 && speed < 0.02 && in_ && had_at[group.xy].x == tick - 1u ? had[id.xy] : 0u;
+    bool validMoved = speed < 4096.0;
+    if (!validMoved) { moved = 1e6; speed = 4096.0; }
+    float known = v.y ? smoothstep(KNOWN_FROM, KNOWN_TO, dot(unpack9(v.y), 1.0) / max(itsSum, 1e-9)) * edge : 0.0;
+    gsGiven[lane] = float4(its * known, known); gsMade[lane] = float4(madeRgb * known, v.y ? 1.0 : 0.0);
+    gsMoved[lane] = v.y != 0u && validMoved ? float3(moved, 1.0) : float3(0.0, 0.0, 0.0);
     GroupMemoryBarrierWithGroupSync();
     if ((v.y | keeps) != 0u) InterlockedOr(gsAny, 1u);
     [branch] if (lane == 36u)
     {
         // (The one in the middle, for all.)
         float4 g = 0.0, m = 0.0;
-        [loop] for (uint i = 0u; i < 64u; i++) { g += gsGiven[i]; m += gsMade[i]; }
+        float3 movedSum = 0.0;
+        [loop] for (uint i = 0u; i < 64u; i++) { g += gsGiven[i]; m += gsMade[i]; movedSum += gsMoved[i]; }
         float most = max(m.x, max(m.y, m.z));
         // (Of a colour that there is next to nothing of it is as of all together.)
-        float3 now = most > 0.0 ? (m.rgb > 0.02 * most ? g.rgb / max(m.rgb, 1e-9) : dot(g.rgb, 1.0) / dot(m.rgb, 1.0)) : 1.0, was;
+        float3 now = most > 0.0 ? (m.rgb > 0.02 * most ? g.rgb / max(m.rgb, 1e-9) : dot(g.rgb, 1.0) / max(dot(m.rgb, 1.0), 1e-9)) : 1.0, was;
         now = all(now >= 0.0) ? 1.0 + (g.w / max(m.w, 1.0)) * (clamp(now, LOST_LEAST, LOST_MOST) - 1.0) : 1.0;
-        gsLost = whole_ > 0.0 ? (lost(float2(id.xy) + moved, was) ? lerp(was, now, 1.0 / LOST_LONG) : now) : 1.0;
+        float2 tileMoved = movedSum.z > 0.0 ? movedSum.xy / movedSum.z : moved;
+        gsLost = whole_ > 0.0 ? (lost(float2(group.xy * 8u) + 4.0 + tileMoved, was) ? lerp(was, now, 1.0 / LOST_LONG) : now) : 1.0;
     }
     GroupMemoryBarrierWithGroupSync();
     // (Where a tile has none nothing is written, not even that: the next frame sees that by when it was.)
@@ -159,11 +169,12 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
     if (!in_) return;
     float3 more = 1.0, was, shown = 1.0;
     if ((v.y | keeps) != 0u && whole_ > 0.0 && !lost(float2(id.xy) + 0.5 + moved, more)) more = gsLost;
+    more = lerp((float3)1.0, more, edge);
     light.rgb *= more;
     [branch] if (v.y == 0u)
     {
         kept[id.xy] = keeps;
-        if (keeps != 0u) made[id.xy] = float4(min(light.rgb * unpack9(keeps), 65000.0), light.a);
+        if (keeps != 0u) made[id.xy] = float4(min(light.rgb * lerp((float3)1.0, unpack9(keeps), edge), 65000.0), light.a);
         return;
     }
     float3 now = max(1.0 + min(unpack9(v.y) / max(light.rgb, 1e-9), SHARE_MOST) * (unpack9(v.x) - 1.0), 0.0);
@@ -185,5 +196,5 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
             if (there(int2(floor(float2(id.xy) + 0.5 + moved + way * (0.25 * float(k) - 0.375))), one)) { sum += one; many += 1.0; }
         if (many > 0.0) shown = lerp(sum / many, mean, 1.0 / sqrt(1.0 + FADES * speed));
     }
-    made[id.xy] = float4(min(light.rgb * shown, 65000.0), light.a);
+    made[id.xy] = float4(min(light.rgb * lerp((float3)1.0, shown, edge), 65000.0), light.a);
 }

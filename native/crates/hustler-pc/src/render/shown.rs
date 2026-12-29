@@ -4,8 +4,8 @@
 //! Reconstruction keeps the picture for them as it comes out of the light: one way for each pixel, which is mostly noise ([`super::rrdecode`], `remember`).
 //! This puts what Ray Reconstruction made of it in its place ([`keep`], `shaders/shown.hlsl`), so that a mirror shows a clean room and a way that ends in the
 //! picture brings its light and not one guess at it. Where the finished picture is the larger one, it is kept as large as it is besides, and mirrors are as
-//! sharp as that. Where Ray Reconstruction runs beside the next frame ([`super::overlap`]) it would come too late, and
-//! what the pass before has kept stays.
+//! sharp as that. Where Ray Reconstruction runs beside the next frame ([`super::overlap`]), [`super::dlss::evaluates`] also calls [`keep`] safely on `ALONE`
+//! because the next frame's path-tracing passes wait on `LAST`.
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
@@ -152,6 +152,7 @@ impl Pass {
             list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE { ptr: self.views.GetGPUDescriptorHandleForHeapStart().ptr + u64::from(nth) });
             list.SetComputeRootUnorderedAccessView(2, world);
             list.Dispatch(size[0].div_ceil(GROUP), size[1].div_ceil(GROUP), 1);
+            super::rrdecode::wait_for_blocks(list);
         }
         turn(list, &[srv_turn(made.as_raw(), false)]);
     }

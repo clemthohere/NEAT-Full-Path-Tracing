@@ -1772,6 +1772,12 @@ pub(super) fn evaluates(list: &ID3D12GraphicsCommandList7, input: &Inputs, Halfw
     turn(list, &turns);
     let done = evaluate_rr(list, ngx, input, rr_raw_route(), guides, &stuff, bound);
     turn(list, &turns.iter().rev().map(Turn::back).collect::<Vec<_>>());
+    if let Some(paths) = stuff.paths.as_ref().filter(|_| done.is_ok() && super::paths::clean()) {
+        // SAFETY: the texture's own pointer, which the recorder's list (or sharpening's texture) keeps alive; it is only lent.
+        if let Some(made) = unsafe { ID3D12Resource::from_raw_borrowed(&input.output) } {
+            super::shown::keep(list, made, paths, input.render);
+        }
+    }
     if done.is_ok() {
         sparks_back(list, input, Some(&stuff));
     }

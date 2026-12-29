@@ -43,10 +43,12 @@ float3 raiseWay(int2 q, int2 size, uint of)
 #endif
 float raised(int2 q, int2 size)
 {
-    uint2 own = RAISE.Load2(RAISE_FACE + uint(q.y * size.x + q.x) * 16u);
-    float z = asfloat(own.x), sun = 0.0, light = 0.0, many = 0.0;
+    uint qIdx = uint(q.y * size.x + q.x);
+    uint2 own = RAISE.Load2(RAISE_FACE + qIdx * 16u);
+    float z = asfloat(own.x), light = 0.0, many = 0.0;
     if (!(z > 0.0)) return 1.0;
     float3 n = raiseNormal(own.y), l = asfloat(RAISE.Load3(48)), lamps = raiseWay(q, size, 0u), rest = raiseWay(q, size, 1u);
+    float iso = 0.05;
     float sunny = 0.0, ours = 0.0;
     [loop] for (int y = -RAISE_REACH; y <= RAISE_REACH; y++) [loop] for (int x = -RAISE_REACH; x <= RAISE_REACH; x++)
     {
@@ -58,15 +60,17 @@ float raised(int2 q, int2 size)
         if (!(abs(asfloat(g.x) - z) < 0.02 * z) || dot(m, n) < 0.6) continue;
         // By the mean of what they get, not what their mean would: where a lamp
         // shines along a wall half of its plaster gets nothing at all.
-        sunny += max(dot(m, l), 0.0); ours += max(dot(m, lamps), 0.0) + max(dot(m, rest), 0.0); many += 1.0;
-        sun += float(RAISE.Load(RAISE_SUN + i * 4u) & 1u);
+        sunny += max(dot(m, l), 0.0); ours += max(dot(m, lamps), 0.0) + max(dot(m, rest), 0.0) + iso; many += 1.0;
         light += dot(raiseHalf3(RAISE.Load2(RAISE_LIGHT + i * 8u)), float3(0.2126, 0.7152, 0.0722));
     }
     if (many < 6.0) return 1.0;
-    sun *= asfloat(RAISE.Load(RAISE_FROM)) / many;
+    float had = float(RAISE.Load(RAISE_SUN + qIdx * 4u) & 255u) / 255.0;
+    float sun = had * had * asfloat(RAISE.Load(RAISE_FROM));
     // Of ours only the ways matter; how much there is, is measured right here.
-    float own_ = max(dot(n, lamps), 0.0) + max(dot(n, rest), 0.0);
+    float own_ = max(dot(n, lamps), 0.0) + max(dot(n, rest), 0.0) + iso;
     float here = sun * max(dot(n, l), 0.0) + light * (ours > 0.0 ? own_ / ours : 1.0 / many), around = (sun * sunny + light) / many;
-    if (!(around > 1e-9) || !isfinite(here / around)) return 1.0;
-    return pow(clamp(here / around, RAISE_LEAST, RAISE_MOST), RAISE_PART);
+    if (!(around > 1e-9)) return 1.0;
+    float ratio = here / around;
+    if (!isfinite(ratio)) return 1.0;
+    return pow(clamp(ratio, RAISE_LEAST, RAISE_MOST), RAISE_PART);
 }
