@@ -84,6 +84,8 @@ jobs:
             render::field::tests::no_address_of_structures render::kept::tests::a_copy_serves_until render::pipelines::tests::a_state_somebody_draws_with
             render::pipelines::tests::rectangles_are_whole render::pipelines::tests::the_software_device_refuses render::pipelines::tests::values_are_matched_as
             render::pipelines::tests::what_a_draw_wants_is_made_first)
+          for t in the_programs_compile drops_fall_into a_streak_lies; do timeout 200 ../../../out/hustler_pc-tests.exe --test-threads=1 --nocapture "render::drops::tests::$t" 2>&1 | tail -40 || true; done
+          exit 1
           timeout 600 ../../../out/hustler_pc-tests.exe --test-threads=4 $(printf ' --skip %s' "${card[@]}") > tests.txt 2>&1 || code=$?
           grep -E '^test .* FAILED|^test result|running for over|panicked' tests.txt || true
           exit ${code:-0}

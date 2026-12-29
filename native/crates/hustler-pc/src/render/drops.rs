@@ -681,20 +681,25 @@ mod tests {
             // SAFETY: plain numbers.
             gpu.write_buffer(&buffer, 0, unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), 4 * words.len()) });
             // SAFETY: an open list, live resources of these sizes.
+            eprintln!("at 1");
             gpu.run(|l| unsafe { l.CopyTextureRegion(&all(t), 0, 0, 0, &rows(format, size, 4 * words.len() as u32 / (size[0] * size[1])), None) });
         };
         // (Eight bytes a pixel.)
         let read = |t: &ID3D12Resource, size: [u32; 2]| {
             // SAFETY: as above.
+            eprintln!("at 2");
             gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(PICTURE, size, 8), 0, 0, 0, &all(t), None) });
             let row = (8 * size[0]).next_multiple_of(256) as usize;
             let bytes = gpu.read_buffer(&buffer, 0, row as u64 * u64::from(size[1]));
             let halves = |b: &[u8]| [0, 2, 4, 6].map(|n| half(u32::from(u16::from_le_bytes([b[n], b[n + 1]]))));
             bytes.chunks_exact(row).flat_map(|line| line[..8 * size[0] as usize].chunks_exact(8).map(halves)).collect::<Vec<[f32; 4]>>()
         };
+        eprintln!("at 3");
         let passes = Passes::new(device).unwrap();
         let grey = |light: f32| [f16(light) | f16(light) << 16, f16(light) | 0x3c00_0000];
+        eprintln!("at 4");
         fill(&scene, DXGI_FORMAT_R16G16_FLOAT, SIZE, vec![0; count]);
+        eprintln!("at 5");
         fill(&ours.before, PICTURE, SIZE, vec![grey(1.0); count].concat());
         // The title's camera at a place, looking north and 3 degrees down.
         let eye = |y: f32| {
@@ -739,10 +744,14 @@ mod tests {
                     }
                 }
             }
+            eprintln!("at 6");
             fill(&picture, PICTURE, SIZE, lit.concat());
             // (The wind is known from the picture before.)
             for _ in 0..4 {
+                eprintln!("at 7");
                 fill(&ours.left, DXGI_FORMAT_R32G32_UINT, SIZE, left.clone());
+                eprintln!("at 8");
+                eprintln!("run 9");
                 gpu.run(|l| {
                     let turned = uav_turn(ours.left.as_raw(), true);
                     turn(l, std::slice::from_ref(&turned));
@@ -754,8 +763,10 @@ mod tests {
                 });
                 assert_eq!(gpu.complaints(), Vec::<String>::new());
             }
+            eprintln!("at 10");
             let found = read(&ours.wind, [1, 1])[0];
             assert!((0..2).all(|a| (f64::from(found[a]) - wind[a]).abs() < 0.02) && (found[2] + 0.27).abs() < 0.03, "{step} {wind:?}: {found:?}");
+            eprintln!("at 11");
             let told = read(&ours.tiles, [tiles[0] * TILES, tiles[1]]);
             for (n, way) in ways.iter().enumerate() {
                 let [x, y, much, _] = told[n * TILES as usize].map(f64::from);
@@ -764,6 +775,7 @@ mod tests {
                 // (Where a drop comes nearly straight at the camera there is no way to speak of.)
                 assert!(much > 0.0 && (true_ < 3.0 || off < 2.0 && (long / true_ - 1.0).abs() < 0.05), "{step} {wind:?}, tile {n}: {x} {y} for {way:?}");
             }
+            eprintln!("at 12");
             assert!(read(&ours.fallen, SIZE)[..8].iter().all(|p| p[0] > 0.0), "a drop that fills its tile is one too");
         }
     }
