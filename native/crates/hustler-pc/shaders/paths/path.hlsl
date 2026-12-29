@@ -561,8 +561,8 @@ uint2 sheetKey(uint record, uint head) { uint k = hash32(recordWord(record, 52) 
 Sheet sheetOf(uint record)
 {
     uint head = recordWord(record, 0);
-&
     if (!gKnown && (head >> 22) == 157u) return sheetAs(0.5);
+    if ((head & 7u) != 0u) return noSheet(); // (people, vehicles, plants)
     uint2 key = sheetKey(record, head);
     uint2 both = world.Load2(key.x);
     uint v = both.x;
