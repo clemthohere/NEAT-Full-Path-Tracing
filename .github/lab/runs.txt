@@ -1,4 +1,4 @@
-face | name=base frames=64 truth=128
-facenoon | name=base frames=64 truth=128
-facenight | name=base frames=64 truth=128
-faceroom | name=base frames=64 truth=128
+face | name=noflesh skip=flesh frames=64 truth=128
+face | name=bald locks=0 frames=32 truth=0
+face | name=off off=through frames=32 truth=0
+facenight | name=noflesh skip=flesh frames=64 truth=128
