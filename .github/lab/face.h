@@ -233,8 +233,8 @@ static int partAt(int part, V p) // ("p": from the middle of the head)
 }
 // Where sunlit skin glows on skin beside it that lies in shade: the upper lip under the nose, under the lower lip, the socket of the eye on the side of the sun, beside the nose there; and all of the
 // face below the eyes, which has the sum of it. (Bits, for a place may be in more than one.)
-enum { UNDER_NOSE = 1, UNDER_LIP = 2, EYE = 4, BESIDE_NOSE = 8, LOWER = 16, GLOWS_OF = 5 };
-static const char* const GLOW_NAMES[] = {"under nose", "under lip", "eye", "nose side", "lower face"};
+enum { UNDER_NOSE = 1, UNDER_LIP = 2, EYE = 4, BESIDE_NOSE = 8, LOWER = 16, UNDER_CHIN = 32, GLOWS_OF = 6 };
+static const char* const GLOW_NAMES[] = {"under nose", "under lip", "eye", "nose side", "lower face", "under chin"};
 static int glowAt(int part, V p) // ("p": from the middle of the head)
 {
     if (partAt(part, p) != FACE && partAt(part, p) != CHEEK) return 0; int of = p.z < -.006f && p.z > -.095f ? LOWER : 0;
