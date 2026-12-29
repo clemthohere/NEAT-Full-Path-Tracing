@@ -96,9 +96,13 @@ Start startOfRay(uint2 ray)
     {
         bool coat = (g.w >> 31) != 0u && !outer.person;
         uint film = filmBy(g, stuff, other);
-        float rough = o.kind == 3u ? topRough(g, film) : film && outer.person ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
+        bool velvet = !isHair(stuff, gTick) && ((stuff >> 23) & 7u) == (gTick & 7u) && (stuff & STUFF_VELVET) != 0u && !film;
+        bool personTop = outer.person && !isHair(stuff, gTick) && (g.w >> 31) != 0u && !velvet;
+        float rough = o.kind == 3u ? topRough(g, film) : (personTop || (film && outer.person)) ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
             : coat ? float(g.z & 127u) / 127.0 : own;
         o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
+        if (o.kind == 1u && outer.person && !film && rough >= 0.15)
+            o.begin = lerp(0.03, 0.005, smoothstep(0.15, 0.35, rough));
     }
     return o;
 }
@@ -2148,13 +2152,13 @@ void look(uint3 id : SV_DispatchThreadID)
         {
             if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
             o = startBehind(p, facing_, under, deep, to); gn = -facing_;
-            shade = inShade(to - p, float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24);
+            shade = inShade(way, float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24);
         }
         to -= o;
         float span = max(length(to), 1e-4);
         float3 d = to / span;
         float far = max(span - gapOf(v & 255u, d), 0.01);
-        if (!(dot(d, gn) > 0.0)) its = v | LAMP_HIDDEN;
+        if (!(dot(shade ? way : d, gn) > 0.0)) its = v | LAMP_HIDDEN;
         else if (!shade)
         {
             // (Half the way at the most: what holds the lamp is no shade.)

@@ -301,12 +301,14 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         Sheet sheet = noSheet();
         if (leaf) sheet = sheetAs(leafThin()); else if (!gVarnish) sheet = sheetOf(h.record);
         float deep = CELL_OUT;
-        [branch] if (!leaf && sheet.through > 0.01)
+        [branch] if (!leaf && any(sheet.through > 0.01))
         {
             deep = behindThin(h.position, g, CELL_OUT, false);
             if (buried(h.position, -g, deep, 0.5, false)) sheet = noSheet();
         }
-        float front = sheet.front, passes = AROUND_THROUGH * sheet.through;
+        float front = sheet.front;
+        float3 passes = AROUND_THROUGH * sheet.through;
+        float p_pass = lum(passes);
         bool made = gFinished && !gVarnish && !leaf;
         light += through * glow(h, d);
         float3 even = 0.0;
@@ -336,15 +338,15 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             gCellAt = h.position; gCellN = g; gCellRound = h.normal; gCellWas = gRoundWas;
             Lit l = cellLight(gCellOf);
             told = l.known; before = light;
-            gWhy_ = told && !leaf && !(sheet.through > 0.01) && toldOf();
+            gWhy_ = told && !leaf && !any(sheet.through > 0.01) && toldOf();
             [branch] if (gWhy_) whyOf(h.position, g, through * INV_PI * m.dull, l, size);
             number = recordWord(h.record, 0) >> 22;
             if (told)
             {
-                saidRest = through * INV_PI * (m.dull * (leaf ? 1.0 + passes : 1.0) + (made ? even : m.shines ? m.f0 : 0.0)) * l.rest;
+                saidRest = through * INV_PI * (m.dull * (leaf ? 1.0 + passes : 1.0.xxx) + (made ? even : m.shines ? m.f0 : 0.0)) * l.rest;
                 gSaid = saidRest + through * INV_PI * m.dull * max(l.all - l.rest, 0.0) * front;
             }
-            [branch] if (told && !leaf && sheet.through > 0.01)
+            [branch] if (told && !leaf && any(sheet.through > 0.01))
             {
                 gOtherSide = true;
                 Lit o_ = cellLight(cellSeen(h.position + gCam.position, -g, size, level));
@@ -363,7 +365,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 l = inSun(asfloat(sun.xyz)), e = asfloat(facts.Load3(64)) * cloudAt(p + gCam.position - asfloat(facts.Load3(80)));
             float nl = dot(n, l);
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
-            else if (sheet.through > 0.01 && sunny(p - g * deep, l))
+            else if (any(sheet.through > 0.01) && sunny(p - g * deep, l))
                 light += through * e * panes() * (leaf ? a * float3(0.9, 1.0, 0.5) : m.dull) * (-nl * INV_PI * sheet.through * straightOn(sheet.ahead, dot(l, v)));
         }
         Made f_ = m;
@@ -371,7 +373,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         float3 thrown = through * f_.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS);
         if (b == 0u) gThrown = thrown;
         light += through * lampThere(f_, p, from, n, g, v) + thrown;
-        [branch] if (!leaf && sheet.through > 0.01)
+        [branch] if (!leaf && any(sheet.through > 0.01))
         {
             Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
             light += through * lampThere(o_, p, p - g * deep, -n, -g, v, true);
@@ -399,11 +401,11 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         else
         {
             // (What comes from around behind a leaf or a curtain goes through it.)
-            bool over = passes > 0.0 && rnd() * (1.0 + passes) < passes;
+            bool over = p_pass > 1e-4 && rnd() * (1.0 + p_pass) < p_pass;
             float side = over ? -1.0 : 1.0;
             d = cosineSample(n * side, rnd2());
             if (!(dot(d, n) * side > 0.0) || !(dot(d, g) * side > 0.0)) break;
-            through *= m.dull * ((1.0 + passes) / (1.0 - gloss));
+            through *= m.dull * ((1.0 + p_pass) / (1.0 - gloss)) * (over ? passes / max(p_pass, 1e-4) : 1.0.xxx);
             if (over) { from = p - g * deep; asked = false; }
         }
         // (No bound, no guess at what is left: what goes on stands for what does not.)
@@ -463,8 +465,8 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
         float span = max(length(to), 1e-4);
         to /= span;
         float far = max(span - gapOf(pick[t], to), 0.01);
-        bool shade = behind && inShade(from + to * span - s.p, rnd());
-        if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
+        bool shade = behind && inShade(way, rnd());
+        if (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
         if (s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
         if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
@@ -630,6 +632,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         under = gleam;
         gleam = o.velvet ? around + lit + coatSpots : (over + coatSpots) / whole(c.rough, c.nv);
     }
+    else if (o.velvet) gleam = around + lit;
     if (all(isfinite(light + gleam + under)))
     {
         // A running mean: what each frame adds is a small part of it, so nothing is lost in long sums, as it would be with these numbers of 24 bits.
