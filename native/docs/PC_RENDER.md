@@ -1283,7 +1283,11 @@ came from, and a cache of light by place.
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
   through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
   the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
-  are in no structure for rays: the engine's measure of narrow places still counts on people for that reason.
+  are in no structure for rays, but the colour that the engine gives hair is that of many strands and has the shade between them in it already (Chiang and others 2016). So the engine's
+  measure of narrow places takes no light off hair: hair in shade had 0.75 to 0.85 of what the reference says while it did (which has no strands either). It only says how the light lies between the strands of
+  some centimetres (`skin`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`FOLD_DEEP`). On skin and clothes it still
+  counts on the light, for the ways start 3 cm off them and miss the folds. What people mirror has it only where it is that deep, in nostrils and ears and under hair: faces and throats
+  showed 0.74 to 0.79 of what the reference says, and what stands beside them 0.93 to 0.97.
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
@@ -1714,9 +1718,9 @@ came from, and a cache of light by place.
   `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same. The marks of the
   card's clock say in one start which of them is the fastest.
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
-  `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
+  `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people's skin and clothes it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
   `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.
-  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people alone, for by it a wet door frame
+  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places is not used, for by it a wet door frame
   was near black beside a handrail.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
