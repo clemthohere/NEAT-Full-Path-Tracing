@@ -329,11 +329,13 @@ int main(int argc, char** argv)
         if (GetTickCount64() - b > 2000) printf("%s took %.1f s, %zu bytes kept\n", n, (GetTickCount64() - b) / 1000.0, blob ? blob->GetBufferSize() : 0);
     };
     auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + fileOf(n) + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
+    // ("flesh" in two halves, where patch.sh could make them: the software card falls over in the whole one. "whole=1" is that all the same.)
+    const bool halves = somebody && !keys.count("whole") && fileOf("flesh") == "flesh" && [&] { FILE* f = fopen((programs + "/flesh_hair.dxil").c_str(), "rb"); if (f) fclose(f); return f != nullptr; }();
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "skin"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "flesh_skin", "flesh_hair", "skin"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
-        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (there(programs, names[i])) program(names[i]); });
+        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (!(!strcmp(names[i], "flesh") ? halves : !strncmp(names[i], "flesh_", 6) && !halves) && there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
     }
     if (keys.count("only")) { printf("all programs %.1f s\n", (GetTickCount64() - t0) / 1000.0); ExitProcess(0); }
@@ -595,7 +597,7 @@ int main(int argc, char** argv)
         const bool early = !parted || keys.count("early"); // ("signs" before the glitter, as it was)
         if (tune & 64 && early) one("signs", SPOTS / 64, 1, 1);
         if (parted) one("glitterGive", gx, gy, 1);
-        if (tune >> 24 & 1 && goes("flesh")) one("flesh", gx, gy, 1);
+        if (tune >> 24 & 1 && halves && ("," + keys["skip"] + ",").find(",flesh,") == string::npos) { one("flesh_skin", gx, gy, 1); one("flesh_hair", gx, gy, 1); } else if (tune >> 24 & 1 && goes("flesh")) one("flesh", gx, gy, 1);
         one(apart ? "ways" : "choose", gx, gy, 1);
         if (tune & 64 && !early) one("signs", SPOTS / 64, 1, 1);
         if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
