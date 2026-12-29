@@ -10,3 +10,6 @@ for f in sorted(glob.glob(sys.argv[1] + '/*.ppm')):
     t = base64.b64encode(png).decode()
     print('PNG', os.path.basename(f)[:-4], len(t))
     for i in range(0, len(t), 4000): print('PNG:' + t[i:i + 4000])
+for f in sorted(glob.glob(sys.argv[1] + '/*.hair')): # (numbers of hair, "told=hair": deflated, in base 64)
+    t = base64.b64encode(zlib.compress(open(f, 'rb').read(), 9)).decode(); print('PNGH', os.path.basename(f)[:-5], len(t))
+    for i in range(0, len(t), 4000): print('PNGH:' + t[i:i + 4000])
