@@ -198,6 +198,8 @@ float cutFalls(Cut c, float3 n)
 // "cut": what was taken from the light of a pixel that faces "n", "lean" by which ways, each for as much as it had, "stays" how much of each was left, in parts of
 // it, the same way; "ways": of how many, those that led nowhere too, or it would be too much. (All pixels there together get what all of them lost, no more and
 // no less, whatever each one lost: the mean of the light is divided by the mean of how much falls on them.) "left": how bright what was left of it is.
+float cutMost() { return TRIES(8192u) ? 40000.0 : TRIES(2048u) ? 8000.0 : 2000.0; }
+float cutUnit_() { return 128000.0 / cutMost(); }
 void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float3 n, uint ways, uint dice)
 {
     uint at = OFF_HINT_CUT + hint * CUT_BYTES, old;
@@ -205,11 +207,12 @@ void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float
     float falls = cutFalls(c, n), as_ = gCam.exposure / gLevel, high = max(cut.x, max(cut.y, cut.z)) * as_;
     world.InterlockedAdd(at + 12u, ways, old);
     world.InterlockedAdd(at + 28u, uint(falls * float(ways) * 1024.0 + 0.5), old);
-    if (left > 0.0) world.InterlockedAdd(at + 80u, uint(min(left * as_, TRIES(8192u) ? 40000.0 : 2000.0) * (TRIES(8192u) ? 3.2 : 64.0) + float(dice >> 8) * 0x1p-24), old);
+    if (left > 0.0) world.InterlockedAdd(at + 80u, uint(min(left * as_, cutMost()) * cutUnit_() + float(dice >> 8) * 0x1p-24), old);
     if (!(high > 0.0) || !isfinite(high)) return;
-    as_ *= (TRIES(8192u) ? 3.2 : 64.0) * min((TRIES(8192u) ? 40000.0 : 2000.0) / high, 1.0);
-    uint3 v = uint3(cut * as_ + 0.5);
-    int3 w = int3(round(lean * as_));
+    as_ *= cutUnit_() * min(cutMost() / high, 1.0);
+    float luck = float(dice >> 8) * 0x1p-24;
+    uint3 v = uint3(cut * as_ + luck);
+    int3 w = int3(floor(lean * as_ + luck));
     if (v.x) world.InterlockedAdd(at, v.x, old);
     if (v.y) world.InterlockedAdd(at + 4u, v.y, old);
     if (v.z) world.InterlockedAdd(at + 8u, v.z, old);
@@ -217,7 +220,7 @@ void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float
     if (w.y) world.InterlockedAdd(at + 20u, uint(w.y), old);
     if (w.z) world.InterlockedAdd(at + 24u, uint(w.z), old);
     // (Of a way of which a third was left, what faces there a third as much would have had nothing cut.)
-    uint least = uint(stays * cutFaces(c, n) * as_ + 0.5);
+    uint least = uint(stays * cutFaces(c, n) * as_ + luck);
     if (least) world.InterlockedAdd(at + 64u, least, old);
 }
 // The mean of it, how much falls on the mean pixel, and how bright what was left is on the mean. (false: not known yet, and nothing is to be cut there)
@@ -341,7 +344,7 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         uint2 stayed = world.Load2(cutAt + 76u);
         float left = head.z >= HINT_NEW || !isfinite(asfloat(stayed.x)) ? 0.0 : asfloat(stayed.x);
         if (!all(isfinite(asfloat(kept.xyz))) || !all(isfinite(which)) || !isfinite(least)) { kept = 0u; which = 0.0; least = 0.0; }
-        float cutUnit = TRIES(8192u) ? 3.2 : 64.0;
+        float cutUnit = cutUnit_();
         float3 back = asfloat(kept.xyz), told = float3(cut.xyz) / cutUnit;
         which.xyz *= lum(back); least *= lum(back);
         float ways = float(cut.w), of_ = cutWays(kept.w);
