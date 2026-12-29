@@ -209,7 +209,7 @@ NEAT would not exist without these projects.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
-**The first two starts are slower.** On a new installation NEAT does not know the title's pipelines yet, so the first session compiles them as they appear: it stutters, path tracing can take some minutes to come on, and the first picture of the world can stand still for some minutes on a slower processor. That is the compiler at work, so let it finish. The next start compiles everything before play, more than 80,000 pipelines. Allow 10 to 15 minutes with 16 processor cores and more with fewer. It is needed again after a graphics driver update, and in part after a NEAT update. If you used NEAT v0.2.0 with the same cache folder, the list is already there.
+**The first two starts are slower.** On a new installation NEAT does not know the title's pipelines yet, so the first session compiles them as they appear: it stutters, path tracing can take some minutes to come on, and the first picture of the world stands still while they are made: 2 minutes 22 seconds with 16 processor cores, longer with fewer. That is the compiler at work, so let it finish. The next start compiles everything before play, more than 80,000 pipelines. Allow 10 to 15 minutes with 16 processor cores and more with fewer. It is needed again after a graphics driver update, and in part after a NEAT update. If you used NEAT v0.2.0 with the same cache folder, the list is already there.
 
 The programs are not signed, so Windows may warn you. GitHub builds them from the public source, and `SHA256SUMS.txt` lets you check the download.
 
@@ -231,7 +231,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.15.0`.
 
 ---
 
@@ -269,7 +269,7 @@ The package is `dist\neat-win64.zip`.
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
 - HDR has not been checked on an HDR display.
 
-Fixes for the bathroom, the ceiling line and the flickering signs are in the development branch for version 16.
+This list is for the download, version 15. In version 16, so far only as source on `hustler`, the ceiling line and the flickering letters are fixed, and dark bathroom corners are no longer too bright but somewhat too dark.
 
 ---
 
@@ -277,8 +277,9 @@ Fixes for the bathroom, the ceiling line and the flickering signs are in the dev
 
 | Branch | Contents |
 | --- | --- |
-| `hustler` | Version 15, this release |
-| `hustler-16` | Development of version 16 |
+| `hustler` | The current source: version 16, newer than the download |
+| `hustler-17` | Development of version 17 |
+| [`v0.15.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.15.0) (tag) | Version 15, the download |
 | `multithread` | The older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
 In depth: [Renderer](native/docs/PC_RENDER.md) · [Path tracing](native/docs/PC_RENDER.md#path-traced-light) · [System layer](native/docs/PC_SYSTEM.md) · [Native program](native/README.md)
