@@ -8,12 +8,14 @@
 //  - Hair: a lamp behind it, and what comes from all around there, go on through each hair towards the eye. A head in the way stops them, and so does more
 //    hair: the rays' scene has a closed shell of it around the heads, for mirrors.
 // The sun on hair is the title's own, and it knows of the side that is turned away; so is the sun through skin that it calls thin itself.
-// It lies where "settle" has nothing for people ("otherAt"); "together" adds it to what comes from around, and "skin" takes the noise off that of skin.
+// It lies where "settle" has nothing for people ("otherAt"); "together" adds it to what comes from around, and "skin" takes the noise off.
 #include "stages.hlsl"
 
 #define SKIN_FAR 14.0  // an ear is less than a pixel from there on,
 #define HAIR_FAR 40.0  // and nobody's body is known
-#define HAIR_TOP 0.08  // the bound on light through hair, in parts of that on a ray
+#define OF_PEOPLE 0x80u
+#define OF_SHELLS 0x01u
+#define HEAD_WIDE 0.35 // what is behind hair as near as this is whose hair it is
 
 // Skin, faces and eyes, by the title's materials: of what people have on them those whose picture is the colour itself ("person" of colour.hlsli).
 bool isSkin(uint record)
@@ -36,8 +38,61 @@ float outOf(float3 o, float3 d, float most, out uint record)
     record = BLOCKER(q);
     return q.CommittedRayT();
 }
+// How much hair there is on a way from "at" on, in metres: what lies in the shells.
+float hairOn(float3 o, float3 d, float at, float most)
+{
+    float since = at, deep = 0.0;
+    [loop] for (uint i = 0u; i < 4u && at < most; i++)
+    {
+        RayDesc r = { o, at, d, most };
+        QUERY(RAY_FLAG_FORCE_OPAQUE) q;
+        q.TraceRayInline(scene1, RAY_FLAG_NONE, OF_SHELLS, r);
+        q.Proceed();
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+        float t = q.CommittedRayT();
+        if (!q.CommittedTriangleFrontFace()) deep += t - since;
+        since = t;
+        at = t + 0.001;
+    }
+    return deep;
+}
+// The same for the way's beginning, by the picture itself. The shells are simpler than the hair that is drawn, and smaller here and there: a strand that stands outside of them had nothing
+// behind it, and a band of a head's whole outline was pale before all that is brighter than the hair. The picture knows each lock, and where this frame's strands let something else be
+// seen, the way is free there, as often as it should be. What is seen counts as a layer so and so deep; a pixel says nothing of what is behind its own strand. "till": so far the picture
+// knows, for a way may leave it. ("axes" of this frame.)
+#define HAIR_SEEN 0.04
+#define HAIR_LAYER 0.03
+#define HAIR_LOOKS 6u
+float hairSeen(uint own, float3 o, float3 d, float most, out float till)
+{
+    uint which[HAIR_LOOKS], i;
+    float far_[HAIR_LOOKS], long_[HAIR_LOOKS], from = 0.0, deep = 0.0, u = rnd();
+    float2 by = rnd2();
+    bool in_ = true;
+    till = 0.0;
+    // (Each for a longer piece than the one before, and up to a pixel beside the way. All are asked for at once.)
+    [unroll] for (i = 0u; i < HAIR_LOOKS; i++)
+    {
+        float k = float(i + 1u) / float(HAIR_LOOKS), to = k * k * min(most, HAIR_SEEN);
+        float3 p = o + d * lerp(from, to, u);
+        float c = dot(p, gZ);
+        float2 at = (float2(dot(p, gX), -dot(p, gY)) / max(c, 0.05) * 0.5 + 0.5) * float2(gFull) + by * 2.0 - 1.0;
+        in_ = and(and(in_, c > 0.05), and(all(at >= 0.0), all(at < float2(gFull))));
+        uint2 q = min(uint2(max(at, 0.0)), gFull - 1u);
+        which[i] = q.y * gFull.x + q.x; far_[i] = select(in_, c, 0.0); long_[i] = to - from;
+        till = select(in_, to, till);
+        from = to; u = frac(u + 0.61803399); by = frac(by + float2(0.75487767, 0.56984029));
+    }
+    [unroll] for (i = 0u; i < HAIR_LOOKS; i++)
+    {
+        float had = asfloat(world.Load(OFF_FG + which[i] * 16u)), under = far_[i] - had;
+        bool hair = isHair(world.Load(stuffAt(which[i])), gTick);
+        deep += select(and(and(hair, which[i] != own), and(had > 0.0, and(under > 0.0, under < HAIR_LAYER))), long_[i], 0.0);
+    }
+    return deep;
+}
 // One of the lamps around, by how much of it comes through; what it brings for all of them. For hair ("s.hair") through the threads and in their colour,
-// for skin what falls on "p", which faces "n". Not those the title keeps ("choose"), as for the front.
+// for skin what falls on "p", which faces "n"; "own" the pixel that hair is seen in. Not those the title keeps ("choose"), as for the front.
 float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
 {
     uint cell = gridAt(p), count = min(gFarN, 256u), pick = 0xffffffffu;
@@ -50,7 +105,6 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     }
     uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
     float2 spot = rnd2();
-    float3 once = hairOnce(s.dye);
     gClose = 1e-4;
     [loop] for (uint j = 0u; j < count; j++)
     {
@@ -60,7 +114,7 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
         if (i >= gCount || o.gleam < 0.0 || (o.clip & notFor(true))) continue;
         float3 l = normalize(o.at - p);
         float w = guess(o, p, s.hair ? l : n);
-        if (w > 0.0 && s.hair) w *= lum(hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, once, 0.3)) + 1e-3;
+        if (w > 0.0 && s.hair) w *= lum(hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, 0.3)) + 1e-3;
         if (!(w > 0.0)) continue;
         float stands = cell && j >= GRID_SURE ? many : 1.0;
         w *= stands;
@@ -81,11 +135,9 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
     float3 soft, sharp = inside(lamp, s, 2.0 * s.nv * s.n - s.back, l, soft);
     e *= soft * (for_ * total / its);
-    if (s.hair) e *= hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, once, saturate(lamp.size / max(dist, 0.05))) / max(faces, 0.2);
-    // (What the picture shows of the hair on the way says beforehand whether it is worth a ray.)
-    float till = 0.0, seen = 0.0;
-    float3 all_ = e;
-    [branch] if (s.hair && !OLD_HAIR && !SHELLS_ONLY) { seen = hairSeen(own, s.p, l, dist, till); e *= hairLeaves(once, seen); }
+    if (s.hair) e *= hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, saturate(lamp.size / max(dist, 0.05))) / max(faces, 0.2);
+    float till = 0.0;
+    [branch] if (s.hair && !SHELLS_ALONE) e *= hairLeaves(s.dye, hairSeen(own, s.p, l, dist, till));
     // Too little to be seen: now and then a ray for all the times there was none.
     float often = min(lum(e) * gCam.exposure / max(0.01 * gLevel, 1e-20), 1.0);
     if (often < 1.0 && rnd() >= often) return 0.0;
@@ -97,8 +149,9 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     bool gets = clearToLamp(from, to, max(span - gapOf(lamp, to), 0.01));
     gSkip = 0.0;
     if (!gets) return 0.0;
-    if (s.hair) e = all_ * hairLeaves(once, seen + (till < span ? hairOn(s.p, to, till, min(span, HEAD_WIDE)) : 0.0));
-    return e * (panes() / max(often, 1e-6));
+    e *= panes();
+    if (s.hair) e *= hairLeaves(s.dye, hairOn(s.p, to, till, min(span, HEAD_WIDE)));
+    return e / max(often, 1e-6);
 }
 float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
 {
@@ -122,23 +175,41 @@ float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
     float3 face, came = follow(from, cosineSample(n, rnd2()), 0.0, 0.12, away, face);
     return lets * (e * INV_PI + bounded(came, top));
 }
+// (Four ways are looked at, by what the hair that the picture shows leaves on each. One goes, chosen by that, and counts for all: Talbot and others 2005, "Importance Resampling for Global
+// Illumination". A look costs little and a ray much.)
+#define HAIR_WAYS 4u
 float3 throughHair(uint own, Pixel s, uint2 fit, float top)
 {
-    float3 light = oneLamp(own, s, s.p, s.n, s.from, fit), d, lets;
-    uint ways = TRIES(512u) ? 2u : 1u;
+    // The title gives all of it the hair's colour once more: that is taken out. And its matte light on hair stands for what goes to and fro between the
+    // threads: that sends the colour's share back, and only what is left can go straight through. White hair would give more than it gets else.
+    float3 left = (1.0 - s.dye) / s.dye;
+    float3 light = oneLamp(own, s, s.p, s.n, s.from, fit), d = 0.0, lets = 0.0;
+    float till = 0.0, all_ = 0.0, its = 0.0;
+    uint ways = SHELLS_ALONE ? 1u : HAIR_WAYS;
     [loop] for (uint i = 0u; i < ways; i++)
     {
-        // Mostly more hair is there, or the head.
-        [branch] if (!aheadThrough(own, s.p, s.from, s.back, s.runs, s.sure, s.rough, s.dye, d, lets)) continue;
-        float often = min(8.0 * lum(lets), 1.0);
-        if (rnd() >= often) continue;
-        float away;
-        float3 face;
-        gClose = 0.01;
-        light += bounded(follow(s.from, d, 0.0, 0.12, away, face), top) * (lets / (often * float(ways)));
+        float3 way = hairAhead(s.back, s.runs, s.sure, s.rough, float4(rnd2(), rnd2()));
+        Strand h = strand(way, s.back, s.runs);
+        float known = 0.0;
+        float3 one = hairLets(s.dye, h.d, h.azimuth);
+        [branch] if (!SHELLS_ALONE) one *= hairLeaves(s.dye, hairSeen(own, s.p, way, HEAD_WIDE, known));
+        float w = lum(one);
+        all_ += w;
+        if (rnd() * all_ < w) { d = way; lets = one; till = known; its = w; }
     }
-    // (Nothing evens it: bounded as it is seen, for by the hair's colour it is many times that.)
-    return bounded(light * (hairGoes(s.dye, hairOnce(s.dye)) * s.dye), HAIR_TOP * top) / s.dye;
+    all_ /= float(ways);
+    // Mostly more hair is there, and then few of the rays have to go.
+    float often = min(8.0 * all_, 1.0);
+    if (often < 0.02 || !(its > 0.0) || rnd() >= often) return light * left;
+    // Or the head. (What is on it has its light from the front, through all the hair before it.)
+    if (block(1u, OF_PEOPLE, s.from, d, 0.0, HEAD_WIDE) >= 0.0) return light * left;
+    lets *= hairLeaves(s.dye, hairOn(s.p, d, till, HEAD_WIDE)) * (all_ / (its * often));
+    often = min(8.0 * lum(lets), 1.0);
+    if (often < 0.02 || rnd() >= often) return light * left;
+    float away;
+    float3 face;
+    gClose = 0.01;
+    return (light + bounded(follow(s.from, d, 0.0, 0.12, away, face), top) * (lets / often)) * left;
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -166,6 +237,6 @@ void flesh(uint3 id : SV_DispatchThreadID)
     float3 light;
     if (hair) light = throughHair(index, o.s, fit, top);
     else light = throughSkin(o.s, outer.before, stuff, fit, top);
-    if (all(isfinite(light))) world.Store(otherAt(index), pack9((hair ? light : bounded(light, 8.0 * top)) * gCam.exposure));
+    if (all(isfinite(light))) world.Store(otherAt(index), pack9(bounded(light, 8.0 * top) * gCam.exposure));
     tellWrong();
 }

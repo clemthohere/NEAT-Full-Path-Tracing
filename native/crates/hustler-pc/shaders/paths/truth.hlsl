@@ -548,12 +548,11 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         // As in "aim": 0 all around, 1 the way it mirrors, 2 what comes through from behind, 3 off what is on top. (One call for all of them: the program would be
         // three times as long.)
         uint kind = turn & 3u, at;
-        if ((kind == 2u && !(o.thin > 0.0 || s.hair)) || (kind == 3u && (!o.coat || o.velvet))) continue;
+        if ((kind == 2u && !(o.thin > 0.0)) || (kind == 3u && (!o.coat || o.velvet))) continue;
         float2 u = inTurn(index, kind, gTick * ways + (turn >> 2));
         dice(index, turn);
         float3 d, from = s.from, came;
         float begin = s.person ? 0.03 : 0.0, wide = 0.12, away = 0.2, weight = 1.0;
-        float3 lets = 1.0;
         bool goes, grown = false;
         uint beside_ = 0u;
         float near_ = 0.0;
@@ -575,12 +574,6 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             float low = dot(d, s.g);
             if (o.apart && low < 0.01) d = normalize(d + s.g * (0.01 - low));
         }
-        else if (kind == 2u && s.hair)
-        {
-            // (As "throughHair" has it, people.hlsl.)
-            goes = aheadThrough(index, s.p, s.from, s.back, s.runs, s.sure, s.rough, s.dye, d, lets);
-            lets *= hairGoes(s.dye, hairOnce(s.dye)); begin = 0.0;
-        }
         else if (kind == 2u)
         {
             d = cosineSample(-s.n, u); from = s.p - s.g * (0.02 + 0.0014 * z); begin = 0.01;
@@ -597,18 +590,18 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         if (!goes) continue;
         gFromPlace = kind == 0u;
         if (kind == 0u && closely) close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_);
-        if (close && block(1u, LIGHT_SEES, from, d, begin, near_) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
+        if (close && block(1u, LIGHT_SEES, from, d, begin, max(near_, begin + 0.0005)) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
         else if (grown)
         {
             // Grass is in no ray's scene. What it sends on is what falls on it: by these sums, not by the normal way's light, as soon as they know.
             Sum grass;
             came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
         }
-        else came = truly(from, d, begin, wide, kind == 2u && !s.hair, away);
+        else came = truly(from, d, begin, wide, kind == 2u, away);
         if (!(kind & 1u)) came = (grown ? came : aired(from, d, away, came, outdoors)) * covered;
         if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }
-        else if (kind == 2u) beyond_ += came * lets * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
+        else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
         else
         {
             came = hazed(d, away, came, outdoors) * weight;
@@ -627,12 +620,6 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.
-    // (Hair: its matte share, and what comes through it from all around; of lamps right behind it the reference knows nothing.)
-    if (s.hair)
-    {
-        float wide_; float3 way_;
-        around = around * hairMatte(s.dye) + beyond_ * foldsOf(s, max(opened(int2(id.xy), s.n, wide_, way_), 0.02)).y;
-    }
     float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ * AROUND_THROUGH + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;
     if (o.swapped) under = (over + coatSpots) / whole(c.rough, c.nv); // (water on vehicles: the title's second mirror)
     else if (o.coat)
