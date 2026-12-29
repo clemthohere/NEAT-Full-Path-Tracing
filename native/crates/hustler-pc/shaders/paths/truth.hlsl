@@ -427,7 +427,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
 // those of a tile, and without what the last frames know of them. "left": those whose own bulb the tile shows; the title lights it with these ("fitAt").
 #define LAMPS_EACH 2u
 bool leftOnes(uint2 left, uint i) { uint2 x = left ^ (i * 0x01010101u); return i < 255u && any(((x - 0x01010101u) & ~x & 0x80808080u) != 0u); }
-void lampsOn(Place o, uint lane, bool behind, uint2 left, inout float3 light, inout float3 gleam, inout float3 over)
+void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout float3 light, inout float3 gleam, inout float3 over)
 {
     Pixel s = o.s;
     if (behind) s.n = -s.n;
@@ -458,14 +458,15 @@ void lampsOn(Place o, uint lane, bool behind, uint2 left, inout float3 light, in
     float under = 0.02 + 0.0014 * s.z, deep = behind ? behindThin(s.p, s.g, under, o.plant) : 0.0;
     [loop] for (t = 0u; t < LAMPS_EACH; t++)
     {
-        float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from;
+        float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from, way = to - s.p, past = 1.0;
         to -= from;
         float span = max(length(to), 1e-4);
         to /= span;
         float far = max(span - gapOf(pick[t], to), 0.01);
         bool shade = behind && inShade(from + to * span - s.p, rnd());
         if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
+        if (s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
+        if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
 }
@@ -590,7 +591,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         }
         if (!goes) continue;
         gFromPlace = kind == 0u;
-        if (kind == 0u && closely) close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_);
+        if (kind == 0u && closely) close = SHOWN && intoThem(s.p, d, rnd(), CLOSE, false, beside_, near_);
         if (close && block(1u, LIGHT_SEES, from, d, begin, max(near_, begin + 0.0005)) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
         else if (grown)
         {
@@ -617,7 +618,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     [loop] for (k = 0u; k < (o.thin > 0.0 ? 2u : 1u); k++)
     {
         float3 lights = 0.0, shines = 0.0;
-        lampsOn(o, lane, k == 1u, left, lights, shines, coatSpots);
+        lampsOn(o, index, lane, k == 1u, left, lights, shines, coatSpots);
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.

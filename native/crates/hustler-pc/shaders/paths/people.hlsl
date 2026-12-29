@@ -11,11 +11,8 @@
 // It lies where "settle" has nothing for people ("otherAt"); "together" adds it to what comes from around, and "skin" takes the noise off.
 #include "stages.hlsl"
 
-#define SKIN_FAR 14.0  // an ear is less than a pixel from there on,
-#define HAIR_FAR 40.0  // and nobody's body is known
+#define SKIN_FAR 14.0 // an ear is less than a pixel from there on
 #define OF_PEOPLE 0x80u
-#define OF_SHELLS 0x01u
-#define HEAD_WIDE 0.35 // what is behind hair as near as this is whose hair it is
 
 // Skin, faces and eyes, by the title's materials: of what people have on them those whose picture is the colour itself ("person" of colour.hlsli).
 bool isSkin(uint record)
@@ -37,62 +34,6 @@ float outOf(float3 o, float3 d, float most, out uint record)
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
     record = BLOCKER(q);
     return q.CommittedRayT();
-}
-// How much hair there is on a way from "at" on, in metres: what lies in the shells.
-float hairOn(float3 o, float3 d, float at, float most)
-{
-    float since = at, deep = 0.0;
-    [loop] for (uint i = 0u; i < 4u && at < most; i++)
-    {
-        RayDesc r = { o, at, d, most };
-        QUERY(RAY_FLAG_FORCE_OPAQUE) q;
-        q.TraceRayInline(scene1, RAY_FLAG_NONE, OF_SHELLS, r);
-        q.Proceed();
-        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
-        float t = q.CommittedRayT();
-        if (!q.CommittedTriangleFrontFace()) deep += t - since;
-        since = t;
-        at = t + 0.001;
-    }
-    return deep;
-}
-// The same for the way's beginning, by the picture itself. The shells are simpler than the hair that is drawn, and smaller here and there: a strand that stands outside of them had nothing
-// behind it, and a band of a head's whole outline was pale before all that is brighter than the hair. The picture knows each lock, and where this frame's strands let something else be
-// seen, the way is free there, as often as it should be. What is seen counts as a layer so and so deep; a pixel says nothing of what is behind its own strand. "till": so far the picture
-// knows, for a way may leave it. ("axes" of this frame.)
-#define HAIR_SEEN 0.04
-#define HAIR_LAYER 0.03
-#define HAIR_LOOKS 6u
-float hairSeen(uint own, float3 o, float3 d, float most, out float till)
-{
-    uint which[HAIR_LOOKS], i;
-    float far_[HAIR_LOOKS], long_[HAIR_LOOKS], to_[HAIR_LOOKS], from = 0.0, deep = 0.0, u = rnd();
-    float2 by = rnd2();
-    bool in_ = true, hides = false;
-    till = 0.0;
-    // (Each for a longer piece than the one before, and up to a pixel beside the way. All are asked for at once.)
-    [unroll] for (i = 0u; i < HAIR_LOOKS; i++)
-    {
-        float k = float(i + 1u) / float(HAIR_LOOKS), to = k * k * min(most, HAIR_SEEN);
-        float3 p = o + d * lerp(from, to, u);
-        float c = dot(p, gZ);
-        float2 at = (float2(dot(p, gX), -dot(p, gY)) / max(c, 0.05) * 0.5 + 0.5) * float2(gFull) + by * 2.0 - 1.0;
-        in_ = and(and(in_, c > 0.05), and(all(at >= 0.0), all(at < float2(gFull))));
-        uint2 q = min(uint2(max(at, 0.0)), gFull - 1u);
-        which[i] = q.y * gFull.x + q.x; far_[i] = select(in_, c, 0.0); long_[i] = to - from;
-        to_[i] = select(in_, to, 0.0);
-        from = to; u = frac(u + 0.61803399); by = frac(by + float2(0.75487767, 0.56984029));
-    }
-    [unroll] for (i = 0u; i < HAIR_LOOKS; i++)
-    {
-        float had = asfloat(world.Load(OFF_FG + which[i] * 16u)), under = far_[i] - had;
-        bool before = and(had > 0.0, under > 0.0), layer = and(and(before, under < HAIR_LAYER), isHair(world.Load(stuffAt(which[i])), gTick));
-        // (Behind an ear, a collar or another lock nobody sees whether there is hair: from there on the shells say it.)
-        hides = or(hides, and(before, !layer));
-        till = select(hides, till, max(till, to_[i]));
-        deep += select(and(and(layer, !hides), which[i] != own), long_[i], 0.0);
-    }
-    return deep;
 }
 // One of the lamps around, by how much of it comes through; what it brings for all of them. For hair ("s.hair") through the threads and in their colour,
 // for skin what falls on "p", which faces "n"; "own" the pixel that hair is seen in. Not those the title keeps ("choose"), as for the front.

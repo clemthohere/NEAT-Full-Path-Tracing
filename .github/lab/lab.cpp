@@ -281,7 +281,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}, {"lamp", ""}, {"more", "0"}, {"sunny", "1"}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
@@ -347,7 +347,7 @@ int main(int argc, char** argv)
     // The scene: a structure for each box, in the camera's place.
     Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); asked_.hanging = num("hanging"); Scene s = sceneOf(which, asked_);
     // ("at=x,y,z": the camera looks there, from the middle of the head; "fov": how wide.)
-    { V a; if (sscanf(keys["at"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.look = s.who.out(a); if (real_("fov") > 0) s.fov = real_("fov"); }
+    { V a; if (sscanf(keys["at"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.look = s.who.out(a); if (real_("fov") > 0) s.fov = real_("fov"); s.sunny = s.sunny * real_("sunny"); if (!s.lights.empty() && sscanf(keys["lamp"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.lights[0].at = a; { const V at_[] = {{-2.2f, -1.5f, 2.6f}, {2.5f, .5f, 2.9f}, {.4f, -2.4f, 2.2f}, {-1.5f, 2.2f, 2.8f}}; for (u32 k = 0; k < std::min(num("more"), 4u); k++) s.lights.push_back({at_[k], {40, 34, 26}, .06f, 20}); } } // ("lamp=x,y,z": where the first lamp is) // ("sunny=5": the sun so much stronger beside all else, as in a dark street)
     if (somebody) for (const Box& b : s.boxes) if (b.shape) printf("%s: %zu pieces\n", b.name, b.shape->pieces());
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
@@ -455,7 +455,7 @@ int main(int argc, char** argv)
     auto leaning = [&](V p, V n, float deep_) { if (!(grain_ > 0)) return n; float wide = deep_ * 2 * tanx / W, sx = 0, sy = 0; for (float cell : {.06f, .2f}) { float a = grain_ * 1.5f / sqrtf(1 + wide * wide / (cell * cell)); sx += a * stones(p.x / cell, p.y / cell, 1); sy += a * stones(p.x / cell, p.y / cell, 2); } return norm(V{sx, sy, 1}); };
     const bool film_ = keys.count("film") != 0;
     // Of somebody: which way the surface faces without its fine relief, what of them it is, how light its colour is there, and for hair the way it runs and its colour as "matter" keeps them.
-    vector<V> plain(N, V{0, 0, 0}), tint(N, V{1, 1, 1}); vector<u8> whose(N, 0); vector<u32> stuff(N, 0), dye(N, 0); const float pores = real_("pores"), relief = real_("relief"), narrow = real_("narrow");
+    vector<V> plain(N, V{0, 0, 0}), tint(N, V{1, 1, 1}); vector<u8> whose(N, 0), glows_(N, 0); vector<u32> stuff(N, 0), dye(N, 0); const float pores = real_("pores"), relief = real_("relief"), narrow = real_("narrow");
     auto rows = [&](std::function<void(u32)> of) { std::atomic<u32> next_{0}; vector<std::thread> crew; for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (u32 y; (y = next_++) < H;) of(y); }); for (auto& c : crew) c.join(); };
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
@@ -467,10 +467,10 @@ int main(int argc, char** argv)
             face[i * 4] = face[i * 4 + 1] = face[i * 4 + 2] = face[i * 4 + 3] = 0;
             if (h.box < 0) continue;
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
-            const Box& its = s.boxes[h.box]; const V place_ = s.eye + d * h.t; plain[i] = h.n; whose[i] = 0; stuff[i] = dye[i] = 0; tint[i] = {1, 1, 1};
+            const Box& its = s.boxes[h.box]; const V place_ = s.eye + d * h.t; plain[i] = h.n; whose[i] = glows_[i] = 0; stuff[i] = dye[i] = 0; tint[i] = {1, 1, 1};
             if (its.shape)
             {
-                const V q = s.who.in(place_); whose[i] = u8(partAt(its.part, q)); if (dot(h.n, d) > 0) { h.n = norm(h.n - d * (1.02f * dot(h.n, d) / dot(d, d))); plain[i] = h.n; }
+                const V q = s.who.in(place_); whose[i] = u8(partAt(its.part, q)); glows_[i] = u8(glowAt(its.part, q)); if (dot(h.n, d) > 0) { h.n = norm(h.n - d * (1.02f * dot(h.n, d) / dot(d, d))); plain[i] = h.n; } if ((whose[i] == FACE || whose[i] == THROAT) && q.z < -.088f && q.z > -.13f && h.n.z < -.35f) glows_[i] |= UNDER_CHIN;
                 if (its.part == OF_HAIR)
                 {
                     V runs = h.runs.z > 0 ? h.runs * -1 : h.runs, c = its.colour * (tint[i] = V{1, 1, 1} * (.72f + .56f * float(its.shape->threads[h.piece - its.shape->tri.size() / 3].id & 255) / 255)); float ox, oy; oct(runs, ox, oy);
@@ -935,7 +935,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     {
         u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0}); const bool only_ = keys["truth"] == "exact"; const u32 first_ = ways_ / 2; if (only_) half1.assign(N, V{0, 0, 0});
         // (Once for each view on one computer.)
-        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
+        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact", "sunny", "lamp", "more"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
         if (only_) if (FILE* f = fopen(kept_e.c_str(), "rb")) { had_ = fread(exact.data(), 12, N, f) == N && fread(half1.data(), 12, N, f) == N; fclose(f); }
         auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
         auto straight = [&](V p, V n, bool sun) {
@@ -985,6 +985,13 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         told("throat edge", [&](u32 i) { return part[i] == THROAT && near_[i] == 1; }); told("throat dark", [&](u32 i) { return part[i] == THROAT && near_[i] == 1 && openness[i] < .3f; }); told("throat between", [&](u32 i) { return part[i] == THROAT && near_[i] == 2; }); told("throat free", [&](u32 i) { return part[i] == THROAT && !near_[i]; }); told("skin edge", [&](u32 i) { return skin_(i) && near_[i] == 1; }); told("skin free", [&](u32 i) { return skin_(i) && !near_[i]; });
         told("folds edge", [&](u32 i) { return fold_[i] && near_[i] == 1; }); told("folds free", [&](u32 i) { return fold_[i] && !near_[i]; });
         { double o[3] = {0, 0, 0}; u32 n[3] = {0, 0, 0}; for (u32 i = 0; i < N; i++) if (part[i] == THROAT) { o[near_[i]] += openness[i]; n[near_[i]]++; } printf("open by the measure: throat edge %.3f, between hairs %.3f, throat free %.3f\n", o[1] / std::max(n[1], 1u), o[2] / std::max(n[2], 1u), o[0] / std::max(n[0], 1u)); }
+        // What of the glow of sunlit skin on skin in shade is there ("glowAt"): the light in red, green and blue, ours and the exact one; and hair in shade beside the sunlit cheek.
+        for (int k = 0; k <= GLOWS_OF; k++)
+        {
+            auto of = [&](u32 i) { if (what[i] < 0 || lum(sunny[i]) > 0) return false; if (k < GLOWS_OF) return (glows_[i] >> k & 1) != 0; if (!stuff[i]) return false; int x = i % W, y = i / W; for (int j = -4; j <= 4; j++) for (int l = -4; l <= 4; l++) { int q = x + l, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && skin_(r * W + q) && lum(sunny[r * W + q]) > 0) return true; } return false; };
+            V a = {0, 0, 0}, e = {0, 0, 0}; double var = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (of(i)) { a = a + sumLit[i]; e = e + real__[i]; var += std::max(sq[i] / frames - lum(sumLit[i]) * lum(sumLit[i]), 0.0); n++; } if (!n) continue; a = a * (1.f / n); e = e * (1.f / n);
+            printf("glow %-12s %5u px  ours (%.3f %.3f %.3f) exact (%.3f %.3f %.3f) warmth %.3f of %.3f, noise %.3f\n", k < GLOWS_OF ? GLOW_NAMES[k] : "hair beside", n, a.x, a.y, a.z, e.x, e.y, e.z, a.x / std::max(a.z, 1e-9f), e.x / std::max(e.z, 1e-9f), sqrt(var / n) / std::max(lum(e), 1e-9f));
+        }
         // Beside their outline: what is nobody within two pixels of hair.
         told("beside", [&](u32 i) { if (stuff[i] || whose[i]) return false; int x = i % W, y = i / W; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && stuff[r * W + q]) return true; } return false; });
         for (int k = 0; k < PARTS_OF; k++) { double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) { float c = .97f * (1 - powf(openness[i], 3)); a += powf(std::max(1 - c * c, .02f), .55f); n++; } if (n) { double o = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) o += openness[i]; printf("%s%s %.2f open, leaves %.2f", k ? ", " : "narrow places: ", PART_NAMES[k], o / n, a / n); } } printf("\n");

@@ -1,1 +1,1 @@
-face | name=l4 order=16384 skip=flesh truth=exact exact=192 frames=32 warm=32 measure=title ; name=l5 order=24576 skip=flesh truth=exact exact=192 frames=32 warm=32 measure=title
+face | name=l5 order=24576 scene=facenight skip=flesh truth=exact exact=192 frames=32 warm=32 measure=title ; name=l7 order=25088 scene=facenight skip=flesh truth=exact exact=192 frames=32 warm=32 measure=title ; name=l0 order=0 scene=facenight skip=flesh truth=exact exact=192 frames=32 warm=32 measure=title
