@@ -1,4 +1,4 @@
-street | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-night | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-room | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
-evening | name=all off=rests truth=0 frames=160 ; name=turns truth=0 base=all frames=160
+avenue | name=damp dark=1 grain=.12 warm=90 frames=40
+avenue | name=film dark=1 film=1 grain=.12 warm=90 frames=40
+night | name=true frames=96
+neon | name=near grain=.12 warm=60 frames=32
