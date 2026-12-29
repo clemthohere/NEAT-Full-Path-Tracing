@@ -553,13 +553,14 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
     uint2 over = paths.Load2(FACE_AT + index_of(pixel) * 16u + 8u);
     uint stuff = paths.Load(STUFF_AT + index_of(pixel) * 4u);
     bool velvet = (stuff & 0x400000u) != 0u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u);
-    float raise = relief(pixel);
+    bool hair = (stuff & 0xfc7f0000u) == 0x4000000u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u);
+    float raise = hair ? 1.0 : relief(pixel);
     [branch] if ((over.y >> 31) != 0u)
     {
         float second = float((over.y >> 24) & 127u) / 127.0;
         // Water on it, and what else mirrors there ("filmAt" of paths/path.hlsl; not of people's hair).
         uint film = 0u;
-        if ((over.x & 128u) != 0u && (paths.Load(PATH_LOOKS) & 32u) != 0u && ((stuff & 0xfc7f0000u) != 0x4000000u || ((stuff >> 23) & 7u) != (paths.Load(0) & 7u)))
+        if ((over.x & 128u) != 0u && (paths.Load(PATH_LOOKS) & 32u) != 0u && !hair)
         {
             film = paths.Load(LAYER_AT + index_of(pixel) * 4u);
             film = (film >> 30) != 0u ? film : 1u;

@@ -1107,15 +1107,10 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
     if (!wasAt(s.p, old, moved, at, c)) return false;
     [loop] for (uint k = 0; k < 4u; k++)
     {
-        // First a pixel beside, each time another: the same choice kept on the
-        // same pixel for long would look like a stain.
-        int2 q;
-        if (k == 0u) q = int2(floor(at * float2(gFull) - 0.5 + float2(rnd(), rnd())));
-        else
-        {
-            q = int2(floor(at * float2(gFull)));
-            if (k > 1u) q += int2(round((float2(rnd(), rnd()) - 0.5) * (8.0 * float(k))));
-        }
+        // First the reprojected pixel itself (keeping fine normal-mapped weave
+        // from jumping phases), then a stochastic pixel beside, and wider if none fit.
+        int2 q = int2(floor(at * float2(gFull)));
+        if (k != 0u) q += int2(round((float2(rnd(), rnd()) - 0.5) * (k == 1u ? 2.9 : 8.0 * float(k))));
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint which = uint(q.y) * gFull.x + uint(q.x);
         uint4 v = world.Load4(pathAt(which, side));
@@ -1123,22 +1118,22 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
         float z = f16tof32(v.w & 65535u);
         if (many == 0u || abs(z - c) > 0.02 + 0.03 * c) continue;
         uint a = (v.w >> 16) & 31u, b = (v.w >> 21) & 31u;
-        if (dot(unpackNormal((a << 11) | 1024u | (((b << 11) | 1024u) << 16)), s.n) < 0.85) continue;
+        if (dot(unpackNormal((a << 11) | 1024u | (((b << 11) | 1024u) << 16)), s.n) < 0.65) continue;
+        float2 uv = (float2(q) + 0.5) / float2(gFull);
+        float3 from = (old.x * (uv.x * 2.0 - 1.0) + old.y * (1.0 - 2.0 * uv.y) + old.z) * z + moved;
+        if (abs(dot(from - s.p, s.g)) > 0.01 + 0.006 * c) continue;
         age = float(k > 1u ? min(many, 2u) : many);
         stands = f16tof32(v.z >> 16);
         if (!(stands > 0.0)) { stands = 0.0; return true; }
         way = unpackNormal(v.x);
         far = f16tof32(v.z & 65535u);
         came = unpack9(v.y) / max(old.exposure, 1e-20);
-        float2 uv = (float2(q) + 0.5) / float2(gFull);
-        float3 from = (old.x * (uv.x * 2.0 - 1.0) + old.y * (1.0 - 2.0 * uv.y) + old.z) * z + moved;
-        if (abs(dot(from - s.p, s.n)) > 0.01 + 0.006 * c) { stands = 0.0; age = 0.0; continue; }
         if (far > 5000.0) return true; // the sky: as far from everywhere
         // From this place to where that way ended.
         float3 to = from + way * far - s.p;
         face = endFace(world.Load(endAt(which, side)));
         float r2 = dot(to, to), ratio = bent(way, far, to, r2, face);
-        if (!(ratio > 0.0) || (k != 1u && far < 4.0 * distance(from, s.p))) { stands = 0.0; age = 0.0; continue; }
+        if (!(ratio > 0.0) || (k != 0u && far < 4.0 * distance(from, s.p))) { stands = 0.0; age = 0.0; continue; }
         way = to * rsqrt(r2); far = sqrt(r2); stands *= ratio;
         return true;
     }
