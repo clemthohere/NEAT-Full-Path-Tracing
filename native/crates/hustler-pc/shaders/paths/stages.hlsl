@@ -1228,7 +1228,8 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                     {
                         float3 all4 = crowd * (shadowing(m, d) * gCam.exposure / gLevel);
                         uint at = restAt(id.xy >> 3, gFull.x, gTick & 1u);
-                        if (all(isfinite(all4))) { uint3 v = uint3(min(all4, 65536.0) * 256.0); world.InterlockedAdd(at, v.x); world.InterlockedAdd(at + 4u, v.y); world.InterlockedAdd(at + 8u, v.z); }
+                        // (A headlight that comes towards one is 160,000 times as bright as the road and more. At 65,536 at the most, the near road before a car had half of its light.)
+                        if (all(isfinite(all4))) { uint3 v = uint3(min(all4, REST_BRIGHT) * REST_FINE + float(luck >> 8) * 5.9604645e-8); world.InterlockedAdd(at, v.x); world.InterlockedAdd(at + 4u, v.y); world.InterlockedAdd(at + 8u, v.z); }
                     }
                     uint way_ = packNormal(d);
                     shared_.x |= ((way_ >> 4) & 4095u) | (way_ >> 20) << 12;
@@ -1880,7 +1881,7 @@ void look(uint3 id : SV_DispatchThreadID)
     bool person = outer.person || (THROUGH && isHair(stuff, gTick)), coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
     uint film = filmBy(g, stuff, other);
-    bool two = !person && !(coat && topRough(g, film) < 0.55 && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinBy(stuff));
+    bool two = !person && !(coat && topRough(g, film) < TOP_DULL && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinBy(stuff));
     axes();
     [loop] while (todo)
     {
@@ -3019,7 +3020,7 @@ void restFirst(uint2 tile, uint lane)
         int2 off = int2(lane % REST_WIDE, lane / REST_WIDE) - int(REST_WIDE / 2u), q = int2(tile) + off;
         float2 w = float(REST_WIDE / 2u + 1u) - abs(float2(off));
         bool in_ = all(q >= 0) && all(q < int2((gFull + 7u) >> 3));
-        gsRest[lane] = in_ ? float4(world.Load4(restAt(uint2(q), gFull.x, side))) * float4((gLevel / 256.0).xxx, 1.0 / 1048576.0) * (w.x * w.y / 256.0) : 0.0;
+        gsRest[lane] = in_ ? float4(world.Load4(restAt(uint2(q), gFull.x, side))) * float4((gLevel / REST_FINE).xxx, 1.0 / 1048576.0) * (w.x * w.y / 256.0) : 0.0;
     }
     // (Of the last frame nobody asks any more: it is where the next one adds.)
     if (lane == 63u) world.Store4(restAt(tile, gFull.x, side ^ 1u), 0u);
