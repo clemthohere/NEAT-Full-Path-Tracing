@@ -602,7 +602,7 @@ int main(int argc, char** argv)
     // ("skip=flesh,skin,even": those that are left out.)
     auto goes = [&](const char* name) { return states.count(name) && ("," + keys["skip"] + ",").find("," + string(name) + ",") == string::npos; };
     // (Each alone on the card if they are timed.)
-    const u32 mode[8] = {num("bounces"), num("samples") | num("order") << 17, num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
+    u32 mode[8] = {num("bounces"), num("samples") | num("order") << 17, num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
     bool timed = false;
     auto light = [&]() {
         LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); const char* last = nullptr;
@@ -928,12 +928,25 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     if (worstOf >= 0) { save(tag + "-patches", worstOurs, .35f); save(tag + "-true", worstTrue, .35f); }
     save(tag, pictureOf(sumLit, sumGleam), 1); save(tag + "-one", pictureOf(lit, gleam), 1); save(tag + "-light", sumLit, .35f); save(tag + "-gleam", sumGleam, .35f);
     // ("told=hair": what the hair's pixels have of light and of mirror, all frames' and the last one's, and how much both tremble, for "fair" to hold against strands as fibres.)
-    if (keys["told"] == "hair") if (FILE* f = fopen((out + "/" + tag + ".hair").c_str(), "wb"))
-    {
+    auto hairTold = [&](const string& name) { FILE* f = fopen((out + "/" + name + ".hair").c_str(), "wb"); if (!f) return;
         vector<u32> v = {0, W, H}; auto two = [&](float a, float b) { v.push_back(half(a) | half(b) << 16); };
         for (u32 i = 0; i < N; i++) if (stuff[i]) { v[0]++; v.push_back(i); two(sumLit[i].x, sumLit[i].y); two(sumLit[i].z, sumGleam[i].x); two(sumGleam[i].y, sumGleam[i].z); two(lit[i].x, lit[i].y); two(lit[i].z, gleam[i].x); two(gleam[i].y, gleam[i].z);
             float a = float(sq[i] / frames - lum(sumLit[i]) * lum(sumLit[i])), b = float(sqGleam[i] / frames - lum(sumGleam[i]) * lum(sumGleam[i])); two(sqrtf(std::max(a, 0.f)), sqrtf(std::max(b, 0.f))); two(openness[i], 0); }
         fwrite(v.data(), 4, v.size(), f); fclose(f);
+    };
+    if (keys["told"] == "hair")
+    {
+        hairTold(tag);
+        // ("then=NAME:ORDER,NAME:ORDER:PROGRAM": the same once more by other bits of "path_order", or without a program: 4 frames that do not count and as many as before. Making the programs takes three times as long.)
+        const vector<V> l0 = sumLit, g0 = sumGleam, l1 = lit, g1 = gleam; const auto q0 = sq, q1 = sqGleam; const string skip_ = keys["skip"]; string rest = keys["then"] + ",";
+        for (size_t at; (at = rest.find(',')) != string::npos; rest = rest.substr(at + 1))
+        {
+            string it = rest.substr(0, at); size_t a = it.find(':'), b = it.find(':', a + 1); if (a == string::npos) continue; mode[1] = num("samples") | u32(atoi(it.c_str() + a + 1)) << 17; keys["skip"] = b == string::npos ? skip_ : it.substr(b + 1);
+            for (u32 i = 0; i < N; i++) { sumLit[i] = sumGleam[i] = {0, 0, 0}; sq[i] = sqGleam[i] = 0; }
+            for (u32 k = 0; k < frames + 4; k++) { tick++; frame(tick, false); timed = false; light(); fetch(lit, gleam); showed(tick, lit, gleam); if (k >= 4) for (u32 i = 0; i < N; i++) { if (!finite(lit[i]) || !finite(gleam[i])) lit[i] = gleam[i] = {0, 0, 0}; sumLit[i] = sumLit[i] + lit[i]; sumGleam[i] = sumGleam[i] + gleam[i]; double l = lum(lit[i]), g = lum(gleam[i]); sq[i] += l * l; sqGleam[i] += g * g; } }
+            for (u32 i = 0; i < N; i++) { sumLit[i] = sumLit[i] * (1.f / frames); sumGleam[i] = sumGleam[i] * (1.f / frames); } printf("then %s\n", it.c_str()); hairTold(tag + "-" + it.substr(0, a));
+        }
+        sumLit = l0; sumGleam = g0; lit = l1; gleam = g1; sq = q0; sqGleam = q1; keys["skip"] = skip_; mode[1] = num("samples") | num("order") << 17;
     }
 
     // The light once more by this computer's own rays, in what the picture has: strands, collar and all, from right on the surface, where the reference's begin 3 cm and more off somebody and meet
