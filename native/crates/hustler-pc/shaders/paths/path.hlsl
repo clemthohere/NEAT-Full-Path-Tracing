@@ -1353,10 +1353,11 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // The rays did not meet what only the title's measure knows of: grass
         // on their way, hair and folds, the small holes of rough things. Else
         // they know better, and what is rough mirrors by as much less as it has
-        // less light: by the title's own rule for mirrors, which people keep,
-        // the wet frame of a door was near black beside a handrail.
-        float dull = max(smoothstep(0.2, 0.55, m.rough), s.person ? 1.0 : 0.0);
-        float left = lerp(1.0, s.person ? max(veil(m, open, wide), 1e-3) : shade, dull);
+        // less light: by the title's own rule for mirrors, which people's hair keeps,
+        // the wet frame of a door was near black beside a handrail. (On skin and clothes
+        // "shade" is 1: a mirror's ways meet what touches them, "closeFrom", "closeHere".)
+        float dull = max(smoothstep(0.2, 0.55, m.rough), s.hair ? 1.0 : 0.0);
+        float left = lerp(1.0, s.hair ? max(veil(m, open, wide), 1e-3) : shade, dull);
         float3 third = 0.0; // the layer on top
         if (o.coat)
         {

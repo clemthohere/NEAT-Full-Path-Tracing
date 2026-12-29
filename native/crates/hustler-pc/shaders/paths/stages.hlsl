@@ -88,8 +88,8 @@ Start startOfRay(uint2 ray)
     unpackOuter(outside_, outer);
     o.kind = (ray.x >> 23) & 3u;
     o.way = unpackNormal(ray.y);
-    bool close = o.kind == 0u && isClose(outer, stuff);
-    o.begin = o.kind == 2u ? 0.01 : close ? CLOSE_FROM : outer.person ? 0.03 : 0.0;
+    bool close = o.kind < 2u && isClose(outer, stuff);
+    o.begin = o.kind == 2u ? 0.01 : close ? closeFrom(o.kind == 1u, n, o.way) : outer.person ? 0.03 : 0.0;
     o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : close ? closeStart(outer, p, n, -normalize(p), z) : startOf(outer, p, n, -normalize(p), z);
     o.spread = 0.12;
     if (o.kind & 1u)
@@ -908,7 +908,7 @@ bool fromThem(uint at, out float3 light)
 }
 bool closeHere(uint i, uint2 ray)
 {
-    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || ((ray.x >> 23) & 3u)) return false;
+    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || ((ray.x >> 23) & 2u)) return false; // (the ways all around, and its mirror's)
     uint index = ray.x & 0x7fffffu, stuff = world.Load(stuffAt(index)), at;
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
