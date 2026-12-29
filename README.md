@@ -8,9 +8,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.15.0"><strong>Download NEAT v0.15.0 (version 15)</strong></a>
-  · version 16 is in the source, its download follows<br>
-  <a href="#get-it">Install</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
+  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0"><strong>Download NEAT v0.16.0 (version 16)</strong></a>
+  · <a href="#get-it">Install</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 > **Bring your own legally obtained game files.** This independent project includes no game files, saves, shader dumps or proprietary runtimes, and has no affiliation with the publisher or platform holder.
@@ -19,7 +18,7 @@
 
 ## What NEAT is
 
-NEAT runs your own copy of an Xbox Series title as a native Windows x64 program and lights it with **photorealistic real-time path tracing**: multi-bounce **global illumination**, ray-traced **ambient occlusion**, **specular reflections**, **area-light and local-light shadows**, **emissive lighting**, **subsurface transmission** and **volumetric in-scattering**, reconstructed by **NVIDIA DLSS Ray Reconstruction**. **Path tracing is why NEAT exists.** From version 16's download on it is on by default, at the preset `normal`. In version 15 you switch it on with **F10** or in the launcher.
+NEAT runs your own copy of an Xbox Series title as a native Windows x64 program and lights it with **photorealistic real-time path tracing**: multi-bounce **global illumination**, ray-traced **ambient occlusion**, **specular reflections**, **area-light and local-light shadows**, **emissive lighting**, **subsurface transmission** and **volumetric in-scattering**, reconstructed by **NVIDIA DLSS Ray Reconstruction**. **Path tracing is why NEAT exists, so it is on by default**, at the preset `normal`. **F10** and the launcher change the preset or switch it off.
 
 - **No console emulation.** The title's x64 code runs as it is. The engine functions that built packets for the console's GPU are replaced by a Direct3D 12 renderer.
 - **No shader translation during play.** Every console shader is recompiled to DXIL once on your PC, before the first launch.
@@ -47,7 +46,7 @@ As of 29 December 2026, read from each project's own documentation and public so
 | | **NEAT 16** | [VIPT](https://github.com/noasden/VIPT) 0.3.4 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
-| **Path tracing** | Four presets, on by default from version 16's download on | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
+| **Path tracing** | Four presets, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
 | **Bounced light** | Up to 6 bounces at `normal`, 8 at `max` | Up to 6 at Normal, 8 at Max | Full: one bounce, with one assumed surface colour | None by default; one bounce is behind an experimental switch | – |
 | **ReSTIR and a light cache** | Yes | Yes | Behind experimental switches, off | Behind experimental switches, off | – |
 | **Path guiding** | Yes | Yes | No | No | – |
@@ -151,7 +150,7 @@ Single parts differ more, above all on wet roads at night (see [Known issues](#k
 
 ### Presets
 
-**`normal` is the default** from version 16's download on (version 15 starts with path tracing off), and every frame rate with path tracing on this page was measured with it. Switch live with **F10**, or in the launcher for the next start.
+**`normal` is the default**, and every frame rate with path tracing on this page was measured with it. Switch live with **F10**, or in the launcher for the next start.
 
 | Preset | Light paths per pixel, at most | Max bounces | Lamps tested per pixel, at most | Cache cells relit per frame (target) | Ray length |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -166,7 +165,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 - **`light`, `high` and `max`** have not been measured in this version. Higher presets should give a steadier picture with less noise for fewer frames per second.
 - **Ray budget:** a frame has room for about 4 million rays at internal resolutions up to 1920 × 1080. At 4K DLSS Performance, `high` and `max` therefore trace about the same number where the picture needs all of them, a little under 2 rays per pixel. `max` still follows light over more bounces and relights more of the cache.
 - **VRAM:** 644 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,359 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
-- **Start-up:** from the second start on, its programs are compiled before play, and it comes on 2 to 3 seconds after the first picture, or after you switch it on. In the first session on a new installation it can take some minutes (see [Install](#install)).
+- **Start-up:** from the second start on, its programs are compiled before play, and it comes on 2 to 3 seconds after the first picture, or after you switch it on. In the first session on a new installation they are compiled while the world loads, about a minute on our test PC (see [Install](#install)).
 - **Needs** an NVIDIA RTX card and the upscaler set to DLSS, which is the default (DLAA counts). NEAT turns Ray Reconstruction on by itself.
 
 ---
@@ -209,15 +208,14 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ## What is new in version 16
 
-Version 16 is finished in the source, and its download follows. Until then, [version 15](#get-it) is the one to download.
-
+- **Path tracing is on by default**, at `normal`, and the launcher explains each preset.
 - **Closer to the exact light:** our test picture of a street at noon has 99 % of the reference's light. Bounced light and reflections pass through the title's own fog and haze, and places under a roof or an awning get the title's own shade. Curtains keep their colour with the day behind them, and the bright line between wall and ceiling is gone.
 - **Wet roads at night:** the streaks of signs, signals and street lamps stand calmly in the road, and change colour together with the signal.
 - **Rain** is laid over the finished picture as whole, soft streaks, so DLSS no longer turns drops into chains of dots.
 - **Distant signs:** thin letters no longer flicker in rain at night.
 - **Faster path tracing:** its GPU passes take 7.7 ms by day (9.1 in version 15) and 10.2 to 10.6 ms on a rainy night (11.2).
 - **First start:** a long first picture no longer counts as a hang while the graphics driver compiles.
-- **Launcher:** next to no computing power while it is open.
+- **Launcher:** a new design, and next to no computing power while it is open.
 
 The [changelog](CHANGELOG.md) has the full list since v0.2.0.
 
@@ -260,11 +258,11 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Install
 
-1. Download **`neat-win64.zip`** from [release v0.15.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.15.0) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.16.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
-**The first two starts are slower.** On a new installation NEAT does not know the title's pipelines yet, so the first session compiles them as they appear: it stutters, path tracing can take some minutes to come on, and the first picture of the world stands still while they are made: 2 minutes 22 seconds with 16 processor cores, longer with fewer. That is the compiler at work, so let it finish. The next start compiles everything before play, more than 80,000 pipelines. Allow 10 to 15 minutes with 16 processor cores and more with fewer. It is needed again after a graphics driver update, and in part after a NEAT update. If you used NEAT v0.2.0 with the same cache folder, the list is already there.
+**The first two starts are slower.** On a new installation NEAT does not know the title's pipelines yet, so the first session compiles them as they appear. The screen stays black, with a loading circle that can stand still: on our test PC with 16 processor cores, the world was there about four minutes after the start, with path tracing on. It takes longer with fewer cores, and that session goes on stuttering. This is the compiler at work, so let it finish. The next start compiles everything before play, more than 80,000 pipelines. Allow 10 to 15 minutes with 16 processor cores and more with fewer. It is needed again after a graphics driver update, and in part after a NEAT update. If you used NEAT v0.2.0 with the same cache folder, the list is already there.
 
 The programs are not signed, so Windows may warn you. GitHub builds them from the public source, and `SHA256SUMS.txt` lets you check the download.
 
@@ -286,7 +284,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.15.0`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.16.0`.
 
 ---
 
@@ -321,17 +319,15 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
 - HDR has not been checked on an HDR display.
 
-This list is for version 16. The download, version 15, also has a thin bright line between wall and ceiling by day, letters that flicker on distant signs in rain at night, and dark bathroom corners that are too bright.
-
 ---
 
 ## Branches and documentation
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 16, newer than the download |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 16 |
 | `hustler-17` | Development of version 17 |
-| [`v0.15.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.15.0) (tag) | Version 15, the download |
+| [`v0.16.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.16.0) (tag) | Version 16, the download |
 | `hustler` | The main branch until version 16 |
 | `multithread` | The older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
