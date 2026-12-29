@@ -12,7 +12,7 @@ The first download of the new NEAT. The compatibility layer of v0.2.0 is replace
 - **Weather:** rain, wet ground and puddles.
 - **Launcher:** Trophies and Mods pages, a performance journal, setups you can share, the options of the native renderer, and full gamepad control.
 
-The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/README.md) explains each technique. The [changelog](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/CHANGELOG.md) has the full list.
+The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md) explains each technique. The [changelog](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/CHANGELOG.md) has the full list.
 
 ## Speed
 
@@ -47,4 +47,4 @@ Version 15 has not been measured at 4K yet.
 
 GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.15.0). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
-NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/README.md#license-and-credits).
+NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).
