@@ -873,7 +873,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     float2 e = (b - a) * size, f = (c - a) * size;
     float density = gShaped ? sqrt(abs(e.x * f.y - e.y * f.x) / max(gArea, 1e-6)) : 0.0;
     float3 colour = t.SampleLevel(wrapLinear, uv, levelOf(density, footprint, mips)).rgb;
-    if (family == 1u) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
+    if (family == 1u && gKnown) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
     what = 1;
     uint palette = its_.its.z & 0x7ffffffu;
     if (generic && palette != 0u && isRow(viewOf(palette), IS_ROW))

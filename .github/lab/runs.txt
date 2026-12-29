@@ -1,4 +1,1 @@
-face | name=base frames=64 truth=128
-facenoon | name=base frames=64 truth=128
-facenight | name=base frames=64 truth=128
-faceroom | name=base frames=64 truth=128
+face | name=bare exact=0 frames=32 warm=24 truth=0 skip=flesh ; name=base base=bare exact=0 frames=32 warm=24 truth=0 ; name=mend base=bare exact=0 frames=32 warm=24 truth=0 with=flesh:flesh_m,skin:skin_m ; name=along base=bare exact=0 frames=32 warm=24 truth=0 with=skin:skin_m
