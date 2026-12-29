@@ -7,7 +7,9 @@ cbuffer Constants : register(b0)
     uint2 size;   // of the picture DLSS is given
     uint2 whole;  // of the one it makes
     float2 scale; // from a motion vector to pixels
-    uint flags;   // bit 0: the depth can be read; bit 1: the nearer, the larger it is; bit 2: the picture without the drops is there
+    uint flags;   // bit 0: the depth can be read; bit 1: the nearer, the larger it is; bit 2: the picture without the drops is there; bit 3: "then" is known
+    uint unused;
+    float4 then[4]; // from this picture to the last one, for what stands still: rows, for a place (-1 to 1, depth, 1) before them
 };
 
 #ifdef APART
@@ -22,11 +24,23 @@ RWTexture2D<float2> vectors_out : register(u1);
 RWTexture2D<float4> dry : register(u2);
 // What the drops add to each pixel, and in alpha how much of what is behind them they hide: never 0 where there are some (rr_mask.hlsl).
 RWTexture2D<float4> fallen : register(u3);
-// Of each 8 x 8 pixels: how far the drops there move, in pixels, and how much of them there is.
+// Of each 8 x 8 pixels: how far the drops there fall, in pixels, and how much of them there is.
 RWTexture2D<float4> tiles : register(u4);
 
 groupshared uint gsSame[64];
 groupshared float3 gsFall[64];
+
+// How far a drop has fallen on the screen, by how far it has moved there: without what the camera did. The title draws a streak along the way the drop falls through
+// the world, wherever the camera goes. From a car the two are far apart, and each dot of a near streak drawn out along its motion was a rung of a ladder.
+float2 fell(uint2 pixel, float depth, float2 moved)
+{
+    if ((flags & 8u) == 0u)
+        return moved;
+    float2 at = (float2(pixel) + 0.5) / float2(size) * float2(2.0, -2.0) + float2(-1.0, 1.0);
+    float4 was = at.x * then[0] + at.y * then[1] + depth * then[2] + then[3];
+    float2 stood = (was.xy / was.w - at) * float2(0.5, -0.5) * float2(size), fall = moved - stood;
+    return was.w > 0.0 && all(abs(fall) < 65000.0) ? fall : moved;
+}
 
 [numthreads(8, 8, 1)]
 void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -77,7 +91,7 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
             now = was;
             float much = fall.a + dot(fall.rgb, (float3)1.0) / (dot(abs(was.rgb), (float3)1.0) + 1e-6);
             if (all(abs(falls * scale) < 4096.0))
-                gsFall[lane] = float3(falls * scale, 1.0) * min(much, 1.0);
+                gsFall[lane] = float3(clamp(fell(id.xy, asfloat(drop.y), falls * scale), -4096.0, 4096.0), 1.0) * min(much, 1.0);
         }
         else
             motion = falls;
@@ -110,8 +124,8 @@ RWTexture2D<float4> made : register(u0);
 // become the line whose light they are.
 #define OPEN 0.25  // so much of its way to either side
 #define LEAST 2.0  // pixels: dots lie that far apart in a steep line
-#define MOST 8.0
-#define STEPS 6
+#define MOST 12.0  // and up to 15 in a thin one near by
+#define STEPS 8
 
 groupshared float3 gsTile[16];
 
