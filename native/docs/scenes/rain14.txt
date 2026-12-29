@@ -6,7 +6,7 @@
 #   rain, storm  plain rain, then a hurricane
 # Measure wall, door frame and paving against the sky half way up of the same picture, for the exposure differs. Without path tracing wall, door and paving have
 # 0.51, 0.13 and 0.34 to 0.37 in rain, 0.74 to 0.88, 0.31 and 0.50 to 0.61 in the storm. In version 14 the wall has 0.92 and 1.20 with it, the door 0.29 and 0.43:
-# good is less than 1.4 times what is there without, as in the shade on a dry day, and nothing darker than without. The paving is right and is to stay so. The red
+# what counts is the reference (version 17: .95 to 1.03 of it at all of them; the picture without path tracing has 0.68 of it in rain, so that is no measure). The red
 # hand of the walking signal, which makes its own light, must be as light in both: then the exposure is the same (1.18 and 1.25 times in version 14).
 # Since version 16 less of that light stays under cover, by the engine's rule: `cover` in the log is how much, on the mean, `cover_rule` and `cover_ground` are what the
 # rule goes by, `set path_cover off` leaves it out. At this place it is next to nothing (0.985). Version 17 lays the engine's own haze on the light's way from the sky and from

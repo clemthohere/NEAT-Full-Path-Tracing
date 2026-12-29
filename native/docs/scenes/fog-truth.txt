@@ -1,0 +1,43 @@
+# Fog by day against the exact light: with path tracing the open paving is 1.24 times as light in fog at noon as without (version 17, paths-air). In rain by day the picture
+# without was the wrong one, so only the reference can say which is right here. Some four minutes.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+# The world stands still for each set. NAME-off without path tracing, NAME with it, NAME-truth the reference after 40 seconds.
+#   noon, dawn   fog at 12:00 and at 6:00
+# Good: sky, far house, street's end, white wall, open paving and shade each .9 to 1.1 of the reference.
+# Then `python native/tools/truth.py --folder FOLDER`.
+empty on
+player hide
+go street -652.87 -182.82 2.39 0
+camera -652.87 -185.7 3.9 -6 0
+clock 12:00
+set path_tracing off
+weather fog
+set wet 0
+wait 30
+ready 90
+freeze on
+wait 5
+shot noon-off
+set path_tracing normal
+ready 180
+wait 15
+shot noon
+set path_reference on
+wait 40
+shot noon-truth
+set path_reference off
+set path_tracing off
+freeze off
+clock 6:00
+wait 25
+ready 90
+freeze on
+wait 5
+shot dawn-off
+set path_tracing normal
+ready 60
+wait 15
+shot dawn
+set path_reference on
+wait 40
+shot dawn-truth
