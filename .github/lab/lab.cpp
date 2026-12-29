@@ -73,6 +73,7 @@ static V unoct(float u, float v)
     return norm({x, y, z});
 }
 static u32 packNormal(V n) { float x, y; oct(n, x, y); return u32(roundf(sat(x * .5f + .5f) * 65535)) | u32(roundf(sat(y * .5f + .5f) * 65535)) << 16; }
+static V unpacked(u32 v) { return unoct((v & 65535) / 65535.f, (v >> 16) / 65535.f); }
 static u32 pack9(V c)
 {
     c = {std::min(std::max(c.x, 0.f), 65000.f), std::min(std::max(c.y, 0.f), 65000.f), std::min(std::max(c.z, 0.f), 65000.f)};
@@ -268,7 +269,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"locks", "900"}, {"each", "32"}, {"beside", "1"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"each", "32"}, {"beside", "1"}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
@@ -873,6 +874,37 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     if (worstOf >= 0) { save(tag + "-patches", worstOurs, .35f); save(tag + "-true", worstTrue, .35f); }
     save(tag, pictureOf(sumLit, sumGleam), 1); save(tag + "-one", pictureOf(lit, gleam), 1); save(tag + "-light", sumLit, .35f); save(tag + "-gleam", sumGleam, .35f);
 
+    // The light once more by this computer's own rays, in what the picture has: strands, collar and all, from right on the surface, where the reference's begin 3 cm and more off somebody and meet
+    // the coarser body. All that comes from around, five times on, and the lamps; every surface dull. (On walls it has to be what the reference says. On hair it is what falls on a round
+    // thread, not what that sends to the eye.) "exact=N": so many ways a pixel, 0 none.
+    vector<V> exact; const u32 ways_ = somebody ? num("exact") : 0;
+    if (ways_)
+    {
+        u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0});
+        auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
+        auto straight = [&](V p, V n, bool sun) {
+            V e = {0, 0, 0}; float c = dot(n, s.sun); if (sun && c > 0 && lum(s.sunny) > 0 && cast(s, p, s.sun, SEEN, 0, true).box < 0) e = e + s.sunny * c;
+            for (const Light& l : s.lights) { V to = l.at - p; float d2 = dot(to, to), x = d2 / (l.radius * l.radius); c = dot(n, to) / sqrtf(d2); if (c > 0 && x < 1 && cast(s, p, to, SEEN, 0, true, 1).box < 0) e = e + l.rgb * (c / d2 / 20 * (1 - x * x) * (1 - x * x)); }
+            return e * (1 / 3.14159265f);
+        };
+        rows([&](u32 y) { for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; if (what[i] < 0) continue; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis, n = unpacked(face[i * 4 + 1]), at_ = s.eye + d * deep[i] + plain[i] * 4e-4f, sum = straight(at_, n, false) * float(ways_); Dice u = {i * 2654435761u + 99}; const float u0 = u(), u1 = u();
+            for (u32 j = 0; j < ways_; j++)
+            {
+                V o = at_, m = n, through = {1, 1, 1};
+                for (int k = 0; k < 5; k++)
+                {
+                    float a = k ? u() : u0 + j * .7548776662f, r2 = k ? u() : u1 + j * .5698402909f; a = 6.2831853f * (a - floorf(a)); r2 = r2 - floorf(r2); float r = sqrtf(r2); V t = norm(cross(fabsf(m.z) < .9f ? V{0, 0, 1} : V{1, 0, 0}, m)), q = cross(m, t), w = norm(t * (r * cosf(a)) + q * (r * sinf(a)) + m * sqrtf(std::max(1 - r2, 0.f)));
+                    if (k == 0 && dot(w, plain[i]) <= 0) break;
+                    Seen g = cast(s, o, w, SEEN); if (g.box < 0) { sum = sum + through * below(w); break; }
+                    through = through * s.boxes[g.box].colour; m = dot(g.n, w) > 0 ? g.n * -1 : g.n; o = o + w * g.t + m * 4e-4f; sum = sum + through * straight(o, m, true);
+                }
+            }
+            exact[i] = sum * (s.exposure / ways_);
+        } });
+        printf("exact: %u ways %.1f s\n", ways_, (GetTickCount64() - b) / 1000.0);
+    }
     // Of somebody: each part, the fine relief of their skin, and pictures of them alone.
     auto somebodyTold = [&](std::function<void(const char*, std::function<bool(u32)>)> told) {
         // (Hair in the sun: where more than a quarter of the hair around is. Its edge: two pixels, before what is nobody.)
@@ -910,6 +942,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         double mean = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (skin_(i)) { mean += lum(truth[i]); n++; } float gain = float(.35 / std::max(mean / std::max(n, 1u), 1e-9)); auto alone = [&](vector<V> v) { for (u32 i = 0; i < N; i++) if (what[i] < 0) v[i] = {0, 0, 0}; return v; };
         large(tag + "-face-light", alone(sumLit), gain); large(tag + "-face-one", alone(lit), gain); large(tag + "-face-logs", alone(eachLit), gain); large(tag + "-face", pictureOf(sumLit, sumGleam), 1);
         if (num("truth")) { large(which + "-face-truth-light", alone(truth), gain); large(which + "-face-truth", pictureOf(truth, truthGleam), 1); }
+        if (!exact.empty()) large(which + "-face-exact-light", alone(exact), gain);
         { vector<V> v(N); for (u32 i = 0; i < N; i++) v[i] = V{1, 1, 1} * (what[i] < 0 ? 0 : openness[i]); large(which + "-face-narrow", v, 1.6f); }
     };
     // How they compare: all of it, each thing, each part of 8 x 6.
@@ -924,6 +957,11 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         if (!n) return;
         printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f logs %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
                sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), dim / std::max(b, 1e-9), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
+        if (!exact.empty())
+        {
+            V ce = {0, 0, 0}; double e = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && of(i)) { ce = ce + exact[i]; e += lum(exact[i]); }
+            printf("%-10s exact %.4f ours %.3f (%.2f %.2f %.2f) true %.3f (%.2f %.2f %.2f) logs %.3f\n", "", e / n, a / std::max(e, 1e-9), ca.x / std::max(ce.x, 1e-9f), ca.y / std::max(ce.y, 1e-9f), ca.z / std::max(ce.z, 1e-9f), b / std::max(e, 1e-9), cb.x / std::max(ce.x, 1e-9f), cb.y / std::max(ce.y, 1e-9f), cb.z / std::max(ce.z, 1e-9f), dim / std::max(e, 1e-9));
+        }
     };
     for (u32 c = 0; c < 48; c++) { if (c % 8 == 0) printf("mirror in parts:"); if (partTrue[c] > 0) printf(" %.2f (%.3f)", partOurs[c] / partTrue[c], partTrue[c] * 48 / N); else printf("  --         "); if (c % 8 == 7) printf("\n"); }
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);

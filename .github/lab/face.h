@@ -260,7 +260,7 @@ static Scene faceScene(const string& name, const Asked& k)
         if (name == "facenoon") { s.sun = norm({.28f, -.35f, .85f}); s.sunny = {11, 10.4f, 9.4f}; s.high = {.3f, .5f, .95f}; s.low = {.75f, .85f, 1.0f}; s.exposure = .36f; }
         if (name == "facenight")
         {
-            s.sunny = {0, 0, 0}; s.high = {.002f, .003f, .006f}; s.low = {.006f, .005f, .006f}; s.exposure = .5f;
+            s.sunny = {0, 0, 0}; s.high = {.002f, .003f, .006f}; s.low = {.006f, .005f, .006f}; s.exposure = 6;
             s.lights.push_back({{1.9f, -2.2f, 3.4f}, {160, 95, 38}, .1f, 30}); s.lights.push_back({{-.03f, 1.5f, 1.64f}, {12, 13, 16}, .05f, 15});
         }
     }
