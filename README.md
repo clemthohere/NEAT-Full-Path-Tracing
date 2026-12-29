@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.0"><strong>Download NEAT v0.17.0 (version 17)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.1"><strong>Download NEAT v0.17.1 (version 17.1)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -223,13 +223,17 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ## What is new
 
+### Version 17.1
+
+- **Rain seen from a car:** drops close to the camera are single, clean streaks with soft ends now, and no longer ladders of short strokes or lines with a saw edge.
+
+Tested on our PC in short starts by night and by day, driving forwards and backwards.
+
 ### Version 17
 
 - **Wet ground at night:** ground that has just come into view is calmer. In our test scenes its small squares of light are gone, and it is far less too bright after the camera has moved backwards.
 - **Lamps and signals far down a wet road** keep their reflection on a rainy night: glints of the road close by no longer push them out. Their streaks are still too weak.
-- **Rain from a car:** streaks lie the way the drops fall. Farther drops are clean streaks instead of ladders of dots. Drops close to the camera still look like small ladders.
-
-The two changes to wet roads came in last and have hardly been seen in the game yet.
+- **Rain from a car:** streaks lie the way the drops fall. Farther drops are clean streaks instead of ladders of dots. Drops close to the camera followed in 17.1.
 
 Version 17 was released before all of its long tests had ended. The comparison with the reference path tracer and with version 16's speed on the same walk are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
 
@@ -298,7 +302,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.0) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.1](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.1) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -324,7 +328,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.0`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.1`.
 
 ---
 
@@ -353,7 +357,7 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 **In general**
 
-- While you drive through rain, drops close to the camera look like small ladders, and bright streaks can have a stepped edge.
+- While you drive through rain, a single drop right in front of the camera can still look like a small ladder. We have seen this once.
 - The first session on a new installation stutters while pipelines compile (see [Install](#install)).
 - One of about 65 test starts of version 14 ended with a crash inside the graphics driver. It has not come back in the test starts of versions 15 and 16.
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
@@ -365,9 +369,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.1 |
 | `hustler-17` | Development of version 17 |
-| [`v0.17.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.0) (tag) | Version 17, the download |
+| [`v0.17.1`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.1) (tag) | Version 17.1, the download |
+| [`v0.17.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.0) (tag) | Version 17 |
 | [`v0.16.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.16.0) (tag) | Version 16 |
 | `hustler` | The main branch until version 16 |
 | `multithread` | The older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |

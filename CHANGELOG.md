@@ -1,5 +1,10 @@
 # NEAT changelog
 
+## 0.17.1
+
+- **Rain seen from a car:** drops close to the camera are single, clean streaks with soft ends, and no longer ladders of short strokes or lines with a saw edge.
+  A streak now takes the wind into account, which blows a drop towards the camera or away from it, and the light of a drop before a lamp is bounded.
+
 ## 0.17.0
 
 Released before all of its long tests had ended: its light beside the exact light has not been measured yet. It is about as fast as 0.16.0. Path tracing takes as long
