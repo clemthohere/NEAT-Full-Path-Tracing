@@ -168,7 +168,7 @@ float sq(float x) { return x * x; }
 void teach(uint hint, float3 d, float3 came)
 {
     uint at = OFF_HINT_NEW + hint * HINT_BYTES + hintPlace(finesOf(hint), d) * 8u, old;
-    world.InterlockedAdd(at, TRIES(4096u) ? uint(min(sq(lum(came) * gCam.exposure / gLevel), 4e6) * 0.125 + float(hash32(hint * 0x9e3779b9u ^ gTick ^ asuint(came.y)) >> 8) * 0x1p-24) : uint(min(sq(lum(came) * gCam.exposure / gLevel), 65000.0) * 8.0 + 0.5), old);
+    world.InterlockedAdd(at, uint(min(sq(lum(came) * gCam.exposure / gLevel), 65000.0) * 8.0 + 0.5), old);
     world.InterlockedAdd(at + 4u, 1u, old);
 }
 // How much of the sky is seen from there, 0 to 1: indoors next to nothing.
@@ -198,6 +198,8 @@ float cutFalls(Cut c, float3 n)
 // "cut": what was taken from the light of a pixel that faces "n", "lean" by which ways, each for as much as it had, "stays" how much of each was left, in parts of
 // it, the same way; "ways": of how many, those that led nowhere too, or it would be too much. (All pixels there together get what all of them lost, no more and
 // no less, whatever each one lost: the mean of the light is divided by the mean of how much falls on them.) "left": how bright what was left of it is.
+float cutMost() { return TRIES(8192u) ? 40000.0 : TRIES(2048u) ? 8000.0 : 2000.0; }
+float cutUnit_() { return 128000.0 / cutMost(); }
 void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float3 n, uint ways, uint dice)
 {
     uint at = OFF_HINT_CUT + hint * CUT_BYTES, old;
@@ -205,11 +207,12 @@ void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float
     float falls = cutFalls(c, n), as_ = gCam.exposure / gLevel, high = max(cut.x, max(cut.y, cut.z)) * as_;
     world.InterlockedAdd(at + 12u, ways, old);
     world.InterlockedAdd(at + 28u, uint(falls * float(ways) * 1024.0 + 0.5), old);
-    if (left > 0.0) world.InterlockedAdd(at + 80u, uint(min(left * as_, TRIES(8192u) ? 40000.0 : 2000.0) * (TRIES(8192u) ? 3.2 : 64.0) + float(dice >> 8) * 0x1p-24), old);
+    if (left > 0.0) world.InterlockedAdd(at + 80u, uint(min(left * as_, cutMost()) * cutUnit_() + float(dice >> 8) * 0x1p-24), old);
     if (!(high > 0.0) || !isfinite(high)) return;
-    as_ *= (TRIES(8192u) ? 3.2 : 64.0) * min((TRIES(8192u) ? 40000.0 : 2000.0) / high, 1.0);
-    uint3 v = uint3(cut * as_ + 0.5);
-    int3 w = int3(round(lean * as_));
+    as_ *= cutUnit_() * min(cutMost() / high, 1.0);
+    float luck = float(dice >> 8) * 0x1p-24;
+    uint3 v = uint3(cut * as_ + luck);
+    int3 w = int3(floor(lean * as_ + luck));
     if (v.x) world.InterlockedAdd(at, v.x, old);
     if (v.y) world.InterlockedAdd(at + 4u, v.y, old);
     if (v.z) world.InterlockedAdd(at + 8u, v.z, old);
@@ -217,7 +220,7 @@ void teachCut(uint hint, float3 cut, float left, float3 lean, float stays, float
     if (w.y) world.InterlockedAdd(at + 20u, uint(w.y), old);
     if (w.z) world.InterlockedAdd(at + 24u, uint(w.z), old);
     // (Of a way of which a third was left, what faces there a third as much would have had nothing cut.)
-    uint least = uint(stays * cutFaces(c, n) * as_ + 0.5);
+    uint least = uint(stays * cutFaces(c, n) * as_ + luck);
     if (least) world.InterlockedAdd(at + 64u, least, old);
 }
 // The mean of it, how much falls on the mean pixel, and how bright what was left is on the mean. (false: not known yet, and nothing is to be cut there)
@@ -238,10 +241,10 @@ groupshared uint gsCame[64], gsFineCame[64], gsFines;
 float2 hintTold(uint at, uint2 found, bool new_)
 {
     uint kept = new_ ? 0u : world.Load(at + 4u);
-    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? (f16tof32(kept) * (TRIES(4096u) ? 64.0 : 1.0) * had + float(found.x) * (TRIES(4096u) ? 8.0 : 0.125)) / many : 0.0;
+    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? (f16tof32(kept) * had + float(found.x) * 0.125) / many : 0.0;
     return isfinite(mean) ? float2(mean, many) : 0.0;
 }
-uint packTold(float2 told) { return f32tof16(min(TRIES(4096u) ? told.x / 64.0 : told.x, 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
+uint packTold(float2 told) { return f32tof16(min(told.x, 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
 float hintWorth(float2 told, float else_, float least) { return sqrt(max((told.x * told.y + else_) / (told.y + 1.0), least)) + 1e-9; }
 // What a part of one of the four is worth. Half a metre beside, where the hint counts too, a window stands a little further: some of what is known of the parts
 // next to it counts for it, and it is never quite forgotten.
@@ -341,8 +344,9 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         uint2 stayed = world.Load2(cutAt + 76u);
         float left = head.z >= HINT_NEW || !isfinite(asfloat(stayed.x)) ? 0.0 : asfloat(stayed.x);
         if (!all(isfinite(asfloat(kept.xyz))) || !all(isfinite(which)) || !isfinite(least)) { kept = 0u; which = 0.0; least = 0.0; }
-        float cutUnit = TRIES(8192u) ? 3.2 : 64.0;
+        float cutUnit = cutUnit_();
         float3 back = asfloat(kept.xyz), told = float3(cut.xyz) / cutUnit;
+        float was_ = lum(back);
         which.xyz *= lum(back); least *= lum(back);
         float ways = float(cut.w), of_ = cutWays(kept.w);
         float2 soon = cutSoon(kept.w);
@@ -350,14 +354,16 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // anew then, what is known at once much less.
         float changed = asfloat(facts.Load(992));
         float anew = changed >= 0.0 ? saturate(2.0 * changed) : 0.0;
-        of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
+        of_ = min(of_, 1e6) * lerp(TRIES(4096u) ? 0.996 : CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;
         which = of_ + ways > 0.0 ? (which * of_ + float4(float3(int3(by_.xyz)) / cutUnit, float(by_.w) / 1024.0)) / (of_ + ways) : 0.0;
         left = of_ + ways > 0.0 ? (left * of_ + float(stayed.y) / cutUnit) / (of_ + ways) : 0.0;
         least = of_ + ways > 0.0 ? (least * of_ + float(world.Load(cutAt + 64u)) / cutUnit) / (of_ + ways) : 0.0;
         least = min(least / max(lum(back), 1e-20), 0.95);
         which.xyz /= max(max(lum(back), length(which.xyz)), 1e-20);
-        soon.x = soon.y + ways > 0.0 ? (soon.x * soon.y + lum(told)) / (soon.y + ways) : 0.0;
+        float just = lum(told);
+        if (TRIES(4096u) && of_ > CUT_LEAST) just = min(just, 8.0 * was_ * ways);
+        soon.x = soon.y + ways > 0.0 ? (soon.x * soon.y + just) / (soon.y + ways) : 0.0;
         of_ += ways; soon.y += ways;
         // Such rays are few, and what a few frames say of them comes and goes: a
         // whole wall was seen to breathe with it. So the long mean counts, unless
