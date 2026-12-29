@@ -133,6 +133,40 @@ static Scene sceneOf(const string& name)
             s.lights.push_back({{9.0f, 3.0f, 4.2f}, {240, 170, 90}, .08f, 30});
         }
     }
+    else if (name == "bath" || name == "bathday" || name == "bathlamp")
+    {
+        // A bath without a window: its light comes through an open door from the bed room, where the sun falls in. A tub stands behind a curtain, so what is in there
+        // has light that came round two or three corners alone, a twentieth to a fiftieth of what the tiles by the door have. ("bathday": the door shows the window.)
+        V tile = {.72f, .7f, .66f}, cloth = {.62f, .56f, .48f}, tub = {.8f, .79f, .77f}; float t = .2f, w0 = name == "bathday" ? .1f : 1.6f, w1 = w0 + 1.7f;
+        s.boxes.push_back({{-t, -5.4f, -t}, {4.2f, 3 + t, 0}, {.42f, .4f, .37f}, .35f, .04f, 3});     // 0 floor
+        s.boxes.push_back({{-t, -5.4f, 2.4f}, {4.2f, 3 + t, 2.6f}, white, .9f, 0, 3});                  // 1 ceiling
+        s.boxes.push_back({{-t, 3, 0}, {4.2f, 3 + t, 2.4f}, tile, .25f, .04f, 3});                       // 2 the wall behind the tub
+        s.boxes.push_back({{-t, -5.4f, 0}, {0, 3, 2.4f}, tile, .3f, .04f, 3});                           // 3 the wall on the left
+        s.boxes.push_back({{2.6f, 0, 0}, {2.8f, 3, 2.4f}, tile, .3f, .04f, 3});                          // 4 the wall on the right
+        s.boxes.push_back({{1.0f, -t, 0}, {4.2f, 0, 2.4f}, white, .8f, 0, 3});                           // 5 the wall with the door
+        s.boxes.push_back({{0, -t, 0}, {.15f, 0, 2.4f}, white, .8f, 0, 3}); s.boxes.push_back({{.15f, -t, 2.05f}, {1.0f, 0, 2.4f}, white, .8f, 0, 3}); // 6 7
+        s.boxes.push_back({{0, 2.2f, 0}, {2.6f, 2.28f, .55f}, tub, .2f, .04f, 3});                       // 8 the tub's front with its rim
+        s.boxes.push_back({{0, 2.94f, 0}, {2.6f, 3, .55f}, tub, .2f, .04f, 3});                          // 9 its back
+        s.boxes.push_back({{0, 2.28f, 0}, {.06f, 2.94f, .55f}, tub, .2f, .04f, 3}); s.boxes.push_back({{2.5f, 2.28f, 0}, {2.6f, 2.94f, .55f}, tub, .2f, .04f, 3}); // 10 11
+        s.boxes.push_back({{.06f, 2.28f, 0}, {2.5f, 2.94f, .12f}, tub, .2f, .04f, 3});                    // 12 its floor
+        s.boxes.push_back({{.8f, 2.16f, .3f}, {2.58f, 2.18f, 2.05f}, cloth, .9f, 0, 3});                  // 13 the curtain
+        s.boxes.push_back({{0, 2.5f, .75f}, {.16f, 2.56f, .81f}, {.03f, .03f, .03f}, .15f, .9f, 3});      // 14 the spout
+        s.boxes.push_back({{2.05f, .5f, 0}, {2.6f, 1.2f, .8f}, white, .3f, .04f, 3});                    // 15 the basin
+        s.boxes.push_back({{4.0f, -5.4f, 0}, {4.2f, 0, 2.4f}, white, .8f, 0, 3});                        // 16 the bed room's right wall
+        s.boxes.push_back({{0, -5.4f, 0}, {w0, -5.2f, 2.4f}, white, .8f, 0, 3}); s.boxes.push_back({{w1, -5.4f, 0}, {4.0f, -5.2f, 2.4f}, white, .8f, 0, 3}); // 17 18
+        s.boxes.push_back({{w0, -5.4f, 0}, {w1, -5.2f, .9f}, white, .8f, 0, 3}); s.boxes.push_back({{w0, -5.4f, 2.1f}, {w1, -5.2f, 2.4f}, white, .8f, 0, 3}); // 19 20
+        s.boxes.push_back({{2.2f, -2.4f, 0}, {4.0f, -.5f, .55f}, red, .9f, 0, 3});                        // 21 the bed
+        s.boxes.push_back({{-60, -60, -.6f}, {60, 60, -.35f}, {.3f, .29f, .27f}, .8f, 0, 3});            // 22 ground
+        s.boxes.push_back({{-14, -26, -.35f}, {18, -18, 7}, {.55f, .42f, .33f}, .8f, 0, 3});              // 23 the house opposite
+        s.eye = {.32f, .12f, 1.62f}; s.look = {1.2f, 2.7f, .78f}; s.fov = 74;
+        s.sun = norm({.18f, -.72f, .6f}); s.sunny = {9, 8.2f, 7}; s.high = {.35f, .55f, 1.0f}; s.low = {.8f, .85f, .95f}; s.exposure = 6;
+        if (name == "bathlamp")
+        {
+            // By night, with a lamp over the basin.
+            s.sunny = {0, 0, 0}; s.high = {.002f, .003f, .006f}; s.low = {.006f, .005f, .006f}; s.exposure = 3;
+            s.lights.push_back({{2.3f, .85f, 2.0f}, {40, 30, 20}, .05f, 12});
+        }
+    }
     else if (name == "neon")
     {
         // A wet street at night, half a kilometre of it: a thin neon frame high on a tower far away, signals, and small signs on both sides that all want ways.
@@ -568,10 +602,23 @@ int main(int argc, char** argv)
         f = fopen((out + "/" + name + ".bin").c_str(), "wb"); fwrite(p.data(), 12, p.size(), f); fclose(f);
     };
     // The last picture, for mirrors and light: as clean as if a denoiser had made it (a running mean), or as it is.
-    vector<V> cleanLit, cleanGleam; bool flying = false;
+    vector<V> cleanLit, cleanGleam, logLit, logGleam; bool flying = false;
+    // ("picture=logs": the mean of logarithms, of 3 x 3 pixels of the same thing and over the frames, which is about what Ray Reconstruction leaves of light that few find.)
+    auto byLogs = [&](const vector<V>& from, vector<V>& had, vector<V>& to) {
+        double usual = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { usual += lum(from[i]); n++; } const float least = float(usual / std::max(n, 1u)) * .002f + 1e-9f;
+        const bool first = had.empty() || flying; if (first) had.assign(N, V{0, 0, 0}); to.resize(N);
+        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; V a = {0, 0, 0}; float m = 0;
+            for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (what[o] != what[i]) continue; a = a + from[o]; m++; }
+            a = a * (1 / std::max(m, 1.f)); V l = {logf(a.x + least), logf(a.y + least), logf(a.z + least)};
+            had[i] = first ? l : had[i] + (l - had[i]) * .12f; to[i] = {std::max(expf(had[i].x) - least, 0.f), std::max(expf(had[i].y) - least, 0.f), std::max(expf(had[i].z) - least, 0.f)};
+        }
+    };
     auto showed = [&](u32 tick, const vector<V>& lit, const vector<V>& gleam) {
         if (cleanLit.empty() || flying || keys["picture"] == "raw") { cleanLit = lit; cleanGleam = gleam; }
         for (u32 i = 0; i < N; i++) { cleanLit[i] = cleanLit[i] + (lit[i] - cleanLit[i]) * .12f; cleanGleam[i] = cleanGleam[i] + (gleam[i] - cleanGleam[i]) * .12f; }
+        if (keys["picture"] == "logs") { byLogs(lit, logLit, cleanLit); byLogs(gleam, logGleam, cleanGleam); }
         vector<V> p = pictureOf(cleanLit, cleanGleam); vector<u32> v(N * 2);
         for (u32 i = 0; i < N; i++) { bool matte = what[i] >= 0 && s.boxes[what[i]].rough > .5f; v[i * 2] = pack9(p[i]); v[i * 2 + 1] = (bits(deep[i]) & ~1u) | (matte ? 1u : 0u); }
         V x = right * tanx, y = up * tany;
