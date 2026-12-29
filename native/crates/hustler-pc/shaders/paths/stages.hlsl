@@ -928,7 +928,8 @@ bool fromThem(uint at, out float3 light)
         light = unpack9(had.x) / max(factCamera(OFF_SHOWN).exposure, 1e-20);
     }
     float3 light_ = light;
-    if (GLOW && facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0 * saturate(dot(face, asfloat(facts.Load3(48)))));
+    float had_ = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0; // (the root of how much sun is there)
+    if (GLOW && facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * had_ * had_ * saturate(dot(face, asfloat(facts.Load3(48)))));
     return !(spotBright(max(light_, 0.0)) > SPOT_SHOWN);
 }
 bool closeHere(uint i, uint2 ray)
