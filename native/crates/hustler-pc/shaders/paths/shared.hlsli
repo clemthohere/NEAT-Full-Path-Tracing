@@ -120,7 +120,7 @@ uint gridAt(float3 p)
 // the last's, 16 bytes each: the way; what light comes from there, exposed; how
 // far that is and for how much it stands (halves); depth (half), normal (2 x 5
 // bits), for how many tries it counts (6; 0: none is kept, the light itself
-// lies in the first 8 bytes). Beside it, 4 bytes: which way the place it ends
+// lies in the first 8 bytes; for people the slope of theirs, "leansAt"). Beside it, 4 bytes: which way the place it ends
 // at faces (2 x 8 bits), 0x10000 if it is of this very frame.
 #define OFF_PATHS (OFF_SLOT + 1088u)
 uint pathAt(uint index, uint side) { return OFF_PATHS + (side * PIXELS + index) * 16u; }

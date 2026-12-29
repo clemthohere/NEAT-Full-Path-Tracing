@@ -53,8 +53,14 @@ cbuffer Settings : register(b0)
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
-                              // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
+#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: on what they mirror ("FOLD_DEEP"), and in hair, where it only shares
+                              // the light out between the strands ("skin")
+// To try on the PC, not to merge: "path_order" 0 is 0.17.2, 512 and hair and mirrors, 8192 and hair's outline, 8704 and relief, 16384 and contact shadows, 16896 those without a layout, 24576 contact shadows and the glow of sunlit skin, 25088 and shade by lamplight.
+#define LEVEL ((TRIES(512u) ? 1u : 0u) + (TRIES(8192u) ? 2u : 0u) + (TRIES(16384u) ? 4u : 0u))
+#define OLD_PEOPLE (LEVEL < 1u)
+#define NO_RELIEF (LEVEL < 3u)
+#define FOLD_DEEP 0.6         // and what it leaves there where a place is so deep that rays miss it: only from there on it counts on hair as a whole and on what people mirror
+#define FOLDS 0.8             // by which power of it the light on skin and clothes is laid out over the few centimetres that "skin" evens: no light is lost by that
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
@@ -907,7 +913,6 @@ float3 glow(Hit h, float3 d)
     return 0.0; // left to "shadeHeavy"
 #else
     uint number = recordWord(h.record, 0) >> 22;
-    if (!gKnown && number == 158u) return asfloat(uint3(recordWord(h.record, 28), recordWord(h.record, 32), recordWord(h.record, 36)));
     int row = gKnown ? glowRow(number) : -1;
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
@@ -1936,6 +1941,17 @@ float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
     return o.found && !o.person ? p + n * (o.off + 0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
                                 : p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
 }
+// Light that bounces starts right off people, not a finger's breadth before them: what touches somebody, a collar the neck, a chin the throat, is in its way from there
+// on. The rays' body may lie up to a centimetre beside the picture's: "before" has the ways begin outside of it. (Not for lamps: their shadows have hard edges, and the
+// facets of that body would show in them.)
+// Hair is not in the rays' scene and has starts of its own.
+#define CLOSE_FROM 0.001
+#define CONTACT (LEVEL >= 4u) // "path_order 2048": all of that, to measure; without it people have what they had. (512 as well: 2048 and 4096 have a meaning for wet ground too, paths.rs)
+#define LAMPS_PAST (LEVEL == 7u) // "path_order 25088": and noses, chins and hair throw their shade by lamplight
+#define GLOW (LEVEL >= 6u) // "path_order 24576": and sunlit skin glows on the shade beside it
+#define NO_FOLDS (LEVEL == 5u) // and "16896": the title's measure lays no light out on skin and clothes
+bool isClose(Outer o, uint stuff) { return CONTACT && o.person && !isHair(stuff, gTick); }
+float3 closeStart(Outer o, float3 p, float3 n, float3 back, float z) { return p + n * (0.002 + 0.001 * z) + back * (o.before + 0.001 + 0.0006 * z); }
 // Whether a building is in the way: any will do.
 float building(float3 o, float3 d, float tmin, float tmax)
 {
