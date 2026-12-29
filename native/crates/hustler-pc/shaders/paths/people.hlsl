@@ -21,6 +21,7 @@
 bool isSkin(uint record)
 {
     uint number = recordWord(record, 0) >> 22;
+    if (!gKnown && number == 159u) return true;
     if (!gKnown || number >= 512u) return false;
     uint rule = ruleOf(number), how = rule >> 3;
     return (rule & 7u) == 6u && how >= 8u && how < 32u;
@@ -179,7 +180,7 @@ void flesh(uint3 id : SV_DispatchThreadID)
     uint2 fit = world.Load2(fitAt(id.xy >> 3, gFull.x));
     float3 light;
     if (hair) light = throughHair(o.s, fit, top);
-    else light = throughSkin(o.s, outer.before, stuff, fit, top);
+    else return;
     if (all(isfinite(light))) world.Store(otherAt(index), pack9(bounded(light, 8.0 * top) * gCam.exposure));
     tellWrong();
 }
