@@ -14,6 +14,9 @@ if (!(Test-Path (Join-Path (Split-Path $Dxc) 'dxil.dll'))) { throw "no dxil.dll 
 $all = @'
 path cellsFind cellsFind
 path skin skin
+path skin skin_n -DSKIN_WIDE=0.015
+path skin skin_f -DLESS_FOLD=0.5
+path skin skin_b -DSKIN_WIDE=0.015 -DLESS_FOLD=0.5
 path fog fog -DHAZE
 mist mist mist -DHAZE
 stages tally tally
@@ -29,6 +32,9 @@ stages starts starts
 stages aim aim
 stages shoot shoot
 stages shade shade -DLIGHT_ONES
+stages shade shade_o -DLIGHT_ONES -DOLD_LOOKS -DOLD_SPOT
+stages shade shade_s -DLIGHT_ONES -DOLD_SPOT
+stages shade shade_h -DLIGHT_ONES -DHAIR_TOO
 stages shadeHeavy shadeHeavy -DHEAVY
 stages shadeSorted shadeSorted -DLIGHT_ONES -DSORTED
 stages shadeSorted heavySorted -DHEAVY -DSORTED
@@ -45,6 +51,8 @@ stages ask ask
 stages glitterGive glitterGive
 stages mix mix
 people flesh flesh
+people flesh flesh_skin -D LAB_HAIR=0
+people flesh flesh_hair -D LAB_HAIR=1
 stages evenFind evenFind
 stages even even
 truth truth truth
