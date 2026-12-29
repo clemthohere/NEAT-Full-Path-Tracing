@@ -883,7 +883,7 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     }
     asks = true;
     if (!shownThen(h.position, h.normal, false, light)) return false;
-    if (SIGNS && spotBright(light) > SPOT_SHOWN)
+    if (SIGNS && spotBright(light) > SPOT_ALONE)
     {
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
         uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22;
@@ -2134,7 +2134,7 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     header();
     loadLamps();
     // (The words are others here: from where to where each part goes.)
-    uint2 part = group.x == 0u ? uint2(bounces, samples & 255u) : uint2(budget, leftOut);
+    uint2 part = group.x == 0u ? uint2(bounces, samples) : uint2(budget, leftOut);
     uint row = OFF_MET + id.x * 64u;
     float2 from = float2(part.x & 65535u, part.x >> 16) / 65535.0, to = float2(part.y & 65535u, part.y >> 16) / 65535.0;
     uint2 at = min(uint2(lerp(from, to, (float2(lane & 3u, lane >> 2) + 0.5) / float2(4.0, 2.0)) * float2(gFull)), gFull - 1u);
@@ -2325,18 +2325,78 @@ Pixel stoneOf(Pixel m, float3 n)
     m.n = n; m.nv = nv; m.slant = sqrt(m.alpha * m.alpha * (1.0 - nv * nv) + nv * nv);
     return m;
 }
-// Without grain it is as much rougher as the stones around lean.
+groupshared float2 gsFluxFrom;              // where the middle of this tile was, in tiles from the middle of the first of those nine; below 0: nowhere
+groupshared int2 gsFluxFirst;
+groupshared float gsFluxAs;                 // by how much more light is exposed now
+groupshared float gsRestKeeps;              // how much of what is known of the lights on no list still counts, by how far the eye has gone
+#define REST_LONG 96.0  // what stands on no list is known for so many frames,
+#define REST_TURNS 1.0  // and for as much less as the eye goes on, in parts of how far away the ground is
+// Where a tile was in the last frame, and how much of what was known there still counts.
+void fluxWhere(uint2 tile)
+{
+    uint2 mid = min(tile * 8u + 4u, gFull - 1u);
+    float z = depthOf(int2(mid)), deep;
+    Camera old;
+    float3 moved;
+    float2 at;
+    gsFluxFrom = -1.0; gsFluxFirst = 0; gsFluxAs = 0.0; gsRestKeeps = 0.0;
+    if (!(z > 0.0) || z >= FAR_FADE || !wasAt(viewRay(mid) * z, old, moved, at, deep)) return;
+    // (The middle of a tile is four pixels from its edge, and so is that of the pixel here from its own.)
+    float2 was = float2(tile) + (at * float2(gFull) - (float2(mid) + 0.5)) / 8.0;
+    gsFluxFirst = int2(floor(was - 0.4375));
+    gsFluxFrom = was - float2(gsFluxFirst); gsFluxAs = gCam.exposure / old.exposure;
+    // (Seen from elsewhere the ground there mirrors something else, and other lights are on its list: what was true a second ago made it half as bright again.)
+    gsRestKeeps = max((1.0 - 1.0 / REST_LONG) * (1.0 - REST_TURNS * length(moved) / z), 0.5);
+}
+// Without grain it is as much rougher as the stones around lean, those of the tiles there over a second ("leanTold"). By the 25 around the pixel in this frame alone one that leans far was
+// among them now and not then, and the ground that the denoiser was given for smooth and lasting went up and down with it from frame to frame.
+#define LEAN_LONG 48.0 // frames
+groupshared float gsLeanHad[9]; // of nine tiles of the last frame: how much the stones lean and how rough they are, both squared, on the mean; 0: not known
+groupshared float gsLeanRough[64]; // how rough each pixel's own is, squared twice
+float leanAt(int2 q)
+{
+    if (!(gsFluxFrom.x >= 0.0) || any(q < 0) || any(q >= int2((gFull + 7u) >> 3))) return 0.0;
+    uint4 v = world.Load4(restAt(uint2(q), gFull.x, (gTick & 1u) ^ 1u) + 16u);
+    return v.w == gTick - 1u ? f16tof32(v.y >> 16) : 0.0;
+}
+// "in_" of the tile's own pixels, by the four tiles around.
+float leanHere(float2 in_)
+{
+    if (!(gsFluxFrom.x >= 0.0)) return 0.0;
+    float2 at = gsFluxFrom + (in_ - 3.5) / 8.0, f = frac(at);
+    uint2 b = uint2(at);
+    uint k = b.y * 3u + b.x;
+    float4 v = float4(gsLeanHad[k], gsLeanHad[k + 1u], gsLeanHad[k + 3u], gsLeanHad[k + 4u]);
+    float4 w = select(v > 0.0, float4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y), 0.0);
+    float all_ = dot(w, 1.0);
+    return all_ > 0.05 ? dot(v, w) / all_ : 0.0;
+}
 float plainAlpha(uint lane, float alpha)
 {
-    float2 sum = float2(0.0, 1e-6);
-    int2 at = int2(lane & 7u, lane >> 3);
-    [loop] for (uint k = 0u; k < 25u; k++)
+    float known = leanHere(float2(lane & 7u, lane >> 3));
+    [branch] if (!(known > 0.0))
     {
-        int2 q = at + int2(k % 5u, k / 5u) - 2;
-        float lean = all(q >= 0) && all(q < 8) ? gsLean[q.y * 8 + q.x] : -1.0;
-        if (lean >= 0.0) sum += float2(lean, 1.0);
+        float2 sum = float2(0.0, 1e-6);
+        int2 at = int2(lane & 7u, lane >> 3);
+        [loop] for (uint k = 0u; k < 25u; k++)
+        {
+            int2 q = at + int2(k % 5u, k / 5u) - 2;
+            float lean = all(q >= 0) && all(q < 8) ? gsLean[q.y * 8 + q.x] : -1.0;
+            if (lean >= 0.0) sum += float2(lean, 1.0);
+        }
+        known = sum.x / sum.y + alpha * alpha;
     }
-    return sqrt(clamp(sum.x / sum.y + alpha * alpha, 1e-3, 1.0));
+    return sqrt(clamp(known, 1e-3, 1.0));
+}
+// What this frame says of it joins that; it lies beside what is known of the lights on no list ("restTold").
+uint leanWord(uint2 tile) { return restAt(tile, gFull.x, gTick & 1u) + 20u; }
+void leanTold(uint2 tile)
+{
+    float had = leanHere(3.5);
+    float2 sum = 0.0;
+    [loop] for (uint k = 0u; k < 64u; k++) if (gsLean[k] >= 0.0) sum += float2(gsLean[k] + gsLeanRough[k], 1.0);
+    if (sum.y > 0.0) had = max(had > 0.0 ? lerp(had, sum.x / sum.y, 1.0 / LEAN_LONG) : sum.x / sum.y, 1e-3);
+    world.Store(leanWord(tile), f32tof16(had) << 16);
 }
 void grained(uint lane, Pixel m, float3 g)
 {
@@ -2789,14 +2849,8 @@ void glitter(uint2 at, uint index, Asks mine, uint4 own, float chance, Lobe lobe
 #define FLUX_FINDS 6.0 // and with that this many finds count for as much as what is expected
 #define FLUX_LONG 12.0 // and half of this frame's count for as much as so many frames before
 #define FLUX_LEAST 0.5 // how much wider a mirror blurs than the spot is, squared: one that shows what is on the sign, a puddle, finds that itself
-#define REST_LONG 96.0  // what stands on no list is known for so many frames,
-#define REST_TURNS 1.0  // and for as much less as the eye goes on, in parts of how far away the ground is
 #define FLUX_SPREAD 0.3 // how much of the kernel that takes over the last frame's is one tile wider: the ways of the tiles around count too
 groupshared float4 gsFlux[9u * TILE_SHOWN]; // of nine tiles of the last frame, for each spot of this one: how bright it is, from how many ways that is known
-groupshared float2 gsFluxFrom;              // where the middle of this tile was, in tiles from the middle of the first of those nine; below 0: nowhere
-groupshared int2 gsFluxFirst;
-groupshared float gsFluxAs;                 // by how much more light is exposed now
-groupshared float gsRestKeeps;              // how much of what is known of the lights on no list still counts, by how far the eye has gone
 groupshared uint gsFluxMet[TILE_SHOWN];     // when a ray met the spot last
 groupshared uint2 gsFluxIs[TILE_SHOWN];     // the name it has, and the one it had when it was nearer or farther away (NO_SPOT: none, 0x80000000: nor)
 groupshared float4 gsFluxTurn[TILE_SHOWN];  // its colour, if it has just changed ("signs"), by how much brighter it is now; w: whether
@@ -2838,20 +2892,7 @@ void fluxFirst(uint2 tile, uint lane)
         // (What no ray meets is out.)
         if (gTick - head.y <= 4u && all_.y >= FLUX_SURE) gsFluxGuess[lane] = float4(hue * (all_.x * gsFluxAll[lane] / max(felt(hue), 1e-3)), clamp(FLUX_FINDS / max(all_.x, 1e-3), FLUX_SURE, 10.0 * FLUX_SURE));
     }
-    if (lane != 0u) return;
-    uint2 mid = min(tile * 8u + 4u, gFull - 1u);
-    float z = depthOf(int2(mid)), deep;
-    Camera old;
-    float3 moved;
-    float2 at;
-    gsFluxFrom = -1.0; gsFluxFirst = 0; gsFluxAs = 0.0; gsRestKeeps = 0.0;
-    if (!(z > 0.0) || z >= FAR_FADE || !wasAt(viewRay(mid) * z, old, moved, at, deep)) return;
-    // (The middle of a tile is four pixels from its edge, and so is that of the pixel here from its own.)
-    float2 was = float2(tile) + (at * float2(gFull) - (float2(mid) + 0.5)) / 8.0;
-    gsFluxFirst = int2(floor(was - 0.4375));
-    gsFluxFrom = was - float2(gsFluxFirst); gsFluxAs = gCam.exposure / old.exposure;
-    // (Seen from elsewhere the ground there mirrors something else, and other lights are on its list: what was true a second ago made it half as bright again.)
-    gsRestKeeps = max((1.0 - 1.0 / REST_LONG) * (1.0 - REST_TURNS * length(moved) / z), 0.5);
+    if (lane == 0u) fluxWhere(tile);
 }
 // Whether a tile knew it by that name in the last frame.
 bool fluxHas(uint at, uint is)
@@ -3035,6 +3076,7 @@ void restLast(uint lane)
     }
     gsRestHad[lane] = 0.0;
     int2 q = gsFluxFirst + int2(lane % 3u, lane / 3u);
+    gsLeanHad[lane] = leanAt(q);
     if (!(gsFluxFrom.x >= 0.0) || any(q < 0) || any(q >= int2((gFull + 7u) >> 3))) return;
     uint4 v = world.Load4(restAt(uint2(q), gFull.x, (gTick & 1u) ^ 1u) + 16u);
     if (v.w == gTick - 1u) gsRestHad[lane] = float4(unpackHalf4(v.xy).rgb * gsFluxAs, asfloat(v.z));
@@ -3065,7 +3107,8 @@ void restTold(uint2 tile)
     float all_ = had.w + new_.w;
     float3 now = (had.rgb + new_.rgb) / max(all_, 1e-12);
     bool good = all_ > 0.0 && all(isfinite(now));
-    world.Store4(restAt(tile, gFull.x, gTick & 1u) + 16u, good ? uint4(packHalf4(now, 0.0), asuint(all_), gTick) : 0u);
+    // (How rough its ground is without grain lies there already: "leanTold".)
+    world.Store4(restAt(tile, gFull.x, gTick & 1u) + 16u, uint4((good ? packHalf4(now, 0.0) : 0u) | uint2(0u, world.Load(leanWord(tile)) & 0xffff0000u), good ? asuint(all_) : 0u, gTick));
 }
 // Where the light of a tile comes from, for the engine's own passes: that of the lamps, or what bounces (OFF_RISE). It is a mean, and kept.
 void tileFrom(uint2 tile_, uint two)
@@ -3100,7 +3143,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
     [unroll] for (uint blank = 0; blank < 4u; blank++) gsTally[lane + 64u * blank] = 0u;
     uint index = id.y * gFull.x + id.x, layers = 0u, grain = 4u;
     bool there_ = all(id.xy < gFull), known = false;
-    float lean = -1.0, thin = 0.0, ahead = 0.0;
+    float lean = -1.0, rough = 0.0, thin = 0.0, ahead = 0.0;
     Pixel s = (Pixel)0;
     if (there_)
     {
@@ -3118,12 +3161,16 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
                 if (o.coatRay) by = o.c;
                 layers |= 1u << LAYER_PLAIN; grain = o.coatRay ? LAYER_TOP : o.apart ? LAYER_OTHER : LAYER_SELF;
                 gsLayers[lane + 64u * LAYER_PLAIN] = layerWord(by);
-                lean = max(dot(by.n, s.g), 0.4); lean = 1.0 / (lean * lean) - 1.0;
+                lean = max(dot(by.n, s.g), 0.4); lean = 1.0 / (lean * lean) - 1.0; rough = by.alpha * by.alpha;
             }
         }
     }
-    gsLean[lane] = lean;
+    gsLean[lane] = lean; gsLeanRough[lane] = rough;
+    if (lane == 0u) fluxWhere(group.xy);
     GroupMemoryBarrierWithGroupSync();
+    if (lane < 9u) gsLeanHad[lane] = leanAt(gsFluxFirst + int2(lane % 3u, lane / 3u));
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 9u) leanTold(group.xy);
     if (all(group.xy == 0u) && lane == 0u) world.Store3(OFF_SEEN + 16u * (gTick & 1u), uint3(gTick, gFull));
     Given o = (Given)0;
     if (known)
