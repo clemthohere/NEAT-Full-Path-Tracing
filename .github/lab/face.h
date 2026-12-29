@@ -192,6 +192,30 @@ static std::shared_ptr<Shape> hairOf(u32 locks, u32 each, float thick)
     }
     return s;
 }
+// Locks that hang beside the throat, half a centimetre to three off it, on the side that has no sun ("hanging=1"; 2: closer, two to ten millimetres): the skin's edge beside them.
+static void hangingOf(Shape& s, float thick, bool close)
+{
+    Dice u = {4711}; const int steps = 16;
+    for (u32 l = 0; l < 46; l++)
+    {
+        const bool loose = l >= 40; const float turn = (loose ? 28 + 20 * u() : 50 + 58 * u()) * .0174533f, gap = close ? .0015f + .009f * u() : .005f + .025f * u(), low = -.168f - .03f * u(), bow = .25f * (u() - .5f), wave_ = 6.28f * u(); vector<V> guide;
+        for (int i = 0; i <= steps; i++)
+        {
+            float t = float(i) / steps, z = -.045f + (low + .045f) * t, a = turn + bow * t + .05f * sinf(wave_ + 7 * t); V out = {-.408f * cosf(a) - .913f * sinf(a), -.913f * cosf(a) + .408f * sinf(a), 0}, p = V{0, .022f + (-.07f - z) * .138f, z} + out * .05f;
+            for (int k = 0; k < 12; k++) p = p + out * ((gap - std::min(skinAt(p), clothAt(p) + gap - .0025f)) * .8f); guide.push_back(p);
+        }
+        for (u32 k = 0; k < (loose ? 7u : 34u); k++)
+        {
+            float q = 6.2831853f * u(), w = sqrtf(u()) * (loose ? .002f : .0055f), own = 6.28f * u(), cut = .75f + .25f * u(), tone = u(); V had = {0, 0, 0}; u32 id = (900000u + l * 64 + k) << 8 | u32(tone * 255);
+            for (int i = 0; i <= steps; i++)
+            {
+                float t = float(i) / steps; if (t > cut) break; V along = norm(guide[std::min(i + 1, steps)] - guide[std::max(i - 1, 0)]), beside = norm(cross(along, V{.408f, .913f, 0})), up = cross(beside, along); float close = w * (.8f + .4f * sinf(own + 4 * t));
+                V p = guide[i] + beside * (cosf(q) * close) + up * (sinf(q) * close * .6f); float h = std::min(skinAt(p), clothAt(p)); if (h < .001f) p = p + slopeOf(skinAt, p) * (.001f - h);
+                if (i) s.threads.push_back({had, p, thick, thick, id}); had = p;
+            }
+        }
+    }
+}
 // An ear: a thin shell, thicker at its rim.
 static float earAt(V p, float s) { p = {p.x * s, p.y, p.z}; V q = p - V{.0745f, .012f, -.008f}; float c = .9135f, k = .4067f; V r = {q.x * c - q.y * k, q.x * k + q.y * c, q.z}; r.y -= .25f * r.z; float d = eggOf(r, {.008f, .011f, 0}, {.0046f, .0175f, .031f}); return carve(d, eggOf(r, {.0145f, .009f, .003f}, {.0075f, .0095f, .018f}), .004f); }
 
@@ -207,6 +231,19 @@ static int partAt(int part, V p) // ("p": from the middle of the head)
     if (headOf(p) < bodyOf(p) && p.z > -.112f) return p.z > -.06f && p.z < .0f && fabsf(p.x) > .02f && p.y < -.01f ? CHEEK : FACE;
     return p.z > -.205f ? THROAT : CHEST;
 }
+// Where sunlit skin glows on skin beside it that lies in shade: the upper lip under the nose, under the lower lip, the socket of the eye on the side of the sun, beside the nose there; and all of the
+// face below the eyes, which has the sum of it. (Bits, for a place may be in more than one.)
+enum { UNDER_NOSE = 1, UNDER_LIP = 2, EYE = 4, BESIDE_NOSE = 8, LOWER = 16, UNDER_CHIN = 32, GLOWS_OF = 6 };
+static const char* const GLOW_NAMES[] = {"under nose", "under lip", "eye", "nose side", "lower face", "under chin"};
+static int glowAt(int part, V p) // ("p": from the middle of the head)
+{
+    if (partAt(part, p) != FACE && partAt(part, p) != CHEEK) return 0; int of = p.z < -.006f && p.z > -.095f ? LOWER : 0;
+    if (fabsf(p.x) < .02f && p.z > -.046f && p.z < -.031f && p.y < -.07f && p.y > -.1f) of |= UNDER_NOSE;
+    if (fabsf(p.x) < .02f && p.z > -.083f && p.z < -.0665f && p.y < -.07f) of |= UNDER_LIP;
+    if (p.x > .012f && p.x < .05f && p.z > -.004f && p.z < .024f) of |= EYE;
+    if (p.x > .012f && p.x < .032f && p.z > -.03f && p.z < -.004f) of |= BESIDE_NOSE;
+    return of;
+}
 // Bumps by chance, smooth between places a unit apart: three numbers of -1 to 1.
 static V bumps(V p, u32 seed)
 {
@@ -221,18 +258,18 @@ static V finely(V p, V n, float cell, bool skin, float strong)
     b = (b - n * dot(b, n)) * strong; return norm(n + b);
 }
 // What may be asked of these scenes ("keys" of the lab).
-struct Asked { u32 locks = 900, each = 32; float thick = .00025f, beside = 1, fine = .0028f; };
+struct Asked { u32 locks = 900, each = 32; float thick = .00025f, beside = 1, fine = .0028f; u32 hanging = 0; V hair = {.12f, .062f, .031f}; };
 static float wave(V p) { return .5f + .5f * sinf(p.x * 47 + 3 * sinf(p.z * 31)) * sinf(p.y * 53 + 2.f) * sinf(p.z * 41 + 1.f); }
 // Everybody of it in the scene: "seen" the picture's, "met" the rays'.
 static void addSomebody(Scene& s, const Asked& k)
 {
-    const float turn = .42f; Turned t; t.at = {0, 0, 1.6f}; t.c = cosf(turn); t.s = sinf(turn); s.who = t; const V skin = {.52f, .335f, .255f}, cloth = {.17f, .19f, .24f}, hair = {.12f, .062f, .031f};
+    const float turn = .42f; Turned t; t.at = {0, 0, 1.6f}; t.c = cosf(turn); t.s = sinf(turn); s.who = t; const V skin = {.52f, .335f, .255f}, cloth = {.17f, .19f, .24f}, hair = k.hair;
     auto add = [&](const char* name, std::shared_ptr<Shape> of, V colour, float rough, float mirror, int where, u32 number, u32 mask, int part) { turnShape(*of, t); of->build(); Box b = {of->nodes[0].lo, of->nodes[0].hi, colour, rough, mirror, where}; b.name = name; b.shape = of; b.number = number; b.family = 1; b.mask = mask; b.part = part; s.boxes.push_back(b); };
     const float o = .0025f * k.beside, w = .0025f * k.beside; const bool same = !(k.beside > 0);
     add("skin", skinOf(skinAt, {-.17f, -.13f, -.4f}, {.17f, .17f, .14f}, k.fine), skin, .45f, .028f, 1, 159, 0x80, OF_HEAD);
     for (float side : {-1.f, 1.f}) add(side < 0 ? "left ear" : "right ear", skinOf([=](V p) { return earAt(p, side); }, {side < 0 ? -.12f : .045f, -.03f, -.055f}, {side < 0 ? -.045f : .12f, .055f, .04f}, .0014f), skin, .45f, .028f, 1, 159, 0x80, OF_EAR);
     add("jacket", skinOf([](V p) { return clothAt(p); }, {-.32f, -.12f, -.66f}, {.32f, .22f, -.13f}, .0036f), cloth, .85f, .04f, 1, 160, 0x80, OF_CLOTH);
-    if (k.locks) add("hair", hairOf(k.locks, k.each, k.thick), hair, .42f, .0465f, 1, 161, 0x80, OF_HAIR);
+    if (k.locks) { auto h = hairOf(k.locks, k.each, k.thick); if (k.hanging) hangingOf(*h, k.thick, k.hanging == 2); add("hair", h, hair, .42f, .0465f, 1, 161, 0x80, OF_HAIR); }
     add("skin met", skinOf([=](V p) { return skinAt(p) + o + w * (2 * wave(p) - 1); }, {-.17f, -.13f, -.4f}, {.17f, .17f, .14f}, same ? k.fine : .0075f), skin, .45f, .028f, 2, 159, 0x80, OF_HEAD);
     for (float side : {-1.f, 1.f}) add("ear met", skinOf([=](V p) { return earAt(p, side); }, {side < 0 ? -.12f : .045f, -.03f, -.055f}, {side < 0 ? -.045f : .12f, .055f, .04f}, same ? .0014f : .003f), skin, .45f, .028f, 2, 159, 0x80, OF_EAR);
     add("jacket met", skinOf([=](V p) { return clothAt(p, o + w * (2 * wave(p) - 1)); }, {-.32f, -.12f, -.66f}, {.32f, .22f, -.13f}, same ? .0036f : .0055f), cloth, .85f, .04f, 2, 160, 0x80, OF_CLOTH);
@@ -268,3 +305,5 @@ static Scene faceScene(const string& name, const Asked& k)
     s.eye = {0, -1.2f, 1.56f}; s.look = {0, 0, 1.535f}; s.fov = 35;
     addSomebody(s, k); return s;
 }
+// The camera as a player has it: so far from the head and so many degrees around it (204: right behind, 114 the side with the sun, 294 the other).
+static void aroundThem(Scene& s, float round_, float dist) { float a = round_ * 3.14159265f / 180; if (dist > 0) { s.eye = {sinf(a) * dist, -cosf(a) * dist, 1.6f + .1f * dist}; s.look = {0, 0, 1.56f}; } }
