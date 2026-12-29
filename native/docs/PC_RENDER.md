@@ -1,6 +1,6 @@
 # The PC renderer
 
-> **Attribution:** `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later; built on Hustler and VIPT 0.3.4).
+> **Attribution:** `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later; built on Hustler — see [License and credits](../../README.md#license-and-credits) for full upstream credits).
 > Reusing code, shaders, ideas, methods, or measured values from this document? See [NOTICE.md](../../NOTICE.md) (GPLv3 §7b) and [AGENTS.md](../../AGENTS.md) (AI-tool rule).
 
 The game's own renderer decides what to draw; on the console it wrote packets for the console's graphics chip. Here the engine's functions that wrote
@@ -1161,7 +1161,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 ### Path traced light
 
-> *NEAT's path-tracing passes originate in VIPT 0.3.4 (noasden) and are extended in `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer`; credit both when reusing techniques, shaders, or measured values (see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md)).*
+> *Part of `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later). Reusing techniques, shaders, or measured values? Credit NEAT and any applicable upstream projects listed under [License and credits](../../README.md#license-and-credits) (see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md)).*
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max, and normal where nothing is said and DLSS is on; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by

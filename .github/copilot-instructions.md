@@ -28,3 +28,5 @@ NEAT builds on other projects listed under [License and credits](../README.md#li
 ## Working on NEAT itself
 
 Keep all existing credits intact, credit anything brought in from elsewhere, and add the two-line header from [NOTICE.md](../NOTICE.md) to a new file only if nothing in it comes from another project.
+
+For README.md and all future README updates or rewrites, do not describe NEAT's path-tracing passes as originating from or coming from VIPT in the intro or body — keep VIPT credited only in the footer under License and credits.

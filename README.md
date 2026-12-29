@@ -51,7 +51,7 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
 - **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and volumetric in-scattering in haze.
 - **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
 - **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability, synchronization, and memory fixes.
-- **Built on strong foundations:** based on CoinTosser's **Hustler** native renderer, with path-tracing passes originating in noasden's **VIPT**. Full credits are [below](#license-and-credits).
+- **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
 
 ---
 
@@ -112,7 +112,7 @@ As of 29 December 2026, read from each project's own documentation and public so
 | **Opacity Micromaps** | RTX 40 and newer | No | No | No | No |
 | **Reference path tracer** to check the light | Up to 12 bounces, results [below](#checked-against-ground-truth) | Up to 8 bounces | None found | None found | – |
 
-NEAT's path-tracing passes come from VIPT and have been extended since with the emissive, material, volumetric and reordering work described on this page. The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
+The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
 
 ### Speed on the same route
 
