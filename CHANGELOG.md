@@ -1,5 +1,20 @@
 # NEAT changelog
 
+## Version 16 (in the source, no download yet)
+
+- **Path tracing beside the exact light:** by day a street is within 1 % of the same picture computed for many seconds. Curtains with the day behind them have
+  their colour, no line of light is left where a wall meets the ceiling, and dark bathroom corners are no longer too bright (now somewhat too dark).
+- **Wet roads at night:** signs, signals and street lamps stand in them as streaks as bright as they are, a signal that changes colour changes it there at once, and
+  they stay calm while you drive. A lamp is known again when the engine makes its list of lamps anew, so a light that comes on leaves no round spots.
+- **Rain** falls into the finished picture as whole, soft streaks, and no drop stays on a sign's letters. Fog and rain have the engine's own light and haze with
+  path tracing too, also under cover and in what mirrors show.
+- **Thin letters on distant signs** no longer flicker in rain at night.
+- **Path tracing costs less:** in the same test drives at 2560 x 1440 with DLSS Quality 7.7 ms a frame by day (version 15: 9.1) and 10.2 to 10.6 on a rainy night
+  (11.2). All four drives, with path tracing and without, were as fast as with version 15 or faster.
+- **First starts:** the engine's watchdog knows when the graphics driver compiles, so a long first picture does not end the game, and work beside the drawing waits
+  for its turn instead of going on without it.
+- **The launcher** takes next to no computing power while it is open.
+
 ## 0.15.0
 
 NEAT is now based on Hustler: a native Windows program (`native/`) in the place of the compatibility layer. The launcher uses it wherever it is installed, and
