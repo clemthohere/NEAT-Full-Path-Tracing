@@ -1331,7 +1331,6 @@ uint2 sparksOf(float3 own, float3 plain, float as)
 //  - Hair: no ray meets its strands. But the colour that the title gives hair is that of a dense mass of it, all the shade between its strands in it (Chiang and others 2016,
 //    "A Practical and Controllable Hair and Fur Model for Production Path Tracing"): hair in shade had 0.8 of its light by counting that again. So here too it only says which
 //    strand lies deeper than those around it, by the same power as ever, and "skin" keeps what is left where all the hair around lies deep. (OLD_HAIR: as it was.)
-#define OLD_HAIR TRIES(2048u)
 float2 foldsOf(Pixel s, float open)
 {
     float hair = pow(open, NARROW_HAIR);
@@ -1368,9 +1367,10 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
         light *= shade;
-        // (What comes through people from behind, "flesh" of people.hlsl, is evened with the rest by "skin".)
-        // Between the strands around it goes on by the measure as before: that is no light which falls on them.
-        if (s.person) light += other * (s.hair ? fold : shade);
+        // What comes through people from behind ("flesh", people.hlsl): of skin it is evened with the rest by "skin". Through hair it is as fine as the strands are, and evened over some
+        // centimetres it was a pale seam along the outline. Between the strands around it goes on by the measure as before: that is no light which falls on them.
+        if (s.hair && !OLD_HAIR) { light *= hairMatte(s.dye); lampLit += other * fold; }
+        else if (s.person) light += other * shade;
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {

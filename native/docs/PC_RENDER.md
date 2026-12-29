@@ -1267,8 +1267,10 @@ came from, and a cache of light by place.
   lamp and from all around, comes through by the profile of Christensen and Burley (2015) with the lengths Jensen and others measured (2001): red goes farthest, 3 mm leave
   30, 6 and 0.4 hundredths. The sun is left to the engine where it calls the skin thin itself. Hair is told by the engine's kind of material (6), with the way its
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
-  through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
-  the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
+  through it when they stand behind (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
+  the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). A single hair lets far more through than the colour of a mass of hair says: a third
+  where that is 0.05 (Chiang and others 2016, `hairOnce`). How much is left behind the next ones was fitted to heads of strands whose light was worked out way by way; `HAIR_DENSE` and `HAIR_AHEAD`
+  lie on the dark side of that. This light is as fine as the strands and is not evened: evened over some centimetres it was a pale seam along the hair's outline. The sun on hair stays the engine's, which has bands of its own. The strands themselves
   are in no structure for rays, but the colour that the engine gives hair is that of a dense mass of it, all the shade between its strands in it (Chiang and others 2016). So the
   engine's measure of narrow places takes no light off hair a second time (hair in shade had 0.75 to 0.83 of what the reference says by that): it only shares the light out between the strands within some
   centimetres, by the same power as before (`foldsOf`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`HAIR_DEEP`). The light on hair is
