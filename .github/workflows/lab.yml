@@ -1,0 +1,36 @@
+name: Lab
+on: { push: { branches: ['tests-lab-2'] } }
+permissions: { contents: read }
+jobs:
+  tests:
+    strategy: { fail-fast: false, matrix: { what: [before, after] } }
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { CARGO_TARGET_DIR: '${{ github.workspace }}\target' }
+    steps:
+      - run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init --quiet .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          [ "${{ matrix.what }}" = after ] || sed -i '/let _one = one_at_a_time();/d' native/crates/hustler-pc/src/render/drops.rs
+          grep -c "let _one = one_at_a_time" native/crates/hustler-pc/src/render/drops.rs || true
+      - working-directory: native
+        run: |
+          cargo test --profile quick --locked -p hustler-pc --lib --target x86_64-pc-windows-msvc --no-run 2>&1 | grep -v "Compiling\|Downloaded" | tail -3
+          cp "$(ls -t "$(cygpath -u "$CARGO_TARGET_DIR")"/x86_64-pc-windows-msvc/quick/deps/hustler_pc-*.exe | head -1)" /d/t.exe
+      - working-directory: native/crates/hustler-pc
+        run: |
+          skip=(render::rays:: render::recorder:: render::space:: render::strayed:: render::views:: render::rrdecode::tests::letters_thinner
+            render::buffers::tests::the_card_has_what_the_processor_wrote render::buffers::tests::a_big_buffer_is_there_before
+            render::field::tests::no_address_of_structures render::kept::tests::a_copy_serves_until render::pipelines::tests::a_state_somebody_draws_with
+            render::pipelines::tests::rectangles_are_whole render::pipelines::tests::the_software_device_refuses render::pipelines::tests::values_are_matched_as
+            render::pipelines::tests::what_a_draw_wants_is_made_first)
+          args="$(printf ' --skip %s' "${skip[@]}")"
+          say() { echo "== $1: $2 | $(grep -E '^test result' /d/out.txt | cut -c1-90)"; grep -E '^test .* FAILED' /d/out.txt || true; }
+          for i in 1 2 3 4 5 6; do code=0; timeout 200 /d/t.exe --test-threads=4 render::drops:: > /d/out.txt 2>&1 || code=$?; say "the drops alone, run $i" $code; done
+          for i in 1 2; do code=0; timeout 200 /d/t.exe --test-threads=4 --skip a_streak_lies $args > /d/out.txt 2>&1 || code=$?; say "all without the streak, run $i" $code; done
+          for i in 1 2 3 4; do code=0; timeout 300 /d/t.exe --test-threads=4 $args > /d/out.txt 2>&1 || code=$?; say "all, run $i" $code; done
