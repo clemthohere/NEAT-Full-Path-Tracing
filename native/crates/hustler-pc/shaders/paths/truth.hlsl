@@ -503,7 +503,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     axes();
     uint2 part = min((group.xy * 8u + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
     gPart = OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
-    uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
+    uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples & 255u, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
     if (all(id.xy == 0u))
     {
         keepSince(since);
