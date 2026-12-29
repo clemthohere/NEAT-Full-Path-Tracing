@@ -22,8 +22,7 @@
 //  - what glass leaves of the light that goes through it ("panes", tint.hlsli), straight on, and which panes throw the sun and how much ("suns.hlsli": those the
 //    normal way's rays have met, with what they learned of them).
 //  - how a lamp shines: the title's formulas for its middle ("lampLight", "shine", "inside"), what share of it bounces ("share"), and that nothing within 35 cm
-//    of it is in its way. A lamp's own glass, where it glows, is met besides. What a lamp gives to its own holder is left out of dull mirrors, as its glass is: they
-//    have its highlight ("ownLight").
+//    of it is in its way. A lamp's own glass, where it glows, is met besides.
 //  - the sky's two pictures without the sun's disc; the title's own haze on the ways of light ("aired"), and on the first stretch of a mirror what is seen of it ("hazed").
 //  - what mirrors show that the last picture had ("shownThen": that picture has this light in it by then). "set mirrors_ask_picture off" leaves it out here too.
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
@@ -167,7 +166,7 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v, bo
     }
     if (pick == ~0u) return 0.0;
     float3 l; float away;
-    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * (1.0 - ownLight(lampOf(pick), p)) * total / chosen);
+    float3 e = lampLight(pick, p, n, l, away) * (share(pick) * total / chosen);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
     float3 to = onThisLamp(pick, p, rnd2()) - from;
     float span = max(length(to), 1e-4);
@@ -258,11 +257,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
     uint number = 0u;
     bool sharp = wide < 0.1, told = false, asked = gFromPlace; // whether the place a way comes from has asked the panes for the sun
     away = 10000.0;
-    gEye = o;
     gSaid = 0.0; gThere = 0.0; gStraight = 0.0; gThrown = 0.0; gWhy_ = false;
     [loop] for (uint b = 0u; b < bounces; b++)
     {
-        gEyeWide = b == 0u && !gFromPlace && !behind ? wide : 0.0;
         gRays++;
         gSees = b == 0u && sharp ? MIRROR_SEES : LIGHT_SEES;
         Hit h = beyond(o, d, start, reach);
@@ -290,7 +287,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         {
             h.normal = rounded(h, d);
             float3 seen;
-            if (shownThen(h.position, h.normal, false, seen)) return seen * (1.0 - highlightHas(h.position, h.normal, o, wide)) * through;
+            if (shownThen(h.position, h.normal, false, seen)) return seen * through;
         }
         wanted(h, b == 0u && sharp, true);
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
@@ -310,7 +307,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         }
         float front = sheet.front, passes = AROUND_THROUGH * sheet.through;
         bool made = gFinished && !gVarnish && !leaf;
-        light += through * glow(h, d) * (b == 0u && !gFromPlace && !behind ? 1.0 - highlightHas(h.position, g, o, wide) : 1.0);
+        light += through * glow(h, d);
         float3 even = 0.0;
         Made m = { a, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), gVarnish || made };
         if (m.shines)

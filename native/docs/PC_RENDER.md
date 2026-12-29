@@ -462,6 +462,14 @@ at each draw cost a third of the frame.
 Corner cases that are the console's: rectangles are three corners (`Rectangles`), fans and quads use the engine's own index buffers, a part of
 each quad of pixels is drawn by the program's own form for it (stage `Quad`).
 
+*What fades is no net* (`engine::turned`). The engine draws what fades in or out in a quarter, a half or three quarters of the pixels, by a mask over each four, and has four such
+masks for each, one frame after the other, so that the pictures together make it half there. But the picture's own shifts by parts of a pixel (`n` times 0.2451 to the side, in 32 frames) are all
+but the same again every four frames: each half of a pixel met the same places of the mask for good, one of them had three quarters where the other had none, and somebody
+who came into sight 10 m away was a net of dots, with DLSS and with Ray Reconstruction. So the mask goes on by more than one pixel every four frames, and each shift meets all four places within
+sixteen: no half of a pixel is off its share by more than 0.06, it was 0.28. By how much says the number of the picture's shift, asked of the engine itself (`Engine::shift`,
+which its own masks go by): all lists of a frame have the same one, so what lays down the depth and what draws the surface behind it agree, while our count of frames can go
+on between two lists. What fades in and what fades out in its stead stay each other's rest. TO BE SEEN: somebody who comes into sight.
+
 ### Dispatches in parts
 
 A card takes 65,535 groups in a row and runs none of a larger dispatch, or as much of it as the driver pleases. The title has several with a group for
@@ -1170,7 +1178,12 @@ came from, and a cache of light by place.
   `lampsGive` what the lamps give, 134, beside the last rays, for it needs nothing of them; `settleGleam` what the mirrors' ways found, 132, beside `settle` for the light's, 155;
   `glitterGive` the glitter of the ground and the signs in it, 135, beside `ways`; and `mix` the rest, 91. The surfaces that mirror a lamp (the thing itself, another layer, what lies on
   top, ground without its grain) lie in the group's shared memory and come from there one after the other. `signs` runs beside `mix` then and `signsNear` beside `skin`, for the
-  glitter reads what they put in order. No new memory: the parts leave each other what they found where a word is free by then (`lampsAt`, `sparksAt`, `otherAt`). TO BE MEASURED.
+  glitter reads what they put in order. No new memory: the parts leave each other what they found where a word is free by then (`lampsAt`, `sparksAt`, `otherAt`). On the card (r79 against r78, `k-night` and `k-day`) that and the
+  constants above took path tracing from 10.4 to 9.4 ms at night and from 8.9 to 7.8 by day.
+  The programs that trace come next, by the same count: `goOnSorted` had 181 and `heavySorted` 177, so two groups ran where 170 have room for three, `shadeSorted` 144 and `settle` and `settleGleam` 132 where
+  128 have room for four. It was at three places. A lamp's planes were loaded four at once, its beam and its picture long before they were asked for, and the lamp a second time for its own glass:
+  the sorted programs take two planes at a time and the rest where it is used (`clipped`, `beam`), and ask for the glass first. What lies under varnish was looked up with all of the gloss at
+  hand that such a thing has none of (`meet`). And `settle` kept the way it was to write down as it works with it, not as it will lie there. Now they have 165, 163, 125, 128 and 127. TO BE MEASURED.
   *Pixels of a kind stand side by side* (`inTurn`). The card works on 32 pixels at once, and all of them wait for whatever one of them needs. A tile's 64 pixels came to `aim`
   and `settle` as they lie in the picture, some with a mirror's way, some that rest, some of the sky. Now the tile counts them first and each thread takes the pixel whose turn it
   is by what it needs: those with a mirror's way, then those awake, those that rest and those with nothing. Which pixel a thread has changes nothing in the picture. Raced against
@@ -1356,13 +1369,10 @@ came from, and a cache of light by place.
   bound goes up by what the spot in that direction is known to give, and is none for what the picture shows in a smooth one: a lamp in a puddle, in car paint or in a
   pane is as bright as it is and not grey. Tried with 400,000 ways each on roughnesses from 0.1 to 0.45 seen from flat to steep: the same mean as without spots and
   without a bound, a fifth to a fortieth of the noise.
-  *A lamp's glass and its highlight* are the same light. In a dull mirror the glass counts only by what the highlight lacks (`highlightHas`), and that goes by how
-  strong the highlight really is (`standsFor`): the title makes it as strong as if each lamp shone with a strength of 1 (`OFF_CLIP`), and leaves the rest to its own
-  rays that find the lamp. So of a street lamp nearly the whole glass counts, of a weak one next to nothing, and all of it past the lamp's reach or beside its cone.
-  The reference has it so as well. For a few hours of 28 December the highlight was taken for whole, and a wet road under street lamps had a quarter of its sheen.
-  The same holds for *what a lamp gives to its own holder* (`ownLight`, `ownLights`). The engine's lamps shine from a point, and a holder a finger away gets half of all
-  the light. A dull mirror leaves out what a lamp gives to places within 15 cm of it, and bit by bit less up to 35, by as much as its highlight has: next to nothing
-  of it for a street lamp, whose holder shows in the wet road as it does to the eye. Walls and ceilings around a lamp light the room as before.
+  *A lamp's glass and its highlight*: the title makes the highlight of each lamp as strong as if it shone with a strength of 1, and leaves the rest to its own rays that
+  find the lamp. So what a dull mirror's way finds of a lamp, its glass and its holder, counts as for any other thing, in the reference as well. On 28 December both were
+  left out as far as the highlight had them (`highlightHas`, `ownLight`), first by a highlight taken for whole, which left a wet road under street lamps a quarter of its
+  sheen, then by its real strength, which is next to nothing for all but the weakest lamps. Without it `shade` holds 91 values at once and not 134, and is a sixth shorter.
   *What is lit from close by* was too dark in all ways that bounce and in mirrors. A way that ends right beside a lamp is a rare white dot, so the lamp was taken to be
   farther away, by as much as the way is wide; but the wall kept how little it faces a lamp right before it, and got next to nothing: of a lamp 2 cm before a wall, for
   a way that knows 20 cm, a seventh. Now the lamp is lifted off the wall by that much instead (`lifted`): it faces it then, no place is brighter than before, and
@@ -1409,6 +1419,8 @@ came from, and a cache of light by place.
   *And that every other frame* (`turnsAt`, `Place::waits`, `GLITTER_TURN`): since `glints` has the spots' light by formula, those second ways are left with the rest, a third of all
   the picture's rays at night in the rain. A pixel sends its own in the frames in which the way for its light rests, so it has one ray in each; in the others it takes what the four
   around found, the first of them right beside it, and how far away that is, for the denoiser. TO BE MEASURED: `paths17a`'s night, 0.3 ms expected.
+  *So does the film on wet ground* (since version 17): it sent a way of its own in each frame on top of the one below it. In the lab's avenue under water, held and driven through, the same light
+  within 0.02 and the same noise as with all of them.
   *What glows is mirrored without chance* (`glints` in `stages.hlsl`, `path_glints` in a scene). With each pixel's ways going to what stood in its own mirror ("One's own" below)
   the raw light of that road was whole: 0.98 to 1.03 of the reference's, and 1.0 in the red hand's streak. On the screen that streak had 0.64 and the street lamp's 0.67 to 0.72
   (`paths17a`, 28 December; 0.4 and 0.5 before). For the glitter is the grain of the stone, and in the reference it is the same in every frame; ours came and went by which pixel's way
@@ -1452,8 +1464,7 @@ came from, and a cache of light by place.
   next in one frame, by how far away the larger box is that it lies in and not each ray by itself.
   *The grain of the ground goes into the finished picture* (`grained`, `OFF_SPARKS`, `sparks_out` of `rr_decode.hlsl`, `sparks.rs`, `shaders/sparks.hlsl`). With the ways' chance gone the grain
   of the stone itself is what is left: each pixel of asphalt leans another way, one in ten has the light of ten, and which one that is changes with each picture's shift, so Ray Reconstruction
-  takes it for noise. It is none. Two pictures of the reference that were made in different starts (`p12b`, `u12b`, 28 December) have the same dots at the same stones (0.74 to 0.85 of the
-  one is in the other, near the camera 0.66; ours had 0.15 to 0.30 of them), and they are what a photograph of a wet street at night is full of. Two ways to make the denoiser keep them were
+  takes it for noise. It is none. Two ways to make the denoiser keep them were
   tried first and are gone. *The mean of nine stones* with three tenths of a pixel's own (r76) and *what the grain of a place mirrored over eleven frames* besides (r77) brought the light of the red
   hands in the road from 0.44 to 0.54 of the reference's and from 0.60 to 0.68 as shown on the screen, but the dots stayed away, the dark road between had half of its light, and nine stones for each of a
   tile's signs and lamps made "mix" 0.4 ms dearer by day and 0.8 ms on a rainy night. So now the picture is given what ground *without* grain would mirror, one that is as much rougher as the 25 stones around lean: that
@@ -1465,6 +1476,16 @@ came from, and a cache of light by place.
   photograph that is taken while driving. What is kept is no light: a signal that changes changes at once. Tiles without such ground write nothing. Mirrors and bounced light take the picture without the
   grain. It takes 30 MB for the two pictures of the mean at 2560x1440 (the 17 MB for each pixel's stone were there before, for the eleven frames). Without Ray Reconstruction the grain is in the picture as before all this. `set path_order 1024` in a scene does that too, to compare. TO BE SEEN on
   the card: the road at the camera's -663 -73.7 3.9 -3 0 (`p12b`) and while driving (`p15`).
+  *What glows and stands on no list* (`restFirst` to `restTold` in `stages.hlsl`, `OFF_REST`, 64 bytes a tile). An avenue at night has a hundred lamps down the road, and wet asphalt mirrors each of them
+  all over the ground before one, faintly, by the few facets that lean so far. A tile knows eight. The others were left to the mirror's own ways: one in two thousand meets such a lamp
+  and brings ten thousand times the light around, and the bound took nearly all of that. By the log the near road on a rainy night had 0.58 to 0.70 of what the reference mirrors there (`v12b`, r78). (The reference
+  shows that light as lone dots, a hit each in 125 ways, evenly over tyre marks and ripples: chance, and not the grain of the stone, for which `p12b` and `u12b` were taken at first, whose references had
+  used the same chances. And the picture's curve makes light in dots look about twice as bright as the same light spread evenly, so on wet ground the log's table `mirrored` counts and not the pixels.) Now what the
+  ways find of such lamps, whole, and what the bound takes of what is on no list is put together over 7 x 7 tiles and some hundred frames, and each pixel has its part of the mean, by how much its
+  facets send far off the way that it mirrors: the square of how wide it does. So many small lights, each far off that way, are one even glow in the ground, and no stone shows any of them. The neighbours' ways leave out
+  what is on no list of the pixel's own tile (`isCrowd`), and what the bound takes of a listed sign is let go, for `glints` has that light by formula: both would count twice. In the lab, an avenue of 82 lamps, signals, headlights and signs whose light in the ground is worked out for each
+  pixel beside it: the middle of the road had 0.76 of it and has 0.99 to 1.02 now (0.91 to 1.09 in its parts, over three runs with other chances), with half of the lone dots. Under a film of water it had 0.78 and has 1.16
+  to 1.21, as much as the ways alone bring there without any bound (1.18). TO BE SEEN on the card: `p12-shown-night-b`.
   A lone way to a sign counts for no more than the brightest around by now (`GLITTER_BOUND` 1, 32 before): in that street the dots that stand by themselves went from 2018 pixels of a
   million to 544 with 2 and 114 with a half, the light from 1.14 to 1.07 and 1.05 of the exact, and what the other scenes mirror stayed within 0.0004 of itself.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the
@@ -1512,7 +1533,7 @@ came from, and a cache of light by place.
   - *Where it is kept*: the cells belong to a camera of their own, and are laid out anew only when the picture's camera is half a cell away from there. Laid out in
     each frame they got softer each time, for the picture shakes by parts of a pixel. A jump of the camera, a rest or a new size of the picture forgets all; a lamp that goes
     on or off and a passing car's light are taken as they are at once. `mistSums` adds a column up from the eye on, for the engine's own camera of that pass, and
-    `fogLight` and `fogSlices` read those sums.
+    `fogLight` and `fogSlices` read those sums. (All 64 threads of a column do that together, eight cells each and then the eights: one of them did it for all, 64 steps that the others waited for.)
   - Tried with the programs' own code on a processor (a wall, somebody, three lamps, two signs or a wall of 67) against all lamps with a ray each and what glows
     found by chance: the lamps' light and what is left of it the same within a thousandth in all cells but the lamp's own, what glows within a hundredth, but a tenth
     less within a metre of a sign. The share that is taken strays by a hundredth in a still picture and by 0.03 to 0.05 for who walks.

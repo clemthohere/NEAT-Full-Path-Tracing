@@ -959,10 +959,16 @@ Lamp lampWhole(uint i)
     uint at = OFF_LAMP + i * LAMP_SIZE;
     uint3 rgb = world.Load3(at + 16u), side = world.Load3(at + 80u);
     uint r2 = world.Load(at + 44u);
-    uint4 e = world.Load4(at + 48u), g = world.Load4(at + 64u), beam = world.Load4(OFF_BEAM + i * 32u), looks = world.Load4(OFF_CLIP + i * 256u + 192u);
+    uint4 e = world.Load4(at + 48u), g = world.Load4(at + 64u);
+#ifndef SORTED // (those load what the beam takes where it is asked for: "beam", "doors")
+    uint4 beam = world.Load4(OFF_BEAM + i * 32u), looks = world.Load4(OFF_CLIP + i * 256u + 192u);
     uint2 beam1 = world.Load2(OFF_BEAM + i * 32u + 16u);
+#endif
     Lamp o = lampOf(i);
-    o.rgb = asfloat(rgb); o.side = asfloat(side); o.r2 = asfloat(r2); o.e = e; o.g = g; o.beam = beam; o.looks = looks; o.beam1 = beam1;
+    o.rgb = asfloat(rgb); o.side = asfloat(side); o.r2 = asfloat(r2); o.e = e; o.g = g;
+#ifndef SORTED
+    o.beam = beam; o.looks = looks; o.beam1 = beam1;
+#endif
     return o;
 }
 float gapOf(Lamp o, float3 l)
@@ -1176,6 +1182,18 @@ float clipped(Lamp o, float3 p)
     if ((c & 511u) == 0u) return 1.0;
     float3 v = p - o.at;
     float open = 1.0;
+#ifdef SORTED
+    // (Two planes at once: these programs hold more than the card has room for anyway, and here they held the most.)
+    [loop] for (uint k = 0; k < many; k += 2u)
+    {
+        uint at = OFF_CLIP + o.i * 256u + 16u + k * 16u;
+        float4 a = asfloat(world.Load4(at)), b = asfloat(world.Load4(at + 16u));
+        float2 x = saturate(float2(dot(v, a.xyz) + a.w, dot(v, b.xyz) + b.w));
+        x = select(k + uint2(0u, 1u) < many, x, 1.0);
+        x *= x;
+        open *= x.x * x.y;
+    }
+#else
     // (Four planes at once.)
     [loop] for (uint k = 0; k < many; k += 4u)
     {
@@ -1186,6 +1204,7 @@ float clipped(Lamp o, float3 p)
         x *= x;
         open *= x.x * x.y * (x.z * x.w);
     }
+#endif
     return (c & 256u) ? 1.0 - open : open;
 }
 // A flat lamp's four doors: from its edges the light opens by their angle.
@@ -1203,7 +1222,12 @@ float doors(uint i, float3 v, float3 axis)
     uint a = OFF_LAMP + i * LAMP_SIZE;
     return doors(asfloat(world.Load3(a + 80u)), world.Load(a + 64u), world.Load(a + 56u), world.Load(OFF_BEAM + i * 32u + 16u), v, axis);
 }
-float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v, o.axis); } // (of "lampWhole")
+// (Of "lampWhole".)
+#ifdef SORTED
+float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, world.Load(OFF_BEAM + o.i * 32u + 16u), v, o.axis); }
+#else
+float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v, o.axis); }
+#endif
 float share(Lamp o) { return f16tof32(o.clip >> 16); }
 float share(uint i) { return f16tof32(lampClip(i) >> 16); }
 // Cheap bound used only to choose; the chosen light is evaluated in full.
@@ -1249,14 +1273,22 @@ float3 guesses(Lamp o, float3 p, float3 n, float3 m, float3 c)
 float3 beam(Lamp o, float3 v, float3 l, float d2)
 {
     uint type = o.type;
+#ifdef SORTED
+    uint4 b = world.Load4(OFF_BEAM + o.i * 32u);
+#else
     uint4 b = o.beam;
+#endif
     if (b.x == 0u || type == 3u) return 1.0;
     float3 axis = o.axis, side = o.side, across = cross(axis, side), t;
     uint slot = min(b.x, NOTHING);
     if (!(type == 1u ? isFlat(slot, IS_LAMP) : isRound(slot, IS_LAMP))) return 1.0;
     if (type == 1u)
     {
+#ifdef SORTED
+        uint2 w = world.Load2(OFF_BEAM + o.i * 32u + 16u);
+#else
         uint2 w = o.beam1;
+#endif
         float along = dot(axis, v), scale = 0.5 * f16tof32(w.x & 65535u) / max(f16tof32(w.x >> 16), 1e-6);
         if (!(along < -1e-5)) return 0.0;
         float2 uv = scale * float2(f16tof32(w.y & 65535u) * dot(across, v), -f16tof32(w.y >> 16) * dot(side, v)) / along + 0.5;
@@ -1471,56 +1503,15 @@ float3 glint(float3 n, float3 l, float wide)
     float3 v = slanted(gShineF0, saturate(dot(l, h))) * min(a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(both, 1e-4), GLINT_MOST);
     return all(isfinite(v)) ? v : 0.0;
 }
-// How much of what a lamp gives to the place right beside it a mirror's way must leave out, because the lamp's highlight in that mirror has it already ("ownLight").
-static float3 gEye;           // from where the way came
-static float gEyeWide = 0.0;  // and how wide it spreads; 0: it is no such way
+// (The title makes the highlight of each lamp as strong as if it shone with a strength of 1, and leaves the rest to what its rays find of the lamp, its glass and what
+// holds it. So what a dull mirror's way finds of a lamp counts as for any other thing. Left out as the same light once more, a wet road under street lamps had a quarter
+// of its sheen.)
 #define LENS_NEAR 0.35
-#define LAMP_ITSELF 0.15 // so near its middle nearly all is part of the lamp
-// By how much the highlight of a lamp stands for the lamp at "from", 0 to 1: nothing where it does not shine, past its reach or beside its cone, and next to nothing for
-// a strong lamp. (The title makes all highlights as strong as if each lamp shone with a strength of 1, and leaves the rest to what its rays find of the lamp. So it does
-// with those it keeps to itself, "gleam" below 0: how strong they are stands in OFF_CLIP. Taken for whole, wet asphalt had a quarter of what a street lamp gives there.)
-float standsFor(uint i, float3 from)
-{
-    float3 l; float away, cosine;
-    float its = lum(lampLight(i, from, 0.0, 1.0, l, away, cosine)), all_ = lum(asfloat(world.Load3(OFF_LAMP + i * LAMP_SIZE + 16u))) * asfloat(world.Load(OFF_LAMP + i * LAMP_SIZE + 44u)) / max(away * away, 1e-4);
-    if (lampC(i).y == 3u) all_ *= INV_PI;
-    its = saturate(its / max(all_, 1e-20)) * saturate(asfloat(world.Load(OFF_CLIP + i * 256u + 4u)));
-    return isfinite(its) ? its : 0.0;
-}
-float highlights(float spread_) { return smoothstep(0.02, 0.06, spread_); } // (a smooth mirror shows things as they look, its highlights are a point in that)
-// A lamp shines from its middle, and its holder and its shade, a finger away, get hundreds of times what it gives to the room, more than half of all its light. That is
-// what is seen of a lamp, and what mirrors show of it: a dull one leaves out as much of it as the lamp's highlight has already ("standsFor").
-float ownLight(Lamp o, float3 place)
-{
-    float away = gEyeWide > 0.02 ? distance(lampNear(o, place), place) : LENS_NEAR;
-    return away < LENS_NEAR ? standsFor(o.i, gEye) * highlights(gEyeWide) * (1.0 - smoothstep(LAMP_ITSELF, LENS_NEAR, away)) : 0.0;
-}
 // The glass of a lamp and its shade let its light through, and hide none of it from the room: a ray to a lamp ends before what holds it ("gapOf"). So the room has that
 // light from the lamp, and what comes through its glass, a finger away from it, is the same once more: the ground below the lamps of an arcade had 1.15 of its light.
 // ("dist": how far the lamp is from the back of the glass, "l": which way.)
 bool ownGlass(Lamp o, float dist, float3 l) { return dist <= gapOf(o, l); }
 static bool gOtherSide = false; // of something thin: it has cells of its own (cache.hlsli), for a wall as thin as a cell has the light of the next room there; "cellsAim" looks for where that is
-// The same for a place whose light is known as a whole, of which "all_" comes straight: what of that to leave out.
-float3 ownLights(float3 place, float3 n, float near, float3 all_)
-{
-    uint cell = gEyeWide > 0.02 ? gridAt(place) : 0u;
-    if (!cell) return 0.0;
-    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
-    uint count = min(low.x & 255u, GRID_SURE);
-    float3 v = 0.0;
-    [loop] for (uint j = 0u; j < count; j++)
-    {
-        Lamp o = lampOf(lampHere(low, high, j));
-        float3 to = lampNear(o, place) - place, l;
-        if (!(dot(to, to) < LENS_NEAR * LENS_NEAR) || !(dot(to, n) > 0.0)) continue;
-        gNear = near;
-        float away;
-        float3 its = lampLight(o.i, place, n, l, away) * share(o);
-        gNear = 0.0;
-        if (all(isfinite(its))) v += its * ownLight(o, place);
-    }
-    return min(v, all_);
-}
 // MOST: no more lamps than so many are asked for ("turns"). "near": how large the place is that this is to stand for, squared ("lifted"); no less than 10 cm, for
 // ways that may end anywhere. (What the eye sees itself, or in a smooth mirror, takes 1 cm: with 10 the wall beside a strip of light had a quarter of the title's
 // light, and the strip looked out.)
@@ -1582,7 +1573,6 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         float3 v = lampLight(lamp, p, n, l, dist) * (share(lamp) * total * stands[t] / (chosen[t] * float(turns)));
         gLit |= 4u;
         if (!any(v > 0.0) || !all(isfinite(v))) continue;
-        v *= 1.0 - ownLight(lamp, p);
         if (gOtherSide && ownGlass(lamp, dist, l)) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
@@ -1624,25 +1614,6 @@ float3 lens(Hit h, float3 a)
     return light * a * (LENS_THROUGH * INV_PI);
 }
 #endif
-// What the last picture shows of a lamp's glass is the light that the lamp behind it sends through, and a dull mirror has that light already, as the lamp's highlight:
-// a wet road had both. By how much the highlight stands for it at "from", 0 to 1 ("standsFor"): the lamps far down a street are their glass there, and those near by
-// their highlight.
-float highlightHas(float3 place, float3 n, float3 from, float spread_)
-{
-    if (!(spread_ > 0.01)) return 0.0;
-    uint cell = gridAt(place);
-    if (!cell) return 0.0;
-    uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
-    uint count = min(low.x & 255u, GRID_SURE);
-    float most = 0.0;
-    [loop] for (uint j = 0u; j < count; j++)
-    {
-        uint i = lampHere(low, high, j);
-        float3 to = lampNear(i, place) - place;
-        if (dot(to, to) < LENS_NEAR * LENS_NEAR && dot(to, n) < 0.0) most = max(most, standsFor(i, from));
-    }
-    return most * highlights(spread_);
-}
 float3 skyLight(float3 d)
 {
     float2 at = octEncode(normalize(float3(d.xy, max(d.z, 0.012)))) * float(SKY_N) + rnd2() - 1.0;

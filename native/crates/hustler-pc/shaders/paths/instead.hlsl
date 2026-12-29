@@ -805,7 +805,14 @@ RWTexture3D<float4> shone : register(u2, space2);
 // haze later ("fogLight"). What is known of it lies in the cells of a camera beside the picture's (mist.hlsli), and all of it may be of the last frame: whichever
 // comes first in a frame, the title's haze or our light. By the title's own camera of this pass it comes to where the picture has it now.
 groupshared float3 gsThrough[64], gsGlows[64], gsAround[64], gsLamps[64], gsLeft[64];
-groupshared uint gsKnown[64]; // 1 for the coarse grid, 2 for the finer one
+groupshared float3 gsLeast[64];
+groupshared uint gsBits[6]; // a bit for each cell, 64 each: known by the coarse grid, known by the finer one, nothing to be read there
+// Which of 64 cells up to this one has its bit, the last of them; 64 if none has.
+uint lastOf(uint2 bits, uint2 upTo)
+{
+    bits &= upTo;
+    return bits.y != 0u ? 32u + firstbithigh(bits.y) : bits.x != 0u ? firstbithigh(bits.x) : 64u;
+}
 [numthreads(64, 1, 1)]
 void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
@@ -869,7 +876,8 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (!all(isfinite(glows + lamps + left))) known &= 1u;
         if (!all(isfinite(around))) known &= 2u;
     }
-    gsThrough[lane] = passes_; gsGlows[lane] = glows; gsAround[lane] = around; gsLamps[lane] = lamps; gsLeft[lane] = left; gsKnown[lane] = known;
+    gsThrough[lane] = passes_; gsGlows[lane] = glows; gsAround[lane] = around; gsLamps[lane] = lamps; gsLeft[lane] = left;
+    if (lane < 6u) gsBits[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(group.xy == 0u) && lane == 0u)
     {
@@ -878,36 +886,37 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         world.Store4(MIST_THEIRS + 16u, uint4(asuint(is.y), 0u)); world.Store4(MIST_THEIRS + 32u, uint4(asuint(is.z), 0u)); world.Store4(MIST_THEIRS + 48u, uint4(asuint(is.position), 0u));
     }
     if (!good) return;
-    // (One thread adds them up for all: each by itself went over the same cells, two thousand steps to a column.)
-    [branch] if (lane == 0u)
-    {
-        float3 light = 0.0, sumLamps = 0.0, sumLeft = 0.0, before = 1.0;
-        bool ends = false;
-        glows = 0.0; around = 0.0; lamps = 0.0; left = 0.0;
-        [loop] for (i = 0u; i < 64u; i++)
-        {
-            // (A cell that nothing is known of is as light as the one before it.)
-            uint its = gsKnown[i];
-            if (its & 1u) around = gsAround[i];
-            if (its & 2u) { glows = gsGlows[i]; lamps = gsLamps[i]; left = gsLeft[i]; }
-            float3 t = gsThrough[i];
-            ends = ends || !all(isfinite(t));
-            if (!ends)
-            {
-                t = clamp(t, 0.0, before);
-                float3 takes = before - t;
-                light += (glows + around) * takes; sumLamps += lamps * takes; sumLeft += left * takes;
-                before = t;
-            }
-            gsGlows[i] = light; gsLamps[i] = sumLamps; gsLeft[i] = sumLeft;
-        }
-    }
+    // Added up by all threads at once, eight cells each and then the eights before them: by one thread for all it was 64 steps in which 63 waited.
+    uint word = lane >> 5, bit = 1u << (lane & 31u), first = lane & ~7u;
+    uint2 upTo = lane < 32u ? uint2(0xffffffffu >> (31u - lane), 0u) : uint2(0xffffffffu, 0xffffffffu >> (63u - lane));
+    if (known & 1u) InterlockedOr(gsBits[word], bit);
+    if (known & 2u) InterlockedOr(gsBits[2u + word], bit);
+    if (!all(isfinite(passes_))) InterlockedOr(gsBits[4u + word], bit);
+    // What is left of the light before this cell: haze only takes.
+    float3 before = 1.0;
+    [loop] for (i = first; i < lane; i++) before = min(before, max(gsThrough[i], 0.0));
+    gsLeast[lane] = min(before, max(passes_, 0.0));
     GroupMemoryBarrierWithGroupSync();
+    [loop] for (i = 7u; i < first; i += 8u) before = min(before, gsLeast[i]);
+    float3 takes = any(uint2(gsBits[4], gsBits[5]) & upTo) ? (float3)0.0 : before - min(before, max(passes_, 0.0));
+    // (A cell that nothing is known of is as light as the one before it.)
+    uint one = lastOf(uint2(gsBits[0], gsBits[1]), upTo), two = lastOf(uint2(gsBits[2], gsBits[3]), upTo);
+    around = one < 64u ? gsAround[one & 63u] : (float3)0.0;
+    glows = 0.0; lamps = 0.0; left = 0.0;
+    if (two < 64u) { glows = gsGlows[two & 63u]; lamps = gsLamps[two & 63u]; left = gsLeft[two & 63u]; }
+    glows = (glows + around) * takes; lamps *= takes; left *= takes;
+    GroupMemoryBarrierWithGroupSync();
+    gsGlows[lane] = glows; gsLamps[lane] = lamps; gsLeft[lane] = left;
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (i = first; i < lane; i++) { glows += gsGlows[i]; lamps += gsLamps[i]; left += gsLeft[i]; }
+    gsThrough[lane] = glows; gsAround[lane] = lamps; gsLeast[lane] = left;
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (i = 7u; i < first; i += 8u) { glows += gsThrough[i]; lamps += gsAround[i]; left += gsLeast[i]; }
     // (Rounded up as often as down, by another number for each column: else the sums would have steps.)
     uint seed = (group.x * 0x9e3779b1u) ^ (group.y * 0x85ebca77u) ^ (now * 0xc2b2ae3du);
     seed ^= seed >> 15; seed *= 0x2c1b3c6du; seed ^= seed >> 12;
     float by = float(seed >> 8) / 16777216.0;
-    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(gsGlows[lane], by), mistPack(gsLamps[lane], by), mistPack(gsLeft[lane], by)));
+    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(glows, by), mistPack(lamps, by), mistPack(left, by)));
 }
 [numthreads(8, 8, 1)]
 void fogSlices(uint3 id : SV_DispatchThreadID)
