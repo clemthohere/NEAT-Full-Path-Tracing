@@ -25,6 +25,7 @@
 //    of it is in its way. A lamp's own glass, where it glows, is met besides.
 //  - the sky's two pictures without the sun's disc; the title's own haze on the ways of light ("aired"), and on the first stretch of a mirror what is seen of it ("hazed").
 //  - what mirrors show that the last picture had ("shownThen": that picture has this light in it by then). "set mirrors_ask_picture off" leaves it out here too.
+//  - on people's skin and clothes where ways of light start ("closeStart"), and what the picture's depth shows within 5 cm of them, with the last picture's light ("intoThem", "fromThem").
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
 //    of its two mirrors ("secondLayer", matter.hlsl).
 //  - glass and water before the picture and the light in the haze stay the normal way's.
@@ -503,7 +504,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     axes();
     uint2 part = min((group.xy * 8u + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
     gPart = OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
-    uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
+    uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples & 255u, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
     if (all(id.xy == 0u))
     {
         keepSince(since);
@@ -539,6 +540,9 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float4 parts = 0.0;
     float outdoors = m.many ? smoothstep(0.15, 0.4, float(m.sky) / float(m.many)) : 0.0; // (what "openThere" says, by this pixel's own ways)
     float3 covered = cover(id.xy, s.p + gCam.position, z);
+    Outer outer;
+    unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+    bool strand = isHair(world.Load(stuffAt(index)), gTick), closely = isClose(outer, world.Load(stuffAt(index)));
     bool sky = false;
     [loop] for (uint turn = 0u; turn < ways * 4u; turn++)
     {
@@ -551,8 +555,13 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         float3 d, from = s.from, came;
         float begin = s.person ? 0.03 : 0.0, wide = 0.12, away = 0.2, weight = 1.0;
         bool goes, grown = false;
+        uint beside_ = 0u;
+        float near_ = 0.0;
+        bool close = false;
         if (kind == 0u)
         {
+            // (On people as "startOfRay" and "closeHere" have it.)
+            if (closely) { from = closeStart(outer, s.p, s.g, s.back, z); begin = CLOSE_FROM; }
             d = cosineSample(s.n, u);
             goes = dot(d, s.n) > 0.0 && dot(d, s.g) > 0.0;
             weight = spread(s, dot(d, s.n), saturate(dot(normalize(d + s.back), s.back)));
@@ -581,7 +590,9 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         }
         if (!goes) continue;
         gFromPlace = kind == 0u;
-        if (grown)
+        if (kind == 0u && (closely || strand)) close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_);
+        if (close && block(1u, LIGHT_SEES, from, d, begin, max(near_, begin + 0.0005)) < 0.0 && fromThem(beside_, strand, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
+        else if (grown)
         {
             // Grass is in no ray's scene. What it sends on is what falls on it: by these sums, not by the normal way's light, as soon as they know.
             Sum grass;
