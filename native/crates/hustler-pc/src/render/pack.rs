@@ -16,6 +16,7 @@
 //! card holds more groups of the mesh program at a time ([`super::meshtrim`]), bound so too, and [`WRITTEN`] and [`WRITTEN_PACKED`] are a mesh
 //! program written by hand for the place of the usual form and of the packed one. [`OTHER`] is a whole program with bindings of its own: the
 //! translation where the usual form is written by hand, and the other way round for those that make the picture for a screen in HDR.
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::fs::File;
 use std::io::Read;
@@ -54,6 +55,24 @@ const WRITTEN_PACKED: u8 = 6;
 /// Of a program there is a translation of and one written by hand: the one that is not the usual form.
 const OTHER: u8 = 7;
 
+thread_local! {
+    /// Per-thread override of [`super::hdr::never`] while precompiling both SDR (`true`) and HDR (`false`) forms of `hdr_join::ALL` shaders.
+    static NEVER_HDR_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Runs `f` on this thread with `hdr_join::ALL` shaders selecting their SDR (`OTHER`, `hdr == false`) or HDR (`USUAL`, `hdr == true`) form,
+/// without touching [`super::hdr`]'s global state.
+pub(super) fn with_hdr<R>(hdr: bool, f: impl FnOnce() -> R) -> R {
+    struct Guard(Option<bool>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            NEVER_HDR_OVERRIDE.set(self.0);
+        }
+    }
+    let _guard = Guard(NEVER_HDR_OVERRIDE.replace(Some(!hdr)));
+    f()
+}
+
 /// Whether the mesh programs written by hand run in the place of their translations. `LARP_NATIVE_MESHES=0`: the translations do.
 fn written_meshes() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -66,11 +85,11 @@ fn written_meshes() -> bool {
 fn other_wanted(hash: u64) -> bool {
     static ASKED: OnceLock<(bool, Vec<u64>)> = OnceLock::new();
     let (all, some) = ASKED.get_or_init(|| asked(&std::env::var("LARP_PC_RENDER_TITLES").unwrap_or_default()));
-    runs_other(hash, *all || some.contains(&hash), super::hdr::never)
+    runs_other(hash, *all || some.contains(&hash), || NEVER_HDR_OVERRIDE.get().unwrap_or_else(super::hdr::never))
 }
 
 fn runs_other(hash: u64, translated: bool, never_hdr: impl FnOnce() -> bool) -> bool {
-    if larp_shader::emit::hdr_join::ALL.contains(&hash) { !translated && never_hdr() } else { translated }
+    if Pack::is_hdr_join(hash) { !translated && never_hdr() } else { translated }
 }
 
 fn asked(list: &str) -> (bool, Vec<u64>) {
@@ -229,6 +248,11 @@ impl Pack {
         let map = Map::of(&file).ok()?;
         tracing::warn!(file = %file.display(), "PC renderer: a program of a folder runs in the place of the pack's");
         Some(Code(Held::File { at: 0, len: map.len, map: Arc::new(map) }))
+    }
+
+    /// Whether `hash` is one of the pixel programs that carry both SDR (`OTHER`) and HDR (`USUAL`) forms.
+    pub(super) fn is_hdr_join(hash: u64) -> bool {
+        larp_shader::emit::hdr_join::ALL.contains(&hash)
     }
 
     /// Whether it has a finished program `hash` of `stage`.
@@ -477,6 +501,35 @@ pub(crate) mod tests {
         assert_eq!((&found.code[..], found.bindings.word_count()), (&b"ours"[..], 4));
         assert_eq!(&pack.packed(9, Stage::Pixel).unwrap()[..], b"packed");
         assert_eq!(pack.programs().count(), 1);
+    }
+
+    #[test]
+    fn hdr_join_programs_select_both_sdr_and_hdr_forms_under_with_hdr() {
+        let picture = 0x7c64_9c42_2f62_08e4;
+        assert!(Pack::is_hdr_join(picture));
+        assert!(!Pack::is_hdr_join(9));
+        let words = |n| Data::of(PIXEL).with_words(n).written();
+        let pack = pack(
+            "hdr-both",
+            &[
+                (picture, 2, USUAL, words(6), b"hdr".to_vec()),
+                (picture, 2, OTHER, words(3), b"sdr".to_vec()),
+                (9, 2, USUAL, words(3), b"plain".to_vec()),
+                (9, 2, OTHER, words(6), b"other".to_vec()),
+            ],
+        );
+        let sdr = with_hdr(false, || pack.find(picture, Stage::Pixel).unwrap());
+        let hdr = with_hdr(true, || pack.find(picture, Stage::Pixel).unwrap());
+        assert_eq!((&sdr.code[..], sdr.bindings.word_count()), (&b"sdr"[..], 4));
+        assert_eq!((&hdr.code[..], hdr.bindings.word_count()), (&b"hdr"[..], 8));
+        // Non-hdr_join shaders are unaffected by `with_hdr`.
+        assert_eq!(&with_hdr(false, || pack.find(9, Stage::Pixel).unwrap()).code[..], b"plain");
+        assert_eq!(&with_hdr(true, || pack.find(9, Stage::Pixel).unwrap()).code[..], b"plain");
+        // Nesting restores the outer override.
+        with_hdr(true, || {
+            assert_eq!(&with_hdr(false, || pack.find(picture, Stage::Pixel).unwrap()).code[..], b"sdr");
+            assert_eq!(&pack.find(picture, Stage::Pixel).unwrap().code[..], b"hdr");
+        });
     }
 
     #[test]

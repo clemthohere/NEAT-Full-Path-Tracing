@@ -5,13 +5,17 @@
 //! and is closed, waits for a word and writes one; a queue is given lists, signals a fence and shows a picture; a fence says where its word
 //! is. Those are here. A call of any other is said once in the log, with its place in the table and who made it.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::AcqRel, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicPtr, AtomicU32, AtomicUsize,
+    Ordering::{AcqRel, Acquire, Relaxed, Release},
+};
 use std::sync::{Arc, Mutex};
 
 use super::engine;
 use super::labels;
 use super::screen::{Plane, Screen};
 use super::submit::{Order, QUEUES, Submission, Word, lock};
+#[cfg(test)]
 use crate::title::get;
 
 pub(super) type Method = *const ();
@@ -27,15 +31,41 @@ unsafe impl<const N: usize> Sync for Table<N> {}
 /// What each of them begins with, as the engine's code has it.
 #[repr(C)]
 pub(super) struct Head {
-    table: *const Method,
+    table: AtomicPtr<Method>,
     /// The device's number and marks of the runtime's: none.
     bits: u32,
     pub(super) references: AtomicU32,
 }
 
+const _: () = assert!(size_of::<AtomicPtr<Method>>() == size_of::<*const Method>() && align_of::<AtomicPtr<Method>>() == align_of::<*const Method>());
+const _: () = assert!(size_of::<Head>() == 16 && align_of::<Head>() == 8);
+
 impl Head {
     pub(super) const fn new<const N: usize>(table: &'static Table<N>) -> Head {
-        Head { table: table.0.as_ptr(), bits: 0, references: AtomicU32::new(1) }
+        Head { table: AtomicPtr::new(table.0.as_ptr().cast_mut()), bits: 0, references: AtomicU32::new(1) }
+    }
+
+    /// Initializes a zeroed or previously unpublished head with a null table, `bits = 0`, and `references = 1`, without a non-atomic write to `table`.
+    ///
+    /// # Safety
+    /// `head` points to a valid, aligned `Head` whose `table` is unpublished (no concurrent writer; concurrent readers only load `table` atomically).
+    pub(super) unsafe fn reset(head: *mut Head) {
+        // SAFETY: the caller's.
+        unsafe {
+            (*head).table.store(std::ptr::null_mut(), Release);
+            (&raw mut (*head).bits).write(0);
+            (*head).references.store(1, Relaxed);
+        }
+    }
+
+    /// Publishes `table` with `Release` ordering so concurrent [`one_of`] (`Acquire`) readers observe all preceding field writes.
+    pub(super) fn publish<const N: usize>(&self, table: &'static Table<N>) {
+        self.table.store(table.0.as_ptr().cast_mut(), Release);
+    }
+
+    /// Unpublishes `table` (stores null with `Release` ordering) before the object's fields are torn down.
+    pub(super) fn unpublish(&self) {
+        self.table.store(std::ptr::null_mut(), Release);
     }
 }
 
@@ -46,8 +76,13 @@ impl Head {
 /// head on.
 #[inline]
 pub(super) unsafe fn one_of<'a, T, const N: usize>(object: usize, table: &'static Table<N>) -> Option<&'a T> {
-    // SAFETY: the caller's; the table is what tells ours from others.
-    unsafe { (object != 0 && get::<*const Method>(object) == table.0.as_ptr()).then(|| &*(object as *const T)) }
+    if object == 0 || !object.is_multiple_of(align_of::<AtomicPtr<Method>>()) {
+        return None;
+    }
+    // SAFETY: the caller's; the table is what tells ours from others, synchronized with `Head::publish`/`Head::unpublish`.
+    let head_table = unsafe { (&*(object as *const AtomicPtr<Method>)).load(Acquire) };
+    // SAFETY: the caller's; `Acquire` synchronizes with the `Release` publish of `table`.
+    std::ptr::eq(head_table.cast_const(), table.0.as_ptr()).then(|| unsafe { &*(object as *const T) })
 }
 
 // SAFETY: a table that is there for good, and a count.
@@ -321,7 +356,7 @@ extern "system" fn runs(this: &Queue, count: u32, lists: *const usize) {
 }
 
 extern "system" fn signals(this: &Queue, fence: &Fence, value: u64) -> i32 {
-    if !std::ptr::eq(fence.head.table, FENCES.0.as_ptr()) {
+    if !std::ptr::eq(fence.head.table.load(Acquire).cast_const(), FENCES.0.as_ptr()) {
         missing::<QUEUE, 16>(0);
         return NOT_THERE;
     }

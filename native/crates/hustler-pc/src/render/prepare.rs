@@ -54,7 +54,7 @@ use super::driver::Place;
 use super::filling::{self, Memory};
 use super::finished::{self, Finished};
 use super::ours::Ours;
-use super::pack::Pack;
+use super::pack::{self, Pack};
 use super::paths::passes;
 use super::pipelines::{Missing, Pipelines};
 use super::start::{Places, broken, folder, kept, known, own};
@@ -356,7 +356,8 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
     }
     let Ok(program) = std::env::current_exe() else { return };
     let ours: Vec<u8> = ours::all(device).iter().flat_map(|one| one.name.to_le_bytes()).collect();
-    let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, &ours].concat(), &depends(places));
+    let hdr_join: Vec<u8> = larp_shader::emit::hdr_join::ALL.iter().flat_map(|h| h.to_le_bytes()).collect();
+    let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, &ours, &hdr_join].concat(), &depends(places));
     if ready.is() {
         return;
     }
@@ -831,21 +832,56 @@ fn all(
     }
     // (Behind this PC's own. What fades elsewhere has its form for that compiled here, too.)
     let others = often(OFTEN, &listed, &drawn);
-    let wanted = in_order(listed, [drawn, others].concat());
+    let mut wanted = in_order(listed, [drawn, others].concat());
+    let base = wanted.len();
     let (failed, missing) = (Mutex::new(Vec::<String>::new()), Mutex::new(Vec::<(usize, Missing)>::new()));
     let (suspected, never) = (Mutex::new(HashMap::<usize, usize>::new()), AtomicUsize::new(0));
+    let hdr_variants = Mutex::new(Vec::<(usize, Result<(Missing, Name), String>)>::new());
     let mut looks = |n: usize| look(Far { looked: n as u32, ..Far::default() });
-    let looked = each(wanted.len(), threads, &mut looks, &|i| match pipelines.missing(&wanted[i].1.0, wanted[i].1.1) {
-        Ok((Missing::Nothing, _)) => {}
-        Ok((Missing::Never, _)) => drop(never.fetch_add(1, Relaxed)),
-        Ok((what, name)) => {
-            lock(&missing).push((i, what));
-            if let Some(&at) = suspects.get(&name) {
-                lock(&suspected).insert(i, at);
+    let looked = each(base, threads, &mut looks, &|i| {
+        let (of, quad) = &wanted[i].1;
+        let sdr_name = match pack::with_hdr(false, || pipelines.missing(of, *quad)) {
+            Ok((Missing::Nothing, name)) => Some(name),
+            Ok((Missing::Never, name)) => {
+                never.fetch_add(1, Relaxed);
+                Some(name)
+            }
+            Ok((what, name)) => {
+                lock(&missing).push((i, what));
+                if let Some(&at) = suspects.get(&name) {
+                    lock(&suspected).insert(i, at);
+                }
+                Some(name)
+            }
+            Err(why) => {
+                lock(&failed).push(why);
+                None
+            }
+        };
+        if of.pixel.is_some_and(Pack::is_hdr_join) {
+            let hdr = pack::with_hdr(true, || pipelines.missing(of, *quad));
+            if !matches!(&hdr, Ok((_, name)) if Some(*name) == sdr_name) {
+                lock(&hdr_variants).push((i, hdr));
             }
         }
-        Err(why) => lock(&failed).push(why),
     });
+    let mut hdr_variants = hdr_variants.into_inner().unwrap_or_else(PoisonError::into_inner);
+    hdr_variants.sort_unstable_by_key(|(i, _)| *i);
+    for (src, result) in hdr_variants {
+        let j = wanted.len();
+        wanted.push(wanted[src].clone());
+        match result {
+            Ok((Missing::Nothing, _)) => {}
+            Ok((Missing::Never, _)) => drop(never.fetch_add(1, Relaxed)),
+            Ok((what, name)) => {
+                lock(&missing).push((j, what));
+                if let Some(&at) = suspects.get(&name) {
+                    lock(&suspected).insert(j, at);
+                }
+            }
+            Err(why) => lock(&failed).push(why),
+        }
+    }
     // (With other programs in the place of some, those that stay away are wanted still. One that cannot be described has nothing that is kept; many of them
     // say that something is wrong with the programs.)
     if looked && few(lock(&failed).len(), wanted.len()) && std::env::var_os("LARP_PC_RENDER_SWAP").is_none() {
@@ -942,7 +978,7 @@ fn all(
         } else {
             let (i, work) = turn[k - ours.len()];
             let (_, (of, quad)) = &wanted[i];
-            (pipelines.keep_told(of, *quad, &mut |name, of| begins(suspect, &mut place, name, of)).map(drop), work)
+            (pack::with_hdr(i >= base, || pipelines.keep_told(of, *quad, &mut |name, of| begins(suspect, &mut place, name, of))).map(drop), work)
         };
         if let Err(why) = came {
             lock(&failed).push(why);

@@ -10,7 +10,7 @@
 //! place is another.
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::Ordering::{AcqRel, Relaxed, SeqCst};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release, SeqCst};
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicUsize};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -205,12 +205,26 @@ pub(super) fn make(of: Of, hears: Option<&Arc<dyn Hears>>) -> usize {
     THERE.fetch_add(1, Relaxed);
     let hears = hears.filter(|_| texture).cloned();
     // SAFETY: a place for one that nobody uses; it was all noughts at first, and the count stays when its object goes.
+    // `head.table` stays atomically null while every other field is written, then is published last with `Release` so
+    // concurrent `one_of` (`Acquire`) readers never observe partially initialized fields or a non-atomic write to `table`.
     unsafe {
+        // Exhaustiveness guard: if a field is added to `Resource`, initialize it below before `publish`.
+        let _ = |r: Resource| {
+            let Resource { head: _, of: _, open: _, turn: _, asked: _, by: _, hears: _ } = r;
+        };
         let place = place as *mut Resource;
-        let before = (*(&raw const (*place).turn)).load(Relaxed);
-        let turn = AtomicU16::new(before.checked_add(1).unwrap_or(1));
-        let asked = AtomicU8::new(Way::Made as u8);
-        place.write(Resource { head: Head::new(&RESOURCES), of, open: AtomicU32::new(0), turn, asked, by: Default::default(), hears: hears.clone() });
+        Head::reset(&raw mut (*place).head);
+        let before = (*place).turn.load(Relaxed);
+        let next_turn = before.checked_add(1).unwrap_or(1);
+        (&raw mut (*place).of).write(of);
+        (*place).open.store(0, Relaxed);
+        (*place).turn.store(next_turn, Release);
+        (*place).asked.store(Way::Made as u8, Relaxed);
+        for slot in &(*place).by {
+            slot.store(0, Relaxed);
+        }
+        (&raw mut (*place).hears).write(hears.clone());
+        (*place).head.publish(&RESOURCES);
     }
     if let Some(hears) = hears {
         hears.made(place, address, drawn);
@@ -256,18 +270,18 @@ impl Name {
     /// The name of the object that is at `api` now.
     #[inline]
     pub(crate) fn of(api: usize) -> Name {
-        Name { object: api, turn: at(api).map_or(0, |r| r.turn.load(Relaxed)) }
+        Name { object: api, turn: at(api).map_or(0, |r| r.turn.load(Acquire)) }
     }
 
     /// What it names; `None`: that is gone, whoever has its place now.
     #[inline]
     pub(crate) fn what(self) -> Option<What> {
-        at(self.object).filter(|r| r.turn.load(Relaxed) == self.turn).map(Resource::what)
+        at(self.object).filter(|r| r.turn.load(Acquire) == self.turn).map(Resource::what)
     }
 
     /// How the title came by its address, and the places in the engine's code that asked. `None`: it is gone.
     pub(crate) fn asked(self) -> Option<(Way, [u32; 3])> {
-        let r = at(self.object).filter(|r| r.turn.load(Relaxed) == self.turn)?;
+        let r = at(self.object).filter(|r| r.turn.load(Acquire) == self.turn)?;
         Some((Way::of(r.asked.load(SeqCst)), r.by.each_ref().map(|by| by.load(Relaxed))))
     }
 }
@@ -285,10 +299,11 @@ extern "system" fn let_go(this: *const Resource) -> u32 {
         if of.of.desc[0] != BUFFER {
             of.tell(|h, object| h.gone(object, of.of.address, of.of.desc[12] & DRAWN != 0));
         }
-        // SAFETY: nobody else has it; its place says from now on that nothing is there.
+        // Unpublish `head.table` (`Release`) before teardown so concurrent `one_of` (`Acquire`) readers stop observing this slot.
+        of.head.unpublish();
+        // SAFETY: nobody else has it; `head.table` is already null.
         unsafe {
             std::ptr::drop_in_place(this.cast_mut());
-            this.cast_mut().cast::<usize>().write(0);
         }
         THERE.fetch_sub(1, Relaxed);
         PLACES.lock().unwrap_or_else(PoisonError::into_inner).0.push_back(this as usize);
