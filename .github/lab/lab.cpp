@@ -625,6 +625,31 @@ int main(int argc, char** argv)
         for (u32 side = 0; side < 2; side++) { const u32* f = u + 16 + ((tick ^ side) & 1) * 16; printf(side ? "; before" : "; knows"); for (u32 i = 0; i < 8; i++) if (f[i * 2]) { u32 v = f[i * 2 + 1], c = (f[i * 2] >> 15) & 255; float e = exp2f(float(v >> 27) - 24); printf(" %u(t%u):%.1f=(%.2g %.2g %.2g)", f[i * 2] & 4095, f[i * 2] >> 23, c ? exp2f((c - 96.f) / 16) : 0, (v & 511) * e, ((v >> 9) & 511) * e, ((v >> 18) & 511) * e); } }
         printf("; ways"); for (u32 i = 0; i < 8; i++) { const u32* g = u + 64 + i * 4; printf(" %x/%x/%u", g[3] >> 28, g[1], (g[3] >> 16) & 4095); } printf("\n");
     };
+    // What a tile has on its list, what it knows of each, what that gives there by the formula, and what each lamp gives there by the exact one.
+    auto tells = [&](u32 k, u32 x, u32 y, const vector<V>& gleam) {
+        u32 tile = (y / 8) * ((W + 7) / 8) + x / 8, SPOTAT = OFF_SPOTS + 16u + SPOTS * 4u; u32 asks[8], flux[32], spot[8][32], pool[8][4];
+        begin(); list->CopyBufferRegion(back, 0, world, OFF_NEARBY + tile * 64u + 32u, 32); for (u32 side = 0; side < 2; side++) list->CopyBufferRegion(back, 64 + side * 64, world, OFF_FLUX + (side * FLUX_TILES + tile) * 64u, 64); run();
+        memcpy(asks, had, 32); memcpy(flux, (const char*)had + 64, 128);
+        begin(); for (u32 i = 0; i < 8; i++) { list->CopyBufferRegion(back, i * 128, world, SPOTAT + (asks[i] & (SPOTS - 1u)) * 256u, 128); list->CopyBufferRegion(back, 1024 + i * 16, world, OFF_POOL + (asks[i] & (SPOTS - 1u)) * 16u, 16); } run();
+        memcpy(spot, had, 1024); memcpy(pool, (const char*)had + 1024, 128);
+        vector<double> of(s.boxes.size(), 0.0); double by[8] = {}, wides[8] = {}, all1 = 0, true1 = 0; u32 n1 = 0;
+        const u32* f = flux + (tick & 1) * 16;
+        for (u32 j = 0; j < 64; j++)
+        {
+            u32 px = (x / 8) * 8 + j % 8, py = (y / 8) * 8 + j / 8, i = py * W + px; if (px >= W || py >= H || what[i] != 0) continue; n1++; all1 += lum(gleam[i]);
+            V d = norm(right * (((px + .5f) / W * 2 - 1) * tanx) + up * ((1 - (py + .5f) / H * 2) * tany) + zaxis), p = s.eye + (right * (((px + .5f) / W * 2 - 1) * tanx) + up * ((1 - (py + .5f) / H * 2) * tany) + zaxis) * deep[i], n = leans[i], back_ = d * -1;
+            float rough = roundf(s.boxes[0].rough * 127) / 127, h_ = sat((rough - .12f) / .18f), alpha = rough * rough * (rough + (1 - rough) * h_ * h_ * (3 - 2 * h_)), a2 = alpha * alpha, nv = std::max(dot(n, back_), .02f);
+            auto sends = [&](V l, float wide) { if (dot(n, l) <= 0) return 0.f; float w2 = a2 + .125f * std::min(wide / 3.14159265f, 1.f); auto wi = [&](float c) { return sqrtf(a2 * (1 - c * c) + c * c); }; V hv = norm(l + back_); float ch = dot(n, hv), e = ch * ch * (w2 - 1) + 1, nl = std::max(dot(n, l), 1e-4f); return w2 / 3.14159265f / (e * e) * .5f / (nv + wi(nv)) * nl * (nv + wi(nv)) / std::max(nl * wi(nv) + nv * wi(nl), 1e-6f); };
+            for (size_t b = 0; b < s.boxes.size(); b++) { const Box& q = s.boxes[b]; if (!(lum(q.glow) > 0)) continue; V c = (q.lo + q.hi) * .5f, to = c - p; float d2 = dot(to, to); V l = to * (1 / sqrtf(d2)), e = q.hi - q.lo; float area = e.y * e.z * fabsf(l.x) + e.x * e.z * fabsf(l.y) + e.x * e.y * fabsf(l.z); if (l.z <= 0 || cast(s, p + n * 1e-3f, (c - p) * .995f, MET).t < .97f) continue; double g = lum(q.glow) * s.exposure * area / d2 * sends(l, area / d2); of[b] += g; true1 += g; }
+            for (u32 m = 0; m < 8; m++) { if (!((asks[m] >> 12) & 16383)) continue; const float* z = (const float*)spot[m]; V to = V{z[4], z[5], z[6]} - p; float ix = z[8], iy = z[9], iz = z[10], lx = z[12], ly = z[13], lz = z[14];
+                float bx = to.x * ix, bY = (to.y - lx * bx) * iy, bz = (to.z - ly * bx - lz * bY) * iz, v2 = bx * bx + bY * bY + bz * bz, d2 = dot(to, to); if (v2 <= 1.2f) continue; float s2 = 1 / v2, cone = s2 / (1 + sqrtf(std::max(1 - s2, 0.f))), k2 = v2 / d2, wide = std::min(6.2831853f * cone * k2 * sqrtf(k2) / (ix * iy * iz), 6.2831853f);
+                wides[m] += wide; const u32 fv = f[m * 2 + 1]; float e = exp2f(float(fv >> 27) - 24); V c = V{(fv & 511) * e, ((fv >> 9) & 511) * e, ((fv >> 18) & 511) * e}; by[m] += lum(c) * sends(to * (1 / sqrtf(d2)), wide); }
+        }
+        if (!n1) return; printf("tile at %u %u in %u: has %.3f, exact by lamps %.3f\n", x, y, k, all1 / n1, true1 / n1);
+        for (u32 m = 0; m < 8; m++) { if (!asks[m]) continue; const float* z = (const float*)spot[m]; const u32* sp = spot[m]; u32 c = (f[m * 2] >> 15) & 255, fv = f[m * 2 + 1]; float e = exp2f(float(fv >> 27) - 24);
+            printf("  spot %u asks %.4f met %d ago level %u at %.2f %.2f %.2f size %.3f %.3f %.3f lean %.2f %.2f %.2f finds %.0f worth %.1f born %x; knows t%u %.1f ways (%.3g %.3g %.3g), wide %.2e, pool %.2f of %.0f; gives %.4f\n", asks[m] & 4095, ((asks[m] >> 12) & 16383) / 32768., int(tick - sp[1]), sp[31], z[4], z[5], z[6], 1 / z[8], 1 / z[9], 1 / z[10], z[12], z[13], z[14], z[16], sqrtf(z[7]), sp[15], f[m * 2] >> 23, c ? exp2f((c - 96.f) / 16) : 0, (fv & 511) * e, ((fv >> 9) & 511) * e, ((fv >> 18) & 511) * e, wides[m] / n1, ((const float*)pool[m])[0], ((const float*)pool[m])[1], by[m] / n1); }
+        for (u32 r = 0; r < 6; r++) { size_t best = std::max_element(of.begin(), of.end()) - of.begin(); if (!(of[best] > 0)) break; const Box& q = s.boxes[best]; printf("  lamp %zu at %.2f %.2f %.2f to %.2f %.2f %.2f of %.0f %.0f %.0f: %.4f\n", best, q.lo.x, q.lo.y, q.lo.z, q.hi.x, q.hi.y, q.hi.z, q.glow.x, q.glow.y, q.glow.z, of[best] / n1); of[best] = 0; }
+    };
     double partOurs[48] = {}, partTrue[48] = {}; u32 warm_ = num("warm");
     auto patches = [&](u32 k, const vector<V>& gleam) {
         vector<V> t = mirrored(); if (k >= warm_) for (u32 i = 0; i < N; i++) if (what[i] == 0) { u32 c = (i / W) * 6 / H * 8 + (i % W) * 8 / W; partOurs[c] += lum(gleam[i]); partTrue[c] += lum(t[i]); } double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0, holes = 0; vector<double> ta, tb; vector<u32> where_;
@@ -687,6 +712,7 @@ int main(int argc, char** argv)
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
         if (which == "avenue" ? k == 30 || (k >= warm && (k - warm) % 12 == 0) : wet_ && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
         if (k >= 8) flash(k, lit, gleam);
+        if (which == "neon" && (k + 1 == warm + frames || k == 62 || k == 50)) for (float x : {.04f, .16f, .5f, .8f}) for (float y : {.72f, .93f}) tells(k, u32(x * W), u32(y * H), gleam);
         // What of it is left to who takes the mean of logarithms, as the eye sees it, of 8 x 8 pixels over all these frames: a denoiser that learned on pictures does about that.
         if (which == "neon" && k >= warm)
         {
