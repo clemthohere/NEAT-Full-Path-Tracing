@@ -118,9 +118,9 @@ uint hintNear(float3 p, float3 n, float away, uint turn)
 {
     float3 t, k; frame(n, t, k);
     uint level, side = hintSide(n, turn);
-    float2 u = (float2(turn & 65535u, turn >> 16) / 65536.0 - 0.5) * (4.0 * cellSize(away, level));
-    // (Both rows of four at once, and with them how much each knows.)
     float size = 4.0 * cellSize(away, level);
+    float2 u = (float2(turn & 65535u, turn >> 16) / 65536.0 - 0.5) * size;
+    // (Both rows of four at once, and with them how much each knows.)
     uint3 one = hintKey(p + gCam.position + t * u.x + k * u.y, n, side, size, level), two = hintKey(p + gCam.position, n, side, size, level), first[4], second[4];
     uint2 hint = NO_HINT, knows = 0u;
     uint i;
@@ -131,7 +131,14 @@ uint hintNear(float3 p, float3 n, float away, uint turn)
         hint = select(its, uint2(one.y, two.y) + i, hint); knows = select(its, uint2(first[i].z, second[i].z), knows);
     }
     // (One beside it that has only begun does not stand before its own.)
-    return hintKnows(knows.x) >= HINT_LEAST ? hint.x : hintKnows(knows.y) >= HINT_LEAST ? hint.y : NO_HINT;
+    if (hintKnows(knows.x) >= HINT_LEAST) return hint.x;
+    if (hintKnows(knows.y) >= HINT_LEAST) return hint.y;
+    if (level < 15u)
+    {
+        uint coarse = hintFind(hintKey(p + gCam.position, n, side, size * 2.0, level + 1u));
+        if (coarse != NO_HINT && hintKnows(world.Load(OFF_HINT + coarse * 16u + 8u)) >= HINT_LEAST) return coarse;
+    }
+    return NO_HINT;
 }
 uint hintBin(float3 d) { uint2 q = min(uint2(octEncode(d) * 8.0), 7u); return q.y * 8u + q.x; }
 float3 hintWay(uint bin, float2 u) { return octDecode((float2(bin & 7u, bin >> 3) + u) / 8.0); }

@@ -1503,7 +1503,9 @@ void skin(uint3 id : SV_DispatchThreadID)
     uint2 g = world.Load2(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     float3 n = unpackNormal(g.y), p = viewRay(id.xy) * z;
-    float wide = clamp(SKIN_WIDE * float(gFull.y) / max(2.0 * z * length(gCam.y), 1e-3), 2.0, 12.0);
+    float farNpc = smoothstep(2.2, 4.5, z), tanHalf = length(gCam.y);
+    float wide = clamp(SKIN_WIDE * float(gFull.y) / max(2.0 * z * tanHalf, 1e-3), 2.0, 12.0);
+    if (farNpc > 0.0) wide = lerp(wide, clamp(0.06 * float(gFull.y) / max(2.0 * z * tanHalf, 1e-3), 4.0, 14.0), farNpc);
     float turn = 6.28318530718 * float(hash32(index ^ hash32(gTick)) >> 8) / 16777216.0;
     bool hair = ofHair(own);
     float fold = foldOf(own), near = 1.0, looks = 1.0; // "near": the neighbours by their distance alone, "looks": and those that met hair
@@ -1536,8 +1538,8 @@ void skin(uint3 id : SV_DispatchThreadID)
         if (c.w < 0.5 || !all(isfinite(c.rgb))) continue;
         float3 faces = unpackNormal(f.y);
         float same = saturate(dot(n, faces));
-        same *= same; same *= same;
-        float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
+        float sameW = farNpc > 0.0 ? (same > 0.0 ? pow(same, lerp(4.0, 1.5, farNpc)) : 0.0) : (same * same) * (same * same);
+        float w = sameW * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
         near += w; looks += w;
         [branch] if (!hair) { t[i] = leansAt(j); middle += w * faces; strands += w * t[i].w; }
         v[i] = float4(c.rgb, w);
@@ -1567,7 +1569,8 @@ void skin(uint3 id : SV_DispatchThreadID)
     // few ways that all came from one side.)
     middle = normalize(middle);
     slope -= middle * dot(middle, slope);
-    float more = dot(n, slope) / max(lum(sum), 1e-20), raise = !hair && isfinite(more) ? clamp(1.0 + more, 0.25, 4.0) : 1.0;
+    float more = dot(n, slope) / max(lum(sum), 1e-20);
+    float raise = !hair && isfinite(more) ? lerp(clamp(1.0 + more, 0.5, 2.2), 1.0, farNpc) : 1.0;
     world.Store(OFF_THRU + index * 4u, pack9(sum / total * (raise * fold) + unpack9(beside)));
 }
 
