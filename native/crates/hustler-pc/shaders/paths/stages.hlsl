@@ -1843,6 +1843,20 @@ groupshared uint gsSettled[8]; // of which there was nothing new for long
 // where a tile has both, what is nobody tells and goes by what it knows, and people ask for each lamp that they choose ("apart").
 groupshared uint gsNobody;
 bool apartFrom(Pixel s) { return LAMPS_PAST && s.person && gsNobody; }
+// But where one of these people is in the shade of a lamp that the wall is sure of, all of them in the tile go by their own rays alone: what the wall takes for granted and their rays take back
+// is right on the mean, but no light is less than none, and somebody in the shade before a lit wall had a pale seam of whole tiles by it.
+groupshared uint gsOwnShade;
+bool shadedOf(uint at, uint count)
+{
+    uint4 those = world.Load4(at);
+    bool any_ = false;
+    [unroll] for (uint t = 0u; t < 4u; t++)
+    {
+        uint v = those[t], k = v != 0u && t < count ? recordOf(v & 255u) : SEEN_N;
+        if (k < SEEN_N && (lampHidden(v) || lum(lampLeft(v)) < 0.5)) any_ = any_ || seenSure(gsRec[k]) > 0.0;
+    }
+    return any_;
+}
 // ("front": what is known of a lamp is taken for granted there, "lampsLit"; on the other side of a leaf only the rays say it.)
 void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
 {
@@ -2613,6 +2627,7 @@ void lampsLit(Pixel s, uint at, uint count, bool front, uint lane, uint layers, 
 {
     gClose = 1e-4;
     bool apart = apartFrom(s);
+    if (apart && gsOwnShade) front = false;
     uint4 those = world.Load4(at);
     // (One list of both: all that a lamp gives is worked out in one place, for all pixels of the group side by side.)
     uint todo = 0u;
@@ -3288,7 +3303,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
     loadLamps();
     gTells = ((id.x + 2u * id.y + gTick) & 3u) == 0u;
     if (lane < 4u) gsNew[lane] = 0u;
-    if (lane == 0u) gsNobody = 0u;
+    if (lane == 0u) { gsNobody = 0u; gsOwnShade = 0u; }
     if (lane < SEEN_N)
     {
         gsRec[lane] = world.Load2(seenAt(group.xy, gFull.x, gTick & 1u) + lane * 8u);
@@ -3323,6 +3338,8 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
     gsLean[lane] = lean;
     GroupMemoryBarrierWithGroupSync();
     if (known && !s.person) InterlockedOr(gsNobody, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    if (known && apartFrom(s) && shadedOf(lampsAt(index), min(2u * slots(), 4u))) InterlockedOr(gsOwnShade, 1u);
     GroupMemoryBarrierWithGroupSync();
     if (all(group.xy == 0u) && lane == 0u) world.Store3(OFF_SEEN + 16u * (gTick & 1u), uint3(gTick, gFull));
     Given o = (Given)0;
