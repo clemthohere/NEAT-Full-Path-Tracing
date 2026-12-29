@@ -1476,19 +1476,20 @@ static float3 gEye;           // from where the way came
 static float gEyeWide = 0.0;  // and how wide it spreads; 0: it is no such way
 #define LENS_NEAR 0.35
 #define LAMP_ITSELF 0.15 // so near its middle nearly all is part of the lamp
-// By how much the highlight of a lamp stands for the lamp at "from", 0 to 1: nothing where it does not shine, past its reach or beside its cone.
+// By how much the highlight of a lamp stands for the lamp at "from", 0 to 1: nothing where it does not shine, past its reach or beside its cone, and next to nothing for
+// a strong lamp. (The title makes all highlights as strong as if each lamp shone with a strength of 1, and leaves the rest to what its rays find of the lamp. So it does
+// with those it keeps to itself, "gleam" below 0: how strong they are stands in OFF_CLIP. Taken for whole, wet asphalt had a quarter of what a street lamp gives there.)
 float standsFor(uint i, float3 from)
 {
     float3 l; float away, cosine;
     float its = lum(lampLight(i, from, 0.0, 1.0, l, away, cosine)), all_ = lum(asfloat(world.Load3(OFF_LAMP + i * LAMP_SIZE + 16u))) * asfloat(world.Load(OFF_LAMP + i * LAMP_SIZE + 44u)) / max(away * away, 1e-4);
     if (lampC(i).y == 3u) all_ *= INV_PI;
-    its = saturate(its / max(all_, 1e-20)) * saturate(abs(lampR(i).y));
+    its = saturate(its / max(all_, 1e-20)) * saturate(asfloat(world.Load(OFF_CLIP + i * 256u + 4u)));
     return isfinite(its) ? its : 0.0;
 }
 float highlights(float spread_) { return smoothstep(0.02, 0.06, spread_); } // (a smooth mirror shows things as they look, its highlights are a point in that)
-// A lamp shines from its middle, and its holder and its shade, a finger away, get hundreds of times what it gives to the room, more than half of all its light. The
-// title's lamps are as bright as the whole thing is meant to be, and dull mirrors have that as the lamp's highlight. With what its holder sends on wet asphalt had
-// each street lamp twice, the second time as white dots.
+// A lamp shines from its middle, and its holder and its shade, a finger away, get hundreds of times what it gives to the room, more than half of all its light. That is
+// what is seen of a lamp, and what mirrors show of it: a dull one leaves out as much of it as the lamp's highlight has already ("standsFor").
 float ownLight(Lamp o, float3 place)
 {
     float away = gEyeWide > 0.02 ? distance(lampNear(o, place), place) : LENS_NEAR;
