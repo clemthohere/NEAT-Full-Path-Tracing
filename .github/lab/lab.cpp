@@ -455,6 +455,7 @@ int main(int argc, char** argv)
     const bool film_ = keys.count("film") != 0;
     // "studs": small round caps on the road, as reflectors are, a foot wide or less and as steep as a roof at their rims, one on every metre and a half.
     const float studs_ = keys.count("studs") ? float(atof(keys["studs"].c_str())) : 0.f;
+    vector<char> studded(N, 0); double studs[2][2][4] = {}; // (standing or on the way; tiles without and with one: how many, of what they have, how much, how many have less than half)
     auto stud = [&](V p, float& high) { V lean{0, 0, 0}; high = 0; if (!(studs_ > 0)) return lean; float x = p.x - 1.5f * roundf(p.x / 1.5f), y = p.y - 1.5f * roundf(p.y / 1.5f), q = (x * x + y * y) / (studs_ * studs_); if (q >= 1) return lean; high = .3f * studs_ * (1 - q); return V{.6f * x / studs_, .6f * y / studs_, 0}; };
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
@@ -468,7 +469,7 @@ int main(int argc, char** argv)
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
             if (h.box == 0 && studs_ > 0)
             {
-                float high; V lean = stud(s.eye + d * h.t, high); h.n = leans[i] = lean.x != 0 || lean.y != 0 ? norm(V{0, 0, 1} + lean) : h.n;
+                float high; V lean = stud(s.eye + d * h.t, high); studded[i] = high > 0; h.n = leans[i] = lean.x != 0 || lean.y != 0 ? norm(V{0, 0, 1} + lean) : h.n;
                 if (high > 0) { h.t += high / d.z; deep[i] = h.t; }
             }
             face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
@@ -722,6 +723,17 @@ int main(int argc, char** argv)
     };
     double partOurs[48] = {}, partTrue[48] = {}; u32 warm_ = num("warm");
     auto patches = [&](u32 k, const vector<V>& gleam) {
+        if (studs_ > 0)
+        {
+            vector<V> t = mirrored(); double mean = 0; u32 many = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { mean += lum(t[i]); many++; } mean /= std::max(many, 1u);
+            for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8)
+            {
+                double a = 0, b = 0; u32 its = 0, road = 0; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) { road = its = 0; break; } if (studded[i]) its++; else { road++; a += lum(gleam[i]); b += lum(t[i]); } }
+                if (road < 12 || (its && its < 4) || b / road < .3 * mean) continue;
+                double* q = studs[k <= num("flies")][its != 0]; q[0]++; q[1] += b; q[2] += a; q[3] += a < .5 * b;
+            }
+            if (k == num("flies") || k + 2 >= num("warm") + num("frames")) for (int f = 0; f < 2; f++) { double* o = studs[k == num("flies")][f]; if (o[0] > 0) printf("STUDS at %u, %s: %.0f tiles %s, %.3f of the light, %.2f %% have less than half\n", k, k == num("flies") ? "on the way" : "standing", o[0], f ? "with a stud" : "without", o[2] / o[1], 100 * o[3] / o[0]); }
+        }
         vector<V> t = mirrored(); if (k >= warm_) for (u32 i = 0; i < N; i++) if (what[i] == 0) { u32 c = (i / W) * 6 / H * 8 + (i % W) * 8 / W; partOurs[c] += lum(gleam[i]); partTrue[c] += lum(t[i]); } double a = 0, b = 0, m = 0; V ca = {0, 0, 0}, cb = {0, 0, 0}; u32 n = 0, many = 0, all = 0, holes = 0; vector<double> ta, tb; vector<u32> where_;
         for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8) { double q = 0, w = 0; bool in = true; for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) in = false; else { ca = ca + gleam[i]; cb = cb + t[i]; } q += lum(gleam[i]); w += lum(t[i]); } if (in) { where_.push_back(y << 16 | x); ta.push_back(q / 64); tb.push_back(w / 64); a += q; b += w; n++; } }
         double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } if (tb[j] > .5 * mean && ta[j] < .3 * tb[j]) { holes++; if (told_++ < 12) hole(k, where_[j], ta[j], tb[j]); } m = std::max(m, off / mean); }
@@ -823,7 +835,7 @@ int main(int argc, char** argv)
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
-        if (which == "avenue" ? k == 30 || (k >= warm && (k - warm) % 12 == 0) : wet_ && k >= 8 && !keys.count("putback") && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
+        if (which == "avenue" ? k == 30 || (k >= warm && (k - warm) % 12 == 0) : wet_ && k >= 8 && !keys.count("putback") && (k % 2 == 0 || studs_ > 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
         if (k >= 8) flash(k, lit, gleam);
         if (!plainG.empty()) putback(k, gleam);
         if (which == "neon" && (k + 1 == warm + frames || k == 62 || k == 50)) for (float x : {.04f, .16f, .5f, .8f}) for (float y : {.72f, .93f}) tells(k, u32(x * W), u32(y * H), gleam);
