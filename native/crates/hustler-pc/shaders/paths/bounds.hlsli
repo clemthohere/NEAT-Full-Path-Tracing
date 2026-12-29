@@ -21,8 +21,9 @@ struct World
     void InterlockedCompareExchange(uint at, uint if_, uint v, out uint was) { worldBytes.InterlockedCompareExchange(min(at, OFF_END - 4u), if_, v, was); }
 };
 static World world;
+#include "facts.hlsli"
 // Whether the log asks for the strongest light of blue alone (OFF_PURE), and whether this one is stronger than all since it did last.
-bool pureAsked() { uint last = world.Load(OFF_PURE + 204u); return last != 0u && world.Load(0) - last < 2048u; }
+bool pureAsked() { uint last = facts.Load(OFF_PURE + 204u); return last != 0u && facts.Load(0) - last < 2048u; }
 bool purest(uint at, float v)
 {
     uint was = 0xffffffffu;
