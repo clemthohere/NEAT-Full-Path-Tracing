@@ -1491,7 +1491,8 @@ came from, and a cache of light by place.
   `LOST_LEAST`); black and white dots of a pixel all over moving ground, for the curve swings beyond the pixels around a dot, more with each frame (now it is held between the four around it, `before`);
   and too much of single frames in a mean over 10 to 24 (now 32 to 64). Reckoned on a made-up street of dots (four speeds) the mean of the light stays within 3 %, and the noise is 0.29 to 0.43 of the
   light instead of 0.66 to 0.71 while it moves and 0.24 instead of 0.35 while it stands. What is darker than a quarter of what was given there is something else, a leg or a post before the ground, and is
-  left alone, so that it has no bright rim. To compare in a scene: `set path_order 4096` takes the share of what is below, `2048` leaves out what Ray Reconstruction loses, `6144` is as in 0.17.0.
+  left alone, so that it has no bright rim. On the card (`p31i`, a crossing from which the camera drives, stops and drives back) there was no square, dot or rim in any picture, and the light was 0.69 and 0.65
+  of the exact near the red signals, 0.54 below the left lamp. To compare in a scene: `set path_order 4096` takes the share of what is below, `2048` leaves out what Ray Reconstruction loses, `6144` is as in 0.17.0.
   *What glows and stands on no list* (`restFirst` to `restTold` in `stages.hlsl`, `OFF_REST`, 64 bytes a tile). An avenue at night has a hundred lamps down the road, and wet asphalt mirrors each of them
   all over the ground before one, faintly, by the few facets that lean so far. A tile knows eight. The others were left to the mirror's own ways: one in two thousand meets such a lamp
   and brings ten thousand times the light around, and the bound took nearly all of that. By the log the near road on a rainy night had 0.58 to 0.70 of what the reference mirrors there (`v12b`, r78). (The reference
@@ -1507,13 +1508,15 @@ came from, and a cache of light by place.
   4 million now (`REST_BRIGHT`). TO BE SEEN on the card: `p31k`.
   *Dull water has a ray too* (`TOP_DULL`). Water or varnish rougher than 0.55 had none, took the light from around for what it mirrors, and gave no grain to the finished picture. In a wet street the thin
   water in the tracks of tyres is as dull as that, and so they lay as dark strips with lone dots across every reflection; the exact light has none (`p31g`, below the left lamp: the road there had 0.46 of
-  its light when all around it had 0.65 to 0.70). It is 0.8 now. Wet ground between those two has one ray more a pixel.
+  its light when all around it had 0.65 to 0.70). It is 0.8 now. In the lab, the neon street under water that dull: 6 to 10 tiles of 280 without their light in every frame before, none now, and
+  the road mirrors as much more than the formula says as under clearer water (1.34 and 1.31; 1.21 before). Wet ground between those two has one ray more a pixel.
   *Who has a place among the 4096 spots* (`spotSeen`). On a rainy night all of them were taken (`glowing=[495, 3601, ...]` in the log of `p31` and of every night before it), 3600 of them by glints of the wet
   road and of drops that some mirror showed. A new spot took the place of the one of its four that nothing had met for the longest, so a signal far down the road, which a ray meets every tenth frame,
   lost its own each time: no tile had it on its list, and its streak was a few lone dots, which Ray Reconstruction takes for noise. By the log the ways brought 0.96 of the light of a signal in the road, and
   the finished picture had 0.52 of the left one and 0.64 of the right one, 0.43 of a street lamp and 0.33 of a car's headlights (`p31c`, 17's first build). Now the one makes room that counts for least, by
   how bright it is and by how long nothing has met it, and one that is still met does so only for what is eight times as bright. What only the picture shows has to be 32 times as bright as usual to be
-  a spot at all, and not 8: up to 100 times as bright the bound takes nothing of it, and it needs no ways of its own.
+  a spot at all, and not 8: up to 100 times as bright the bound takes nothing of it, and it needs no ways of its own. On the card that brought the left signal to 0.53, the right one to 0.56 and the lamp to 0.48
+  (`p31d`): what was still short was lost behind the ways of light, see "It hardly came back on wet ground" above.
   *Ground that comes into sight* had squares of 8 pixels, and was up to 1.45 times as bright as it is for seconds after the camera had gone backwards. A sign that crosses 20 m or 160 m is another spot
   from that frame on (`spotSize`), and both names stood on the tile's list for four seconds. What a tile finds under the old name is nothing, and `fluxLast`, which looks for what is known of a spot
   under the name it had before, put that nothing over what was known under the new one in every frame: the tile went by 13 to 24 ways where it had sent hundreds, and by what all tiles expect of such a sign
@@ -1522,8 +1525,13 @@ came from, and a cache of light by place.
   eye has gone, in parts of how far away the ground is (`REST_TURNS`); and tiles beside each other agree on their lists: one lane in four asks what a tile around has on its own, and chance favours the
   same spots in all of them (`tileShown`). In the lab, a wet street with neon signs, lamps and a tower far away, the light of the ground beside a formula's: after a flight backwards 1.42 and now
   1.17, after one of 3 m a frame 1.44 and 1.20, after a stop at once 1.51 and 1.04; steps between tiles against steps inside them 1.14, 1.22 and 1.12 and now 1.03, 1.08 and 1.00; tiles without
-  any light in the fast flight 12 in a hundred and now 7. (The formula leaves out what lit walls add, so a little over 1 is right.) What is left: the first frames after a stop are up to
-  twice as bright. TO BE SEEN on the card: siren80b's flight backwards.
+  any light in the fast flight 12 in a hundred and now 7. (The formula leaves out what lit walls add, so a little over 1 is right.) In the first frames after a stop the road
+  mirrors 0.90 to 1.13 of what it does a second later. TO BE SEEN on the card: siren80b's flight backwards.
+  *A stud in the road made a dark square of 8 pixels* (`gsLeansPick`, `TILE_LEANS`). Which lamps a tile asks for goes by one of its pixels, each frame another, and by a second one where a part of the tile
+  lies on something else. A road stud is 2 cm high: it lies on the same as the road, but leans to the lamps another way. When the one pixel was on it, all of the road in that tile had none of its lamps for
+  that frame. Standing still that is a small part of the mean; while the camera moves it was seen (`p31i`, two squares at the foot of a stud). Now a pixel that leans away by more than 14 degrees is the
+  second one. In the lab, a wet neon street with studs passed at walking pace both ways: of the tiles with a stud 0.36 and 0.41 in a hundred had less than half of their light in a frame, now 0.20 and 0.23
+  (0.29 where as many pixels are left out and no stud is there). TO BE SEEN on the card: `p31k`, the way at its end.
   A lone way to a sign counts for no more than the brightest around by now (`GLITTER_BOUND` 1, 32 before): in that street the dots that stand by themselves went from 2018 pixels of a
   million to 544 with 2 and 114 with a half, the light from 1.14 to 1.07 and 1.05 of the exact, and what the other scenes mirror stayed within 0.0004 of itself.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the
