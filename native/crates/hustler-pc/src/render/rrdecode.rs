@@ -906,7 +906,7 @@ pub(crate) fn record(
     say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
-        words[7] = part(guides.relief) << 8 | part(guides.quick) << 16;
+        words[7] = part(guides.relief) << 8 | part(guides.quick) << 16 | u32::from(super::paths::sparks_below()) << 24;
     }
     let srv = |i: usize, format: u32| {
         let (dimension, whole) = if i == HAZE {
