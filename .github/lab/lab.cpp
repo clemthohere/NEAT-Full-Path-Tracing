@@ -632,6 +632,10 @@ int main(int argc, char** argv)
         double mean = b / 64 / std::max(n, 1u), over = 0; for (u32 j = 0; j < n; j++) { all++; double off = ta[j] - tb[j]; if (off > 1.5 * tb[j] + .5 * mean) { many++; over += off; } if (tb[j] > .5 * mean && ta[j] < .3 * tb[j]) { holes++; if (told_++ < 12) hole(k, where_[j], ta[j], tb[j]); } m = std::max(m, off / mean); }
         printf("k %u at %.1f: ratio %.3f (%.2f %.2f %.2f), patches %u of %u with %.3f of the light, worst %.1f, holes %u\n", k, s.eye.x, a / std::max(b, 1e-12), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), many, all, over / std::max(mean * n, 1e-12), m, holes);
         if (over > worstOf) { worstOf = over; worstOurs = gleam; worstTrue = t; }
+        // How much the road steps where one tile ends and the next begins, against how much it does in the middle of them: 1 where nothing shows of the tiles.
+        double step[2] = {0, 0}, light_ = 0; auto half_ = [&](u32 x, u32 y) { double q = 0; for (u32 j = 0; j < 32; j++) { u32 i = (y + j / 4) * W + x + j % 4; if (what[i] != 0) return -1.; q += std::min(double(lum(gleam[i])), 8 * (lum(t[i]) + mean)) - lum(t[i]); } return q / 32 + 1e6; };
+        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 4) { double q = half_(x, y), w = half_(x + 4, y); if (q < 0 || w < 0) continue; step[(x / 4) & 1] += fabs(q - w); light_ += mean; }
+        printf("steps at %u: %.3f between tiles, %.3f in them, %.3f\n", k, 2 * step[1] / std::max(light_, 1e-12), 2 * step[0] / std::max(light_, 1e-12), step[1] / std::max(step[0], 1e-12));
         // Lone dots: pixels eight times as bright as they are and as the road is on the mean, and how much of all light that is.
         double much = 0; u32 dots = 0, big = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { double q = lum(gleam[i]), w = lum(t[i]); if (q > 8 * (w + mean)) { dots++; much += q - w; if (q > 64 * (w + mean)) big++; } }
         printf("dots at %u: %u and %u in a million, %.3f of the light\n", k, u32(dots * 1e6 / (64.0 * std::max(n, 1u))), u32(big * 1e6 / (64.0 * std::max(n, 1u))), much / std::max(b, 1e-12));
