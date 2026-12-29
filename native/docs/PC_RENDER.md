@@ -1012,12 +1012,13 @@ a near drop was elsewhere. Backwards at 20 m/s a drop's strokes were up to 77 de
 the wind is the same for all, and what each has for itself is only how fast it falls: without that unknown each drop gives one equation for the wind, and those of all
 the picture's drops give it (`drops_wind`, two sums a tile, 240 x 135 tiles at the most), for the next picture, which it hardly changes to. With it a drop's way through the
 world is known to the last bit, and so is that of its streak. On the pictures of version 17 the streaks lie as one wind says to one degree at night, and the strokes of the ladders
-as this error does. What is drawn over the drops, a glow, came over the pixels
-around as well (`gsSince`) and stays in DLSS's picture, so no tile keeps its drops in that. A drop near a lamp was some 200 times as light as white, one drawn pixel in twenty of its
-streak: drawn out it was white to the very ends of its 50 pixels, with the steps of the pixels for an edge. `bounded` holds it to 1500 times how light the picture is (the title gives
-no exposure; that is 10 to 40 times white in streets at night, 80 and more by day), and it is drawn out in steps of half a pixel, for with 17 steps a lone dot was a string of beads. It costs a copy of the small picture and three passes, the last
-at once done where no drop is near, and 23 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone` what was before. TO BE SEEN: the rain scenes
-`r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
+as this error does. What is drawn over the drops, a glow, came over the pixels around as well (`gsSince`) and stays in DLSS's picture, so no tile keeps its drops in
+that. A drop near a lamp was some 200 times as light as white, one drawn pixel in twenty of its streak: drawn out it was white to the very ends of its 50 pixels,
+with the steps of the pixels for an edge. `bounded` holds it to 1500 times how light the picture is (the title gives no exposure; that is 10 to 40 times white in
+streets at night, 80 and more by day), and it is drawn out in steps of half a pixel, for with 17 steps a lone dot was a string of beads. It costs a copy of the small
+picture and three passes, the last at once done where no drop is near, and 23 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone`
+what was before.
+TO BE SEEN: `docs/scenes/rain-drive.txt` and the rain scenes `r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
 
 ### What rough things mirror
 

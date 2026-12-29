@@ -149,8 +149,7 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
         float2 falls = float2(f16tof32(drop.x), f16tof32(drop.x >> 16u));
         [branch] if (there)
         {
-            // It came over the drop as well, as much as over the pixels around, the nearest first. (Left to DLSS as they were, the drops before a lamp were rows of
-            // hard squares. In a tile that is all drop nothing is known of it.)
+            // It came over the drop as well, as much as over the pixels around, the nearest first. (In a tile that is all drop nothing is known of it.)
             float4 since = 0.0;
             [loop] for (i = 0u; i < 64u; ++i)
             {
