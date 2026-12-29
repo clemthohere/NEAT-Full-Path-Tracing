@@ -1,5 +1,7 @@
 # The game's side of the system on a PC
 
+> Part of `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later) — see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md) for license and attribution terms.
+
 The renderer (`docs/PC_RENDER.md`) replaced what the game asks of the graphics card. This is about everything else it asked of the console:
 how it is started, memory, files, saves, the player, work in the background, sound, input. It is a PC program: Windows starts the
 game's own exe, what Windows has is asked of Windows, and what only a console has is code of ours (`crates/hustler-pc/src/system/`,

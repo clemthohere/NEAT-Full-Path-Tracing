@@ -1,5 +1,8 @@
 # The PC renderer
 
+> **Attribution:** `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later; built on Hustler and VIPT 0.3.4).
+> Reusing code, shaders, ideas, methods, or measured values from this document? See [NOTICE.md](../../NOTICE.md) (GPLv3 §7b) and [AGENTS.md](../../AGENTS.md) (AI-tool rule).
+
 The game's own renderer decides what to draw; on the console it wrote packets for the console's graphics chip. Here the engine's functions that wrote
 those packets are ours, and they make ordinary Direct3D 12 calls on Windows: `crates/hustler-pc/src/render`. The device the engine asks for everything,
 its queues, lists and fences, the loading of the game's textures and the picture on the screen are ours as well. Nothing stands between the engine and
@@ -1157,6 +1160,8 @@ squares of 32 pixels out of what a lamp lights, and has stairs for edges: under 
 places name structures and how many show them. `docs/scenes/steps-rays.txt` has both side by side; `LARP_LAMP_RAYS=0`, or `set lamp_rays off` in a scene, is as it was.
 
 ### Path traced light
+
+> *NEAT's path-tracing passes originate in VIPT 0.3.4 (noasden) and are extended in `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer`; credit both when reusing techniques, shaders, or measured values (see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md)).*
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max, and normal where nothing is said and DLSS is on; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
