@@ -25,6 +25,7 @@
 //    of it is in its way. A lamp's own glass, where it glows, is met besides.
 //  - the sky's two pictures without the sun's disc; the title's own haze on the ways of light ("aired"), and on the first stretch of a mirror what is seen of it ("hazed").
 //  - what mirrors show that the last picture had ("shownThen": that picture has this light in it by then). "set mirrors_ask_picture off" leaves it out here too.
+//  - on people's skin and clothes where ways of light start ("closeStart"), and what the picture's depth shows within 5 cm of them, with the last picture's light ("intoThem", "fromThem").
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
 //    of its two mirrors ("secondLayer", matter.hlsl).
 //  - glass and water before the picture and the light in the haze stay the normal way's.

@@ -869,7 +869,7 @@ bool intoThem(float3 p, float3 d, float u, out uint at, out float far)
 {
     float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ);
     at = 0u; far = 0.0;
-    if (3.0 * pixel > CLOSE) return false;
+    if (3.0 * pixel > CLOSE * (0.7 + 0.6 * u)) return false; // (not all people at once from some distance on)
     uint which[CLOSE_LOOKS];
     float along[CLOSE_LOOKS], under[CLOSE_LOOKS], z[CLOSE_LOOKS];
     float3 it[CLOSE_LOOKS], face[CLOSE_LOOKS];
@@ -3438,7 +3438,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     GroupMemoryBarrierWithGroupSync();
     // One pixel of four a frame tells where its light comes from.
     if (gTells) gsCameFrom[lane >> 2] = clamp(gFrom * (gCam.exposure / gLevel), -64.0, 64.0);
-    if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, shade_, top, sparked, signs2_, lamps2_);
+    if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, open, shade_, wide, top, sparked, signs2_, lamps2_);
     // How much of its light "even" may change: by what was found, and with it what came back for that.
     if (all(id.xy < gFull)) { world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_)); world.Store2(sparksAt(index), gSparks); }
     GroupMemoryBarrierWithGroupSync();

@@ -55,6 +55,10 @@ cbuffer Settings : register(b0)
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
 #define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: on what they mirror ("FOLD_DEEP"), and in hair, where it only shares
                               // the light out between the strands ("skin")
+// To try on the PC, not to merge: "path_order" 0 is 0.17.2, 512 and hair and mirrors, 8192 and hair's outline, 8704 and relief, 16384 and contact shadows, 16896 those without a layout.
+#define LEVEL ((TRIES(512u) ? 1u : 0u) + (TRIES(8192u) ? 2u : 0u) + (TRIES(16384u) ? 4u : 0u))
+#define OLD_PEOPLE (LEVEL < 1u)
+#define NO_RELIEF (LEVEL < 3u)
 #define FOLD_DEEP 0.6         // and what it leaves there where a place is so deep that rays miss it: only from there on it counts on hair as a whole and on what people mirror
 #define FOLDS 0.8             // by which power of it the light on skin and clothes is laid out over the few centimetres that "skin" evens: no light is lost by that
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
@@ -1942,8 +1946,8 @@ float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 // facets of that body would show in them.)
 // Hair is not in the rays' scene and has starts of its own.
 #define CLOSE_FROM 0.001
-#define CONTACT TRIES(2048u | 512u) // "path_order 2048": all of that, to measure; without it people have what they had. (512 as well: 2048 and 4096 have a meaning for wet ground too, paths.rs)
-#define NO_FOLDS TRIES(4096u | 16384u) // and "6144", or "16896": the title's measure lays no light out on skin and clothes
+#define CONTACT (LEVEL >= 4u) // "path_order 2048": all of that, to measure; without it people have what they had. (512 as well: 2048 and 4096 have a meaning for wet ground too, paths.rs)
+#define NO_FOLDS (LEVEL >= 5u) // and "6144", or "16896": the title's measure lays no light out on skin and clothes
 bool isClose(Outer o, uint stuff) { return CONTACT && o.person && !isHair(stuff, gTick); }
 float3 closeStart(Outer o, float3 p, float3 n, float3 back, float z) { return p + n * (0.002 + 0.001 * z) + back * (o.before + 0.001 + 0.0006 * z); }
 // Whether a building is in the way: any will do.

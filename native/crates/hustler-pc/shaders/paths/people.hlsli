@@ -29,7 +29,7 @@ float3 fleshLets(float thick)
 // but in locks, with gaps between them that much of the light goes by. With so many the light that comes through a head's hair falls off from its outline inwards as it does through heads of
 // strands that were followed one by one, whatever a shell around them is like ("hairSeen", people.hlsl).
 #define HAIR_DENSE 200.0
-#define SHELLS_ALONE TRIES(8192u) // "path_order 8192": hair on a way by the shells of the rays' scene alone, as it was up to 0.17.2, to compare
+#define SHELLS_ALONE (LEVEL < 2u) // "path_order 8192": hair on a way by the shells of the rays' scene alone, as it was up to 0.17.2, to compare
 float hairFresnel(float c)
 {
     float a = 1.0 - saturate(c), b = a * a;
