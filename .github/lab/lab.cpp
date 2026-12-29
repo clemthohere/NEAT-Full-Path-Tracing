@@ -919,6 +919,26 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         printf("somebody:\n"); told("all skin", skin_); told("all hair", [&](u32 i) { return stuff[i] != 0; }); for (int k = 1; k < PARTS_OF; k++) told(PART_NAMES[k], [&](u32 i) { return part[i] == k; });
         // Beside their outline: what is nobody within two pixels of hair.
         told("beside", [&](u32 i) { if (stuff[i] || whose[i]) return false; int x = i % W, y = i / W; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && stuff[r * W + q]) return true; } return false; });
+        // Across the outline of their hair: by how many pixels it is from where there is mostly nobody, into the hair, and beside it out of it. The light on the hair in the hair's own colour (as it is seen), the same of the
+        // reference, how much it trembles, and how much one pixel differs from the hair around it (the strands).
+        {
+            auto nobody = [&](int x, int y) { if (x < 0 || y < 0 || x >= int(W) || y >= int(H)) return false; u32 o = u32(y) * W + u32(x); return what[o] < 0 || s.boxes[what[o]].family != 1; };
+            vector<u8> open_(N, 0); for (int y = 0; y < int(H); y++) for (int x = 0; x < int(W); x++) { int n = 0; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) n += nobody(x + k, y + j); open_[y * W + x] = nobody(x, y) && n >= 17; }
+            auto far_ = [&](int x, int y, auto of) { int best = 9999; for (int j = -33; j <= 33; j++) for (int k = -33; k <= 33; k++) { int q = x + k, r = y + j; if (j * j + k * k >= best || q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; if (of(u32(r) * W + u32(q))) best = j * j + k * k; } return sqrtf(float(best)); };
+            auto seen_ = [&](const V& e, u32 i) { V c = {float(dye[i] & 255) / 255, float(dye[i] >> 8 & 255) / 255, float(dye[i] >> 16 & 255) / 255}; return lum(V{e.x * c.x * c.x, e.y * c.y * c.y, e.z * c.z * c.z}); };
+            const float ends[] = {1.5f, 2.5f, 3.5f, 4.5f, 6.5f, 8.5f, 11.5f, 15.5f, 20.5f, 26.5f, 33.f}; double sum[3][11][7] = {};
+            for (u32 i = 0; i < N; i++)
+            {
+                int x = i % W, y = i / W, kind = stuff[i] ? 0 : whose[i] ? 1 : 2; if (what[i] < 0) continue;
+                float d = kind == 2 ? far_(x, y, [&](u32 o) { return stuff[o] != 0; }) : far_(x, y, [&](u32 o) { return open_[o] != 0; }); int b_ = 0; while (b_ < 11 && d >= ends[b_]) b_++; if (b_ == 11) continue;
+                double m = kind == 0 ? seen_(sumLit[i], i) : lum(sumLit[i]), t = kind == 0 ? seen_(truth[i], i) : lum(truth[i]), v = std::max(sq[i] / frames - pow(lum(sumLit[i]), 2.0), 0.0), here = 0, there = 0; int n = 0;
+                if (kind == 0) for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H) || !stuff[u32(r) * W + u32(q)]) continue; here += seen_(sumLit[u32(r) * W + u32(q)], u32(r) * W + u32(q)); there += seen_(truth[u32(r) * W + u32(q)], u32(r) * W + u32(q)); n++; }
+                double* e = sum[kind][b_]; e[0]++; e[1] += m; e[2] += t; e[3] += sqrt(v) / std::max(double(lum(sumLit[i])), 1e-9); if (n) { e[4] += pow(m - here / n, 2); e[5] += pow(t - there / n, 2); }
+            }
+            const char* names[] = {"hair", "skin", "beside"};
+            for (int k = 0; k < 3; k++) { printf("rim of %s, pixels in: ", names[k]); for (float e : ends) printf(" %8.1f", e); printf("\n"); const char* rows_[] = {"many", "ours", "true", "ratio", "grain", "strands", "theirs"};
+                for (int r = 0; r < (k ? 5 : 7); r++) { printf("rim %-7s            ", rows_[r]); for (int b_ = 0; b_ < 11; b_++) { const double* e = sum[k][b_]; double n = std::max(e[0], 1.0); printf(" %8.4f", r == 0 ? e[0] : r == 1 ? e[1] / n : r == 2 ? e[2] / n : r == 3 ? e[1] / std::max(e[2], 1e-12) : r == 4 ? e[3] / n : r == 5 ? sqrt(e[4] / n) / std::max(e[1] / n, 1e-12) : sqrt(e[5] / n) / std::max(e[2] / n, 1e-12)); } printf("\n"); } }
+        }
         for (int k = 0; k < PARTS_OF; k++) { double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) { float c = .97f * (1 - powf(openness[i], 3)); a += powf(std::max(1 - c * c, .02f), .55f); n++; } if (n) { double o = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) o += openness[i]; printf("%s%s %.2f open, leaves %.2f", k ? ", " : "narrow places: ", PART_NAMES[k], o / n, a / n); } } printf("\n");
         // The fine relief: what is left of the light's brightness once its mean over so many pixels of the same skin is taken away, against the reference's. "same": how much one goes with the
         // other (1: the very same); "deep": how much of the reference's relief is in it (1: all; noise does not count); "rough": all that is left, noise too, against the reference's. The reference
