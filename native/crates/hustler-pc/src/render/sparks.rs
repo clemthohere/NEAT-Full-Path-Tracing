@@ -28,8 +28,8 @@ use crate::d3d::err;
 
 /// A side of the square of pixels a thread group works on, and of a tile that has it written down when its grain was.
 const GROUP: u32 = 8;
-/// One view is read, the others are written; so many sets of them in turn, more than there are frames under way.
-const VIEWS: u32 = 7;
+/// Two views are read, the others are written; so many sets of them in turn, more than there are frames under way.
+const VIEWS: u32 = 8;
 const SETS: u32 = 16;
 /// The name of its entry: a compiled program is known by that ([`hlsl::compile`]).
 const NAME: &str = "sparks_back";
@@ -49,10 +49,12 @@ pub(super) struct View {
     pub(super) phases: u32,
     /// Nothing is as it was in the last one.
     pub(super) reset: bool,
+    /// What Ray Reconstruction lost of light without noise comes back too.
+    pub(super) whole: bool,
 }
 
 /// The constants of the source.
-type Words = [u32; 10];
+type Words = [u32; 11];
 
 /// Of a size of the finished picture, in unordered access for good: by how much more or less light its pixels have for their grain, in this frame and the last, and when
 /// that was written.
@@ -136,7 +138,7 @@ impl Pass {
     fn new(device: &ID3D12Device) -> Result<Pass, String> {
         let code = hlsl::compile(include_str!("../../shaders/sparks.hlsl"), NAME, "cs_5_1")?;
         let range = |kind, count, at| D3D12_DESCRIPTOR_RANGE { RangeType: kind, NumDescriptors: count, OffsetInDescriptorsFromTableStart: at, ..Default::default() };
-        let ranges = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0), range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, VIEWS - 1, 1)];
+        let ranges = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0), range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, VIEWS - 2, 2)];
         let parameters = [
             D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -183,8 +185,8 @@ impl Pass {
     /// # Safety
     /// An open list; textures that live until it has run. The list's heap, root signature and program are ours then.
     #[allow(clippy::too_many_arguments, reason = "one dispatch's inputs")]
-    unsafe fn record(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, vectors: &ID3D12Resource, made: &ID3D12Resource, ours: &Ours, view: &View, tick: u32) {
-        let turns = [srv_turn(vectors.as_raw(), true), uav_turn(made.as_raw(), true)];
+    unsafe fn record(&self, device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, [vectors, given]: [&ID3D12Resource; 2], made: &ID3D12Resource, ours: &Ours, view: &View, tick: u32) {
+        let turns = [srv_turn(vectors.as_raw(), true), srv_turn(given.as_raw(), true), uav_turn(made.as_raw(), true)];
         turn(list, &turns);
         // SAFETY: the caller's; a set of views that no frame under way reads.
         unsafe {
@@ -193,13 +195,14 @@ impl Pass {
             let step = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
             let at = self.next.fetch_add(1, Relaxed) % SETS * VIEWS * step;
             let cpu = |n: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: self.views.GetCPUDescriptorHandleForHeapStart().ptr + (at + n * step) as usize };
-            let read = D3D12_SHADER_RESOURCE_VIEW_DESC {
-                Format: moves,
+            let read = |format| D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: format,
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, ..Default::default() } },
             };
-            device.CreateShaderResourceView(vectors, Some(&read), cpu(0));
+            device.CreateShaderResourceView(vectors, Some(&read(moves)), cpu(0));
+            device.CreateShaderResourceView(given, Some(&read(DXGI_FORMAT_R16G16B16A16_FLOAT)), cpu(1));
             let (now, last) = ((tick & 1) as usize, (tick & 1 ^ 1) as usize);
             let written = [
                 (sparks, DXGI_FORMAT_R32G32_UINT),
@@ -209,13 +212,13 @@ impl Pass {
                 (&ours.tiles[last], DXGI_FORMAT_R32_UINT),
                 (&ours.tiles[now], DXGI_FORMAT_R32_UINT),
             ];
-            for (n, (texture, format)) in (1..).zip(written) {
+            for (n, (texture, format)) in (2..).zip(written) {
                 let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC { Format: format, ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D, ..Default::default() };
                 device.CreateUnorderedAccessView(texture, None::<&ID3D12Resource>, Some(&desc), cpu(n));
             }
             let still = (view.phases.max(1) * ROUNDS) as f32;
             let [w, h] = view.size;
-            let words: Words = [w, h, whole[0], whole[1], view.scale[0].to_bits(), view.scale[1].to_bits(), view.shift[0].to_bits(), view.shift[1].to_bits(), tick, still.to_bits()];
+            let words: Words = [w, h, whole[0], whole[1], view.scale[0].to_bits(), view.scale[1].to_bits(), view.shift[0].to_bits(), view.shift[1].to_bits(), tick, still.to_bits(), f32::from(u8::from(view.whole)).to_bits()];
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);
             list.SetComputeRootSignature(&self.root);
             list.SetPipelineState(&self.program);
@@ -230,9 +233,9 @@ impl Pass {
     }
 }
 
-/// Puts the grain of the ground (`sparks`, of the light that this picture was made of) into `made`, what Ray Reconstruction wrote in this list. Everything is at home
-/// before and after, and what the list had set is not.
-pub(super) fn back(list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, vectors: &ID3D12Resource, made: &ID3D12Resource, view: &View) {
+/// Puts the grain of the ground (`sparks`, of the light that this picture was made of) into `made`, what Ray Reconstruction wrote in this list from `given`. Everything
+/// is at home before and after, and what the list had set is not.
+pub(super) fn back(list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, [vectors, given]: [&ID3D12Resource; 2], made: &ID3D12Resource, view: &View) {
     let (Some(card), Some(pass)) = (super::card::get(), pass()) else { return };
     // SAFETY: a plain query.
     let of = unsafe { made.GetDesc() };
@@ -253,7 +256,7 @@ pub(super) fn back(list: &ID3D12GraphicsCommandList7, sparks: &ID3D12Resource, v
         last.0
     };
     // SAFETY: an open list of ours; the title's textures live as long as the frame, ours for some frames more.
-    unsafe { pass.record(&card.device, list, sparks, vectors, made, &ours, view, tick) };
+    unsafe { pass.record(&card.device, list, sparks, [vectors, given], made, &ours, view, tick) };
     if BACK.swap(now.max(1), Relaxed) == 0 {
         tracing::info!("path tracing: the grain of the ground goes into the finished picture (said once)");
     }
@@ -284,6 +287,7 @@ mod tests {
         let new = |size, format, home| texture(device, size, format, home).map_err(|e| e.why()).expect("a texture");
         let (common, written) = (D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
         let (sparks, vectors, made) = (new(SIZE, DXGI_FORMAT_R32G32_UINT, common), new(SIZE, DXGI_FORMAT_R16G16_FLOAT, common), new(whole, DXGI_FORMAT_R16G16B16A16_FLOAT, common));
+        let given = new(SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT, common);
         let ours = Ours { grain: [0; 2].map(|_| new(whole, DXGI_FORMAT_R32_UINT, written)), tiles: [0; 2].map(|_| new(whole.map(|n| n / GROUP), DXGI_FORMAT_R32_UINT, written)) };
         let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, 1 << 20, D3D12_RESOURCE_FLAG_NONE);
         let all = |t: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
@@ -308,52 +312,78 @@ mod tests {
             gpu.run(|l| unsafe { l.CopyTextureRegion(&all(t), 0, 0, 0, &rows(format, size, 4 * words.len() as u32 / (size[0] * size[1])), None) });
         };
         let pass = Pass::new(device).unwrap();
-        // Stones of a pixel of the larger picture: one in four has four times the light, the others none. Half of the light there is mirrored.
+        // Stones of a pixel of the larger picture: one in four has four times the light, the others none.
         let shines = |x: i32, y: i32| (x * 7 + y * 3).rem_euclid(4) == 0;
         let pixels = (whole[0] * whole[1]) as usize;
-        let mut light = Vec::new();
         const ROUND: [[f32; 2]; 4] = [[-0.25, -0.25], [0.25, 0.25], [-0.25, 0.25], [0.25, -0.25]];
         // The right half of the picture is no ground.
         let ground = |x: u32| x < SIZE[0] / 2;
         fill(&vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, vec![0; (SIZE[0] * SIZE[1]) as usize]);
-        for n in 0..64u32 {
-            let shift = ROUND[(n % 4) as usize];
-            // (What lies at the middle of a pixel is that far from there in the picture that stands still.)
-            let at = |i: u32, s: f32| ((i as f32 + 0.5 - s) * 2.0).floor() as i32;
-            let words = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| [x, y])).flat_map(|[x, y]| {
-                if ground(x) { [pack9(if shines(at(x, shift[0]), at(y, shift[1])) { 4.0 } else { 0.0 }), pack9(0.5)] } else { [0; 2] }
-            });
-            fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, words.collect());
-            fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, vec![[0x3c00_3c00u32, 0x3c00_3c00]; pixels].concat());
+        fill(&given, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, vec![[0x3c00_3c00u32, 0x3c00_3c00]; (SIZE[0] * SIZE[1]) as usize].concat());
+        // Half of the light there is mirrored, and Ray Reconstruction kept it all; nearly all is, and it lost half of that: the ground has all of it in both.
+        for (part, kept, start) in [(0.5, [0x3c00_3c00u32, 0x3c00_3c00], 5), (0.95, [0x3800_3800, 0x3800_3800], 1005)] {
+            let mut light = Vec::new();
+            for n in 0..64u32 {
+                let shift = ROUND[(n % 4) as usize];
+                // (What lies at the middle of a pixel is that far from there in the picture that stands still.)
+                let at = |i: u32, s: f32| ((i as f32 + 0.5 - s) * 2.0).floor() as i32;
+                let words = (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| [x, y])).flat_map(|[x, y]| {
+                    if ground(x) { [pack9(if shines(at(x, shift[0]), at(y, shift[1])) { 4.0 } else { 0.0 }), pack9(part)] } else { [0; 2] }
+                });
+                fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, words.collect());
+                fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, vec![kept; pixels].concat());
+                gpu.run(|l| {
+                    let grain = uav_turn(sparks.as_raw(), true);
+                    turn(l, std::slice::from_ref(&grain));
+                    let view = View { size: SIZE, scale: [1.0; 2], shift, phases: 4, reset: false, whole: true };
+                    // SAFETY: an open list, live textures of these sizes.
+                    unsafe { pass.record(device, l, &sparks, [&vectors, &given], &made, &ours, &view, n + start) };
+                    turn(l, &[grain.back()]);
+                });
+                assert_eq!(gpu.complaints(), Vec::<String>::new());
+                // SAFETY: as above.
+                gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
+                light = gpu.read_buffer(&buffer, 0, 8 * pixels as u64).chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect::<Vec<f32>>();
+            }
+            let at = |x: u32, y: u32| light[(y * whole[0] + x) as usize];
+            let (mut sum, mut bright, mut dark) = (0.0, Vec::new(), Vec::new());
+            for (y, x) in (0..whole[1]).flat_map(|y| (0..whole[0]).map(move |x| (y, x))) {
+                if x >= whole[0] / 2 {
+                    assert_eq!(at(x, y), half(kept[0] & 0xffff), "no ground at {x} {y}");
+                    continue;
+                }
+                sum += at(x, y);
+                if shines(x as i32, y as i32) { bright.push(at(x, y)) } else { dark.push(at(x, y)) }
+            }
+            let mean = sum / (pixels / 2) as f32;
+            assert!((mean - 1.0).abs() < 0.03, "all the light: {mean}");
+            let least = |v: &[f32]| v.iter().copied().fold(f32::MAX, f32::min);
+            let most = |v: &[f32]| v.iter().copied().fold(0.0, f32::max);
+            // The rest of the light is no mirror's: so much where the stone has none, and three times the mirror's more where it has four times as much.
+            let (dim, lit) = (1.0 - part, 1.0 + 3.0 * part);
+            assert!(least(&bright) > 0.88 * lit && most(&bright) < 1.08 * lit, "{} to {} of {lit}", least(&bright), most(&bright));
+            assert!(least(&dark) > dim - 0.05 && most(&dark) < dim + 0.15, "{} to {} of {dim}", least(&dark), most(&dark));
+        }
+        // And on the move: all the ground goes by, four pixels a frame, and still has all of its light.
+        fill(&vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, vec![0xc000; (SIZE[0] * SIZE[1]) as usize]);
+        let smooth = (0..SIZE[0] * SIZE[1]).flat_map(|n| if ground(n % SIZE[0]) { [pack9(1.0), pack9(0.95)] } else { [0; 2] });
+        fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, smooth.collect());
+        for n in 0..64 {
+            fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, vec![[0x3800_3800u32, 0x3800_3800]; pixels].concat());
             gpu.run(|l| {
                 let grain = uav_turn(sparks.as_raw(), true);
                 turn(l, std::slice::from_ref(&grain));
-                let view = View { size: SIZE, scale: [1.0; 2], shift, phases: 4, reset: false };
+                let view = View { size: SIZE, scale: [1.0; 2], shift: [0.0; 2], phases: 4, reset: false, whole: true };
                 // SAFETY: an open list, live textures of these sizes.
-                unsafe { pass.record(device, l, &sparks, &vectors, &made, &ours, &view, n + 5) };
+                unsafe { pass.record(device, l, &sparks, [&vectors, &given], &made, &ours, &view, n + 2005) };
                 turn(l, &[grain.back()]);
             });
-            assert_eq!(gpu.complaints(), Vec::<String>::new());
-            // SAFETY: as above.
-            gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
-            light = gpu.read_buffer(&buffer, 0, 8 * pixels as u64).chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect::<Vec<f32>>();
         }
-        let at = |x: u32, y: u32| light[(y * whole[0] + x) as usize];
-        let (mut sum, mut bright, mut dark) = (0.0, Vec::new(), Vec::new());
-        for (y, x) in (0..whole[1]).flat_map(|y| (0..whole[0]).map(move |x| (y, x))) {
-            if x >= whole[0] / 2 {
-                assert_eq!(at(x, y), 1.0, "no ground at {x} {y}");
-                continue;
-            }
-            sum += at(x, y);
-            if shines(x as i32, y as i32) { bright.push(at(x, y)) } else { dark.push(at(x, y)) }
+        // SAFETY: as above.
+        gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
+        let light: Vec<f32> = gpu.read_buffer(&buffer, 0, 8 * pixels as u64).chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect();
+        for (n, light) in light.iter().enumerate().filter(|(n, _)| (n % whole[0] as usize) < whole[0] as usize / 2) {
+            assert!((light - 1.0).abs() < 0.05, "at {n}: {light}");
         }
-        let mean = sum / (pixels / 2) as f32;
-        assert!((mean - 1.0).abs() < 0.03, "all the light: {mean}");
-        let least = |v: &[f32]| v.iter().copied().fold(f32::MAX, f32::min);
-        let most = |v: &[f32]| v.iter().copied().fold(0.0, f32::max);
-        // Half of the light is no mirror's: 0.5 where the stone has none, 2.5 where it has four times as much.
-        assert!(least(&bright) > 2.2 && most(&bright) < 2.7, "{} to {}", least(&bright), most(&bright));
-        assert!(least(&dark) > 0.45 && most(&dark) < 0.65, "{} to {}", least(&dark), most(&dark));
     }
 }

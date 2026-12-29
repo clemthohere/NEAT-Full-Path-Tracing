@@ -4,7 +4,9 @@
 // Ray Reconstruction takes such dots for noise. So it is given what ground without grain would mirror ("grained", paths/stages.hlsl), and beside that goes how many times as
 // much each pixel's own stone has of it. Here that comes back into the picture it made, as large as that is: what a pixel gets is what it has, times the mean of that over
 // the frames, each of which looks at another spot of it. While the picture stands still that is many frames; while it moves the dots go with the ground, and as in a
-// photograph they fade the faster it goes.
+// photograph they run into streaks the faster it goes.
+// Ray Reconstruction also loses some of the smooth light itself. Where all of a pixel's light is worked out by formula there is no noise in what it was given, so that it is
+// known how much there should be, and what is missing comes back the same way ("given", LOST_MOST).
 cbuffer Constants : register(b0)
 {
     uint2 size;   // of the picture that Ray Reconstruction is given
@@ -13,8 +15,10 @@ cbuffer Constants : register(b0)
     float2 shift; // by how much that one is moved in this frame, in its pixels
     uint tick;    // 1 more than in the last frame; more than that: what was kept is of another view
     float still;  // over how many frames the mean goes while nothing moves
+    float whole_; // 1: what Ray Reconstruction lost of light that is known by formula comes back too
 };
 Texture2D<float2> vectors : register(t0);
+Texture2D<float4> given : register(t1); // the picture that it was given
 // For each pixel of the smaller picture by how much more its stone mirrors than ground without grain, and that ground's part of the picture ("pack9"); twice 0: none.
 RWTexture2D<uint2> sparks : register(u0);
 RWTexture2D<float4> made : register(u1);
@@ -30,6 +34,11 @@ RWTexture2D<uint> kept_at : register(u5);
 #define FASTEST 4.0  // so many pixels a frame
 #define FADES 0.25   // how much they fade with each pixel a frame
 #define MOST 256.0
+// Where so much of a pixel's light is that of ground without grain, there is no noise in what Ray Reconstruction was given, and the mean of that is the picture: what it made
+// of it less than this is loss, and more than it is none of the light's. (0: none of it, 1: all.)
+#define KNOWN_FROM 0.5
+#define KNOWN_TO 0.85
+#define LOST_MOST 6.0 // times
 
 groupshared uint gsAny;
 
@@ -57,26 +66,28 @@ bool there(int2 q, out float3 its)
     its = unpack9(v);
     return true;
 }
-// What was kept where "at" is, in pixels; as it was made where nothing was.
-float3 before(float2 at)
+// What was kept where "at" is, in pixels. No: nothing was, or somebody stood before it.
+bool before(float2 at, out float3 was)
 {
     float2 near = round(at);
-    float3 its;
+    int2 b = int2(floor(at));
+    float3 its, sum = 0.0;
+    float weights = 0.0;
     [branch] if (all(abs(at - near) < 0.02))
     {
-        there(int2(near), its);
-        return its;
+        if (there(int2(near), its)) { sum = its; weights = 1.0; }
     }
-    int2 b = int2(floor(at));
-    float4 x = curve(at.x - float(b.x)), y = curve(at.y - float(b.y));
-    float3 sum = 0.0;
-    float weights = 0.0;
-    [loop] for (uint k = 0u; k < 16u; k++)
+    else
     {
-        float w = x[k & 3u] * y[k >> 2];
-        if (there(b + int2(k & 3u, k >> 2) - 1, its)) { sum += its * w; weights += w; }
+        float4 x = curve(at.x - float(b.x)), y = curve(at.y - float(b.y));
+        [loop] for (uint k = 0u; k < 16u; k++)
+        {
+            float w = x[k & 3u] * y[k >> 2];
+            if (there(b + int2(k & 3u, k >> 2) - 1, its)) { sum += its * w; weights += w; }
+        }
     }
-    return weights > 0.5 ? max(sum / weights, 0.0) : 1.0;
+    was = max(sum / max(weights, 1e-9), 0.0);
+    return weights > 0.5;
 }
 
 [numthreads(8, 8, 1)]
@@ -107,15 +118,28 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
         return;
     }
     if (!(speed < 4096.0)) { moved = 1e6; speed = 4096.0; }
-    float3 was = before(float2(id.xy) + moved);
     // What the picture has of it is no more than there is: Ray Reconstruction follows the light some frames later.
     float3 more = unpack9(v.x), share = unpack9(v.y) / max(light.rgb, 1e-9);
-    float3 now = 1.0 + (more > 1.0 ? min(share, 2.0) : min(share, 1.0)) * (more - 1.0);
+    float3 its = given[uint2(from)].rgb;
+    float known = whole_ * smoothstep(KNOWN_FROM, KNOWN_TO, dot(unpack9(v.y), 1.0) / max(dot(its, 1.0), 1e-9));
+    float3 lost = known * (min(its / max(light.rgb, 1e-9), LOST_MOST) - 1.0), was, now = 1.0 + min(share, lerp(more > 1.0 ? 2.0 : 1.0, LOST_MOST, known)) * (more - 1.0) + lost;
+    // (The dots are 1 on the mean: ground that comes into sight begins with that and with what is missing there. Whoever walked through a light in the wet street left a dim trail.)
+    [branch] if (!before(float2(id.xy) + moved, was)) was = max(1.0 + lost, 0.0);
     now = all(now >= 0.0) ? min(now, MOST) : 1.0;
     float frames = speed < 0.02 ? still : lerp(SLOW, FAST, saturate(speed / FASTEST));
     near = lerp(near * ratio.x * ratio.y, 1.0, saturate(speed));
     float3 mean = lerp(was, now, saturate(near / frames));
     kept[id.xy] = pack9(mean, float(hash(id.x | id.y << 16 ^ hash(tick)) >> 8) * 5.9604645e-8);
-    float3 shown = 1.0 + (mean - 1.0) / sqrt(1.0 + FADES * speed);
+    float3 shown = mean;
+    [branch] if (speed > 0.25)
+    {
+        // The dots run into streaks the way it goes, and none of the light goes with them.
+        float2 way = moved * max(1.0, 4.0 / speed);
+        float3 one, sum = 0.0;
+        float many = 0.0;
+        [unroll] for (uint k = 0u; k < 4u; k++)
+            if (there(int2(floor(float2(id.xy) + 0.5 + moved + way * (0.25 * float(k) - 0.375))), one)) { sum += one; many += 1.0; }
+        if (many > 0.0) shown = lerp(sum / many, mean, 1.0 / sqrt(1.0 + FADES * speed));
+    }
     made[id.xy] = float4(min(light.rgb * shown, 65000.0), light.a);
 }
