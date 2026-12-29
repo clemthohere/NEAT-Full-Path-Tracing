@@ -1328,10 +1328,11 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // on their way, the small holes of rough things. Else they know better,
         // and what is rough mirrors by as much less as it has less light: by the
         // title's own rule for mirrors the wet frame of a door was near black
-        // beside a handrail. People had that rule longer: a quarter of what their
+        // beside a handrail. People had that rule longer, and a quarter of what
         // faces and throats mirror was gone by it, though the rays had met the
-        // chin, the collar and the head under the hair themselves.
-        float left = s.person ? 1.0 : lerp(1.0, shade, smoothstep(0.2, 0.55, m.rough));
+        // chin and the collar themselves. What lies deeper than FOLD_DEEP, a
+        // nostril, an ear, hair under hair, keeps shade: rays start outside of it.
+        float left = s.person ? min(shade / FOLD_DEEP, 1.0) : lerp(1.0, shade, smoothstep(0.2, 0.55, m.rough));
         float3 third = 0.0; // the layer on top
         if (o.coat)
         {
@@ -1344,7 +1345,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         if (!s.hair) light *= shade;
         // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin", which takes "shade" out of all it finds and puts the
         // pixel's own on it.
-        if (s.person) light += other * shade;
+        if (s.person) light += other * (s.hair ? max(shade, FOLD_DEEP) : shade);
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {
@@ -1403,7 +1404,6 @@ void weighLevel()
 // were open, and gets this pixel's own. In hair it only says how the light lies between the strands: each strand gets its part by it, and all of them together what
 // their rays found, no less. The one in the other is counted as if it lay as deep as this pixel.
 #define FOLD_LEAST 0.05
-#define HAIR_DEEP 0.6 // hair that lies deeper than this on the mean lies under other hair, which no ray meets: it keeps that shade
 bool ofHair(float4 light) { return light.w > 2.5; }
 float foldOf(float4 light) { return max(light.w - (ofHair(light) ? 3.0 : 1.0), FOLD_LEAST); }
 [RootSignature(RS)]
@@ -1452,7 +1452,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     even /= total;
     float3 sum = 0;
     [loop] for (k = 0u; k < 17u; k++) sum += v[k].w * bounded(v[k].rgb, 4.0 * even);
-    if (hair) fold *= min(total / (HAIR_DEEP * near), 1.0);
+    if (hair) fold *= min(total / (FOLD_DEEP * near), 1.0); // (deeper than that on the mean it lies under other hair, which no ray meets: it keeps that shade)
     world.Store(OFF_THRU + index * 4u, pack9(sum / total * fold + unpack9(beside)));
 }
 

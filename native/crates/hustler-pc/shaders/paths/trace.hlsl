@@ -55,6 +55,7 @@ cbuffer Settings : register(b0)
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
 #define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds that rays do not see (theirs start a centimetre and a
                               // half off them, "startOf"). On hair it only shares the light out between the strands ("skin")
+#define FOLD_DEEP 0.6         // and what it leaves there where a place is so deep that rays miss it: only from there on it counts on hair as a whole and on what people mirror
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
