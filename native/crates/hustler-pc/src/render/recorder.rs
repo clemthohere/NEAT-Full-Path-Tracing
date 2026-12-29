@@ -950,6 +950,7 @@ impl Recorder {
         self.fixed = Fixed::default();
         self.vertices.clear();
         self.state = 0;
+        self.program = None;
         self.targets_of = None;
         self.runs.clear();
         self.beside.clear();
@@ -1068,6 +1069,10 @@ impl Recorder {
             if let Err(e) = unsafe { open.list.Close() } {
                 r.why(&format!("a list that does not close: {e}"));
                 r.lists.waste(open);
+                self.led = 0;
+                self.tracker.leave();
+                self.tracker.forget();
+                self.tell();
                 return;
             }
             self.tally.lists += 1;

@@ -382,6 +382,7 @@ pub(super) struct Micromaps {
     device: ID3D12Device5,
     table: Mapped,
     seen: ID3D12Resource,
+    seen_zero: Mapped,
     seen_back: (ID3D12Resource, usize),
     kept: Field,
     pub(super) signature: ID3D12RootSignature,
@@ -823,6 +824,9 @@ impl Micromaps {
         let table = Mapped::new(device, u64::from(ENTRIES * ENTRY) * 4)?;
         // SAFETY: the whole mapping, which is ours.
         unsafe { std::ptr::write_bytes(table.cpu as *mut u8, 0, table.bytes as usize) };
+        let seen_zero = Mapped::new(device, SEEN)?;
+        // SAFETY: the whole mapping, which is ours.
+        unsafe { std::ptr::write_bytes(seen_zero.cpu as *mut u8, 0, seen_zero.bytes as usize) };
         let (buffer, cpu) = read_back(device, BACK)?;
         let books = Books {
             free: (0..ENTRIES).rev().collect(),
@@ -839,6 +843,7 @@ impl Micromaps {
             device: device.cast().map_err(err("the device's ray tracing"))?,
             table,
             seen: rays::own_buffer(device, SEEN)?,
+            seen_zero,
             seen_back: read_back(device, SEEN * (FRAMES + 1))?,
             kept: Field::new(device, mapper, SPAN, false)?,
             signature,
@@ -867,8 +872,8 @@ impl Micromaps {
         // SAFETY: a plain query.
         (self.table.va, ENTRIES, unsafe { self.seen.GetGPUVirtualAddress() })
     }
-    pub(super) fn seen(&self) -> (&ID3D12Resource, &ID3D12Resource, u64) {
-        (&self.seen, &self.seen_back.0, SEEN)
+    pub(super) fn seen(&self) -> (&ID3D12Resource, &ID3D12Resource, &ID3D12Resource, u64) {
+        (&self.seen, &self.seen_zero.resource, &self.seen_back.0, SEEN)
     }
     pub(super) fn kept(&self) -> &Field {
         &self.kept

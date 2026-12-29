@@ -133,13 +133,18 @@ impl InPlace {
     /// The title's memory there is shown to the card from now on, for as long as the engine has the texture. `Ok(false)`: not now, because the card
     /// has memory of its own there yet.
     pub(crate) fn show(&self, space: &Space) -> Result<bool, String> {
-        if self.stage.load(Acquire) == Self::SHOWN {
-            return Ok(true);
+        match self.stage.load(Acquire) {
+            Self::SHOWN => return Ok(true),
+            Self::GIVEN_UP => return Ok(false),
+            _ => {}
         }
         let shown = space.show(self.rows.address, self.rows.bytes, Wants::Buffer)?;
-        if shown && self.stage.compare_exchange(Self::NOT_YET, Self::SHOWN, AcqRel, Acquire).is_err() {
+        if shown
+            && let Err(was) = self.stage.compare_exchange(Self::NOT_YET, Self::SHOWN, AcqRel, Acquire)
+        {
             // (Another list was first, or it was given up meanwhile.)
             space.no_longer(self.rows.address, self.rows.bytes);
+            return Ok(was == Self::SHOWN);
         }
         Ok(shown)
     }

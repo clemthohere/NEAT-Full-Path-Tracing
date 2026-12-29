@@ -123,8 +123,16 @@ impl Recorder {
             for (from, to, bytes) in copies {
                 list.CopyBufferRegion(&back, to, &bench.0, from, bytes);
             }
-            let (seen, seen_back, bytes) = m.seen();
+            let (seen, seen_zero, seen_back, bytes) = m.seen();
             list.CopyBufferRegion(seen_back, todo.seen, seen, 0, bytes);
+            let clear = D3D12_GLOBAL_BARRIER {
+                SyncBefore: D3D12_BARRIER_SYNC_COPY,
+                SyncAfter: D3D12_BARRIER_SYNC_COPY,
+                AccessBefore: D3D12_BARRIER_ACCESS_COPY_SOURCE,
+                AccessAfter: D3D12_BARRIER_ACCESS_COPY_DEST,
+            };
+            list.barriers(&[clear], &[]);
+            list.CopyBufferRegion(seen, 0, seen_zero, 0, bytes);
             rays::barrier(&list);
         }
         self.worked = true;

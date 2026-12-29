@@ -577,6 +577,7 @@ impl Space {
         if len == 0 || !Self::holds(address, len) || self.shown(address).is_some() || self.in_arena(address) {
             return None;
         }
+        super::copies::none_left_in(address, len);
         let mut all = 0;
         for g in address / GRANULE..=(address + len - 1) / GRANULE {
             let (p, i) = (self.part(g / PER)?, (g % PER) as usize);
@@ -1672,6 +1673,13 @@ impl Space {
     /// # Safety
     /// `to` has room for `len` bytes, and nobody writes the bytes meanwhile.
     pub(crate) unsafe fn read(&self, address: u64, to: *mut u8, len: u64) -> bool {
+        if len == 0 {
+            return true;
+        }
+        if !Self::holds(address, len) {
+            return false;
+        }
+        super::copies::none_left_in(address, len);
         let mut done = 0;
         while done < len {
             let at = address + done;

@@ -509,7 +509,7 @@ impl Tracker {
     #[cold]
     fn catch_up(&mut self) {
         for id in std::mem::take(&mut self.behind) {
-            let Some(state) = self.states.get_mut(&id).filter(|_| !self.bound.iter().any(|b| b.tex.id == id)) else { continue };
+            let Some(state) = self.states.get_mut(&id) else { continue };
             for i in 0..state.now.len() {
                 if state.want[i] == Layout::Written && state.now[i] != Layout::Written {
                     Self::turn(&mut self.pending, &mut self.waits, state, Range::one(i as u32, 1, 1), |_| Layout::Written);

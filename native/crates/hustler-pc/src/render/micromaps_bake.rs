@@ -80,6 +80,9 @@ pub(super) fn material(r: &Record) -> Option<Material> {
     let leaf = r[0] & 7 == 3;
     let fence = matches!(r[0] & 7, 0 | 2) && r[0] & TWO_SIDED != 0 && fit == [1.0, 1.0, 0.0, 0.0];
     let (texture, numbers, corners) = (r[13] & SLOT, r[3] & SLOT, r[4] & SLOT);
+    if texture >= super::views::SLOTS || numbers >= super::views::SLOTS || corners >= super::views::SLOTS {
+        return None;
+    }
     ((leaf || fence) && texture != 0 && numbers != 0 && corners != 0)
         .then_some(Material { least: least.min(LEAST), texture, numbers, corners, turned: r[1] & 0x40 != 0, fit })
 }

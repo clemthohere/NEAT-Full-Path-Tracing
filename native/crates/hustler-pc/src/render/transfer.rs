@@ -241,28 +241,49 @@ impl Recorder {
             self.put(at::WORKED, 1u8);
             self.barriers();
             let (r, list) = (self.shared(), self.list());
+            if (ctx!(self, at::PENDING, u64) | ctx!(self, at::DRAW_BITS, u64)) & engine::TARGETS != 0 {
+                self.targets_of = None;
+            }
             if let Err(why) = self.bind_targets(&list) {
                 r.why(&format!("a clear: {why}"));
                 return;
             }
             // (A view whose words are others since it was bound takes another slot, and a target behind one that is none was not bound at all.)
             self.targets.room(&list);
-            self.mark(clock::CLEARS, || "clears".into());
-            self.tracker.emit_said(&list);
-            let value = |view: usize| {
-                let texture = get::<usize>(view + 8);
-                let tracker = get::<usize>(get::<usize>(r.engine.trackers) + 8 * usize::from(get::<u16>(texture + 0x12)) - 8);
-                tracker + 0x84 + 0x60 * usize::from(get::<u16>(tracker + 0x80))
+            let mut extra: Option<Vec<Bound>> = None;
+            let add_bound = |bound: &[Bound], extra: &mut Option<Vec<Bound>>, b: Bound| {
+                let list = match extra {
+                    Some(v) => v,
+                    None => {
+                        if bound.iter().any(|x| x.tex.id == b.tex.id && x.range == b.range && x.layout == b.layout) {
+                            return;
+                        }
+                        extra.insert(bound.to_vec())
+                    }
+                };
+                if !list.iter().any(|x| x.tex.id == b.tex.id && x.range == b.range && x.layout == b.layout) {
+                    list.retain(|x| !(x.tex.id == b.tex.id && x.range == b.range));
+                    list.push(b);
+                }
             };
+            let mut clear_colours = Vec::with_capacity(targets.len());
             for view in targets {
                 match self.targets.get(&r.textures, view, false) {
-                    Ok((_, t)) => list.ClearRenderTargetView(t.at, &get::<[f32; 4]>(value(view))),
+                    Ok((tex, t)) => {
+                        for b in t.with(&tex) {
+                            add_bound(&self.bound, &mut extra, b);
+                        }
+                        clear_colours.push((t.at, view));
+                    }
                     Err(why) => r.why(&format!("a clear: {why}")),
                 }
             }
-            if depth || stencil {
+            let clear_depth = if depth || stencil {
                 match self.targets.get(&r.textures, of_depth, true) {
-                    Ok((_, t)) => {
+                    Ok((tex, t)) => {
+                        for b in t.with(&tex) {
+                            add_bound(&self.bound, &mut extra, b);
+                        }
                         // What a view only tests against is not cleared through it.
                         let writes = |plane: usize| t.bound.get(plane).is_some_and(|b| b.1 == Layout::Depth);
                         let mut what = D3D12_CLEAR_FLAGS(0);
@@ -271,17 +292,36 @@ impl Recorder {
                         if depth && !writes(0) || stencil && t.bound.len() > 1 && !writes(1) {
                             r.counts.kept.fetch_add(1, Relaxed);
                         }
-                        if what.0 != 0 {
-                            let at = value(of_depth);
-                            list.ClearDepthStencilView(t.at, what, get::<f32>(at), get::<u8>(at + 4));
-                        }
+                        (what.0 != 0).then_some((t.at, what))
                     }
-                    Err(why) => r.why(&format!("a clear: {why}")),
+                    Err(why) => {
+                        r.why(&format!("a clear: {why}"));
+                        None
+                    }
                 }
+            } else {
+                None
+            };
+            if let Some(bound) = &extra {
+                self.tracker.bind(bound);
+            }
+            self.mark(clock::CLEARS, || "clears".into());
+            self.tracker.emit_said(&list);
+            let value = |view: usize| {
+                let texture = get::<usize>(view + 8);
+                let tracker = get::<usize>(get::<usize>(r.engine.trackers) + 8 * usize::from(get::<u16>(texture + 0x12)) - 8);
+                tracker + 0x84 + 0x60 * usize::from(get::<u16>(tracker + 0x80))
+            };
+            for (at, view) in clear_colours {
+                list.ClearRenderTargetView(at, &get::<[f32; 4]>(value(view)));
+            }
+            if let Some((at, what)) = clear_depth {
+                let val = value(of_depth);
+                list.ClearDepthStencilView(at, what, get::<f32>(val), get::<u8>(val + 4));
             }
             self.worked = true;
             r.counts.clears.fetch_add(1, Relaxed);
-            let to: Vec<String> = self.bound.iter().map(|b| b.says()).collect();
+            let to: Vec<String> = extra.as_deref().unwrap_or(&self.bound).iter().map(|b| b.says()).collect();
             self.note(|| format!("clear targets {targets_of:b} depth {depth} stencil {stencil} TO [{}]", to.join(" ")));
         }
     }
@@ -430,10 +470,18 @@ impl Recorder {
             written.iter().for_each(|t| touch.reads(t.id, By::Copy));
         }
         self.mark(clock::COPIES, || "rows for the title's processor".into());
-        let list = self.list();
+        let (r, list) = (self.shared(), self.list());
         self.tracker.emit(&list);
         for t in written {
-            self.worked |= self.put_in_place(&list, t);
+            if self.put_in_place(&list, t) {
+                self.worked = true;
+                if let Some(p) = &t.in_place
+                    && let Some(touch) = self.touch()
+                {
+                    touch.program = 0;
+                    touch.bytes(r.space.va(p.rows.address), p.rows.bytes, true);
+                }
+            }
             self.tracker.after_visit(t, Range::whole(t));
         }
         self.tracker.memory();
@@ -444,10 +492,13 @@ impl Recorder {
         // (One given up since it was written: nobody reads it there.)
         let Some(p) = t.in_place.as_ref().filter(|p| !p.given_up()) else { return false };
         let shown = p.show(&self.r.space);
+        if p.given_up() {
+            return false;
+        }
         // A buffer of the card's lay there until now, and lists that still run may read it. (That memory goes between two frames, so what an
         // asynchronous list wrote is not looked for again before the next frame's end either.) Not every texture is written each frame: one that was
         // written once would never get there.
-        if shown == Ok(false) && p.waits() {
+        if shown == Ok(false) && !p.given_up() && p.waits() {
             self.r.textures.counts.rows_later.fetch_add(1, Relaxed);
             self.r.textures.wrote(vec![t.clone()]);
             return false;
@@ -486,10 +537,17 @@ impl Recorder {
         at.Footprint.RowPitch = pitch;
         let sides = [(&side, [[level, 1], [slice, 1], [0, 1]])];
         let list = self.visit(&sides);
+        let r = self.shared();
         let bytes = u64::from(pitch) * u64::from(rows);
         // (Whose memory that is, or until when, nobody says.)
-        let shown = self.shared().space.show(to, bytes, Wants::Always("rows for the processor"));
+        let shown = r.space.show(to, bytes, Wants::Always("rows for the processor"));
         let done = self.rows_to(&list, t, level + slice * mips, Rows { address: to, bytes, footprint: at.Footprint }, shown);
+        if done.is_ok()
+            && let Some(touch) = self.touch()
+        {
+            touch.program = 0;
+            touch.bytes(r.space.va(to), bytes, true);
+        }
         self.leave(&sides);
         self.worked = true;
         done
@@ -658,7 +716,10 @@ impl Recorder {
             let from_side = self.side(get(from + end::OBJECT), false)?;
             let to_side = self.side(get(to + end::OBJECT), true)?;
             let (n_to, n_from) = (get::<u32>(to + end::PART), get::<u32>(from + end::PART));
-            let all = n_to == u32::MAX || n_from == u32::MAX;
+            let [x, y, z] = get::<[u32; 3]>(to + end::BOX);
+            let b = get::<[u32; 6]>(from + end::BOX);
+            let cut = (b[0] != b[3] || b[1] != b[4] || b[2] != b[5]).then_some(D3D12_BOX { left: b[0], top: b[1], front: b[2], right: b[3], bottom: b[4], back: b[5] });
+            let all = n_to == u32::MAX && n_from == u32::MAX && [x, y, z] == [0; 3] && cut.is_none();
             if all
                 && let (Side::Ours(a), Side::Ours(b)) = (&to_side, &from_side)
                 && a.id != b.id
@@ -672,9 +733,6 @@ impl Recorder {
                 self.leave(&sides);
                 return Ok(());
             }
-            let [x, y] = get::<[u32; 2]>(to + end::BOX);
-            let b = get::<[u32; 6]>(from + end::BOX);
-            let cut = (b[0] != b[3] || b[1] != b[4] || b[2] != b[5]).then_some(D3D12_BOX { left: b[0], top: b[1], front: b[2], right: b[3], bottom: b[4], back: b[5] });
             let (into, of) = (parts(n_to, to_side.shape()), parts(n_from, from_side.shape()));
             // As many as both have, from the first each names.
             let counts: [u32; 3] = std::array::from_fn(|i| into[i][1].min(of[i][1]));
@@ -703,7 +761,7 @@ impl Recorder {
                 Some(c) if whole_only => {
                     let Side::Ours(t) = &from_side else { return Err("part of a depth texture from memory".into()) };
                     let m = of[0][0];
-                    let whole = [c.left, c.top, x, y] == [0; 4] && u64::from(c.right) >= (t.title.width >> m).max(1) && c.bottom >= (t.title.height >> m).max(1);
+                    let whole = [c.left, c.top, x, y, z] == [0; 5] && u64::from(c.right) >= (t.title.width >> m).max(1) && c.bottom >= (t.title.height >> m).max(1);
                     if !whole {
                         return Err("part of a depth texture, or of one with samples".into());
                     }
@@ -713,7 +771,7 @@ impl Recorder {
             };
             let list = self.visit(&sides);
             for (a, b) in &spots {
-                list.CopyTextureRegion(&a.api(), [x, y, 0], &b.api(), cut);
+                list.CopyTextureRegion(&a.api(), [x, y, z], &b.api(), cut);
             }
             self.wrote(&to_side);
             self.leave(&sides);
