@@ -286,6 +286,7 @@ int main(int argc, char** argv)
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
     auto real_ = [&](const char* k) { return float(atof(keys[k].c_str())); };
+    if (keys.count("scene")) which = keys["scene"]; // (several scenes in one line, on one computer: "face | name=a ; scene=facenoon name=a")
     const bool somebody = which.rfind("face", 0) == 0;
     // (With somebody there the software card made the reference's program in a minute and a half and then sat on its first picture for more than a quarter of an hour. So this computer's own rays are
     // the reference unless a line asks for another.)
