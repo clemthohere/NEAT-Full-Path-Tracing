@@ -12,7 +12,7 @@
 //!
 //! A list and its memory are used again when the card is through with their batch. What was used last is used next, so that few are in use. To begin
 //! them anew takes the driver up to half a millisecond after a long list, so a thread of its own does it ahead ([`Submission::make_ready`]).
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -230,8 +230,8 @@ struct End {
     of_last: bool,
     /// The queues that wait for that one already, or need not.
     waited: [bool; CARDS],
-    /// Words it writes: the card's fences for them must not fall.
-    words: HashSet<u64>,
+    /// Words it writes and the `LAST.done` value behind each: the card's fences for them must not fall.
+    words: HashMap<u64, u64>,
     /// Lists of the engine's queue since then ([`overlap::says`]).
     nth: u64,
     /// One began since the last present.
@@ -374,10 +374,13 @@ impl Submission {
                     self.flush(which, &mut g);
                     labels::went("writes", which, address, value);
                     let mut end = lock(&self.end);
+                    // SAFETY: a plain query.
+                    let last_completed = unsafe { self.cards[LAST].done.GetCompletedValue() };
                     if which == 0 && g.end {
-                        end.words.insert(address);
                         self.signals.write(&self.cards[LAST].queue, address, value, 0);
-                    } else if end.words.contains(&address) && self.is_ahead(&mut end, which) {
+                        let n = self.signals_last(&mut end);
+                        end.words.insert(address, n);
+                    } else if end.words.get(&address).is_some_and(|&n| last_completed < n) {
                         // (The card's fence for the word must not fall: the end's queue says this too, behind both.)
                         g.signalled += 1;
                         let last = &self.cards[LAST].queue;
@@ -387,6 +390,8 @@ impl Submission {
                             let _ = last.Wait(&card.done, g.signalled);
                         }
                         self.signals.write(last, address, value, 0);
+                        let n = self.signals_last(&mut end);
+                        end.words.insert(address, n);
                     } else {
                         self.signals.write(&card.queue, address, value, self.ahead(&end));
                     }
@@ -482,7 +487,9 @@ impl Submission {
         }
         if g.end {
             end.of.begin();
-            end.words.clear();
+            // SAFETY: a plain query.
+            let last_completed = unsafe { self.cards[LAST].done.GetCompletedValue() };
+            end.words.retain(|_, &mut n| n > last_completed);
             if let Some(touch) = &open.touch {
                 end.of.copied(&touch.copied);
             }
@@ -648,6 +655,9 @@ impl Submission {
     /// Whether what the engine's queue was given last is the end of a frame beside the next. (All of it is on its way then.)
     pub(super) fn at_the_end(&self) -> bool {
         let mut g = lock(&self.cards[0].going);
+        if let Err(why) = self.end_split(&mut g) {
+            tracing::error!("PC renderer: could not end a split: {why}");
+        }
         self.flush(0, &mut g);
         g.end
     }
@@ -687,11 +697,18 @@ impl Submission {
         if end.n != 0 && self.ahead(end) == 0 {
             end.n = 0;
             end.of.begin();
-            end.words.clear();
+        }
+        if !end.words.is_empty() {
+            // SAFETY: a plain query.
+            let last_completed = unsafe { self.cards[LAST].done.GetCompletedValue() };
+            end.words.retain(|_, &mut n| n > last_completed);
         }
     }
 
     fn rejoin(&self, g: &mut Going) {
+        if let Err(why) = self.end_split(g) {
+            tracing::error!("PC renderer: could not end a split: {why}");
+        }
         self.flush(0, g);
         let end = &mut *lock(&self.end);
         end.n = self.signals_last(end);
@@ -1181,17 +1198,21 @@ impl Signals {
         })
     }
 
-    /// The word's fence, for one who writes `value` or waits (`None`); and whether anybody was seen to write it (now, or before).
-    fn fence(&self, address: u64, value: Option<u64>) -> Option<(ID3D12Fence, bool)> {
-        let mut all = lock(&self.all);
-        let s = match all.entry(address) {
-            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+    fn entry<'a>(&self, all: &'a mut HashMap<u64, Signal>, address: u64) -> Option<&'a mut Signal> {
+        match all.entry(address) {
+            std::collections::hash_map::Entry::Occupied(e) => Some(e.into_mut()),
             std::collections::hash_map::Entry::Vacant(e) => {
                 // SAFETY: a plain creation. (If it fails the device is gone, and the next call says it.)
                 let fence = unsafe { self.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
-                e.insert(Signal { fence, followed: false, last: 0 })
+                Some(e.insert(Signal { fence, followed: false, last: 0 }))
             }
-        };
+        }
+    }
+
+    /// The word's fence, for one who writes `value` or waits (`None`); and whether anybody was seen to write it (now, or before).
+    fn fence(&self, address: u64, value: Option<u64>) -> Option<(ID3D12Fence, bool)> {
+        let mut all = lock(&self.all);
+        let s = self.entry(&mut all, address)?;
         if let Some(value) = value {
             if value < s.last {
                 self.fell.fetch_add(1, Relaxed);
@@ -1223,16 +1244,31 @@ impl Signals {
         };
         // (One that was set once and for all is waited for again and again.)
         if !followed && !there {
-            self.strange.fetch_add(1, Relaxed);
-            self.is_late(Late { address, value, fence, by_card: false, last: 0 });
+            let all = lock(&self.all);
+            if all.get(&address).is_some_and(|s| !s.followed) {
+                self.strange.fetch_add(1, Relaxed);
+                self.is_late(Late { address, value, fence, by_card: false, last: 0 });
+            }
         }
     }
 
     fn told(&self, address: u64, value: u64) {
         self.told.fetch_add(1, Relaxed);
-        let Some((fence, _)) = self.fence(address, Some(value)) else { return };
-        // SAFETY: as above.
-        let _ = unsafe { fence.Signal(value) };
+        let mut all = lock(&self.all);
+        let Some(s) = self.entry(&mut all, address) else { return };
+        if !std::mem::replace(&mut s.followed, true) {
+            // From now on it is signalled as it is written: nothing may set it to what the memory said some time ago.
+            lock(&self.late).retain(|l| l.by_card || l.address != address);
+        }
+        if value < s.last {
+            self.fell.fetch_add(1, Relaxed);
+        } else if value > s.last {
+            s.last = value;
+            // SAFETY: a fence that lives as long as `self`, signalled under `self.all` so concurrent calls never regress it.
+            if unsafe { s.fence.GetCompletedValue() } < value {
+                let _ = unsafe { s.fence.Signal(value) };
+            }
+        }
     }
 
     fn is_late(&self, l: Late) {

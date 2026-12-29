@@ -744,9 +744,9 @@ impl Known {
         self.readers.iter().filter(|r| r.0 == texture).all(|r| r.1 == RAYS)
     }
 
-    /// Those whose textures there are.
-    pub(super) fn all(&self) -> Vec<(Arc<Tex>, Arc<Twin>)> {
-        self.twins.values().filter_map(|t| Some((t.of.upgrade()?, t.clone()))).collect()
+    /// Those whose textures are still live.
+    pub(super) fn all(&self, textures: &Textures) -> Vec<(Arc<Tex>, Arc<Twin>)> {
+        self.twins.iter().filter_map(|(&id, t)| Some((textures.numbered(id)?, t.clone()))).collect()
     }
 }
 
@@ -757,6 +757,9 @@ static MET: Mutex<Vec<(u32, u64, bool)>> = Mutex::new(Vec::new());
 static ANY: AtomicBool = AtomicBool::new(false);
 /// What there is no copy of to be had.
 static NEVER: Mutex<Option<HashSet<(u32, u64)>>> = Mutex::new(None);
+/// Evicted copies kept until the card is through with any list that still names them.
+static RETIRED: Mutex<Vec<(u64, Arc<Twin>)>> = Mutex::new(Vec::new());
+static ANY_RETIRED: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn known() -> Arc<Known> {
     KNOWN.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
@@ -793,9 +796,27 @@ pub(super) fn settle(device: &ID3D12Device, textures: &Textures) {
     if ANY.load(Acquire) {
         add(device, textures);
     }
+    if ANY_RETIRED.load(Acquire) {
+        reap_retired();
+    }
     if says() {
         names(textures);
     }
+}
+
+#[cold]
+fn reap_retired() {
+    let now = super::frames::so_far();
+    let keep = super::ends::kept();
+    let expired: Vec<Arc<Twin>> = {
+        let mut retired = held(&RETIRED);
+        let drained = retired.extract_if(.., |(at, _)| now >= at.saturating_add(keep)).map(|(_, t)| t).collect();
+        if retired.is_empty() {
+            ANY_RETIRED.store(false, Release);
+        }
+        drained
+    };
+    drop(expired);
 }
 
 #[cold]
@@ -806,8 +827,16 @@ fn add(device: &ID3D12Device, textures: &Textures) {
     }
     let met = std::mem::take(&mut *held(&MET));
     let before = known.take().unwrap_or_default();
-    // (Those of textures that are gone go with them.)
-    let twins: HashMap<_, _> = before.twins.iter().filter(|(_, t)| t.of.strong_count() > 0).map(|(id, t)| (*id, t.clone())).collect();
+    // (Those of textures that are gone go with them, kept for a few frames in case a list still names their copy.)
+    let mut twins = HashMap::with_capacity(before.twins.len());
+    let mut evicted = Vec::new();
+    for (&id, t) in &before.twins {
+        if t.of.strong_count() > 0 {
+            twins.insert(id, t.clone());
+        } else {
+            evicted.push(t.clone());
+        }
+    }
     let readers = before.readers.iter().filter(|r| twins.contains_key(&r.0)).copied().collect();
     let mut now = Known { twins, readers };
     for (texture, program, late) in met {
@@ -832,6 +861,13 @@ fn add(device: &ID3D12Device, textures: &Textures) {
     }
     *known = Some(Arc::new(now));
     VERSION.fetch_add(1, AcqRel);
+    drop(known);
+    if !evicted.is_empty() {
+        let at = super::frames::so_far();
+        let mut retired = held(&RETIRED);
+        retired.extend(evicted.into_iter().map(|t| (at, t)));
+        ANY_RETIRED.store(true, Release);
+    }
 }
 
 fn one(device: &ID3D12Device, textures: &Textures, now: &Known, texture: u32, late: bool) -> Result<Arc<Twin>, String> {

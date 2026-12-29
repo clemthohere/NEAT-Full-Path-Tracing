@@ -877,6 +877,7 @@ fn all(
         suspects.values().filter(left).for_each(|&at| hand.ends(at));
     }
     let total = ours.len() + turn.len();
+    let recompiled_before = pipelines.recompiled_rest();
     let halves = pipelines.finishes() && missing.iter().any(|(_, what)| *what == Missing::Whole);
     // (What the next process does of it is work, too.)
     let later: HashSet<usize> = missing.iter().filter(|(_, what)| halves && *what == Missing::Whole).map(|(i, _)| *i).collect();
@@ -977,7 +978,8 @@ fn all(
     if pipelines.not_kept() >= LOST {
         tracing::warn!("PC renderer: what is compiled cannot be written: is the disk full?");
     }
-    let halves = halves || fresh.into_inner() > 0 || left > 0;
+    let anew = pipelines.recompiled_rest().saturating_sub(recompiled_before);
+    let halves = halves || fresh.into_inner() > 0 || left > 0 || anew > 0;
     Ok(Ended { said: said(at), whole, halves, full })
 }
 

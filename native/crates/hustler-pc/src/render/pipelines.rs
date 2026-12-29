@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::core::{Interface, PCSTR};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -159,6 +160,10 @@ impl State {
     }
 }
 
+/// Bit 0 of [`Made::state`] while [`Made::take`] checks `last`: [`Made::want`] treats it as absent, while [`Made::there`] masks it off so draws that already won `want()` never see null during rollback.
+const TAKING: usize = 1;
+const _: () = assert!(align_of::<State>() >= 2);
+
 const NOT_ASKED: u8 = 0;
 const AHEAD: u8 = 1;
 const SOON: u8 = 2;
@@ -208,8 +213,9 @@ impl Made {
     }
 
     fn there(&self) -> Option<&State> {
+        let state = self.state.load(Ordering::SeqCst).map_addr(|a| a & !TAKING);
         // SAFETY: a box of [`Self::finish`]'s, or null. Who takes it away lets nobody have it who may still use it ([`Pipelines::turn`]).
-        unsafe { self.state.load(Ordering::SeqCst).as_ref() }
+        unsafe { state.as_ref() }
     }
 
     /// Sets the pipeline state in `list`. False: there is none (yet).
@@ -298,7 +304,7 @@ impl Made {
     fn wait_for(&self, most: Option<Duration>) {
         let began = Instant::now();
         let mut done = lock(&self.done);
-        while !*done && !self.is_stuck() {
+        while !*done && self.asked.load(Ordering::Acquire) != NOT_ASKED && !self.is_stuck() {
             if gets_on() {
                 crate::engine::watchdog::goes_on();
             }
@@ -310,7 +316,7 @@ impl Made {
             done = self.told.wait_timeout(done, left).unwrap_or_else(PoisonError::into_inner).0;
         }
         // (Only while the lock is held: afterwards it may be made.)
-        if !*done && self.since.swap(1, Ordering::AcqRel) != 1 {
+        if !*done && self.is_stuck() && self.since.swap(1, Ordering::AcqRel) != 1 {
             let programs = self.recipe.as_ref().map(|r| r.programs.to_string()).unwrap_or_default();
             tracing::warn!("PC renderer: {programs}: the driver has been making it for {STUCK:?}; what it draws is left out until it is there");
         }
@@ -385,7 +391,8 @@ impl Made {
         if self.last.load(Ordering::Relaxed) != turn {
             self.last.swap(turn, Ordering::SeqCst);
         }
-        self.there().is_some()
+        let state = self.state.load(Ordering::SeqCst);
+        !state.is_null() && (state.addr() & TAKING) == 0
     }
 
     /// Takes the state away, unless a draw wanted it after turn `until`. It can be asked for again then.
@@ -393,8 +400,12 @@ impl Made {
         meanwhile(0);
         // (A draw that finds none meanwhile comes to this lock too, in [`Shared::ask`].)
         let mut done = lock(&self.done);
-        let state = self.state.swap(std::ptr::null_mut(), Ordering::SeqCst);
-        if state.is_null() {
+        let state = self.state.load(Ordering::Acquire);
+        if state.is_null() || (state.addr() & TAKING) != 0 {
+            return None;
+        }
+        let taking = state.map_addr(|a| a | TAKING);
+        if self.state.compare_exchange(state, taking, Ordering::SeqCst, Ordering::SeqCst).is_err() {
             return None;
         }
         if self.last.load(Ordering::SeqCst) > until {
@@ -402,8 +413,11 @@ impl Made {
             return None;
         }
         meanwhile(1);
-        *done = false;
+        self.state.store(std::ptr::null_mut(), Ordering::SeqCst);
         self.asked.store(NOT_ASKED, Ordering::Release);
+        // (Nobody waits for it meanwhile: [`Self::ask`] resets this under the same lock when asked again.)
+        *done = true;
+        self.told.notify_all();
         // SAFETY: a box of [`Self::finish`]'s, and nobody else took it.
         Some(unsafe { Box::from_raw(state) })
     }
@@ -516,6 +530,8 @@ struct Shared {
     helped: AtomicU64,
     no_room: AtomicU64,
     free_then: AtomicU64,
+    /// `Missing::Rest` pipelines compiled anew in [`Recipe::keep`], so they still need a finishing pass.
+    recompiled_rest: AtomicU32,
 }
 
 #[derive(Default)]
@@ -592,6 +608,7 @@ impl Pipelines {
             helped: AtomicU64::new(0),
             no_room: AtomicU64::new(0),
             free_then: AtomicU64::new(0),
+            recompiled_rest: AtomicU32::new(0),
         });
         let start = |n| {
             let shared = shared.clone();
@@ -706,6 +723,11 @@ impl Pipelines {
     /// Whether what is compiled from nothing here is left for another process to finish ([`Recipe::keep`]).
     pub(super) fn finishes(&self) -> bool {
         self.shared.finished.get().is_some() && in_two()
+    }
+
+    /// How many `Missing::Rest` pipelines were compiled anew in [`Recipe::keep`] and still need a finishing pass.
+    pub(super) fn recompiled_rest(&self) -> u32 {
+        self.shared.recompiled_rest.load(Ordering::Relaxed)
     }
 
     /// What [`Self::keep_told`] has to do for a pipeline, and the name it is kept under.
@@ -839,8 +861,8 @@ impl Drop for Pipelines {
         let left: Vec<Arc<Made>> = {
             let mut q = lock(&self.shared.queues);
             q.over = true;
-            let Queues { now, ahead, .. } = &mut *q;
-            now.drain(..).chain(ahead.drain(..)).collect()
+            let Queues { now, soon, ahead, .. } = &mut *q;
+            now.drain(..).chain(soon.drain(..)).chain(ahead.drain(..)).collect()
         };
         self.shared.work.notify_all();
         for t in self.threads.drain(..) {
@@ -862,7 +884,7 @@ impl Drop for Pipelines {
 
 impl Drop for Made {
     fn drop(&mut self) {
-        let state = *self.state.get_mut();
+        let state = (*self.state.get_mut()).map_addr(|a| a & !TAKING);
         if !state.is_null() {
             // SAFETY: a box of [`Self::finish`]'s that nobody took.
             drop(unsafe { Box::from_raw(state) });
@@ -1109,7 +1131,7 @@ impl Shared {
         self.longest_micros.fetch_max(micros, Ordering::AcqRel);
         let there = result.is_ok();
         if there { &self.made } else { &self.failed }.fetch_add(1, Ordering::AcqRel);
-        if let Err(Refusal { why, memory: true }) = &result
+        if let Err(Refusal { why, memory: true, .. }) = &result
             && made.later(self.turn.load(Ordering::Relaxed))
         {
             static SAID: std::sync::Once = std::sync::Once::new();
@@ -1309,17 +1331,31 @@ struct Refusal {
     why: String,
     /// There was no memory for it. Everything else will be the same whenever it is tried.
     memory: bool,
+    /// The card is gone (`DXGI_ERROR_DEVICE_REMOVED` or `DXGI_ERROR_DEVICE_RESET`): compiling anew will not help.
+    device_lost: bool,
+}
+
+impl Refusal {
+    /// Whether the failure is not the cached blob's fault, so compiling from scratch would not help.
+    fn not_blob(&self) -> bool {
+        self.memory || self.device_lost
+    }
 }
 
 impl From<windows::core::Error> for Refusal {
     fn from(e: windows::core::Error) -> Refusal {
-        Refusal { why: format!("the card refuses it: {e}"), memory: e.code() == E_OUTOFMEMORY }
+        let code = e.code();
+        Refusal {
+            why: format!("the card refuses it: {e}"),
+            memory: code == E_OUTOFMEMORY,
+            device_lost: matches!(code, DXGI_ERROR_DEVICE_REMOVED | DXGI_ERROR_DEVICE_RESET),
+        }
     }
 }
 
 impl From<String> for Refusal {
     fn from(why: String) -> Refusal {
-        Refusal { why, memory: false }
+        Refusal { why, memory: false, device_lost: false }
     }
 }
 
@@ -1349,20 +1385,21 @@ impl Recipe {
     fn make(&self, device: &ID3D12Device2, pack: &Pack, compiled: Option<&Compiled>, broken: Option<&Broken>) -> Result<(ID3D12PipelineState, bool), Refusal> {
         let make = || {
             let (first, pixel) = self.programs.code(pack)?;
-            let Some(compiled) = compiled.filter(|_| self.lasting) else { return Ok((self.make_of(device, &first, pixel.as_deref(), None)?, false)) };
             let name = self.name_with(&first, pixel.as_deref());
             if broken.is_some_and(|broken| broken.has(name)) {
                 return Err(format!("this driver's compiler crashes on it, so it is left out ({name:032x})").into());
             }
+            let Some(compiled) = compiled.filter(|_| self.lasting) else { return Ok((self.make_of(device, &first, pixel.as_deref(), None)?, false)) };
             if let Some(blob) = compiled.get(name) {
-                if let Ok(state) = self.make_of(device, &first, pixel.as_deref(), Some(&blob)) {
-                    return Ok((state, true));
+                match self.make_of(device, &first, pixel.as_deref(), Some(&blob)) {
+                    Ok(state) => return Ok((state, true)),
+                    Err(r) if r.not_blob() => return Err(r),
+                    Err(_) => compiled.refused(),
                 }
-                compiled.refused();
             }
             self.compile(device, &first, pixel.as_deref(), compiled, name).map(|state| (state, false))
         };
-        make().map_err(|Refusal { why, memory }| Refusal { why: format!("{}: {why}", self.programs), memory })
+        make().map_err(|r| Refusal { why: format!("{}: {}", self.programs, r.why), ..r })
     }
 
     /// `finished`: none where nobody knows what Windows has; then what is kept is all there is.
@@ -1393,12 +1430,24 @@ impl Recipe {
             begins(name, &self.programs);
             // (One that waits to be written cannot be read yet: it has only just been compiled.)
             let half = if missing == Missing::Rest { compiled.get(name) } else { None };
-            let anew = half.is_none_or(|half| self.make_of(device, &first, pixel.as_deref(), Some(&half)).is_err());
+            let anew = match half {
+                Some(half) => match self.make_of(device, &first, pixel.as_deref(), Some(&half)) {
+                    Ok(_) => false,
+                    Err(r) if r.not_blob() => return Err(r.why),
+                    Err(_) => {
+                        compiled.refused();
+                        true
+                    }
+                },
+                None => true,
+            };
             if anew {
                 self.compile(device, &first, pixel.as_deref(), compiled, name)?;
             }
             if !(anew && in_two()) {
                 finished.inspect(|f| f.add(name));
+            } else if missing == Missing::Rest {
+                s.recompiled_rest.fetch_add(1, Ordering::Relaxed);
             }
             Ok(true)
         };
@@ -2030,6 +2079,8 @@ pub(crate) mod tests {
         assert_eq!(going(), 0);
         // A draw wants one of them: it is the same pipeline, made again.
         assert!(!pipelines.want(&all[2]) && all[2].failed().is_none());
+        all[2].wait_until_over();
+        assert!(!all[2].is_stuck());
         assert!(all[2].wait(Duration::from_millis(5)).is_none());
         assert!(Arc::ptr_eq(&pipelines.get(&with_mask(2), false), &all[2]));
         assert!(all[2].wait(long).is_some() && pipelines.want(&all[2]));
@@ -2044,10 +2095,14 @@ pub(crate) mod tests {
     fn one_there_was_no_memory_for_is_asked_for_again_a_few_times_and_with_time_between() {
         // What else the card says stays so.
         let of = |code: windows::core::HRESULT| Refusal::from(windows::core::Error::from(code)).memory;
-        assert_eq!([E_OUTOFMEMORY, windows::Win32::Foundation::E_INVALIDARG, windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED].map(of), [true, false, false]);
-        assert!(!Refusal::from("it does not fit".to_owned()).memory);
+        assert_eq!([E_OUTOFMEMORY, windows::Win32::Foundation::E_INVALIDARG, DXGI_ERROR_DEVICE_REMOVED].map(of), [true, false, false]);
+        let not_blob = |code: windows::core::HRESULT| Refusal::from(windows::core::Error::from(code)).not_blob();
+        assert_eq!([E_OUTOFMEMORY, windows::Win32::Foundation::E_INVALIDARG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET].map(not_blob), [true, false, true, true]);
+        assert!(!Refusal::from("it does not fit".to_owned()).memory && !Refusal::from("it does not fit".to_owned()).not_blob());
         let plan = Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, stages: Vec::new(), dwords: 0 };
         let made = Made::new(Arc::new(plan), None, Rectangles::No, None, 7);
+        made.wait_until_over();
+        assert!(!made.is_stuck());
         let mut turn = 1;
         for _ in 1..TRIES {
             assert_eq!(made.ask(AHEAD, turn), Some(NOT_ASKED));

@@ -54,15 +54,18 @@ pub(crate) mod abi;
 
 use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use larp_game::settings::Target;
+use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::IDXGIFactory2;
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::Interface;
 
 use crate::d3d::err;
@@ -295,6 +298,11 @@ static SHOWN: AtomicU32 = AtomicU32::new(0);
 static STATUS: AtomicU32 = AtomicU32::new(0);
 /// Presents since the last state poll in [`presented`] (reset by [`resizing`]).
 static PRESENTED_COUNT: AtomicU64 = AtomicU64::new(0);
+/// Last frame number passed to [`present`], used to obtain a token when clearing
+/// active Streamline resource tags in [`resizing`].
+static LAST_FRAME: AtomicU64 = AtomicU64::new(0);
+/// Set if `slDLSSGSetOptions(OFF)` failed in [`present`] so [`resizing`] retries it.
+static OFF_FAILED: AtomicBool = AtomicBool::new(false);
 
 macro_rules! once {
     ($level:ident, $($arg:tt)*) => {{
@@ -1065,6 +1073,7 @@ pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffer
         once!(warn, number, "Streamline: no frame token; frames are presented as they are");
         return false;
     };
+    LAST_FRAME.store(number, Relaxed);
     let viewport = abi::ViewportHandle::new(VIEWPORT);
     let mut given = given();
     // A frame whose numbers are not fit ([`fit`]) is not tagged: frame
@@ -1202,10 +1211,24 @@ pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffer
                     result = abi::result_name(code),
                     "Streamline frame generation switched"
                 );
+                OFF_FAILED.store(false, Relaxed);
                 *given = wanted;
                 if wanted == OFF {
                     SHOWN.store(0, Relaxed);
+                    UNASKED.store(0, Relaxed);
                 }
+                break;
+            }
+            if wanted == OFF {
+                tracing::warn!(
+                    code,
+                    result = abi::result_name(code),
+                    "Streamline frame generation: slDLSSGSetOptions(OFF) failed; marking OFF so resources can be freed"
+                );
+                OFF_FAILED.store(true, Relaxed);
+                *given = OFF;
+                SHOWN.store(0, Relaxed);
+                UNASKED.store(0, Relaxed);
                 break;
             }
             once!(warn, ?wanted, "Streamline frame generation: slDLSSGSetOptions: {} ({code}); less is asked for", abi::result_name(code));
@@ -1274,10 +1297,10 @@ fn each(said: u32, presents: u32) -> u32 {
 /// ([`super::screen`]'s `show`), where a Streamline call every present stalls it.
 pub(crate) fn presented() {
     let given = *given();
-    let unasked = UNASKED.fetch_add(1, Relaxed) + 1;
     if !ready() || given == OFF {
         return;
     }
+    let unasked = UNASKED.fetch_add(1, Relaxed) + 1;
     let Some(functions) = FUNCTIONS.get() else { return };
     if PRESENTED_COUNT.fetch_add(1, Relaxed) % STATE_POLL_EVERY != 0 {
         return;
@@ -1309,32 +1332,135 @@ pub(crate) fn presented() {
     }
 }
 
+/// Upper bound on waiting for Streamline's DLSS-G inputs completion fence
+/// during swapchain resize, so a stalled or removed device cannot hang forever.
+const RESIZE_FENCE_TIMEOUT_MS: u32 = 2_000;
+
+/// Waits on Streamline's `inputs_processing_completion_fence` until it reaches
+/// `target` (bounded by [`RESIZE_FENCE_TIMEOUT_MS`]).
+fn wait_inputs_fence(raw_fence: *mut c_void, target: u64) {
+    if raw_fence.is_null() {
+        return;
+    }
+    // SAFETY: Streamline returns a live `ID3D12Fence` owned by DLSS-G for the
+    // lifetime of the feature on this thread; `from_raw_borrowed` borrows it
+    // without taking ownership or calling `Release`.
+    let Some(fence) = (unsafe { ID3D12Fence::from_raw_borrowed(&raw_fence) }) else {
+        return;
+    };
+    // SAFETY: valid borrowed `ID3D12Fence`.
+    let completed = unsafe { fence.GetCompletedValue() };
+    // `u64::MAX` indicates device removal; waiting on it would only time out.
+    if completed >= target || completed == u64::MAX {
+        return;
+    }
+    // SAFETY: unnamed auto-reset Win32 event, initially non-signaled.
+    match unsafe { CreateEventW(None, false, false, None) } {
+        Ok(event) => {
+            // SAFETY: valid borrowed fence and live event handle.
+            match unsafe { fence.SetEventOnCompletion(target, event) } {
+                Ok(()) => {
+                    // SAFETY: live event handle; bounded timeout avoids an infinite wait.
+                    let waited = unsafe { WaitForSingleObject(event, RESIZE_FENCE_TIMEOUT_MS) };
+                    if waited != WAIT_OBJECT_0 {
+                        // SAFETY: valid borrowed `ID3D12Fence`.
+                        let now = unsafe { fence.GetCompletedValue() };
+                        tracing::warn!(
+                            target,
+                            completed = now,
+                            waited = waited.0,
+                            "Streamline frame generation: timed out waiting for DLSS-G inputs completion fence on resize"
+                        );
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        target,
+                        "Streamline frame generation: SetEventOnCompletion failed while draining DLSS-G inputs on resize"
+                    );
+                }
+            }
+            // SAFETY: `event` was created by `CreateEventW` above and is no longer awaited.
+            let _ = unsafe { CloseHandle(event) };
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                target,
+                "Streamline frame generation: CreateEventW failed while draining DLSS-G inputs on resize"
+            );
+        }
+    }
+}
+
 /// The screen's swap chain buffers are about to be made again: frame
 /// generation is off until the next present that tags a frame (Streamline
 /// asks so).
 pub(crate) fn resizing() {
     // The next tagged frame starts anew.
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    // Copies made for the old sizes go, and what Streamline was given of
-    // them: the screen has settled its lists before the buffers are made
-    // again, so nothing still reads them.
-    *COPIES.lock().unwrap_or_else(PoisonError::into_inner) = None;
-    KEPT.lock().unwrap_or_else(PoisonError::into_inner).clear();
     // The next present asks Streamline for its state again ([`presented`]).
     PRESENTED_COUNT.store(0, Relaxed);
-    if !ready() {
-        return;
-    }
-    let Some(functions) = FUNCTIONS.get() else { return };
-    let mut given = given();
-    if *given != OFF {
-        let options = abi::DlssgOptions::new(abi::DLSSG_OFF);
+    UNASKED.store(0, Relaxed);
+    if ready()
+        && let Some(functions) = FUNCTIONS.get()
+    {
         let viewport = abi::ViewportHandle::new(VIEWPORT);
-        // SAFETY: filled options.
-        unsafe { (functions.dlssg_set_options)(&viewport, &options) };
-        *given = OFF;
-        SHOWN.store(0, Relaxed);
+        let mut given = given();
+        // 1. Switch DLSS-G off first so Streamline stops scheduling new work.
+        if *given != OFF || OFF_FAILED.swap(false, Relaxed) {
+            let options = abi::DlssgOptions::new(abi::DLSSG_OFF);
+            // SAFETY: filled options for our viewport on the presenting thread.
+            let code = unsafe { (functions.dlssg_set_options)(&viewport, &options) };
+            if code != abi::RESULT_OK {
+                tracing::warn!(
+                    code,
+                    result = abi::result_name(code),
+                    "Streamline frame generation: slDLSSGSetOptions(OFF) failed on resize"
+                );
+            }
+            *given = OFF;
+            SHOWN.store(0, Relaxed);
+        }
+        // 2. Drain Streamline's async input-processing fence before releasing copies.
+        let mut state = abi::DlssgState::default();
+        // SAFETY: a versioned structure to fill; null options queries current state.
+        let state_code = unsafe { (functions.dlssg_get_state)(&viewport, &mut state, std::ptr::null()) };
+        if state_code == abi::RESULT_OK {
+            if !state.inputs_processing_completion_fence.is_null() {
+                wait_inputs_fence(
+                    state.inputs_processing_completion_fence,
+                    state.last_present_inputs_processing_completion_fence_value,
+                );
+            }
+        } else {
+            tracing::warn!(
+                code = state_code,
+                result = abi::result_name(state_code),
+                "Streamline frame generation: slDLSSGGetState failed on resize"
+            );
+        }
+        // 3. Clear active resource tags (depth, motion vectors, HUD-less) to null.
+        if let (Some(sl), Some(tok)) = (SL.get(), token(LAST_FRAME.load(Relaxed))) {
+            let tags = [abi::BUFFER_DEPTH, abi::BUFFER_MOTION_VECTORS, abi::BUFFER_HUDLESS_COLOR]
+                .map(|kind| abi::ResourceTag::new(std::ptr::null_mut(), kind, abi::VALID_UNTIL_PRESENT, abi::Extent::default()));
+            // SAFETY: null tags with a live frame token and viewport.
+            let tag_code = unsafe { (sl.set_tag_for_frame)(tok, &viewport, tags.as_ptr(), tags.len() as u32, std::ptr::null_mut()) };
+            if tag_code != abi::RESULT_OK {
+                tracing::warn!(
+                    code = tag_code,
+                    result = abi::result_name(tag_code),
+                    "Streamline frame generation: slSetTagForFrame(null) failed on resize"
+                );
+            }
+        }
+        drop(given);
     }
+    // 4. Only after Streamline is off, its input fence has completed, and its
+    // tags are cleared is it safe to drop the old copy textures.
+    *COPIES.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
 /// Frames the driver showed for the title's last presented one (its own and
@@ -1554,9 +1680,30 @@ unsafe fn turn(list: &ID3D12GraphicsCommandList7, resource: &ID3D12Resource, to:
     unsafe { list.Barrier(&group) };
 }
 
+/// Builds a legacy D3D12 transition barrier for a whole `CopySet` texture
+/// (created in legacy `D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE` and
+/// handed to Streamline/XeSS with legacy `INPUT_STATE`).
+fn legacy_transition(resource: &ID3D12Resource, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES) -> D3D12_RESOURCE_BARRIER {
+    D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            Transition: ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
+                // SAFETY: borrowed COM pointer; `ResourceBarrier` does not take
+                // ownership and `ManuallyDrop` ensures `pResource` is not released.
+                pResource: unsafe { std::mem::transmute_copy(resource) },
+                Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                StateBefore: before,
+                StateAfter: after,
+            }),
+        },
+    }
+}
+
 /// Before copying: the sources (at home in `COMMON` between lists, as
-/// every texture of the renderer is) to copy sources, the copies to copy
-/// destinations, and the HUD-less colour to a render target.
+/// every texture of the renderer is) to copy sources via Enhanced Barriers,
+/// and the legacy `CopySet` textures to copy destinations / render target via
+/// legacy `ResourceBarrier` transitions.
 ///
 /// # Safety
 /// An open list of the screen's; the sources and `set` live until it runs.
@@ -1565,23 +1712,20 @@ pub(crate) unsafe fn record_copies_begin(list: &ID3D12GraphicsCommandList7, set:
     unsafe {
         turn(list, depth, Turn { to_layout: D3D12_BARRIER_LAYOUT_COPY_SOURCE, after: D3D12_BARRIER_ACCESS_COPY_SOURCE, sync_after: D3D12_BARRIER_SYNC_COPY, ..COMMON_TURN });
         turn(list, vectors, Turn { to_layout: D3D12_BARRIER_LAYOUT_COPY_SOURCE, after: D3D12_BARRIER_ACCESS_COPY_SOURCE, sync_after: D3D12_BARRIER_SYNC_COPY, ..COMMON_TURN });
-        let to_copy = |to_layout| Turn {
-            from_layout: D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
-            to_layout,
-            before: D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
-            after: if to_layout == D3D12_BARRIER_LAYOUT_COPY_DEST { D3D12_BARRIER_ACCESS_COPY_DEST } else { D3D12_BARRIER_ACCESS_RENDER_TARGET },
-            sync_before: D3D12_BARRIER_SYNC_ALL_SHADING,
-            sync_after: if to_layout == D3D12_BARRIER_LAYOUT_COPY_DEST { D3D12_BARRIER_SYNC_COPY } else { D3D12_BARRIER_SYNC_RENDER_TARGET },
-        };
-        turn(list, &set.depth, to_copy(D3D12_BARRIER_LAYOUT_COPY_DEST));
-        turn(list, &set.vectors, to_copy(D3D12_BARRIER_LAYOUT_COPY_DEST));
-        turn(list, &set.hudless, to_copy(D3D12_BARRIER_LAYOUT_RENDER_TARGET));
+        let barriers = [
+            legacy_transition(&set.depth, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+            legacy_transition(&set.vectors, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+            legacy_transition(&set.hudless, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        ];
+        list.ResourceBarrier(&barriers);
     }
 }
 
 /// After copying and drawing the HUD-less colour: the sources home to
-/// `COMMON`, the copies to where Streamline reads them
-/// ([`INPUT_STATE`], a shader resource).
+/// `COMMON` via Enhanced Barriers, and the legacy `CopySet` textures back to
+/// where Streamline/XeSS reads them ([`INPUT_STATE`],
+/// `D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE`) via legacy
+/// `ResourceBarrier` transitions.
 ///
 /// # Safety
 /// As [`record_copies_begin`].
@@ -1598,17 +1742,12 @@ pub(crate) unsafe fn record_copies_end(list: &ID3D12GraphicsCommandList7, set: &
         };
         turn(list, depth, from_copy);
         turn(list, vectors, from_copy);
-        let to_shader = |from_layout, before, sync_before| Turn {
-            from_layout,
-            to_layout: D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
-            before,
-            after: D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
-            sync_before,
-            sync_after: D3D12_BARRIER_SYNC_ALL_SHADING,
-        };
-        turn(list, &set.depth, to_shader(D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY));
-        turn(list, &set.vectors, to_shader(D3D12_BARRIER_LAYOUT_COPY_DEST, D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_SYNC_COPY));
-        turn(list, &set.hudless, to_shader(D3D12_BARRIER_LAYOUT_RENDER_TARGET, D3D12_BARRIER_ACCESS_RENDER_TARGET, D3D12_BARRIER_SYNC_RENDER_TARGET));
+        let barriers = [
+            legacy_transition(&set.depth, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            legacy_transition(&set.vectors, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+            legacy_transition(&set.hudless, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+        ];
+        list.ResourceBarrier(&barriers);
     }
 }
 

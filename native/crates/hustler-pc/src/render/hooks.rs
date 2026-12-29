@@ -523,7 +523,7 @@ unsafe fn dlss_beside(
     first: Option<&super::sharpen::Instead>,
 ) -> Result<(), String> {
     let known = overlap::known();
-    let twins = known.all();
+    let twins = known.all(&r.shared().textures);
     let mut used = textures.to_vec();
     used.extend(twins.iter().map(|t| t.0.clone()));
     used.sort_by_key(|t| t.id);

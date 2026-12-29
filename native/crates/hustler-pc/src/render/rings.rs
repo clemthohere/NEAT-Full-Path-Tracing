@@ -35,6 +35,7 @@ struct Going {
     object: usize,
     to: usize,
     len: usize,
+    cancelled: bool,
 }
 
 struct Places {
@@ -70,7 +71,7 @@ impl Rings {
         self.places.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A place for the bytes of `object` that list number `list` copies, as an offset. (An older copy of the same memory in the same list goes.)
+    /// A place for the bytes of `object` that list number `list` copies, as an offset. (An older copy of the same memory in the same list is cancelled, keeping its place until the list is over.)
     fn take(&self, list: usize, object: usize, to: usize, len: usize) -> Option<usize> {
         let mut p = self.places();
         let place = if len <= PLACE { p.free.pop() } else { None };
@@ -78,20 +79,27 @@ impl Rings {
             self.left_out.fetch_add(1, Relaxed);
             return None;
         };
-        if let Some(n) = p.going.iter().position(|g| g.list == list && g.to == to) {
-            let old = p.going.swap_remove(n);
-            p.free.push(old.place);
+        for old in p.going.iter_mut().filter(|g| g.list == list && g.to == to) {
+            old.cancelled = true;
         }
-        p.going.push(Going { list, place, object, to, len });
+        p.going.push(Going { list, place, object, to, len, cancelled: false });
         Some(place * PLACE)
     }
 
-    /// Those of a list, or of an object, are over; `ran`: the card has written them.
+    /// Marks copies for a buffer object cancelled so nothing is written there, while keeping their places reserved until their lists are over.
+    fn cancel(&self, object: usize) {
+        let mut p = self.places();
+        for g in p.going.iter_mut().filter(|g| g.object == object) {
+            g.cancelled = true;
+        }
+    }
+
+    /// Those of a list are over; `ran`: the card has written them.
     fn over_with(&self, which: impl Fn(&Going) -> bool, ran: bool) {
         let mut p = self.places();
         while let Some(n) = p.going.iter().position(&which) {
             let g = p.going.remove(n);
-            if ran {
+            if ran && !g.cancelled {
                 // SAFETY: the place's bytes, which the card is through with; the memory of an object that still lives ([`gone`]).
                 unsafe { std::ptr::copy_nonoverlapping((self.seen + g.place * PLACE) as *const u8, g.to as *mut u8, g.len) };
                 self.back.fetch_add(1, Relaxed);
@@ -132,7 +140,7 @@ pub(super) fn wasted(list: usize) {
 /// A buffer object is gone, or gets other memory: nothing is written there any more.
 pub(super) fn gone(object: usize) {
     if let Some(r) = rings() {
-        r.over_with(|g| g.object == object, false);
+        r.cancel(object);
     }
 }
 
@@ -201,14 +209,29 @@ mod tests {
         assert_eq!((read(0), read(1)), ([1; 16], [0; 16]));
         // A list that never ran, and a buffer that went before the card was through: nothing is written.
         write(r.take(9, 3, to[2], 16).unwrap(), 3);
-        write(r.take(10, 4, to[3], 16).unwrap(), 4);
+        let gone_at = r.take(10, 4, to[3], 16).unwrap();
+        write(gone_at, 4);
         r.over_with(|g| g.list == 9, false);
-        r.over_with(|g| g.object == 4, false);
+        r.cancel(4);
+        // The cancelled buffer's slot stays reserved until its list finishes (lists 8 and 10 are still in flight).
+        assert_eq!(r.places().free.len(), PLACES - 2);
+        let other = r.take(11, 5, to[2], 16).unwrap();
+        assert_ne!(other, gone_at);
+        r.over_with(|g| g.list == 11, false);
         (8..=10).for_each(|list| r.over_with(|g| g.list == list, true));
         assert_eq!([1, 2, 3].map(read), [[2; 16], [0; 16], [0; 16]]);
-        // The same buffer twice in a list: the later one counts.
-        write(r.take(7, 1, to[0], 16).unwrap(), 5);
-        write(r.take(7, 1, to[0], 16).unwrap(), 6);
+        assert_eq!(r.places().free.len(), PLACES);
+        // The same buffer twice in a list: the later one counts, and the earlier slot stays reserved until the list ends.
+        let first = r.take(7, 1, to[0], 16).unwrap();
+        write(first, 5);
+        let second = r.take(7, 1, to[0], 16).unwrap();
+        write(second, 6);
+        assert_ne!(first, second);
+        assert_eq!(r.places().free.len(), PLACES - 2);
+        let probe = r.take(12, 2, to[1], 16).unwrap();
+        assert_ne!(probe, first);
+        assert_ne!(probe, second);
+        r.over_with(|g| g.list == 12, false);
         r.over_with(|g| g.list == 7, true);
         assert_eq!((read(0), r.back.load(Relaxed)), ([6; 16], 3));
         // Every place is free again. What finds none, or is too large, is left out.
