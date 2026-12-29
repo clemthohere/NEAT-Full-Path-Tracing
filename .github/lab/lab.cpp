@@ -152,6 +152,17 @@ static Scene sceneOf(const string& name)
         }
         s.eye = {6, -1.5f, 2.6f}; s.look = {80, -1.5f, 3.2f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = 2;
     }
+    else if (name.rfind("cars", 0) == 0)
+    {
+        // Two cars that come down a wet road at night, and nothing else: "cars1" as bright as in "avenue", "cars100" a hundred times.
+        const float by = std::stof(name.substr(4)); V dark = {.2f, .2f, .2f};
+        s.boxes.push_back({{-60, -60, -.3f}, {900, 60, 0}, {.12f, .12f, .12f}, .34f, .04f, 3});
+        s.boxes.push_back({{-60, 16, 0}, {900, 40, 14}, dark, .8f, 0, 3}); s.boxes.push_back({{-60, -40, 0}, {900, -16, 11}, dark, .8f, 0, 3});
+        auto lit = [&](V lo, V hi, V glow) { s.boxes.push_back({lo, hi, {.1f, .1f, .1f}, .8f, 0, 3, glow}); };
+        for (int i = 0; i < 2; i++) { float x = 26 + i * 4.f, y = -1.f + i * 5.2f, g = i ? .4f * by : by; for (int j = 0; j < 2; j++) lit({x, y + j * 1.3f, .62f}, {x + .05f, y + j * 1.3f + .16f, .74f}, {150 * g, 145 * g, 130 * g}); }
+        for (int i = 0; i < 6; i++) { float x = 24 + i * 15.f, y = i & 1 ? 11.f : -11.2f; lit({x, y, 8}, {x + .5f, y + .22f, 8.08f}, {120, 108, 90}); }
+        s.eye = {6, -1.5f, 1.6f}; s.look = {80, -1.5f, -2.5f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = .3f;
+    }
     else if (name == "avenue")
     {
         // A wet avenue at night as a town has them: a hundred small bright lamps down the road, far more than a tile of the picture keeps by name.
@@ -750,7 +761,7 @@ int main(int argc, char** argv)
             for (size_t i = 0; i < s.boxes.size(); i++) { V& g = s.boxes[i].glow; std::swap(g.x, g.y); records[i * 29 + 7] = bits(g.x); records[i * 29 + 8] = bits(g.y); }
             ID3D12Resource* other = filled(records.data(), records.size() * 4); begin(); list->CopyBufferRegion(recordBuf, 0, other, 0, records.size() * 4); run(); other->Release();
         }
-        const bool wet_ = which == "neon" || which == "avenue";
+        const bool wet_ = which == "neon" || which == "avenue" || which.rfind("cars", 0) == 0;
         tick++; flying = num("flies") && k <= num("flies"); if (flying) { s.eye = goal + from * (1.f - float(k) / num("flies")); placed(); } bool moved = shake(); if (flying && !moved) look(); frame(tick, moved || flying || k == 0);
         timed = k + 4 >= warm + frames || (k < 2 && keys.count("each")); u64 b = GetTickCount64(); light(); if (k < 3) printf("frame %u: %.1f s\n", k, (GetTickCount64() - b) / 1000.0);
         const u32* extra = fetch(lit, gleam);
