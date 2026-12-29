@@ -149,6 +149,7 @@ uint spotOf(float3 p, float3 n, bool alone)
 // at one of them, by chance where they are alike, others in each frame. "settle" goes by the same as "aim" (OFF_NEARBY). Which ones these are is noise and never
 // light, as with all of this: a way counts by how likely it was to be taken by those that were there. ("tileShown" does so for mirrors.)
 #define TILE_EACH 8u
+#define TILE_LEANS 0.97 // the cosine of the least by which a pixel leans away from another of its tile to be asked for its lamps as well
 #define TILE_LEAN 0.3   // so much the pixels of a tile may lean to each other
 #define TILE_BEST 0.1   // how much it counts what a spot gave the best of the pixels there lately ("nearBest")
 #define TILE_SURE 3.0   // and so many times as much as at that one place all of them may give at others of the tile
@@ -532,7 +533,7 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
             [branch] if (lane >= 48u)
             {
                 // (Or of a tile around: what one of them asks for is on the list of all there in a few frames, and the road has no squares.)
-                int2 b = int2(tile) + int2(dice & 3u, (dice >> 2) & 3u) - int2((dice >> 4) & 1u, (dice >> 5) & 1u) - 1;
+                int2 b = int2(tile) + (TRIES(2048u) && lane < 48u + TILE_SHOWN ? 0 : int2(dice & 3u, (dice >> 2) & 3u) - int2((dice >> 4) & 1u, (dice >> 5) & 1u) - 1);
                 uint its = any(b < 0) || any(b >= int2((gFull + 7u) >> 3)) ? 0u : world.Load(nearbyAt(uint2(b)) + 32u + (lane & 7u) * 4u), has = its ? world.Load(spotAt(shownWhich(its)) + 44u) : 0u;
                 if (shownChance(its) > 0.0 && (has >> 31)) which = shownWhich(its) | ((has >> 24) & 7u) << 12;
             }

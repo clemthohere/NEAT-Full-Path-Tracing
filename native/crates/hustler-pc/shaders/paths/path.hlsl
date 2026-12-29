@@ -1144,7 +1144,7 @@ float filmRough(uint4 g, uint film)
 }
 // Up to so rough it has a ray for what it mirrors, and its grain goes into the finished picture. (It was 0.55: the thin water in the tracks of tyres is duller than that, and
 // they lay as dark strips with lone dots across what a street mirrors at night. The exact light has none.)
-#define TOP_DULL 0.8
+#define TOP_DULL (TRIES(4096u) ? 0.55 : 0.8)
 float topRough(uint4 g, uint film) { return filmIsSecond(film) ? filmRough(g, film) : float((g.w >> 24) & 127u) / 127.0; }
 // A layer on the surface, or another surface in its place.
 Pixel layerOn(Pixel s, uint faces, float rough)
