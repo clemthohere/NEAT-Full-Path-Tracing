@@ -1,5 +1,15 @@
 # NEAT changelog
 
+## 0.17.4
+
+- **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses,
+  scaffolding, curbs, and street fixtures, `0x04` blocker visibility in lamp and light rays, and ReSTIR contact improvements, verified with zero face or skin
+  regressions.
+- **Cleaner car clearcoat, wet night puddles, glass, and overcast skies:** eliminated noon clearcoat fireflies and motion crawling dots, smoothed oncoming
+  headlight reflections in wet night puddles without HDR flash tiles, NaNs, or soffit orbs, sharpened storefront glass reflections day and night, and smoothed
+  overcast sky fill without phantom sun discs.
+- Builds on 0.17.3's 27 renderer stability fixes, crisp rain with DLSS Ray Reconstruction, and clean night vehicle reflections.
+
 ## 0.17.3
 
 - **Renderer stability, synchronization and memory:** 27 fixes across deferred ray-tracing acceleration structure and overlap-twin teardown, lock-free resource

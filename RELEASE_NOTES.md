@@ -1,16 +1,16 @@
-# NEAT v0.17.3 · Version 17.3: renderer stability, crisp rain with DLSS-RR, and clean night vehicle reflections
+# NEAT v0.17.4 · Version 17.4: tighter vehicle contact AO, firefly-free clearcoat, smooth wet puddles, and sharper glass
 
-A release on top of [version 17.2](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.2), whose notes say what else is new. If something goes wrong, [version 17.2](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.2) stays available.
+A release on top of [version 17.3](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.3), whose notes say what else is new. If something goes wrong, [version 17.3](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.3) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
 ## What is better
 
-- **Renderer stability, synchronization and memory:** 27 fixes across deferred ray-tracing acceleration structure and overlap-twin teardown, lock-free resource publication, precompiled SDR and HDR tone-map shaders, enhanced layout barriers, queue fences, swapchain resize and HDR state handling, Opacity Micromap bounds and dynamic frame-retention tracking, stalled file-read and zero-byte read guards, NVIDIA Reflex boost, and DRED diagnostic settings.
-- **Crisper rain with DLSS Ray Reconstruction:** fixed async DLSS and rain pass overlap and fallback reuse, removing dark-bordered diagonal streak artifacts at night while keeping falling rain streaks sharp.
-- **Cleaner night headlights, wet car paint and emissives:** fixed self-shadowing from angled vehicle headlights on bumpers, balanced Fresnel clearcoat reflections on wet and varnished car paint, fixed bright emissive and spark silhouette halos and non-finite `RGBA16F` values, and added partial-fit handling when lamp slots exceed the per-frame budget.
+- **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses, scaffolding, curbs, and street fixtures, plus `0x04` blocker visibility in lamp/light rays and ReSTIR contact improvements — verified with zero face/skin regressions.
+- **Cleaner car clearcoat, wet night puddles, glass, and overcast skies:** eliminated noon clearcoat fireflies and motion crawling dots, smoothed oncoming headlight reflections in wet night puddles without HDR flash tiles, NaNs, or soffit orbs, sharper storefront glass reflections day and night, and smoother overcast sky fill without phantom sun discs.
+- Builds on [version 17.3](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.3)'s 27 renderer stability fixes, crisp rain with DLSS Ray Reconstruction, and clean night vehicle reflections.
 
-Verified on our RTX 5080 Laptop test PC across Alt-Tab, live window resizing, heavy rain traffic and indoor/outdoor transitions with no crashes or device removals and lower peak RAM commit.
+Verified on our RTX 5080 Laptop test PC with clean captures across day, night, wet roads, overcast skies, and camera motion with no crashes.
 
 ## Install
 
@@ -35,6 +35,6 @@ Verified on our RTX 5080 Laptop test PC across Alt-Tab, live window resizing, he
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.3). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.4). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
 NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).

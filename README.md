@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.3"><strong>Download NEAT v0.17.3 (version 17.3)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.4"><strong>Download NEAT v0.17.4 (version 17.4)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -223,6 +223,13 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ## What is new
 
+### Version 17.4
+
+- **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses, scaffolding, curbs, and street fixtures, plus `0x04` blocker visibility in lamp/light rays and ReSTIR contact improvements — verified with zero face/skin regressions.
+- **Cleaner car clearcoat, wet night puddles, glass, and overcast skies:** eliminated noon clearcoat fireflies and motion crawling dots, smoothed oncoming headlight reflections in wet night puddles without HDR flash tiles, NaNs, or soffit orbs, sharper storefront glass reflections day and night, and smoother overcast sky fill without phantom sun discs.
+
+Verified on our RTX 5080 Laptop test PC with clean captures across day, night, wet roads, overcast skies, and camera motion with no crashes.
+
 ### Version 17.3
 
 - **Renderer stability, synchronization and memory:** 27 fixes across deferred ray-tracing acceleration structure and overlap-twin teardown, lock-free resource publication, precompiled SDR and HDR tone-map shaders, enhanced layout barriers, queue fences, swapchain resize and HDR state handling, Opacity Micromap bounds and dynamic frame-retention tracking, stalled file-read and zero-byte read guards, NVIDIA Reflex boost, and DRED diagnostic settings.
@@ -316,7 +323,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.3](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.3) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.4](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.4) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -342,7 +349,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.3`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.4`.
 
 ---
 
@@ -383,9 +390,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.3 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.4 |
 | `hustler-17` | Development of version 17 |
-| [`v0.17.3`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.3) (tag) | Version 17.3, the download |
+| [`v0.17.4`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.4) (tag) | Version 17.4, the download |
+| [`v0.17.3`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.3) (tag) | Version 17.3 |
 | [`v0.17.2`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.2) (tag) | Version 17.2 |
 | [`v0.17.1`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.1) (tag) | Version 17.1 |
 | [`v0.17.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.0) (tag) | Version 17 |
