@@ -15,7 +15,7 @@
 > **Bring your own legally obtained game files.** This independent project includes no game files, saves, shader dumps or proprietary runtimes, and has no affiliation with the publisher or platform holder.
 
 > [!IMPORTANT]
-> **The source of this version is on the [`hustler` branch](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler).** The files on this default branch are the older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed.
+> **The source is on the [`hustler` branch](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler), which is at version 16 by now.** The download above is version 15, built from the tag [`v0.15.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.15.0). The files on this default branch are the older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed.
 
 ---
 
@@ -234,7 +234,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.15.0`.
 
 ---
 
@@ -272,7 +272,7 @@ The package is `dist\neat-win64.zip`.
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
 - HDR has not been checked on an HDR display.
 
-Fixes for the bathroom, the ceiling line and the flickering signs are in the development branch for version 16.
+This list is for the download, version 15. In version 16, so far only as source on `hustler`, the ceiling line and the flickering letters are fixed, and dark bathroom corners are no longer too bright but somewhat too dark.
 
 ---
 
@@ -280,8 +280,9 @@ Fixes for the bathroom, the ceiling line and the flickering signs are in the dev
 
 | Branch | Contents |
 | --- | --- |
-| `hustler` | Version 15, this release |
-| `hustler-16` | Development of version 16 |
+| `hustler` | The current source: version 16, newer than the download |
+| `hustler-17` | Development of version 17 |
+| [`v0.15.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.15.0) (tag) | Version 15, the download |
 | `multithread` | The older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
 In depth: [Renderer](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/docs/PC_RENDER.md) · [Path tracing](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/docs/PC_RENDER.md#path-traced-light) · [System layer](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/docs/PC_SYSTEM.md) · [Native program](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler/native/README.md)
