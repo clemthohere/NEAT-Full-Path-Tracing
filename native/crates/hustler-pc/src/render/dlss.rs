@@ -1571,8 +1571,9 @@ fn sparks_back(list: &ID3D12GraphicsCommandList7, input: &Inputs, stuff: Option<
             shift: input.jitter,
             phases: jitter_phase_count(input.render[0], input.upscale[0]).unsigned_abs(),
             reset: input.reset,
+            whole: super::paths::sparks_whole(),
         };
-        super::sparks::back(list, &stuff.decoded.glow, vectors, made, &view);
+        super::sparks::back(list, &stuff.decoded.glow, [vectors, &stuff.decoded.colour], made, &view);
     }
 }
 
