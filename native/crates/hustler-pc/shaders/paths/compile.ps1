@@ -45,6 +45,8 @@ stages ask ask
 stages glitterGive glitterGive
 stages mix mix
 people flesh flesh
+people flesh flesh_skin -D LAB_HAIR=0
+people flesh flesh_hair -D LAB_HAIR=1
 stages evenFind evenFind
 stages even even
 truth truth truth
