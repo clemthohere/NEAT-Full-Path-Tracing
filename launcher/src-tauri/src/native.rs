@@ -10,12 +10,14 @@ use std::{
     ffi::OsStr,
     fmt::Write as _,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::UNIX_EPOCH,
 };
 
 use anyhow::{Context, Result, ensure};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -86,6 +88,63 @@ pub fn mods(root: &Path) -> PathBuf {
 pub fn present(root: &Path) -> bool {
     let dir = root.join(FOLDER);
     [TOOL, LIBRARY, PACKER].iter().all(|name| dir.join(name).is_file())
+}
+
+/// What makes the next start of the game slow.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Slow {
+    /// Which pipelines the engine has is not known yet, so none is compiled before play: the first picture waits for all of its own.
+    First,
+    /// They are known, and nearly none of them is compiled for this driver: all are, before play, in a window that says how far that is.
+    Compiles,
+    /// Another version than the one that was played last: what it changed is compiled, in that window too.
+    Version,
+}
+
+/// What `pipelines.list` begins with (`compiled.rs`): eight bytes for what it is, sixteen for the card, eight for the driver; and how long a line is.
+const KEPT_TAG: &[u8] = b"HPCPIPE1";
+const KEPT_HEAD: usize = 64;
+const KEPT_LINE: u64 = 48;
+/// The engine has more than 80,000 pipelines, and a run without the step before play leaves a few thousand of them. So many are kept only after that step.
+const MOST: u64 = 40_000;
+
+/// Whether the next start of the program in `root` is a slow one, from what it left in the folder `cache` when it ran last. `driver`: whether the version
+/// that is given is the one the graphics card has now.
+pub fn slow_start(root: &Path, cache: &Path, driver: impl Fn(u64) -> bool) -> Option<Slow> {
+    if !present(root) {
+        return None;
+    }
+    let (dir, kept) = (root.join(FOLDER), cache.join("pipelines"));
+    let known = lists(&dir, cache).iter().any(|list| fs::metadata(list).is_ok_and(|is| is.len() > LIST_TAG.len() as u64));
+    if !known {
+        return Some(Slow::First);
+    }
+    let changed = |file: PathBuf| fs::metadata(file).ok()?.modified().ok();
+    if compiled(&kept.join("pc").join("pipelines.list"), driver) < MOST {
+        Some(Slow::Compiles)
+    } else {
+        // (An update writes the program anew, and every run writes down what it drew with.)
+        let (program, played) = (changed(dir.join(LIBRARY))?, changed(kept.join("pc").join("drawn.bin"))?);
+        (program > played).then_some(Slow::Version)
+    }
+}
+
+/// How many pipelines are kept for the driver there is now.
+fn compiled(list: &Path, driver: impl Fn(u64) -> bool) -> u64 {
+    let mut head = [0; KEPT_HEAD];
+    let Ok(mut file) = fs::File::open(list) else { return 0 };
+    if file.read_exact(&mut head).is_err() || !head.starts_with(KEPT_TAG) {
+        return 0;
+    }
+    let of = u64::from_le_bytes(head[24..32].try_into().expect("eight bytes"));
+    if driver(of) { file.metadata().map_or(0, |is| is.len().saturating_sub(KEPT_HEAD as u64) / KEPT_LINE) } else { 0 }
+}
+
+/// Where pipelines are written down that the engine is known to create: by this release, by the compatibility layer and by the native program.
+fn lists(dir: &Path, cache: &Path) -> [PathBuf; 3] {
+    let kept = cache.join("pipelines");
+    [dir.join(LIST), kept.join("created-pipelines.bin"), kept.join("pc").join("created.bin")]
 }
 
 /// What asks NVIDIA's driver to keep enough room for the title's shaders, if the release in `root` has the native program: the tool and what it is told.
@@ -189,9 +248,7 @@ impl Native {
     /// Every pipeline the engine is known to create, in one file: what this release knew, what the compatibility layer saw, and what this program saw.
     /// The shaders of some come only in pairs, so the pack is made with this list.
     fn pipelines(&self) -> Result<Option<PathBuf>> {
-        let kept = self.cache.join("pipelines");
-        let lists = [self.dir.join(LIST), kept.join("created-pipelines.bin"), kept.join("pc").join("created.bin")];
-        let read: Vec<_> = lists.iter().filter_map(|list| fs::read(list).ok()).collect();
+        let read: Vec<_> = lists(&self.dir, &self.cache).iter().filter_map(|list| fs::read(list).ok()).collect();
         let Some(all) = joined(&read) else { return Ok(None) };
         let file = self.known();
         fs::write(&file, all).with_context(|| format!("Writing {}", file.display()))?;
@@ -300,6 +357,39 @@ mod tests {
         assert!(tool.ends_with("native/hustler.exe") && args[0] == "driver-room" && args[1].ends_with(PROGRAM), "the driver is asked about the program that plays");
         fs::remove_file(temp.path().join(FOLDER).join(LIBRARY)).unwrap();
         assert!(!present(temp.path()));
+    }
+
+    #[test]
+    fn a_slow_start_is_told_from_what_the_last_run_left() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let slow = |driver| slow_start(root, &root.join("cache"), |of| of == driver);
+        assert_eq!(slow(7), None, "without the native program");
+        let native = installed(root);
+        assert_eq!(slow(7), Some(Slow::First));
+        let pc = native.cache.join("pipelines").join("pc");
+        fs::create_dir_all(&pc).unwrap();
+        fs::write(pc.join("created.bin"), LIST_TAG).unwrap();
+        assert_eq!(slow(7), Some(Slow::First), "a list with nothing in it");
+        // The first run: it wrote down what there is, and kept what it drew with.
+        fs::write(pc.join("created.bin"), list(&[b"one"])).unwrap();
+        assert_eq!(slow(7), Some(Slow::Compiles), "nothing is kept");
+        let keep = |lines: u64| {
+            let head = [KEPT_TAG, &[1; 16], &7u64.to_le_bytes(), &[0; 32]].concat();
+            fs::write(pc.join("pipelines.list"), [head, vec![0; (lines * KEPT_LINE) as usize]].concat()).unwrap();
+        };
+        keep(3_000);
+        fs::write(pc.join("drawn.bin"), "").unwrap();
+        assert_eq!(slow(7), Some(Slow::Compiles));
+        // Behind the step before play.
+        keep(84_000);
+        assert_eq!(slow(7), None);
+        assert_eq!(slow(8), Some(Slow::Compiles), "another driver");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        fs::File::options().write(true).open(native.dir.join(LIBRARY)).unwrap().set_modified(later).unwrap();
+        assert_eq!(slow(7), Some(Slow::Version), "an update");
+        fs::File::options().write(true).open(pc.join("drawn.bin")).unwrap().set_modified(later).unwrap();
+        assert_eq!(slow(7), None, "and it was played");
     }
 
     #[test]

@@ -77,6 +77,7 @@ import type {
   SetupCheck,
   SettingsTab,
   ShaderStats,
+  SlowStart,
   ShownPath,
   SprintMode,
   StoredLogLine,
@@ -220,6 +221,8 @@ let bindingsQueue: Promise<void> = Promise.resolve()
 let capturingBind: { action: string; index: number | null } | null = null
 /** The folded groups of settings that the player opened. */
 const openFolds = new Set<string>()
+// What makes the next start of the game slow, or nothing.
+let slowStart: SlowStart | null = null
 let cacheStats: CacheStorageStats | null = null
 let cacheStatsDir = ''
 let cacheStatsLoading = false
@@ -1574,6 +1577,7 @@ function renderPlay(): string {
           </div>
         </div>
       </section>
+      <p class="slow-start" id="slow-start" role="note" hidden></p>
       <section class="live-panel glass" id="hero-telemetry" aria-label="Live game stats" hidden>
         <div class="live-stat">
           <span class="live-stat-label">Frame rate</span>
@@ -3171,6 +3175,36 @@ function renderAbout(): string {
     </div>`
 }
 
+const SLOW_START: Record<SlowStart, [string, string]> = {
+  first: [
+    'The first start takes about four minutes.',
+    'NEAT prepares its lighting programs, on a black screen. The loading circle may stand still for minutes: that is normal. It takes longer on a processor with fewer than 16 cores. The start after it compiles the rest once, in a window that shows how far it is.',
+  ],
+  compiles: [
+    'The next start compiles everything once.',
+    'That takes 10 to 15 minutes on a processor with 16 cores and longer on one with fewer. A window shows how far it is. Later starts are quick.',
+  ],
+  version: [
+    'First start of this version.',
+    'NEAT compiles what changed before the game begins. That can take several minutes, and a window shows how far it is. Later starts are quick.',
+  ],
+}
+
+function drawSlowStart(): void {
+  const note = el('slow-start')
+  if (!note) return
+  note.hidden = !slowStart
+  if (!slowStart) return
+  const [title, text] = SLOW_START[slowStart]
+  note.innerHTML = `${icons.info}<span><strong>${title}</strong> ${text}</span>`
+}
+
+async function refreshSlowStart(): Promise<void> {
+  const { cacheDir, larpExe } = config.paths
+  slowStart = cacheDir && larpExe ? await invoke<SlowStart | null>('slow_start', { cacheDir, larpExe }).catch(() => null) : null
+  drawSlowStart()
+}
+
 async function refreshCacheStats(showNotice = false): Promise<void> {
   const dir = config.paths.cacheDir
   if (!dir) return
@@ -3198,6 +3232,7 @@ async function clearCacheScope(scope: CacheScope): Promise<void> {
   try {
     const result = await invoke<ClearCacheResult>('clear_cache', { cacheDir: dir, larpExe: config.paths.larpExe, dataDir: config.paths.dataDir, scope })
     cacheStats = result.stats
+    void refreshSlowStart()
     cacheStatsDir = dir
     const label = { pipelines: 'the compiled pipelines', textures: 'the unpacked textures', old: 'the files of older versions', all: 'the caches' }[scope]
     setNotice(
@@ -3774,6 +3809,7 @@ function renderPane(): void {
   switch (tab) {
     case 'Play':
       pane.innerHTML = renderPlay()
+      drawSlowStart()
       break
     case 'Setup':
       pane.innerHTML = renderSetup()
@@ -3887,6 +3923,7 @@ async function refreshReady(): Promise<void> {
   })
 
   ready = requiredKeys.every(k => pathStates[k].state === 'ok')
+  void refreshSlowStart()
   if (tab === 'Play' && (wasReady !== ready || !ready)) {
     renderPane()
   } else if (tab === 'Play') {
@@ -5617,6 +5654,7 @@ async function main(): Promise<void> {
         } else {
           setNotice(process.message, process.failed)
         }
+        void refreshSlowStart()
         if (process.kind === 'play') {
           void refreshSettings()
           void refreshBindings()

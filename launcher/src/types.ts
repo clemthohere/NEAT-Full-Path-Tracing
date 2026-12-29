@@ -215,6 +215,9 @@ export interface RuntimeProgress {
   total: number | null
 }
 
+/** What makes the next start slow: `native.rs` has what each means. */
+export type SlowStart = 'first' | 'compiles' | 'version'
+
 export interface CacheStorageStats {
   packBytes: number
   pipelinesBytes: number
