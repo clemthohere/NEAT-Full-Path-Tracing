@@ -269,7 +269,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"each", "32"}, {"beside", "1"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
@@ -325,7 +325,7 @@ int main(int argc, char** argv)
 
     doing = "scene";
     // The scene: a structure for each box, in the camera's place.
-    Asked asked_; asked_.locks = num("locks"); asked_.each = num("each"); asked_.beside = real_("beside"); Scene s = sceneOf(which, asked_);
+    Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); Scene s = sceneOf(which, asked_);
     if (somebody) for (const Box& b : s.boxes) if (b.shape) printf("%s: %zu pieces\n", b.name, b.shape->pieces());
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
@@ -786,6 +786,7 @@ int main(int argc, char** argv)
             if (k + 8 >= warm + frames) { vector<V> t = mirrored(); for (u32 i = 0; i < N; i++) { logs[N + i] += log(lum(t[i]) + .05 * usual_) / 8; logs[2 * N + i] += lum(t[i]) / 8; } }
         }
         if (k == 0) printf("first frame %.1f s; words that were no views:", (GetTickCount64() - t0) / 1000.0), [&] { for (int j = 0; j < 32; j++) printf(" %x", extra[24 + j]); printf("\n"); }();
+        if (k == 0) { double all1 = 0; for (u32 i = 0; i < N; i++) all1 += lum(lit[i]); if (!(all1 > 0)) { printf("FAILED no light at all: the card gave up, at the last program that took long\n"); for (auto& t : times) printf(" %s %.0f", t.first.c_str(), t.second * 1000); printf("\n"); ExitProcess(5); } }
         if (k == warm - 1) printf("warm after %.1f s\n", (GetTickCount64() - t0) / 1000.0);
         if (k < warm) continue;
         answered += extra[0]; cellsLit += extra[56]; cellsAsked += extra[57]; asked += extra[4]; went += extra[13]; heavy += extra[12];
