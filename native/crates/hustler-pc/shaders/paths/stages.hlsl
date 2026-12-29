@@ -861,49 +861,61 @@ uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 // What touches somebody is finer in the picture than in the rays' scene: lips, lids, the seam of a collar, a lock of hair on the brow. So the first CLOSE metres of a way
 // from people are looked for in the picture's own depth as well. Whichever of both finds something, it counts once: each way brings the light of one place. "at": the
 // pixel that shows it; "far": how far that is. ("axes" of this frame. What is seen has a front only: a way that goes in behind it, from beside, is the rays' to know.)
+// Six looks went past most of what a way meets at a flat slant: from under the nose the lip below, and what goes past that has the sky instead of the light of sunlit skin. So
+// there are twelve, and each says as well whether the way goes through the face that the picture has there between this look and the ones beside, though neither lies below it.
 #define CLOSE 0.05
-#define CLOSE_LOOKS 6u
+#define CLOSE_LOOKS (GLOW ? 12u : 6u) // six at a time
 #define CLOSE_THICK 0.02
-#define LOCK_THICK 0.01 // a lock of hair: by what a throat beside one gets
+#define LOCK_THICK 0.01 // a lock of hair: by what a throat beside one gets, with six looks for it
 bool intoThem(float3 p, float3 d, float u, out uint at, out float far)
 {
     float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ);
     at = 0u; far = 0.0;
     if (3.0 * pixel > CLOSE * (0.7 + 0.6 * u)) return false; // (not all people at once from some distance on)
-    uint which[CLOSE_LOOKS];
-    float along[CLOSE_LOOKS], under[CLOSE_LOOKS], z[CLOSE_LOOKS];
-    float3 it[CLOSE_LOOKS], face[CLOSE_LOOKS];
-    bool hair[CLOSE_LOOKS];
+    uint which[6], turn = uint(u * 4096.0) & 1u;
+    float along[6], under[6], z[6], step_[6];
+    float3 it[6], face[6];
+    bool hair[6];
     bool in_ = true, found = false;
-    uint i;
-    [unroll] for (i = 0u; i < CLOSE_LOOKS; i++)
+    [loop] for (uint first = 0u; first < CLOSE_LOOKS && !found; first += 6u)
     {
-        float k = (float(i) + u) / float(CLOSE_LOOKS), own;
-        along[i] = 1.5 * pixel + CLOSE * k * k;
-        float3 to = p + d * along[i];
-        float c = dot(to, gZ);
-        float2 uv = float2(dot(to, gX), -dot(to, gY)) / max(c, 0.05) * 0.5 + 0.5;
-        in_ = and(and(in_, c > 0.05), and(all(uv >= 0.0), all(uv < 1.0)));
-        uint2 q = min(uint2(saturate(uv) * float2(gFull)), gFull - 1u);
-        which[i] = q.y * gFull.x + q.x;
-        z[i] = asfloat(world.Load(OFF_FG + which[i] * 16u));
-        face[i] = planeAt(which[i], own); it[i] = viewRay(q) * z[i];
-        under[i] = select(in_, c - z[i], -1.0); // (outside of the picture nothing is before it)
-        hair[i] = isHair(world.Load(stuffAt(which[i])), gTick);
-    }
-    [unroll] for (i = CLOSE_LOOKS; i-- > 0u;)
-    {
-        // It has gone below that surface, from a place that lies above it. (A hair has no front: behind it is the rest of its lock, whichever way it is seen from.)
-        bool above = and(dot(it[i] - p - d * along[i], face[i]) > 0.0002 + 0.3 * pixel, dot(it[i] - p, face[i]) < 0.02 * along[i] + 0.5 * pixel);
-        bool here = and(and(z[i] > 0.0, and(under[i] > 0.0, under[i] < select(hair[i], LOCK_THICK, CLOSE_THICK + along[i]))), or(hair[i], above));
-        at = select(here, which[i], at); far = select(here, along[i], far);
-        found = or(found, here);
+        uint i;
+        [unroll] for (i = 0u; i < 6u; i++)
+        {
+            float k = (float(first + i) + u) / float(CLOSE_LOOKS), own;
+            along[i] = 1.5 * pixel + CLOSE * k * k; step_[i] = CLOSE * (2.0 * float(first + i) + 1.0) / float(CLOSE_LOOKS * CLOSE_LOOKS);
+            float3 to = p + d * along[i];
+            float c = dot(to, gZ);
+            float2 uv = float2(dot(to, gX), -dot(to, gY)) / max(c, 0.05) * 0.5 + 0.5;
+            in_ = and(and(in_, c > 0.05), and(all(uv >= 0.0), all(uv < 1.0)));
+            uint2 q = min(uint2(saturate(uv) * float2(gFull)), gFull - 1u);
+            which[i] = q.y * gFull.x + q.x;
+            z[i] = asfloat(world.Load(OFF_FG + which[i] * 16u));
+            face[i] = planeAt(which[i], own); it[i] = viewRay(q) * z[i];
+            under[i] = select(in_, c - z[i], -1.0); // (outside of the picture nothing is before it)
+            hair[i] = isHair(world.Load(stuffAt(which[i])), gTick);
+        }
+        [unroll] for (i = 6u; i-- > 0u;)
+        {
+            // It has gone below that surface, from a place that lies above it. (A hair has no front: behind it is the rest of its lock, whichever way it is seen from.)
+            float off = dot(it[i] - p, face[i]), sinks = dot(d, face[i]), thick = select(hair[i], LOCK_THICK, CLOSE_THICK + along[i]);
+            bool above = and(under[i] > 0.0, and(off - sinks * along[i] > 0.0002 + 0.3 * pixel, off < 0.02 * along[i] + 0.5 * pixel));
+            // Or it goes through it right beside: as near to this look as half the way to the next.
+            float meets = off / min(sinks, -1e-6);
+            float3 beside = it[i] - p - d * meets;
+            bool through = and(and(off < 0.0, sinks < 0.0), and(and(abs(meets - along[i]) < 0.25 * step_[i], meets > 0.3 * pixel), dot(beside, beside) < 0.25 * step_[i] * step_[i]));
+            // (Hair by every other look alone: a lock is as thick as it is for six.)
+            bool here = and(and(z[i] > 0.0, and(in_, abs(under[i]) < thick)), select(hair[i], and(under[i] > 0.0, or(!GLOW, (i & 1u) == turn)), or(above, and(GLOW, through))));
+            at = select(here, which[i], at); far = select(here, along[i], far);
+            found = or(found, here);
+        }
     }
     return found;
 }
 // And the light from there, as the last picture has it. Who goes along with the camera, on foot or in a vehicle, is where they were in the picture and not in the world: the
 // same pixel is asked then. (If that did not see it either the way is left to the rays: no other light of last frame's is to be had here, for that lies where rays keep what
-// they met, "hitAt". Nor is a lamp's work or a glint taken from there: "shownHere".)
+// they met, "hitAt". Nor is a lamp's work or a glint taken from there: "shownHere". But what the sun lights is no lamp's work, as bright as it may make something white: in a
+// dark street sunlit skin is far brighter than all around, and is what lights the shade beside it.)
 bool fromThem(uint at, out float3 light)
 {
     float own, z = asfloat(world.Load(OFF_FG + at * 16u));
@@ -915,7 +927,9 @@ bool fromThem(uint at, out float3 light)
         if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u || !(abs(asfloat(had.y) - z) < 0.03 + 0.01 * z)) return false;
         light = unpack9(had.x) / max(factCamera(OFF_SHOWN).exposure, 1e-20);
     }
-    return !(spotBright(light) > SPOT_SHOWN);
+    float3 light_ = light;
+    if (GLOW && facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0 * saturate(dot(face, asfloat(facts.Load3(48)))));
+    return !(spotBright(max(light_, 0.0)) > SPOT_SHOWN);
 }
 bool closeHere(uint i, uint2 ray)
 {

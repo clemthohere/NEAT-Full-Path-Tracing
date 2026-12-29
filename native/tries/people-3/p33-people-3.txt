@@ -1,13 +1,14 @@
-# People by path tracing, second try: four fixes in one start, each switched on after the other, with the exact light right behind them.
-# Installed version 0.17.x, LARP_PATH_PROGRAMS=<folder people-2>, LARP_PATH_TELL=1, LARP_RESOLUTION=2560x1440, LARP_SCENE_END=quit. About three and a half minutes in the world, one F6.
+# People by path tracing, third try: five fixes in one start, each switched on after the other, with the exact light right behind them.
+# Installed version 0.17.x, LARP_PATH_PROGRAMS=<folder people-3>, LARP_PATH_TELL=1, LARP_RESOLUTION=2560x1440, LARP_SCENE_END=quit. About four minutes in the world, one F6.
 #   -0-old      path_order 0: as 0.17.2 has it
 #   -1-hair     path_order 512: hair in shade keeps its light, faces mirror what their rays found
 #   -2-outline  path_order 8192: and light through hair looks for hair in the picture, so its outline has no pale seam
 #   -3-relief   path_order 8704: and faces keep pores and folds in the light from around
 #   -4-contact  path_order 16384: and soft contact shadows from right off skin and clothes, hair beside them counted as the thin thing it is
-#   -5-plain    path_order 16896: the same without any use of the title's measure on skin
+#   -5-glow     path_order 24576: and sunlit skin glows on the shade beside it (under nose and lip, by the eye)
+#   -6-plain    path_order 16896: contact without any use of the title's measure on skin
 #   -truth      the reference, with the near starts (its programs know no switch)
-#   -0-old-b, -4-contact-b  once more behind the reference: what differs from the first ones is the player's own movement
+#   -0-old-b, -5-glow-b  once more behind the reference: what differs from the first ones is the player's own movement
 # Good is: every step is closer to "-truth" than the one before, or alike, and none brings a new fault. To be looked at: the shaded edge of the throat beside the hair (it was black and
 # blotchy in the first try), nostrils, lips, collar (dark, not flat), the outline of the hair against sky and road, a net of squares in the hair, shine on forehead and jacket, grain.
 empty on
@@ -35,9 +36,12 @@ shot late-3-relief
 set path_order 16384
 wait 3
 shot late-4-contact
+set path_order 24576
+wait 3
+shot late-5-glow
 set path_order 16896
 wait 3
-shot late-5-plain
+shot late-6-plain
 set path_reference on
 wait 15
 shot late-truth
@@ -45,9 +49,9 @@ set path_reference off
 set path_order 0
 wait 3
 shot late-0-old-b
-set path_order 16384
+set path_order 24576
 wait 3
-shot late-4-contact-b
+shot late-5-glow-b
 freeze off
 wait 1
 shot late-moves-1
@@ -73,6 +77,9 @@ shot noon-3-relief
 set path_order 16384
 wait 3
 shot noon-4-contact
+set path_order 24576
+wait 3
+shot noon-5-glow
 set path_reference on
 wait 15
 shot noon-truth
@@ -92,13 +99,13 @@ wait 2
 set path_order 0
 wait 3
 shot night-0-old
-set path_order 16384
+set path_order 24576
 wait 3
-shot night-4-contact-1
+shot night-5-glow-1
 wait 1
-shot night-4-contact-2
+shot night-5-glow-2
 wait 1
-shot night-4-contact-3
+shot night-5-glow-3
 set path_reference on
 wait 15
 shot night-truth
