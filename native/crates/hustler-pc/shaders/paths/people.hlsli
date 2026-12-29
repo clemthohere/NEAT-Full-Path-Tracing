@@ -26,8 +26,16 @@ float3 fleshLets(float thick)
 #define HAIR_MIRRORS 0.0465 // what the face of a hair mirrors straight on, which bends light by 1.55: the title has the same number
 #define HAIR_TILT 0.035  // the scales of a hair stand off from it, open towards its tip (radians)
 // How many hairs light passes on a metre through combed hair, about: a hundred thousand of 0.07 mm and 20 cm over a head make some ten in a centimetre,
-// but in locks, with gaps between them.
-#define HAIR_DENSE 400.0
+// but in locks, with gaps between them that much of the light goes by. With so many the light that comes through a head's hair falls off from its outline inwards as it does through heads of
+// strands that were followed one by one, whatever a shell around them is like ("hairSeen", people.hlsl).
+#define HAIR_DENSE 200.0
+#define T_ONCE TRIES(1u)
+#define T_WHITE TRIES(2u)
+#define T_CAP (TRIES(4u) ? TRIES(64u) ? 0.005 : 0.02 : TRIES(64u) ? 0.01 : 0.0)
+#define T_RIM TRIES(8u)
+#define T_ALL TRIES(2048u)
+#define T_DENSE (TRIES(128u) ? 300.0 : TRIES(512u) ? 400.0 : TRIES(1024u) ? 600.0 : HAIR_DENSE)
+#define SHELLS_ALONE TRIES(8192u) // "path_order 8192": hair on a way by the shells of the rays' scene alone, as it was up to 0.17.2, to compare
 float hairFresnel(float c)
 {
     float a = 1.0 - saturate(c), b = a * a;
@@ -36,6 +44,9 @@ float hairFresnel(float c)
 float bell(float wide, float x) { return 0.398942280 / wide * exp(-0.5 * x * x / (wide * wide)); }
 // The colour of a hair is how much of the light is left that went through it once this way: as "dye", without noughts.
 float3 hairDye(float3 colour) { return clamp(colour, 0.004, 0.95); }
+float3 hairOnce(float3 dye) { float3 l = log(dye); return T_ONCE ? exp(-0.1154 * l * l) : dye; }
+float3 hairGoes(float3 dye) { return (T_ONCE ? 1.45 - 0.85 * hairOnce(dye) : 1.0 - dye) / dye; }
+float3 hairWhite(float3 dye) { return T_WHITE ? 0.35 + sqrt(dye) : 1.0; }
 // What a hair sends on of light straight ahead, through itself: not what goes around it. "d": the cosine of half the angle between the ways along the
 // hair, "azimuth" the cosine of that around it (-1: straight ahead).
 float3 hairLets(float3 dye, float d, float azimuth)
@@ -73,8 +84,13 @@ float3 hairThrough(Strand h, float sure, float rough, float3 dye, float wide)
     float w = hairWide(rough);
     return bell(sqrt(0.25 * w * w + 0.25 * wide * wide), h.si + h.sr - HAIR_TILT * sure) * exp(-3.65 * h.azimuth - 3.98) * hairLets(dye, h.d, h.azimuth);
 }
-// What so much hair (metres) on the way leaves of light that goes on ahead through one hair after the other.
-float3 hairLeaves(float3 dye, float deep) { return pow(0.83 * pow(dye, 0.6), min(deep * HAIR_DENSE, 60.0)); }
+// What so much hair (metres) on the way leaves of light that goes on ahead through one hair after the other. They stand at random: where "n" are met on the average, e^(-n (1 - what one
+// leaves)) is left on the average, for some of the light meets none.
+float3 hairLeaves(float3 dye, float deep)
+{
+    float3 one = T_ONCE ? 0.85 * pow(dye, 0.46) : 0.83 * pow(dye, 0.6);
+    return SHELLS_ALONE ? pow(one, min(deep * 400.0, 60.0)) : exp((one - 1.0) * min(deep * T_DENSE, 60.0));
+}
 // A way ahead through a hair, by its share: from where light comes that it sends to "v". (The bell around the hair is as wide as the lobe above.)
 float3 hairAhead(float3 v, float3 t, float sure, float rough, float4 u)
 {
