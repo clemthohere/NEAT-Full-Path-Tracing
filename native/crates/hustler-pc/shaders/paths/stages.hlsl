@@ -476,7 +476,7 @@ void starts(uint3 id : SV_DispatchThreadID)
     world.Store(OFF_PLANE + index * 4u, packPlane(n, roughnessAt(id.xy, float(g.z & 127u) / 127.0)));
     Outer outer = outside(p, n, -normalize(p), z);
     [branch] if (TWO_SCENES && !outer.found && z < GAP_Z && inGap(p, -normalize(p))) { outer.before = GAP_OUT; outer.found = true; }
-    [branch] if (TWO_SCENES && !(CONTACT && outer.person) && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p)));
+    [branch] if (TWO_SCENES && !outer.person && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p)));
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));
@@ -865,7 +865,7 @@ uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 // "shade": it is only asked whether something keeps a lamp's light off them, "most" metres far. Then it is all the same from which side the way goes in, and hair is no wall:
 // "far" is how much of it there is on the way.
 #define CLOSE 0.05
-#define CLOSE_LOOKS (GLOW ? 12u : 6u) // six at a time
+#define CLOSE_LOOKS 12u // six at a time
 #define CLOSE_THICK 0.02
 #define LOCK_THICK 0.01 // a lock of hair: by what a throat beside one gets, with six looks for it
 bool intoThem(float3 p, float3 d, float u, float most, const bool shade, out uint at, out float far)
@@ -906,7 +906,7 @@ bool intoThem(float3 p, float3 d, float u, float most, const bool shade, out uin
             float3 beside = it[i] - p - d * meets;
             bool through = and(and(off < 0.0, sinks < 0.0), and(and(abs(meets - along[i]) < 0.25 * step_[i], meets > 0.3 * pixel), dot(beside, beside) < 0.25 * step_[i] * step_[i]));
             // (Hair by every other look alone: a lock is as thick as it is for six.)
-            bool here = and(and(z[i] > 0.0, and(in_, abs(under[i]) < thick)), select(hair[i], and(under[i] > 0.0, or(or(shade, !GLOW), (i & 1u) == turn)), or(above, and(GLOW, through))));
+            bool here = and(and(z[i] > 0.0, and(in_, abs(under[i]) < thick)), select(hair[i], and(under[i] > 0.0, or(shade, (i & 1u) == turn)), or(above, through)));
             if (shade) { far += select(and(here, hair[i]), step_[i], 0.0); here = and(here, !hair[i]); }
             else far = select(here, along[i], far);
             at = select(here, which[i], at);
@@ -1014,7 +1014,7 @@ bool fromThem(uint at, out float3 light)
     }
     float3 light_ = light;
     float had_ = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0; // (the root of how much sun is there)
-    if (GLOW && facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * had_ * had_ * saturate(dot(face, asfloat(facts.Load3(48)))));
+    if (facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * had_ * had_ * saturate(dot(face, asfloat(facts.Load3(48)))));
     return !(spotBright(max(light_, 0.0)) > SPOT_SHOWN);
 }
 bool closeHere(uint i, uint2 ray)
@@ -1649,7 +1649,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         // (Hair knows no such slope.) And how much hair lies near, for "skin" as well.
         leans = (leans - s.n * dot(leans, s.n)) * (gCam.exposure / float(many));
         uint3 h = s.hair || !all(isfinite(leans)) ? 0u : f32tof16(clamp(leans, -60000.0, 60000.0)); // (both signs: not packHalf4)
-        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z | f32tof16(s.hair || !CONTACT ? 1.0 : hairNear(id.xy, z)) << 16, 0u, 0u));
+        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z | f32tof16(s.hair ? 1.0 : hairNear(id.xy, z)) << 16, 0u, 0u));
         world.Store(endAt(index, side), (here + 1u) << 17);
     }
     // What was found just now, should the way chosen be blocked, and for "evenFind": its last part says whether anything was.
@@ -1842,7 +1842,7 @@ groupshared uint gsSettled[8]; // of which there was nothing new for long
 // People throw shade on themselves, finer than a tile, and what a tile knows of a lamp would no longer hold for the wall behind them: around their outline that got half as much noise again. So
 // where a tile has both, what is nobody tells and goes by what it knows, and people ask for each lamp that they choose ("apart").
 groupshared uint gsNobody;
-bool apartFrom(Pixel s) { return LAMPS_PAST && s.person && gsNobody; }
+bool apartFrom(Pixel s) { return s.person && gsNobody; }
 // ("front": what is known of a lamp is taken for granted there, "lampsLit"; on the other side of a leaf only the rays say it.)
 void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
 {
@@ -2095,7 +2095,7 @@ void look(uint3 id : SV_DispatchThreadID)
         else if (!shade)
         {
             // (Half the way at the most: what holds the lamp is no shade.)
-            [branch] if (LAMPS_PAST && person && z < HAIR_FAR) { float long_ = max(length(way), 1e-4); left = pastThem(index, p, way / long_, 0.5 * long_, hair, hair ? dyeOf(other) : 0.0); }
+            [branch] if (person && z < HAIR_FAR) { float long_ = max(length(way), 1e-4); left = pastThem(index, p, way / long_, 0.5 * long_, hair, hair ? dyeOf(other) : 0.0); }
             bool open = any(left > 0.0);
             rays += open ? 1u : 0u;
             gSkip = 0.004;
@@ -3540,7 +3540,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (WaveIsFirstLane()) world.InterlockedAdd(part_ + 76u, shared_);
             float all1 = toldOf(lit), back1 = toldOf(given);
             uint4 shone = told32(float4(toldOf(lampSpots + (o.coatRay ? coatSpots : 0.0)), all1 - back1, back1, toldOf(lampLit)));
-            uint left = told32((all1 * (s.hair || (CONTACT && s.person) ? 1.0 : shade_)).xxxx).x;
+            uint left = told32((all1 * (s.person ? 1.0 : shade_)).xxxx).x;
             if (WaveIsFirstLane())
             {
                 world.InterlockedAdd(part_ + 28u, shone.x); world.InterlockedAdd(part_ + 44u, shone.y); world.InterlockedAdd(part_ + 48u, shone.z);
@@ -3556,7 +3556,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     GroupMemoryBarrierWithGroupSync();
     // One pixel of four a frame tells where its light comes from.
     if (gTells) gsCameFrom[lane >> 2] = clamp(gFrom * (gCam.exposure / gLevel), -64.0, 64.0);
-    if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, open, shade_, wide, top, sparked, signs2_, lamps2_);
+    if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, shade_, top, sparked, signs2_, lamps2_);
     // How much of its light "even" may change: by what was found, and with it what came back for that.
     if (all(id.xy < gFull)) { world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_)); world.Store2(sparksAt(index), gSparks); }
     GroupMemoryBarrierWithGroupSync();

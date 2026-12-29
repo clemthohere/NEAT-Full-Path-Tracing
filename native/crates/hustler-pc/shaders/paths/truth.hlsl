@@ -543,7 +543,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float3 covered = cover(id.xy, s.p + gCam.position, z);
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
-    bool closely = outer.person && !isHair(world.Load(stuffAt(index)), gTick); // (always: its samples have no order)
+    bool closely = isClose(outer, world.Load(stuffAt(index)));
     bool sky = false;
     [loop] for (uint turn = 0u; turn < ways * 4u; turn++)
     {
