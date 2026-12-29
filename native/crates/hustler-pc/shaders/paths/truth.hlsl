@@ -296,9 +296,9 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         gAsks = false;
         // (What lets light through: a leaf, or a curtain. If that lies on a wall nothing comes through.)
         Sheet sheet = noSheet();
-        
+        sheet = sheetOf(h.record);
         float deep = CELL_OUT;
-        if (false)
+        [branch] if (sheet.through > 0.01)
         {
             deep = behindThin(h.position, g, CELL_OUT, false);
             if (buried(h.position, -g, deep, 0.5, false)) sheet = noSheet();
@@ -359,7 +359,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 l = inSun(asfloat(sun.xyz)), e = asfloat(facts.Load3(64)) * cloudAt(p + gCam.position - asfloat(facts.Load3(80)));
             float nl = dot(n, l);
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
-            else if (false)
+            else if (sheet.through > 0.01 && sunny(p - g * deep, l))
                 light += through * e * panes() * (leaf ? a * float3(0.9, 1.0, 0.5) : m.dull) * (-nl * INV_PI * sheet.through * straightOn(sheet.ahead, dot(l, v)));
         }
         Made f_ = m;
@@ -367,7 +367,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         float3 thrown = through * f_.dull * INV_PI * 0.0;
         if (b == 0u) gThrown = thrown;
         light += through * lampThere(f_, p, from, n, g, v) + thrown;
-        if (false)
+        [branch] if (sheet.through > 0.01)
         {
             Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
             light += through * lampThere(o_, p, p - g * deep, -n, -g, v, true);
