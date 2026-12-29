@@ -478,7 +478,7 @@ static float3x3 gTurned; // how the thing hit last stands in the world
 // there for mirrors alone. Mirrors: what the title's own rays for them meet ("RaytraceVBuffer"),
 // so the locks of people's hair and small things that hang on walls too, but not the
 // blocks that only keep light out.
-#define LIGHT_SEES 218u
+#define LIGHT_SEES 222u
 #define MIRROR_SEES 0xD5u
 static uint gSees = LIGHT_SEES;
 Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
@@ -626,7 +626,7 @@ bool inShell(bool front, float t, uint record) { return t < SHELL && fromBehind(
 // hardly any: 0 of 80 within 100 m, at another place 6 of 66. In ours they would throw shadows that
 // the title's picture has not.)
 #define SUN_SEES 0xA0u
-#define LAMP_SEES 0xC0u
+#define LAMP_SEES 0xC4u
 float silhouette(uint instance, float3 p);
 bool pictures() { uint4 v = facts.Load4(OFF_SILH); uint when = facts.Load(OFF_SILH + 16u); return v.x != 0u && v.z != 0u && gTick - when <= 2u && !AGED; }
 bool stops(uint record, uint prim, float2 bary, uint instance, float3 p)
@@ -680,7 +680,7 @@ bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
     gPane = false;
     gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.tmax = tmax; gWay.sees = sees;
-    return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees, o, d, from, tmax));
+    return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees == (SUN_SEES | 0x04u) ? (sees & ~0x04u) : sees, o, d, from, tmax));
 }
 // The way to a lamp.
 bool clearToLamp(float3 o, float3 d, float tmax) { return clearOfOwn(o, d, OWN_FROM, tmax) && clear(o, d, tmax); }
@@ -698,11 +698,12 @@ float pastItself(float3 o, float3 d, float3 n, float from)
     [loop] for (uint i = 0u; i < 4u && from < FLAT_REACH; i++)
     {
         Hit h = intersect1(1u, o, d, from, FLAT_REACH);
-        if (h.kind && !(h.shaped && dot(h.normal, n) > SAME_FACE)) { from = -1.0; break; }
-        from = h.kind ? h.t + 0.001 : FLAT_REACH;
+        if (!h.kind) break;
+        if (!(h.shaped && dot(h.normal, n) > SAME_FACE)) { from = -1.0; break; }
+        from = h.t + 0.001;
     }
     gSees = sees;
-    return from < 0.0 ? from : max(from, FLAT_REACH);
+    return from;
 }
 // The way to a lamp from what is seen, which lies as "n". "plain": it is no person, and what lies nearly as it
 // does right before it counts as itself. The title's own structure has no such things to leave out: along the foot of a wall
@@ -711,16 +712,16 @@ float pastItself(float3 o, float3 d, float3 n, float from)
 #define OWN_ABOVE 0.02
 bool seesLamp(float3 o, float3 d, float3 n, float tmax, float skip, bool plain)
 {
-    plain = plain && skip < FLAT_REACH && tmax > 2.0 * FLAT_REACH && dot(d, n) < FLAT;
+    bool grazing = plain && skip < FLAT_REACH && tmax > 2.0 * FLAT_REACH && dot(d, n) < FLAT;
     if (!clearOfOwn(o, d, max(skip, OWN_FROM), tmax)) return false;
-    if (plain && !clearOfOwn(o + n * OWN_ABOVE, d, 0.0, OWN_FROM + 0.01, RAY_FLAG_CULL_BACK_FACING_TRIANGLES)) return false;
-    gSkip = plain ? pastItself(o, d, n, skip) : skip;
+    if (plain && skip < OWN_FROM && tmax > OWN_FROM && !clearOfOwn(o + n * (grazing ? OWN_ABOVE : 0.005), d, 0.0, min(OWN_FROM + 0.01, tmax), RAY_FLAG_CULL_BACK_FACING_TRIANGLES)) return false;
+    gSkip = grazing ? pastItself(o, d, n, skip) : skip;
     bool sees = gSkip >= 0.0 && clear(o, d, tmax);
     gSkip = 0.0;
     return sees;
 }
 // Whether the sun shines there. (Where the trees' pictures are not known their solid ones cast the shade.)
-bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? SUN_SEES : LAMP_SEES); }
+bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? (SUN_SEES | 0x04u) : LAMP_SEES); }
 // The sun is a disc: a way to some place of it. What is seen itself or in a mirror has
 // shadows that get softer the farther away what casts them is.
 #define SUN_DISC 0.0047
@@ -1857,14 +1858,14 @@ struct Outer { float before, off; bool person, found; };
 // How far on it is out of a plain thing (0: not in one): its face is met from behind.
 float leftBehind(float3 o, float3 d, float most)
 {
-    float t = block(1u, LIGHT_SEES & 0x7Fu, o, d, 0.0, most);
-    return t >= 0.0 && fromBehind(gBlockerFront, gBlocker) ? t + 0.002 : 0.0;
+    float t = block(1u, LIGHT_SEES & 0x73u, o, d, 0.0, most);
+    return t >= 0.0 && !(recordWord(gBlocker, 0) & 256u) && fromBehind(gBlockerFront, gBlocker) ? t + 0.002 : 0.0;
 }
 Outer outside(float3 p, float3 n, float3 back, float z)
 {
     Outer o = (Outer)0;
-    if (!TWO_SCENES || z > 40.0) return o;
-    float r = 0.1 + 0.001 * z, eye = OUT_EYE + 0.001 * z, t = block(1u, LIGHT_SEES, p + back * eye, -back, 0.0, eye + r);
+    if (!isNear(p)) return o;
+    float r = 0.1 + 0.001 * z, eye = min(OUT_EYE + 0.001 * z, 0.9 * z), t = block(1u, LIGHT_SEES & ~0x08u, p + back * eye, -back, 0.0, eye + r);
     if (t >= 0.0)
     {
         float before = eye - t;

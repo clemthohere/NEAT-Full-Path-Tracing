@@ -42,7 +42,7 @@ const UNKEPT: u32 = NOWHERE - 1;
 /// Kinds of structures, as the API numbers them: one of instances, one of geometry.
 pub(super) const TOP: u32 = 0;
 /// The most instances that may come into a structure from another (`shaders/rays.hlsl`).
-pub(super) const MORE: u32 = 6144;
+pub(super) const MORE: u32 = 10240;
 pub(super) const BOTTOM: u32 = 1;
 pub(super) const ALLOW_UPDATE: u32 = 1;
 pub(super) const ALLOW_COMPACTION: u32 = 2;

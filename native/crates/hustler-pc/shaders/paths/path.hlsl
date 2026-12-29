@@ -39,6 +39,7 @@ float depthOf(int2 q) { return asfloat(world.Load(OFF_FG + (uint(q.y) * gFull.x 
 float3 plane(int2 id, float3 p, float z, float3 n)
 {
     float l = depthAt(id - int2(1, 0)), r = depthAt(id + int2(1, 0)), u = depthAt(id - int2(0, 1)), d = depthAt(id + int2(0, 1));
+    if ((l <= 0.0 && r <= 0.0) || (u <= 0.0 && d <= 0.0)) return n;
     bool right = r > 0.0 && (l <= 0.0 || abs(r - z) < abs(l - z)), down = d > 0.0 && (u <= 0.0 || abs(d - z) < abs(u - z));
     float3 x = right ? viewRay(uint2(id + int2(1, 0))) * r - p : p - viewRay(uint2(id - int2(1, 0))) * l;
     float3 y = down ? viewRay(uint2(id + int2(0, 1))) * d - p : p - viewRay(uint2(id - int2(0, 1))) * u;
@@ -321,10 +322,10 @@ void axes(uint of = FACT_CAM) // or FACT_OLD
 {
     gX = asfloat(facts.Load3(of + 64u)); gY = asfloat(facts.Load3(of + 80u)); gZ = asfloat(facts.Load3(of + 96u));
 }
-bool among(Pixel s, float3 o, float3 d, float u, out uint at)
+bool among(Pixel s, float3 o, float3 d, float u, out uint at, out float hitT)
 {
     float far = clamp(0.06 * s.z, 0.3, 1.5);
-    at = 0u;
+    at = 0u; hitT = 0.0;
     // (All eight places are asked for at once, and the first that has something counts.)
     uint which[8];
     float far_[8], had[8], along[8];
@@ -348,10 +349,13 @@ bool among(Pixel s, float3 o, float3 d, float u, out uint at)
         float gap = far_[i] - had[i];
         bool here = and(gap > 0.006 + 0.0025 * s.z, gap < 0.12 + 0.25 * along[i] + 0.004 * s.z);
         at = select(here, which[i], at);
+        hitT = select(here, along[i], hitT);
         found = select(here, had[i] > 0.0, found);
     }
+    if (!found) hitT = 0.0;
     return found;
 }
+bool among(Pixel s, float3 o, float3 d, float u, out uint at) { float hitT_; return among(s, o, d, u, at, hitT_); }
 // Whether a ray from a place that is seen goes into a surface that is seen as well, within the first few centimetres. Things
 // in the rays' scenes lie a little beside those of the picture: next to a wall that stands farther into the room there, a ray
 // began inside of it, and a line of the carpet along its foot had the light of the lamps behind. The picture knows
@@ -360,7 +364,8 @@ bool among(Pixel s, float3 o, float3 d, float u, out uint at)
 bool intoSeen(float3 p, float3 d, float3 n, float most)
 {
     float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ), far = min(SEEN_REACH + 1.5 * pixel, most), least = 0.003 + 0.6 * pixel;
-    uint2 where[4], g[4];
+    uint2 where[4];
+    uint g[4];
     float deep[4];
     bool in_ = true, found = false;
     uint i;
@@ -372,12 +377,12 @@ bool intoSeen(float3 p, float3 d, float3 n, float most)
         in_ = and(and(in_, c > 0.05), and(all(uv >= 0.0), all(uv < 1.0)));
         where[i] = min(uint2(saturate(uv) * float2(gFull)), gFull - 1u);
         deep[i] = select(in_, c, 0.0); // (outside of the picture nothing is before it)
-        g[i] = world.Load2(OFF_FG + (where[i].y * gFull.x + where[i].x) * 16u);
+        g[i] = world.Load(OFF_FG + (where[i].y * gFull.x + where[i].x) * 16u);
     }
     [unroll] for (i = 0u; i < 4u; i++)
     {
-        float z = asfloat(g[i].x);
-        float3 to = p + d * (far * 0.25 * float(i + 1u)), it = viewRay(where[i]) * z, face = unpackNormal(g[i].y);
+        float z = asfloat(g[i]), unused_;
+        float3 to = p + d * (far * 0.25 * float(i + 1u)), it = viewRay(where[i]) * z, face = planeAt(where[i].y * gFull.x + where[i].x, unused_);
         // (What lies as the place itself does is the same surface.)
         found = or(found, and(and(and(z > 0.0, deep[i] > z), dot(face, n) < SAME_FACE), and(dot(it - to, face) > least, dot(it - p, face) < least)));
     }
@@ -393,11 +398,12 @@ float3 plantLight(uint at, float3 e)
     if (sun.w)
     {
         float had = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0;
-        e += asfloat(facts.Load3(64)) * (0.5 * INV_PI * had * had);
+        float nl = green ? 0.5 : max(dot(unpackNormal(world.Load(OFF_FG + at * 16u + 4u)), asfloat(sun.xyz)), 0.0);
+        e += asfloat(facts.Load3(64)) * (nl * INV_PI * had * had);
     }
     return all(isfinite(e)) ? e * (green ? float3(0.09, 0.12, 0.04) : float3(0.14, 0.14, 0.14)) : 0.0;
 }
-float3 plantLight(uint at) { return plantLight(at, max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gCam.exposure, 1e-20)); }
+float3 plantLight(uint at) { return plantLight(at, max(unpackHalf4(world.Load2(OFF_LIGHT + at * 8u)).rgb, 0.0) / max(gOld.exposure > 0.0 ? gOld.exposure : gCam.exposure, 1e-20)); }
 // How much of the light all around gets to a pixel between blades and leaves,
 // by the title's own measure and its own rule: a cone narrowed by a power of
 // how open the place is. "wide" is that openness.
@@ -1037,7 +1043,7 @@ float weigh(Lamp i, Pixel s, Mirrors v)
 groupshared uint2 gsRec[SEEN_N];
 groupshared uint gsRecAt[SEEN_N]; // which of our lamps
 float seenMean(uint2 e) { return float((e.x >> 8) & 4095u) / 4095.0; }
-float seenSure(uint2 e) { return smoothstep(0.85, 0.97, float(e.x >> 20) / 4095.0) * saturate((float(e.y & 255u) - 12.0) / 24.0); }
+float seenSure(uint2 e) { return smoothstep(0.96, 0.995, float(e.x >> 20) / 4095.0) * saturate((float(e.y & 255u) - 12.0) / 24.0); }
 // How often a ray has to ask for it.
 float seenNeed(uint2 e)
 {
@@ -1098,8 +1104,13 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
     {
         // First a pixel beside, each time another: the same choice kept on the
         // same pixel for long would look like a stain.
-        int2 q = int2(floor(at * float2(gFull)));
-        if (k != 1u) q += int2(round((float2(rnd(), rnd()) - 0.5) * (k == 0u ? 2.9 : 8.0 * float(k))));
+        int2 q;
+        if (k == 0u) q = int2(floor(at * float2(gFull) - 0.5 + float2(rnd(), rnd())));
+        else
+        {
+            q = int2(floor(at * float2(gFull)));
+            if (k > 1u) q += int2(round((float2(rnd(), rnd()) - 0.5) * (8.0 * float(k))));
+        }
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint which = uint(q.y) * gFull.x + uint(q.x);
         uint4 v = world.Load4(pathAt(which, side));
@@ -1113,11 +1124,13 @@ bool recallPath(Pixel s, out float3 way, out float far, out float3 face, out flo
         if (!(stands > 0.0)) { stands = 0.0; return true; }
         way = unpackNormal(v.x);
         far = f16tof32(v.z & 65535u);
-        came = unpack9(v.y) / old.exposure;
+        came = unpack9(v.y) / max(old.exposure, 1e-20);
+        float2 uv = (float2(q) + 0.5) / float2(gFull);
+        float3 from = (old.x * (uv.x * 2.0 - 1.0) + old.y * (1.0 - 2.0 * uv.y) + old.z) * z + moved;
+        if (abs(dot(from - s.p, s.n)) > 0.01 + 0.006 * c) { stands = 0.0; age = 0.0; continue; }
         if (far > 5000.0) return true; // the sky: as far from everywhere
         // From this place to where that way ended.
-        float2 uv = (float2(q) + 0.5) / float2(gFull);
-        float3 from = (old.x * (uv.x * 2.0 - 1.0) + old.y * (1.0 - 2.0 * uv.y) + old.z) * z + moved, to = from + way * far - s.p;
+        float3 to = from + way * far - s.p;
         face = endFace(world.Load(endAt(which, side)));
         float r2 = dot(to, to), ratio = bent(way, far, to, r2, face);
         if (!(ratio > 0.0) || (k != 1u && far < 4.0 * distance(from, s.p))) { stands = 0.0; age = 0.0; continue; }
@@ -1338,7 +1351,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // Skin spreads a single bright dot into a stain. Its light is smoothed
         // after this ("skin"); what it mirrors is only kept from standing out
         // of all that is mirrored around.
-        if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / gCam.exposure);
+        if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / max(gCam.exposure, 1e-20));
         // The rays did not meet what only the title's measure knows of: grass
         // on their way, hair and folds, the small holes of rough things. Else
         // they know better, and what is rough mirrors by as much less as it has
