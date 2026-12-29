@@ -1281,9 +1281,81 @@ came from, and a cache of light by place.
   lamp and from all around, comes through by the profile of Christensen and Burley (2015) with the lengths Jensen and others measured (2001): red goes farthest, 3 mm leave
   30, 6 and 0.4 hundredths. The sun is left to the engine where it calls the skin thin itself. Hair is told by the engine's kind of material (6), with the way its
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
-  through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
-  the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
-  are in no structure for rays: the engine's measure of narrow places still counts on people for that reason.
+  through it when they stand behind (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
+  the way (Zinke and others 2008). How much hair that is, the picture itself says for the first 4 cm of a way (`hairSeen`): six looks, each for a longer piece than the one before, and a piece
+  counts where another pixel shows hair less than 3 cm before it. From there on it is the closed shell of hair that the rays' scene has around heads, which said it for the whole way before. That
+  shell is simpler than the hair that is drawn, and it seems to be some millimetres smaller: the strands of a whole outline had nothing behind them, and a pale, soft band 1 cm wide lay inside the
+  hair's edge before everything brighter than the hair. For each pixel four ways are looked at, and the one that goes is chosen by what is left on it (`HAIR_WAYS`).
+  `set path_order 8192` goes by the shell alone. The engine's colour of hair is that of a whole head of it, and one hair is much clearer, for light goes through many before it comes back
+  (Chiang and others 2016): by the head's own colour black hair let hardly anything through. Now each hair on the way takes what its own colour takes (`hairOwn`), and 400 of them stand on a metre (`HAIR_DENSE`),
+  which is no count of the engine's hair but what fits. What people's hair mirrors of the light from all around goes by its colour as well (`hairWhite`), for what one hair mirrors falls on others: dark ones swallow
+  it, light ones send it on, and dark hair had a grey veil without that. All of it was held against made-up heads of 28800 strands, whose light was followed from hair to hair as often as it goes, at 2.5 m from
+  behind. The white of black hair in the evening had 2.1 times what it should and has 1.0, that of brown hair 1.7 and 1.05; the light in their colour 0.62 and 0.91 (black), 0.79 and 0.92 (brown), by a lamp at
+  night 0.46 and 0.77, 0.59 and 0.72. All together black hair had 1.24 of the exact light in the evening, 1.18 in a room and 0.74 at night, and has 0.95, 0.84 and 0.84. Brown hair had 1.0, 0.87 and 0.68, and has
+  0.95, 0.79 and 0.76: in a room its veil made up for what was missing, and it is a little darker now. More comes through, but now and then, so what it may bring has a bound (`HAIR_MOST`): one frame has at most
+  1.2 times the noise it had (black hair at night 1.5, hair before a window seen from the side 1.8; dark hair in a room from behind has half to two thirds). The outline still has 0.45 to 0.9 of its light: what goes
+  on to the side between a few loose strands is in no part of this. The sun on hair stays the engine's, which has bands of its own. The strands themselves
+  are in no structure for rays, but the colour that the engine gives hair is that of many strands and has the shade between them in it already (Chiang and others 2016). So the engine's
+  measure of narrow places takes no light off hair: hair in shade had 0.75 to 0.85 of what the reference says while it did (which has no strands either). It only says how the light lies between the strands of
+  some centimetres (`skin`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`FOLD_DEEP`). On skin and clothes it takes
+  nothing off either (the next point but one). What people mirror has it only where it is that deep, in nostrils and ears and under hair: faces and throats
+  showed 0.74 to 0.79 of what the reference says, and what stands beside them 0.93 to 0.97.
+- **The relief of skin in the light from around** (`leansAt`, `settle`, `skin`). No way is kept on people from frame to frame, so `skin` evens what a few ways found over up to 1.5 cm, by 17
+  looks that hardly mind which way each of them faces. The relief of groups of pores, lines and cloth went with it: a tenth to a third was left of what this light makes of slopes of 0.1 to 0.3, and in the shade there
+  is no other light. Skin was wax there. The sun and the lamps are not evened, so on a sunlit cheek it hardly showed. Now each place says beside its light by which side more of it comes, as one vector
+  across its normal (`leansAt`; it lies where all else keeps its way), that is evened by the same looks, and each pixel gets more or less by how far its own fine normal leans off the mean of theirs. These are the
+  first two terms of the light around (Ramamoorthi and Hanrahan 2001), and over the looks the second is 0 on the mean, so no light comes or goes.
+  Ray Reconstruction is told of the same vector for each tile (`raised`): it was told that the light on people comes along each pixel's own normal, and so of hardly any relief.
+  In the lab, beside the exact light on the cheek of a made-up head and finer than 2 pixels: 0.43 of the relief before and 0.83 now in a low sun, 0.28 and 0.45 at noon, 0.53 and 1.00 in a room with a window.
+  It goes with the exact one better too (0.65 to 0.78, 0.39 to 0.52, 0.83 to 0.96), so it is no noise; the light as a whole is the same to 0.3 %, and one frame by itself has 2 to 9 % more noise.
+  Shadows that the folds throw on each other are in the exact light and not in this. A pore by itself is smaller than a pixel of 1280x720 at 1 m (0.9 mm) and is the engine's colour and normal map alone.
+- **What touches people throws its shade on them** (`isClose`, `intoThem`, `fromThem`, `skin`). The ways of light on skin and clothes had their start 3 cm off, for the rays' body may lie up to a centimetre beside the one
+  that is drawn. A chin was not in the way of the throat's light then, nor a collar in the neck's, and the engine's measure of narrow places stood in for them (at 0.55 of its strength), too much here and too
+  little there. Now they start some millimetres off, and the first 5 cm are looked for in the picture's own depth as well, by twelve looks: lips, lids, the seam of a collar, a lock of hair. What is met there sends the light
+  that the last picture shows. A lock of hair counts as 1 cm thick, from whichever side it is seen (`LOCK_THICK`).
+  The measure takes nothing off any more. It only says how the light lies among the pixels that `skin` evens, by its power 0.8 (`FOLDS`), and that less and less the more hair lies near (`hairNear`: eight looks within
+  5 cm; none of it where a quarter of what is around is hair). To the measure a strand is a wall of any thickness and a throat behind a lock a deep slit; the ways have met that lock already, and with both a throat beside
+  hanging hair was near black in patches. Nor does a pixel get less than half of the mean of those around by it (`FOLD_BOUND`). And skin takes no light from the hair beside it, whose own light knows no strands.
+  In the lab, on a made-up head with a curtain of strands that hangs 5 to 30 or 2 to 10 mm off the throat, beside exact light that is followed through all strands: the throat's edge by the hair had 0.77 and 0.86 of it and has
+  1.16 and 0.89, as evenly as before or twice as evenly; places that the measure calls deep had 0.54 and have 1.30 and 0.87; folds of cloth had 1.34 and have 1.03. One frame by itself has a sixth more noise on the throat and
+  half as much again right beside the hair, where fewer looks are left to even it.
+- **Sunlit skin glows on the shade beside it** (`intoThem`, `fromThem`, `SKIN_WIDE`). In low sun the lip below a nose and the chin below a lip have a third to two fifths of their red light
+  from sunlit skin a centimetre off. Ours showed little of it. The light was found where the ways met that skin, but of the ways that should have, 60 % went past: they come in at a flat slant and are below a lip for
+  some 5 mm, and six looks lay 7 to 9 mm apart there. Those ways had the sky instead, so there was too little red and too much blue. There are twelve looks now, and each says as well whether the way goes through
+  the face that the picture has there beside it, though neither look lies below that. 15 % of them still go past. (Hair is asked by every other look: how thick a lock counts was measured with six.)
+  `skin` took the next part: over 3 cm the glow was spread thin. It evens over 1.5 cm (`SKIN_WIDE`), at most 12 pixels as before, and one frame has less noise by it, for more of the looks meet the same surface.
+  Nor is sunlit skin taken for a lamp's work any more where it is more than 8 times as bright as is usual in the picture (`SPOT_SHOWN`), as in a dark street: what the sun can give there by the engine's own shadow
+  is taken off before that is asked.
+  In the lab, on the made-up head in low sun, red, green and blue as they were, as they are, and exactly: under the nose, a whole person in the picture, .105 .088 .105, .123 .094 .104, .164 .098 .087; from nearer
+  .119 .097 .114, .132 .099 .109, .153 .097 .092; the socket of the eye .229 .154 .154, .250 .161 .153, .398 .214 .158. So a third of the red that was missing
+  is there; of the blue that is too much only a little is gone. Under the lower lip nothing is won (red .120, .113, .143): more ways find the lip's shaded side as well, and the layout
+  takes the rest. From near, what is still missing is by half in ways that find the skin too seldom, by a third in how `skin` lays the light out by the engine's measure (that
+  knows of a fold that there is less light in it, not that its sunlit side glows on the other), and by a seventh in the bound on single finds. One frame has 0.19 of noise on skin where a whole person is in the picture
+  (0.22 before), and from nearer the same as before (0.18).
+- **People throw their shade by lamplight** (`pastThem`, `intoThem`, `look`, `apartFrom`). No nose, no chin, no lip and no lock of hair threw any: by a street lamp a face was flat. Our rays to the lamps begin a finger's
+  breadth before somebody, 8 mm off the skin and 6 mm more towards the eye, for the body that they meet is coarse, and in the hard edge of a shadow its facets would show. Of what stops the light under a nose three quarters lie nearer than 2 cm and
+  the rest within 5 cm, and the rays began beyond most of that. And the hair around a head is in a structure that rays to lamps do not ask, as the engine's own do not. The lip under a nose had four to
+  seven times what the lamp gives there, an ear under hair seven times all its light.
+  The rays begin where they did, but the picture's own depth is asked before them, for the first 10 cm of the way to the lamp (`SHADE_REACH`), by the twelve looks that the ways of light around have. Those only count what a way goes into
+  from its front, for they need the light of that side; with that rule the lip still had 2.4 times the lamp's light, because a way to a lamp goes into a nose from below and from behind. A shade may come from any side, so that rule is left out
+  here, and what shows counts as 2 cm thick. Hair is no wall but takes as much as it is thick, a lock 1 cm, and from 5 cm on the shell of hair around the head says how much there is on the way (`hairOn`). Hair itself is asked
+  as for the light that comes through it from behind (`hairSeen`). Where the picture says that it is dark no ray goes. Each look goes to another spot on the lamp, so the edge is as soft as the
+  lamp is large, and a frame has about as much noise in it as exact light has with one ray to the lamp. The reference (`truth.hlsl`) goes by the same rule.
+  A tile of 8 x 8 pixels knows from the last frames how much is seen of each lamp. Shades finer than a tile made it know less of the wall behind somebody too, and around their outline that got half as much noise again. So where a tile
+  has both, only what is nobody tells, and people ask for each lamp that they choose (`apartFrom`).
+  Where one of them is in the shade of a lamp that the wall is sure of, all of them in the tile go by their own rays alone (`shadedOf`).
+  In the lab, on the made-up head by two lamps, all light as it was and as it is, by the exact light (1: right):
+
+  | | near, lamp to the right | near, lamp left and high | whole person, lamp to the right | whole person, lamp before them and high |
+  |---|---|---|---|---|
+  | under the nose | 2.60 → 0.94 | 1.51 → 0.91 | 2.61 → 0.96 | 4.10 → 1.05 |
+  | under the lower lip | 1.32 → 1.00 | 1.82 → 1.01 | 1.27 → 1.00 | 1.76 → 1.10 |
+  | under the chin | 1.01 → 1.01 | 1.13 → 1.00 | 0.99 → 0.98 | 1.05 → 0.97 |
+  | throat | 2.90 → 1.05 | 1.46 → 0.99 | 1.23 → 1.01 | 1.56 → 1.04 |
+  | ear under or beside hair | 6.53 → 1.15 | 1.03 → 1.02 | 7.24 → 1.22 | 1.55 → 1.14 |
+  | cheek | 1.02 → 1.00 | 1.02 → 1.00 | 1.03 → 1.01 | 1.04 → 0.99 |
+  | hair | 1.68 → 1.28 | 1.50 → 1.19 | 1.51 → 1.29 | 1.40 → 1.19 |
+  | cloth | | | 1.01 → 1.00 | 1.01 → 1.01 |
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
@@ -1737,12 +1809,12 @@ came from, and a cache of light by place.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_cover`, `path_haze`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror.
-  `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same. The marks of the
+  `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same with all but 8192. The marks of the
   card's clock say in one start which of them is the fastest.
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
-  `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
+  `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it takes none off (`skin`). `docs/scenes/light14.txt` shows all of it in some eleven minutes.
   `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.
-  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people alone, for by it a wet door frame
+  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places is not used, for by it a wet door frame
   was near black beside a handrail.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
@@ -1840,6 +1912,8 @@ What it shares with the normal way it can't show a fault of. That is:
   first stretch of what is mirrored (`hazed`).
 - **What mirrors take from the last picture** (`shownThen`; for the light only what lies within a few centimetres, the other side of a corner or a fold), which has the reference's own light in it by then. `set mirrors_ask_picture off` leaves it out of
   both.
+- **What touches people**: on skin and clothes where ways of light start (`closeStart`), and what the picture's depth shows within 5 cm of them, with the last picture's light
+  (`intoThem`, `fromThem`). So 1 of the reference says nothing about these; the made-up head of the lab does, whose light is worked out with every strand of hair.
 - **How light, mirror and layers are put together**: the title's shading, with the share of light its table gives a mirror (`whole`, within 0.03 of it), which layer
   each of its two mirrors is of (`secondLayer`), light through thin things by its thickness, and the ground under low plants. The sun on the pixel itself and its gleam there are the title's.
 - **Glass, water and haze** before the picture stay the normal way's light altogether. So plants, hair, windows, water and fog are not what to judge by it.
