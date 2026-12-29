@@ -391,4 +391,91 @@ mod tests {
             assert!(if leg(n as u32) { *light < 0.07 } else { *light > 0.8 && *light < 1.05 }, "at {n}: {light}");
         }
     }
+
+    // LAB: a street goes by, stops, and stands, with a post before it, a kerb, and a tile that misses its lamp for six frames.
+    #[test]
+    fn lab_street() {
+        let Some(gpu) = Gpu::get() else { return };
+        const SIZE: [u32; 2] = [128, 72];
+        let (device, whole) = (&gpu.device, SIZE.map(|n| 2 * n));
+        let (w, h) = (whole[0] as usize, whole[1] as usize);
+        let common = D3D12_BARRIER_LAYOUT_COMMON;
+        let new = |size, format| texture(device, size, format, common).map_err(|e| e.why()).expect("a texture");
+        let (sparks, vectors, made) = (new(SIZE, DXGI_FORMAT_R32G32_UINT), new(SIZE, DXGI_FORMAT_R32G32_FLOAT), new(whole, DXGI_FORMAT_R16G16B16A16_FLOAT));
+        let given = new(SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        let ours = Ours::new(device, whole).map_err(|e| e.why()).expect("textures");
+        let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, 1 << 20, D3D12_RESOURCE_FLAG_NONE);
+        let all = |t: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION { pResource: std::mem::ManuallyDrop::new(Some(t.clone())), Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, ..Default::default() };
+        let rows = |format, size: [u32; 2], each: u32| D3D12_TEXTURE_COPY_LOCATION {
+            pResource: std::mem::ManuallyDrop::new(Some(buffer.clone())),
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT { Offset: 0, Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: size[0], Height: size[1], Depth: 1, RowPitch: each * size[0] } } },
+        };
+        let fill = |t: &ID3D12Resource, format, size: [u32; 2], words: Vec<u32>| {
+            gpu.write_buffer(&buffer, 0, unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), 4 * words.len()) });
+            gpu.run(|l| unsafe { l.CopyTextureRegion(&all(t), 0, 0, 0, &rows(format, size, 4 * words.len() as u32 / (size[0] * size[1])), None) });
+        };
+        let to_half = |v: f32| -> u32 { let v = v.max(6.2e-5); let e = v.log2().floor() as i32; let m = ((v / 2f32.powi(e) - 1.0) * 1024.0).round() as u32; ((e + 15) as u32) << 10 | m.min(1023) };
+        let texel = |v: f32| { let x = to_half(v); [x | x << 16, x | 0x3c00_0000] };
+        let hash = |x: i32, y: i32, k: u32| { let mut v = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ k; v ^= v >> 16; v = v.wrapping_mul(0x7feb_352d); v ^= v >> 15; v = v.wrapping_mul(0x846c_a68b); ((v ^ v >> 16) >> 8) as f32 / 16_777_216.0 };
+        let stone = |x: f32, y: f32| if hash((x * 1.5).floor() as i32, (y * 1.5).floor() as i32, 1) < 0.03 { 22.0 } else { 0.3505f32 };
+        let paint = |x: f32, y: f32| 0.5 + hash((x * 1.05).floor() as i32, (y * 1.05).floor() as i32, 2);
+        let halton = |mut i: u32, b: u32| { let (mut r, mut q) = (0.0f32, 1.0 / b as f32); while i > 0 { r += q * (i % b) as f32; i /= b; q /= b as f32; } r - 0.5 };
+        // 0 ground, 1 the post, 2 the kerb
+        let what = |x: f32, y: f32| if (120.0..128.0).contains(&x) && y < 100.0 { 1 } else if y >= 120.0 { 2 } else { 0 };
+        let square = |x: f32, y: f32| (64.0..80.0).contains(&x) && (64.0..80.0).contains(&y);
+        let pass = Pass::new(device).unwrap();
+        for way in [[1.3f32, 0.4], [4.3, 1.7], [0.3, 0.7]] {
+            let (mut eye, mut follows) = ([1000.0f32, 1000.0], 1.0f32);
+            let mut last: Vec<f32> = Vec::new();
+            for t in 0..200u32 {
+                let moves = if t < 100 { way } else { [0.0; 2] };
+                eye = [eye[0] + moves[0], eye[1] + moves[1]];
+                let misses = (80..86).contains(&t) || (150..156).contains(&t);
+                follows += 0.1 * (if misses { 0.1 } else { 1.0 } - follows);
+                let shift = [halton(t % 32 + 1, 2), halton(t % 32 + 1, 3)];
+                let (mut s, mut g, mut v) = (Vec::new(), Vec::new(), Vec::new());
+                for y in 0..SIZE[1] { for x in 0..SIZE[0] {
+                    let (px, py) = ((x as f32 + 0.5 - shift[0]) * 2.0, (y as f32 + 0.5 - shift[1]) * 2.0);
+                    let is = what(px, py);
+                    let lamp = if misses && square(x as f32 * 2.0 + 1.0, y as f32 * 2.0 + 1.0) { 0.1 } else { 1.0 };
+                    let light = match is { 1 => 0.02, 2 => 0.3, _ => paint(px + eye[0], py + eye[1]) * lamp };
+                    s.extend(if is == 0 { [pack9(stone(px + eye[0], py + eye[1])), pack9(0.95 * light)] } else { [0; 2] });
+                    g.extend(texel(light));
+                    // (Where it was: the ground there in the last frame, in pixels of the smaller picture.)
+                    v.extend(if is == 1 { [0u32; 2] } else { [(moves[0] / 2.0).to_bits(), (moves[1] / 2.0).to_bits()] });
+                } }
+                fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, s); fill(&given, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, g); fill(&vectors, DXGI_FORMAT_R32G32_FLOAT, SIZE, v);
+                let mut m = Vec::new();
+                let mut truth = vec![0.0f32; w * h];
+                for y in 0..h { for x in 0..w {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let its = paint(px + eye[0], py + eye[1]);
+                    m.extend(texel(match what(px, py) { 1 => 0.02, 2 => 0.3, _ => 0.6 * its * if square(px, py) { follows } else { 1.0 } }));
+                    truth[y * w + x] = its;
+                } }
+                fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, m);
+                gpu.run(|l| {
+                    let grain = uav_turn(sparks.as_raw(), true);
+                    turn(l, std::slice::from_ref(&grain));
+                    let view = View { size: SIZE, scale: [1.0; 2], shift, phases: 32, reset: false, whole: true };
+                    unsafe { pass.record(device, l, &sparks, [&vectors, &given], &made, &ours, &view, t + 5 + if way[0] == 4.3 { 1000 } else if way[0] == 0.3 { 2000 } else { 0 }) };
+                    turn(l, &[grain.back()]);
+                });
+                gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
+                let raw = gpu.read_buffer(&buffer, 0, 8 * (w * h) as u64);
+                let light: Vec<f32> = raw.chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect();
+                if [1, 5, 20, 60, 79, 82, 85, 90, 99, 101, 110, 130, 149, 152, 155, 160, 199].contains(&t) {
+                    let mean = |v: &[f32], x: std::ops::Range<usize>, y: std::ops::Range<usize>| { let n = (x.len() * y.len()) as f32; y.flat_map(|y| x.clone().map(move |x| y * w + x)).map(|i| v[i]).sum::<f32>() / n };
+                    let (a, b) = (mean(&light, 140..244, 10..110), mean(&truth, 140..244, 10..110));
+                    let share = |of: &dyn Fn(f32) -> bool| (10..110).flat_map(|y| (140..244).map(move |x| y * w + x)).filter(|&i| of(light[i] / truth[i] / (a / b))).count() as f32 / 104.0;
+                    let steps = if last.is_empty() { 0.0 } else { ((10..110).flat_map(|y| (140..244).map(move |x| y * w + x)).map(|i| (light[i] - last[i]).powi(2)).sum::<f32>() / 10400.0).sqrt() / a };
+                    let ring = (mean(&light, 48..64, 64..80) + mean(&light, 80..96, 64..80) + mean(&light, 64..80, 48..64) + mean(&light, 64..80, 80..96)) / 4.0;
+                    println!("STREET {:?} frame {t}: light {:.3}, below a quarter {:.2}, over four {:.2}, single steps {:.3}, the tile {:.2}, the post {:.4} edge {:.4}, beside it {:.2}, kerb {:.3}", way, a / b, share(&|v| v < 0.25), share(&|v| v > 4.0), steps,
+                        mean(&light, 64..80, 64..80) / ring, mean(&light, 122..126, 10..90), mean(&light, 127..128, 10..90).max(mean(&light, 120..121, 10..90)), mean(&light, 128..130, 10..90) / a, mean(&light, 10..240, 121..140));
+                }
+                last = light;
+            }
+        }
+    }
 }
