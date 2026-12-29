@@ -59,7 +59,9 @@ float raised(int2 q, int2 size)
         // By the mean of what they get, not what their mean would: where a lamp
         // shines along a wall half of its plaster gets nothing at all.
         sunny += max(dot(m, l), 0.0); ours += max(dot(m, lamps), 0.0) + max(dot(m, rest), 0.0); many += 1.0;
-        sun += float(RAISE.Load(RAISE_SUN + i * 4u) & 1u);
+        // (255 is all of it, and what the edge of a shadow or a thin cloud lets through is told by its root.)
+        float had = float(RAISE.Load(RAISE_SUN + i * 4u) & 255u) / 255.0;
+        sun += had * had;
         light += dot(raiseHalf3(RAISE.Load2(RAISE_LIGHT + i * 8u)), float3(0.2126, 0.7152, 0.0722));
     }
     if (many < 6.0) return 1.0;
