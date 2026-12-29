@@ -419,8 +419,8 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // how much that stands, and when that was.
 #define OFF_REST (OFF_SPARKS + PIXELS * 8u)
 #define REST_SIZE 32u
-#define REST_BRIGHT 4e6 // one find of it is no brighter, against the picture's usual ("restTold"),
-#define REST_FINE 32.0  // and is counted in such parts
+#define REST_BRIGHT (TRIES(512u) ? 65536.0 : 4e6) // one find of it is no brighter, against the picture's usual ("restTold"),
+#define REST_FINE (TRIES(512u) ? 256.0 : 32.0)  // and is counted in such parts
 #define OFF_END (OFF_REST + FLUX_TILES * 2u * REST_SIZE)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }

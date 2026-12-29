@@ -1,9 +1,8 @@
-cars100 | name=new samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200; name=old samples=67108865 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200
-cars400 | name=new samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200; name=old samples=67108865 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200
-neon | name=dull5 rough=.5 film=1 grain=.3 samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200; name=dull65 rough=.65 film=1 grain=.3 samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200
-neon | name=back samples=1 grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0 limit=1200
-neon | name=backown samples=268435457 grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0 limit=1200
-neon | name=backfast samples=1 grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0 limit=1200
-neon | name=backfastown samples=268435457 grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0 limit=1200
-neon | name=fore samples=1 grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0 limit=1200
-neon | name=foreown samples=268435457 grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0 limit=1200
+room | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+evening | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+slit | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+street | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+night | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+avenue | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+neon | name=film film=1 rough=.65 grain=.3 samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500; name=film55 film=1 rough=.65 grain=.3 samples=536870913 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
+bathlamp | name=now samples=1 w=320 h=180 warm=80 frames=60 jitter=1 truth=600 limit=1500
