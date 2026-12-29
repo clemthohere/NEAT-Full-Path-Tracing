@@ -630,7 +630,8 @@ mod tests {
         let at = |x: usize, y: usize| light[y * 128 + x];
         let sum: f32 = light.iter().sum();
         assert!((sum - 4.0).abs() < 0.1, "{sum}");
-        assert!((0..pixels).all(|n| light[n] == 0.0 || ((38..44).contains(&(n % 128)) && (5..21).contains(&(n / 128)))), "beside the streak");
+        // (What a drop hides at the least may take the last digit of a half.)
+        assert!((0..pixels).all(|n| light[n].abs() < 1e-3 || ((38..44).contains(&(n % 128)) && (5..21).contains(&(n / 128)))), "beside the streak");
         // From the first dot to the second it is one line.
         let line: Vec<f32> = (10..16).map(|y| at(40, y)).collect();
         assert!(line.iter().all(|&l| l > 0.1 && l < 0.4), "{line:?}");
@@ -650,7 +651,8 @@ mod tests {
         assert!(light.iter().all(|&l| l > 0.5 && l < 1.5), "{light:?}");
     }
 
-    /// On the card: from a car that drives, and in one that goes backwards, a drop's way is that of its streak, whatever the wind.
+    /// On the card: from a car that drives, and in one that goes backwards, a drop's way is that of its streak, whatever the wind. One before a lamp is
+    /// bounded, and its streak is smooth.
     #[test]
     fn a_streak_lies_as_the_drop_falls_through_the_world() {
         let Some(gpu) = Gpu::get() else { return };
@@ -659,7 +661,7 @@ mod tests {
         let (device, whole) = (&gpu.device, SIZE.map(|n| 2 * n));
         let count = (SIZE[0] * SIZE[1]) as usize;
         let new = |size, format| texture(device, size, format, D3D12_BARRIER_LAYOUT_COMMON).map_err(|e| e.why()).expect("a texture");
-        let (scene, picture) = (new(SIZE, DXGI_FORMAT_R16G16_FLOAT), new(SIZE, PICTURE));
+        let (scene, picture, made) = (new(SIZE, DXGI_FORMAT_R16G16_FLOAT), new(SIZE, PICTURE), new(whole, PICTURE));
         let ours = Ours::new(device, SIZE, D3D12_BARRIER_LAYOUT_COMMON).map_err(|e| e.why()).expect("textures");
         let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, 1 << 21, D3D12_RESOURCE_FLAG_NONE);
         let all = |t: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
@@ -765,6 +767,37 @@ mod tests {
                 assert!(much > 0.0 && (true_ < 3.0 || off < 2.0 && (long / true_ - 1.0).abs() < 0.05), "{step} {wind:?}, tile {n}: {x} {y} for {way:?}");
             }
             assert!(read(&ours.fallen, SIZE)[..8].iter().all(|p| p[0] > 0.0), "a drop that fills its tile is one too");
+            assert!((found[3] - 1.0).abs() < 0.02, "how light it is: {found:?}");
+        }
+        // One before a lamp is no more than so many times as light as the picture, whose light it was seen to have.
+        let lone = 64 * 256 + 128;
+        let lamp = |n: usize| grey(if n == lone { 30000.0 } else { 1.0 });
+        fill(&picture, PICTURE, SIZE, (0..count).flat_map(lamp).collect());
+        fill(&ours.left, DXGI_FORMAT_R32G32_UINT, SIZE, (0..count).flat_map(|n| if n == lone { [0x5000, 0.25f32.to_bits()] } else { [0; 2] }).collect());
+        gpu.run(|l| {
+            let turned = uav_turn(ours.left.as_raw(), true);
+            turn(l, std::slice::from_ref(&turned));
+            let views = [None, Some((&scene, DXGI_FORMAT_R16G16_FLOAT)), Some((&picture, PICTURE)), Some((&ours.before, PICTURE))];
+            // SAFETY: an open list, live textures of this size.
+            unsafe { passes.apart(device, l, views, &ours, &words(SIZE, whole, [1.0, 1.0], 2 | 4, None)) };
+            turn(l, &[turned.back()]);
+        });
+        let light = read(&ours.fallen, SIZE)[lone][0];
+        assert!(light > 100.0 && light < 3000.0, "{light}");
+        // And drawn out it is one smooth streak: from its middle on each row has less than the one before, no string of beads.
+        fill(&ours.fallen, PICTURE, SIZE, (0..count).flat_map(|n| if n == lone { grey(100.0) } else { [0; 2] }).collect());
+        for (right, down) in [(0.0f32, 48.0f32), (8.0, 47.0), (22.0, 42.0)] {
+            let tile = |n: u32| if n.is_multiple_of(TILES) { [f16(right) | f16(down) << 16, 0x3c00] } else { [0; 2] };
+            fill(&ours.tiles, PICTURE, [tiles[0] * TILES, tiles[1]], (0..tiles[1]).flat_map(|_| (0..tiles[0] * TILES).flat_map(tile)).collect());
+            fill(&made, PICTURE, whole, vec![0; 2 * 4 * count]);
+            // SAFETY: an open list, live textures of these sizes.
+            gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0, None)) });
+            assert_eq!(gpu.complaints(), Vec::<String>::new());
+            let light = read(&made, whole);
+            let rows: Vec<f32> = light.chunks_exact(512).map(|row| row.iter().map(|p| p[0]).sum()).collect();
+            assert!((129..160).all(|y| rows[y + 1] <= rows[y] * 1.03), "{right} {down}: {:?}", &rows[129..160]);
+            let sum: f32 = rows.iter().sum();
+            assert!((sum - 400.0).abs() < 12.0 && rows[129 + 12] > 0.5 * rows[129], "{right} {down}: {sum}, {:?}", &rows[129..160]);
         }
     }
 

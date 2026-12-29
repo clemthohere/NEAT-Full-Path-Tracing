@@ -30,7 +30,8 @@ RWTexture2D<float4> dry : register(u2);
 RWTexture2D<float4> fallen : register(u3);
 // Of each 8 x 8 pixels, side by side: how far the drops there fall, in pixels, and how much of them there is; and two of what they say of the wind (`Says`).
 RWTexture2D<float4> tiles : register(u4);
-// How far the wind blows a drop from one picture to the next, in metres of the world's first two directions, and how far one falls in the middle.
+// How far the wind blows a drop from one picture to the next, in metres of the world's first two directions, how far one falls in the middle, and how light the
+// picture is.
 RWTexture2D<float4> wind : register(u5);
 
 groupshared float4 gsSince[64];
@@ -41,7 +42,7 @@ groupshared float4 gsSays[2][64];
 struct Says
 {
     float2 way;    // of its streak in this picture, in pixels
-    float4 of[2];  // the wind's two equations with one unknown less each: how much it counts, twice the left side, how far it fell | the right side
+    float4 of[2];  // the wind's two equations with one unknown less each: how much it counts, twice the left side, how far it fell | the right side, and nothing
 };
 
 // The title draws a streak along the way the drop takes through the world, wherever the camera goes: from here to where it was. Its motion is that way as well, but
@@ -100,6 +101,17 @@ Says said(uint2 pixel, float depth, float2 moved)
     return says;
 }
 
+// A drop before a lamp may be hundreds of times as light as white, and where it is thin the drawing has it as one such pixel in twenty. Drawn out over a streak that was
+// still white to its very ends, and showed the pixels it was made of as steps. So none is lighter than so many times what the picture is, by its pixels' roots, for which
+// a few lamps in the night do not count much: that is 10 to 40 times white in a street at night, and by day so much that it changes nothing.
+#define BRIGHT 1500.0
+
+float3 bounded(float3 light, float usual)
+{
+    float most = BRIGHT * usual, few = 0.25 * most, is = max(light.r, max(light.g, light.b));
+    return usual > 0.0 && is > few ? light * ((most - (most - few) * exp((few - is) / (most - few))) / is) : light;
+}
+
 [numthreads(8, 8, 1)]
 void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
@@ -154,6 +166,7 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
             fall.rgb = max(now.rgb - was.rgb * (1.0 - fall.a), 0.0);
             if (!all(fall < 65000.0))
                 fall = 0.0;
+            fall.rgb = bounded(fall.rgb, wind[uint2(0, 0)].w);
             fall.a = max(fall.a, 1e-4);
             now = was;
             float much = fall.a + dot(fall.rgb, (float3)1.0) / (dot(abs(was.rgb), (float3)1.0) + 1e-6);
@@ -167,6 +180,11 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
         }
         else
             motion = falls;
+    }
+    [branch] if (there)
+    {
+        float light = dot(now.rgb, float3(0.2126, 0.7152, 0.0722));
+        gsSays[1][lane].zw = float2(light > 0.0 && light < 65000.0 ? sqrt(light) : 0.0, 1.0) / 64.0;
     }
     [branch] if (inside)
     {
@@ -200,7 +218,7 @@ RWTexture2D<float4> wind : register(u5);
 groupshared float4 gsFirst[64];
 groupshared float4 gsSecond[64];
 
-// The wind that fits what all the drops of the picture say, for the next one. Where few say something it stays much as it was.
+// The wind that fits what all the drops of the picture say, for the next one, and how light this one is. Where few say something the wind stays much as it was.
 [numthreads(64, 1, 1)]
 void drops_wind(uint lane : SV_GroupIndex)
 {
@@ -224,12 +242,13 @@ void drops_wind(uint lane : SV_GroupIndex)
             first += gsFirst[i];
             second += gsSecond[i];
         }
-        float3 old = wind[uint2(0, 0)].xyz;
+        float4 old = wind[uint2(0, 0)];
         const float held = 0.5;
         float xx = first.y + held, xy = first.z, yy = first.x - first.y + held;
         float2 right = second.xy + held * old.xy;
         float3 now = float3(float2(yy * right.x - xy * right.y, xx * right.y - xy * right.x) / (xx * yy - xy * xy), (first.w + held * old.z) / (first.x + held));
-        wind[uint2(0, 0)] = float4(all(abs(now) < 4.0) ? now : (float3)0.0, 0.0);
+        float root = second.z / max(second.w, 1e-6);
+        wind[uint2(0, 0)] = float4(all(abs(now) < 4.0) ? now : (float3)0.0, second.w > 0.0 ? root * root : old.w);
     }
 }
 #endif
@@ -246,7 +265,6 @@ RWTexture2D<float4> made : register(u0);
 #define OPEN 0.25  // so much of its way to either side
 #define LEAST 2.0  // pixels: dots lie that far apart in a steep line
 #define MOST 12.0  // and up to 15 in a thin one near by
-#define STEPS 8
 
 groupshared float3 gsTile[16];
 
@@ -278,13 +296,17 @@ void drops_fall(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint l
     if (!(way.z > 0.0))
         return;
     way.xy /= way.z;
+    // Two steps for a row, or for a column: then a dot is as light in one place of its streak as in the next. (With 17 steps for all, a lone one was a string of beads.)
     float along = length(way.xy);
-    float2 stride = (along > 1e-3 ? way.xy / along : float2(0.0, 1.0)) * (clamp(along * OPEN, LEAST, MOST) / float(STEPS));
+    float2 stride = along > 1e-3 ? way.xy / along : float2(0.0, 1.0);
+    stride *= 0.5 / max(abs(stride.x), abs(stride.y));
+    float reach = clamp(along * OPEN, LEAST, MOST) / length(stride) + 1.0;
     float4 sum = 0.0;
     float weights = 0.0;
-    [unroll] for (int n = -STEPS; n <= STEPS; ++n)
+    int steps = int(reach);
+    [loop] for (int n = -steps; n <= steps; ++n)
     {
-        float w = 1.0 - float(n * n) / float((STEPS + 1) * (STEPS + 1));
+        float w = 1.0 - float(n * n) / (reach * reach);
         sum += fallen.SampleLevel(even, (at + stride * float(n)) / float2(size), 0.0) * w;
         weights += w;
     }
