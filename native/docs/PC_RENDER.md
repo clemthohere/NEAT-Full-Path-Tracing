@@ -1482,8 +1482,8 @@ came from, and a cache of light by place.
   *What Ray Reconstruction loses comes back with it* (`KNOWN_FROM`, `LOST_MOST`, `given` of `sparks.hlsl`). Near red signals had 0.53 and 0.56 of the exact light in a wet road at night in the finished picture, and 0.91 and 0.97 in the mean of what the paths give over
   the frames (`p31d`). The step above loses nothing by itself: 0.99 to 1.07 of the light in four grounds of the lab, behind a denoiser that is a plain mean. So where at least half of what a pixel was given is worked out by formula (all of it from 0.85 on), there is no
   noise in it, and its mean over the frames is what the picture should have: what the denoiser made of it less than that joins the factor that brings the grain back, up to six times. `set path_order 2048` leaves it out,
-  to compare. The factor does not fade any more while the ground goes by (that would dim it): its dots run into streaks of the frame's own length. And ground that somebody stood before begins with
-  the mean of what the ground around has, or whoever walks through a light in the street would leave a dimmer trail. The smooth ground itself goes by how the stones of the tiles around lean
+  to compare. The factor does not fade any more while the ground goes by (that would dim it): its dots run into streaks of the frame's own length. And ground that somebody stood before begins
+  with what is missing there in that frame, or whoever walks through a light in the street would leave a dimmer trail. The smooth ground itself goes by how the stones of the tiles around lean
   over a second (`leanTold`, a half of 16 bits in `OFF_REST` that nobody used), and not by the 25 around each pixel in that frame alone. TO BE SEEN on the card, both: `p31f`.
   *What glows and stands on no list* (`restFirst` to `restTold` in `stages.hlsl`, `OFF_REST`, 64 bytes a tile). An avenue at night has a hundred lamps down the road, and wet asphalt mirrors each of them
   all over the ground before one, faintly, by the few facets that lean so far. A tile knows eight. The others were left to the mirror's own ways: one in two thousand meets such a lamp
