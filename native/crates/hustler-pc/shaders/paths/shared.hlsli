@@ -415,10 +415,12 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // light of both, 9 bits each and what they have in common; twice 0: nothing ("sparked", path.hlsl; read by rr_decode.hlsl).
 #define OFF_SPARKS (OFF_POOL + SPOTS * 16u)
 // What dull mirrors have of all that glows and stands on no list of a tile ("rest", stages.hlsl), for each tile of this frame and the last, 32 bytes: what the ways of its pixels
-// found of that in this frame, in 256ths of what the picture has on the mean, and how much of such light they mirror, in 1048576ths; then the light known by then, for
+// found of that in this frame, in parts of what the picture has on the mean ("REST_FINE"), and how much of such light they mirror, in 1048576ths; then the light known by then, for
 // how much that stands, and when that was.
 #define OFF_REST (OFF_SPARKS + PIXELS * 8u)
 #define REST_SIZE 32u
+#define REST_BRIGHT 4e6 // one find of it is no brighter, against the picture's usual ("restTold"),
+#define REST_FINE 32.0  // and is counted in such parts
 #define OFF_END (OFF_REST + FLUX_TILES * 2u * REST_SIZE)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
