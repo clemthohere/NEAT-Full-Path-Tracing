@@ -1359,7 +1359,7 @@ came from, and a cache of light by place.
   same mean, a ninth of the variance. The engine's lamps beside many signs shine as well, as they do for the engine's own bounced light.
   *Rough mirrors* send up to half of their ways there too (`Lobe`): wet asphalt at night shows the lamps of the street as wide bands of glitter. Its ways met a bulb
   once in thousands, and the bound on what one may bring took all but a tenth of that away. Most of what a wet road shows is known to the last picture alone, for the glass
-  of a street lamp or a headlight gives off nothing for our rays: such places are spots as well, eight times brighter than usual and more, but for mirrors only
+  of a street lamp or a headlight gives off nothing for our rays: such places are spots as well, 32 times brighter than usual and more, but for mirrors only
   (`SHOWN_ALONE`), or the light all around would be sent to lamps that it asks for anyway. Each hint keeps the 16 spots of both sorts that stand out the most in the mirror
   of its place, by how the pixels there mirror (below): a street lamp far down the road gives next to no light here, and yet its gleam is the brightest thing on the
   asphalt. In a list for both it was one of 490 and never came in. Each spot counts by how much of it stands in that mirror. Those the mirror's own ways find by
@@ -1484,6 +1484,12 @@ came from, and a cache of light by place.
   what is on no list of the pixel's own tile (`isCrowd`), and what the bound takes of a listed sign is let go, for `glints` has that light by formula: both would count twice. In the lab, an avenue of 82 lamps, signals, headlights and signs whose light in the ground is worked out for each
   pixel beside it: the middle of the road had 0.76 of it and has 0.99 to 1.02 now (0.91 to 1.09 in its parts, over three runs with other chances), with half of the lone dots. Under a film of water it had 0.78 and has 1.16
   to 1.21, as much as the ways alone bring there without any bound (1.18). TO BE SEEN on the card: `p12-shown-night-b`.
+  *Who has a place among the 4096 spots* (`spotSeen`). On a rainy night all of them were taken (`glowing=[495, 3601, ...]` in the log of `p31` and of every night before it), 3600 of them by glints of the wet
+  road and of drops that some mirror showed. A new spot took the place of the one of its four that nothing had met for the longest, so a signal far down the road, which a ray meets every tenth frame,
+  lost its own each time: no tile had it on its list, and its streak was a few lone dots, which Ray Reconstruction takes for noise. By the log the ways brought 0.96 of the light of a signal in the road, and
+  the finished picture had 0.52 of the left one and 0.64 of the right one, 0.43 of a street lamp and 0.33 of a car's headlights (`p31c`, 17's first build). Now the one makes room that counts for least, by
+  how bright it is and by how long nothing has met it, and one that is still met does so only for what is eight times as bright. What only the picture shows has to be 32 times as bright as usual to be
+  a spot at all, and not 8: up to 100 times as bright the bound takes nothing of it, and it needs no ways of its own.
   *Ground that comes into sight* had squares of 8 pixels, and was up to 1.45 times as bright as it is for seconds after the camera had gone backwards. A sign that crosses 20 m or 160 m is another spot
   from that frame on (`spotSize`), and both names stood on the tile's list for four seconds. What a tile finds under the old name is nothing, and `fluxLast`, which looks for what is known of a spot
   under the name it had before, put that nothing over what was known under the new one in every frame: the tile went by 13 to 24 ways where it had sent hundreds, and by what all tiles expect of such a sign
