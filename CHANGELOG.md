@@ -1,5 +1,7 @@
 # NEAT changelog
 
+> `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md).
+
 ## 0.17.4
 
 - **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses,

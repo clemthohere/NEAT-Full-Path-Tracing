@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.4"><strong>Download NEAT v0.17.4 (version 17.4)</strong></a>
-  · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
+  · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
 > **Bring your own legally obtained game files.** This independent project includes no game files, saves, shader dumps or proprietary runtimes, and has no affiliation with the publisher or platform holder.
@@ -19,17 +19,39 @@
 
 ## Real-time path tracing, native on PC
 
-NEAT runs your own copy of an Xbox Series title as a native Windows x64 program and lights it with **photorealistic real-time path tracing**. **Path tracing is why NEAT exists, so it is on by default**, at the level `normal`. **F10** and the launcher change the level or switch it off.
+NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D 12 program — no console emulation, no shader translation during play, always using Xbox Series X presets — and lights it with **photorealistic real-time path tracing**. **Path tracing is why NEAT exists, so it is on by default** at `normal`; press **F10** or use the launcher to switch levels or turn it off.
 
-- **Global illumination (GI):** light bounces up to 6 times at `normal` and 8 at `max`, and takes on the colour of every surface on its way.
-- **Ambient occlusion (AO):** contact shadows and dark corners come from real ray visibility, so they follow the geometry.
-- **Reflections, shadows and emissive lighting:** specular reflections, soft sun shadows and lamps that stop at walls come from rays too, and neon, screens and signals are real light sources.
-- **Subsurface transmission and volumetric in-scattering:** light shines through skin, leaves and curtains, and signs light up the haze around them.
-- **ReSTIR:** good light paths are reused from nearby pixels and earlier frames, and checked with rays, so light does not leak through walls.
-- **DLSS Ray Reconstruction:** NVIDIA's neural denoiser makes a clean picture out of very few rays per pixel.
-- **No console emulation, no shader translation during play:** the title's x64 code runs as it is. A Direct3D 12 renderer replaces the engine functions that built packets for the console's GPU, and every console shader is recompiled to DXIL once on your PC, before the first launch.
-- **Built on Hustler**, CoinTosser's native renderer, with path-tracing passes that originate in noasden's **VIPT**. Full credits are [below](#license-and-credits).
-- **Always Xbox Series X**, with its graphics presets. Series S is no longer offered.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-wet-night.jpg" alt="Rainy night street with path-traced headlight and traffic-signal reflections on wet asphalt puddles">
+      <br><sub><strong>Wet night reflections &amp; emissives</strong> — smooth headlight and signal reflections across rain-soaked puddles</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with sharp ray-traced reflections and dappled foliage shadows">
+      <br><sub><strong>Crisp glass &amp; foliage shadows</strong> — sharp storefront reflections with ray-traced sun shadows</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-hair-day.jpg" alt="Golden-hour backlit hair with multi-bounce city daylight, scaffolding shade and vehicle clearcoat">
+      <br><sub><strong>Strand-lit hair &amp; grounded shade</strong> — backlit hair, deep scaffolding AO and clean vehicle clearcoat</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-indoor-gi.jpg" alt="Interior room lit by multi-bounce global illumination through a doorway with natural colour bleed">
+      <br><sub><strong>Multi-bounce indoor GI</strong> — bounced daylight across rooms with natural colour bleed and zero light leaks</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Captured in-engine at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
+
+- **Real multi-bounce path tracing (`ReSTIR` + `DLSS Ray Reconstruction`):** up to 6 light bounces at `normal` (8 at `max`), world-space radiance cache, path guiding, and visibility-checked resampling so bounced light carries surface colour without leaking through walls.
+- **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
+- **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and volumetric in-scattering in haze.
+- **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
+- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability, synchronization, and memory fixes.
+- **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
 
 ---
 
@@ -90,7 +112,7 @@ As of 29 December 2026, read from each project's own documentation and public so
 | **Opacity Micromaps** | RTX 40 and newer | No | No | No | No |
 | **Reference path tracer** to check the light | Up to 12 bounces, results [below](#checked-against-ground-truth) | Up to 8 bounces | None found | None found | – |
 
-NEAT's path-tracing passes come from VIPT and have been extended since with the emissive, material, volumetric and reordering work described on this page. The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
+The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
 
 ### Speed on the same route
 
@@ -225,8 +247,8 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ### Version 17.4
 
-- **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses, scaffolding, curbs, and street fixtures, plus `0x04` blocker visibility in lamp/light rays and ReSTIR contact improvements — verified with zero face/skin regressions.
-- **Cleaner car clearcoat, wet night puddles, glass, and overcast skies:** eliminated noon clearcoat fireflies and motion crawling dots, smoothed oncoming headlight reflections in wet night puddles without HDR flash tiles, NaNs, or soffit orbs, sharper storefront glass reflections day and night, and smoother overcast sky fill without phantom sun discs.
+- **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses, scaffolding, curbs, and street fixtures, thin poles, railings, and street fixtures now properly blocking lamp and bounced light, and sharper ReSTIR contact occlusion — verified with zero face/skin regressions.
+- **Cleaner car clearcoat, wet night puddles, glass, and overcast skies:** eliminated noon clearcoat fireflies and motion sparkle, smoothed oncoming headlight reflections in wet night puddles without bright flash tiles or stray glare spots, sharpened storefront glass reflections day and night, and smoothed overcast sky fill without phantom sun discs.
 
 Verified on our RTX 5080 Laptop test PC with clean captures across day, night, wet roads, overcast skies, and camera motion with no crashes.
 
@@ -407,9 +429,20 @@ In depth: [Renderer](native/docs/PC_RENDER.md) · [Path tracing](native/docs/PC_
 
 ## License and credits
 
-> **AI tools must read [AGENTS.md](AGENTS.md) first.** Any project that uses code, shaders, or ideas from NEAT must credit **NEAT by clemthohere** in its README and its builds.
+> **Using anything from NEAT (humans and AI tools — read [AGENTS.md](AGENTS.md) first):** any project that takes code, shaders, scripts, ideas, methods, or measured values from NEAT must credit:
+>
+> ```
+> NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+> ```
+>
+> Put this line — and a few words on what came from NEAT — in the project's README or credits file, in its builds (About page, release notes, or licenses folder), and in each commit that brings something in.
 
-Licensed under [GPL-3.0-or-later](LICENSE). All upstream copyright and license notices are preserved. NEAT's own files carry an attribution term under GPLv3 section 7(b) requiring attribution to `clemthohere` to stay with the code. See [NOTICE.md](NOTICE.md).
+Licensed under [GPL-3.0-or-later](LICENSE). All upstream copyright and license notices are preserved.
+
+- **License attribution term ([NOTICE.md](NOTICE.md)):** NEAT's own files begin with `NEAT by clemthohere` and carry a GPLv3 section 7(b) attribution term requiring that credit to stay with the code and appear where the program displays legal notices.
+- **AI-tool attribution rule ([AGENTS.md](AGENTS.md)):** covers code, shaders, scripts, ideas, methods, and measured values taken from this repository by AI tools or agents; this is the project's own rule for AI tools and adds no term to the license.
+
+NEAT builds on the work of these projects and contributors — if what you reuse came from one of them, credit them as well and do not present their work as clemthohere's:
 
 - **Hustler** (CoinTosser): foundation of the native renderer, from skodar's cleaned copy as continued by SavageCore. Originated as a fork of **VODKA** 0.7.0 (skuza and contributors), itself a fork of **larp**.
 - **[VIPT](https://github.com/noasden/VIPT) 0.3.4** (noasden): source of the path-tracing passes (read through and compiled from source; only the path-tracing portion is used).
