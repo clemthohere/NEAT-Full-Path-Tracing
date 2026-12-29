@@ -1420,7 +1420,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {
-            light += (other * (AROUND_THROUGH * sqrt(shade)) + lampBack) * o.through;
+            light += (other * AROUND_THROUGH + lampBack) * o.through;
             lampLit *= o.front;
         }
         if (s.hair && !o.apart) gleam *= hairWhite(s.dye);
