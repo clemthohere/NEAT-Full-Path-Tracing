@@ -2,7 +2,7 @@
 
 A small step on top of [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0), which switched path tracing on by default and brought the new launcher.
 
-> **Released before its long tests.** Version 17 and the builds just before it have made a few test starts only. Its speed has not been measured yet, and a longer session and the comparison with NEAT's reference path tracer are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
+> **Released before all of its long tests had ended.** The comparison with NEAT's reference path tracer and with version 16's speed on the same walk are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
@@ -16,7 +16,9 @@ The two changes to wet roads came in last and have hardly been seen in the game 
 
 ## Speed
 
-Version 17 has not been measured yet. The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#benchmarks) has the frame rates of version 16, all without Frame Generation, and gets those of version 17 once they are there.
+About as fast as version 16, and not faster. Path tracing's own work takes 7.7 ms a frame by day, as in version 16, and 11.1 ms on a rainy night, 0.5 to 0.9 ms more (RTX 5080 Laptop, 1440p, DLSS Performance).
+
+The first drives averaged 36.4 fps at noon and 31.2 fps on a rainy night with path tracing on Normal, without Frame Generation. They met more traffic than version 16's drives (38.6 and 36.7 fps), so the two do not compare directly. The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#benchmarks) has all figures.
 
 ## Install
 
@@ -28,7 +30,7 @@ Version 17 has not been measured yet. The [README](https://github.com/clemthoher
 
 **You need** Windows 11 24H2 or newer, a processor with AVX2, 16 GB of RAM, an NVIDIA RTX card with a current driver and Resizable BAR on, about 20 GB of free storage for shaders, and a page file under Windows' control with room to grow.
 
-**Updating:** the launcher offers this version by itself, and your settings and saves stay. The first start of version 17 compiles what changed before play. If you come from v0.2.0, a banner then says that NEAT's native program is missing: click **Install again & Restart** once.
+**Updating:** the launcher offers this version by itself, and your settings and saves stay. The first start of version 17 compiles what changed before play. If you come from version 16, expect a few minutes for that, once. If you come from v0.2.0, a banner then says that NEAT's native program is missing: click **Install again & Restart** once.
 
 ## Known issues
 

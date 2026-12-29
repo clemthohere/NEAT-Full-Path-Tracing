@@ -2,7 +2,8 @@
 
 ## 0.17.0
 
-Released before its long tests: its speed and its light beside the exact light have not been measured yet.
+Released before all of its long tests had ended: its light beside the exact light has not been measured yet. It is about as fast as 0.16.0. Path tracing takes as long
+by day, and 0.5 to 0.9 ms a frame more on a rainy night.
 
 - **Wet ground at night** that has just come into view is calmer. In our test scenes its small squares of light are gone, and it is far less too bright after the camera
   has moved backwards.

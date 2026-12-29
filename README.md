@@ -48,7 +48,7 @@ RTX 5080 Laptop (16 GB), 2560 × 1440, DLSS Performance, Ray Reconstruction on. 
 - **Against the exact light:** over the whole picture, a street at noon has **99 %** of the light that a [reference path tracer](#checked-against-ground-truth) finds there, a person at noon **100 %**, trees and leaves **97 %**. A wet street at night is the weakest, with 89 %.
 - **RTX 40 and RTX 50 hardware:** Shader Execution Reordering for the rays, and Opacity Micromaps for leaves and fences. We found neither in the four projects compared below.
 
-**Version 17 has not been measured yet.** It was released before its long tests, and its figures follow here. Until then, all figures on this page are from version 16 or older. The builds they were measured with, the frame times and 4K are under [Benchmarks](#benchmarks).
+**Version 17 is about as fast as version 16.** Its first drives met more traffic, so their averages are not in this table, and all other frame rates and all comparisons with the exact light on this page are from version 16 or older. [Benchmarks](#benchmarks) has the drives of version 17, the builds measured, the frame times and 4K.
 
 ---
 
@@ -65,7 +65,7 @@ RTX 5080 Laptop (16 GB), 2560 × 1440, DLSS Performance, Ray Reconstruction on. 
 
 People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
-- **Cost of `normal`:** 5.2 ms per frame at noon and 7.0 ms on a rainy night at 1440p. That leaves 80 % and 75 % of the frame rate without path tracing.
+- **Cost of `normal`** in version 16: 5.2 ms per frame at noon and 7.0 ms on a rainy night at 1440p. That leaves 80 % and 75 % of the frame rate without path tracing.
 - **`light`, `high` and `max`** have not been measured. Higher levels should give a steadier picture with less noise for fewer frames per second.
 - **Ray budget:** a frame has room for about 4 million rays at internal resolutions up to 1920 × 1080. At 4K DLSS Performance, `high` and `max` therefore trace about the same number where the picture needs all of them, a little under 2 rays per pixel. `max` still follows light over more bounces and relights more of the cache.
 - **VRAM:** 646 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,364 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
@@ -231,7 +231,7 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 The two changes to wet roads came in last and have hardly been seen in the game yet.
 
-Version 17 was released before its long tests, which are the measured drives, a long session and the comparison with the reference path tracer. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
+Version 17 was released before all of its long tests had ended. The comparison with the reference path tracer and with version 16's speed on the same walk are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
 
 ### Version 16
 
@@ -252,9 +252,22 @@ The [changelog](CHANGELOG.md) has the full list since v0.2.0.
 
 RTX 5080 Laptop (16 GB), Ryzen 9 8940HX, 16 GB RAM, NVIDIA driver 635.05. DLSS Performance, Ray Reconstruction and Reflex on, **no Frame Generation**, 120 fps cap.
 
+### Version 17 at 2560 × 1440
+
+First drives of the released version at 72 km/h on 29 December 2026, with more traffic before the camera than in the drives of version 16 below. The averages of the two therefore do not compare directly:
+
+| Drive | Average | Median | 95th percentile | 99th percentile | Longest frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Path tracing `normal`, noon | 36.4 fps | 27.2 ms | 33.9 ms | 39.1 ms | 53.0 ms |
+| Path tracing `normal`, rainy night | 31.2 fps | 31.7 ms | 37.9 ms | 40.2 ms | 48.9 ms |
+| Path tracing off, rainy night | 44.6 fps | 22.4 ms | 26.6 ms | 29.1 ms | 33.4 ms |
+
+- **GPU time of path tracing:** 7.7 ms at noon, as in version 16, and 11.1 ms on the rainy night, 0.5 to 0.9 ms more than in version 16.
+- The drive at noon with path tracing off has no usable result yet, because other work ran on the PC beside it.
+
 ### Version 16 at 2560 × 1440
 
-Version 17 has not been measured yet. These figures are from a repeatable 72 km/h drive along a city street without traffic, on 28 and 29 December 2026:
+A repeatable 72 km/h drive along a city street without traffic, measured on 28 and 29 December 2026:
 
 | Drive | Average | Median | 95th percentile | 99th percentile | Longest frame | Version 15, average |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
