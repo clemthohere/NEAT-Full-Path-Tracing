@@ -25,7 +25,8 @@
 #define SPOT_SHARE 0.5     // the most of all ways that go to spots
 #define SPOT_FAINT 0.1     // so much light from them, of the picture's usual, sends half of that
 #define SPOT_BOUND 4.0     // how many times what is usual one way there may bring
-#define SPOT_SHOWN 8.0     // how bright the picture has to show what only it knows of (a lamp's glass) for that to be a spot of its own, for mirrors alone
+#define SPOT_SHOWN 8.0     // so bright in the picture something matte is a lamp's work, and light's ways do not take it from there ("shownHere")
+#define SPOT_ALONE 32.0    // how bright the picture has to show what only it knows of (a lamp's glass) for that to be a spot of its own, for mirrors alone
 #define SPOT_MOST 65000.0  // and no spot counts as brighter: a headlight at night is so many times as bright as the road before it
 #define SPOT_TURNS 0.2     // so far its colour has to be from what it was, in shares of all its light, for a signal to have changed, and more where it has several
 #define POOL_MOST 2000.0  // what all tiles together know of a spot counts for so many ways at the most
@@ -78,7 +79,7 @@ void spotSeen(float3 p, float3 n, float3 light, bool alone, uint turn)
 {
     float bright = spotBright(light);
     if (!SIGNS || !(bright > SPOT_LEAST)) return;
-    uint level, spot = NO_SPOT, seen = 0u, best = 4u, age = 8u, i;
+    uint level, spot = NO_SPOT, seen = 0u, best = 4u, i;
     float3 at = p + gCam.position;
     float size = spotSize(at, n, alone, level);
     int3 c = spotBox(at, n, size);
@@ -88,11 +89,21 @@ void spotSeen(float3 p, float3 n, float3 light, bool alone, uint turn)
     {
         uint3 v = world.Load3(spotAt(key.y + i));
         if ((v.z ? v.z : v.x) == key.x) { spot = key.y + i; seen = v.y; break; }
-        uint its = v.x == 0u ? 0xffffffffu : gTick - v.y;
-        if (v.z == 0u && its > age) { age = its; best = i; }
     }
     if (spot == NO_SPOT)
     {
+        // The one that counts for least makes room: by how bright it is, and by how long nothing has met it. One that is still met does only for what is eight times as bright.
+        // (It was the one that nothing had met for the longest. On a rainy night each glint of the wet road that a mirror shows took a place, all 4096 were gone, and a signal
+        // far down the road that a ray meets every tenth frame lost its own each time: no tile knew it, and its streak in the road was a few lone dots.)
+        float least = 4.0 * bright * bright;
+        [loop] for (i = 0u; i < 4u; i++)
+        {
+            uint3 v = world.Load3(spotAt(key.y + i));
+            uint ago = gTick - v.y;
+            if (v.z != 0u || (v.x != 0u && ago == 0u)) continue;
+            float its = v.x == 0u ? -1.0 : asfloat(world.Load(spotAt(key.y + i) + 28u)) * (ago > 8u ? exp2(-float(min(ago - 8u, 1000u)) / 16.0) : 256.0);
+            if (its < least) { least = its; best = i; }
+        }
         if (best == 4u) return;
         uint old;
         spot = key.y + best; seen = gTick - 1u;
@@ -699,7 +710,7 @@ void spotTold(uint hint, uint j, float3 came, uint turn)
 // Which spot a way met there, by what came (NO_SPOT: none, or that is not bright). "shown": it was the picture that had it.
 uint spotMet(bool shown, float3 p, float3 n, float3 came)
 {
-    if (!(spotBright(came) > (shown ? 0.25 * SPOT_SHOWN : SPOT_LEAST))) return NO_SPOT;
+    if (!(spotBright(came) > (shown ? 0.25 * SPOT_ALONE : SPOT_LEAST))) return NO_SPOT;
     uint which = shown ? spotOf(p, n, true) : NO_SPOT;
     return which == NO_SPOT ? spotOf(p, n, false) : which;
 }
