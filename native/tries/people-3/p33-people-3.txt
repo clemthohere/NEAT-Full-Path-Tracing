@@ -1,5 +1,5 @@
-# People by path tracing, third try: five fixes in one start, each switched on after the other, with the exact light right behind them.
-# Installed version 0.17.x, LARP_PATH_PROGRAMS=<folder people-3>, LARP_PATH_TELL=1, LARP_RESOLUTION=2560x1440, LARP_SCENE_END=quit. About four minutes in the world, one F6.
+# People by path tracing, third try: six fixes in one start, each switched on after the other, with the exact light right behind them.
+# Installed version 0.17.x, LARP_PATH_PROGRAMS=<folder people-3>, LARP_PATH_TELL=1, LARP_RESOLUTION=2560x1440, LARP_SCENE_END=quit. About four and a half minutes in the world, one F6.
 # On a build that has the wet road (hustler-try-5, or hustler-people-capture) the same scene goes with the folder people-172 in place of people-3.
 #   -0-old      path_order 0: as 0.17.2 has it
 #   -1-hair     path_order 512: hair in shade keeps its light, faces mirror what their rays found
@@ -7,6 +7,7 @@
 #   -3-relief   path_order 8704: and faces keep pores and folds in the light from around
 #   -4-contact  path_order 16384: and soft contact shadows from right off skin and clothes, hair beside them counted as the thin thing it is
 #   -5-glow     path_order 24576: and sunlit skin glows on the shade beside it (under nose and lip, by the eye)
+#   -6-lamps    path_order 25088, at night: and noses, chins and hair throw their shade by lamplight
 #   -6-plain    path_order 16896: contact without any use of the title's measure on skin
 #   -truth      the reference, with the near starts (its programs know no switch)
 #   -0-old-b, -5-glow-b  once more behind the reference: what differs from the first ones is the player's own movement
@@ -89,7 +90,7 @@ set path_order 0
 wait 3
 shot noon-0-old-b
 freeze off
-# Night, a lamp close by: flicker of what faces mirror, light through hair before lamps.
+# Night, a lamp close by: shade under nose, lip and chin, on ears under hair (soft, dark, no crawling when they move), flicker of what faces mirror, light through hair before lamps.
 clock 22:00
 go lamp -652.87 -112 2.39 0
 camera near 0.6 0.9 0.6 0 145 35
@@ -102,15 +103,31 @@ wait 3
 shot night-0-old
 set path_order 24576
 wait 3
-shot night-5-glow-1
+shot night-5-glow
+set path_order 25088
+wait 3
+shot night-6-lamps-1
 wait 1
-shot night-5-glow-2
+shot night-6-lamps-2
 wait 1
-shot night-5-glow-3
+shot night-6-lamps-3
 set path_reference on
 wait 15
 shot night-truth
 set path_reference off
-set path_order 8704
 freeze off
-wait 2
+wait 1
+shot night-moves-1
+wait 1
+shot night-moves-2
+camera near -0.6 0.9 0.6 0 214 35
+wait 4
+freeze on
+wait 1
+set path_order 0
+wait 3
+shot night-b-0-old
+set path_order 25088
+wait 3
+shot night-b-6-lamps
+freeze off
