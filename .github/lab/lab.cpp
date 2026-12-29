@@ -396,7 +396,8 @@ int main(int argc, char** argv)
         }
         pool.push_back(1); pool.push_back(0); pool.push_back(u32(facing.size())); pool.insert(pool.end(), facing.begin(), facing.end());
         // Its record: a plain thing (family 0) of one colour, a picture of one pixel.
-        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : 5u) << 22; r[7] = bits(b.glow.x); r[8] = bits(b.glow.y); r[9] = bits(b.glow.z); r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
+        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : keys.count("cloth") && i == num("cloth") ? 157u : 5u) << 22; // ("cloth": the number of the thing that lets light through)
+        r[7] = bits(b.glow.x); r[8] = bits(b.glow.y); r[9] = bits(b.glow.z); r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
     }
     records.resize(records.size() + 29 * 32); // (some programs look at the first few whatever there is)
     ID3D12Resource* named = filled(things.data(), things.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
