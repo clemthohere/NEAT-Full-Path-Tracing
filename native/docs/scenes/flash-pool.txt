@@ -1,0 +1,38 @@
+# A pale blue pool of light on the bedroom's carpet, right of the bathroom's door, that comes and goes every 32 pictures while the world stands still
+# (flash-room.txt on version 14, films bed-*, x 1232-1280 y 488-560 of the film): whose is it? 32 is a round of the picture's own noise, no lamp's.
+#   LARP_RESOLUTION=2560x1440  LARP_SCENE_END=quit
+# pool-off as it was seen, -off-game with the title's number of rays for reflections, -off-lost with the title's own history of the light from all around,
+# -off-no-rr without Ray Reconstruction, -paths with path traced light. pool-mid turns the camera so that the place is in the middle: is it there at all, or
+# only at the picture's edge? Told by   python tools/blink.py FOLDER --names pool   and with   --names pool-off,pool-paths --at 1232,488,1280,560
+go motel -5362.524 3485.619 66.743 -
+clock 12:00
+weather sunny
+player hide
+set path_tracing off
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 12
+ready 60
+wait 5
+freeze on
+wait 4
+shot pool
+film pool-off 80
+set reflection_rays game
+wait 4
+film pool-off-game 80
+set reflection_rays full
+set steady_light off
+wait 4
+film pool-off-lost 80
+set steady_light on
+set ray_reconstruction off
+wait 8
+film pool-off-no-rr 80
+set ray_reconstruction on
+set path_tracing normal
+wait 8
+film pool-paths 80
+set path_tracing off
+camera -5366.32 3487.71 67.51 -17 111 65
+wait 8
+film pool-mid 80
