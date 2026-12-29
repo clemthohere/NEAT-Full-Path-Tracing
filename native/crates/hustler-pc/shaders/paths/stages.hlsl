@@ -88,8 +88,9 @@ Start startOfRay(uint2 ray)
     unpackOuter(outside_, outer);
     o.kind = (ray.x >> 23) & 3u;
     o.way = unpackNormal(ray.y);
-    o.begin = o.kind == 2u ? 0.01 : outer.person ? 0.03 : 0.0;
-    o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : startOf(outer, p, n, -normalize(p), z);
+    bool close = o.kind == 0u && isClose(outer, stuff);
+    o.begin = o.kind == 2u ? 0.01 : close ? CLOSE_FROM : outer.person ? 0.03 : 0.0;
+    o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : close ? closeStart(outer, p, n, -normalize(p), z) : startOf(outer, p, n, -normalize(p), z);
     o.spread = 0.12;
     if (o.kind & 1u)
     {
@@ -475,7 +476,7 @@ void starts(uint3 id : SV_DispatchThreadID)
     world.Store(OFF_PLANE + index * 4u, packPlane(n, roughnessAt(id.xy, float(g.z & 127u) / 127.0)));
     Outer outer = outside(p, n, -normalize(p), z);
     [branch] if (TWO_SCENES && !outer.found && z < GAP_Z && inGap(p, -normalize(p))) { outer.before = GAP_OUT; outer.found = true; }
-    [branch] if (TWO_SCENES && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p)));
+    [branch] if (TWO_SCENES && !outer.person && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p)));
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
     // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u)), stuff = world.Load(stuffAt(index));
@@ -625,7 +626,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         }
         world.Store(OFF_HINTED + index * 4u, hinted);
         Spots spots = (Spots)0; // (what each weighs: "gWeighs")
-        if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, s.from, s.n);
+        if (SIGNS && hinted && !rest) spots = spotsFor(true, hinted >> 18, o.around, s.n);
         // A rough thing has one way for its light and its mirror, and what the hints know of is the light. The headlights of a car far down a wet road give next to
         // no light there, and yet that is where the road glitters: no way went to them, and what one brought by chance was cut. So there the mirror has its own.
         float shown = shownShare();
@@ -698,7 +699,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 {
                     float pick = rnd();
                     u = rnd2();
-                    if (pick < spots.share) spotTaken(true, hinted >> 18, spots, s.from, pick / spots.share, u, d);
+                    if (pick < spots.share) spotTaken(true, hinted >> 18, spots, o.around, pick / spots.share, u, d);
                 }
                 uint met_;
                 go = dot(d, s.n) > 0.0 && dot(d, s.g) > 0.0;
@@ -860,6 +861,81 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
 #ifndef HEAVY
+// What touches somebody is finer in the picture than in the rays' scene: lips, lids, the seam of a collar, a lock of hair on the brow. So the first CLOSE metres of a way
+// from people are looked for in the picture's own depth as well. Whichever of both finds something, it counts once: each way brings the light of one place. "at": the
+// pixel that shows it; "far": how far that is. ("axes" of this frame. What is seen has a front only: a way that goes in behind it, from beside, is the rays' to know.)
+#define CLOSE 0.05
+#define CLOSE_LOOKS 6u
+#define CLOSE_THICK 0.02
+#define LOCK_THICK 0.01 // a lock of hair: by what a throat beside one gets
+bool intoThem(float3 p, float3 d, float u, out uint at, out float far)
+{
+    float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ);
+    at = 0u; far = 0.0;
+    if (3.0 * pixel > CLOSE * (0.7 + 0.6 * u)) return false; // (not all people at once from some distance on)
+    uint which[CLOSE_LOOKS];
+    float along[CLOSE_LOOKS], under[CLOSE_LOOKS], z[CLOSE_LOOKS];
+    float3 it[CLOSE_LOOKS], face[CLOSE_LOOKS];
+    bool hair[CLOSE_LOOKS];
+    bool in_ = true, found = false;
+    uint i;
+    [unroll] for (i = 0u; i < CLOSE_LOOKS; i++)
+    {
+        float k = (float(i) + u) / float(CLOSE_LOOKS), own;
+        along[i] = 1.5 * pixel + CLOSE * k * k;
+        float3 to = p + d * along[i];
+        float c = dot(to, gZ);
+        float2 uv = float2(dot(to, gX), -dot(to, gY)) / max(c, 0.05) * 0.5 + 0.5;
+        in_ = and(and(in_, c > 0.05), and(all(uv >= 0.0), all(uv < 1.0)));
+        uint2 q = min(uint2(saturate(uv) * float2(gFull)), gFull - 1u);
+        which[i] = q.y * gFull.x + q.x;
+        z[i] = asfloat(world.Load(OFF_FG + which[i] * 16u));
+        face[i] = planeAt(which[i], own); it[i] = viewRay(q) * z[i];
+        under[i] = select(in_, c - z[i], -1.0); // (outside of the picture nothing is before it)
+        hair[i] = isHair(world.Load(stuffAt(which[i])), gTick);
+    }
+    [unroll] for (i = CLOSE_LOOKS; i-- > 0u;)
+    {
+        // It has gone below that surface, from a place that lies above it. (A hair has no front: behind it is the rest of its lock, whichever way it is seen from.)
+        bool above = and(dot(it[i] - p - d * along[i], face[i]) > 0.0002 + 0.3 * pixel, dot(it[i] - p, face[i]) < 0.02 * along[i] + 0.5 * pixel);
+        bool here = and(and(z[i] > 0.0, and(under[i] > 0.0, under[i] < select(hair[i], LOCK_THICK, CLOSE_THICK + along[i]))), or(hair[i], above));
+        at = select(here, which[i], at); far = select(here, along[i], far);
+        found = or(found, here);
+    }
+    return found;
+}
+// And the light from there, as the last picture has it. Who goes along with the camera, on foot or in a vehicle, is where they were in the picture and not in the world: the
+// same pixel is asked then. (If that did not see it either the way is left to the rays: no other light of last frame's is to be had here, for that lies where rays keep what
+// they met, "hitAt". Nor is a lamp's work or a glint taken from there: "shownHere".)
+bool fromThem(uint at, out float3 light)
+{
+    float own, z = asfloat(world.Load(OFF_FG + at * 16u));
+    float3 face = planeAt(at, own);
+    [branch] if (!shownThen(viewRay(uint2(at % gFull.x, at / gFull.x)) * z, face, true, light))
+    {
+        uint3 of = facts.Load3(OFF_SHOWN + 80u);
+        uint2 had = world.Load2(OFF_SHOWN + 96u + at * 8u);
+        if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u || !(abs(asfloat(had.y) - z) < 0.03 + 0.01 * z)) return false;
+        light = unpack9(had.x) / max(factCamera(OFF_SHOWN).exposure, 1e-20);
+    }
+    return !(spotBright(light) > SPOT_SHOWN);
+}
+bool closeHere(uint i, uint2 ray)
+{
+    if (!SHOWN || (ray.x & (KNOWN | OF_CELL)) || ((ray.x >> 23) & 3u)) return false;
+    uint index = ray.x & 0x7fffffu, stuff = world.Load(stuffAt(index)), at;
+    Outer outer;
+    unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+    if (!isClose(outer, stuff)) return false;
+    axes();
+    seedFor(ray, 0x5ee80000u);
+    float far, met = asfloat(world.Load(hitAt(i)) & 0x7fffffffu);
+    float3 p = viewRay(uint2(index % gFull.x, index / gFull.x)) * asfloat(world.Load(OFF_FG + index * 16u)), light;
+    if (!intoThem(p, unpackNormal(ray.y), rnd(), at, far) || (met > 0.0 && met < far) || !fromThem(at, light)) return false;
+    // (Marked as the picture's: the hints are for all of a tile, and learn nothing from it.)
+    world.Store2(foundAt(i), packFound(light, far, unpackNormal(world.Load(OFF_FG + at * 16u + 4u))) | uint2(0u, OF_PICTURE));
+    return true;
+}
 // Whether the last picture shows what a mirror's ray met: its colour is known then, and
 // nothing is left to do for it.
 // A way of light that ends at something matte that the picture shows is done as well: from there it looks as it does from the camera, with all the light that it
@@ -871,6 +947,7 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
 {
     uint dice = hash32(i ^ gTick * 0x9e3779b9u);
     bool mirror = ((ray.x >> 23) & 1u) != 0u; // (never one of a cell's)
+    if (closeHere(i, ray)) return true;
     if (!SHOWN || (ray.x & KNOWN) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, false);
@@ -1343,7 +1420,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         // learn only what is left of the light then, or both would send their ways to the same.
         if (SIGNS && hinted && (k == 0u || kind == 0u))
         {
-            met = metOne(true, hinted >> 18, s.from, s.n, d);
+            met = metOne(true, hinted >> 18, o.around, s.n, d);
             spare = spotSpare(met); wider = 1.0 / (1.0 - met.share); // (the others are fewer then, each for more)
         }
         if (k >= a.count) break;
@@ -1379,7 +1456,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         {
             if (SIGNS && hinted && !(found.y & OF_PICTURE) && met.chance == 0.0 && dist < 5000.0)
             {
-                uint its = spotMet(false, s.from + d * dist, endFace(found.y >> 16), came);
+                uint its = spotMet(false, o.around + d * dist, endFace(found.y >> 16), came);
                 spotMissed(hinted >> 18, false, its);
                 if (o.one && !o.coat && !s.person) spotMissed(hinted >> 18, true, its); // (half of them are its mirror's: see "TWO_FROM")
             }
@@ -1473,10 +1550,10 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     else
     {
         // People keep no way, but in its place how much more of this light comes to what faces it than to the place as it lies: across its normal, as "skin" wants it.
-        // (Hair knows no such slope.)
+        // (Hair knows no such slope.) And how much hair lies near, for "skin" as well.
         leans = (leans - s.n * dot(leans, s.n)) * (gCam.exposure / float(many));
         uint3 h = s.hair || !all(isfinite(leans)) ? 0u : f32tof16(clamp(leans, -60000.0, 60000.0)); // (both signs: not packHalf4)
-        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z, 0u, 0u));
+        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z | f32tof16(s.hair ? 1.0 : hairNear(id.xy, z)) << 16, 0u, 0u));
         world.Store(endAt(index, side), (here + 1u) << 17);
     }
     // What was found just now, should the way chosen be blocked, and for "evenFind": its last part says whether anything was.
@@ -3293,7 +3370,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         {
             lit = unpackHalf4(held_).rgb / gCam.exposure;
             cameFrom(s.n, s.n, lit);
-            [branch] if (gTells) gFrom += leansAt(index) / gCam.exposure;
+            [branch] if (gTells) gFrom += leansAt(index).xyz / gCam.exposure;
         }
         if (!o.keep || !o.one) gleam = mirror.rgb / gCam.exposure;
         coat_ = unpack9(thru_) / gCam.exposure;
@@ -3349,7 +3426,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (WaveIsFirstLane()) world.InterlockedAdd(part_ + 76u, shared_);
             float all1 = toldOf(lit), back1 = toldOf(given);
             uint4 shone = told32(float4(toldOf(lampSpots + (o.coatRay ? coatSpots : 0.0)), all1 - back1, back1, toldOf(lampLit)));
-            uint left = told32((all1 * (s.hair ? 1.0 : shade_)).xxxx).x;
+            uint left = told32((all1 * (s.person ? 1.0 : shade_)).xxxx).x;
             if (WaveIsFirstLane())
             {
                 world.InterlockedAdd(part_ + 28u, shone.x); world.InterlockedAdd(part_ + 44u, shone.y); world.InterlockedAdd(part_ + 48u, shone.z);

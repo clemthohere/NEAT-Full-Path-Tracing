@@ -400,8 +400,9 @@ fn reference(world: &World) -> Option<u64> {
 /// The words it is given: as many ways to a pixel as the frame has, but as long and as far as they can go in any profile.
 fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
     words[0] = REFERENCE_BOUNCES;
-    // (One way to a pixel, whatever the profile: more would only save frames, and Windows takes the card away from a frame of two seconds.)
-    words[1] = 1;
+    // (One way to a pixel, whatever the profile: more would only save frames, and Windows takes the card away from a frame of two seconds. And the bits of `path_order`, or
+    // a reference taken with one of them would be that of the rules without it.)
+    words[1] = 1 | words[1] >> ORDER_FROM << ORDER_FROM;
     words[6] = PROFILES[PROFILES.len() - 1].reach.to_bits();
     words
 }
@@ -916,6 +917,9 @@ const SIGNS: u32 = 1 << 6;
 /// Of the second word: the grain of ground goes into the finished picture ([`super::sparks`]).
 const SPARKS: u32 = 1 << 15;
 
+/// From which bit of it on the bits of [`ORDER`] lie (`TRIES` of `shaders/paths/trace.hlsl`).
+const ORDER_FROM: u32 = 17;
+
 /// How many words the settings are.
 const WORDS: usize = 8;
 
@@ -926,7 +930,7 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
-    let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << 17;
+    let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
     [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 
@@ -1070,5 +1074,11 @@ mod tests {
         let words = reference_words(usual);
         assert_eq!((words[0], words[1], words[6]), (12, 1, 3500f32.to_bits()));
         assert_eq!((words[2..6].to_vec(), words[7]), (usual[2..6].to_vec(), usual[7]));
+        // And it goes by the same rules, where one of them is tried.
+        let mut tried = usual;
+        tried[1] |= SPARKS | (ORDER_NO_SPARKS | 1) << ORDER_FROM;
+        assert_eq!(reference_words(tried)[1], 1 | (ORDER_NO_SPARKS | 1) << ORDER_FROM);
+        assert!(include_str!("../../shaders/paths/trace.hlsl").contains(&format!("#define TRIES(n) (((samples >> {ORDER_FROM}) & (n)) != 0u)")));
+        assert!(text.contains("ways = clamp(samples & 255u, 1u, 4u)"));
     }
 }
