@@ -281,7 +281,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}, {"lamp", ""}, {"more", "0"}, {"sunny", "1"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}, {"lamp", ""}, {"more", "0"}, {"sunny", "1"}, {"round", "0"}, {"dist", "0"}, {"hair", ""}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
@@ -345,7 +345,8 @@ int main(int argc, char** argv)
 
     doing = "scene";
     // The scene: a structure for each box, in the camera's place.
-    Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); asked_.hanging = num("hanging"); Scene s = sceneOf(which, asked_);
+    Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); asked_.hanging = num("hanging"); { V c; if (sscanf(keys["hair"].c_str(), "%f,%f,%f", &c.x, &c.y, &c.z) == 3) asked_.hair = c; } Scene s = sceneOf(which, asked_); // ("hair=r,g,b": its colour)
+    if (somebody) aroundThem(s, real_("round"), real_("dist")); // ("dist=2.5 round=204": the camera so far from the head, behind it: face.h)
     // ("at=x,y,z": the camera looks there, from the middle of the head; "fov": how wide.)
     { V a; if (sscanf(keys["at"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.look = s.who.out(a); if (real_("fov") > 0) s.fov = real_("fov"); s.sunny = s.sunny * real_("sunny"); if (!s.lights.empty() && sscanf(keys["lamp"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.lights[0].at = a; { const V at_[] = {{-2.2f, -1.5f, 2.6f}, {2.5f, .5f, 2.9f}, {.4f, -2.4f, 2.2f}, {-1.5f, 2.2f, 2.8f}}; for (u32 k = 0; k < std::min(num("more"), 4u); k++) s.lights.push_back({at_[k], {40, 34, 26}, .06f, 20}); } } // ("lamp=x,y,z": where the first lamp is) // ("sunny=5": the sun so much stronger beside all else, as in a dark street)
     if (somebody) for (const Box& b : s.boxes) if (b.shape) printf("%s: %zu pieces\n", b.name, b.shape->pieces());
@@ -926,6 +927,14 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     string tag = which + "-" + (keys.count("name") ? keys["name"] : string("ours"));
     if (worstOf >= 0) { save(tag + "-patches", worstOurs, .35f); save(tag + "-true", worstTrue, .35f); }
     save(tag, pictureOf(sumLit, sumGleam), 1); save(tag + "-one", pictureOf(lit, gleam), 1); save(tag + "-light", sumLit, .35f); save(tag + "-gleam", sumGleam, .35f);
+    // ("told=hair": what the hair's pixels have of light and of mirror, all frames' and the last one's, and how much both tremble, for "fair" to hold against strands as fibres.)
+    if (keys["told"] == "hair") if (FILE* f = fopen((out + "/" + tag + ".hair").c_str(), "wb"))
+    {
+        vector<u32> v = {0, W, H}; auto two = [&](float a, float b) { v.push_back(half(a) | half(b) << 16); };
+        for (u32 i = 0; i < N; i++) if (stuff[i]) { v[0]++; v.push_back(i); two(sumLit[i].x, sumLit[i].y); two(sumLit[i].z, sumGleam[i].x); two(sumGleam[i].y, sumGleam[i].z); two(lit[i].x, lit[i].y); two(lit[i].z, gleam[i].x); two(gleam[i].y, gleam[i].z);
+            float a = float(sq[i] / frames - lum(sumLit[i]) * lum(sumLit[i])), b = float(sqGleam[i] / frames - lum(sumGleam[i]) * lum(sumGleam[i])); two(sqrtf(std::max(a, 0.f)), sqrtf(std::max(b, 0.f))); two(openness[i], 0); }
+        fwrite(v.data(), 4, v.size(), f); fclose(f);
+    }
 
     // The light once more by this computer's own rays, in what the picture has: strands, collar and all, from right on the surface, where the reference's begin 3 cm and more off somebody and meet
     // the coarser body. All that comes from around, five times on, and the lamps; every surface dull. (On walls it has to be what the reference says. On hair it is what falls on a round
@@ -935,7 +944,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     {
         u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0}); const bool only_ = keys["truth"] == "exact"; const u32 first_ = ways_ / 2; if (only_) half1.assign(N, V{0, 0, 0});
         // (Once for each view on one computer.)
-        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact", "sunny", "lamp", "more"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
+        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact", "sunny", "lamp", "more", "round", "dist"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
         if (only_) if (FILE* f = fopen(kept_e.c_str(), "rb")) { had_ = fread(exact.data(), 12, N, f) == N && fread(half1.data(), 12, N, f) == N; fclose(f); }
         auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
         auto straight = [&](V p, V n, bool sun) {

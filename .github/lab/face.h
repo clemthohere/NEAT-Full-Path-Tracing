@@ -258,12 +258,12 @@ static V finely(V p, V n, float cell, bool skin, float strong)
     b = (b - n * dot(b, n)) * strong; return norm(n + b);
 }
 // What may be asked of these scenes ("keys" of the lab).
-struct Asked { u32 locks = 900, each = 32; float thick = .00025f, beside = 1, fine = .0028f; u32 hanging = 0; };
+struct Asked { u32 locks = 900, each = 32; float thick = .00025f, beside = 1, fine = .0028f; u32 hanging = 0; V hair = {.12f, .062f, .031f}; };
 static float wave(V p) { return .5f + .5f * sinf(p.x * 47 + 3 * sinf(p.z * 31)) * sinf(p.y * 53 + 2.f) * sinf(p.z * 41 + 1.f); }
 // Everybody of it in the scene: "seen" the picture's, "met" the rays'.
 static void addSomebody(Scene& s, const Asked& k)
 {
-    const float turn = .42f; Turned t; t.at = {0, 0, 1.6f}; t.c = cosf(turn); t.s = sinf(turn); s.who = t; const V skin = {.52f, .335f, .255f}, cloth = {.17f, .19f, .24f}, hair = {.12f, .062f, .031f};
+    const float turn = .42f; Turned t; t.at = {0, 0, 1.6f}; t.c = cosf(turn); t.s = sinf(turn); s.who = t; const V skin = {.52f, .335f, .255f}, cloth = {.17f, .19f, .24f}, hair = k.hair;
     auto add = [&](const char* name, std::shared_ptr<Shape> of, V colour, float rough, float mirror, int where, u32 number, u32 mask, int part) { turnShape(*of, t); of->build(); Box b = {of->nodes[0].lo, of->nodes[0].hi, colour, rough, mirror, where}; b.name = name; b.shape = of; b.number = number; b.family = 1; b.mask = mask; b.part = part; s.boxes.push_back(b); };
     const float o = .0025f * k.beside, w = .0025f * k.beside; const bool same = !(k.beside > 0);
     add("skin", skinOf(skinAt, {-.17f, -.13f, -.4f}, {.17f, .17f, .14f}, k.fine), skin, .45f, .028f, 1, 159, 0x80, OF_HEAD);
@@ -305,3 +305,5 @@ static Scene faceScene(const string& name, const Asked& k)
     s.eye = {0, -1.2f, 1.56f}; s.look = {0, 0, 1.535f}; s.fov = 35;
     addSomebody(s, k); return s;
 }
+// The camera as a player has it: so far from the head and so many degrees around it (204: right behind, 114 the side with the sun, 294 the other).
+static void aroundThem(Scene& s, float round_, float dist) { float a = round_ * 3.14159265f / 180; if (dist > 0) { s.eye = {sinf(a) * dist, -cosf(a) * dist, 1.6f + .1f * dist}; s.look = {0, 0, 1.56f}; } }
