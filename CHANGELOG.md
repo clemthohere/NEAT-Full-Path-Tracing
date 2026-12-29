@@ -2,6 +2,16 @@
 
 > `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md).
 
+## 0.17.6
+
+- **Natural shadowed dark leather and two-layer clothing:** honors velvet sheen and coated clothing top layers on characters with tighter fold
+  self-occlusion, eliminating chalky metallic blue-white specular washout on shadowed dark leather while keeping eyes, skin, hair, and wet mirrors
+  untouched.
+- **Chromatic curtain bounce and safe air-gap translucency:** preserves full RGB cloth transmission tint so sunlit colored curtains cast true colored
+  indirect bounce onto nearby walls, while keeping solid architectural walls and ceiling cavities 100% opaque with zero light leaks.
+- **Cleaner translucent lampshade rim lighting:** prevents close bulbs from being clipped near lampshade rims for smooth, warm translucent glow.
+- Builds on 0.17.5's strand-lit hair, truer sunlit room bounce, crisp fabric weave, and grounded wet-road crevices.
+
 ## 0.17.5
 
 - **Strand-lit hair, skin relief, and cleaner hair denoiser guides:** anisotropic hair lighting eliminates the grey streetlamp veil and pale outline seams,
