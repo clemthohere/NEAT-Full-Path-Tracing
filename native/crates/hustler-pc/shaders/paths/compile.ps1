@@ -48,6 +48,12 @@ people flesh flesh
 stages evenFind evenFind
 stages even even
 truth truth truth
+capture captureSet captureSet
+capture captureSeen captureSeen -DNOBODY
+capture captureLight captureLight
+capture captureTruth captureTruth -DGLOW=true
+capture captureAround captureAround -DNOBODY
+capture captureAround captureAroundTruth -DNOBODY -DTRULY
 trace settings settings
 trace ready ready
 trace tellFacts tellFacts
@@ -96,6 +102,7 @@ instead mistBefore mistBefore -DFOG
 instead mistLamps mistLamps -DFOG
 instead mistSums mistSums -DFOG_SLICES
 matter matter matter
+painted captureColour captureColour
 pane glassInputs glassInputs
 pane glassPut glassPut -DPUT
 pane noPanes noPanes -DTILES

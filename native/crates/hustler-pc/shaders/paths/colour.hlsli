@@ -361,7 +361,6 @@ bool roomy(uint number) { return number == 64u || number == 178u || number == 22
 bool heavy(uint head)
 {
     uint number = head >> 22;
-    if (!gKnown && number == 158u) return true;
     if (!gKnown || number >= 512u) return false;
     uint kind = ruleOf(number) & 7u;
     return carPart(number) || glowing(number) || kind == 2u || kind == 3u || kind == 6u || (kind == 0u && (head & 7u) == 2u);
@@ -599,7 +598,6 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
 {
     colour = 0;
     uint number = head.x >> 22;
-    if (!gKnown && number == 158u) return true;
     if (!gKnown || number >= 512u) return false;
 #ifndef LIGHT_ONES
     if (painted(number, head.x & 7u, record, instance, colour)) return true;
