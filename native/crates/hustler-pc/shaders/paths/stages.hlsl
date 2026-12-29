@@ -1302,7 +1302,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     Place o = a.o;
     Pixel s = o.s;
     float z = a.z, top = a.top, away = 0.0, coatAway = 0.0;
-    float3 light = 0, gleam = 0, other = 0;
+    float3 light = 0, gleam = 0, other = 0, leans = 0; // ("leans": which way people's light comes from, for "skin")
     axes();
     float outdoors = smoothstep(0.15, 0.4, a.sky);
     float3 shaded = lerp(1.0, SHADE, smoothstep(0.03, 0.12, a.sky) * daylight()), covered = cover(id.xy, s.p + gCam.position, z);
@@ -1398,6 +1398,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
         float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
         light += seen;
+        if (s.person) leans += d * (lum(came) * value / max(PI * chance, 0.1));
         if (part_) steps += float4(toldOf(came * weight), dist > 5000.0 ? toldOf(came * weight) : 0.0, toldOf(seen), 0.0);
         if (o.one)
         {
@@ -1471,7 +1472,11 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     }
     else
     {
-        world.Store(pathAt(index, side) + 12u, 0u);
+        // People keep no way, but in its place how much more of this light comes to what faces it than to the place as it lies: across its normal, as "skin" wants it.
+        // (Hair knows no such slope.)
+        leans = (leans - s.n * dot(leans, s.n)) * (gCam.exposure / float(many));
+        uint3 h = s.hair || !all(isfinite(leans)) ? 0u : f32tof16(clamp(leans, -60000.0, 60000.0)); // (both signs: not packHalf4)
+        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z, 0u, 0u));
         world.Store(endAt(index, side), (here + 1u) << 17);
     }
     // What was found just now, should the way chosen be blocked, and for "evenFind": its last part says whether anything was.
@@ -3288,6 +3293,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         {
             lit = unpackHalf4(held_).rgb / gCam.exposure;
             cameFrom(s.n, s.n, lit);
+            [branch] if (gTells) gFrom += leansAt(index) / gCam.exposure;
         }
         if (!o.keep || !o.one) gleam = mirror.rgb / gCam.exposure;
         coat_ = unpack9(thru_) / gCam.exposure;

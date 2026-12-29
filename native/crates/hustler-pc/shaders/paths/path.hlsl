@@ -1406,9 +1406,14 @@ void weighLevel()
 // Hair and skin keep apart by what the measure means there. On skin it is light that the place does not get: "together" took it off, so each neighbour's is taken as if it
 // were open, and gets this pixel's own. In hair it only says how the light lies between the strands: each strand gets its part by it, and all of them together what
 // their rays found, no less. The one in the other is counted as if it lay as deep as this pixel.
+// But light leans: what faces it has more, and that is the relief of skin and cloth in the shade, which goes with what is evened. So each place says as well by how much
+// ("settle"), that is evened as the light is, and each pixel has as much more or less as its own fine normal leans away from the others'. (The first two terms of the light around,
+// as in "An Efficient Representation for Irradiance Environment Maps", Ramamoorthi and Hanrahan 2001.) No light comes or goes by it: over all looks it is 0 on the mean.
 #define FOLD_LEAST 0.05
 bool ofHair(float4 light) { return light.w > 2.5; }
 float foldOf(float4 light) { return max(light.w - (ofHair(light) ? 3.0 : 1.0), FOLD_LEAST); }
+// (Of somebody alone: all else keeps a way there. 0 on hair, which knows no slope.)
+float3 leansAt(uint index) { uint2 v = world.Load2(pathAt(index, gTick & 1u)); return float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y)); }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void skin(uint3 id : SV_DispatchThreadID)
@@ -1426,24 +1431,30 @@ void skin(uint3 id : SV_DispatchThreadID)
     bool hair = ofHair(own);
     float fold = foldOf(own), near = 1.0, total = hair ? fold : 1.0; // "near": the neighbours by their distance alone, "total": and in hair by their folds
     float4 v[17];
+    float3 t[17]; // the slopes of theirs that are skin or cloth, how all those face, and which they are
+    float3 middle = n;
+    uint skins = 1u;
+    t[0] = leansAt(index);
     v[0] = float4(own.rgb / fold, total);
     float mean = total * lum(v[0].rgb);
     [loop] for (uint i = 1u; i < 17u; i++)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
         int2 q = int2(id.xy) + int2(round(float2(cos(a), sin(a)) * r));
-        v[i] = 0.0;
+        v[i] = 0.0; t[i] = 0.0;
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint j = uint(q.y) * gFull.x + uint(q.x);
         float4 c = unpackHalf4(world.Load2(OFF_LIGHT + j * 8u));
         uint2 f = world.Load2(OFF_FG + j * 16u);
         if (c.w < 0.5 || !all(isfinite(c.rgb))) continue;
-        float same = saturate(dot(n, unpackNormal(f.y)));
+        float3 faces = unpackNormal(f.y);
+        float same = saturate(dot(n, faces));
         same *= same; same *= same;
         float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
         float its = ofHair(c) == hair ? foldOf(c) : fold;
         float3 found = ofHair(c) ? c.rgb : c.rgb / foldOf(c);
         near += w;
+        [branch] if (!hair && !ofHair(c)) { t[i] = leansAt(j); middle += w * faces; skins |= 1u << i; }
         if (hair) { found /= its; w *= its; }
         v[i] = float4(found, w);
         mean += w * lum(found); total += w;
@@ -1453,10 +1464,21 @@ void skin(uint3 id : SV_DispatchThreadID)
     uint k;
     [loop] for (k = 0u; k < 17u; k++) even += v[k].w * min(lum(v[k].rgb), 4.0 * mean);
     even /= total;
-    float3 sum = 0;
-    [loop] for (k = 0u; k < 17u; k++) sum += v[k].w * bounded(v[k].rgb, 4.0 * even);
+    float3 sum = 0.0, slope = 0.0;
+    float plain = 0.0;
+    [loop] for (k = 0u; k < 17u; k++)
+    {
+        float3 one = bounded(v[k].rgb, 4.0 * even) * v[k].w;
+        sum += one;
+        if ((skins >> k) & 1u) { plain += lum(one); slope += t[k] * (lum(one) / max(lum(v[k].rgb), 1e-20)); }
+    }
     if (hair) fold *= min(total / (FOLD_DEEP * near), 1.0); // (deeper than that on the mean it lies under other hair, which no ray meets: it keeps that shade)
-    world.Store(OFF_THRU + index * 4u, pack9(sum / total * fold + unpack9(beside)));
+    // What is evened is the light of a face that lies as all of these do on the mean: along that there is no slope. (From a quarter to four times, as "raised" tells it: nothing is black by a
+    // few ways that all came from one side.)
+    middle = normalize(middle);
+    slope -= middle * dot(middle, slope);
+    float more = dot(n, slope) / max(plain, 1e-20), raise = !hair && isfinite(more) ? clamp(1.0 + more, 0.25, 4.0) : 1.0;
+    world.Store(OFF_THRU + index * 4u, pack9(sum / total * (raise * fold) + unpack9(beside)));
 }
 
 // ---------------------------------------------------------------------- haze
