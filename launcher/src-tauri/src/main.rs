@@ -390,6 +390,12 @@ async fn cache_storage_stats(cache_dir: PathBuf, larp_exe: PathBuf) -> Reply<cac
     reply(result)
 }
 
+/// Whether the next start of the game is a slow one, and why.
+#[tauri::command]
+async fn slow_start(cache_dir: PathBuf, larp_exe: PathBuf) -> Option<native::Slow> {
+    async_runtime::spawn_blocking(move || native::slow_start(larp_exe.parent()?, &cache_dir, pcsetup::is_driver)).await.ok()?
+}
+
 #[tauri::command]
 async fn clear_cache(
     state: State<'_, Launcher>,
@@ -615,6 +621,7 @@ fn main() {
             open_folder,
             open_license,
             cache_storage_stats,
+            slow_start,
             clear_cache,
             open_link,
             pc_checks,
