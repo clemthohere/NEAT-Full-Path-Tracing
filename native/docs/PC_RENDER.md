@@ -1018,7 +1018,8 @@ with the steps of the pixels for an edge. `bounded` holds it to 1500 times how l
 streets at night, 80 and more by day), and it is drawn out in steps of half a pixel, for with 17 steps a lone dot was a string of beads. It costs a copy of the small
 picture and three passes, the last at once done where no drop is near, and 23 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone`
 what was before.
-TO BE SEEN: `docs/scenes/rain-drive.txt` and the rain scenes `r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
+Seen with `docs/scenes/rain-drive.txt` (`raindrive1`): one line for each near streak by night and by day, forwards and backwards, and soft ends before a signal; the card's time
+is the same within what the traffic changes. One of some 40 streaks, the nearest backwards, still ended in three short rungs of 30 pixels.
 
 ### What rough things mirror
 
