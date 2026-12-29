@@ -1,39 +1,24 @@
-# NEAT v0.16.0 · Version 16: path tracing on by default, closer to the exact light
+# NEAT v0.17.0 · Version 17: calmer wet roads and rain
 
-Real-time path tracing is why NEAT exists, so this version switches it on for everybody, at the preset **Normal**. It is also closer to the exact light, calmer on wet roads at night, and faster than in version 15.
+A small step on top of [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0), which switched path tracing on by default and brought the new launcher.
+
+> **Released before all of its long tests had ended.** The comparison with NEAT's reference path tracer and with version 16's speed on the same walk are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
-## Highlights
+## What is new
 
-- **Path tracing on by default.** The launcher explains the four levels, and F10 changes the level or switches it off while you play. If you chose Off or another level before, it stays that way.
-- **Close to the exact light:** in our test pictures, a street at noon has 99 % of the light that NEAT's own reference path tracer finds there, trees and leaves 97 %, a dry street at night 98 %. A wet street at night is the weakest, with 89 %.
-- **Wet roads at night:** the streaks of signs, signals and street lamps stand calmly in the road and change colour together with the signal.
-- **Rain and fog:** rain falls as whole, soft streaks. Fog, haze and covered places have the title's own light with path tracing too.
-- **Distant signs:** thin letters no longer flicker in rain at night.
-- **Launcher:** a new design, next to no computing power while it is open, and a note under Play when the next start will be a slow one.
+- **Wet ground at night:** ground that has just come into view is calmer. In our test scenes its small squares of light are gone, and it is far less too bright after the camera has moved backwards.
+- **Lamps and signals far down a wet road** keep their reflection on a rainy night: glints of the road close by no longer push them out. Their streaks are still too weak.
+- **Rain from a car:** streaks lie the way the drops fall. Farther drops are clean streaks instead of ladders of dots. Drops close to the camera still look like small ladders.
 
-## Path tracing levels
+The two changes to wet roads came in last and have hardly been seen in the game yet.
 
-| Level | Light paths per pixel, at most | Bounces, up to |
-| --- | ---: | ---: |
-| Light | 1 on every other pixel | 3 |
-| **Normal** (default) | 1 | 6 |
-| High | 2 | 6 |
-| Max | 4 | 8 |
+## Speed
 
-Higher levels also test more lamps and let light travel farther. Only Normal has been measured in this version.
+About as fast as version 16, and not faster. Path tracing's own work takes 7.7 ms a frame by day, as in version 16, and 11.1 ms on a rainy night, 0.5 to 0.9 ms more (RTX 5080 Laptop, 1440p, DLSS Performance).
 
-## Speed, without Frame Generation
-
-RTX 5080 Laptop at 2560 × 1440 with DLSS Performance, on a scripted 72 km/h drive along a city street without traffic (average frame rate, version 15 in brackets):
-
-| | Noon | Rainy night |
-| --- | ---: | ---: |
-| Path tracing Normal | **38.6 fps** (37.5) | **36.7 fps** (33.7) |
-| Path tracing off | **48.0 fps** (46.0) | **49.1 fps** (45.9) |
-
-Without path tracing, on a scripted walk at 1440p, version 16 averaged 49.1 fps, and Hustler 0.1.5, the renderer NEAT began with, 42.3 (one run each). The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#how-neat-compares) has the details, the comparison with other projects, and where they are ahead.
+The first drives averaged 36.4 fps at noon and 31.2 fps on a rainy night with path tracing on Normal, without Frame Generation. They met more traffic than version 16's drives (38.6 and 36.7 fps), so the two do not compare directly. The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#benchmarks) has all figures.
 
 ## Install
 
@@ -45,18 +30,19 @@ Without path tracing, on a scripted walk at 1440p, version 16 averaged 49.1 fps,
 
 **You need** Windows 11 24H2 or newer, a processor with AVX2, 16 GB of RAM, an NVIDIA RTX card with a current driver and Resizable BAR on, about 20 GB of free storage for shaders, and a page file under Windows' control with room to grow.
 
-**Updating:** the launcher offers this version by itself, and your settings and saves stay. If you come from v0.2.0, a banner then says that NEAT's native program is missing: click **Install again & Restart** once.
+**Updating:** the launcher offers this version by itself, and your settings and saves stay. The first start of version 17 compiles what changed before play. If you come from version 16, expect a few minutes for that, once. If you come from v0.2.0, a banner then says that NEAT's native program is missing: click **Install again & Restart** once.
 
 ## Known issues
 
 - Wet roads at night are too dark and too smooth with path tracing: the wide shine of headlights is mostly missing, and the streaks of lamps and signals are too weak.
-- Skin looks too smooth from close by, and bathrooms lack some red light.
-- While you drive through rain, streaks close to the camera can look like ladders, and ground that has just come into view can show small squares of light for a moment.
-- NEAT has only been tested on a card with 16 GB. Path tracing takes 644 MiB of graphics memory (1,359 MiB at higher render sizes), so on a card with 8 to 10 GB, try it off if textures stay blurry or the game slows down.
+- Wet ground at night can be too bright for a moment when the camera stops after moving fast.
+- While you drive through rain, drops close to the camera look like small ladders, and bright streaks can have a stepped edge.
+- Skin looks too smooth from close by, hair in the shade is too dark, and bathrooms lack some red light.
+- NEAT has only been tested on a card with 16 GB. Path tracing takes 646 MiB of graphics memory (1,364 MiB at higher render sizes), so on a card with 8 to 10 GB, try it off if textures stay blurry or the game slows down.
 - HDR has not been checked on an HDR display.
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.16.0). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.0). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
 NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).
