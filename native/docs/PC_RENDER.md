@@ -1489,6 +1489,16 @@ came from, and a cache of light by place.
   what is on no list of the pixel's own tile (`isCrowd`), and what the bound takes of a listed sign is let go, for `glints` has that light by formula: both would count twice. In the lab, an avenue of 82 lamps, signals, headlights and signs whose light in the ground is worked out for each
   pixel beside it: the middle of the road had 0.76 of it and has 0.99 to 1.02 now (0.91 to 1.09 in its parts, over three runs with other chances), with half of the lone dots. Under a film of water it had 0.78 and has 1.16
   to 1.21, as much as the ways alone bring there without any bound (1.18). TO BE SEEN on the card: `p12-shown-night-b`.
+  *Ground that comes into sight* had squares of 8 pixels, and was up to 1.45 times as bright as it is for seconds after the camera had gone backwards. A sign that crosses 20 m or 160 m is another spot
+  from that frame on (`spotSize`), and both names stood on the tile's list for four seconds. What a tile finds under the old name is nothing, and `fluxLast`, which looks for what is known of a spot
+  under the name it had before, put that nothing over what was known under the new one in every frame: the tile went by 13 to 24 ways where it had sent hundreds, and by what all tiles expect of such a sign
+  for the rest. Now the old name counts only for a tile that does not know the new one (`fluxHas`); a spot that no ray has met for 8 frames makes room on the list (`SHOWN_GONE`), for each car that
+  drives by leaves one behind it with every metre; what the ways find of a sign that has just changed its name is the old one's until the new one is on the list; what glows on no list fades by how far the
+  eye has gone, in parts of how far away the ground is (`REST_TURNS`); and tiles beside each other agree on their lists: one lane in four asks what a tile around has on its own, and chance favours the
+  same spots in all of them (`tileShown`). In the lab, a wet street with neon signs, lamps and a tower far away, the light of the ground beside a formula's: after a flight backwards 1.42 and now
+  1.17, after one of 3 m a frame 1.44 and 1.20, after a stop at once 1.51 and 1.04; steps between tiles against steps inside them 1.14, 1.22 and 1.12 and now 1.03, 1.08 and 1.00; tiles without
+  any light in the fast flight 12 in a hundred and now 7. (The formula leaves out what lit walls add, so a little over 1 is right.) What is left: the first frames after a stop are up to
+  twice as bright. TO BE SEEN on the card: siren80b's flight backwards.
   A lone way to a sign counts for no more than the brightest around by now (`GLITTER_BOUND` 1, 32 before): in that street the dots that stand by themselves went from 2018 pixels of a
   million to 544 with 2 and 114 with a half, the light from 1.14 to 1.07 and 1.05 of the exact, and what the other scenes mirror stayed within 0.0004 of itself.
   Before that the lone dots were shared out among the pixels around (`dots`, tiles of 16 x 16). On a processor that kept 0.81 in the mean of logarithms where 0.31 was left, and on the
