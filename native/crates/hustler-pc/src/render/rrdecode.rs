@@ -848,14 +848,26 @@ pub(crate) fn record(
     paths: Option<&Guides>,
 ) -> Result<(), RecordError> {
     let of_paths = paths.is_some();
-    let paths = paths.and_then(|p| Some((p, OF_PATHS[p.world.size as usize].get()?.as_ref()?)));
-    let pass = paths.as_ref().map(|p| p.1).or_else(pass).ok_or_else(|| {
-        if failed() {
-            RecordError::Permanent("the guide decode pass failed to compile")
-        } else {
-            RecordError::Transient("the guide decode pass is not made (yet)")
-        }
-    })?;
+    let (paths, pass) = match paths {
+        Some(p) => match OF_PATHS[p.world.size as usize].get() {
+            Some(Some(pass)) => (Some((p, pass)), pass),
+            Some(None) => return Err(RecordError::Permanent("the path-traced guide decode pass failed to compile")),
+            None => {
+                prepare_paths(p.world.size);
+                return Err(RecordError::Transient("the path-traced guide decode pass is not made (yet)"));
+            }
+        },
+        None => (
+            None,
+            pass().ok_or_else(|| {
+                if failed() {
+                    RecordError::Permanent("the guide decode pass failed to compile")
+                } else {
+                    RecordError::Transient("the guide decode pass is not made (yet)")
+                }
+            })?,
+        ),
+    };
     let size = {
         // SAFETY: a live output's description.
         let desc = unsafe { outputs.albedo.GetDesc() };

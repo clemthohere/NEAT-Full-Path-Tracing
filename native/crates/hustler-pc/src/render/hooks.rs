@@ -437,12 +437,14 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
     }
     textures.extend(reactive);
     textures.extend(transparency);
+    let eye = camera.or_else(|| title_camera(ask));
+    let mut rain = None;
     // Ray Reconstruction as it goes on from picture to picture, beside the engine's next frame ([`super::overlap`]).
     let beside = r.may_end_beside() && super::dlss::goes_on(&input);
     overlap::lives(beside);
     if beside {
         // SAFETY: the caller's.
-        match unsafe { dlss_beside(r, &mut input, &textures, [&depth, &vectors], exposure.as_ref(), &output, first.as_ref()) } {
+        match unsafe { dlss_beside(r, &mut input, &textures, [&color, &depth, &vectors], exposure.as_ref(), &output, first.as_ref(), format, eye, &mut rain) } {
             Ok(()) => return Ok(()),
             Err(why) => {
                 overlap::lives(false);
@@ -451,12 +453,11 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
         }
     }
     let mut evaluated = Err("DLSS: no list of ours could be had for it".to_owned());
-    let eye = camera.or_else(|| title_camera(ask));
     // SAFETY: the caller's; the list is ours, opened by `aside`, and the textures are at home in it.
     let ran = unsafe {
         r.aside(&textures, |list| {
             // (Ours stays for some frames after nobody has asked for it.)
-            let rain = super::drops::apart(list, &input, &color, &vectors, super::drops::may_fall_into(format), eye);
+            let rain = rain.or_else(|| super::drops::apart(list, &input, &color, &vectors, super::drops::may_fall_into(format), eye));
             if let Some(rain) = &rain {
                 input.vectors = rain.vectors.as_raw();
                 if let Some(dry) = &rain.dry {
@@ -513,14 +514,18 @@ fn tell_of_inputs(of: [Option<&Arc<Tex>>; 7]) {
 ///
 /// # Safety
 /// As [`dlss_in`].
+#[allow(clippy::too_many_arguments, reason = "one dispatch's inputs")]
 unsafe fn dlss_beside(
     r: &mut Recorder,
     input: &mut super::dlss::Inputs,
     textures: &[Arc<Tex>],
-    [depth, vectors]: [&Arc<Tex>; 2],
+    [color, depth, vectors]: [&Arc<Tex>; 3],
     exposure: Option<&Arc<Tex>>,
     output: &Arc<Tex>,
     first: Option<&super::sharpen::Instead>,
+    format: Option<u32>,
+    eye: Option<super::skodar::Eye>,
+    rain: &mut Option<super::drops::Rain>,
 ) -> Result<(), String> {
     let known = overlap::known();
     let twins = known.all();
@@ -528,15 +533,29 @@ unsafe fn dlss_beside(
     used.extend(twins.iter().map(|t| t.0.clone()));
     used.sort_by_key(|t| t.id);
     used.dedup_by_key(|t| t.id);
+    let orig = (input.color, input.vectors, input.dry.clone());
     let mut halfway = Err("no list to be had".to_owned());
     // SAFETY: the caller's; the list is ours, opened by `aside`, and the textures are at home in it.
     unsafe {
         r.aside(&used, |list| {
+            *rain = super::drops::apart(list, input, color, vectors, super::drops::may_fall_into(format), eye);
+            if let Some(rain) = rain.as_ref() {
+                input.vectors = rain.vectors.as_raw();
+                if let Some(dry) = &rain.dry {
+                    (input.color, input.dry) = (dry[0].as_raw(), Some(dry.clone()));
+                }
+            }
             halfway = super::dlss::decodes(list, input);
             twins.iter().for_each(|(tex, twin)| overlap::copy(list, &known, tex, &twin.twin));
         })
     };
-    let halfway = halfway?;
+    let halfway = match halfway {
+        Ok(halfway) => halfway,
+        Err(why) => {
+            (input.color, input.vectors, input.dry) = orig;
+            return Err(why);
+        }
+    };
     // (Of the engine's own textures it reads copies, once it was seen that the next frame waited for one.)
     let mut reads = Vec::new();
     let mut seen = |tex: &Arc<Tex>| match known.twin(tex.id, overlap::RAYS).filter(|t| !t.late) {
@@ -546,8 +565,11 @@ unsafe fn dlss_beside(
             tex.viewed(false, 0).as_raw()
         }
     };
-    let engines = (input.depth, input.vectors, input.exposure);
-    (input.depth, input.vectors) = (seen(depth), seen(vectors));
+    let engines = (input.depth, input.exposure);
+    input.depth = seen(depth);
+    if rain.is_none() {
+        input.vectors = seen(vectors);
+    }
     if let Some(exposure) = exposure {
         input.exposure = seen(exposure);
     }
@@ -558,10 +580,14 @@ unsafe fn dlss_beside(
         if let Some(first) = first.filter(|_| done.is_ok()) {
             super::sharpen::record(list, first, &output.resource);
         }
+        if let Some(rain) = rain.as_ref().filter(|_| done.is_ok()) {
+            rain.fall(list, input, &output.resource);
+        }
     };
     // SAFETY: the caller's; the copies are at home as the textures are.
     unsafe { r.alone(&reads, &[output.id], copies, evaluates) };
-    (input.depth, input.vectors, input.exposure) = engines;
+    (input.depth, input.exposure) = engines;
+    (input.color, input.vectors, input.dry) = orig;
     done
 }
 
