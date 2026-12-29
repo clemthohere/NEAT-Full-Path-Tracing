@@ -281,12 +281,16 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
     auto real_ = [&](const char* k) { return float(atof(keys[k].c_str())); };
+    if (keys.count("scene")) which = keys["scene"]; // (several scenes in one line, on one computer: "face | name=a ; scene=facenoon name=a")
     const bool somebody = which.rfind("face", 0) == 0;
+    // (With somebody there the software card made the reference's program in a minute and a half and then sat on its first picture for more than a quarter of an hour. So this computer's own rays are
+    // the reference unless a line asks for another.)
+    { bool asked = false, ways = false; for (int i = 4; i < argc; i++) { asked |= !strncmp(argv[i], "truth=", 6); ways |= !strncmp(argv[i], "exact=", 6); } if (somebody && !asked) keys["truth"] = "exact"; if (keys["truth"] == "exact" && !ways) keys["exact"] = "512"; }
     const u32 W = num("w"), H = num("h"), N = W * H;
     const std::map<string, u32> parts = {{"misty", 1}, {"half", 2}, {"shown", 8}, {"signs", 64}, {"glossy", 128}, {"glints", 1u << 13}, {"light", 1u << 15}, {"cover", 1u << 21}, {"through", 1u << 24}, {"alike", 1u << 27}, {"glitter", 1u << 29}, {"wet", 1u << 30}, {"rests", 1u << 23}};
     u32 tune = 1 | 8 | 64 | 128 | 16u << 8 | 1u << 13 | 1u << 15 | 1u << 27 | 1u << 29 | 1u << 30 | 1u << 23;
@@ -325,11 +329,13 @@ int main(int argc, char** argv)
         if (GetTickCount64() - b > 2000) printf("%s took %.1f s, %zu bytes kept\n", n, (GetTickCount64() - b) / 1000.0, blob ? blob->GetBufferSize() : 0);
     };
     auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + fileOf(n) + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
+    // ("flesh" in two halves, where patch.sh could make them: the software card falls over in the whole one. "whole=1" is that all the same.)
+    const bool halves = somebody && !keys.count("whole") && fileOf("flesh") == "flesh" && [&] { FILE* f = fopen((programs + "/flesh_hair.dxil").c_str(), "rb"); if (f) fclose(f); return f != nullptr; }();
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "skin"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "flesh_skin", "flesh_hair", "skin"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
-        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (there(programs, names[i])) program(names[i]); });
+        for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (!(!strcmp(names[i], "flesh") ? halves : !strncmp(names[i], "flesh_", 6) && !halves) && there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
     }
     if (keys.count("only")) { printf("all programs %.1f s\n", (GetTickCount64() - t0) / 1000.0); ExitProcess(0); }
@@ -489,15 +495,15 @@ int main(int argc, char** argv)
     };
     look();
     // The title's measure of narrow places (the last word of OFF_FG: the way that is open on the mean, as long as so much of all around is open): rays against what the picture has, strands
-    // and all, by their cosine, as far as "narrow" says; then evened a little over the pixels around, as one made of the picture alone is. (Once, for the camera's own place.)
+    // and all, by their cosine, as far as "narrow" says; those of hair begin "narrowhair" metres off, since the title's own sees a head of hair as one thing, not what lies between its strands; then evened a little over the pixels around, as one made of the picture alone is. (Once, for the camera's own place.)
     vector<float> openness(N, 1);
     auto narrows = [&]() {
-        if (!somebody && !given_narrow) return; vector<V> cone(N, V{0, 0, 0}); const u32 many = std::max(num("narrowrays"), 1u); const float power = real_("narrowpow");
+        if (!somebody && !given_narrow) return; vector<V> cone(N, V{0, 0, 0}); const u32 many = std::max(num("narrowrays"), 1u); const float power = real_("narrowpow"), off_ = std::min(real_("narrowhair"), .5f * narrow);
         rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
             u32 i = y * W + x; if (what[i] < 0) continue; V n = plain[i], sum = {0, 0, 0}; if (!(narrow > 0)) { cone[i] = n; continue; }
             V p = s.eye + (right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis) * deep[i] + n * 8e-4f, t = norm(cross(fabsf(n.z) < .9f ? V{0, 0, 1} : V{1, 0, 0}, n)), k = cross(n, t); u32 open_ = 0; Dice u = {i * 2654435761u};
-            for (u32 j = 0; j < many; j++) { float r2 = (j + u()) / many, a = 2.39996323f * j + 6.2831853f * u(), r = sqrtf(r2); V d = t * (r * cosf(a)) + k * (r * sinf(a)) + n * sqrtf(std::max(1 - r2, 0.f)); if (cast(s, p, d, SEEN, 0, true, narrow).box < 0) { open_++; sum = sum + d; } }
+            for (u32 j = 0; j < many; j++) { float r2 = (j + u()) / many, a = 2.39996323f * j + 6.2831853f * u(), r = sqrtf(r2); V d = t * (r * cosf(a)) + k * (r * sinf(a)) + n * sqrtf(std::max(1 - r2, 0.f)); if (cast(s, p, d, SEEN, stuff[i] ? off_ : 0.f, true, narrow).box < 0) { open_++; sum = sum + d; } }
             float l = sqrtf(dot(sum, sum)); cone[i] = open_ ? sum * (powf(float(open_) / many, power) / std::max(l, 1e-6f)) : n * .01f;
         } });
         rows([&](u32 y) { for (u32 x = 0; x < W; x++)
@@ -591,7 +597,7 @@ int main(int argc, char** argv)
         const bool early = !parted || keys.count("early"); // ("signs" before the glitter, as it was)
         if (tune & 64 && early) one("signs", SPOTS / 64, 1, 1);
         if (parted) one("glitterGive", gx, gy, 1);
-        if (tune >> 24 & 1 && goes("flesh")) one("flesh", gx, gy, 1);
+        if (tune >> 24 & 1 && halves && ("," + keys["skip"] + ",").find(",flesh,") == string::npos) { one("flesh_skin", gx, gy, 1); one("flesh_hair", gx, gy, 1); } else if (tune >> 24 & 1 && goes("flesh")) one("flesh", gx, gy, 1);
         one(apart ? "ways" : "choose", gx, gy, 1);
         if (tune & 64 && !early) one("signs", SPOTS / 64, 1, 1);
         if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
@@ -867,7 +873,7 @@ int main(int argc, char** argv)
 if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
     else
     {
-        program("truth"); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
+        program("truth"); t0 = GetTickCount64(); u32 many = num("truth"), firsts = 0; u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
         jx = jy = 0; if (keys["jitter"] != "0") look();
         // ("strands": the reference's rays meet the hairs, too. Its first ones begin 3 cm and more off somebody, so what lies nearer than that is still not in their way.)
         if (!late.empty())
@@ -879,9 +885,14 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         {
             tick++; frame(tick, k == 0);
             factsSet = false; begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); facts(); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
-            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (somebody && many % 2 == 0 && k + 1 == many / 2) fetch(half1, halfG); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
+            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
+            if (k == 0) { fetch(truth, truthGleam); double all_ = 0; for (V v : truth) all_ += lum(v); if (!(all_ > 0)) { printf("FAILED no light in the reference: the card gave up\n"); ExitProcess(5); } }
+            // ("truthmost": seconds. As many frames as that allows are the reference then.)
+            if (k > 0 && k + 1 < many && GetTickCount64() - t0 > u64(num("truthmost")) * 1000) { printf("reference: stopped after %u frames of %u\n", k + 1, many); many = k + 1; }
+            if (somebody && !firsts && k + 1 < many && ((k + 1) * 2 >= many || GetTickCount64() - t0 > u64(num("truthmost")) * 500)) { fetch(half1, halfG); firsts = k + 1; }
         }
-        fetch(truth, truthGleam); if (!half1.empty()) for (u32 i = 0; i < N; i++) { V a = truth[i] * 2 - half1[i], b = truthGleam[i] * 2 - halfG[i]; half2.push_back(a); halfG2.push_back(b); }
+        // (The second half: what is left of the mean of all without the first.)
+        fetch(truth, truthGleam); if (firsts && firsts < many) { float a_ = float(many) / (many - firsts), b_ = float(firsts) / (many - firsts); for (u32 i = 0; i < N; i++) { half2.push_back(truth[i] * a_ - half1[i] * b_); halfG2.push_back(truthGleam[i] * a_ - halfG[i] * b_); } } else { half1.clear(); halfG.clear(); }
         save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
         printf("reference: %u frames %.1f s\n", many, (GetTickCount64() - t0) / 1000.0);
     }
@@ -895,7 +906,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     vector<V> exact; const u32 ways_ = somebody ? num("exact") : 0;
     if (ways_)
     {
-        u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0});
+        u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0}); const bool only_ = keys["truth"] == "exact"; const u32 first_ = ways_ / 2; if (only_) half1.assign(N, V{0, 0, 0});
         auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
         auto straight = [&](V p, V n, bool sun) {
             V e = {0, 0, 0}; float c = dot(n, s.sun); if (sun && c > 0 && lum(s.sunny) > 0 && cast(s, p, s.sun, SEEN, 0, true).box < 0) e = e + s.sunny * c;
@@ -904,9 +915,10 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         };
         rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
-            u32 i = y * W + x; if (what[i] < 0) continue; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis, n = unpacked(face[i * 4 + 1]), at_ = s.eye + d * deep[i] + plain[i] * 4e-4f, sum = straight(at_, n, false) * float(ways_); Dice u = {i * 2654435761u + 99}; const float u0 = u(), u1 = u();
+            u32 i = y * W + x; if (what[i] < 0) continue; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis, n = unpacked(face[i * 4 + 1]), at_ = s.eye + d * deep[i] + plain[i] * 4e-4f, base_ = straight(at_, n, false), sum = {0, 0, 0}; Dice u = {i * 2654435761u + 99}; const float u0 = u(), u1 = u();
             for (u32 j = 0; j < ways_; j++)
             {
+                if (only_ && j == first_) half1[i] = (base_ + sum * (1.f / first_)) * s.exposure;
                 V o = at_, m = n, through = {1, 1, 1};
                 for (int k = 0; k < 5; k++)
                 {
@@ -916,8 +928,10 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
                     through = through * s.boxes[g.box].colour; m = dot(g.n, w) > 0 ? g.n * -1 : g.n; o = o + w * g.t + m * 4e-4f; sum = sum + through * straight(o, m, true);
                 }
             }
-            exact[i] = sum * (s.exposure / ways_);
+            exact[i] = (base_ + sum * (1.f / ways_)) * s.exposure;
         } });
+        // ("truth=exact": this is the reference then, for the light alone. What is mirrored is held against itself.)
+        if (only_) { truth = exact; truthGleam = sumGleam; if (first_) for (u32 i = 0; i < N; i++) half2.push_back((exact[i] * float(ways_) - half1[i] * float(first_)) * (1.f / (ways_ - first_))); halfG = halfG2 = sumGleam; }
         printf("exact: %u ways %.1f s\n", ways_, (GetTickCount64() - b) / 1000.0);
     }
     // Of somebody: each part, the fine relief of their skin, and pictures of them alone.
@@ -976,7 +990,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         // (The light by itself: so bright that the skin's mean is a middle grey.)
         double mean = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (skin_(i)) { mean += lum(truth[i]); n++; } float gain = float(.35 / std::max(mean / std::max(n, 1u), 1e-9)); auto alone = [&](vector<V> v) { for (u32 i = 0; i < N; i++) if (what[i] < 0) v[i] = {0, 0, 0}; return v; };
         large(tag + "-face-light", alone(sumLit), gain); large(tag + "-face-one", alone(lit), gain); large(tag + "-face-logs", alone(eachLit), gain); large(tag + "-face", pictureOf(sumLit, sumGleam), 1);
-        if (num("truth")) { large(which + "-face-truth-light", alone(truth), gain); large(which + "-face-truth", pictureOf(truth, truthGleam), 1); }
+        if (num("truth") || keys["truth"] == "exact") { large(which + "-face-truth-light", alone(truth), gain); large(which + "-face-truth", pictureOf(truth, truthGleam), 1); }
         if (!exact.empty()) large(which + "-face-exact-light", alone(exact), gain);
         { vector<V> v(N); for (u32 i = 0; i < N; i++) v[i] = V{1, 1, 1} * (what[i] < 0 ? 0 : openness[i]); large(which + "-face-narrow", v, 1.6f); }
     };
@@ -1002,7 +1016,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
     told("all", [](u32) { return true; });
     for (size_t b = 0; b < s.boxes.size(); b++) { char n[48]; snprintf(n, 48, "thing %zu%s%s", b, *s.boxes[b].name ? " " : "", s.boxes[b].name); told(n, [&](u32 i) { return what[i] == int(b); }); }
-    if (somebody) somebodyTold(told);
+    if (somebody) { if (keys["truth"] == "exact") printf("(\"true\" is this computer's own rays here, for the light; the mirror is held against itself)\n"); somebodyTold(told); }
     printf("parts:\n"); for (u32 y = 0; y < 6; y++) { for (u32 x = 0; x < 8; x++) { double a = 0, b = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && (i % W) * 8 / W == x && (i / W) * 6 / H == y) { a += lum(sumLit[i]); b += lum(truth[i]); } if (b > 0) printf(" %.2f", a / b); else printf("  -- "); } printf("\n"); }
     fflush(stdout); ExitProcess(0);
 }
