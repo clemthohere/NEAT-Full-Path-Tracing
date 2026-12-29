@@ -1,4 +1,2 @@
-face | name=base frames=64 truth=128
-facenoon | name=base frames=64 truth=128
-facenight | name=base frames=64 truth=128
-faceroom | name=base frames=64 truth=128
+# Somebody's head in four lights, one after the other on one computer (8 minutes). More of it: face.h and the keys at the top of lab.cpp.
+face | name=base frames=64 ; name=base frames=64 scene=facenoon ; name=base frames=64 scene=facenight ; name=base frames=64 scene=faceroom
