@@ -1269,7 +1269,10 @@ came from, and a cache of light by place.
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
   through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
   the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
-  are in no structure for rays: the engine's measure of narrow places still counts on people for that reason.
+  are in no structure for rays, but the colour that the engine gives hair is that of a dense mass of it, all the shade between its strands in it (Chiang and others 2016). So the
+  engine's measure of narrow places takes no light off hair a second time (hair in shade had 0.75 to 0.83 of what the reference says by that): it only shares the light out between the strands within some
+  centimetres, by the same power as before (`foldsOf`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`HAIR_DEEP`). The light on hair is
+  evened with that on hair alone. `set path_order 2048` in a scene is the way it was.
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no

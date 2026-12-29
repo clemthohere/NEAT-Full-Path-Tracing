@@ -53,7 +53,7 @@ cbuffer Settings : register(b0)
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define NARROW_HAIR 0.55      // how much the title's own measure of narrow places counts in people's hair, whose strands are not in the rays' scene
+#define NARROW_HAIR 0.55      // by which power of the title's own measure of narrow places the light on people's hair is laid out between its strands ("foldsOf")
 #define FOLDS 0.8             // and by which power of it the light on people is laid out over the few centimetres that "skin" evens: no light is lost by that
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
