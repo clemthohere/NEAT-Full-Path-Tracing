@@ -559,8 +559,6 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         bool close = false;
         if (kind == 0u)
         {
-            // (On people as "startOfRay" and "closeHere" have it.)
-            if (closely) { from = closeStart(outer, s.p, s.g, s.back, z); begin = CLOSE_FROM; }
             d = cosineSample(s.n, u);
             goes = dot(d, s.n) > 0.0 && dot(d, s.g) > 0.0;
             weight = spread(s, dot(d, s.n), saturate(dot(normalize(d + s.back), s.back)));
@@ -573,7 +571,6 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             weight = shadowing(b, d);
             float low = dot(d, s.g);
             if (o.apart && low < 0.01) d = normalize(d + s.g * (0.01 - low));
-            if (closely) { from = closeStart(outer, s.p, s.g, s.back, z); begin = mirrorFrom(d, s.g); }
         }
         else if (kind == 2u)
         {
@@ -590,7 +587,8 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         }
         if (!goes) continue;
         gFromPlace = kind == 0u;
-        if (kind < 2u && closely) close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_);
+        // (What comes from around to people as "startOfRay" and "closeHere" have it.)
+        if (kind < 2u && closely) { from = closeStart(outer, s.p, s.g, s.back, z); begin = closeFrom(kind == 1u, s.g, d); close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_); }
         if (close && block(1u, LIGHT_SEES, from, d, begin, near_) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
         else if (grown)
         {

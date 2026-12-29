@@ -1935,15 +1935,15 @@ float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
     return o.found && !o.person ? p + n * (o.off + 0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
                                 : p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
 }
-// Light that bounces starts right off people, not a finger's breadth before them: what touches somebody, a collar the neck, a chin the throat, is in its way from there
-// on. The rays' body may lie up to a centimetre beside the picture's: "before" has the ways begin outside of it. (Not for lamps: their shadows have hard edges, and the
-// facets of that body would show in them.)
-// Hair is not in the rays' scene and has starts of its own.
+// What comes from around starts right off people, not a finger's breadth before them: what touches somebody, a collar the neck, a chin the throat, is in its way from
+// there on. The rays' body may lie up to a centimetre beside the picture's: "before" has the ways begin outside of it. (Not for lamps: their shadows have hard edges, and
+// the facets of that body would show in them.) Hair is not in the rays' scene and has starts of its own.
+//  - A mirror's ways count where they go out low, too: along a cheek at its edge they would meet the next facet of the cheek. They look from where they are as far out as
+//    the two bodies may lie beside each other: 4 mm on for one that goes straight out, 3 cm for one at 8 degrees and below.
 #define CLOSE_FROM 0.001
+#define CLOSE_BESIDE 0.004
+float closeFrom(bool mirror, float3 n, float3 way) { return mirror ? clamp(CLOSE_BESIDE / max(dot(n, way), 1e-3), CLOSE_FROM, 0.03) : CLOSE_FROM; }
 bool isClose(Outer o, uint stuff) { return o.person && !isHair(stuff, gTick); }
-// What they mirror as well. But most of that comes in low at a face's edge, and there a way must be clear of the body's own facets, which lie up to a few millimetres beside
-// the picture's: the lower it goes, the later it sees.
-float mirrorFrom(float3 way, float3 n) { return clamp(0.004 / max(dot(way, n), 0.01), CLOSE_FROM, 0.03); }
 float3 closeStart(Outer o, float3 p, float3 n, float3 back, float z) { return p + n * (0.002 + 0.001 * z) + back * (o.before + 0.001 + 0.0006 * z); }
 // Whether a building is in the way: any will do.
 float building(float3 o, float3 d, float tmin, float tmax)

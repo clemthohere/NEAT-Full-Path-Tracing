@@ -1269,7 +1269,17 @@ came from, and a cache of light by place.
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
   through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
   the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
-  are in no structure for rays: the engine's measure of narrow places still counts on people for that reason.
+  are in no structure for rays: the engine's measure of narrow places still counts in hair for that reason (`NARROW_HAIR`).
+- **What touches somebody** (`closeStart`, `closeHere`, `foldsOf`, `skin`). The rays' body of a person lies up to a centimetre beside the picture's, so ways from skin and clothes once left out
+  their first 3 cm: a collar on the neck, a chin over the throat and lips on each other were not there for them. The engine's measure of narrow places stood in for that, and took light a second
+  time for all that the rays do see: a throat had 0.7 to 0.8 of the reference's light. That measure goes by pixels, not by metres, so no power of it is right near and far. Now it is done in three parts,
+  which need each other: with the measure left out alone, faces were flat.
+  - Ways start right off the body, by as much towards the eye as it stands before the picture there (`Outer.before`). Lamps' rays do not: their shadows have hard edges and would show its facets.
+  - The first 5 cm of a way are looked for in the picture's own depth too, in 6 places (`intoThem`), for lids, seams and locks of hair on the brow. Whichever of both finds something, it counts once,
+    and what the last picture shows there is the light that comes: red light of skin on skin is among it. Where that picture does not have the place, right after a cut, the ray's own answer stands.
+    What is seen has a front only, so a way that goes in behind it from beside is the rays' to know. From some 13 m on, where 3 pixels are more than 5 cm, there is no such look.
+  - The engine's measure takes nothing from skin and clothes any more. It says how the light lies over the up to 3 cm that `skin` evens: all light found there is shared out by it (sums over sums, so
+    that none is lost or won). Its trembling is evened over the nearest looks of the same pass, which are read anyway.
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
@@ -1671,10 +1681,11 @@ came from, and a cache of light by place.
   `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same. The marks of the
   card's clock say in one start which of them is the fastest.
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
-  `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
+  `path_narrow` 0.25, for the rays find most of what is narrow themselves; in people's hair it stays at 0.55, and from skin and clothes it takes nothing. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
   `docs/scenes/paths-costs.txt` leaves out one after the other and has the card's clock say what each costs, by day and on a rainy night.
-  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people alone, for by it a wet door frame
-  was near black beside a handrail.
+  What is rough mirrors by as much less as it has less light; the engine's own rule for mirrors in narrow places holds for people's hair alone, for by it a wet door frame
+  was near black beside a handrail, and skin and clothes had only 0.74 to 0.87 of what they mirror: their mirrors' ways meet the chin and the collar themselves. Those start right off the body as
+  well, but look from where they are 4 mm out (`closeFrom`), for a way that leaves a cheek at a flat angle would meet the cheek's next facet.
 - **What it needs**: an NVIDIA RTX card, DLSS and Ray Reconstruction, which it turns on. What the denoiser is told of comes from the paths: how far
   mirrored things are, the surfaces' relief, how quickly the light changes (`rr_decode.hlsl` with `PATHS`). While something is missing the engine's own
   light stays and the menu says why (`hindered`).
@@ -1756,7 +1767,8 @@ player never meets it. The scene goes on once it has a frame (a new driver or bu
 What it shares with the normal way it can't show a fault of. That is:
 
 - **The rays' scene**: simpler than the picture, and simpler still far away; no grass (but what `among` makes of it, by the reference's own light), no hair,
-  little of what is small. Rays start a little before the picture's surface (`startOf`), at later places 12 mm before it or half way to what is nearer. Ways
+  little of what is small. Rays start a little before the picture's surface (`startOf`, on skin and clothes `closeStart` with the same look into the picture's depth as the normal way: pictures of the
+  reference from before that are too light where something touches somebody, by up to a fifth in a made-up head), at later places 12 mm before it or half way to what is nearer. Ways
   that a normal map leans under the surface itself bring nothing.
 - **What a surface is behind the first place**: its colour as `albedo` has it, its metal and gloss as `finished` has them, at every place of a way and as smooth as
   they are; what is painted by the numbers of `varnish`, no smoother than a roughness of 0.14. What neither knows is matte. Leaves and curtains let light through by the rule of `meet`, and nothing else but glass. Panes with a
