@@ -857,17 +857,18 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     }
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
-#ifndef HEAVY
 // What touches somebody is finer in the picture than in the rays' scene: lips, lids, the seam of a collar, a lock of hair on the brow. So the first CLOSE metres of a way
 // from people are looked for in the picture's own depth as well. Whichever of both finds something, it counts once: each way brings the light of one place. "at": the
 // pixel that shows it; "far": how far that is. ("axes" of this frame. What is seen has a front only: a way that goes in behind it, from beside, is the rays' to know.)
 // Six looks went past most of what a way meets at a flat slant: from under the nose the lip below, and what goes past that has the sky instead of the light of sunlit skin. So
 // there are twelve, and each says as well whether the way goes through the face that the picture has there between this look and the ones beside, though neither lies below it.
+// "shade": it is only asked whether something keeps a lamp's light off them, "most" metres far. Then it is all the same from which side the way goes in, and hair is no wall:
+// "far" is how much of it there is on the way.
 #define CLOSE 0.05
 #define CLOSE_LOOKS 12u // six at a time
 #define CLOSE_THICK 0.02
 #define LOCK_THICK 0.01 // a lock of hair: by what a throat beside one gets, with six looks for it
-bool intoThem(float3 p, float3 d, float u, out uint at, out float far)
+bool intoThem(float3 p, float3 d, float u, float most, const bool shade, out uint at, out float far)
 {
     float pixel = 2.0 * length(gCam.y) / float(gFull.y) * dot(p, gZ);
     at = 0u; far = 0.0;
@@ -883,7 +884,7 @@ bool intoThem(float3 p, float3 d, float u, out uint at, out float far)
         [unroll] for (i = 0u; i < 6u; i++)
         {
             float k = (float(first + i) + u) / float(CLOSE_LOOKS), own;
-            along[i] = 1.5 * pixel + CLOSE * k * k; step_[i] = CLOSE * (2.0 * float(first + i) + 1.0) / float(CLOSE_LOOKS * CLOSE_LOOKS);
+            along[i] = 1.5 * pixel + most * k * k; step_[i] = most * (2.0 * float(first + i) + 1.0) / float(CLOSE_LOOKS * CLOSE_LOOKS);
             float3 to = p + d * along[i];
             float c = dot(to, gZ);
             float2 uv = float2(dot(to, gX), -dot(to, gY)) / max(c, 0.05) * 0.5 + 0.5;
@@ -898,20 +899,104 @@ bool intoThem(float3 p, float3 d, float u, out uint at, out float far)
         [unroll] for (i = 6u; i-- > 0u;)
         {
             // It has gone below that surface, from a place that lies above it. (A hair has no front: behind it is the rest of its lock, whichever way it is seen from.)
-            float off = dot(it[i] - p, face[i]), sinks = dot(d, face[i]), thick = select(hair[i], LOCK_THICK, CLOSE_THICK + along[i]);
-            bool above = and(under[i] > 0.0, and(off - sinks * along[i] > 0.0002 + 0.3 * pixel, off < 0.02 * along[i] + 0.5 * pixel));
+            float off = dot(it[i] - p, face[i]), sinks = dot(d, face[i]), thick = select(hair[i], LOCK_THICK, CLOSE_THICK + (shade ? 0.0 : along[i]));
+            bool above = and(under[i] > 0.0, and(off - sinks * along[i] > 0.0002 + 0.3 * pixel, or(shade, off < 0.02 * along[i] + 0.5 * pixel)));
             // Or it goes through it right beside: as near to this look as half the way to the next.
             float meets = off / min(sinks, -1e-6);
             float3 beside = it[i] - p - d * meets;
             bool through = and(and(off < 0.0, sinks < 0.0), and(and(abs(meets - along[i]) < 0.25 * step_[i], meets > 0.3 * pixel), dot(beside, beside) < 0.25 * step_[i] * step_[i]));
             // (Hair by every other look alone: a lock is as thick as it is for six.)
-            bool here = and(and(z[i] > 0.0, and(in_, abs(under[i]) < thick)), select(hair[i], and(under[i] > 0.0, (i & 1u) == turn), or(above, through)));
-            at = select(here, which[i], at); far = select(here, along[i], far);
+            bool here = and(and(z[i] > 0.0, and(in_, abs(under[i]) < thick)), select(hair[i], and(under[i] > 0.0, or(shade, (i & 1u) == turn)), or(above, through)));
+            if (shade) { far += select(and(here, hair[i]), step_[i], 0.0); here = and(here, !hair[i]); }
+            else far = select(here, along[i], far);
+            at = select(here, which[i], at);
             found = or(found, here);
         }
     }
     return found;
 }
+#define OF_SHELLS 0x01u
+#define HEAD_WIDE 0.35 // what is behind hair as near as this is whose hair it is
+// How much hair there is on a way from "at" on, in metres: what lies in the shells.
+float hairOn(float3 o, float3 d, float at, float most)
+{
+    float since = at, deep = 0.0;
+    [loop] for (uint i = 0u; i < 4u && at < most; i++)
+    {
+        RayDesc r = { o, at, d, most };
+        QUERY(RAY_FLAG_FORCE_OPAQUE) q;
+        q.TraceRayInline(scene1, RAY_FLAG_NONE, OF_SHELLS, r);
+        q.Proceed();
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) break;
+        float t = q.CommittedRayT();
+        if (!q.CommittedTriangleFrontFace()) deep += t - since;
+        since = t;
+        at = t + 0.001;
+    }
+    return deep;
+}
+// The same for the way's beginning, by the picture itself. The shells are simpler than the hair that is drawn, and smaller here and there: a strand that stands outside of them had nothing
+// behind it, and a band of a head's whole outline was pale before all that is brighter than the hair. The picture knows each lock, and where this frame's strands let something else be
+// seen, the way is free there, as often as it should be. What is seen counts as a layer so and so deep; a pixel says nothing of what is behind its own strand. "till": so far the picture
+// knows, for a way may leave it. ("axes" of this frame.)
+#define HAIR_SEEN 0.04
+#define HAIR_LAYER 0.03
+#define HAIR_LOOKS 6u
+float hairSeen(uint own, float3 o, float3 d, float most, out float till)
+{
+    uint which[HAIR_LOOKS], i;
+    float far_[HAIR_LOOKS], long_[HAIR_LOOKS], to_[HAIR_LOOKS], from = 0.0, deep = 0.0, u = rnd();
+    float2 by = rnd2();
+    bool in_ = true, hides = false;
+    till = 0.0;
+    // (Each for a longer piece than the one before, and up to a pixel beside the way. All are asked for at once.)
+    [unroll] for (i = 0u; i < HAIR_LOOKS; i++)
+    {
+        float k = float(i + 1u) / float(HAIR_LOOKS), to = k * k * min(most, HAIR_SEEN);
+        float3 p = o + d * lerp(from, to, u);
+        float c = dot(p, gZ);
+        float2 at = (float2(dot(p, gX), -dot(p, gY)) / max(c, 0.05) * 0.5 + 0.5) * float2(gFull) + by * 2.0 - 1.0;
+        in_ = and(and(in_, c > 0.05), and(all(at >= 0.0), all(at < float2(gFull))));
+        uint2 q = min(uint2(max(at, 0.0)), gFull - 1u);
+        which[i] = q.y * gFull.x + q.x; far_[i] = select(in_, c, 0.0); long_[i] = to - from;
+        to_[i] = select(in_, to, 0.0);
+        from = to; u = frac(u + 0.61803399); by = frac(by + float2(0.75487767, 0.56984029));
+    }
+    [unroll] for (i = 0u; i < HAIR_LOOKS; i++)
+    {
+        float had = asfloat(world.Load(OFF_FG + which[i] * 16u)), under = far_[i] - had;
+        bool before = and(had > 0.0, under > 0.0), layer = and(and(before, under < HAIR_LAYER), isHair(world.Load(stuffAt(which[i])), gTick));
+        // (Behind an ear, a collar or another lock nobody sees whether there is hair: from there on the shells say it.)
+        hides = or(hides, and(before, !layer));
+        till = select(hides, till, max(till, to_[i]));
+        deep += select(and(and(layer, !hides), which[i] != own), long_[i], 0.0);
+    }
+    return deep;
+}
+// What people and their hair leave of a lamp's light on its way to "p" on one of them: "d", and "most" metres far at the most. The rays to the lamps begin a finger's breadth before people,
+// and their hair is not in what those rays meet. So no nose, no chin and no lock threw a shade by lamplight: a lip under a nose had four to seven times its light, an ear under hair all that a lamp
+// can give. Rays that begin at the skin went past a nose as well, for the body that they meet is coarse, and its facets would show in the shades' hard edges. The picture knows all this as finely
+// as it is drawn: it is asked for the first SHADE_REACH metres, and from CLOSE on the shell of hair around their heads too, by how much of it there is on the way. (The edge of a shade is as soft as the
+// lamp is large, for each look goes to another spot on it.) Hair is asked as for the light that comes through it ("oneLamp", people.hlsl); "own" is its pixel.
+#define SHADE_REACH 0.1
+#define SHADE_LEAST 0.02 // what is less is none
+#define LOCK_DYE 0.06 // the hair before somebody's skin: whose it is nobody knows, and it is taken for brown
+#define HAIR_FAR 40.0 // nobody's body is known from there on
+float3 pastThem(uint own, float3 p, float3 d, float most, bool hair, float3 dye)
+{
+    float till = 0.0, deep = 0.0;
+    uint at;
+    [branch] if (!hair)
+    {
+        if (intoThem(p, d, rnd(), min(SHADE_REACH, most), true, at, deep)) return 0.0;
+        till = CLOSE; dye = LOCK_DYE;
+    }
+    else if (!SHELLS_ALONE) deep = hairSeen(own, p, d, most, till);
+    float3 left = hairLeaves(dye, deep);
+    if (any(left > SHADE_LEAST)) left = hairLeaves(dye, deep + hairOn(p, d, till, min(most, HEAD_WIDE)));
+    return any(left > SHADE_LEAST) ? left : 0.0;
+}
+#ifndef HEAVY
 // And the light from there, as the last picture has it. Who goes along with the camera, on foot or in a vehicle, is where they were in the picture and not in the world: the
 // same pixel is asked then. (If that did not see it either the way is left to the rays: no other light of last frame's is to be had here, for that lies where rays keep what
 // they met, "hitAt". Nor is a lamp's work or a glint taken from there: "shownHere". But what the sun lights is no lamp's work, as bright as it may make something white: in a
@@ -943,7 +1028,7 @@ bool closeHere(uint i, uint2 ray)
     seedFor(ray, 0x5ee80000u);
     float far, met = asfloat(world.Load(hitAt(i)) & 0x7fffffffu);
     float3 p = viewRay(uint2(index % gFull.x, index / gFull.x)) * asfloat(world.Load(OFF_FG + index * 16u)), light;
-    if (!intoThem(p, unpackNormal(ray.y), rnd(), at, far) || (met > 0.0 && met < far) || !fromThem(at, light)) return false;
+    if (!intoThem(p, unpackNormal(ray.y), rnd(), CLOSE, false, at, far) || (met > 0.0 && met < far) || !fromThem(at, light)) return false;
     // (Marked as the picture's: the hints are for all of a tile, and learn nothing from it.)
     world.Store2(foundAt(i), packFound(light, far, unpackNormal(world.Load(OFF_FG + at * 16u + 4u))) | uint2(0u, OF_PICTURE));
     return true;
@@ -1754,12 +1839,31 @@ groupshared uint gsLow[256]; // by its number: the least that is seen of it arou
 groupshared uint gsIn[8];
 groupshared float gsNeed[256];
 groupshared uint gsSettled[8]; // of which there was nothing new for long
+// People throw shade on themselves, finer than a tile, and what a tile knows of a lamp would no longer hold for the wall behind them: around their outline that got half as much noise again. So
+// where a tile has both, what is nobody tells and goes by what it knows, and people ask for each lamp that they choose ("apart").
+groupshared uint gsNobody;
+bool apartFrom(Pixel s) { return s.person && gsNobody; }
+// But where one of these people is in the shade of a lamp that the wall is sure of, all of them in the tile go by their own rays alone: what the wall takes for granted and their rays take back
+// is right on the mean, but no light is less than none, and somebody in the shade before a lit wall had a pale seam of whole tiles by it.
+groupshared uint gsOwnShade;
+bool shadedOf(uint at, uint count)
+{
+    uint4 those = world.Load4(at);
+    bool any_ = false;
+    [unroll] for (uint t = 0u; t < 4u; t++)
+    {
+        uint v = those[t], k = v != 0u && t < count ? recordOf(v & 255u) : SEEN_N;
+        if (k < SEEN_N && (lampHidden(v) || lum(lampLeft(v)) < 0.5)) any_ = any_ || seenSure(gsRec[k]) > 0.0;
+    }
+    return any_;
+}
 // ("front": what is known of a lamp is taken for granted there, "lampsLit"; on the other side of a leaf only the rays say it.)
 void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
 {
     float u[4], chosen[4], total = 0.0;
     uint pick[4];
     uint many = min(gsListed, 256u);
+    bool apart = apartFrom(s);
     gClose = 1e-4;
     [unroll] for (uint z = 0; z < 4u; z++) { pick[z] = 0xffffffffu; chosen[z] = 0.0; u[z] = 0.0; }
     if (many == 0u) return;
@@ -1767,7 +1871,7 @@ void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
     for (uint k = 0; k < many; k++)
     {
         uint i = gsList[k];
-        float w = weigh(lampOf(i), s, v) * gsNeed[i];
+        float w = weigh(lampOf(i), s, v) * (apart ? 1.0 : gsNeed[i]);
         if (w <= 0.0) continue;
         total += w;
         float q = w / total;
@@ -1783,7 +1887,7 @@ void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
         if (m < fresh)
         {
             uint i = pick[m];
-            float often = front && i != 0xffffffffu && ((gsSettled[(i >> 5) & 7u] >> (i & 31u)) & 1u) ? SETTLED_ASKS : 1.0;
+            float often = front && !apart && i != 0xffffffffu && ((gsSettled[(i >> 5) & 7u] >> (i & 31u)) & 1u) ? SETTLED_ASKS : 1.0;
             world.Store(at + m * 4u, i == 0xffffffffu || (often < 1.0 && rnd() >= often) ? 0u : packLamp(i, total / (chosen[m] * float(fresh) * often)));
         }
 }
@@ -1794,14 +1898,20 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     header();
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     loadLamps();
-    if (lane == 0u) { gsZlo = 0x7f7fffffu; gsZhi = 0u; gsListed = 0u; gsNearN = 0u; gsFit = 0u; }
+    if (lane == 0u) { gsZlo = 0x7f7fffffu; gsZhi = 0u; gsNobody = 0u; gsListed = 0u; gsNearN = 0u; gsFit = 0u; }
     if (lane < 8u) { gsIn[lane] = 0u; gsSettled[lane] = 0u; }
     GroupMemoryBarrierWithGroupSync();
     uint index = id.y * gFull.x + id.x;
     uint4 g = all(id.xy < gFull) ? world.Load4(OFF_FG + index * 16u) : 0u;
     float z = asfloat(g.x);
     bool known = z > 0.0 && z < FAR_FADE;
-    if (known) { InterlockedMin(gsZlo, asuint(z)); InterlockedMax(gsZhi, asuint(z)); }
+    if (known)
+    {
+        Outer outer;
+        unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+        InterlockedMin(gsZlo, asuint(z)); InterlockedMax(gsZhi, asuint(z));
+        if (!outer.person && !(THROUGH && isHair(world.Load(stuffAt(index)), gTick))) InterlockedOr(gsNobody, 1u);
+    }
     axes();
     // Lamps the eye passes close by in this tile, then whether their bulbs show.
     float3 middle = 0.5 * (viewRay(group.xy * 8u + 3u) + viewRay(group.xy * 8u + 4u));
@@ -1974,7 +2084,7 @@ void look(uint3 id : SV_DispatchThreadID)
     unpackOuter(outside_, outer);
     float3 from = startOf(outer, p, facing_, back, z);
     float under = 0.02 + 0.0014 * z, deep = -1.0;
-    bool person = outer.person || (THROUGH && isHair(stuff, gTick)), coat = (g.w >> 31) != 0u && !person;
+    bool hair = THROUGH && isHair(stuff, gTick), person = outer.person || hair, coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
     uint film = filmBy(g, stuff, other);
     bool two = !person && !(coat && topRough(g, film) < 0.55 && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinBy(stuff));
@@ -1983,7 +2093,7 @@ void look(uint3 id : SV_DispatchThreadID)
     {
         uint slot = firstbitlow(todo), v = a[slot], its = v;
         todo &= todo - 1u;
-        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot));
+        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot)), left = 1.0, way = to - p;
         bool shade = false;
         if (two && slot >= n)
         {
@@ -1998,14 +2108,17 @@ void look(uint3 id : SV_DispatchThreadID)
         if (!(dot(d, gn) > 0.0)) its = v | LAMP_HIDDEN;
         else if (!shade)
         {
-            rays++;
+            // (Half the way at the most: what holds the lamp is no shade.)
+            [branch] if (person && z < HAIR_FAR) { float long_ = max(length(way), 1e-4); left = pastThem(index, p, way / long_, 0.5 * long_, hair, hair ? dyeOf(other) : 0.0); }
+            bool open = any(left > 0.0);
+            rays += open ? 1u : 0u;
             gSkip = 0.004;
-            bool open = !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person);
+            open = open && !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person);
             gSkip = 0.0;
             if (!open) its = v | LAMP_HIDDEN;
-            else if (gPane)
+            else if (gPane || any(left < 1.0))
             {
-                uint3 q = uint3(saturate(panes()) * 15.0 + float(hash32(index * 8u + slot ^ hash32(gTick)) >> 8) * 0x1p-24);
+                uint3 q = uint3(saturate(gPane ? left * panes() : left) * 15.0 + float(hash32(index * 8u + slot ^ hash32(gTick)) >> 8) * 0x1p-24);
                 if (any(q != 15u)) its = packGlazed(v, q);
             }
         }
@@ -2513,6 +2626,8 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
 void lampsLit(Pixel s, uint at, uint count, bool front, uint lane, uint layers, uint grain, float ahead, inout Given o)
 {
     gClose = 1e-4;
+    bool apart = apartFrom(s);
+    if (apart && gsOwnShade) front = false;
     uint4 those = world.Load4(at);
     // (One list of both: all that a lamp gives is worked out in one place, for all pixels of the group side by side.)
     uint todo = 0u;
@@ -2536,10 +2651,10 @@ void lampsLit(Pixel s, uint at, uint count, bool front, uint lane, uint layers, 
             if (v & LAMP_GLAZED) seen = rnd() < lum(much);
             if (front)
             {
-                InterlockedAdd(gsTally[i], seen ? 65537u : 1u);
+                if (!apart) InterlockedAdd(gsTally[i], seen ? 65537u : 1u);
                 uint k = recordOf(i);
                 // (One that was in nobody's view for long, and asked for by one ray in thirty: this one says that it is now, and does not stand for all the others.)
-                if (k < SEEN_N) much = (much - seenSure(gsRec[k])) * (seen && seenShut(gsRec[k]) ? SETTLED_ASKS : 1.0);
+                if (k < SEEN_N) much = (much - seenSure(gsRec[k])) * (seen && !apart && seenShut(gsRec[k]) ? SETTLED_ASKS : 1.0);
             }
             much *= lampWeight(v);
         }
@@ -3188,6 +3303,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
     loadLamps();
     gTells = ((id.x + 2u * id.y + gTick) & 3u) == 0u;
     if (lane < 4u) gsNew[lane] = 0u;
+    if (lane == 0u) { gsNobody = 0u; gsOwnShade = 0u; }
     if (lane < SEEN_N)
     {
         gsRec[lane] = world.Load2(seenAt(group.xy, gFull.x, gTick & 1u) + lane * 8u);
@@ -3220,6 +3336,10 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
         }
     }
     gsLean[lane] = lean;
+    GroupMemoryBarrierWithGroupSync();
+    if (known && !s.person) InterlockedOr(gsNobody, 1u);
+    GroupMemoryBarrierWithGroupSync();
+    if (known && apartFrom(s) && shadedOf(lampsAt(index), min(2u * slots(), 4u))) InterlockedOr(gsOwnShade, 1u);
     GroupMemoryBarrierWithGroupSync();
     if (all(group.xy == 0u) && lane == 0u) world.Store3(OFF_SEEN + 16u * (gTick & 1u), uint3(gTick, gFull));
     Given o = (Given)0;
