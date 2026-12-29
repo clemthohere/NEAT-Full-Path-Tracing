@@ -1,2 +1,1 @@
-# Somebody's head in four lights, one after the other on one computer (8 minutes). More of it: face.h and the keys at the top of lab.cpp.
-face | name=base frames=64 ; name=base frames=64 scene=facenoon ; name=base frames=64 scene=facenight ; name=base frames=64 scene=faceroom
+evening | name=eve-old order=0 frames=24 truth=0 with=look:look_o,choose:choose_o,lampsGive:lampsGive_o ; name=eve-new order=0 frames=24 truth=0 with=look:look_o,choose:choose_o,lampsGive:lampsGive_o
