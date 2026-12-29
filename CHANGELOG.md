@@ -1,5 +1,17 @@
 # NEAT changelog
 
+## 0.17.3
+
+- **Renderer stability, synchronization and memory:** 27 fixes across deferred ray-tracing acceleration structure and overlap-twin teardown, lock-free resource
+  publication, precompiled SDR and HDR tone-map shaders, enhanced layout barriers, queue fences, swapchain resize and HDR state handling, Opacity Micromap
+  bounds and dynamic frame-retention tracking, stalled file-read and zero-byte read guards, NVIDIA Reflex boost, and DRED diagnostic settings. Verified on our
+  test PC across Alt-Tab, live window resizing, heavy rain traffic and indoor/outdoor transitions with no crashes or device removals and lower peak RAM commit.
+- **Rain with DLSS Ray Reconstruction:** fixed async DLSS and rain pass overlap and fallback reuse, removing dark-bordered diagonal streak artifacts at night
+  while keeping falling rain streaks sharp.
+- **Night headlights, wet car paint and emissives:** fixed self-shadowing from angled vehicle headlights on bumpers, balanced Fresnel clearcoat reflections on
+  wet and varnished car paint, fixed bright emissive and spark silhouette halos and non-finite `RGBA16F` values, and added partial-fit handling when lamp
+  acceleration-structure slots exceed the per-frame budget.
+
 ## 0.17.2
 
 - **Wet roads at night:** traffic lights and street lamps are mirrored brighter and with the grain of the wet stones, and no longer as a dim, smooth sheet. They
