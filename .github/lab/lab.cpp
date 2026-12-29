@@ -515,6 +515,7 @@ int main(int argc, char** argv)
         next("end"); run();
     };
     char* had; MUST(back->Map(0, nullptr, (void**)&had));
+    vector<V> plainG, timesG, shareG; // what the denoiser is given of a mirror, how many times as much the pixel's own stone has, and of how much of it
     auto fetch = [&](vector<V>& lit, vector<V>& gleam) {
         begin(); list->CopyBufferRegion(back, 0, world, OFF_LIGHT, N * 8); list->CopyBufferRegion(back, N * 8, world, OFF_GLOW, N * 8); list->CopyBufferRegion(back, N * 16, world, OFF_SHOWN + 92u, 4); list->CopyBufferRegion(back, N * 16 + 16, world, OFF_RAYS, 64); list->CopyBufferRegion(back, N * 16 + 96, world, OFF_WRONG, 128); list->CopyBufferRegion(back, N * 16 + 256, world, OFF_SPARKS, N * 8); list->CopyBufferRegion(back, N * 16 + 224, world, OFF_CACHE, 16); run();
         const u32* u = (const u32*)had; lit.resize(N); gleam.resize(N);
@@ -523,7 +524,9 @@ int main(int argc, char** argv)
         if (keys.count("sparks")) for (u32 i = 0; i < N; i++)
         {
             const u32* g = u + N * 4 + 64 + i * 2; auto un = [](u32 v) { float e = exp2f(float(v >> 27) - 24); return V{(v & 511) * e, ((v >> 9) & 511) * e, ((v >> 18) & 511) * e}; };
+            if (keys.count("putback")) { if (plainG.empty()) { plainG.assign(N, V{0, 0, 0}); timesG = shareG = plainG; } plainG[i] = gleam[i]; timesG[i] = {1, 1, 1}; shareG[i] = {0, 0, 0}; }
             if (!g[1]) continue; V r = un(g[0]), s_ = un(g[1]);
+            if (keys.count("putback")) { timesG[i] = r; shareG[i] = s_; }
             gleam[i] = gleam[i] + V{s_.x * (r.x - 1), s_.y * (r.y - 1), s_.z * (r.z - 1)};
         }
         return u + N * 4;
@@ -686,6 +689,33 @@ int main(int argc, char** argv)
             }
         }
     };
+    // The grain put back as shaders/sparks.hlsl does it, behind a denoiser that is a running mean: what is left of the light in the end, by how bright the place is.
+    vector<V> given_, back1, back2, ownSum, plainSum; vector<double> share2(N, 0), varied(N, 0); u32 putFrames = 0;
+    auto putback = [&](u32 k, const vector<V>& own) {
+        if (given_.empty()) { given_ = plainG; back1.assign(N, V{1, 1, 1}); back2 = back1; ownSum.assign(N, V{0, 0, 0}); plainSum = ownSum; }
+        float keep = std::max(1.f / (k + 1), .05f), slow = std::max(1.f / (k + 1), 1.f / 96);
+        for (u32 i = 0; i < N; i++) if (what[i] == 0)
+        {
+            given_[i] = given_[i] + (plainG[i] - given_[i]) * keep;
+            float *a = &back1[i].x, *b = &back2[i].x; const float *g = &given_[i].x, *r = &timesG[i].x, *s_ = &shareG[i].x;
+            for (int c = 0; c < 3; c++) { float sh = s_[c] / std::max(g[c], 1e-9f), one = 1 + (r[c] > 1 ? std::min(sh, 2.f) : std::min(sh, 1.f)) * (r[c] - 1), two = 1 + sh * (r[c] - 1); one = one >= 0 ? std::min(one, 256.f) : 1.f; a[c] += (one - a[c]) * slow; b[c] += (two - b[c]) * slow; }
+            if (k >= warm_) { ownSum[i] = ownSum[i] + own[i]; plainSum[i] = plainSum[i] + plainG[i]; double q = lum(shareG[i]) / std::max(double(lum(given_[i])), 1e-9); share2[i] += q; varied[i] += q > 2; }
+        }
+        if (k >= warm_) putFrames++;
+        if (k + 1 != num("warm") + num("frames")) return;
+        // (By the middle of a place's light in all these frames, tiles of 8 x 8.)
+        struct Row { double own = 0, plain = 0, one = 0, two = 0, toned[3] = {}, over = 0; u32 n = 0; }; std::map<int, Row> rows; double all_ = 0; u32 n_ = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { all_ += lum(ownSum[i]) / putFrames; n_++; } all_ /= std::max(n_, 1u);
+        for (u32 y = 0; y + 8 <= H; y += 8) for (u32 x = 0; x + 8 <= W; x += 8)
+        {
+            Row r; bool in = true; auto tone = [&](double v) { v = v / all_ * .12; return v / (1 + .4 * v) > 1 ? 1. : v / (1 + .4 * v); };
+            for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) { in = false; break; } V m1 = {given_[i].x * back1[i].x, given_[i].y * back1[i].y, given_[i].z * back1[i].z}, m2 = {given_[i].x * back2[i].x, given_[i].y * back2[i].y, given_[i].z * back2[i].z}; double o = lum(ownSum[i]) / putFrames; r.own += o; r.plain += lum(plainSum[i]) / putFrames; r.one += lum(m1); r.two += lum(m2); r.toned[0] += tone(o); r.toned[1] += tone(lum(m1)); r.over += varied[i] / putFrames; }
+            if (!in) continue; int c = int(floor(log2(std::max(r.own / 64 / all_, 1e-3)))); Row& q = rows[c]; q.own += r.own; q.plain += r.plain; q.one += r.one; q.two += r.two; q.toned[0] += r.toned[0]; q.toned[1] += r.toned[1]; q.over += r.over / 64; q.n++;
+        }
+        Row s_; for (auto& [c, r] : rows) { printf("putback light 2^%d: %u tiles, given %.3f, put back %.3f, with no bounds %.3f, as the eye sees it %.3f, share above 2 in %.3f\n", c, r.n, r.plain / r.own, r.one / r.own, r.two / r.own, r.toned[1] / r.toned[0], r.over / r.n); s_.own += r.own; s_.plain += r.plain; s_.one += r.one; s_.two += r.two; }
+        printf("putback all: given %.3f, put back %.3f, with no bounds %.3f\n", s_.plain / s_.own, s_.one / s_.own, s_.two / s_.own);
+        vector<V> p1(N, V{0, 0, 0}), p2 = p1, p3 = p1; for (u32 i = 0; i < N; i++) if (what[i] == 0) { p1[i] = ownSum[i] * (1.f / putFrames); p2[i] = plainSum[i] * (1.f / putFrames); p3[i] = {given_[i].x * back1[i].x, given_[i].y * back1[i].y, given_[i].z * back1[i].z}; }
+        save("own-" + which, p1, 1); save("given-" + which, p2, 1); save("putback-" + which, p3, 1);
+    };
     doing = "light";
     // Ours.
     vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
@@ -711,8 +741,9 @@ int main(int argc, char** argv)
         for (u32 i = 0; i < N; i++) if (!finite(lit[i]) || !finite(gleam[i])) { bad++; lit[i] = gleam[i] = {0, 0, 0}; }
         showed(tick, lit, gleam);
         if (num("flies") && k >= num("flies")) { u32 n = k - num("flies"); if (n == 0 || n == 1 || n == 2 || n == 4 || n == 8 || n == 16) arrived[n] = {lit, gleam}; }
-        if (which == "avenue" ? k == 30 || (k >= warm && (k - warm) % 12 == 0) : wet_ && k >= 8 && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
+        if (which == "avenue" ? k == 30 || (k >= warm && (k - warm) % 12 == 0) : wet_ && k >= 8 && !keys.count("putback") && (k % 2 == 0 || (keys.count("swap") && k >= num("swap") && k < num("swap") + 6))) patches(k, gleam);
         if (k >= 8) flash(k, lit, gleam);
+        if (!plainG.empty()) putback(k, gleam);
         if (which == "neon" && (k + 1 == warm + frames || k == 62 || k == 50)) for (float x : {.04f, .16f, .5f, .8f}) for (float y : {.72f, .93f}) tells(k, u32(x * W), u32(y * H), gleam);
         // What of it is left to who takes the mean of logarithms, as the eye sees it, of 8 x 8 pixels over all these frames: a denoiser that learned on pictures does about that.
         if (which == "neon" && k >= warm)
