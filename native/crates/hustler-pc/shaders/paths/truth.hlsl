@@ -617,6 +617,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         under = gleam;
         gleam = o.velvet ? around + lit + coatSpots : (over + coatSpots) / whole(c.rough, c.nv);
     }
+    else if (o.velvet) gleam = around + lit;
     if (all(isfinite(light + gleam + under)))
     {
         // A running mean: what each frame adds is a small part of it, so nothing is lost in long sums, as it would be with these numbers of 24 bits.

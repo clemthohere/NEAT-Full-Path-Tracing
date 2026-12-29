@@ -95,9 +95,13 @@ Start startOfRay(uint2 ray)
     {
         bool coat = (g.w >> 31) != 0u && !outer.person;
         uint film = filmBy(g, stuff, other);
-        float rough = o.kind == 3u ? topRough(g, film) : film && outer.person ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
+        bool velvet = !isHair(stuff, gTick) && ((stuff >> 23) & 7u) == (gTick & 7u) && (stuff & STUFF_VELVET) != 0u && !film;
+        bool personTop = outer.person && (g.w >> 31) != 0u && !velvet;
+        float rough = o.kind == 3u ? topRough(g, film) : (personTop || (film && outer.person)) ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
             : coat ? float(g.z & 127u) / 127.0 : own;
         o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
+        if (o.kind == 1u && outer.person && !film && rough >= 0.15)
+            o.begin = lerp(0.03, 0.005, smoothstep(0.15, 0.35, rough));
     }
     return o;
 }

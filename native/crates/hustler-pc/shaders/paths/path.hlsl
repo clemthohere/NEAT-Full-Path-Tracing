@@ -1256,13 +1256,14 @@ Place place(uint2 id, uint index, uint4 g, float z)
     s.slant = stretch(s, s.alpha, s.back);
     s.even = s.person ? 0.0 : spreads(s.alpha, s.nv);
     uint film = filmBy(g, said, dye);
+    bool personTwo = s.person && (g.w >> 31) != 0u;
     // (Velvet that is wet has the water for its first mirror, not its sheen.)
-    o.velvet = o.coat && (stuff & STUFF_VELVET) && !film;
+    o.velvet = (o.coat || personTwo) && (stuff & STUFF_VELVET) && !film;
     Pixel c = s, m = s;
     [branch] if (o.coat) c = layerOn(s, filmIsSecond(film) ? film & 0xffffffu : g.z >> 8, topRough(g, film));
     o.swapped = o.coat && filmIsSecond(film);
-    o.apart = film && (s.person || film >> 30 == 3u);
-    // (Wet skin, clothes and eyes: the title takes its first mirror of people for the water's too.)
+    o.apart = (personTwo && !o.velvet) || (film && (s.person || film >> 30 == 3u));
+    // (Wet skin, clothes and eyes, and two-layer clothing on people: the title takes its first mirror of people for the top layer.)
     [branch] if (o.apart) m = layerOn(s, s.person ? g.z >> 8 : film & 0xffffffu, s.person ? topRough(g, 0u) : filmRough(g, film));
     o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
     o.farOfTop = o.coatRay && film >> 30 != 1u;
@@ -1276,7 +1277,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.plant = o.thin > 0.0 && isPlant(stuff);
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
-    o.one = !o.apart && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM) && !(outside_ & OUT_TWO);
+    o.one = !o.apart && ((s.person && o.velvet) || s.rough >= (o.coat ? DULL_LEAST : ONE_FROM)) && !(outside_ & OUT_TWO);
     o.turns = GLINTS && GLITTER && (outside_ & OUT_TWO);
     o.waits = o.turns && !turnsAt(id);
     // People move by themselves: nothing is taken over on them.
@@ -1375,7 +1376,11 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             gleam = third;
             rough = o.c.rough; nv = o.c.nv;
         }
-        else if (s.person) through = pack9(lampLit * power);
+        else if (s.person)
+        {
+            if (o.velvet) gleam = (light + lampLit) * left;
+            through = pack9(lampLit * power);
+        }
         light *= power;
         float as = power / (o.velvet ? 1.0 : whole(rough, nv));
         gleam *= as;
