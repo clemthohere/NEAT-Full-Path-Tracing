@@ -1959,6 +1959,12 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
 #ifdef PATHS
     [branch] if (ours && !layer.on)
     {
+        // The rays' mirror is that of what lies on top, water or varnish: so much of it is in the picture as the title takes of that, and not of what is below. (Of wet
+        // asphalt that would be a tenth of it: the grain of a street in the rain hardly came back into the finished picture, and half of a signal's light was gone.)
+        uint2 over = paths.Load2(FACE_AT + index_of(id.xy) * 16u + 8u);
+        float top = float((over.y >> 24) & 127u) / 127.0;
+        [branch] if ((over.y >> 31) != 0u && rough - top > FILM_LEAST && (paths_say & 0x1000000u) == 0u)
+            mirrors = film_mirrors(top, rough, albedo_in[id.xy].a, dot(oct_bits(over.x >> 8), -ray));
         remember_matte(id.xy, dot(normal, -ray), rough, specular);
         as_traced(id.xy, ray, alb, specular, normal, rough);
     }
