@@ -1,2 +1,2 @@
-# Somebody's head in four lights, one after the other on one computer (8 minutes). More of it: face.h and the keys at the top of lab.cpp.
-face | name=base frames=64 ; name=base frames=64 scene=facenoon ; name=base frames=64 scene=facenight ; name=base frames=64 scene=faceroom
+face | name=nearb-new scene=facenight order=0 truth=exact exact=384 frames=48 warm=32 skip=flesh measure=title fov=14 at=0,-.09,-.03 hanging=1 lamp=-.9,-1.3,3.2 ; name=nearc-new scene=facenight order=0 truth=exact exact=384 frames=48 warm=32 skip=flesh measure=title fov=14 at=0,-.09,-.03 hanging=1 lamp=2.2,-.9,1.9
+face | name=wholeb-new scene=facenight order=0 truth=exact exact=384 frames=48 warm=32 skip=flesh measure=title hanging=1 lamp=.3,-1.6,3.3 ; name=far-new scene=facenight order=0 truth=exact exact=384 frames=48 warm=32 skip=flesh measure=title fov=70
