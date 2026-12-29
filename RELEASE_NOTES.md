@@ -7,7 +7,7 @@ Real-time path tracing is why NEAT exists, so this version switches it on for ev
 ## Highlights
 
 - **Path tracing on by default.** The launcher explains the four levels, and F10 changes the level or switches it off while you play. If you chose Off or another level before, it stays that way.
-- **Close to the exact light:** compared with NEAT's own reference path tracer, a street at noon has 99 % of the light, a person 100 %, trees and leaves 97 %, a dry street at night 98 %.
+- **Close to the exact light:** in our test pictures, a street at noon has 99 % of the light that NEAT's own reference path tracer finds there, trees and leaves 97 %, a dry street at night 98 %. A wet street at night is the weakest, with 89 %.
 - **Wet roads at night:** the streaks of signs, signals and street lamps stand calmly in the road and change colour together with the signal.
 - **Rain and fog:** rain falls as whole, soft streaks. Fog, haze and covered places have the title's own light with path tracing too.
 - **Distant signs:** thin letters no longer flicker in rain at night.
@@ -33,7 +33,7 @@ RTX 5080 Laptop at 2560 × 1440 with DLSS Performance, on a scripted 72 km/h dri
 | Path tracing Normal | **38.6 fps** (37.5) | **36.7 fps** (33.7) |
 | Path tracing off | **48.0 fps** (46.0) | **49.1 fps** (45.9) |
 
-Without path tracing, on a scripted walk at 1440p, version 16 averaged 49.1 fps and Hustler d137, the renderer NEAT began with, 42.3. The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#how-neat-compares) has the details, the comparison with other projects, and where they are ahead.
+Without path tracing, on a scripted walk at 1440p, version 16 averaged 49.1 fps, and Hustler 0.1.5, the renderer NEAT began with, 42.3 (one run each). The [README](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#how-neat-compares) has the details, the comparison with other projects, and where they are ahead.
 
 ## Install
 
