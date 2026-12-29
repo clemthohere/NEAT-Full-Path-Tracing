@@ -38,13 +38,18 @@ stages goOnSorted goOnSorted -DGOING -DSORTED
 stages settle settle
 stages settleGleam settleGleam
 stages choose choose
+old_stages choose choose_o
 stages look look
+old_stages look look_o
 stages lampsGive lampsGive
+old_stages lampsGive lampsGive_o
 stages ways ways
 stages ask ask
 stages glitterGive glitterGive
 stages mix mix
 people flesh flesh
+people flesh flesh_skin -D LAB_HAIR=0
+people flesh flesh_hair -D LAB_HAIR=1
 stages evenFind evenFind
 stages even even
 truth truth truth
