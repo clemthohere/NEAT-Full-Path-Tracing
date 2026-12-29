@@ -16,12 +16,10 @@ Packages existing builds. All must carry a build ID of the current commit, from 
 of this script.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes to tracked files (test builds only).
-.PARAMETER Parallel
-Builds the three programs side by side, each in a process of its own, instead of one after the other. Most of
-the time goes into passes over a whole program that use a single processor core, so with four cores and 16 GB
-this takes half as long. The programs are built with the same switches either way.
 .PARAMETER Part
-Builds only this program and packages nothing. -Parallel starts the script with it; needs -BuildId.
+Builds only this program and packages nothing: the older layer, the native program or the launcher. So three
+computers can build a release at the same time (.github/workflows/build-release.yml); one of them, or a
+fourth, then has the results of all and packages them with -SkipBuild. Needs -BuildId, the same for all.
 .PARAMETER BuildId
 The build ID that a -Part build gets.
 .EXAMPLE
@@ -32,7 +30,6 @@ param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
     [switch]$SkipBuild,
     [switch]$AllowDirty,
-    [switch]$Parallel,
     [ValidateSet('', 'Layer', 'Native', 'Launcher')]
     [string]$Part = '',
     [string]$BuildId = '',
@@ -203,37 +200,12 @@ if ($SkipBuild) {
     }
     if ($LASTEXITCODE -ne 0) { throw "pnpm failed to start ('$($pnpm -join ' ') --version')." }
 
-    if ($Parallel -and -not $Part) {
-        New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
-        $shell = (Get-Process -Id $PID).Path
-        $builds = @(foreach ($name in 'Layer', 'Native', 'Launcher') {
-            $log = Join-Path $TargetDir "build-$name.log"
-            # (The checkout was looked at above. Asked again while the others build, it could look changed.)
-            $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -TargetDir `"$TargetDir`" -Part $name -BuildId $buildId -AllowDirty"
-            $process = Start-Process -FilePath $shell -ArgumentList $arguments -PassThru -NoNewWindow `
-                -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-            # (Without its handle a process that has ended has no exit code.)
-            [void]$process.Handle
-            [pscustomobject]@{ Name = $name; Process = $process; Log = $log; Began = Get-Date }
-        })
-        foreach ($build in $builds) {
-            $build.Process.WaitForExit()
-            Write-Host "===== $($build.Name): exit code $($build.Process.ExitCode), $([int]($build.Process.ExitTime - $build.Began).TotalSeconds) s"
-            foreach ($file in @($build.Log, "$($build.Log).err")) {
-                Get-Content -LiteralPath $file | ForEach-Object { Write-Host $_ }
-            }
-        }
-        $failed = @($builds | Where-Object { $_.Process.ExitCode -ne 0 } | ForEach-Object Name)
-        if ($failed) { throw "Building failed: $($failed -join ', ')." }
-    }
-    $wanted = { param($name) if ($Parallel -and -not $Part) { $false } else { -not $Part -or $Part -eq $name } }
-
     # Keep developer profile paths out of panic locations in both release programs.
     # Cargo's encoded list preserves paths containing spaces.
     $stripHome = "--remap-path-prefix=$HOME=build"
     $appFlags = @('-C','target-cpu=x86-64-v3',$stripHome) -join [char]31
 
-    if (& $wanted 'Layer') {
+    if (-not $Part -or $Part -eq 'Layer') {
         # neat.exe: fat LTO and one codegen unit, as the published builds are.
         Invoke-Build $repo @{
             DXC = $dxc
@@ -247,7 +219,7 @@ if ($SkipBuild) {
         } { cargo build --release --locked -p larp --target $targetTriple }
     }
 
-    if (& $wanted 'Native') {
+    if (-not $Part -or $Part -eq 'Native') {
         # The native program and what prepares it on the player's PC. (Its hand-written shaders are compiled here: no player needs a compiler.)
         Invoke-Build $nativeDir @{
             DXC = $dxc
@@ -263,7 +235,7 @@ if ($SkipBuild) {
         }
     }
 
-    if (& $wanted 'Launcher') {
+    if (-not $Part -or $Part -eq 'Launcher') {
         # Only use this fork's origin. A local checkout without a feed stays offline.
         $updateRepo = $env:WHISKEY_UPDATE_REPO
         if (-not $updateRepo) { $updateRepo = $env:GITHUB_REPOSITORY }

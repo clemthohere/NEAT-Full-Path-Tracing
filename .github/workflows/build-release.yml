@@ -2,8 +2,10 @@
 # Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 #
 # Builds the release package from the public source, on GitHub's own computers: a push to a branch release/<version> starts it. The package lands in a
-# draft of that release, which nobody else sees; a person publishes it. No pull request can start it. The launcher's tests run beside the build on a
-# computer of their own, and without them there is no draft. A branch whose name is not the version's (release/try-something) only shows that it builds.
+# draft of that release, which nobody else sees; a person publishes it. No pull request can start it.
+# Its three programs are built at the same time, on a computer each, by the same script and with the same switches as on one. All get the same build ID,
+# and the script that packages them refuses any that has another. The draft is made only when the launcher's tests have passed as well, and only from a
+# branch that has the version's name: any other (release/try-something) just shows that everything builds.
 name: Build a release
 on:
   push:
@@ -15,9 +17,13 @@ concurrency:
   group: build-release-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  package:
+  build:
+    strategy:
+      matrix:
+        part: [Layer, Native, Launcher]
+    name: ${{ matrix.part }}
     runs-on: windows-2025
-    timeout-minutes: 180
+    timeout-minutes: 90
     defaults:
       run:
         shell: powershell
@@ -39,8 +45,65 @@ jobs:
           $dxc = 'C:\Program Files (x86)\Windows Kits\10\bin'
           Get-ChildItem $dxc -Directory | Where-Object { Test-Path "$($_.FullName)\x64\dxcompiler.dll" } | ForEach-Object {
             $f = "$($_.FullName)\x64\dxcompiler.dll"; "$f $((Get-Item $f).VersionInfo.FileVersion) $((Get-FileHash $f).Hash.ToLower())" }
-      - name: Build and package
-        run: .\scripts\build-release.ps1 -Parallel
+      - name: Build
+        run: |
+          $env:TZ = 'UTC'
+          $id = "$(git rev-parse --short=12 HEAD)-$(git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)"
+          .\scripts\build-release.ps1 -Part ${{ matrix.part }} -BuildId $id
+      - name: The launcher's tests
+        if: matrix.part == 'Launcher'
+        working-directory: launcher/src-tauri
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}\target\launcher
+          CARGO_PROFILE_RELEASE_DEBUG: '0'
+        run: |
+          $ErrorActionPreference = 'Continue'
+          cmd /c "cargo test --no-fail-fast --release --locked 2>&1"
+          exit $LASTEXITCODE
+      - name: What the package needs of it
+        shell: bash
+        run: |
+          native=target/native/x86_64-pc-windows-msvc/release
+          case ${{ matrix.part }} in
+            Layer) files=(target/x86_64-pc-windows-msvc/release/neat.exe target/shader-replace) ;;
+            Native) files=($native/hustler.exe $native/hustler_game.dll $native/pack-builder.exe $native/shader-replace) ;;
+            Launcher) files=(target/launcher/release/neat-launcher.exe) ;;
+          esac
+          mkdir part
+          cp -r --parents "${files[@]}" part/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.part }}
+          path: part
+          retention-days: 3
+          if-no-files-found: error
+  package:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - name: Get the source
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init --quiet .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git log -1 --format='%H %s'
+      - name: Package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($part in 'Layer', 'Native', 'Launcher') {
+            gh run download $env:GITHUB_RUN_ID --repo $env:GITHUB_REPOSITORY --name $part --dir .
+            if ($LASTEXITCODE -ne 0) { throw "$part is not there" }
+          }
+          .\scripts\build-release.ps1 -SkipBuild
       - name: No path of the computer that built it
         shell: bash
         run: |
@@ -51,66 +114,22 @@ jobs:
           done
           cat dist/SHA256SUMS.txt
           ls -l dist/neat-win64.zip
-      - name: What the draft needs
-        shell: bash
-        run: |
-          mkdir out
-          cp dist/neat-win64.zip dist/SHA256SUMS.txt RELEASE_NOTES.md out/
-          node -p "require('./launcher/package.json').version" > out/version.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package
-          path: out
-          retention-days: 3
-          if-no-files-found: error
-  tests:
-    name: the launcher's tests
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      CARGO_PROFILE_RELEASE_DEBUG: '0'
-    steps:
-      - name: Get the source
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.longpaths true
-          git init --quiet .
-          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
-          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
-          git checkout --quiet FETCH_HEAD
-          git log -1 --format='%H %s'
-      - name: The launcher's tests
-        working-directory: launcher
-        run: |
-          npx --yes pnpm install --frozen-lockfile
-          npx --yes pnpm build
-          cd src-tauri
-          cargo test --no-fail-fast --release --locked
-  draft:
-    needs: [package, tests]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
       - name: Into the draft
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --name package --dir out
-          (cd out && tr -d '\r' < SHA256SUMS.txt | sha256sum --check -)
-          tag="v$(cat out/version.txt)"
-          if [[ $GITHUB_REF_NAME != "release/${tag#v}" ]]; then
+          version=$(node -p "require('./launcher/package.json').version")
+          tag="v$version"
+          if [[ $GITHUB_REF_NAME != "release/$version" ]]; then
             echo "$GITHUB_REF_NAME is no release of $tag: no draft"
             exit 0
           fi
-          title=$(sed -n '1s/^# //p' out/RELEASE_NOTES.md)
+          title=$(sed -n '1s/^# //p' RELEASE_NOTES.md)
           if gh release view "$tag" --json isDraft --jq .isDraft > draft.txt 2>/dev/null; then
             [[ $(cat draft.txt) == true ]] || { echo "::error::$tag is published already"; exit 1; }
-            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file out/RELEASE_NOTES.md
-            gh release upload "$tag" out/neat-win64.zip out/SHA256SUMS.txt --clobber
+            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file RELEASE_NOTES.md
+            gh release upload "$tag" dist/neat-win64.zip dist/SHA256SUMS.txt --clobber
           else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file out/RELEASE_NOTES.md out/neat-win64.zip out/SHA256SUMS.txt
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file RELEASE_NOTES.md dist/neat-win64.zip dist/SHA256SUMS.txt
           fi
