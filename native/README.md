@@ -1,5 +1,7 @@
 # NEAT native
 
+> Part of `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later) — see [NOTICE.md](../NOTICE.md) and [AGENTS.md](../AGENTS.md) for license and attribution terms.
+
 The title as a Windows program with a renderer of its own. The title's x64 code runs as it is; the 84 functions of its engine that wrote packets
 for the console's graphics chip are replaced by ours, which make ordinary Direct3D 12 calls. No console is imitated, and nothing is translated
 while it runs: every shader is rebuilt once, before play, into `render.pack`.
@@ -42,8 +44,8 @@ Hustler, made by CoinTosser: version d137, from the cleaned copy by skodar as co
 GPL-3.0-or-later). Hustler began as a fork of VODKA 0.7.0, by skuza and its contributors, itself a fork of `larp`. The notices in the source files are
 kept. Line endings were made uniform.
 
-The path traced light (`crates/hustler-pc/shaders/paths`, `src/render/paths`) is from [VIPT](https://github.com/noasden/VIPT) 0.3.4 by noasden, GPL-3.0-or-later:
-only that part of it, read through and compiled here from its sources.
+The path-tracing subsystem (`crates/hustler-pc/shaders/paths`, `src/render/paths`) incorporates upstream code from [VIPT](https://github.com/noasden/VIPT) 0.3.4 by noasden, GPL-3.0-or-later
+(only the path-tracing portion, read through, compiled from source, and substantially extended in NEAT; see [License and credits](../README.md#license-and-credits)).
 
 Left out on purpose: the patches that report a paid membership and an account reward as owned, and the list of paid add-ons unlocked by default.
 `LARP_OWNED` names the add-ons you bought, as in the rest of NEAT.
