@@ -264,6 +264,18 @@ static ID3D12Resource* structure(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUC
 int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    // (The software card can fall over inside a program: this says how and where, before the card hides it.)
+    AddVectoredExceptionHandler(1, [](EXCEPTION_POINTERS* e) -> LONG {
+        static std::atomic<int> said = 0; auto* r = e->ExceptionRecord; u32 code = u32(r->ExceptionCode);
+        if ((code == 0xC0000005 || code == 0xC00000FD || code == 0xC000001D || code == 0xC0000094 || code == 0xE06D7363) && said++ < 6)
+        {
+            HMODULE m = nullptr; char name[260] = "no module, so a program's own code"; GetModuleHandleExA(6, (const char*)r->ExceptionAddress, &m); if (m) GetModuleFileNameA(m, name, 260);
+            ULONG_PTR low = 0, high = 0; GetCurrentThreadStackLimits(&low, &high); char here;
+            printf("\nFELL OVER %08x at %p (%s + %llx), of %p, %llu KB of %llu KB of stack used, during %s\n", code, r->ExceptionAddress, name, m ? (unsigned long long)((char*)r->ExceptionAddress - (char*)m) : 0ull,
+                r->NumberParameters > 1 ? (void*)r->ExceptionInformation[1] : nullptr, (unsigned long long)(high - (ULONG_PTR)&here) / 1024, (unsigned long long)(high - low) / 1024, doing);
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    });
     SetUnhandledExceptionFilter([](EXCEPTION_POINTERS* e) -> LONG {
         HMODULE m = nullptr; char n[MAX_PATH] = ""; GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)e->ExceptionRecord->ExceptionAddress, &m); GetModuleFileNameA(m, n, MAX_PATH);
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
@@ -298,8 +310,10 @@ int main(int argc, char** argv)
     // (A log that is only there when all is over has to say what it hangs at.)
     if (keys.count("limit")) std::thread([&]() { Sleep(num("limit") * 1000); printf("\nLIMIT, during %s\n", doing); ExitProcess(4); }).detach();
     std::mutex mine;
+    // ("with=flesh:flesh_a,mix:mix_b": another make of a program in its place. compile.ps1 needs a row for it, with a name that has a "_": see build.sh.)
+    auto fileOf = [&](const string& n) { string all_ = "," + keys["with"] + ","; size_t at = all_.find("," + n + ":"); if (at == string::npos) return n; at += n.size() + 2; return all_.substr(at, all_.find(',', at) - at); };
     auto program = [&](const char* n) {
-        vector<char> code = file(programs + "/" + n + ".dxil"), had; string kept = programs + "/" + n + ".made";
+        vector<char> code = file(programs + "/" + fileOf(n) + ".dxil"), had; string kept = programs + "/" + fileOf(n) + ".made";
         D3D12_COMPUTE_PIPELINE_STATE_DESC d = {}; d.pRootSignature = root; d.CS = {code.data(), code.size()};
         if (FILE* f = fopen(kept.c_str(), "rb")) { fclose(f); had = file(kept); d.CachedPSO = {had.data(), had.size()}; }
         doing = n; u64 b = GetTickCount64(); ID3D12PipelineState* made = nullptr;
@@ -310,7 +324,7 @@ int main(int argc, char** argv)
         std::lock_guard<std::mutex> l(mine); states[n] = made;
         if (GetTickCount64() - b > 2000) printf("%s took %.1f s, %zu bytes kept\n", n, (GetTickCount64() - b) / 1000.0, blob ? blob->GetBufferSize() : 0);
     };
-    auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + n + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
+    auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + fileOf(n) + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
     {
         // (The long ones first, four at a time.)
         static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "skin"};
