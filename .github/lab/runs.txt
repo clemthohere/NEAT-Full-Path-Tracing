@@ -1,4 +1,3 @@
-neon | name=back grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0
-neon | name=fore grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0
-neon | name=backfast grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0
-neon | name=film film=1 grain=.12 truth=0 flies=40 warm=40 frames=40
+cars1 | name=cars1 w=384 h=216 truth=160 warm=100 frames=40 jitter=1 samples=1 film=1 grain=.3
+cars100 | name=cars100 w=384 h=216 truth=160 warm=100 frames=40 jitter=1 samples=1 film=1 grain=.3
+cars400 | name=cars400 w=384 h=216 truth=160 warm=100 frames=40 jitter=1 samples=1 film=1 grain=.3
