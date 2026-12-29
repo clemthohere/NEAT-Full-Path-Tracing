@@ -28,7 +28,7 @@ float3 slanted(float3 f0, float vh);
 float cloudAt(float3 p);
 float paneThrough(float c);
 
-bool sunHigh() { uint4 v = world.Load4(60); return v.x != 0u && lum(asfloat(v.yzw)) > SUN_LEAST; }
+bool sunHigh() { uint4 v = facts.Load4(60); return v.x != 0u && lum(asfloat(v.yzw)) > SUN_LEAST; }
 // Two ways along a pane. (Not "frame": that turns over where a wall stands upright.)
 void along(float3 n, out float3 t, out float3 k) { t = normalize(abs(n.z) < 0.9 ? float3(-n.y, n.x, 0.0) : float3(0.0, -n.z, n.y)); k = cross(n, t); }
 // The way a triangle faces as it stands in the world, as "intersect1" has it, and by how much it is larger than it was made (0: not known).
@@ -66,7 +66,7 @@ bool mirrorBig(float area) { return area >= MIRROR_LEAST; }
 bool mirrorLike(Hit h)
 {
     return TINTED && h.shaped && gShaped && mirrorBig(gArea) && (recordWord(h.record, 0) & 7u) == 0u && isNear(h.position) && sunHigh()
-        && dot(h.normal, asfloat(world.Load3(48))) > 0.03;
+        && dot(h.normal, asfloat(facts.Load3(48))) > 0.03;
 }
 // A ray met such a thing. "smooth": it mirrors there; of one whose picture has both the share counts. "turn": any number.
 void mirrorSeen(float3 p, float3 n, uint what, bool smooth, float3 f0, float rough, uint turn)
@@ -163,7 +163,7 @@ bool thrownBy(uint slot, float3 p, float3 n, float3 s, float2 u, out Thrown o)
     float2 of = asfloat(world.Load2(o.at + 96u)); // the share that mirrors, and how much it has faded in
     bool clear_ = (world.Load(o.at + 8u) & MIRROR_CLEAR) != 0u;
     float3 f = clear_ ? 1.0 - paneThrough(sh) : slanted(asfloat(c.xyz), sh);
-    o.light = f * asfloat(world.Load3(64)) * (faces * min(sh / (down * max(dot(h, m), 0.1)), 2.0) * of.x * of.y);
+    o.light = f * asfloat(facts.Load3(64)) * (faces * min(sh / (down * max(dot(h, m), 0.1)), 2.0) * of.x * of.y);
     return all(isfinite(o.light)) && any(o.light > 0.0);
 }
 // Whether it gets there: how much of it.
@@ -185,14 +185,14 @@ float3 thrownLeft(Thrown o, float3 from, float3 facing, float3 s, bool plain)
     }
     else gPane = false;
     float3 left = panes();
-    return sunny(o.q + o.n * 0.02, s) ? left * panes() * cloudAt(o.q + gCam.position - asfloat(world.Load3(80))) : 0.0;
+    return sunny(o.q + o.n * 0.02, s) ? left * panes() * cloudAt(o.q + gCam.position - asfloat(facts.Load3(80))) : 0.0;
 }
 // The same for a place that has no list of its own, by "looks" of the "many" there are: what falls on it.
 float3 thrownOn(float3 p, float3 from, float3 n, float3 g, uint many, uint looks)
 {
     many = min(many, SUNS); looks = min(looks, many);
     if (!TINTED || !looks || !sunHigh()) return 0.0;
-    float3 s = inSun(asfloat(world.Load3(48)));
+    float3 s = inSun(asfloat(facts.Load3(48)));
     float2 u = rnd2();
     float total = 0.0, its = 0.0;
     Thrown best = (Thrown)0, o;
