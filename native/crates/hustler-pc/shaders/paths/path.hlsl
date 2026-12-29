@@ -739,8 +739,6 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     Lit l = lightOn(h.position, h.normal, size, level);
     gWhy = l.known ? 2u : 3u;
     if (l.known && b + 1u < BOUNCES && (gInner ? gInner == 1u && sunnyPart(h.position, h.normal, l) : asTheDay(l.all) && !sunnyAll(h.position, h.normal, l))) return false;
-    // (Beside a lamp it is far brighter than usual.)
-    [branch] if (b == 0u && gEyeWide > 0.02 && l.known && lum(l.all) * gCam.exposure > 4.0 * PI * gLevel) l.all -= ownLights(h.position, h.normal, 0.09 * size * size + 0.01, max(l.all - l.rest, 0.0));
     // (From behind a leaf as much comes as from before.)
     float3 on_ = max(l.all - l.rest, 0.0) * gSheet.front + l.rest * (leaf ? 1.0 + AROUND_THROUGH * gSheet.through : 1.0);
     if (l.known) light += through * INV_PI * on_ + (dimmed ? came * even * INV_PI * l.rest : 0.0);
@@ -795,7 +793,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     light += straight;
     TOLD(straight, 3u, h, (Lit)0)
     if (glossy) light += gGlints * more;
-    gShine = 0.0; gEyeWide = 0.0;
+    gShine = 0.0;
     bool shown = gMirrored;
     gWorth = 0.0; gMirrored = false;
     if (b + 1u >= BOUNCES) return false;

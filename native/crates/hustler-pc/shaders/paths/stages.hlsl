@@ -810,7 +810,6 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
     gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = false; gSheet = noSheet();
-    gEye = s.from; gEyeWide = !gCoarse && (s.kind & 1u) ? s.spread : 0.0;
 #ifndef HEAVY
     if (!h.kind && h.prim) far = 5000.0;
     else if (!h.kind)
@@ -827,8 +826,6 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         uint dice = hash32(i ^ gTick * 0x9e3779b9u);
         if (!gRoom) spotSeen(h.position, h.normal, gGlows, false, dice);
         [branch] if (!(dice & 7u) && !gRoom && (!(dice & 56u) || glowing(recordWord(h.record, 0) >> 22))) glowTold(h, gGlows);
-        // (A lamp that shines beside what glows: in a dull mirror its highlight stands for that.)
-        if ((s.kind & 1u) && !gCoarse && any(gGlows > 0.0)) light = max(light - gGlows * highlightHas(h.position, h.normal, s.from, s.spread), 0.0);
 #endif
         if (gFlat) mirrorSeen(h.position, h.normal, recordWord(h.record, 0) >> 22, gFlat == 2u, gGloss.f0, gGloss.rough, hash32(i ^ gTick * 0x85ebca6bu));
         leaf = any(behind > 0.0);
@@ -891,7 +888,6 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
         uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22;
         spotSeen(h.position, h.normal, light, !glowing(number) || roomy(number), hash32(i ^ gTick * 0x9e3779b9u));
-        light *= 1.0 - highlightHas(h.position, h.normal, s.from, s.spread);
     }
     light *= gGlaze;
     world.Store2(foundAt(i), packFound(light, h.t, h.normal) | uint2(0u, OF_PICTURE));
@@ -1061,7 +1057,6 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         gLeaf = (entry & LEAFY) != 0u;
         gSheet = noSheet();
         if (gLeaf) gSheet = sheetAs(leafThin()); else gSheet.front = 1.0 - float((entry >> FRONT_AT) & 15u) / FRONT_STEPS;
-        gEye = s.from; gEyeWide = !(ray.x & OF_CELL) && (s.kind & 1u) ? s.spread : 0.0;
         float away; float3 face;
         float3 more = lead(h, true, unpack9(left.y), unpack9(left.x) / gCam.exposure, h.position, s.way, 0.0, s.spread, away, face) * gGlaze;
         if (all(isfinite(more))) addTo(i, more * gCam.exposure);
