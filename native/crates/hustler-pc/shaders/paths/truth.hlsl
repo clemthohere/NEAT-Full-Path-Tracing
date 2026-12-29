@@ -515,7 +515,8 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
     Place o = place(id.xy, index, g, z);
-    Pixel s = o.s, c = o.c, b = o.m;
+    Pixel s = strandSide(o.s), c = o.c, b = o.m; // (the lamps, "lampsOn", go by the title's own normal)
+    bool threads = ownMirror(o, s);
     float3 way = viewRay(id.xy);
     Sum m;
     bool had = sumOf(index, since, m);
@@ -564,8 +565,15 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             if (closely) { from = closeStart(outer, s.p, s.g, s.back, z); begin = CLOSE_FROM; }
             d = cosineSample(s.n, u);
             goes = dot(d, s.n) > 0.0 && dot(d, s.g) > 0.0;
+            if (threads && dot(d, o.s.g) < 0.2) begin = HAIR_FROM;
             weight = spread(s, dot(d, s.n), saturate(dot(normalize(d + s.back), s.back)));
             grown = goes && !s.person && z < 150.0 && among(s, s.from, d, rnd(), at);
+        }
+        else if (kind == 1u && threads)
+        {
+            d = hairMirrors(s.back, s.runs, s.sure, s.rough, float3(u, rnd()));
+            goes = true; weight = hairMirrored(strand(d, s.back, s.runs)) * hairShown(b.rough, b.nv);
+            if (dot(d, o.s.g) < 0.2) begin = HAIR_FROM;
         }
         else if (kind == 1u)
         {
@@ -631,7 +639,9 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     if (s.hair)
     {
         float wide_; float3 way_;
-        around = around * hairMatte(s.dye) + beyond_ * foldsOf(s, max(opened(int2(id.xy), s.n, wide_, way_), 0.02)).y;
+        float fold = foldsOf(s, max(opened(int2(id.xy), s.n, wide_, way_), 0.02)).y;
+        around = around * hairMatte(s.dye) + beyond_ * fold;
+        if (threads) { mirrored *= hairWhite(fold); spots *= hairWhite(fold); }
     }
     float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ * AROUND_THROUGH + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;
     if (o.swapped) under = (over + coatSpots) / whole(c.rough, c.nv); // (water on vehicles: the title's second mirror)

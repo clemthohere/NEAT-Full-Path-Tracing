@@ -43,8 +43,9 @@ float3 hairDye(float3 colour) { return clamp(colour, 0.004, 0.95); }
 // What a single hair of it lets through straight across, which is far more: hair of a colour of 0.05 a third. (Chiang's formula 9, with a roughness of 0.3 around the hair.)
 float3 hairOnce(float3 dye) { float3 l = log(dye); return OLD_HAIR ? dye : exp(-0.1154 * l * l); }
 // How much of what falls on hair comes back in its colour: all of it says that colour, but a part of light hair's goes on through it ("hairGoes"), and white hair would give more than it gets.
-// (Fitted to the same heads of strands. Dark ones send back up to 1.3 there: not taken.)
-float3 hairMatte(float3 dye) { return OLD_HAIR ? 1.0 : min(0.45 - 0.235 * log(dye), 1.0); }
+// (Fitted to the same heads of strands. Dark hair sends back more by its outermost ones than a dense mass of it: HAIR_SENDS holds that.)
+#define HAIR_SENDS 1.25
+float3 hairMatte(float3 dye) { return OLD_HAIR ? 1.0 : min(0.45 - 0.235 * log(dye), HAIR_SENDS); }
 // What a hair sends on of light straight ahead, through itself: not what goes around it. "d": the cosine of half the angle between the ways along the
 // hair, "azimuth" the cosine of that around it (-1: straight ahead).
 float3 hairLets(float3 dye, float d, float azimuth)
@@ -82,6 +83,19 @@ float3 hairThrough(Strand h, float sure, float rough, float3 dye, float wide)
     float w = hairWide(rough);
     return bell(sqrt(0.25 * w * w + 0.25 * wide * wide), h.si + h.sr - HAIR_TILT * sure) * exp(-3.65 * h.azimuth - 3.98) * hairLets(dye, h.d, h.azimuth);
 }
+// Where the outer face of a hair mirrors what the eye sees in it, by its share: along the hair as light came, a little turned by its scales, and around it by where across its breadth that is. (Out to 0.8 of
+// its half breadth: what glances off farther out goes ahead.) So a hair mirrors half around itself, not one way as a wall does. "hairMirrored": how much of what comes along such a way.
+float3 hairMirrors(float3 v, float3 t, float sure, float rough, float3 u)
+{
+    float sr = clamp(dot(t, v), -0.98, 0.98), h = 1.6 * u.x - 0.8;
+    float si = clamp(-sr - 2.0 * HAIR_TILT * sure + hairWide(rough) * sqrt(-2.0 * log(max(u.y, 1e-6))) * cos(6.28318530718 * u.z), -0.98, 0.98);
+    float3 across = normalize(v - t * sr);
+    return normalize(t * si + sqrt(1.0 - si * si) * (across * (1.0 - 2.0 * h * h) + cross(t, across) * (2.0 * h * sqrt(1.0 - h * h))));
+}
+float hairMirrored(Strand h) { return 0.8 * hairFresnel(h.d * sqrt(saturate(0.5 + 0.5 * h.azimuth))); }
+// And that gets in and out between the hairs around: half of it on the mean, by heads of strands. ("fold": what the title's measure leaves, 0.8 on the mean.)
+#define HAIR_WHITE 0.6
+float hairWhite(float fold) { return HAIR_WHITE * fold; }
 // What so much hair (metres) on the way leaves of light that goes on ahead through one hair after the other ("once": what one lets through).
 float hairsOn(float deep) { return min(0.3 + deep * HAIR_DENSE, 60.0); }
 float3 hairLeaves(float3 once, float deep) { return OLD_HAIR ? pow(0.83 * pow(once, 0.6), min(deep * 400.0, 60.0)) : pow(0.85 * pow(once, 0.46), hairsOn(deep)); }

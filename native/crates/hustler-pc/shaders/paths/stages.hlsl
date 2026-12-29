@@ -89,7 +89,9 @@ Start startOfRay(uint2 ray)
     o.kind = (ray.x >> 23) & 3u;
     o.way = unpackNormal(ray.y);
     bool close = o.kind == 0u && isClose(outer, stuff);
-    o.begin = o.kind == 2u ? 0.01 : close ? CLOSE_FROM : outer.person ? 0.03 : 0.0;
+    // (Some of hair's ways go towards the head: it is to be met at once.)
+    bool threads = THROUGH && !OLD_HAIR && isHair(stuff, gTick);
+    o.begin = o.kind == 2u ? 0.01 : close ? CLOSE_FROM : threads && dot(o.way, n) < 0.2 ? HAIR_FROM : outer.person ? 0.03 : 0.0;
     o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : close ? closeStart(outer, p, n, -normalize(p), z) : startOf(outer, p, n, -normalize(p), z);
     o.spread = 0.12;
     if (o.kind & 1u)
@@ -98,7 +100,8 @@ Start startOfRay(uint2 ray)
         uint film = filmBy(g, stuff, other);
         float rough = o.kind == 3u ? topRough(g, film) : film && outer.person ? topRough(g, 0u) : film >> 30 == 3u ? filmRough(g, film)
             : coat ? float(g.z & 127u) / 127.0 : own;
-        o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
+        // (Hair mirrors half around itself. And what mirrors see has its own shell in it.)
+        if (!threads || film) o.spread = MIRROR_PIXEL + 0.5 * mirrorSpread(rough);
     }
     return o;
 }
@@ -596,7 +599,9 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     if (known)
     {
         Place o = place(id.xy, index, g, z);
+        o.s = strandSide(o.s);
         Pixel s = o.s, c = o.c;
+        bool threads = ownMirror(o, s);
         float2 facetAt;
         axes();
         rest = rest && o.keep;
@@ -655,7 +660,8 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             {
                 Pixel by = o.m;
                 if (top) by = c;
-                d = mirrorWay(by, facetAt);
+                [branch] if (threads) d = hairMirrors(s.back, s.runs, s.sure, s.rough, float3(u.x, facetAt));
+                else d = mirrorWay(by, facetAt);
                 if (mirrors && shown > 0.0 && (top || !s.person) && dull_(by))
                 {
                     float pick = rnd();
@@ -710,7 +716,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             else
             {
                 float low = dot(d, s.g);
-                go = top || o.apart ? dot(d, top ? c.n : o.m.n) > 0.0 : dot(d, s.n) > 0.0 && low > -0.02;
+                go = threads || (top || o.apart ? dot(d, top ? c.n : o.m.n) > 0.0 : dot(d, s.n) > 0.0 && low > -0.02);
                 // Never into the thing itself: that would be a black dot.
                 if ((top || o.apart) && low < 0.01) d = normalize(d + s.g * (0.01 - low));
             }
@@ -1173,6 +1179,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
     if (!a.known) return a;
     a.hinted = world.Load(OFF_HINTED + index * 4u); row = world.Load(OFF_THRU + index * 4u);
     a.o = place(id.xy, index, g, z);
+    a.o.s = strandSide(a.o.s);
     a.many = max(waysOf(a.o.s, id.xy), 1u); a.first = row & 0xffffffu; a.count = row == NO_ROOM ? 0u : (row >> 24) & 15u; a.without = row == NO_ROOM; a.rest = a.without || (row & ROW_RESTS);
     // What is known of the place: each pixel asks for itself, here or right
     // beside. The hint its rays went by is that of all its tile, and would
@@ -1320,7 +1327,9 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             }
             if (dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         }
-        float3 all1 = hazed(d, dist, came, outdoors) * (shadowing(m, d) * its_), shone = bounded(all1 - crowd * shadowing(m, d), 4.0 * (top + room + spare_));
+        float falls;
+        [branch] if (ownMirror(a.o, s)) falls = hairMirrored(strand(d, s.back, s.runs)) * hairShown(m.rough, m.nv); else falls = shadowing(m, d);
+        float3 all1 = hazed(d, dist, came, outdoors) * (falls * its_), shone = bounded(all1 - crowd * falls, 4.0 * (top + room + spare_));
         if (kind == 1u) { gleam += shone; away += dist; }
         else { other = pack9(shone * gCam.exposure); coatAway = dist; }
         if (part_) brought += float2(toldOf(all1), toldOf(shone));
@@ -2447,17 +2456,20 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
     if (gTells && ahead < 0.0) o.from += l * lum(fell);
     fell *= cosine * spread(s, saturate(dot(s.n, l)), saturate(dot(normalize(l + s.back), s.back)));
     if (ahead >= 0.0) { o.back += fell; return; }
-    o.light += fell;
-    [branch] if (s.hair && cosine > 0.0)
+    [branch] if (s.hair)
     {
         // Threads, no smooth skin: each has two bands of light, a white one and one of its own colour. The title gives what is called light here the
         // hair's colour: that is taken out of the second. (The light that goes straight through: "flesh", people.hlsl.)
         float band;
         float4 runs = gsLayers[lane + 128u];
-        float3 all_ = bare * min(cosine * 50.0, 1.0), dye = gsLayers[lane + 192u].xyz, own = hairFront(strand(l, s.back, runs.xyz), runs.w, s.rough, dye, saturate(i.size / max(away, 0.05)), band);
-        o.light += all_ * soft * own / dye;
-        o.gleam += all_ * sharp * band;
+        float3 all_ = bare * min(cosine * 50.0, 1.0), dye = gsLayers[lane + 192u].xyz;
+        Strand h = strand(l, s.back, runs.xyz);
+        float3 own = hairFront(h, runs.w, s.rough, hairOnce(dye), saturate(i.size / max(away, 0.05)), band);
+        // The matte light by the sine of its way along the strand, and less what the coloured band has of it. The white band by what a hair mirrors, not a wall of its stuff.
+        if (!OLD_HAIR) { fell *= 0.7 * hairMatte(dye) * sqrt(1.0 - h.si * h.si); band *= hairMirrored(h) / 0.8 * hairShown(s.rough, s.nv); }
+        [branch] if (cosine > 0.0) { o.light += all_ * soft * own / dye; o.gleam += all_ * sharp * band; }
     }
+    o.light += fell;
     // What each layer mirrors goes by how that layer faces the lamp: a drop stands in the light of one that the paint under it turns away from.
     bool above = dot(s.g, l) > 0.0;
     [loop] while (layers)
@@ -3300,6 +3312,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     if (known)
     {
         o = place(id.xy, index, g, z);
+        o.s = strandSide(o.s);
         Pixel s = o.s;
         float4 mirror = unpackHalf4(glow_);
         away = mirror.w;

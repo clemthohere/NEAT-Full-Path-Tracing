@@ -1208,6 +1208,8 @@ void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
 // A rough mirror that something bright stands in has a way of its own beside that for its light ("TWO_FROM", "aim"). Where "glints" knows how much light of that comes there,
 // such a way is left with all the rest, and that every other frame does for: in those in which the way for its light rests. In the others it has what the ones around found.
 bool turnsAt(uint2 id) { return ((id.x ^ id.y ^ gTick) & 1u) != 0u; }
+// Dry hair mirrors by ways of its own.
+bool ownMirror(Place o, Pixel s) { return s.hair && !o.apart && !OLD_HAIR; }
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {
@@ -1251,11 +1253,11 @@ Place place(uint2 id, uint index, uint4 g, float z)
             s.t = normalize(along); s.much = much;
         }
     }
-    // What is around shines in hair as a band across it: its faces look all ways but along it.
-    if (s.hair && abs(dot(s.runs, s.n)) < 0.95) { s.t = normalize(s.runs - s.n * dot(s.runs, s.n)); s.much = -0.8; }
+    uint film = filmBy(g, said, dye);
+    // The water on hair shines as a band across it: its faces look all ways but along it. (Hair itself has ways of its own: "hairMirrors".)
+    if (s.hair && (film || OLD_HAIR) && abs(dot(s.runs, s.n)) < 0.95) { s.t = normalize(s.runs - s.n * dot(s.runs, s.n)); s.much = -0.8; }
     s.slant = stretch(s, s.alpha, s.back);
     s.even = s.person ? 0.0 : spreads(s.alpha, s.nv);
-    uint film = filmBy(g, said, dye);
     // (Velvet that is wet has the water for its first mirror, not its sheen.)
     o.velvet = o.coat && (stuff & STUFF_VELVET) && !film;
     Pixel c = s, m = s;
@@ -1276,13 +1278,32 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.plant = o.thin > 0.0 && isPlant(stuff);
     // A rough surface mirrors nearly all around: one way does for both, sent
     // either way and counted for each by how likely it was.
-    o.one = !o.apart && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM) && !(outside_ & OUT_TWO);
+    o.one = !o.apart && !ownMirror(o, s) && s.rough >= (o.coat ? DULL_LEAST : ONE_FROM) && !(outside_ & OUT_TWO);
     o.turns = GLINTS && GLITTER && (outside_ & OUT_TWO);
     o.waits = o.turns && !turnsAt(id);
     // People move by themselves: nothing is taken over on them.
     o.keep = !s.person;
     o.s = s; o.c = c; o.m = m;
     return o;
+}
+// Light from all around comes to a strand from all sides, and what the eye sees is the side turned to it, whichever way the title's own normal leans (it turns that by chance around each strand). The
+// lamps go by the title's own.
+Pixel strandSide(Pixel s)
+{
+    float3 n = s.back - s.runs * dot(s.back, s.runs);
+    float l = dot(n, n);
+    if (!s.hair || OLD_HAIR || l < 0.04) return s;
+    l = sqrt(l);
+    s.n = s.g = n / l; s.nv = l; s.much = 0.0; s.t = 0.0; s.slant = stretch(s, s.alpha, s.back);
+    return s;
+}
+// The title multiplies what its mirror shows by the share a wall of hair's stuff would mirror: what hair mirrors is set against that. (The part that does not go by F0: Karis 2013, "Physically Based
+// Shading on Mobile".)
+float hairShown(float rough, float nv)
+{
+    float4 r = rough * float4(-1.0, -0.0275, -0.572, 0.022) + float4(1.0, 0.0425, 1.04, -0.04);
+    float all_ = whole(rough, nv), b = 1.04 * (min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y) + r.w;
+    return all_ / max(HAIR_MIRRORS * all_ + (1.0 - HAIR_MIRRORS) * saturate(b), 0.03);
 }
 // What a lamp stands in as a highlight; "behind": on the other side of what is thin, which "s" is turned to.
 Mirrors mirrorsOf(Place o, Pixel s, bool behind)
@@ -1377,7 +1398,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             light += (other * (AROUND_THROUGH * sqrt(shade)) + lampBack) * o.through;
             lampLit *= o.front;
         }
-        gleam = gleam * left + lampSpots;
+        gleam = ownMirror(o, s) ? (gleam + lampSpots) * hairWhite(fold) : gleam * left + lampSpots;
         if (!s.person) { light += lampLit; lampLit = 0.0; }
         // (Water on vehicles is the other layer, not the first.)
         if (o.swapped) through = pack9(third * (power / whole(o.c.rough, o.c.nv)));

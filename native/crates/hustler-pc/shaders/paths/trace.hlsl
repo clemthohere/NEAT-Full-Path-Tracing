@@ -1940,6 +1940,7 @@ float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 // facets of that body would show in them.)
 // Hair is not in the rays' scene and has starts of its own.
 #define CLOSE_FROM 0.001
+#define HAIR_FROM 0.004 // (for those of its ways that go towards the head; the others skip the shoulders' nearness as before)
 bool isClose(Outer o, uint stuff) { return o.person && !isHair(stuff, gTick); }
 float3 closeStart(Outer o, float3 p, float3 n, float3 back, float z) { return p + n * (0.002 + 0.001 * z) + back * (o.before + 0.001 + 0.0006 * z); }
 // Whether a building is in the way: any will do.
