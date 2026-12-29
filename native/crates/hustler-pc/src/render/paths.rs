@@ -321,7 +321,7 @@ const SUMS: u64 = 256;
 const SUM_SIZE: u64 = 72;
 
 /// Which of the frame's programs run beside which, set as the parts are, to measure one order against another in one scene ([`passes::Run::light`]). The light is the
-/// same in all of them.
+/// same in all of them but 8192.
 const ORDER: &str = "path_order";
 static ORDERED: AtomicU32 = AtomicU32::new(0);
 
@@ -332,7 +332,7 @@ const ORDER_HAZE_SHOOT: u32 = 2;
 const ORDER_HAZE_SHADE: u32 = 4;
 /// What windows throw runs beside "settle".
 const ORDER_THROWN: u32 = 8;
-// (16, 32 and 256 are for the programs themselves, `TRIES` of `shaders/paths/trace.hlsl`.)
+// (16, 32, 256 and 8192, hair by the rays' shells alone, are for the programs themselves, `TRIES` of `shaders/paths/trace.hlsl`.)
 /// "look" runs beside "shade", and not beside the first of the long ways.
 const ORDER_LOOK_SHADE: u32 = 64;
 /// What the cells' rays found is taken in beside "ways", and not beside "settle".
