@@ -421,21 +421,6 @@ float opened(int2 id, float3 n, out float wide, out float3 way)
     float c = rule.y * (1.0 - pow(wide, rule.x));
     return 1.0 - c * c;
 }
-// How much of what a surface mirrors gets out of a narrow place: the title's
-// two rules, one in its gather, by the way the surface faces, and one in its
-// final shading, by how much of the mirror's own cone is in the open one.
-float veil(Pixel s, float3 way, float wide)
-{
-    float2 rule = asfloat(facts.Load2(1012)); // far, near
-    float fade = tanh(min(0.02 * s.z, 10.0)), power = max(rule.y, rule.x * fade * fade);
-    if (!(power >= 0.0 && power < 16.0)) power = 1.0;
-    float left = pow(max(saturate(1.1764705 * wide * dot(way, s.n)), 1e-3), power);
-    float a = max(s.rough, 0.1), gap = abs(a - wide) * PI;
-    float3 r = 2.0 * s.nv * s.n - s.back;
-    float t = dot(normalize(lerp(way, s.n, wide)), r) / max(wide, 1e-4);
-    float angle = (-0.698131 * t * t - 0.872664) * t + 1.5707964;
-    return left * saturate(1.0 - (angle - gap) / max(PI * (a + wide) - gap, 1e-4));
-}
 // ---------------------------------------------------- metal and gloss that is met
 // What a way meets first shines as the title's own shading has it ("finished"): metal spreads no light, all else what its mirror
 // leaves of it, and the lamps and the sun stand in it as highlights. One thing about it is not true: it is taken for no smoother than
@@ -1329,7 +1314,7 @@ uint2 sparksOf(float3 own, float3 plain, float as)
 
 // All the light of a pixel put together: "lit" what came from around, "other" what comes from behind or stands in the
 // layer on top, the lamps' beside it, as the title's shading takes them.
-void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float3 open, float shade, float wide, float top, bool sparked, float3 signs[2], float3 lamps[2])
+void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float shade, float top, bool sparked, float3 signs[2], float3 lamps[2])
 {
     uint through = 0xffffffffu;
     gSparks = 0u;
@@ -1343,12 +1328,14 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // of all that is mirrored around.
         if (s.person) gleam = bounded(gleam, 6.0 * float(gsMirrored) / (256.0 * float(max(gsPeople, 1u))) * gLevel / gCam.exposure);
         // The rays did not meet what only the title's measure knows of: grass
-        // on their way, hair and folds, the small holes of rough things. Else
-        // they know better, and what is rough mirrors by as much less as it has
-        // less light: by the title's own rule for mirrors, which people keep,
-        // the wet frame of a door was near black beside a handrail.
-        float dull = max(smoothstep(0.2, 0.55, m.rough), s.person ? 1.0 : 0.0);
-        float left = lerp(1.0, s.person ? max(veil(m, open, wide), 1e-3) : shade, dull);
+        // on their way, the small holes of rough things. Else they know better,
+        // and what is rough mirrors by as much less as it has less light: by the
+        // title's own rule for mirrors the wet frame of a door was near black
+        // beside a handrail. People had that rule longer, and a quarter of what
+        // faces and throats mirror was gone by it, though the rays had met the
+        // chin and the collar themselves. What lies deeper than FOLD_DEEP, a
+        // nostril, an ear, hair under hair, keeps shade: rays start outside of it.
+        float left = s.person ? min(shade / FOLD_DEEP, 1.0) : lerp(1.0, shade, smoothstep(0.2, 0.55, m.rough));
         float3 third = 0.0; // the layer on top
         if (o.coat)
         {
@@ -1356,10 +1343,12 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             // Velvet glances all around: the light there does for it, lamps' and all.
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
-        light *= shade;
+        // Hair keeps all of it: the title's colour of hair is that of many strands and has the shade between them in it (Chiang and others 2016). By the measure too,
+        // hair in shade had a sixth to a quarter less light than it should. "skin" shares it out between the strands by that measure.
+        if (!s.hair) light *= shade;
         // What comes through people from behind ("flesh", people.hlsl) is evened with the rest by "skin", which takes "shade" out of all it finds and puts the
         // pixel's own on it.
-        if (s.person) light += other * shade;
+        if (s.person) light += other * (s.hair ? max(shade, FOLD_DEEP) : shade);
         // Its place takes all the light, whichever side it comes from.
         if (o.thin > 0.0)
         {
@@ -1393,8 +1382,8 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             through = s.person ? 0u : pack9(float3(0.0, 4.0 * gLevel, 0.0));
         }
     }
-    // (On people 1, and how much of what is around gets to the place, for "skin".)
-    world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? 1.0 + saturate(shade) : 0.0));
+    // (On people 1, on their hair 3, and how much of what is around gets to the place, for "skin".)
+    world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? (o.s.hair ? 3.0 : 1.0) + saturate(shade) : 0.0));
     world.Store(OFF_THRU + index * 4u, through);
     world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam, away));
 }
@@ -1414,8 +1403,12 @@ void weighLevel()
 // the few centimetres that skin and cloth would spread it anyway: a lone ray
 // that found something bright is no dot on a face. How much of it gets into each
 // fold and between the locks of hair is not evened: hair was one smooth patch then.
+// Hair and skin keep apart by what the measure means there. On skin it is light that the place does not get: "together" took it off, so each neighbour's is taken as if it
+// were open, and gets this pixel's own. In hair it only says how the light lies between the strands: each strand gets its part by it, and all of them together what
+// their rays found, no less. The one in the other is counted as if it lay as deep as this pixel.
 #define FOLD_LEAST 0.05
-float3 unfolded(float4 light) { return light.rgb / max(light.w - 1.0, FOLD_LEAST); }
+bool ofHair(float4 light) { return light.w > 2.5; }
+float foldOf(float4 light) { return max(light.w - (ofHair(light) ? 3.0 : 1.0), FOLD_LEAST); }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void skin(uint3 id : SV_DispatchThreadID)
@@ -1430,9 +1423,11 @@ void skin(uint3 id : SV_DispatchThreadID)
     float3 n = unpackNormal(g.y), p = viewRay(id.xy) * z;
     float wide = clamp(0.03 * float(gFull.y) / max(2.0 * z * length(gCam.y), 1e-3), 2.0, 12.0);
     float turn = 6.28318530718 * float(hash32(index ^ hash32(gTick)) >> 8) / 16777216.0;
+    bool hair = ofHair(own);
+    float fold = foldOf(own), near = 1.0, total = hair ? fold : 1.0; // "near": the neighbours by their distance alone, "total": and in hair by their folds
     float4 v[17];
-    v[0] = float4(unfolded(own), 1.0);
-    float mean = lum(v[0].rgb), total = 1.0;
+    v[0] = float4(own.rgb / fold, total);
+    float mean = total * lum(v[0].rgb);
     [loop] for (uint i = 1u; i < 17u; i++)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
@@ -1446,8 +1441,12 @@ void skin(uint3 id : SV_DispatchThreadID)
         float same = saturate(dot(n, unpackNormal(f.y)));
         same *= same; same *= same;
         float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
-        v[i] = float4(unfolded(c), w);
-        mean += w * lum(v[i].rgb); total += w;
+        float its = ofHair(c) == hair ? foldOf(c) : fold;
+        float3 found = ofHair(c) ? c.rgb : c.rgb / foldOf(c);
+        near += w;
+        if (hair) { found /= its; w *= its; }
+        v[i] = float4(found, w);
+        mean += w * lum(found); total += w;
     }
     mean /= total;
     float even = 0.0;
@@ -1456,7 +1455,8 @@ void skin(uint3 id : SV_DispatchThreadID)
     even /= total;
     float3 sum = 0;
     [loop] for (k = 0u; k < 17u; k++) sum += v[k].w * bounded(v[k].rgb, 4.0 * even);
-    world.Store(OFF_THRU + index * 4u, pack9(sum / total * max(own.w - 1.0, FOLD_LEAST) + unpack9(beside)));
+    if (hair) fold *= min(total / (FOLD_DEEP * near), 1.0); // (deeper than that on the mean it lies under other hair, which no ray meets: it keeps that shade)
+    world.Store(OFF_THRU + index * 4u, pack9(sum / total * fold + unpack9(beside)));
 }
 
 // ---------------------------------------------------------------------- haze
