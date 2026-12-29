@@ -15,11 +15,14 @@
 #include "path.hlsl"
 #define MIST_TURNS 4u      // a column gets new rays in every fourth frame, what is new in the picture at once
 #define MIST_AGES 10.0     // for how many of its turns what is known of the lamps counts,
+#define MIST_CAR_AGES 3.0  // and for slices lit by moving vehicle lamps, so headlight cones stay locked to the car
 #define GLOW_AGES 16.0     // and of what glows
 #define MIST_LEAST 0.002   // lamps that give less than this of the picture's usual light get no ray
 #define MIST_DIM 0.03      // what promises less than this gets one now and then, and counts for more
 #define MIST_OTHERS 3u     // each cell goes by one in so many of the spots that its column picked by chance, others each time
 #define MIST_MOST 64.0     // the most that one way to what glows may bring, of the picture's usual light
+#define MIST_MIE_STRENGTH 0.28 // subtle wet-air dual-lobe Mie aerosol scatter scale on unoccluded outdoor lamps
+#define MIST_MIE_MOST 12.0 // exposure-normalized luminance cap for wet-air Mie lamp scatter
 #define CAR_GAP 1.2        // how near a vehicle's lamp things are its own body
 
 // A spot that shines into a column, and for how many it stands.
@@ -27,6 +30,29 @@ struct Shiny { float3 to, i, l, face; float worth, stands; uint which; };
 groupshared Shiny gsShiny[64];
 groupshared float gsRank[64];
 groupshared float gsDeep[64]; // how far away what is seen is, over the column and as much again around it
+groupshared float gsOpen[64]; // outdoor sky openness of those pixels (-1 if unknown), to keep indoor rooms haze-free
+
+// Dual-lobe Henyey-Greenstein phase for wet-air / rain aerosol scattering:
+// broad mist envelope (g = 0.35) plus narrow forward Mie diffraction corona (g = 0.86).
+float dualMie(float c) { return 0.72 * scattered(c, 0.35) + 0.28 * scattered(c, 0.86); }
+
+// How strongly wet/rainy atmospheric aerosols are active in the live scene (strictly 0 on dry sunny days and clear dry nights).
+float wetAirFactor()
+{
+    if (!(WET != 0u)) return 0.0;
+    float sunLum = facts.Load(60) != 0u ? lum(asfloat(facts.Load3(64))) * saturate(asfloat(facts.Load(380))) : 0.0;
+    float lowSun = isfinite(sunLum) ? 1.0 - smoothstep(50.0, 2500.0, sunLum) : 1.0;
+    if (!(lowSun > 0.0)) return 0.0;
+    uint2 airNear = world.Load2(airAt(2u, 6u));
+    bool airOk = gTick - facts.Load(OFF_AIR) <= 8u && (airNear.y >> 16) != 0u;
+    float airTakes = airOk ? lum(float3(f16tof32(airNear.x), f16tof32(airNear.x >> 16), f16tof32(airNear.y))) : 0.0;
+    if (!isfinite(airTakes)) airTakes = 0.0;
+    float mistDensity = smoothstep(0.14, 0.75, airTakes);
+    uint wetWord = facts.Load(OFF_PATH + 596u);
+    float wetSurfaces = smoothstep(8.0, 96.0, float((wetWord & 0xffffu) + (wetWord >> 16)));
+    float dampWet = wetSurfaces * smoothstep(0.05, 0.20, airTakes);
+    return lowSun * max(mistDensity, 0.65 * dampWet);
+}
 
 // Even rows of numbers for one cell, by its turns.
 float row1(uint use) { return float((hash32(gSeed ^ (use * 0x9e3779b9u)) + (gTick / MIST_TURNS) * 0x9e3779b9u) >> 8) / 16777216.0; }
@@ -39,9 +65,10 @@ float2 row2(uint use)
 float2 lookAt(uint2 column, uint which) { return (float2(column) + (float2(which & 7u, which >> 3) + 0.5) * 0.25 - 0.5) / float2(MIST_X, MIST_Y); }
 
 // How much one of the title's lamps lights the haze at a place, without its colour and its brightness, as its own passes over the haze have it: what its
-// fittings take of its beam is left to those. "to": to the lamp, from there.
-float hazeLit(Lamp i, float3 p, float3 view, float g, out float3 to)
+// fittings take of its beam is left to those. "to": to the lamp, from there. "mieLit": dual-lobe Mie aerosol weight for outdoor lamps in wet air.
+float hazeLit(Lamp i, float3 p, float3 view, float g, bool wantMie, out float3 to, out float mieLit)
 {
+    mieLit = 0.0;
     float3 b = i.axis;
     uint2 c = uint2(i.cone, i.type);
     to = i.at - p;
@@ -66,36 +93,52 @@ float hazeLit(Lamp i, float3 p, float3 view, float g, out float3 to)
     else lit /= d2 + gClose;
     if (!(lit > 0.0)) return 0.0;
     uint own = i.haze;
-    lit *= clipped(i, p) * r2 * f16tof32(own & 65535u) * scattered(dot(l, view), g * (1.0 - float((own >> 16) & 127u) / 127.0));
+    float base = lit * clipped(i, p) * r2 * f16tof32(own & 65535u);
+    if (!(base > 0.0) || !isfinite(base)) return 0.0;
+    float cosTheta = dot(l, view);
+    // Exclude room-clipped interior lamps ((clip & 255) != 0 && (clip & 256) == 0) from wet-air aerosol scatter,
+    // and soften the core right inside the bulb housing (d2 / (d2 + 0.16)).
+    if (wantMie && !((i.clip & 255u) != 0u && (i.clip & 256u) == 0u))
+    {
+        float m = base * (d2 / (d2 + 0.16)) * dualMie(cosTheta);
+        mieLit = isfinite(m) ? max(m, 0.0) : 0.0;
+    }
+    lit = base * scattered(cosTheta, g * (1.0 - float((own >> 16) & 127u) / 127.0));
     return isfinite(lit) ? max(lit, 0.0) : 0.0;
 }
-// The light of all lamps at a place, and how much of it something stands before.
-void lampsIn(float3 p, float3 view, float g, out float3 all_, out float3 blocked)
+// The light of all lamps at a place, how much of it something stands before, the share from moving vehicle lamps,
+// and unoccluded wet-air dual-lobe Mie aerosol scattering reusing the exact same visibility ray.
+void lampsIn(float3 p, float3 view, float g, float wetScale, out float3 all_, out float3 blocked, out float carShare, out float3 mie)
 {
-    all_ = 0.0; blocked = 0.0;
+    all_ = 0.0; blocked = 0.0; carShare = 0.0; mie = 0.0;
     uint cell = gridAt(p);
     uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
     uint n = cell ? low.x & 255u : 0u, count = min(n, GRID_HELD), pick = 0xffffffffu;
-    float many = n > GRID_HELD ? float(n - GRID_SURE) / float(GRID_HELD - GRID_SURE) : 1.0, total = 0.0, u = row1(1u), its = 0.0;
-    float3 way = 0.0, light = 0.0;
+    float many = n > GRID_HELD ? float(n - GRID_SURE) / float(GRID_HELD - GRID_SURE) : 1.0, total = 0.0, u = row1(1u), its = 0.0, carW = 0.0;
+    float3 way = 0.0, light = 0.0, miePick = 0.0;
+    bool wantMie = wetScale > 0.0;
     [loop] for (uint j = 0u; j < count; j++)
     {
         Lamp lamp = lampWhole(lampHere(low, high, j));
         uint i = lamp.i;
         float3 to;
-        float lit = hazeLit(lamp, p, view, g, to) * (j >= GRID_SURE ? many : 1.0);
+        float mieLit, scale = j >= GRID_SURE ? many : 1.0;
+        float lit = hazeLit(lamp, p, view, g, wantMie, to, mieLit) * scale;
         if (!(lit > 0.0)) continue;
         float3 e = lamp.rgb * lit;
         float w = lum(e);
         if (!(w > 0.0) || !isfinite(w)) continue;
         all_ += e; total += w;
+        if ((lamp.haze & 0x800000u) != 0u) carW += w;
         float q = w / total;
-        if (u < q) { pick = i; its = w; light = e; way = to; u /= q; }
+        if (u < q) { pick = i; its = w; light = e; way = to; miePick = lamp.rgb * (mieLit * scale); u /= q; }
         else u = (u - q) / max(1.0 - q, 1e-6);
         u = min(u, 0.99999994);
     }
+    if (total > 0.0) carShare = saturate(carW / total);
     if (pick == 0xffffffffu || !(total * gCam.exposure > MIST_LEAST * gLevel)) return;
-    light *= total / its;
+    float invP = total / its;
+    light *= invP;
     // To some place on it: its size makes the edge of its shadow soft.
     Lamp taken = lampOf(pick);
     float size = taken.size, away = length(way);
@@ -108,7 +151,12 @@ void lampsIn(float3 p, float3 view, float g, out float3 all_, out float3 blocked
     }
     uint own = taken.haze;
     float gap = (own & 0x800000u) ? CAR_GAP : gapOf(taken, way / max(away, 1e-4));
-    if (away <= gap + 0.01 || clear(p, way / away, away - gap)) return;
+    if (away <= gap + 0.01 || clear(p, way / away, away - gap))
+    {
+        if (wantMie && any(miePick > 0.0))
+            mie = bounded(miePick * (invP * wetScale * MIST_MIE_STRENGTH), MIST_MIE_MOST * gLevel / gCam.exposure);
+        return;
+    }
     // Has it a shadow of its own there, the title has taken that part already.
     float takes = float(own >> 24) / 255.0;
     takes *= takes;
@@ -195,18 +243,35 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // (Places count from the camera of the picture here, as everywhere; the cells' own may lie beside it.)
     float3 beside = its.position - is.position;
     float2 middle = (float2(column) + 0.5) / float2(MIST_X, MIST_Y);
-    float seen = 0.0;
+    float wetAir = good ? wetAirFactor() : 0.0;
+    float seen = 0.0, skyOpen = -1.0;
     if (good)
     {
         float2 at = mistPlace(is, mistWay(its, saturate(lookAt(column, lane))) * 20.0 + beside).xy / float2(MIST_X, MIST_Y);
-        seen = depthAt(int2(min(uint2(saturate(at) * float2(gFull)), gFull - 1u)));
+        uint2 q = min(uint2(saturate(at) * float2(gFull)), gFull - 1u);
+        seen = depthAt(int2(q));
         if (!(seen > 0.0)) seen = 1e9;
+        if (wetAir > 0.0)
+        {
+            if (seen >= 1e8) skyOpen = 1.0;
+            else
+            {
+                uint hinted = world.Load(OFF_HINTED + (q.y * gFull.x + q.x) * 4u);
+                if (hinted != 0u) skyOpen = openThere(hinted >> 18);
+            }
+        }
     }
     gsDeep[lane] = seen;
+    gsOpen[lane] = skyOpen;
     GroupMemoryBarrierWithGroupSync();
-    float far = 0.0;
-    uint farthest = 0u;
-    [loop] for (j = 0u; j < 64u; j++) if (gsDeep[j] > far) { far = gsDeep[j]; farthest = j; }
+    float far = 0.0, openSum = 0.0;
+    uint farthest = 0u, openN = 0u;
+    [loop] for (j = 0u; j < 64u; j++)
+    {
+        if (gsDeep[j] > far) { far = gsDeep[j]; farthest = j; }
+        if (gsOpen[j] >= 0.0) { openSum += gsOpen[j]; openN++; }
+    }
+    float colOpen = openN > 0u ? openSum / float(openN) : 0.0;
 
     // The spots that shine into this column: those that gave the most when it had its turn last, and some of the others, one out of each of 48 parts of them all.
     Shiny own = (Shiny)0;
@@ -293,25 +358,40 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             look = (2u + ((look >> 8) & 3u)) * 8u + 2u + (look & 3u);
         }
         if (gsDeep[look] <= deep) { look = farthest; deep = min(deep, 0.97 * far); }
-        float3 p = mistWay(its, lookAt(column, look)) * deep + beside, view = normalize(p), all_, blocked;
-        float g = forward(), turns = max(now.age - 1.0, 0.0), changed = asfloat(facts.Load(992));
+        float3 p = mistWay(its, lookAt(column, look)) * deep + beside, view = normalize(p), all_, blocked, mie;
+        float g = forward(), turns = max(now.age - 1.0, 0.0), changed = asfloat(facts.Load(992)), carShare;
         changed = changed >= 0.0 ? saturate(4.0 * changed) : 0.0;
-        lampsIn(p, view, g, all_, blocked);
-        all_ *= its.exposure; blocked *= its.exposure;
+        float localOpen = gsOpen[look] >= 0.0 ? gsOpen[look] : colOpen;
+        float outdoor = smoothstep(0.08, 0.25, max(localOpen, 0.7 * colOpen));
+        float wetScale = wetAir * outdoor * smoothstep(0.8, 2.5, deep);
+        lampsIn(p, view, g, wetScale, all_, blocked, carShare, mie);
+        all_ *= its.exposure; blocked *= its.exposure; mie *= its.exposure;
+        float jump = 0.0, drop = 0.0;
         if (all(isfinite(all_ + blocked)))
         {
             // Lamps that go on or off, and the lights of cars that pass: what was known of others says nothing of them. (Within a cell it is not five times as light
             // in one place as in another, unless the lamp is right there.)
+            // Slices lit by moving vehicle lamps converge over MIST_CAR_AGES (3 turns) with a >45% luminance reset edge so headlight cones do not trail.
             float had = lum(now.lamps), has = lum(all_), other = abs(had - has) / max(max(had, has), 1e-9);
-            float part = max(1.0 / min(turns + 1.0, MIST_AGES), max(saturate(5.0 * other - 4.0), 0.5 * changed));
+            float lampAges = lerp(MIST_AGES, MIST_CAR_AGES, carShare);
+            float resetEdge = lerp(0.80, 0.45, carShare);
+            jump = saturate((other - resetEdge) / max(1.0 - resetEdge, 0.05));
+            drop = saturate((had - has) / max(had, 1e-9));
+            float part = max(1.0 / min(turns + 1.0, lampAges), max(jump, 0.5 * changed));
             now.lamps = lerp(now.lamps, all_, part);
             now.blocked = lerp(now.blocked, blocked, part);
         }
         if (turn)
         {
-            float3 found = many ? glowsIn(p, view, g) * its.exposure : 0.0;
-            if (all(isfinite(found))) now.glows = lerp(now.glows, found, 1.0 / min(turns + 1.0, lerp(GLOW_AGES, 3.0, changed)));
+            float3 found = (many ? glowsIn(p, view, g) * its.exposure : 0.0) + (all(isfinite(mie)) ? mie : 0.0);
+            if (all(isfinite(found)))
+            {
+                float glowAges = lerp(GLOW_AGES, MIST_CAR_AGES, max(changed, carShare));
+                float glowPart = max(1.0 / min(turns + 1.0, glowAges), max(carShare * jump, jump * drop));
+                now.glows = lerp(now.glows, found, glowPart);
+            }
         }
+        else if (wetScale > 0.0 && now.age == 0.0 && all(isfinite(mie))) now.glows = mie;
         now.age = turn ? min(turns + 2.0, 200.0) : 1.0;
         write = true;
     }
