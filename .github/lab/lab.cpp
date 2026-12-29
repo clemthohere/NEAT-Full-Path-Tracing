@@ -312,7 +312,7 @@ int main(int argc, char** argv)
 
     doing = "scene";
     // The scene: a structure for each box, in the camera's place.
-    Scene s = sceneOf(which);
+    Scene s = sceneOf(which); if (keys.count("rough")) s.boxes[0].rough = float(atof(keys["rough"].c_str()));
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
     V fwd = norm(s.look - s.eye), right = norm(cross(fwd, {0, 0, 1})), up = cross(right, fwd);
