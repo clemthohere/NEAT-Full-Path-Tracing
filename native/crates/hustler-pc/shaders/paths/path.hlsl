@@ -1427,22 +1427,41 @@ void skin(uint3 id : SV_DispatchThreadID)
     float3 n = unpackNormal(g.y), p = viewRay(id.xy) * z;
     float wide = clamp(0.03 * float(gFull.y) / max(2.0 * z * length(gCam.y), 1e-3), 2.0, 12.0);
     float turn = 6.28318530718 * float(hash32(index ^ hash32(gTick)) >> 8) / 16777216.0;
+    // Hair and skin are kept apart: each has the light as its own colour takes it, and what comes through a head's loose hair from behind lay on all that is
+    // beside it, a soft seam along the outline. And hair is evened along its threads, hardly across them: each lock keeps its light.
+    uint stuff = world.Load(stuffAt(index));
+    bool hair = THROUGH && isHair(stuff, gTick);
+    float2 along = float2(wide, 0.0), across = float2(0.0, wide);
+    [branch] if (hair)
+    {
+        axes();
+        float3 t = octDecode(float2(stuff & 255u, (stuff >> 8) & 255u) / 255.0);
+        t -= viewRay(id.xy) * dot(t, gZ);
+        float2 way = float2(dot(t, gX), -dot(t, gY)) * float2(gFull);
+        float reach = length(way);
+        // (Shorter where the threads run towards the eye.)
+        way = reach > 1e-4 ? way / reach : float2(0.0, 1.0);
+        float thin = max(0.25 * wide, 1.0);
+        along = way * clamp(wide * reach * length(gCam.y) / float(gFull.y), thin, wide);
+        across = float2(-way.y, way.x) * thin;
+    }
     float4 v[17];
     v[0] = float4(unfolded(own), 1.0);
     float mean = lum(v[0].rgb), total = 1.0;
     [loop] for (uint i = 1u; i < 17u; i++)
     {
-        float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
-        int2 q = int2(id.xy) + int2(round(float2(cos(a), sin(a)) * r));
+        float a = turn + 2.39996323 * float(i), r = sqrt((float(i) - 0.5) / 16.0);
+        int2 q = int2(id.xy) + int2(round((along * cos(a) + across * sin(a)) * r));
         v[i] = 0.0;
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint j = uint(q.y) * gFull.x + uint(q.x);
         float4 c = unpackHalf4(world.Load2(OFF_LIGHT + j * 8u));
         uint2 f = world.Load2(OFF_FG + j * 16u);
-        if (c.w < 0.5 || !all(isfinite(c.rgb))) continue;
+        if (c.w < 0.5 || !all(isfinite(c.rgb)) || (THROUGH && isHair(world.Load(stuffAt(j)), gTick)) != hair) continue;
         float same = saturate(dot(n, unpackNormal(f.y)));
         same *= same; same *= same;
-        float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
+        // (The title turns each thread's normal by dice: it says nothing of the lock.)
+        float w = hair ? exp(-abs(asfloat(f.x) - z) / 0.02) : same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
         v[i] = float4(unfolded(c), w);
         mean += w * lum(v[i].rgb); total += w;
     }

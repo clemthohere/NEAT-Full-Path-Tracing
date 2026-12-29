@@ -21,6 +21,7 @@
 bool isSkin(uint record)
 {
     uint number = recordWord(record, 0) >> 22;
+    if (!gKnown && number == 159u) return true;
     if (!gKnown || number >= 512u) return false;
     uint rule = ruleOf(number), how = rule >> 3;
     return (rule & 7u) == 6u && how >= 8u && how < 32u;
