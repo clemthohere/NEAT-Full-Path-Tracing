@@ -900,7 +900,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     vector<V> exact; const u32 ways_ = somebody ? num("exact") : 0;
     if (ways_)
     {
-        u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0});
+        u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0}); const bool only_ = keys["truth"] == "exact"; const u32 first_ = ways_ / 2; if (only_) half1.assign(N, V{0, 0, 0});
         auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
         auto straight = [&](V p, V n, bool sun) {
             V e = {0, 0, 0}; float c = dot(n, s.sun); if (sun && c > 0 && lum(s.sunny) > 0 && cast(s, p, s.sun, SEEN, 0, true).box < 0) e = e + s.sunny * c;
@@ -909,9 +909,10 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         };
         rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
-            u32 i = y * W + x; if (what[i] < 0) continue; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis, n = unpacked(face[i * 4 + 1]), at_ = s.eye + d * deep[i] + plain[i] * 4e-4f, sum = straight(at_, n, false) * float(ways_); Dice u = {i * 2654435761u + 99}; const float u0 = u(), u1 = u();
+            u32 i = y * W + x; if (what[i] < 0) continue; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis, n = unpacked(face[i * 4 + 1]), at_ = s.eye + d * deep[i] + plain[i] * 4e-4f, base_ = straight(at_, n, false), sum = {0, 0, 0}; Dice u = {i * 2654435761u + 99}; const float u0 = u(), u1 = u();
             for (u32 j = 0; j < ways_; j++)
             {
+                if (only_ && j == first_) half1[i] = (base_ + sum * (1.f / first_)) * s.exposure;
                 V o = at_, m = n, through = {1, 1, 1};
                 for (int k = 0; k < 5; k++)
                 {
@@ -921,8 +922,10 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
                     through = through * s.boxes[g.box].colour; m = dot(g.n, w) > 0 ? g.n * -1 : g.n; o = o + w * g.t + m * 4e-4f; sum = sum + through * straight(o, m, true);
                 }
             }
-            exact[i] = sum * (s.exposure / ways_);
+            exact[i] = (base_ + sum * (1.f / ways_)) * s.exposure;
         } });
+        // ("truth=exact": this is the reference then, for the light alone. What is mirrored is held against itself.)
+        if (only_) { truth = exact; truthGleam = sumGleam; if (first_) for (u32 i = 0; i < N; i++) half2.push_back((exact[i] * float(ways_) - half1[i] * float(first_)) * (1.f / (ways_ - first_))); halfG = halfG2 = sumGleam; }
         printf("exact: %u ways %.1f s\n", ways_, (GetTickCount64() - b) / 1000.0);
     }
     // Of somebody: each part, the fine relief of their skin, and pictures of them alone.
@@ -961,7 +964,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         // (The light by itself: so bright that the skin's mean is a middle grey.)
         double mean = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (skin_(i)) { mean += lum(truth[i]); n++; } float gain = float(.35 / std::max(mean / std::max(n, 1u), 1e-9)); auto alone = [&](vector<V> v) { for (u32 i = 0; i < N; i++) if (what[i] < 0) v[i] = {0, 0, 0}; return v; };
         large(tag + "-face-light", alone(sumLit), gain); large(tag + "-face-one", alone(lit), gain); large(tag + "-face-logs", alone(eachLit), gain); large(tag + "-face", pictureOf(sumLit, sumGleam), 1);
-        if (num("truth")) { large(which + "-face-truth-light", alone(truth), gain); large(which + "-face-truth", pictureOf(truth, truthGleam), 1); }
+        if (num("truth") || keys["truth"] == "exact") { large(which + "-face-truth-light", alone(truth), gain); large(which + "-face-truth", pictureOf(truth, truthGleam), 1); }
         if (!exact.empty()) large(which + "-face-exact-light", alone(exact), gain);
         { vector<V> v(N); for (u32 i = 0; i < N; i++) v[i] = V{1, 1, 1} * (what[i] < 0 ? 0 : openness[i]); large(which + "-face-narrow", v, 1.6f); }
     };
