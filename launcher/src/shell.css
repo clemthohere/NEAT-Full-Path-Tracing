@@ -1094,6 +1094,34 @@ select:disabled {
   padding-bottom: 4px;
 }
 
+/* what makes the next start a slow one */
+.slow-start {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  max-width: 90ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.slow-start[hidden] {
+  display: none;
+}
+
+.slow-start svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.slow-start strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
 .overview-copy {
   min-width: 0;
   display: flex;

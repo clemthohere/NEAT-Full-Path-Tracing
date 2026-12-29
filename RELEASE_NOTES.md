@@ -11,7 +11,7 @@ Real-time path tracing is why NEAT exists, so this version switches it on for ev
 - **Wet roads at night:** the streaks of signs, signals and street lamps stand calmly in the road and change colour together with the signal.
 - **Rain and fog:** rain falls as whole, soft streaks. Fog, haze and covered places have the title's own light with path tracing too.
 - **Distant signs:** thin letters no longer flicker in rain at night.
-- **Launcher:** a new design, and next to no computing power while it is open.
+- **Launcher:** a new design, next to no computing power while it is open, and a note under Play when the next start will be a slow one.
 
 ## Path tracing levels
 

@@ -215,6 +215,12 @@ fn nvidia_version(umd: u64) -> (u32, u32) {
     (joined / 100, joined % 100)
 }
 
+/// Whether the user-mode driver version `umd` is that of the NVIDIA card in this PC. (Also where the driver does not say its version: then nothing
+/// is known of a change.)
+pub fn is_driver(umd: u64) -> bool {
+    facts().nvidia_driver.is_none_or(|now| now == nvidia_version(umd))
+}
+
 /// The oldest NVIDIA driver the Setup tab is happy with.
 const MIN_NVIDIA_DRIVER: (u32, u32) = (572, 16);
 

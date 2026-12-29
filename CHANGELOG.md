@@ -14,7 +14,7 @@
 - **Path tracing costs less:** in the same test drives at 2560 x 1440 with DLSS Performance 7.7 ms a frame by day (version 15: 9.1) and 10.2 to 10.6 on a rainy night
   (11.2). All four drives, with path tracing and without, were as fast as with version 15 or faster.
 - **First starts:** the engine's watchdog knows when the graphics driver compiles, so a long first picture does not end the game, and work beside the drawing waits
-  for its turn instead of going on without it.
+  for its turn instead of going on without it. The launcher says before a slow start how long it takes and that it is normal.
 - **The launcher** has a new design, and takes next to no computing power while it is open.
 
 ## 0.15.0
