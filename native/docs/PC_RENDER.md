@@ -1294,6 +1294,15 @@ came from, and a cache of light by place.
   some centimetres (`skin`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`FOLD_DEEP`). On skin and clothes it still
   counts on the light, for the ways start 3 cm off them and miss the folds. What people mirror has it only where it is that deep, in nostrils and ears and under hair: faces and throats
   showed 0.74 to 0.79 of what the reference says, and what stands beside them 0.93 to 0.97.
+- **The relief of skin in the light from around** (`leansAt`, `settle`, `skin`). No way is kept on people from frame to frame, so `skin` evens what a few ways found over up to 3 cm, by 17
+  looks that hardly mind which way each of them faces. The relief of groups of pores, lines and cloth went with it: a tenth to a third was left of what this light makes of slopes of 0.1 to 0.3, and in the shade there
+  is no other light. Skin was wax there. The sun and the lamps are not evened, so on a sunlit cheek it hardly showed. Now each place says beside its light by which side more of it comes, as one vector
+  across its normal (`leansAt`; it lies where all else keeps its way), that is evened by the same looks, and each pixel gets more or less by how far its own fine normal leans off the mean of theirs. These are the
+  first two terms of the light around (Ramamoorthi and Hanrahan 2001), and over the looks the second is 0 on the mean, so no light comes or goes.
+  Ray Reconstruction is told of the same vector for each tile (`raised`): it was told that the light on people comes along each pixel's own normal, and so of hardly any relief.
+  In the lab, beside the exact light on the cheek of a made-up head and finer than 2 pixels: 0.43 of the relief before and 0.83 now in a low sun, 0.28 and 0.45 at noon, 0.53 and 1.00 in a room with a window.
+  It goes with the exact one better too (0.65 to 0.78, 0.39 to 0.52, 0.83 to 0.96), so it is no noise; the light as a whole is the same to 0.3 %, and one frame by itself has 2 to 9 % more noise.
+  Shadows that the folds throw on each other are in the exact light and not in this. A pore by itself is smaller than a pixel of 1280x720 at 1 m (0.9 mm) and is the engine's colour and normal map alone.
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
