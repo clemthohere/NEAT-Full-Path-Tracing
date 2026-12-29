@@ -858,7 +858,7 @@ function getTopbarSubtitle(): string {
         ? 'Photorealistic Path Tracing · Global Illumination, Ambient Occlusion & RT Reflections on Native Direct3D 12'
         : 'Point NEAT to your game folder and executable — everything else is configured automatically.'
     case 'Setup':
-      return 'Verifies NVIDIA RTX, Direct3D 12, Resizable BAR, and system settings for optimal performance.'
+      return 'Verifies your NVIDIA card, driver, page file and Windows settings, with one-click fixes.'
     case 'Settings':
       return 'Changes auto-save for your next launch. Press F10 in-game for live Path Tracing and visual tuning.'
     case 'Runtimes': {
@@ -1432,7 +1432,7 @@ function renderQuickGraphicsInner(): string {
       )}
       ${row(
         'Path Tracing',
-        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Multi-bounce GI, Ambient Occlusion, reflections & per-light shadows.',
+        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Multi-bounce GI & shadows, a quarter to a third more time a frame.',
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
@@ -5357,8 +5357,11 @@ function wireEvents(): void {
     void trophiesPage.refresh()
   })
 
+  let turn = 0
   window.setInterval(() => {
-    if (document.hidden) return
+    // (Behind another window every ten seconds will do, and it reads at once when it comes to the front.)
+    turn = (turn + 1) % 4
+    if (document.hidden || (turn && !document.hasFocus())) return
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Settings' && settingsTab === 'keybinds') void refreshBindings()
     void trophiesPage.refresh()

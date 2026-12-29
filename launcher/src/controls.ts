@@ -599,7 +599,7 @@ export const sections: FieldSection[] = [
   {
     tab: 'graphics',
     title: 'Post-Processing & Screen Effects',
-    words: 'Post processing screen effects blur',
+    words: 'Post processing screen effects blur yellow tint color',
     keys: [
       'motion_blur',
       'motion_blur_limit',
@@ -609,6 +609,7 @@ export const sections: FieldSection[] = [
       'aim_vignette',
       'dark_edges',
       'heat_haze',
+      'yellow_filter',
     ],
   },
   {
@@ -711,7 +712,7 @@ export const hiddenSettings: string[] = [
 export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Borderless fills the whole monitor with Direct Flip and instant Alt+Tab (default). Windowed uses a standard movable frame. Alt+Enter toggles anytime.',
   hdr: 'HDR10 output (BT.2020 PQ). Needs an HDR display; without one the picture stays as it is.',
-  path_tracing: 'Photorealistic multi-bounce Path Tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Requires DLSS and enables Ray Reconstruction automatically.',
+  path_tracing: 'Photorealistic multi-bounce Path Tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Takes a quarter to a third more time a frame. Requires DLSS and enables Ray Reconstruction automatically.',
   hdr_tonemap: 'How bright scenes are fitted to your HDR display. Game keeps the picture as its makers graded it; the others reach further into the display\'s range.',
   hdr_peak_nits: 'The brightest your display can show. Display takes what Windows reports, so run Windows HDR Calibration once.',
   hdr_game_nits: 'How bright white is in the scene, in nits (203 is the reference).',
@@ -736,6 +737,7 @@ export const friendlyDescriptions: Record<string, string> = {
   aim_vignette: 'Darkens the edges while you aim or move fast (game build 1.0.2.1).',
   dark_edges: 'Darkens the top, the bottom and the sides of the picture.',
   heat_haze: 'Air shimmers over hot ground.',
+  yellow_filter: "How much of the game's warm yellow-green tint stays. 100% is the game's own look, 0% takes it all away.",
   taa: "The game's own edge smoothing. An upscaler takes its place.",
   first_person: "Shows the game through the character's eyes, on foot and while driving. F7 changes it anytime (game build 1.0.2.1).",
   first_person_fov: 'How wide the first-person view is. Zooming in still works.',
