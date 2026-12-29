@@ -577,6 +577,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             weight = shadowing(b, d);
             float low = dot(d, s.g);
             if (o.apart && low < 0.01) d = normalize(d + s.g * (0.01 - low));
+            if (outer.person && b.rough >= 0.15) begin = lerp(0.03, 0.005, smoothstep(0.15, 0.35, b.rough));
         }
         else if (kind == 2u)
         {
@@ -593,7 +594,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         }
         if (!goes) continue;
         gFromPlace = kind == 0u;
-        if (kind == 0u && closely) close = SHOWN && intoThem(s.p, d, rnd(), CLOSE, false, beside_, near_);
+        if ((kind == 0u || (kind == 1u && b.rough >= 0.20)) && closely) close = SHOWN && intoThem(s.p, d, rnd(), CLOSE, false, beside_, near_);
         if (close && block(1u, LIGHT_SEES, from, d, begin, max(near_, begin + 0.0005)) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
         else if (grown)
         {
