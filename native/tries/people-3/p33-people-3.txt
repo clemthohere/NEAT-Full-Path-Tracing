@@ -1,5 +1,6 @@
 # People by path tracing, third try: five fixes in one start, each switched on after the other, with the exact light right behind them.
 # Installed version 0.17.x, LARP_PATH_PROGRAMS=<folder people-3>, LARP_PATH_TELL=1, LARP_RESOLUTION=2560x1440, LARP_SCENE_END=quit. About four minutes in the world, one F6.
+# On a build that has the wet road (hustler-try-5, or hustler-people-capture) the same scene goes with the folder people-172 in place of people-3.
 #   -0-old      path_order 0: as 0.17.2 has it
 #   -1-hair     path_order 512: hair in shade keeps its light, faces mirror what their rays found
 #   -2-outline  path_order 8192: and light through hair looks for hair in the picture, so its outline has no pale seam
