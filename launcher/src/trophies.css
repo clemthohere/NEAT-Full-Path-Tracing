@@ -5,6 +5,11 @@
   --gold: #ffb547;
 }
 
+:root[data-theme="paper"] .trophies-page,
+:root[data-theme="chalk"] .trophies-page {
+  --gold: #9a6000;
+}
+
 .trophies-head {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

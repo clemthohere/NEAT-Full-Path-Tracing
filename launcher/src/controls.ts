@@ -712,7 +712,7 @@ export const hiddenSettings: string[] = [
 export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Borderless fills the whole monitor with Direct Flip and instant Alt+Tab (default). Windowed uses a standard movable frame. Alt+Enter toggles anytime.',
   hdr: 'HDR10 output (BT.2020 PQ). Needs an HDR display; without one the picture stays as it is.',
-  path_tracing: 'Photorealistic multi-bounce Path Tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Requires DLSS and enables Ray Reconstruction automatically.',
+  path_tracing: 'Multi-bounce Path tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Requires DLSS and enables Ray Reconstruction automatically.',
   hdr_tonemap: 'How bright scenes are fitted to your HDR display. Game keeps the picture as its makers graded it; the others reach further into the display\'s range.',
   hdr_peak_nits: 'The brightest your display can show. Display takes what Windows reports, so run Windows HDR Calibration once.',
   hdr_game_nits: 'How bright white is in the scene, in nits (203 is the reference).',
