@@ -506,8 +506,8 @@ uint inTurn(uint lane, uint key)
     return gsWho[lane];
 }
 groupshared uint gsWant, gsFrom, gsAsked;
-groupshared uint gsHintPick[2], gsHint[2];
-groupshared float3 gsHintAt[2], gsHintNormal[2];
+groupshared uint gsHintPick[2], gsHint[2], gsLeansPick;
+groupshared float3 gsHintAt[2], gsHintNormal[2], gsHintPlane;
 groupshared float4 gsHintMirror[2]; // which way what mirrors there faces, and how rough it is
 groupshared float gsHintWay[128]; // what each way is worth (which way it is: "hintWay", a number the compiler knows where the loop is written out)
 groupshared float gsHintFine[128]; // the same of the parts of those four that are known more finely
@@ -526,7 +526,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
 {
     header();
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
-    if (lane == 0u) { gsWant = 0u; gsAsked = 0u; gsHintPick[0] = gsHintPick[1] = 0xffffffffu; gsHint[0] = gsHint[1] = NO_HINT; }
+    if (lane == 0u) { gsWant = 0u; gsAsked = 0u; gsHintPick[0] = gsHintPick[1] = gsLeansPick = 0xffffffffu; gsHint[0] = gsHint[1] = NO_HINT; }
     if (lane < 2u * TILE_EACH) gsSpotRow[lane] = 0u;
     if (lane < 8u) gsSpotTile[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
@@ -544,17 +544,20 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     uint best_ = ((lane + turn) & 63u) << 8 | lane;
     if (known) InterlockedMin(gsHintPick[0], best_);
     GroupMemoryBarrierWithGroupSync();
-    if (gsHintPick[0] == best_) { gsHintAt[0] = its; gsHintNormal[0] = itsNormal; }
+    float rough;
+    float3 itsPlane = known ? planeAt(index, rough) : 0.0;
+    if (gsHintPick[0] == best_) { gsHintAt[0] = its; gsHintNormal[0] = itsNormal; gsHintPlane = itsPlane; }
     GroupMemoryBarrierWithGroupSync();
     if (known && !sameFace(0u, its, itsNormal, z)) InterlockedMin(gsHintPick[1], best_);
+    // (And one that mirrors something else, though it lies on the same: a stud in the road leans to the lamps another way. When the one pixel that a tile went by was on it,
+    // the road around had none of its lamps in that frame.)
+    if (known && dot(itsPlane, gsHintPlane) < TILE_LEANS) InterlockedMin(gsLeansPick, best_);
     GroupMemoryBarrierWithGroupSync();
-    if (gsHintPick[0] == best_ || gsHintPick[1] == best_)
+    if (gsHintPick[0] == best_ || gsHintPick[1] == best_ || (gsHintPick[1] == 0xffffffffu && gsLeansPick == best_))
     {
         uint w = gsHintPick[0] == best_ ? 0u : 1u, film = filmAt(g, index);
         bool coat = (g.w >> 31) != 0u;
-        float rough;
-        planeAt(index, rough);
-        if (w) { gsHintAt[1] = its; gsHintNormal[1] = itsNormal; }
+        if (gsHintPick[1] == best_) { gsHintAt[1] = its; gsHintNormal[1] = itsNormal; }
         gsHintMirror[w] = float4(coat ? oct24(filmIsSecond(film) ? film & 0xffffffu : g.z >> 8) : itsNormal, coat ? topRough(g, film) : rough);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -565,7 +568,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         gsHint[lane] = hintNear(gsHintAt[w], gsHintNormal[w], length(gsHintAt[w]), hash32(turn + (lane ? 7u : 0u)));
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lane == 0u && gsHintPick[1] == 0xffffffffu) { gsHintAt[1] = gsHintAt[0]; gsHintNormal[1] = gsHintNormal[0]; gsHintMirror[1] = gsHintMirror[0]; }
+    if (lane == 0u && gsHintPick[1] == 0xffffffffu) { gsHintAt[1] = gsHintAt[0]; gsHintNormal[1] = gsHintNormal[0]; if (gsLeansPick == 0xffffffffu) gsHintMirror[1] = gsHintMirror[0]; }
     GroupMemoryBarrierWithGroupSync();
     [unroll] for (uint v = 0; v < 2u; v++)
     {
@@ -579,7 +582,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     tileChosen(lane, gsHintAt[0], gsHintAt[1], gsHintNormal[0], gsHintNormal[1], turn);
     // (Every other tile goes on with those of the frame before: half the work, and they are the same ones as a rule.)
     if (TRIES(16u) && ((group.x + group.y + gTick) & 1u)) tileKept(lane, group.xy);
-    else tileShown(lane, group.xy, uint2(gsHintPick[0], gsHintPick[1]) != 0xffffffffu, gsHintAt[0], gsHintAt[1], gsHintMirror[0], gsHintMirror[1], turn);
+    else tileShown(lane, group.xy, uint2(gsHintPick[0], min(gsHintPick[1], gsLeansPick)) != 0xffffffffu, gsHintAt[0], gsHintAt[1], gsHintMirror[0], gsHintMirror[1], turn);
     if (lane < 2u) world.Store4(nearbyAt(group.xy) + lane * 16u, uint4(gsSpotTile[lane * 4u], gsSpotTile[lane * 4u + 1u], gsSpotTile[lane * 4u + 2u], gsSpotTile[lane * 4u + 3u]));
     // Those that send a way for their light come first, those whose light rests behind them, and the sky last.
     // (Every other pixel may rest while it still knows a way, and more of them where that is not most of the light.)
@@ -1267,7 +1270,8 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                     {
                         float3 all4 = crowd * (shadowing(m, d) * gCam.exposure / gLevel);
                         uint at = restAt(id.xy >> 3, gFull.x, gTick & 1u);
-                        if (all(isfinite(all4))) { uint3 v = min(uint3(clamp(all4, 0.0, 65536.0) * 256.0 + float(luck >> 8) * 5.9604645e-8), 67108863u); world.InterlockedAdd(at, v.x); world.InterlockedAdd(at + 4u, v.y); world.InterlockedAdd(at + 8u, v.z); }
+                        // (A headlight that comes towards one is 160,000 times as bright as the road and more. At 65,536 at the most, the near road before a car had half of its light.)
+                        if (all(isfinite(all4))) { uint3 v = min(uint3(clamp(all4, 0.0, REST_BRIGHT) * REST_FINE + float(luck >> 8) * 5.9604645e-8), 67108863u); world.InterlockedAdd(at, v.x); world.InterlockedAdd(at + 4u, v.y); world.InterlockedAdd(at + 8u, v.z); }
                     }
                     uint way_ = packNormal(d);
                     shared_.x |= ((way_ >> 4) & 4095u) | (way_ >> 20) << 12;
@@ -1917,7 +1921,7 @@ void look(uint3 id : SV_DispatchThreadID)
     bool person = outer.person || (THROUGH && isHair(stuff, gTick)), coat = (g.w >> 31) != 0u && !person;
     // As in "place": what lets light through is asked for its lamps behind too.
     uint film = filmBy(g, stuff, other);
-    bool two = !person && !(coat && topRough(g, film) < 0.55 && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinBy(stuff));
+    bool two = !person && !(coat && topRough(g, film) < TOP_DULL && (!(stuff & STUFF_VELVET) || film)) && thinEnough(thinBy(stuff));
     axes();
     [loop] while (todo)
     {
@@ -3059,7 +3063,7 @@ void restFirst(uint2 tile, uint lane)
         int2 off = int2(lane % REST_WIDE, lane / REST_WIDE) - int(REST_WIDE / 2u), q = int2(tile) + off;
         float2 w = float(REST_WIDE / 2u + 1u) - abs(float2(off));
         bool in_ = all(q >= 0) && all(q < int2((gFull + 7u) >> 3));
-        gsRest[lane] = in_ ? float4(world.Load4(restAt(uint2(q), gFull.x, side))) * float4((gLevel / 256.0).xxx, 1.0 / 1048576.0) * (w.x * w.y / 256.0) : 0.0;
+        gsRest[lane] = in_ ? float4(world.Load4(restAt(uint2(q), gFull.x, side))) * float4((gLevel / REST_FINE).xxx, 1.0 / 1048576.0) * (w.x * w.y / 256.0) : 0.0;
     }
     // (Of the last frame nobody asks any more: it is where the next one adds.)
     if (lane == 63u) world.Store4(restAt(tile, gFull.x, side ^ 1u), 0u);

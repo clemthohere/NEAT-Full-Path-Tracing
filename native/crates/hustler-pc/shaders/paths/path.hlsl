@@ -1173,6 +1173,9 @@ float filmRough(uint4 g, uint film)
     float its = float((film >> 24) & 63u) / 63.0;
     return filmIsSecond(film) ? its * float(g.z & 127u) / 127.0 : film >> 30 == 3u ? its : float((g.w >> 24) & 127u) / 127.0;
 }
+// Up to so rough it has a ray for what it mirrors, and its grain goes into the finished picture. (It was 0.55: the thin water in the tracks of tyres is duller than that, and
+// they lay as dark strips with lone dots across what a street mirrors at night. The exact light has none.)
+#define TOP_DULL 0.8
 float topRough(uint4 g, uint film) { return filmIsSecond(film) ? filmRough(g, film) : float((g.w >> 24) & 127u) / 127.0; }
 // A layer on the surface, or another surface in its place.
 Pixel layerOn(Pixel s, uint faces, float rough)
@@ -1295,7 +1298,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.apart = film && (s.person || film >> 30 == 3u);
     // (Wet skin, clothes and eyes: the title takes its first mirror of people for the water's too.)
     [branch] if (o.apart) m = layerOn(s, s.person ? g.z >> 8 : film & 0xffffffu, s.person ? topRough(g, 0u) : filmRough(g, film));
-    o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
+    o.coatRay = o.coat && c.rough < TOP_DULL && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
     o.farOfTop = o.coatRay && film >> 30 != 1u;
     o.layers = !o.coat ? (o.apart ? 8u : 0u) : !film ? 1u : o.swapped ? 3u : o.apart ? 4u : 2u;
     o.thin = s.person || o.coatRay ? 0.0 : thinBy(said);
