@@ -589,11 +589,12 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
         {
             // Car paint and wet things: what mirrors is the varnish or the water on them, smoother than
             // the surface the normals' picture is of.
-            float3 sheen = environment_brdf((float3)(film != 0u ? 0.02 : 0.04), second * second, nov);
+            float3 coat = oct_bits(over.x >> 8);
+            float3 sheen = environment_brdf((float3)(film != 0u ? 0.02 : 0.04), second * second, dot(coat, -ray));
             specular = specular * (1.0 - sheen) + sheen;
             if (second < rough)
             {
-                normal = oct_bits(over.x >> 8);
+                normal = coat;
                 rough = second;
             }
         }
@@ -1961,10 +1962,31 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     {
         // The rays' mirror is that of what lies on top, water or varnish: so much of it is in the picture as the title takes of that, and not of what is below. (Of wet
         // asphalt that would be a tenth of it: the grain of a street in the rain hardly came back into the finished picture, and half of a signal's light was gone.)
-        uint2 over = paths.Load2(FACE_AT + index_of(id.xy) * 16u + 8u);
+        uint idx = index_of(id.xy);
+        uint2 over = paths.Load2(FACE_AT + idx * 16u + 8u);
         float top = float((over.y >> 24) & 127u) / 127.0;
-        [branch] if ((over.y >> 31) != 0u && rough - top > FILM_LEAST && (paths_say & 0x1000000u) == 0u)
-            mirrors = film_mirrors(top, rough, albedo_in[id.xy].a, dot(oct_bits(over.x >> 8), -ray));
+        [branch] if ((over.y >> 31) != 0u && (paths_say & 0x1000000u) == 0u)
+        {
+            uint stuff = paths.Load(STUFF_AT + idx * 4u);
+            uint path_film = 0u;
+            if ((over.x & 128u) != 0u && (paths.Load(PATH_LOOKS) & 32u) != 0u && ((stuff & 0xfc7f0000u) != 0x4000000u || ((stuff >> 23) & 7u) != (paths.Load(0) & 7u)))
+            {
+                path_film = paths.Load(LAYER_AT + idx * 4u);
+                path_film = (path_film >> 30) != 0u ? path_film : 1u;
+            }
+            bool swapped = (path_film >> 30) == 1u || (path_film >> 30) == 2u;
+            bool velvet = (stuff & 0x400000u) != 0u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u) && path_film == 0u;
+            if (!swapped && !velvet)
+            {
+                float kind = albedo_in[id.xy].a;
+                uint made_of = uint(kind * 255.0 + 0.5) & 31u;
+                float film_nov = dot(oct_bits(over.x >> 8), -ray);
+                if (made_of == 1u || (made_of >= 13u && made_of <= 17u))
+                    mirrors = environment_brdf((float3)(path_film != 0u ? 0.02 : 0.04), top * top, film_nov);
+                else if (rough - top > FILM_LEAST)
+                    mirrors = film_mirrors(top, rough, kind, film_nov);
+            }
+        }
         remember_matte(id.xy, dot(normal, -ray), rough, specular);
         as_traced(id.xy, ray, alb, specular, normal, rough);
     }
@@ -2036,7 +2058,7 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     if (layer.glass)
     {
         float fresnel = saturate(max(specular.r, max(specular.g, specular.b)));
-        alb *= saturate(1.0 - saturate(fresnel * 2.5 + 0.35 * (1.0 - rough)));
+        alb *= max(1.0 - saturate(fresnel * 1.5 + 0.15 * (1.0 - rough)), 0.35);
     }
     // The picture has the title's haze in it. What that takes of a surface's light goes from the guides
     // too, and they turn to what the sky has: told of black glass where there is next to nothing but
