@@ -56,8 +56,8 @@ pub(super) struct View {
 /// The constants of the source.
 type Words = [u32; 11];
 
-/// Of a size of the finished picture, in unordered access for good: by how much more or less light its pixels have for their grain, in this frame and the last, and when
-/// that was written.
+/// Of a size of the finished picture, in unordered access for good: by how much more or less light its pixels have for their grain, in this frame and the last, and of each
+/// tile when that was written and what Ray Reconstruction lost there.
 #[derive(Clone)]
 struct Ours {
     grain: [ID3D12Resource; 2],
@@ -68,9 +68,9 @@ unsafe impl Send for Ours {}
 
 impl Ours {
     fn new(device: &ID3D12Device, size: [u32; 2]) -> Result<Ours, RecordError> {
-        let new = |size| texture(device, size, DXGI_FORMAT_R32_UINT, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
-        let tiles = size.map(|n| n.div_ceil(GROUP));
-        Ok(Ours { grain: [new(size)?, new(size)?], tiles: [new(tiles)?, new(tiles)?] })
+        let new = |size, format| texture(device, size, format, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+        let (each, tiles) = (|| new(size, DXGI_FORMAT_R32_UINT), || new(size.map(|n| n.div_ceil(GROUP)), DXGI_FORMAT_R32G32_UINT));
+        Ok(Ours { grain: [each()?, each()?], tiles: [tiles()?, tiles()?] })
     }
 }
 
@@ -209,8 +209,8 @@ impl Pass {
                 (made, DXGI_FORMAT_R16G16B16A16_FLOAT),
                 (&ours.grain[last], DXGI_FORMAT_R32_UINT),
                 (&ours.grain[now], DXGI_FORMAT_R32_UINT),
-                (&ours.tiles[last], DXGI_FORMAT_R32_UINT),
-                (&ours.tiles[now], DXGI_FORMAT_R32_UINT),
+                (&ours.tiles[last], DXGI_FORMAT_R32G32_UINT),
+                (&ours.tiles[now], DXGI_FORMAT_R32G32_UINT),
             ];
             for (n, (texture, format)) in (2..).zip(written) {
                 let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC { Format: format, ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D, ..Default::default() };
@@ -285,10 +285,10 @@ mod tests {
         const SIZE: [u32; 2] = [32, 16];
         let (device, whole) = (&gpu.device, SIZE.map(|n| 2 * n));
         let new = |size, format, home| texture(device, size, format, home).map_err(|e| e.why()).expect("a texture");
-        let (common, written) = (D3D12_BARRIER_LAYOUT_COMMON, D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+        let common = D3D12_BARRIER_LAYOUT_COMMON;
         let (sparks, vectors, made) = (new(SIZE, DXGI_FORMAT_R32G32_UINT, common), new(SIZE, DXGI_FORMAT_R16G16_FLOAT, common), new(whole, DXGI_FORMAT_R16G16B16A16_FLOAT, common));
         let given = new(SIZE, DXGI_FORMAT_R16G16B16A16_FLOAT, common);
-        let ours = Ours { grain: [0; 2].map(|_| new(whole, DXGI_FORMAT_R32_UINT, written)), tiles: [0; 2].map(|_| new(whole.map(|n| n / GROUP), DXGI_FORMAT_R32_UINT, written)) };
+        let ours = Ours::new(device, whole).map_err(|e| e.why()).expect("textures");
         let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, 1 << 20, D3D12_RESOURCE_FLAG_NONE);
         let all = |t: &ID3D12Resource| D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::ManuallyDrop::new(Some(t.clone())),
@@ -312,6 +312,23 @@ mod tests {
             gpu.run(|l| unsafe { l.CopyTextureRegion(&all(t), 0, 0, 0, &rows(format, size, 4 * words.len() as u32 / (size[0] * size[1])), None) });
         };
         let pass = Pass::new(device).unwrap();
+        // One frame of a picture that Ray Reconstruction made as "kept" says, and what comes out.
+        let frame = |tick: u32, shift: [f32; 2], kept: Vec<[u32; 2]>| {
+            fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, kept.concat());
+            gpu.run(|l| {
+                let grain = uav_turn(sparks.as_raw(), true);
+                turn(l, std::slice::from_ref(&grain));
+                let view = View { size: SIZE, scale: [1.0; 2], shift, phases: 4, reset: false, whole: true };
+                // SAFETY: an open list, live textures of these sizes.
+                unsafe { pass.record(device, l, &sparks, [&vectors, &given], &made, &ours, &view, tick) };
+                turn(l, &[grain.back()]);
+            });
+            assert_eq!(gpu.complaints(), Vec::<String>::new());
+            // SAFETY: as above.
+            gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
+            let light = gpu.read_buffer(&buffer, 0, 8 * u64::from(whole[0] * whole[1]));
+            light.chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect::<Vec<f32>>()
+        };
         // Stones of a pixel of the larger picture: one in four has four times the light, the others none.
         let shines = |x: i32, y: i32| (x * 7 + y * 3).rem_euclid(4) == 0;
         let pixels = (whole[0] * whole[1]) as usize;
@@ -331,19 +348,7 @@ mod tests {
                     if ground(x) { [pack9(if shines(at(x, shift[0]), at(y, shift[1])) { 4.0 } else { 0.0 }), pack9(part)] } else { [0; 2] }
                 });
                 fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, words.collect());
-                fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, vec![kept; pixels].concat());
-                gpu.run(|l| {
-                    let grain = uav_turn(sparks.as_raw(), true);
-                    turn(l, std::slice::from_ref(&grain));
-                    let view = View { size: SIZE, scale: [1.0; 2], shift, phases: 4, reset: false, whole: true };
-                    // SAFETY: an open list, live textures of these sizes.
-                    unsafe { pass.record(device, l, &sparks, [&vectors, &given], &made, &ours, &view, n + start) };
-                    turn(l, &[grain.back()]);
-                });
-                assert_eq!(gpu.complaints(), Vec::<String>::new());
-                // SAFETY: as above.
-                gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
-                light = gpu.read_buffer(&buffer, 0, 8 * pixels as u64).chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect::<Vec<f32>>();
+                light = frame(n + start, shift, vec![kept; pixels]);
             }
             let at = |x: u32, y: u32| light[(y * whole[0] + x) as usize];
             let (mut sum, mut bright, mut dark) = (0.0, Vec::new(), Vec::new());
@@ -368,22 +373,22 @@ mod tests {
         fill(&vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, vec![0xc000; (SIZE[0] * SIZE[1]) as usize]);
         let smooth = (0..SIZE[0] * SIZE[1]).flat_map(|n| if ground(n % SIZE[0]) { [pack9(1.0), pack9(0.95)] } else { [0; 2] });
         fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, smooth.collect());
-        for n in 0..64 {
-            fill(&made, DXGI_FORMAT_R16G16B16A16_FLOAT, whole, vec![[0x3800_3800u32, 0x3800_3800]; pixels].concat());
-            gpu.run(|l| {
-                let grain = uav_turn(sparks.as_raw(), true);
-                turn(l, std::slice::from_ref(&grain));
-                let view = View { size: SIZE, scale: [1.0; 2], shift: [0.0; 2], phases: 4, reset: false, whole: true };
-                // SAFETY: an open list, live textures of these sizes.
-                unsafe { pass.record(device, l, &sparks, [&vectors, &given], &made, &ours, &view, n + 2005) };
-                turn(l, &[grain.back()]);
-            });
-        }
-        // SAFETY: as above.
-        gpu.run(|l| unsafe { l.CopyTextureRegion(&rows(DXGI_FORMAT_R16G16B16A16_FLOAT, whole, 8), 0, 0, 0, &all(&made), None) });
-        let light: Vec<f32> = gpu.read_buffer(&buffer, 0, 8 * pixels as u64).chunks_exact(8).map(|b| half(u32::from(u16::from_le_bytes([b[0], b[1]])))).collect();
+        let half_lost = || vec![[0x3800_3800u32, 0x3800_3800]; pixels];
+        let light = (0..64).map(|n| frame(n + 2005, [0.0; 2], half_lost())).last().unwrap();
         for (n, light) in light.iter().enumerate().filter(|(n, _)| (n % whole[0] as usize) < whole[0] as usize / 2) {
             assert!((light - 1.0).abs() < 0.05, "at {n}: {light}");
+        }
+        // Then a tile that misses a lamp for some frames, which Ray Reconstruction does not: no dark square. (Nor does what stands before the ground, a leg, shine at its edge.)
+        fill(&vectors, DXGI_FORMAT_R16G16_FLOAT, SIZE, vec![0; (SIZE[0] * SIZE[1]) as usize]);
+        let square = |n: u32| (8..12).contains(&(n % SIZE[0])) && (4..8).contains(&(n / SIZE[0]));
+        let misses = (0..SIZE[0] * SIZE[1]).flat_map(|n| if square(n) { [0x2e66_2e66u32, 0x2e66_2e66] } else { [0x3c00_3c00; 2] });
+        fill(&given, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, misses.collect());
+        let fewer = (0..SIZE[0] * SIZE[1]).flat_map(|n| if ground(n % SIZE[0]) { [pack9(1.0), pack9(if square(n) { 0.095 } else { 0.95 })] } else { [0; 2] });
+        fill(&sparks, DXGI_FORMAT_R32G32_UINT, SIZE, fewer.collect());
+        let leg = |n: u32| n % whole[0] == 3;
+        let light = (0..6).map(|n| frame(n + 2069, [0.0; 2], (0..pixels as u32).map(|n| if leg(n) { [0x2c00_2c00u32, 0x2c00_2c00] } else { [0x3800_3800; 2] }).collect())).last().unwrap();
+        for (n, light) in light.iter().enumerate().filter(|(n, _)| (n % whole[0] as usize) < whole[0] as usize / 2) {
+            assert!(if leg(n as u32) { *light < 0.07 } else { *light > 0.8 && *light < 1.05 }, "at {n}: {light}");
         }
     }
 }

@@ -1475,18 +1475,23 @@ came from, and a cache of light by place.
   out by formula, the signs' light (`glints`) and the lamps' (`lampGives`), for red, green and blue. The pass before Ray Reconstruction makes of it which part of the picture that is, by the surface's own share and
   the haze before it, and when the picture is made a pass of ours multiplies each of its pixels by the mean of what its stones had over the frames, each of which hits another spot. That is done in the
   finished picture, four pixels to one of the light's: on the mean ground has what its stones have, however wrong the smooth ground is. While nothing moves the mean goes over three
-  rounds of the picture's shifts; it follows the ground as the camera moves, by a curve that keeps dots sharp, over 24 frames and fewer the faster it goes, and the dots run into streaks then as in a
+  rounds of the picture's shifts; it follows the ground as the camera moves, by a curve that keeps dots sharp, over 64 frames and fewer the faster it goes, to 32, and the dots run into streaks then as in a
   photograph that is taken while driving. What is kept is no light: a signal that changes changes at once. Tiles without such ground write nothing. Mirrors and bounced light take the picture without the
   grain. It takes 30 MB for the two pictures of the mean at 2560x1440 (the 17 MB for each pixel's stone were there before, for the eleven frames). Without Ray Reconstruction the grain is in the picture as before all this. `set path_order 1024` in a scene does that too, to compare. TO BE SEEN on
   the card: the road at the camera's -663 -73.7 3.9 -3 0 (`p12b`) and while driving (`p15`).
-  *It hardly came back on wet ground up to version 0.17.0.* The pass before Ray Reconstruction took the picture's share of the mirror from the asphalt below, not from the film of water on it that the
+  *It hardly came back on wet ground up to version 0.17.1.* The pass before Ray Reconstruction took the picture's share of the mirror from the asphalt below, not from the film of water on it that the
   rays are mirrored by: about a tenth. In a wet road at night (`p31e`, 22:00, -663 -73.7 3.9 -3 0) the smooth ground had 0.64 to 0.69 of the exact light near red signals, the same with its grain 0.88
   on the mean, and the finished picture 0.50 with and 0.48 without what should bring the grain back. Now it goes by the film, as the title's own rays do (`film_mirrors`, `rr_decode.hlsl`).
-  *What Ray Reconstruction loses comes back with it* (`KNOWN_FROM`, `LOST_MOST`, `given` of `sparks.hlsl`): the other part, 0.48 of the light where it was given 0.67. Where at least half of what
-  a pixel was given is worked out by formula (all of it from 0.85 on), there is no noise in it, and its mean over the frames is what the picture should have: what the denoiser made of it less than
-  that joins the factor that brings the grain back, up to six times. That factor does not fade any more while the ground goes by (that would dim it): its dots run into streaks of the frame's own length.
-  And ground that somebody stood before begins with what is missing there in that frame, or whoever walks through a light in the street would leave a dimmer trail. To compare in a scene:
-  `set path_order 4096` takes the share of what is below, `2048` leaves out what Ray Reconstruction loses, `6144` is as in 0.17.0. TO BE SEEN on the card: `p31g`.
+  *What Ray Reconstruction loses comes back with it* (`lost`, `KNOWN_FROM`, `LOST_MOST`, `given` of `sparks.hlsl`): the other part, 0.48 of the light where it was given 0.67. Where at least half of
+  what a pixel was given is worked out by formula (all of it from 0.85 on), there is no noise in it, and its mean is what the picture should have. That is no matter of stones: each 8 x 8 pixels sum up
+  what they were given and what was made of it, the mean of that goes over 24 frames, and it goes over evenly from one tile to the next, up to three times. On the card (`p31g`, standing still) the light
+  near the left red signal went from 0.51 to 0.70 of the exact light, near the right one from 0.52 to 0.68, on the ground below the left one from 0.47 to 0.65; the left lamp only from 0.43 to 0.46.
+  *And with all of it there, what was wrong in motion showed too.* The first form took the loss for each pixel by itself, into the same factor as the stones. Three things came of that on the card: a
+  tile that missed a lamp for some frames as the camera went by was a black square, for the factor remembered it (the denoiser does not show it: now light that it has too much of is left to it,
+  `LOST_LEAST`); black and white dots of a pixel all over moving ground, for the curve swings beyond the pixels around a dot, more with each frame (now it is held between the four around it, `before`);
+  and too much of single frames in a mean over 10 to 24 (now 32 to 64). Reckoned on a made-up street of dots (four speeds) the mean of the light stays within 3 %, and the noise is 0.29 to 0.43 of the
+  light instead of 0.66 to 0.71 while it moves and 0.24 instead of 0.35 while it stands. What is darker than a quarter of what was given there is something else, a leg or a post before the ground, and is
+  left alone, so that it has no bright rim. To compare in a scene: `set path_order 4096` takes the share of what is below, `2048` leaves out what Ray Reconstruction loses, `6144` is as in 0.17.0.
   *What glows and stands on no list* (`restFirst` to `restTold` in `stages.hlsl`, `OFF_REST`, 64 bytes a tile). An avenue at night has a hundred lamps down the road, and wet asphalt mirrors each of them
   all over the ground before one, faintly, by the few facets that lean so far. A tile knows eight. The others were left to the mirror's own ways: one in two thousand meets such a lamp
   and brings ten thousand times the light around, and the bound took nearly all of that. By the log the near road on a rainy night had 0.58 to 0.70 of what the reference mirrors there (`v12b`, r78). (The reference
