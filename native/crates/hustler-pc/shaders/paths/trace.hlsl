@@ -1941,9 +1941,7 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
 // Whether what shows at "p" hangs in the air: a sheet, or two not far from each other, and no wall behind.
 bool alone(float3 p, float3 n)
 {
-    float wall = enters_(p, -n, 0.002, 0.5);
-    float lim = wall >= 0.015 ? wall : 0.5;
-    float t = leaves_(p, -n, 0.002, lim);
+    float t = leaves_(p, -n, 0.002, 0.5);
     if (t < 0.0) return true;
     if (t >= 0.08) return false;
     float wall2 = enters_(p, -n, t + 0.003, 0.5);
