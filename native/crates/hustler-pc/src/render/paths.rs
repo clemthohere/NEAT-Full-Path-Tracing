@@ -650,8 +650,9 @@ pub(crate) enum Role {
     /// Of the materials: what they are made of, and what is said of things in series.
     Materials,
     Series,
-    /// The sun's shadows: any of the traces, and the first and the last of the passes over the picture.
+    /// The sun's shadows: any of the traces (tiled, or untiled whose near structure lies one entry earlier), and the first and the last of the passes over the picture.
     SunRays,
+    SunRaysUntiled,
     SunFirst,
     SunLast,
     /// The lamps' shadows: has the view when the sun has none.
@@ -703,18 +704,19 @@ impl Role {
             0xa53a_7977_fe76_2268 => Lights,
             0x3273_8648_a576_fea0 => Materials,
             0x008f_3e09_ac72_b1e0 => Series,
-            // `CS_RTDistantShadowTrace32_Tiled`, then `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates, by tiles or not.
+            // `CS_RTDistantShadowTrace32_Tiled`, then `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates, tiled (near TLAS at table 1 entry 3 / +0x60).
             0xa1b2_0bc4_7e3c_9597
             | 0xfb51_5ca9_5d69_4c18
             | 0x1250_dc06_56b3_c091
             | 0xffd9_788b_a9fe_c033
             | 0x693d_1d78_7d4a_22eb
-            | 0x7ec1_22fc_9eed_f367
-            | 0xe9c3_9e7e_fe3c_508d
+            | 0x7ec1_22fc_9eed_f367 => SunRays,
+            // Untiled `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates (near TLAS at table 1 entry 2 / +0x40).
+            0xe9c3_9e7e_fe3c_508d
             | 0x43ce_3255_529b_200a
             | 0xc2d3_fdef_fa83_9418
             | 0x9ad3_5778_22ed_8af2
-            | 0xd50c_03da_6d93_5d87 => SunRays,
+            | 0xd50c_03da_6d93_5d87 => SunRaysUntiled,
             0x191e_caed_66ee_a3b1 => SunFirst,
             // (The last of its eighteen kinds of tiles. Each writes tiles of its own: ours would be lost in those of a kind behind it.)
             0xabd7_a221_0689_8c66 => SunLast,
@@ -803,6 +805,8 @@ pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
 /// The one its rays to the lamps go through (0: nobody said), and the frame it was built in last. It has what is drawn within some 35 m of the
 /// camera, down to skirting boards and thresholds that the probes' near one lacks, its walls stop light from both sides, and panes are not in it.
 pub(super) static OF_LAMPS: AtomicU64 = AtomicU64::new(0);
+/// The near structure the engine's sun shadow rays go through (0: nobody said).
+pub(super) static OF_SUN: AtomicU64 = AtomicU64::new(0);
 /// The near structure and that one, if one call built both last, and the frame of it.
 static TOGETHER: Mutex<([u64; 2], u64)> = Mutex::new(([0; 2], 0));
 
@@ -855,6 +859,15 @@ pub(super) fn completed() -> Option<[u64; 2]> {
     let more = OF_LAMPS.load(Relaxed);
     static ON: OnceLock<bool> = OnceLock::new();
     (is_on(&ON, "LARP_PATH_MORE") && running() && near != 0 && more != 0 && near != more).then_some([near, more])
+}
+
+/// The sun's near shadow structure and the probes' near structure, whose small props (`0x04`) are compacted into it so thin posts and sidewalk
+/// fixtures cast crisp direct sun shadows (`more` of `shaders/rays.hlsl`).
+pub(super) fn sun_small_props() -> Option<[u64; 2]> {
+    let [far, near] = *SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+    let sun = OF_SUN.load(Relaxed);
+    static ON: OnceLock<bool> = OnceLock::new();
+    (is_on(&ON, "LARP_SUN_SMALL_PROPS") && sun != 0 && near != 0 && sun != near && sun != far).then_some([sun, near])
 }
 
 /// The structure of the rays to the lamps, if it was built along with the near one of this frame: when the engine has no use for it, it stays as it
@@ -1070,5 +1083,45 @@ mod tests {
         let words = reference_words(usual);
         assert_eq!((words[0], words[1], words[6]), (12, 1, 3500f32.to_bits()));
         assert_eq!((words[2..6].to_vec(), words[7]), (usual[2..6].to_vec(), usual[7]));
+    }
+
+    #[test]
+    fn sun_shadow_roles_and_small_props_pair() {
+        for tiled in [
+            0xa1b2_0bc4_7e3c_9597,
+            0xfb51_5ca9_5d69_4c18,
+            0x1250_dc06_56b3_c091,
+            0xffd9_788b_a9fe_c033,
+            0x693d_1d78_7d4a_22eb,
+            0x7ec1_22fc_9eed_f367,
+        ] {
+            assert_eq!(Role::of(tiled), Some(Role::SunRays));
+            assert!(!Role::SunRays.skipped());
+        }
+        for untiled in [
+            0xe9c3_9e7e_fe3c_508d,
+            0x43ce_3255_529b_200a,
+            0xc2d3_fdef_fa83_9418,
+            0x9ad3_5778_22ed_8af2,
+            0xd50c_03da_6d93_5d87,
+        ] {
+            assert_eq!(Role::of(untiled), Some(Role::SunRaysUntiled));
+            assert!(!Role::SunRaysUntiled.skipped());
+        }
+        let saved_scenes = *SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved_sun = OF_SUN.load(Relaxed);
+        *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, 0x2000];
+        OF_SUN.store(0, Relaxed);
+        assert_eq!(sun_small_props(), None);
+        OF_SUN.store(0x1000, Relaxed);
+        assert_eq!(sun_small_props(), None);
+        OF_SUN.store(0x2000, Relaxed);
+        assert_eq!(sun_small_props(), None);
+        OF_SUN.store(0x3000, Relaxed);
+        assert_eq!(sun_small_props(), Some([0x3000, 0x2000]));
+        *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, 0];
+        assert_eq!(sun_small_props(), None);
+        *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = saved_scenes;
+        OF_SUN.store(saved_sun, Relaxed);
     }
 }

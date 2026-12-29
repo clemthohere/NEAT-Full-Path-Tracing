@@ -1538,8 +1538,12 @@ impl Recorder {
                 return;
             };
             let list = self.list();
-            // (Path traced light: ours before this one, in its place, and behind it.)
-            let role = if paths::on() { paths::Role::of(hash) } else { None };
+            // (Probe and sun shadow structures are noted even while path tracing is off; path tracing passes stay gated on `paths::on()`.)
+            let role = paths::Role::of(hash);
+            if let Some(role) = role {
+                self.note_scenes_for(pipe, role);
+            }
+            let role = role.filter(|_| paths::on());
             if let Some(role) = role {
                 self.before(&list, pipe, role);
             }

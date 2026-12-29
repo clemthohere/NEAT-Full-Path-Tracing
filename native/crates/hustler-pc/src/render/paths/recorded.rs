@@ -45,6 +45,22 @@ fn every([w, h]: [u32; 2]) -> [u32; 3] {
 }
 
 impl Recorder {
+    /// Notes the engine's probe and sun shadow structures, even while path tracing is off.
+    ///
+    /// # Safety
+    /// See [`Recorder::begin`].
+    pub(super) unsafe fn note_scenes_for(&mut self, pipe: Pipe, role: Role) {
+        // SAFETY: the caller's.
+        unsafe {
+            match role {
+                Role::Probes => self.note_scenes(pipe),
+                Role::SunRays => self.note_sun(pipe, 3),
+                Role::SunRaysUntiled => self.note_sun(pipe, 2),
+                _ => {}
+            }
+        }
+    }
+
     /// Before a dispatch of the engine's that ours has to do with, its tables being bound already.
     ///
     /// # Safety
@@ -66,7 +82,6 @@ impl Recorder {
             }
             match role {
                 Role::Probes => {
-                    self.note_scenes(pipe);
                     self.beside_theirs(list, pipe, &world, own, &[(Records, ONCE)]);
                 }
                 Role::Lights if !std::mem::replace(&mut self.done.lit, true) => {
@@ -76,7 +91,9 @@ impl Recorder {
                 // (Each time: the tables may move from frame to frame.)
                 Role::Materials => _ = self.beside_theirs(list, pipe, &world, own, &[(Materials, ONCE)]),
                 Role::Series => _ = self.beside_theirs(list, pipe, &world, own, &[(Series, ONCE)]),
-                Role::SunRays if !std::mem::replace(&mut self.done.noted, true) => _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]),
+                Role::SunRays | Role::SunRaysUntiled if !std::mem::replace(&mut self.done.noted, true) => {
+                    _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]);
+                }
                 Role::LampRays => {
                     self.note_lamps(pipe);
                     if paths::running() && !self.done.told {
@@ -270,6 +287,28 @@ impl Recorder {
         let at = unsafe { self.tables_now(pipe).and_then(|roots| roots.table_at(1)).and_then(|i| self.structure_named(1, i, 3)) };
         if let Some(at) = at {
             paths::OF_LAMPS.store(at, Relaxed);
+        }
+    }
+
+    /// The engine's sun shadow rays are traced next: through the near structure at `entry` of the second table (3 tiled, 2 untiled).
+    unsafe fn note_sun(&mut self, pipe: Pipe, entry: u32) {
+        // SAFETY: the caller's.
+        let at = unsafe { self.tables_now(pipe).and_then(|roots| roots.table_at(1)).and_then(|i| self.structure_named(1, i, entry)) };
+        if let Some(at) = at {
+            paths::OF_SUN.store(at, Relaxed);
+            static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, Relaxed) {
+                let [far, near] = *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+                let lamps = paths::OF_LAMPS.load(Relaxed);
+                tracing::info!(
+                    sun = format_args!("{at:#x}"),
+                    entry,
+                    same_as_lamps = at == lamps,
+                    distinct_from_near = at != near,
+                    distinct_from_far = at != far,
+                    "sun shadows: resolved near shadow TLAS"
+                );
+            }
         }
     }
 

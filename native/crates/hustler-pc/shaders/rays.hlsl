@@ -201,6 +201,8 @@ cbuffer Finding : register(b0) {
     uint leaves_all, records_at, records_end;
     // `more`: how many instances the first list has, and where they begin in `known`.
     uint before, known_at;
+    // `more`: optional mask filter (`mask_want != 0`: compact-copy only matching non-duplicate instances, up to `cap` slots).
+    uint mask_want, cap;
 };
 
 static const uint RECORD = 116;
@@ -243,8 +245,8 @@ uint4 double_of(uint n, uint place, uint4 words) {
     return words;
 }
 
-// An instance's description for the builder, and where its triangles are, behind the first list's. `out_`: it stays out of the structure.
-void put(uint which, bool out_) {
+// An instance's description for the builder, and where its triangles are, written at `before + slot`. `out_`: it stays out of the structure.
+void put_at(uint which, uint slot, bool out_) {
     // (Three rows of a matrix, two words of numbers and flags, the address of its structure.)
     uint4 d[4];
     bool finite = !out_;
@@ -260,8 +262,28 @@ void put(uint which, bool out_) {
     if (leafy) place &= ~1u;
     if (place == NOBODY || !finite) d[3].zw = 0;
     else if (leafy) d[3] = double_of(n, place, d[3]);
-    for (uint j = 0; j < 4; ++j) beside.Store4(64 * (before + which) + 16 * j, d[j]);
-    if (answers != NOBODY) to.Store(answers + 4 * (before + which), place == UNKEPT ? NOBODY : place);
+    for (uint j = 0; j < 4; ++j) beside.Store4(64 * (before + slot) + 16 * j, d[j]);
+    if (answers != NOBODY) to.Store(answers + 4 * (before + slot), place == UNKEPT ? NOBODY : place);
+}
+
+void put(uint which, bool out_) {
+    put_at(which, which, out_);
+}
+
+// Strict small-prop filter for `mask_want != 0`: keeps only instances matching `mask_want` with no bits outside `0x06`
+// (excluding hair shells `0x01`, blockers `0x08`, water `0x10`, trees/buildings/people `0x20`/`0x40`/`0x80`),
+// not lamp-owned (`(w13 & 0xffc000) == 0`), and referencing a valid built BLAS.
+bool want_filtered(uint which) {
+    uint a = descriptions + 64u * which;
+    uint mask = from.Load(a + 48u) >> 24u;
+    if ((mask & mask_want) == 0u || (mask & ~0x06u) != 0u) return false;
+    uint w13 = from.Load(a + 52u);
+    if ((w13 & 0xffc000u) != 0u) return false;
+    uint2 blas = from.Load2(a + 56u);
+    if (blas.x == 0u && blas.y == 0u) return false;
+    uint n = (blas.x - low) / 256u;
+    bool ours = blas.y - high == (blas.x < low ? 1u : 0u) && n < entries && (blas.x & 255u) == 0u;
+    return ours && others.Load(4u * n) != NOBODY;
 }
 
 [RootSignature(ROOT)]
@@ -276,7 +298,7 @@ void instances(uint3 id : SV_DispatchThreadID) {
 #define PLACES 15360
 #define LANES 1024
 // By where they stand: two 16-bit entries per uint, each an instance's number and one more (0: nobody). And a bit for each that the first list has.
-groupshared uint stand[PLACES / 2], there[MORE / 32];
+groupshared uint stand[PLACES / 2], there[MORE / 32], out_n;
 
 uint3 stands_at(ByteAddressBuffer list, uint a) { return uint3(list.Load(a + 12), list.Load(a + 28), list.Load(a + 44)); }
 uint first_place(uint3 p) { return ((p.x * 0x9e3779b1 ^ p.y * 0x85ebca77 ^ p.z * 0xc2b2ae3d) >> 16) * PLACES >> 16; }
@@ -287,9 +309,11 @@ void more(uint lane : SV_GroupIndex) {
     uint i, at;
     for (i = lane; i < PLACES / 2; i += LANES) stand[i] = 0;
     for (i = lane; i < MORE / 32; i += LANES) there[i] = 0;
+    if (lane == 0u) out_n = 0u;
     GroupMemoryBarrierWithGroupSync();
     uint count_ = min(many, MORE);
     for (i = lane; i < count_; i += LANES) {
+        if (mask_want != 0u && !want_filtered(i)) continue;
         at = first_place(stands_at(from, descriptions + 64 * i));
         for (uint n = 0; n < PLACES; ++n) {
             uint word = at >> 1;
@@ -321,9 +345,26 @@ void more(uint lane : SV_GroupIndex) {
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    for (i = lane; i < many; i += LANES) {
-        // (The record's number has 14 bits. Above it stands whose it is.)
-        bool own = (from.Load(descriptions + 64 * i + 52) & 0xffc000) != 0;
-        put(i, own || i >= MORE || ((there[min(i, MORE - 1u) / 32u] >> (i % 32u)) & 1u) != 0);
+    if (mask_want == 0u) {
+        for (i = lane; i < many; i += LANES) {
+            // (The record's number has 14 bits. Above it stands whose it is.)
+            bool own = (from.Load(descriptions + 64 * i + 52) & 0xffc000) != 0;
+            put(i, own || i >= MORE || ((there[min(i, MORE - 1u) / 32u] >> (i % 32u)) & 1u) != 0);
+        }
+    } else {
+        for (i = lane; i < count_; i += LANES) {
+            if (!want_filtered(i)) continue;
+            if (((there[i / 32u] >> (i % 32u)) & 1u) != 0u) continue;
+            uint dst;
+            InterlockedAdd(out_n, 1u, dst);
+            if (dst < cap) put_at(i, dst, false);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        uint filled = min(out_n, cap);
+        uint4 zero = uint4(0u, 0u, 0u, 0u);
+        for (i = lane + filled; i < cap; i += LANES) {
+            for (uint j = 0u; j < 4u; ++j) beside.Store4(64u * (before + i) + 16u * j, zero);
+            if (answers != NOBODY) to.Store(answers + 4u * (before + i), NOBODY);
+        }
     }
 }
