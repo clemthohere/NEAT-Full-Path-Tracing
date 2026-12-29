@@ -25,6 +25,7 @@
 //    of it is in its way. A lamp's own glass, where it glows, is met besides.
 //  - the sky's two pictures without the sun's disc; the title's own haze on the ways of light ("aired"), and on the first stretch of a mirror what is seen of it ("hazed").
 //  - what mirrors show that the last picture had ("shownThen": that picture has this light in it by then). "set mirrors_ask_picture off" leaves it out here too.
+//  - on people's skin and clothes where ways of light start ("closeStart"), and what the picture's depth shows within 5 cm of them, with the last picture's light ("intoThem", "fromThem").
 //  - how the title puts light, mirror and layers together, with the share its own table gives a mirror ("whole": within 0.03), and which layer it has for which
 //    of its two mirrors ("secondLayer", matter.hlsl).
 //  - glass and water before the picture and the light in the haze stay the normal way's.
@@ -426,7 +427,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
 // those of a tile, and without what the last frames know of them. "left": those whose own bulb the tile shows; the title lights it with these ("fitAt").
 #define LAMPS_EACH 2u
 bool leftOnes(uint2 left, uint i) { uint2 x = left ^ (i * 0x01010101u); return i < 255u && any(((x - 0x01010101u) & ~x & 0x80808080u) != 0u); }
-void lampsOn(Place o, uint lane, bool behind, uint2 left, inout float3 light, inout float3 gleam, inout float3 over)
+void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout float3 light, inout float3 gleam, inout float3 over)
 {
     Pixel s = o.s;
     if (behind) s.n = -s.n;
@@ -457,14 +458,15 @@ void lampsOn(Place o, uint lane, bool behind, uint2 left, inout float3 light, in
     float under = 0.02 + 0.0014 * s.z, deep = behind ? behindThin(s.p, s.g, under, o.plant) : 0.0;
     [loop] for (t = 0u; t < LAMPS_EACH; t++)
     {
-        float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from;
+        float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from, way = to - s.p, past = 1.0;
         to -= from;
         float span = max(length(to), 1e-4);
         to /= span;
         float far = max(span - gapOf(pick[t], to), 0.01);
         bool shade = behind && inShade(from + to * span - s.p, rnd());
         if (!(dot(to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes(), s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
+        if (s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
+        if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
 }
@@ -503,7 +505,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     axes();
     uint2 part = min((group.xy * 8u + 4u) * uint2(8u, 6u) / gFull, uint2(7u, 5u));
     gPart = OFF_PARTS + (part.y * 8u + part.x) * PART_SIZE;
-    uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
+    uint index = id.y * gFull.x + id.x, since = sinceWhen(), ways = clamp(samples & 255u, 1u, 4u), mine = OFF_TRUTH + (gTick & 1u) * 32u, k;
     if (all(id.xy == 0u))
     {
         keepSince(since);
@@ -515,8 +517,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
     Place o = place(id.xy, index, g, z);
-    Pixel s = strandSide(o.s), c = o.c, b = o.m; // (the lamps, "lampsOn", go by the title's own normal)
-    bool threads = ownMirror(o, s);
+    Pixel s = o.s, c = o.c, b = o.m;
     float3 way = viewRay(id.xy);
     Sum m;
     bool had = sumOf(index, since, m);
@@ -549,12 +550,11 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         // As in "aim": 0 all around, 1 the way it mirrors, 2 what comes through from behind, 3 off what is on top. (One call for all of them: the program would be
         // three times as long.)
         uint kind = turn & 3u, at;
-        if ((kind == 2u && !(o.thin > 0.0 || (THREADS && s.hair))) || (kind == 3u && (!o.coat || o.velvet))) continue;
+        if ((kind == 2u && !(o.thin > 0.0)) || (kind == 3u && (!o.coat || o.velvet))) continue;
         float2 u = inTurn(index, kind, gTick * ways + (turn >> 2));
         dice(index, turn);
         float3 d, from = s.from, came;
         float begin = s.person ? 0.03 : 0.0, wide = 0.12, away = 0.2, weight = 1.0;
-        float3 lets = 1.0;
         bool goes, grown = false;
         uint beside_ = 0u;
         float near_ = 0.0;
@@ -565,15 +565,8 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             if (closely) { from = closeStart(outer, s.p, s.g, s.back, z); begin = CLOSE_FROM; }
             d = cosineSample(s.n, u);
             goes = dot(d, s.n) > 0.0 && dot(d, s.g) > 0.0;
-            if (threads && dot(d, o.s.g) < 0.2) begin = HAIR_FROM;
             weight = spread(s, dot(d, s.n), saturate(dot(normalize(d + s.back), s.back)));
             grown = goes && !s.person && z < 150.0 && among(s, s.from, d, rnd(), at);
-        }
-        else if (kind == 1u && threads)
-        {
-            d = hairMirrors(s.back, s.runs, s.sure, s.rough, float3(u, rnd()));
-            goes = true; weight = hairMirrored(strand(d, s.back, s.runs)) * hairShown(b.rough, b.nv);
-            if (dot(d, o.s.g) < 0.2) begin = HAIR_FROM;
         }
         else if (kind == 1u)
         {
@@ -582,12 +575,6 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             weight = shadowing(b, d);
             float low = dot(d, s.g);
             if (o.apart && low < 0.01) d = normalize(d + s.g * (0.01 - low));
-        }
-        else if (kind == 2u && s.hair)
-        {
-            // (As "throughHair" has it, people.hlsl.)
-            goes = aheadThrough(s.p, s.from, s.back, s.runs, s.sure, s.rough, s.dye, float4(u, rnd2()), float4(rnd2(), rnd2()), d, lets);
-            lets *= hairGoes(s.dye, hairOnce(s.dye)); begin = 0.0;
         }
         else if (kind == 2u)
         {
@@ -604,7 +591,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         }
         if (!goes) continue;
         gFromPlace = kind == 0u;
-        if (kind == 0u && closely) close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_);
+        if (kind == 0u && closely) close = SHOWN && intoThem(s.p, d, rnd(), CLOSE, false, beside_, near_);
         if (close && block(1u, LIGHT_SEES, from, d, begin, max(near_, begin + 0.0005)) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
         else if (grown)
         {
@@ -612,11 +599,11 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             Sum grass;
             came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
         }
-        else came = truly(from, d, begin, wide, kind == 2u && !s.hair, away);
+        else came = truly(from, d, begin, wide, kind == 2u, away);
         if (!(kind & 1u)) came = (grown ? came : aired(from, d, away, came, outdoors)) * covered;
         if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }
-        else if (kind == 2u) beyond_ += came * lets * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
+        else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
         else
         {
             came = hazed(d, away, came, outdoors) * weight;
@@ -631,18 +618,10 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     [loop] for (k = 0u; k < (o.thin > 0.0 ? 2u : 1u); k++)
     {
         float3 lights = 0.0, shines = 0.0;
-        lampsOn(o, lane, k == 1u, left, lights, shines, coatSpots);
+        lampsOn(o, index, lane, k == 1u, left, lights, shines, coatSpots);
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.
-    // (Hair: its matte share, and what comes through it from all around; of lamps right behind it the reference knows nothing.)
-    if (THREADS && s.hair)
-    {
-        float wide_; float3 way_;
-        float fold = foldsOf(s, max(opened(int2(id.xy), s.n, wide_, way_), 0.02)).y;
-        around = around * hairMatte(s.dye) + beyond_ * fold;
-        if (threads) { mirrored *= hairWhite(fold); spots *= hairWhite(fold); }
-    }
     float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ * AROUND_THROUGH + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;
     if (o.swapped) under = (over + coatSpots) / whole(c.rough, c.nv); // (water on vehicles: the title's second mirror)
     else if (o.coat)
