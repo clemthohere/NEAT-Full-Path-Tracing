@@ -6,8 +6,9 @@
   says it too. Where path tracing cannot run, the game keeps its own light and F10 says why.
 - **Path tracing beside the exact light:** by day a street is within 1 % of the same picture computed for many seconds. Curtains with the day behind them have
   their colour, no line of light is left where a wall meets the ceiling, and dark bathroom corners are no longer too bright (now somewhat too dark).
-- **Wet roads at night:** signs, signals and street lamps stand in them as streaks as bright as they are, a signal that changes colour changes it there at once, and
-  they stay calm while you drive. A lamp is known again when the engine makes its list of lamps anew, so a light that comes on leaves no round spots.
+- **Wet roads at night:** signs, signals and street lamps stand in them as streaks, a signal that changes colour changes it there at once, and they stay calm while you
+  drive. They are still too weak (see Known issues in the README). A lamp is known again when the engine makes its list of lamps anew, so a light that comes on
+  leaves no round spots.
 - **Rain** falls into the finished picture as whole, soft streaks, and no drop stays on a sign's letters. Fog and rain have the engine's own light and haze with
   path tracing too, also under cover and in what mirrors show.
 - **Thin letters on distant signs** no longer flicker in rain at night.
