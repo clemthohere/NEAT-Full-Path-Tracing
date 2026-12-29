@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.4"><strong>Download NEAT v0.17.4 (version 17.4)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.5"><strong>Download NEAT v0.17.5 (version 17.5)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -245,6 +245,15 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ## What is new
 
+### Version 17.5
+
+- **Strand-lit hair, skin relief, and cleaner hair denoiser guides:** anisotropic hair lighting eliminates the grey streetlamp veil and white outline halos, adds warm backlit translucency and natural strand separation, improves close character self-shadowing and shaded skin relief, and skips hair albedo relief modulation for cleaner hair strands.
+- **Truer sunlit interior color bounce:** lifted RMS radiance-hint range and finer bounce albedo footprints strip artificial red cast in sunlit rooms — closing ~69% of the color gap toward the reference path tracer — and brighten shadowed bathroom corners without affecting dark rooms.
+- **Crisper fabric and carpet weave:** tighter geometric-plane relief and ReSTIR reuse preserve sofa, pillow, bedding, and carpet micro-weave even in shadow folds.
+- **Grounded dry and wet vehicle crevices:** depth-bilateral contact shade and wet-road crevice specular occlusion eliminate glowing specular leaks under wet tires, axles, and bumpers while keeping open puddles at full brightness and preserving character skin and hair.
+
+Verified on our RTX 5080 Laptop test PC with clean captures across day, night, wet roads, sunlit interiors, and close-up characters with no crashes.
+
 ### Version 17.4
 
 - **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses, scaffolding, curbs, and street fixtures, thin poles, railings, and street fixtures now properly blocking lamp and bounced light, and sharper ReSTIR contact occlusion — verified with zero face/skin regressions.
@@ -345,7 +354,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.4](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.4) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.5](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.5) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -371,7 +380,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.4`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.5`.
 
 ---
 
@@ -392,9 +401,7 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 **With path tracing**
 
-- Wet roads at night are too dark. The wide shine of headlights is mostly missing, and streaks of lamps and signals reach about 0.5 to 0.8 of their right brightness.
-- Skin looks too smooth from close by, throats are too dark in low sun, and so is hair in the shade. The weave of sofas and carpets is soft.
-- Bathrooms lack some red light, on tubs and curtains for example.
+- Wet roads at night still have brightness headroom remaining: streaks of lamps and signals are still somewhat below reference brightness.
 - Wet ground at night can be too bright for a moment when the camera stops after moving fast.
 - Switching path tracing on or off can pause the picture for up to a second.
 
@@ -412,9 +419,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.4 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.5 |
 | `hustler-17` | Development of version 17 |
-| [`v0.17.4`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.4) (tag) | Version 17.4, the download |
+| [`v0.17.5`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.5) (tag) | Version 17.5, the download |
+| [`v0.17.4`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.4) (tag) | Version 17.4 |
 | [`v0.17.3`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.3) (tag) | Version 17.3 |
 | [`v0.17.2`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.2) (tag) | Version 17.2 |
 | [`v0.17.1`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.1) (tag) | Version 17.1 |

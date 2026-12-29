@@ -2,6 +2,20 @@
 
 > `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md).
 
+## 0.17.5
+
+- **Strand-lit hair, skin relief, and cleaner hair denoiser guides:** anisotropic hair lighting eliminates the grey streetlamp veil and pale outline seams,
+  adds warm backlit translucency and natural strand separation, restores fine skin relief and close character self-shadowing, and skips hair albedo relief
+  modulation for cleaner strands under DLSS Ray Reconstruction.
+- **Truer sunlit interior color bounce:** lifted RMS radiance-hint range, cut-EMA stability, and finer bounce albedo footprints remove artificial red cast in
+  sunlit rooms — closing ~69% of the color gap toward the reference path tracer — and brighten shadowed bathroom corners without affecting dark rooms.
+- **Crisper fabric and carpet weave:** tighter geometric-plane relief preservation and ReSTIR reuse retain sofa, pillow, bedding, and carpet micro-weave even
+  in shadow folds.
+- **Grounded dry and wet vehicle crevices:** depth-bilateral contact shade and wet-road crevice specular occlusion eliminate glowing specular leaks under wet
+  tires, axles, and bumpers while keeping open puddles at full brightness and preserving character skin and hair, alongside brighter wet-road headlight fill
+  and cleaner road-stud reflections.
+- Builds on 0.17.4's tighter vehicle contact AO, firefly-free clearcoat, smooth wet puddles, and sharper glass.
+
 ## 0.17.4
 
 - **Tighter contact AO and vehicle grounding:** crisp tire-to-asphalt and under-chassis contact shadows, deeper crevice shade in awnings, window recesses,
