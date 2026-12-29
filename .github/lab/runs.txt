@@ -1,4 +1,2 @@
-neon | name=back grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0
-neon | name=fore grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0
-neon | name=backfast grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0
-neon | name=film film=1 grain=.12 truth=0 flies=40 warm=40 frames=40
+bathday | name=was samples=1 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=cell samples=67108865 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=limit samples=268435457 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=teach samples=536870913 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=cut samples=1073741825 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=all samples=1946157057 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900
+bath | name=was samples=1 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=cell samples=67108865 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=limit samples=268435457 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=teach samples=536870913 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=cut samples=1073741825 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900; name=all samples=1946157057 w=240 h=136 warm=70 frames=40 jitter=1 truth=60 limit=1900
