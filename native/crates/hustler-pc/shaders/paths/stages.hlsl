@@ -3539,8 +3539,9 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             // One way did for both: its highlight, if it came by nearly one.
             if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI * min(falls / cutFaces(c, s.n), 1.0) / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
-        shade_ = opened(int2(id.xy), s.n, wide, open);
-        shade_ = pow(max(shade_, 0.02), s.person ? NARROW_SKIN : NARROW);
+        float rawShade = opened(int2(id.xy), s.n, s.person ? 0.0 : z, wide, open);
+        float contactPow = !s.person && !s.hair ? lerp(0.75, NARROW, smoothstep(0.10, 0.45, wide)) : NARROW_SKIN;
+        shade_ = pow(max(rawShade, 0.02), contactPow);
         // The lamps' ("lampsGive"), what glows ("glitterGive"), and what windows throw here beside them.
         uint4 lamps = world.Load4(lampsAt(index));
         float back_ = 1.0 / gCam.exposure;
@@ -3578,7 +3579,8 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     GroupMemoryBarrierWithGroupSync();
     // One pixel of four a frame tells where its light comes from.
     if (gTells) gsCameFrom[lane >> 2] = clamp(gFrom * (gCam.exposure / gLevel), -64.0, 64.0);
-    if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, shade_, top, sparked, signs2_, lamps2_);
+    float crevice = known && !o.s.person && !o.s.hair ? 1.0 - smoothstep(0.12, 0.42, wide) : 0.0;
+    if (all(id.xy < gFull)) together(index, o, known, lit, gleam, coat_, away, lampLit, lampSpots, lampBack, coatSpots, shade_, top, sparked, signs2_, lamps2_, crevice);
     // How much of its light "even" may change: by what was found, and with it what came back for that.
     if (all(id.xy < gFull)) { world.Store3(evenPart(index), uint3(bounced, asuint(shade_), all_)); world.Store2(sparksAt(index), gSparks); }
     GroupMemoryBarrierWithGroupSync();
