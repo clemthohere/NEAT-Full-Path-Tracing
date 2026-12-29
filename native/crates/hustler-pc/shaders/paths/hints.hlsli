@@ -28,7 +28,7 @@ uint innerBy(uint hint)
     if (hint >= HINTS || !sunHigh()) return 0u;
     uint v = world.Load(OFF_HINT + hint * 16u + 8u);
     if (!(hintKnows(v) >= HINT_LEAST)) return 0u;
-    return PI * hintUsual(v) * gLevel / max(gCam.exposure, 1e-20) < INNER * lum(asfloat(world.Load3(64))) ? 1u : 2u;
+    return PI * hintUsual(v) * gLevel / max(gCam.exposure, 1e-20) < INNER * lum(asfloat(facts.Load3(64))) ? 1u : 2u;
 }
 uint packKnows(float many, float usual, uint side) { return f32tof16(min(many, 60000.0)) | (f32tof16(clamp(usual, 1e-4, 60000.0)) >> 3) << 16 | side << 29; }
 // What a hint keeps of that: its mean over many frames, and in one word that of
@@ -118,11 +118,16 @@ uint hintNear(float3 p, float3 n, float away, uint turn)
     // (Both rows of four at once, and with them how much each knows.)
     float size = 4.0 * cellSize(away, level);
     uint3 one = hintKey(p + gCam.position + t * u.x + k * u.y, n, side, size, level), two = hintKey(p + gCam.position, n, side, size, level), first[4], second[4];
-    uint hint = NO_HINT, knows = 0u, i;
+    uint2 hint = NO_HINT, knows = 0u;
+    uint i;
     [unroll] for (i = 0u; i < 4u; i++) { first[i] = world.Load3(OFF_HINT + (one.y + i) * 16u); second[i] = world.Load3(OFF_HINT + (two.y + i) * 16u); }
-    [unroll] for (i = 4u; i-- > 0u;) { bool its = second[i].x == two.x; hint = select(its, two.y + i, hint); knows = select(its, second[i].z, knows); }
-    [unroll] for (i = 4u; i-- > 0u;) { bool its = first[i].x == one.x; hint = select(its, one.y + i, hint); knows = select(its, first[i].z, knows); }
-    return hintKnows(knows) >= HINT_LEAST ? hint : NO_HINT;
+    [unroll] for (i = 4u; i-- > 0u;)
+    {
+        bool2 its = bool2(first[i].x == one.x, second[i].x == two.x);
+        hint = select(its, uint2(one.y, two.y) + i, hint); knows = select(its, uint2(first[i].z, second[i].z), knows);
+    }
+    // (One beside it that has only begun does not stand before its own.)
+    return hintKnows(knows.x) >= HINT_LEAST ? hint.x : hintKnows(knows.y) >= HINT_LEAST ? hint.y : NO_HINT;
 }
 uint hintBin(float3 d) { uint2 q = min(uint2(octEncode(d) * 8.0), 7u); return q.y * 8u + q.x; }
 float3 hintWay(uint bin, float2 u) { return octDecode((float2(bin & 7u, bin >> 3) + u) / 8.0); }
@@ -250,7 +255,7 @@ float fineWorth(uint fine, uint part, float mean, float usual)
 [numthreads(64, 1, 1)]
 void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    gTick = world.Load(0);
+    gTick = facts.Load(0);
     uint hint = group.y * 256u + group.x, at = OFF_HINT_WAY + hint * HINT_BYTES + lane * 8u, new_ = OFF_HINT_NEW + hint * HINT_BYTES + lane * 8u, i;
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
     bool now = head.x != 0u && gTick - head.y <= 1u, first = head.z >= HINT_NEW;
@@ -342,7 +347,7 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         float2 soon = cutSoon(kept.w);
         // Lamps that go on or off (992: how much changed just now): it is found
         // anew then, what is known at once much less.
-        float changed = asfloat(world.Load(992));
+        float changed = asfloat(facts.Load(992));
         float anew = changed >= 0.0 ? saturate(2.0 * changed) : 0.0;
         of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;
