@@ -544,11 +544,11 @@ float straightOn(float ahead, float eye)
 // against it. How thin they are is not known there: as thin as the plants in the picture are on the whole (OFF_LEAVES).
 float leafThin() { float v = asfloat(facts.Load(OFF_LEAVES + 8u)); return v > 0.0 && v <= 1.0 ? v : 0.5; }
 // What lets light through: how much of a lamp's behind it, how much less then comes back of one before it, and how much keeps its way ("straightOn").
-struct Sheet { float through, front, ahead; };
+struct Sheet { float3 through; float front, ahead; };
 Sheet noSheet() { Sheet s; s.through = 0.0; s.front = 1.0; s.ahead = 0.0; return s; }
-Sheet sheetAs(float thin) { Sheet s; s.through = throughOf(thin); s.front = frontOf(thin); s.ahead = aheadOf(thin); return s; }
+Sheet sheetAs(float thin) { Sheet s; s.through = throughOf(thin).xxx; s.front = frontOf(thin); s.ahead = aheadOf(thin); return s; }
 // Of the place met last.
-static Sheet gSheet = { 0.0, 1.0, 0.0 };
+static Sheet gSheet = { float3(0.0, 0.0, 0.0), 1.0, 0.0 };
 static bool gLeaf = false; // it is a leaf
 // Curtains, lampshades and awnings that a ray meets do so as well: a room with its curtains drawn has its daylight from them. How thin one is only the title's picture
 // says ("matter"), so where one is seen near it is kept, by its material and its picture ("sheetSeen"); what was never seen is as good as a wall.
@@ -557,6 +557,14 @@ static bool gLeaf = false; // it is a leaf
 // daylight through: a dark room was twice as light as it is, and its ceiling glowed along it.)
 #define CLOTH_MOST 3.0
 #define SHEET_FREE 0.3
+float3 throughClothOf(uint slot, float thick)
+{
+    uint at = OFF_CLOTH + (slot ? 0u : 32u);
+    float3 colour = asfloat(world.Load3(at)), how = asfloat(world.Load3(at + 16u));
+    float left = saturate(1.0 - thick);
+    float3 e = exp2(-0.48089835 * lerp(how.y, how.z, left > 0.0 ? pow(left, how.x) : 0.0) / max(colour, 1e-4)), t = 0.75 * e * (e * e + 3.0);
+    return any(colour > 0.0) && all(isfinite(t)) ? t : 0.0;
+}
 uint2 sheetKey(uint record, uint head) { uint k = hash32(recordWord(record, 52) * 0x9e3779b1u + (head >> 22)); return uint2(OFF_SHEETS + (k >> 22) * 8u, k << 8); }
 Sheet sheetOf(uint record)
 {
@@ -569,7 +577,8 @@ Sheet sheetOf(uint record)
     if (((v ^ key.y) >> 8) || !(thin > 0.02) || float((both.y >> 16) & 255u) < SHEET_FREE * 255.0) return noSheet();
     if (!(v & 1u)) return sheetAs(thin);
     Sheet s = noSheet();
-    s.through = thin * CLOTH_MOST;
+    float3 cloth = throughClothOf(both.y >> 31, float((both.y >> 24) & 127u) / 127.0);
+    s.through = any(cloth > 0.0) ? cloth : (thin * CLOTH_MOST).xxx;
     return s;
 }
 // What the place a way has met gives by itself: its glow, and all the light the
@@ -726,7 +735,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
         && shownThen(h.position, h.normal, true, seen)) { light += came * seen; return true; }
 #endif
     // What comes through a curtain is what the cache has on its other side.
-    [branch] if (!leaf && gSheet.through > 0.01)
+    [branch] if (!leaf && any(gSheet.through > 0.01))
     {
         gOtherSide = true;
         Lit l = lightOn(h.position, -h.normal, size, level);
@@ -740,7 +749,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     gWhy = l.known ? 2u : 3u;
     if (l.known && b + 1u < BOUNCES && (gInner ? gInner == 1u && sunnyPart(h.position, h.normal, l) : asTheDay(l.all) && !sunnyAll(h.position, h.normal, l))) return false;
     // (From behind a leaf as much comes as from before.)
-    float3 on_ = max(l.all - l.rest, 0.0) * gSheet.front + l.rest * (leaf ? 1.0 + AROUND_THROUGH * gSheet.through : 1.0);
+    float3 on_ = max(l.all - l.rest, 0.0) * gSheet.front + l.rest * (leaf ? 1.0 + AROUND_THROUGH * gSheet.through : 1.0.xxx);
     if (l.known) light += through * INV_PI * on_ + (dimmed ? came * even * INV_PI * l.rest : 0.0);
     TOLD(through * INV_PI * on_, 2u, h, l)
     [branch] if (l.known && gGloss.on)
@@ -1176,14 +1185,7 @@ struct Place
     bool keep;        // whether its ways are kept
 };
 bool isCloth(uint stuff) { return (stuff & (STUFF_VELVET | STUFF_CLOTH)) == (STUFF_VELVET | STUFF_CLOTH); }
-float3 throughCloth(uint stuff)
-{
-    uint at = OFF_CLOTH + (stuff >> 31 ? 0u : 32u);
-    float3 colour = asfloat(world.Load3(at)), how = asfloat(world.Load3(at + 16u));
-    float left = 1.0 - float((stuff >> 26) & 31u) / 31.0;
-    float3 e = exp2(-0.48089835 * lerp(how.y, how.z, left > 0.0 ? pow(left, how.x) : 0.0) / max(colour, 1e-4)), t = 0.75 * e * (e * e + 3.0);
-    return any(colour > 0.0) && all(isfinite(t)) ? t : 0.0;
-}
+float3 throughCloth(uint stuff) { return throughClothOf(stuff >> 31, float((stuff >> 26) & 31u) / 31.0); }
 float thinBy(uint stuff)
 {
     if (((stuff >> 23) & 7u) != (gTick & 7u)) return 0.0;
@@ -1197,13 +1199,25 @@ void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
     uint head = recordWord(record, 0);
     if ((head & 7u) != 0u) return;
     bool cloth = isCloth(stuff);
+    float thick = float((stuff >> 26) & 31u) / 31.0;
+    uint slot = stuff >> 31;
     if (cloth) thin = saturate(lum(throughCloth(stuff)) / CLOTH_MOST);
     uint2 key = sheetKey(record, head);
     uint2 was = world.Load2(key.x);
     float share = 0.25;
-    if (!((was.x ^ key.y) >> 8)) { thin = lerp(float((was.x >> 1) & 127u) / 127.0, thin, free ? 1.0 / 16.0 : 0.0); share = float((was.y >> 16) & 255u) / 255.0; }
+    if (!((was.x ^ key.y) >> 8))
+    {
+        thin = lerp(float((was.x >> 1) & 127u) / 127.0, thin, free ? 1.0 / 16.0 : 0.0);
+        share = float((was.y >> 16) & 255u) / 255.0;
+        if (cloth && (was.x & 1u))
+        {
+            thick = lerp(float((was.y >> 24) & 127u) / 127.0, thick, free ? 1.0 / 16.0 : 0.0);
+            if (!free) slot = was.y >> 31;
+        }
+    }
     share = lerp(share, free ? 1.0 : 0.0, 1.0 / 16.0);
-    world.Store2(key.x, uint2(key.y | uint(saturate(thin) * 126.0 + by) << 1 | (cloth ? 1u : 0u), head >> 22 | uint(share * 254.0 + by) << 16));
+    uint extra = cloth ? (min(uint(saturate(thick) * 126.0 + by), 127u) | (slot << 7)) : 0u;
+    world.Store2(key.x, uint2(key.y | uint(saturate(thin) * 126.0 + by) << 1 | (cloth ? 1u : 0u), head >> 22 | uint(share * 254.0 + by) << 16 | extra << 24));
 }
 // A rough mirror that something bright stands in has a way of its own beside that for its light ("TWO_FROM", "aim"). Where "glints" knows how much light of that comes there,
 // such a way is left with all the rest, and that every other frame does for: in those in which the way for its light rests. In the others it has what the ones around found.

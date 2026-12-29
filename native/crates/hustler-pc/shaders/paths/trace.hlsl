@@ -1913,6 +1913,21 @@ float leaves_(float3 o, float3 d, float tmin, float tmax)
     uint2 head = recordWord4(record, 0).xy;
     return (head.x & 7u) != 3u && !(head.x & SEE_THROUGH) && !(head.y & 32u) ? q.CommittedRayT() : -1.0;
 }
+// Where a way enters something solid ahead of it, through a face that looks toward it
+// (tmax: nowhere, or that thing lets light through anyhow).
+float enters_(float3 o, float3 d, float tmin, float tmax)
+{
+    RayDesc r = { o, tmin, d, tmax };
+    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_CULL_NON_OPAQUE) q;
+    // (Not of people and vehicles: 0x80.)
+    if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
+    else q.TraceRayInline(scene, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
+    q.Proceed();
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return tmax;
+    uint record = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;
+    uint2 head = recordWord4(record, 0).xy;
+    return (head.x & 7u) != 3u && !(head.x & SEE_THROUGH) && !(head.y & 32u) ? q.CommittedRayT() : tmax;
+}
 // "met": where the way meets the next thing, if it does before "tmax".
 bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
 {
@@ -1926,8 +1941,14 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
 // Whether what shows at "p" hangs in the air: a sheet, or two not far from each other, and no wall behind.
 bool alone(float3 p, float3 n)
 {
-    float t = leaves_(p, -n, 0.002, 0.5);
-    return t < 0.0 || (t < 0.08 && leaves_(p, -n, t + 0.003, 0.5) < 0.0);
+    float wall = enters_(p, -n, 0.002, 0.5);
+    float lim = wall >= 0.015 ? wall : 0.5;
+    float t = leaves_(p, -n, 0.002, lim);
+    if (t < 0.0) return true;
+    if (t >= 0.08) return false;
+    float wall2 = enters_(p, -n, t + 0.003, 0.5);
+    float lim2 = wall2 - t >= 0.015 ? wall2 : 0.5;
+    return leaves_(p, -n, t + 0.003, lim2) < 0.0;
 }
 float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {

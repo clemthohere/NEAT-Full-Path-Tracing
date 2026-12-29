@@ -370,7 +370,7 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 // first way, 16 the lamps, 17 what the light cache says of the places its first ways meet, 18 what it finds there itself.
 // 19 is ours again: what is mirrored once the pixels around have shared what their ways found ("glitter"). Exposed, in 32nds, of all frames since the last time (80 bytes).
 // How much light curtains, lampshades and awnings let through ("sheetSeen"), 8 bytes each: 24 bits of what it is, 7 of how much, 1 for the title's cloth; its material's number,
-// from bit 16 on how often it hangs in the air (8 bits).
+// from bit 16 on how often it hangs in the air (8 bits), and from bit 24 on cloth thickness (7 bits) and slot (1 bit).
 // Which way the surface of each pixel faces as it is drawn, 2 x 11 bits, and how rough it is, 10 bits, as "starts" finds them for all that come after it ("planeAt").
 #define OFF_PLANE (OFF_FLUX + FLUX_TILES * 128u)
 #define OFF_SHEETS (OFF_PLANE + PIXELS * 4u)

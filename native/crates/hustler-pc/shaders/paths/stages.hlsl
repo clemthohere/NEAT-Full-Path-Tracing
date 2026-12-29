@@ -1890,19 +1890,19 @@ void look(uint3 id : SV_DispatchThreadID)
     {
         uint slot = firstbitlow(todo), v = a[slot], its = v;
         todo &= todo - 1u;
-        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot));
+        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot)), toP = to - p;
         bool shade = false;
         if (two && slot >= n)
         {
             if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
             o = startBehind(p, facing_, under, deep, to); gn = -facing_;
-            shade = inShade(to - p, float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24);
+            shade = inShade(toP, float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24);
         }
         to -= o;
         float span = max(length(to), 1e-4);
         float3 d = to / span;
         float far = max(span - gapOf(v & 255u, d), 0.01);
-        if (!(dot(d, gn) > 0.0)) its = v | LAMP_HIDDEN;
+        if (!(dot(shade ? toP : d, gn) > 0.0)) its = v | LAMP_HIDDEN;
         else if (!shade)
         {
             rays++;
