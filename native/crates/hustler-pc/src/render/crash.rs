@@ -36,7 +36,15 @@ pub(crate) fn watched() -> bool {
 
 fn kept() -> [bool; 2] {
     static KEPT: OnceLock<[bool; 2]> = OnceLock::new();
-    *KEPT.get_or_init(|| std::env::var_os("LARP_D3D12_DRED").map_or([false; 2], |what| [true, what != "faults"]))
+    *KEPT.get_or_init(|| kept_for(std::env::var("LARP_D3D12_DRED").ok().as_deref()))
+}
+
+fn kept_for(what: Option<&str>) -> [bool; 2] {
+    match what.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("" | "0" | "off" | "false" | "no") => [false, false],
+        Some("faults") => [true, false],
+        Some(_) => [true, true],
+    }
 }
 
 /// What follows in the list is this.
@@ -257,5 +265,18 @@ mod tests {
         assert!(at(&history, &names, 10).contains("[3 HERE d]"));
         // A barrier between a marker and its command: the name is still told.
         assert!(at(&[M, B, D, D], &names, 2).contains("[0 HERE a]"));
+    }
+
+    #[test]
+    fn dred_env_handles_disabled_faults_and_enabled_values() {
+        for off in [None, Some(""), Some("   "), Some("0"), Some("off"), Some("OFF"), Some(" false "), Some("No")] {
+            assert_eq!(kept_for(off), [false, false], "{off:?}");
+        }
+        for faults in [Some("faults"), Some(" FAULTS ")] {
+            assert_eq!(kept_for(faults), [true, false], "{faults:?}");
+        }
+        for on in [Some("1"), Some("on"), Some("true"), Some("yes"), Some("all")] {
+            assert_eq!(kept_for(on), [true, true], "{on:?}");
+        }
     }
 }

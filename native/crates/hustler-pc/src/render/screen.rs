@@ -908,6 +908,7 @@ impl Chain {
         self.size = [0; 2];
         // SAFETY: nobody has a buffer any more.
         unsafe { self.swap.ResizeBuffers(BUFFERS, size[0], size[1], format, flags(self.tears)) }.map_err(err("a window's buffers in another size"))?;
+        self.bright = false;
         self.format = format;
         self.take(device)?;
         self.size = size;
@@ -921,8 +922,8 @@ impl Chain {
     /// ordinary run never touches the swap chain's colours.
     fn colours(&mut self, bright: bool) {
         self.white = if bright { hdr::white() } else { 0.0 };
-        if std::mem::replace(&mut self.bright, bright) != bright {
-            hdr::colours(&self.swap, bright);
+        if self.bright != bright && hdr::colours(&self.swap, bright) {
+            self.bright = bright;
         }
     }
 

@@ -97,6 +97,7 @@ struct Books {
     /// Bytes of addresses dealt out, and blocks with memory.
     taken: u64,
     backed: u64,
+    frame: u64,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the rest is a mutex.
@@ -193,6 +194,7 @@ impl Field {
                 gone: VecDeque::new(),
                 taken: 0,
                 backed: 0,
+                frame: 0,
             };
             Ok(Field { device: device.clone(), mapper: mapper.clone(), va, resource, books: Mutex::new(books), _numbers: numbers })
         }
@@ -230,6 +232,7 @@ impl Field {
         if blocks.end > b.blocks.len() {
             return Err("past the end of a field".into());
         }
+        let mut made = Vec::new();
         for n in blocks.clone() {
             if b.blocks[n].heap.is_some() {
                 continue;
@@ -242,12 +245,22 @@ impl Field {
             };
             let mut heap: Option<ID3D12Heap> = None;
             // SAFETY: a plain creation.
-            unsafe { self.device.CreateHeap(&desc, &mut heap) }.map_err(err("a field's memory"))?;
-            let heap = heap.ok_or("no memory for a field")?;
+            let created = unsafe { self.device.CreateHeap(&desc, &mut heap) }
+                .map_err(err("a field's memory"))
+                .and_then(|()| heap.ok_or_else(|| "no memory for a field".into()));
+            let heap = match created {
+                Ok(heap) => heap,
+                Err(why) => {
+                    let frame = b.frame;
+                    b.empty.extend(made.into_iter().map(|n| (frame, n as u32, Instant::now())));
+                    return Err(why);
+                }
+            };
             card::stays(&self.device, &heap, true);
             self.map(n, Some(&heap));
             b.blocks[n].heap = Some(heap);
             b.backed += 1;
+            made.push(n);
         }
         blocks.for_each(|n| b.blocks[n].pieces += 1);
         Ok(())
@@ -275,6 +288,7 @@ impl Field {
 
     pub(super) fn frame(&self, now: u64) {
         let mut b = self.lock();
+        b.frame = now;
         while b.leaving.front().is_some_and(|(since, ..)| since + kept() <= now) {
             let (_, at, bytes, of) = b.leaving.pop_front().expect("just seen");
             if of.memory {

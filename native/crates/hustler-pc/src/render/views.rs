@@ -272,6 +272,13 @@ impl Copies {
         Some(at)
     }
 
+    /// The copy `slot` showed is no longer used, and its block returns to `free` once no list reads it.
+    fn release(&mut self, slot: u32, frame: u64) {
+        if let Some((class, at)) = self.of.remove(&slot) {
+            self.old.push_back((frame, class, at));
+        }
+    }
+
     fn frame(&mut self, now: u64) {
         while self.old.front().is_some_and(|(since, ..)| since + kept() <= now) {
             let (_, class, at) = self.old.pop_front().expect("just seen");
@@ -465,6 +472,8 @@ pub(crate) struct Views {
     went: AtomicU64,
     pub(crate) blocks: Blocks,
     copies: Mutex<Copies>,
+    /// Per-slot bitset: whether `copies.of` currently holds a copy for the slot, avoiding the mutex on the common path.
+    has_copy: Box<[AtomicU64]>,
     /// The card's address of their memory, and the short one.
     copies_at: (u64, u64),
     pub(crate) space: Arc<Space>,
@@ -539,6 +548,7 @@ impl Views {
                 old: VecDeque::new(),
                 look: Vec::new(),
             }),
+            has_copy: (0..(SLOTS as usize).div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
             space,
             textures,
             files,
@@ -750,7 +760,7 @@ impl Views {
     /// How many dwords behind a multiple of 16 bytes the bytes of a slot's raw view begin.
     #[inline]
     pub(crate) fn shift(&self, slot: u32) -> u32 {
-        u32::from(self.shift_of[slot as usize].load(Acquire))
+        self.shift_of.get(slot as usize).map_or(0, |s| u32::from(s.load(Acquire)))
     }
 
     /// The word that names the slot itself; `packed`: the program takes a raw view's shift from it.
@@ -921,6 +931,7 @@ impl Views {
     fn constants(&self, slot: u32, address: u64, size: u32, says: &Says, last: bool) {
         let (mut va, mut short) = (0, 0);
         let mut desc = D3D12_CONSTANT_BUFFER_VIEW_DESC::default();
+        let mut copied = false;
         // (The engine empties records of its pools with constants of nothing.)
         if address == 0 || size == 0 {
         } else if address % 16 == 0 && self.space.place_of_any(address).is_some() {
@@ -929,7 +940,10 @@ impl Views {
             short = self.space.short(address, u64::from(size)).map_or(0, short_word);
             if short == 0 && self.space.backed(address, u64::from(size)) {
                 match self.copy_constants(slot, address, size) {
-                    Some(at) => (va, short) = (self.copies_at.0 + at, short_word(self.copies_at.1 + at)),
+                    Some(at) => {
+                        (va, short) = (self.copies_at.0 + at, short_word(self.copies_at.1 + at));
+                        copied = true;
+                    }
                     None => {
                         self.counts.long.fetch_add(1, Relaxed);
                         self.why("constants the programs cannot name");
@@ -946,6 +960,9 @@ impl Views {
         } else {
             self.why_of("constants where none can be", || format!("slot {slot}: {size} bytes at {address:#x}"));
         }
+        if !copied {
+            self.release_copy(slot);
+        }
         self.constant(slot, &desc, va, short);
     }
 
@@ -958,6 +975,35 @@ impl Views {
         self.says(slot, Kind::Constants, va, short, 0, 0);
     }
 
+    #[inline]
+    fn has_copy(&self, slot: u32) -> bool {
+        let idx = slot as usize;
+        self.has_copy.get(idx / 64).is_some_and(|word| word.load(Acquire) & (1u64 << (idx % 64)) != 0)
+    }
+
+    #[inline]
+    fn set_has_copy(&self, slot: u32, has: bool) {
+        let idx = slot as usize;
+        if let Some(word) = self.has_copy.get(idx / 64) {
+            let bit = 1u64 << (idx % 64);
+            if has {
+                word.fetch_or(bit, Release);
+            } else {
+                word.fetch_and(!bit, Release);
+            }
+        }
+    }
+
+    /// Releases any copied constants held by `slot` so its upload block can be reused once no list reads it.
+    fn release_copy(&self, slot: u32) {
+        if !self.has_copy(slot) {
+            return;
+        }
+        let mut c = self.copies.lock().unwrap_or_else(|e| e.into_inner());
+        self.set_has_copy(slot, false);
+        c.release(slot, self.frame.load(Relaxed));
+    }
+
     /// Copies constants out of the title's own memory, for as long as `slot` shows them: where the copy lies.
     fn copy_constants(&self, slot: u32, address: u64, size: u32) -> Option<u64> {
         let size = size.min(65536);
@@ -966,12 +1012,17 @@ impl Views {
         // SAFETY: a place of its own for this many bytes; the title's bytes are there, as their record says.
         unsafe {
             if !self.space.read(address, (c.memory.cpu + at as usize) as *mut u8, u64::from(size)) {
+                if let Some((class, at)) = c.of.remove(&slot) {
+                    c.free[class].push(at);
+                }
+                self.set_has_copy(slot, false);
                 return None;
             }
             if c.look.len() < LOOKS && self.space.pointer(address) == Some(address as *mut u8) {
                 c.look.push((address, size, sum(address, size)));
             }
         }
+        self.set_has_copy(slot, true);
         self.counts.copied.fetch_add(1, Relaxed);
         self.counts.copied_bytes.fetch_add(u64::from(size), Relaxed);
         Some(at)
@@ -979,11 +1030,9 @@ impl Views {
 
     /// Shows constants of ours in a slot of the ring.
     pub(crate) fn copied(&self, slot: u32, va: u64, size: u32) {
+        self.release_copy(slot);
         let desc = D3D12_CONSTANT_BUFFER_VIEW_DESC { BufferLocation: va, SizeInBytes: size.min(65536).next_multiple_of(256) };
-        self.len_of[slot as usize].store(0, Relaxed);
-        self.texture_of[slot as usize].store(0, Relaxed);
-        // SAFETY: a view of a buffer of ours that stays, in our own heap.
-        unsafe { self.device.CreateConstantBufferView(Some(&desc), self.seen.at(slot)) };
+        self.constant(slot, &desc, va, 0);
     }
 
     /// Sees to it that memory stands behind bytes a slot shows: the title's own where nobody says that a buffer lies there.
@@ -1051,6 +1100,7 @@ impl Views {
 
     /// The slot shows something else from now on: what it showed goes when no list reads it. Its turn.
     fn turn(&self, slot: u32, keep: Option<Keep>) -> u32 {
+        self.release_copy(slot);
         // (What a draw's view shows is kept by those who record it, and stays until the view is gone: [`Self::forget`].)
         if Self::of_ring(slot) {
             return 0;
@@ -1126,10 +1176,10 @@ impl Views {
                             vacant.retain(|&(_, other)| other != place);
                             vacant.push_back((self.frame.load(Relaxed), place));
                         } else {
-                            let structure = self.shows_structure(place);
-                            self.turn(place, None);
+                            let structure = self.take_shown_structure(place);
+                            let turn = self.turn(place, None);
                             if structure {
-                                self.null(place, 4);
+                                self.defer_structure_null(place, turn, 4);
                             }
                         }
                     }
@@ -1232,13 +1282,24 @@ impl Views {
     /// As [`Self::read`], for every record of the heap.
     pub(crate) unsafe fn given_back(&self, place: u32, record: u64) {
         // (Most show buffers, or a file's texture that is gone already.)
-        match self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).get(&place) {
-            None => return,
-            Some(Keep::Ours(t)) if Arc::strong_count(t) == 1 => {
-                self.counts.ended.fetch_add(1, Relaxed);
-                self.counts.ended_bytes.fetch_add(t.bytes, Relaxed);
+        let has_keep = {
+            let shard = self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+            match shard.get(&place) {
+                None => false,
+                Some(Keep::Ours(t)) if Arc::strong_count(t) == 1 => {
+                    self.counts.ended.fetch_add(1, Relaxed);
+                    self.counts.ended_bytes.fetch_add(t.bytes, Relaxed);
+                    true
+                }
+                Some(_) => true,
             }
-            Some(_) => {}
+        };
+        if !has_keep {
+            if self.has_copy(place) {
+                let _making = self.places.making(place);
+                self.release_copy(place);
+            }
+            return;
         }
         // (A ready table with a copy of the record goes on showing what that says.)
         // SAFETY: the caller's.
@@ -1668,6 +1729,7 @@ impl Views {
     /// [`Places::making`] of it, and whoever brings a texture waits for that.)
     fn streamed(&self, slot: u32, handle: u64, words: Option<&[u32; 10]>) {
         self.counts.files.fetch_add(1, Relaxed);
+        self.release_copy(slot);
         let no_view = || self.why_of("a view the file's texture does not have", || format!("slot {slot}: {words:?} of {handle:#x}"));
         if Self::of_ring(slot) {
             match self.files.now(handle, words, BRING) {
@@ -2820,5 +2882,114 @@ mod tests {
         assert_eq!((c.entries.load(Relaxed), c.same.load(Relaxed), c.no_room.load(Relaxed)), (12, 5, 0));
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
+    #[test]
+    fn copies_release_reclaims_blocks_after_kept_frames() {
+        let (_, _, _, v) = on_paper();
+        // Direct Copies::place / release / frame recycling.
+        let first = {
+            let mut c = v.copies.lock().unwrap();
+            let at = c.place(42, 256, 0).expect("placed");
+            assert!(c.of.contains_key(&42));
+            c.release(42, 0);
+            assert!(!c.of.contains_key(&42));
+            assert_eq!(c.old.len(), 1);
+            c.frame(kept() - 1);
+            assert!(c.free[0].is_empty());
+            c.frame(kept());
+            assert_eq!(c.free[0], vec![at]);
+            let reused = c.place(43, 256, kept()).expect("reused");
+            assert_eq!(reused, at);
+            v.set_has_copy(43, true);
+            at
+        };
+        assert!(v.has_copy(43));
+        // Releasing via Views::turn clears has_copy and moves the block to old.
+        v.turn(43, None);
+        assert!(!v.has_copy(43));
+        {
+            let c = v.copies.lock().unwrap();
+            assert!(!c.of.contains_key(&43));
+            assert_eq!(c.old.len(), 1);
+        }
+        // Releasing via Views::given_back even when keeps has no entry for the slot.
+        {
+            let mut c = v.copies.lock().unwrap();
+            c.frame(v.now() + kept());
+            let at = c.place(44, 256, v.now()).expect("placed again");
+            assert_eq!(at, first);
+            v.set_has_copy(44, true);
+        }
+        // SAFETY: slot 44 has no texture in keeps, so record is not dereferenced.
+        unsafe { v.given_back(44, 0) };
+        assert!(!v.has_copy(44));
+        assert!(!v.copies.lock().unwrap().of.contains_key(&44));
+    }
+
+    #[test]
+    fn shift_out_of_bounds_returns_zero() {
+        let (_, _, _, v) = on_paper();
+        assert_eq!(v.shift(SLOTS), 0);
+        assert_eq!(v.shift(u32::MAX), 0);
+    }
+
+    #[test]
+    fn copied_clears_stale_ring_slot_metadata() {
+        let (_, _, _, v) = on_paper();
+        let slot = Views::ring_slot(0, 5);
+        v.short_of[slot as usize].store(short_word(0x100), Relaxed);
+        v.shift_of[slot as usize].store(3, Release);
+        v.len_of[slot as usize].store(64, Relaxed);
+        v.texture_of[slot as usize].store(99, Relaxed);
+        v.kind_of[slot as usize].store(4, Relaxed);
+        v.va_of[slot as usize].store(0xdead_beef, Relaxed);
+
+        v.copied(slot, 0x2000, 256);
+
+        assert_eq!(v.va(slot), 0x2000);
+        assert!(!v.is_short(slot));
+        assert_eq!(v.shift(slot), 0);
+        assert_eq!(v.word(slot, true), slot);
+        assert_eq!(v.texture_in(slot), 0);
+        assert_eq!(v.bytes_in(slot), (0x2000, 0, false));
+        assert_eq!(v.kind_of[slot as usize].load(Relaxed), Kind::Constants.word() as u8);
+    }
+
+    #[test]
+    fn rtas_descriptor_nulling_is_deferred_and_skips_rebound_slots() {
+        let (_, _, _, v) = on_paper();
+        let (p1, p2) = (120, 121);
+        let addr = 0x1_0000_0000u64;
+        v.structures_built([(addr, true)].into_iter());
+        for p in [p1, p2] {
+            let _making = v.places.making(p);
+            v.structure(p, addr);
+        }
+        assert!(v.shows_structure(p1) && v.shows_structure(p2));
+
+        // Hide both structures: shifts and shown clear immediately, descriptor nulling is deferred.
+        v.structures_built([(addr, false)].into_iter());
+        assert!(!v.shows_structure(p1) && !v.shows_structure(p2));
+        // SAFETY: shifts is a live Mapped buffer of LISTED u32s.
+        let shift_word = |slot: u32| unsafe { *(v.shifts.cpu as *const u32).add(slot as usize) };
+        assert_eq!((shift_word(p1), shift_word(p2)), (0, 0));
+        assert_eq!(v.structures.lock().unwrap().pending_null.len(), 2);
+
+        // Re-bind p2 before ready_frame: its turn increments and its new view must survive the stale deferred null.
+        {
+            let _m2 = v.places.making(p2);
+            v.turn(p2, None);
+            v.constant(p2, &D3D12_CONSTANT_BUFFER_VIEW_DESC { BufferLocation: 0x3000, SizeInBytes: 256 }, 0x3000, 0);
+        }
+        for _ in 0..kept() - 1 {
+            v.frame();
+            v.structures_frame(|_| false);
+            assert_eq!(v.structures.lock().unwrap().pending_null.len(), 2);
+        }
+        v.frame();
+        v.structures_frame(|_| false);
+        assert!(v.structures.lock().unwrap().pending_null.is_empty());
+        assert_eq!(v.va(p2), 0x3000, "re-bound slot must not be overwritten by stale deferred null");
     }
 }

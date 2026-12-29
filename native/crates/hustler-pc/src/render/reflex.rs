@@ -58,7 +58,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::core::{Interface as _, s, w};
@@ -251,8 +251,10 @@ fn drivers(mode: Mode) -> Mode {
 }
 
 /// `ours`: the wait before a tick is not the driver's. `generates`: [`streamline_generates`], which makes none without Reflex (its status 2 says so).
+/// `Mode::Boost` is passed through even when `ours` is true so GPU clock boost stays active while [`tick_begin`] skips driver sleep.
 fn told(mode: Mode, ours: bool, generates: bool) -> Mode {
     match mode {
+        Mode::Boost => Mode::Boost,
         _ if ours => Mode::Off,
         Mode::Off if generates => Mode::On,
         _ => mode,
@@ -265,8 +267,8 @@ fn both(mode: Mode, driver: Mode) -> u8 {
 }
 
 /// Who holds a tick back, for the log.
-fn who(driver: Mode) -> &'static str {
-    if driver.on() { "the update thread sleeps before each game tick for as long as the driver says" } else { "the wait before each game tick is timed from the engine's threads and the card" }
+fn who(ours: bool, driver: Mode) -> &'static str {
+    if !ours && driver.on() { "the update thread sleeps before each game tick for as long as the driver says" } else { "the wait before each game tick is timed from the engine's threads and the card" }
 }
 
 fn api() -> Option<&'static Api> {
@@ -311,7 +313,8 @@ fn skodar_deferred() -> bool {
 /// `STREAMLINE_ACTIVE`; a refusal leaves the tick's sleep and markers undriven.
 fn give_streamline(mode: Mode) {
     let _held = APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-    let driver = drivers(mode);
+    let ours = title_paces();
+    let driver = told(mode, ours, streamline_generates());
     if STREAMLINE_GIVEN.load(Relaxed) == both(mode, driver) && STREAMLINE_ACTIVE.load(Relaxed) {
         return;
     }
@@ -320,7 +323,7 @@ fn give_streamline(mode: Mode) {
     STREAMLINE_ACTIVE.store(code == 0, Relaxed);
     if code == 0 {
         if mode.on() || driver.on() {
-            tracing::info!(mode = mode.name(), driver = driver.name(), "Reflex: on, with Streamline (Skodar) in; {}, and the tick stamps its markers", who(driver));
+            tracing::info!(mode = mode.name(), driver = driver.name(), "Reflex: on, with Streamline (Skodar) in; {}, and the tick stamps its markers", who(ours, driver));
         }
     } else {
         tracing::warn!(code, "Reflex: Streamline refused the mode; no sleep and no markers through it");
@@ -380,7 +383,8 @@ fn apply(mode: Mode) {
         }
         return;
     }
-    let driver = drivers(mode);
+    let ours = title_paces();
+    let driver = told(mode, ours, streamline_generates());
     if GIVEN.load(Relaxed) == both(mode, driver) && ACTIVE.load(Relaxed) {
         return;
     }
@@ -391,7 +395,7 @@ fn apply(mode: Mode) {
         Err(why) => {
             GIVEN.store(both(mode, driver), Relaxed);
             if !SAID_UNAVAILABLE.swap(true, Relaxed) {
-                let without = if driver.on() { "the game runs without it" } else { who(driver) };
+                let without = if !ours && driver.on() { "the game runs without it" } else { who(ours, driver) };
                 tracing::info!("Reflex: the driver's is not available ({why}); {without}");
             }
         }
@@ -401,7 +405,7 @@ fn apply(mode: Mode) {
             if status == 0 {
                 ACTIVE.store(true, Relaxed);
                 SLEEP_REFUSALS.store(0, Relaxed);
-                tracing::info!(mode = mode.name(), driver = driver.name(), "Reflex: low latency mode on; {}", who(driver));
+                tracing::info!(mode = mode.name(), driver = driver.name(), "Reflex: low latency mode on; {}", who(ours, driver));
             } else {
                 ACTIVE.store(false, Relaxed);
             }
@@ -502,32 +506,42 @@ pub(crate) fn tick_begin() {
         super::tickpace::wait();
     }
     let before = Instant::now();
-    let slept = || {
+    let slept = |waited| {
         if !ours {
-            super::tickpace::driver_waited(before.elapsed());
+            super::tickpace::driver_waited(waited);
         }
     };
     let Some(backend) = backend() else {
         SIM_OPEN.store(0, Relaxed);
-        return slept();
+        return slept(before.elapsed());
     };
-    let frame = match backend {
-        _ if ours => numbers().next(),
+    let (frame, waited) = match backend {
+        _ if ours => (numbers().next(), None),
         // (Numbered first: Streamline's sleep is for the frame about to begin, and takes
         // that frame's token. The sleep only while the driver's mode is on.)
         Backend::Streamline => {
+            static SAID: AtomicI32 = AtomicI32::new(0);
             let frame = numbers().next();
-            if drivers(wanted()).on() {
-                let _ = super::skodar::reflex_sleep(frame);
-            }
-            frame
+            let waited = if drivers(wanted()).on() {
+                let status = super::skodar::reflex_sleep(frame);
+                if status == 0 {
+                    Some(before.elapsed())
+                } else {
+                    note_refused("slReflexSleep", status, &SAID);
+                    None
+                }
+            } else {
+                Some(Duration::ZERO)
+            };
+            (frame, waited)
         }
         Backend::Nvapi(api) => {
             static SAID: AtomicI32 = AtomicI32::new(0);
             // SAFETY: the host device.
             let status = unsafe { (api.sleep)(api.device as *mut c_void) };
-            if status == 0 {
+            let waited = if status == 0 {
                 SLEEP_REFUSALS.store(0, Relaxed);
+                Some(before.elapsed())
             } else {
                 note_refused("NvAPI_D3D_Sleep", status, &SAID);
                 if SLEEP_REFUSALS.fetch_add(1, Relaxed) + 1 >= SLEEP_REFUSALS_TO_LATCH {
@@ -536,11 +550,14 @@ pub(crate) fn tick_begin() {
                     tracing::warn!("Reflex: NvAPI_D3D_Sleep refused {SLEEP_REFUSALS_TO_LATCH} times in a row; Reflex is off until the mode is chosen again. The game runs without it");
                     return;
                 }
-            }
-            numbers().next()
+                None
+            };
+            (numbers().next(), waited)
         }
     };
-    slept();
+    if let Some(waited) = waited {
+        slept(waited);
+    }
     SIM_OPEN.store(frame, Relaxed);
     mark(backend, frame, Kind::SimulationStart);
 }
@@ -616,7 +633,8 @@ mod tests {
         let all = |ours, generates| [Mode::Off, Mode::On, Mode::Boost].map(|mode| told(mode, ours, generates));
         assert_eq!(all(false, true), [Mode::On, Mode::On, Mode::Boost]);
         assert_eq!(all(false, false), [Mode::Off, Mode::On, Mode::Boost]);
-        assert_eq!(all(true, false), [Mode::Off; 3]);
+        assert_eq!(all(true, false), [Mode::Off, Mode::Off, Mode::Boost]);
+        assert_eq!(told(Mode::Boost, true, false), Mode::Boost);
     }
 
     #[test]

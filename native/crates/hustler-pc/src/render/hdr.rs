@@ -200,24 +200,26 @@ fn screen() -> Option<ScreenDesc> {
 }
 
 /// Tells Windows how the colours of a window's buffers are meant.
-pub(super) fn colours(swap: &IDXGISwapChain3, bright: bool) {
+pub(super) fn colours(swap: &IDXGISwapChain3, bright: bool) -> bool {
     let space = if bright { DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 } else { DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 };
     // SAFETY: a live chain; the notes are plain numbers.
     unsafe {
         if let Err(e) = swap.SetColorSpace1(space) {
             tracing::warn!("HDR: Windows does not take the colours of the picture: {e}");
-            return;
+            return false;
         }
-        let Ok(swap) = swap.cast::<IDXGISwapChain4>() else { return };
-        let notes = RANGE.get().copied().flatten().filter(|_| bright).map(notes);
-        let bytes = notes.as_ref().map(|n| std::slice::from_raw_parts(std::ptr::from_ref(n).cast::<u8>(), size_of_val(n)));
-        let kind = if bytes.is_some() { DXGI_HDR_METADATA_TYPE_HDR10 } else { DXGI_HDR_METADATA_TYPE_NONE };
-        // (Only a television looks at them.)
-        let _ = swap.SetHDRMetaData(kind, bytes);
+        if let Ok(swap) = swap.cast::<IDXGISwapChain4>() {
+            let notes = RANGE.get().copied().flatten().filter(|_| bright).map(notes);
+            let bytes = notes.as_ref().map(|n| std::slice::from_raw_parts(std::ptr::from_ref(n).cast::<u8>(), size_of_val(n)));
+            let kind = if bytes.is_some() { DXGI_HDR_METADATA_TYPE_HDR10 } else { DXGI_HDR_METADATA_TYPE_NONE };
+            // (Only a television looks at them.)
+            let _ = swap.SetHDRMetaData(kind, bytes);
+        }
     }
     if bright {
         tracing::info!("HDR: the window shows PQ in BT.2020, the interface at {} nits", white());
     }
+    true
 }
 
 /// What a television is told of the picture: its peak is the screen's own, so that it is not tone mapped once more.
