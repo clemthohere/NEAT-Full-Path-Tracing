@@ -294,7 +294,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float sure = c.sure, turns = float(CELL_RAYS);
     // Only what no light is gets cut: beside a lamp close to its wall rays often find a
     // thousand times what is usual, and all places that wall lights went without it.
-    float top = 8.0 * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
+    float top = (TRIES(512u) ? 4000.0 : 8.0) * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     uint first = at * CELL_RAYS, hinted = world.Load(OFF_WENT + at * 4u);
     SpotsMet met = (SpotsMet)0;
     if (SIGNS && hinted) met = spotsMet(false, hinted >> 18, c.p + c.n * CELL_OUT, c.n, rayAt(first), CELL_RAYS);
@@ -1124,7 +1124,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
     if (a.here != NO_HINT)
     {
         float3 unused_; float unused1_, unused2_;
-        a.limit = min(a.top, HINT_BOUND * hintUsual(world.Load(OFF_HINT + a.here * 16u + 8u)) * gLevel / max(gCam.exposure, 1e-20));
+        a.limit = min(TRIES(2048u) ? 100.0 * a.top : a.top, HINT_BOUND * hintUsual(world.Load(OFF_HINT + a.here * 16u + 8u)) * gLevel / max(gCam.exposure, 1e-20));
         if (cutKnown(a.here, unused_, unused1_, unused2_)) a.top = a.limit;
     }
     return a;

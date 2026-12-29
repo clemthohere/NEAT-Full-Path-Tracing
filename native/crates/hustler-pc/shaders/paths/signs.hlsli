@@ -532,7 +532,7 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
             [branch] if (lane >= 48u)
             {
                 // (Or of a tile around: what one of them asks for is on the list of all there in a few frames, and the road has no squares.)
-                int2 b = int2(tile) + (TRIES(2048u) && lane < 48u + TILE_SHOWN ? 0 : int2(dice & 3u, (dice >> 2) & 3u) - int2((dice >> 4) & 1u, (dice >> 5) & 1u) - 1);
+                int2 b = int2(tile) + int2(dice & 3u, (dice >> 2) & 3u) - int2((dice >> 4) & 1u, (dice >> 5) & 1u) - 1;
                 uint its = any(b < 0) || any(b >= int2((gFull + 7u) >> 3)) ? 0u : world.Load(nearbyAt(uint2(b)) + 32u + (lane & 7u) * 4u), has = its ? world.Load(spotAt(shownWhich(its)) + 44u) : 0u;
                 if (shownChance(its) > 0.0 && (has >> 31)) which = shownWhich(its) | ((has >> 24) & 7u) << 12;
             }
