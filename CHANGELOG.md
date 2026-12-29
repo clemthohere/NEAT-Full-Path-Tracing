@@ -9,7 +9,7 @@
 - **Rain** falls into the finished picture as whole, soft streaks, and no drop stays on a sign's letters. Fog and rain have the engine's own light and haze with
   path tracing too, also under cover and in what mirrors show.
 - **Thin letters on distant signs** no longer flicker in rain at night.
-- **Path tracing costs less:** in the same test drives at 2560 x 1440 with DLSS Quality 7.7 ms a frame by day (version 15: 9.1) and 10.2 to 10.6 on a rainy night
+- **Path tracing costs less:** in the same test drives at 2560 x 1440 with DLSS Performance 7.7 ms a frame by day (version 15: 9.1) and 10.2 to 10.6 on a rainy night
   (11.2). All four drives, with path tracing and without, were as fast as with version 15 or faster.
 - **First starts:** the engine's watchdog knows when the graphics driver compiles, so a long first picture does not end the game, and work beside the drawing waits
   for its turn instead of going on without it.
