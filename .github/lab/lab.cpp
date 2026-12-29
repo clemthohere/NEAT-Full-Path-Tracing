@@ -333,7 +333,7 @@ int main(int argc, char** argv)
     const bool halves = somebody && !keys.count("whole") && fileOf("flesh") == "flesh" && [&] { FILE* f = fopen((programs + "/flesh_hair.dxil").c_str(), "rb"); if (f) fclose(f); return f != nullptr; }();
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "flesh_skin", "flesh_hair", "skin", "captureSet", "captureSeen", "captureLight"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "flesh_skin", "flesh_hair", "skin", "captureSet", "captureSeen", "captureLight", "captureAround", "captureAroundTruth"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
         for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (!(!strcmp(names[i], "flesh") ? halves : !strncmp(names[i], "flesh_", 6) && !halves) && there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
@@ -577,7 +577,8 @@ int main(int argc, char** argv)
     const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
     bool timed = false;
     // ("capture=1": the programs of a scene's "capture" run beside the light, as passes.rs has them, and what they take is held against what the lab has. Phase 0 nothing, 1 the first view, 2 the light by "rule 0".)
-    const u64 CAP_BOX = 448 * 512, CAP_SUMS = 8192 + 25 * CAP_BOX * 16, CAP_END = CAP_SUMS + 5 * CAP_BOX * 16 + 2 * CAP_BOX * 4 + 12ull * 256 * 128 * 16; int capPhase = 0;
+    const u64 CAP_BOX = 448 * 512, CAP_SUMS = 8192 + 25 * CAP_BOX * 16, CAP_END = CAP_SUMS + 5 * CAP_BOX * 16 + 2 * CAP_BOX * 4 + 12ull * 256 * 128 * 16; int capPhase = 0; const u32 capWords[8] = {12, 1 | 16384u << 17, mode[2], mode[3], 0, mode[5], bits(3500), tune};
+    const u32* capMap = nullptr; const bool capAround = keys.count("around") != 0; auto capPlace = [&](u32 k) { V m = s.look, f = norm(V{s.eye.x - m.x, s.eye.y - m.y, 0}) * .35f; V at[6] = {m, m + V{0, 0, -.16f}, m + V{-f.y, f.x, 0}, m + V{f.y, -f.x, 0}, m + f, m - f}; return at[k]; };
     ID3D12Resource* capBuf = keys.count("capture") ? own(CAP_END) : nullptr;
     auto cap = [&](const char* n, vector<u32> w, u32 x, u32 y) {
         list->SetComputeRoot32BitConstants(0, UINT(w.size()), w.data(), 0); list->SetComputeRootUnorderedAccessView(4, capBuf->GetGPUVirtualAddress()); go(n, x, y, 1);
@@ -590,7 +591,7 @@ int main(int argc, char** argv)
         u32 gx = (W + 7) / 8, gy = (H + 7) / 8;
         factsSet = false; begin(); bind(mode);
         one("settings", 1, 1, 1); one("ready", 1, 1, 1); facts(); one("lent", 52, 1, 1); one("hints", 256, HINTS / 256, 1); one("grid", 6, 72, 1); one("cellsFind", CELLS / 64, 1, 1); one("starts", gx, gy, 1);
-        if (capPhase == 1) { V m = s.look; cap("captureSet", {0, bits(m.x), bits(m.y), bits(m.z), 1}, 1, 1); cap("captureSet", {16, 1234, 0, 0, 0}, 1, 1); cap("captureSet", {32, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 1}, 1, 1); cap("captureSeen", {1}, 56, 64); }
+        if (capPhase == 1) { V m = s.look; cap("captureSet", {0, bits(m.x), bits(m.y), bits(m.z), 1}, 1, 1); cap("captureSet", {16, 1234, 0, 0, 0}, 1, 1); cap("captureSet", {32, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 1}, 1, 1); cap("captureSeen", {1}, 56, 64); for (u32 k = 0; k < 6; k++) { V p = capPlace(k); cap("captureSet", {416 + 16 * k, bits(p.x), bits(p.y), bits(p.z), 1}, 1, 1); } }
         one("cellsAim", 64, TODO_MAX / 64 / 64, 1); one("aim", gx, gy, 1);
         // ("choose" and "look" beside the rays, if "ways" is a program of its own.)
         const bool apart = states.count("ways") != 0;
@@ -609,7 +610,7 @@ int main(int argc, char** argv)
         if (tune & 64 && !early) one("signs", SPOTS / 64, 1, 1);
         if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
         if (!apart) one("look", gx, gy, 1);
-        one("mix", gx, gy, 1); if (capPhase == 2) cap("captureLight", {256}, 56, 64); if (goes("skin")) one("skin", gx, gy, 1); if (capPhase == 2) cap("captureLight", {0}, 56, 64); if (goes("even")) { one("evenFind", gx, gy, 1); one("even", gx, gy, 1); }
+        one("mix", gx, gy, 1); if (capPhase == 2) cap("captureLight", {256}, 56, 64); if (goes("skin")) one("skin", gx, gy, 1); if (capPhase == 2) { cap("captureLight", {0}, 56, 64); if (capAround) for (const char* n : {"captureAround", "captureAroundTruth"}) if (states.count(n)) { next(n); list->SetComputeRoot32BitConstants(0, 8, capWords, 0); list->SetComputeRootUnorderedAccessView(4, capBuf->GetGPUVirtualAddress()); go(n, 32, 16, 6); list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress()); list->SetComputeRoot32BitConstants(0, 8, mode, 0); } } if (goes("even")) { one("evenFind", gx, gy, 1); one("even", gx, gy, 1); }
         next("end"); run();
     };
     char* had; MUST(back->Map(0, nullptr, (void**)&had));
@@ -841,7 +842,7 @@ int main(int argc, char** argv)
     if (capBuf)
     {
         ID3D12Resource* capBack = buffer(CAP_END, D3D12_HEAP_TYPE_READBACK); begin(); list->CopyBufferRegion(capBack, 0, capBuf, 0, CAP_END); run();
-        const u32* c; MUST(capBack->Map(0, nullptr, (void**)&c)); const u32* h = c + 256; auto f = [&](u32 v) { float x; memcpy(&x, &v, 4); return x; };
+        const u32* c; MUST(capBack->Map(0, nullptr, (void**)&c)); capMap = c; const u32* h = c + 256; auto f = [&](u32 v) { float x; memcpy(&x, &v, 4); return x; };
         printf("capture: there %u, full %u x %u, box %u %u %u %u, tick %u, ms %u, exposure %g (%g), sun %g %g %g (%g %g %g) of %g %g %g (%g %g %g), at %g %g %g, frames %u\n", h[31], h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], f(h[11]), s.exposure, f(h[24]), f(h[25]), f(h[26]), s.sun.x, s.sun.y, s.sun.z, f(h[23]), f(h[27]), f(h[28]), s.sunny.x, s.sunny.y, s.sunny.z, f(h[20]), f(h[21]), f(h[22]), c[128]);
         u32 people = 0, same_ = 0, hairs = 0, hairsToo = 0, sunIn = 0, sunNo = 0, lit_ = 0, none = 0, wrongWay = 0; double sumC = 0, sumL = 0, off = 0, most = 0, place_ = 0; u32 leastMany = 1u << 30;
         for (u32 y = 0; y < h[5]; y++) for (u32 x = 0; x < h[4]; x++)
@@ -961,6 +962,42 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         // ("truth=exact": this is the reference then, for the light alone. What is mirrored is held against itself.)
         if (only_) { truth = exact; truthGleam = sumGleam; if (first_) for (u32 i = 0; i < N; i++) half2.push_back((exact[i] * float(ways_) - half1[i] * float(first_)) * (1.f / (ways_ - first_))); halfG = halfG2 = sumGleam; }
         printf("exact: %u ways %.1f s\n", ways_, (GetTickCount64() - b) / 1000.0);
+        // The light that comes to the capture's places by this computer's own rays, with nobody there, in cells of 8 x 8 of its directions: what the light cache and the long ways of the reference say there.
+        if (capMap && capAround)
+        {
+            Scene bare = s; std::erase_if(bare.boxes, [](const Box& q) { return q.family == 1; }); printf("around: %zu of %zu things are nobody\n", bare.boxes.size(), s.boxes.size());
+            auto lit_ = [&](V p, V n) { V e = {0, 0, 0}; float c = dot(n, s.sun); if (c > 0 && lum(s.sunny) > 0 && cast(bare, p, s.sun, SEEN, 0, true).box < 0) e = e + s.sunny * c;
+                for (const Light& l : s.lights) { V to = l.at - p; float d2 = dot(to, to), x = d2 / (l.radius * l.radius); c = dot(n, to) / sqrtf(d2); if (c > 0 && x < 1 && cast(bare, p, to, SEEN, 0, true, 1).box < 0) e = e + l.rgb * (c / d2 / 20 * (1 - x * x) * (1 - x * x)); }
+                return e * (1 / 3.14159265f); };
+            const float* m_ = (const float*)capMap + (CAP_SUMS + 5 * CAP_BOX * 16 + 2 * CAP_BOX * 4) / 4; const u32 many = capMap[133];
+            for (u32 k = 0; k < 6; k++)
+            {
+                vector<V> cpu(32 * 16, V{0, 0, 0}); vector<float> near_(32 * 16, 0); V p = capPlace(k); const u32 each_ = 256;
+                rows([&](u32 y) { if (y >= 16) return; Dice u = {y * 77u + k * 1001u + 5}; for (u32 x = 0; x < 32; x++) for (u32 j = 0; j < each_; j++)
+                {
+                    float z = cosf(3.14159265f * y / 16) * (1 - (j + .5f) / each_) + cosf(3.14159265f * (y + 1) / 16) * ((j + .5f) / each_), a = 6.2831853f * (x + u()) / 32, r_ = sqrtf(std::max(1 - z * z, 0.f)); V w = {r_ * cosf(a), r_ * sinf(a), z}, o = p, through = {1, 1, 1}, sum = {0, 0, 0}, m = {0, 0, 1};
+                    for (int q_ = 0; q_ < 6; q_++)
+                    {
+                        if (q_) { float a2 = 6.2831853f * u(), r2 = u(), r3 = sqrtf(r2); V t = norm(cross(fabsf(m.z) < .9f ? V{0, 0, 1} : V{1, 0, 0}, m)), q = cross(m, t); w = norm(t * (r3 * cosf(a2)) + q * (r3 * sinf(a2)) + m * sqrtf(std::max(1 - r2, 0.f))); }
+                        Seen g = cast(bare, o, w, SEEN); if (g.box < 0) { sum = sum + through * below(w); break; }
+                        if (!q_) near_[y * 32 + x] += 1 / std::max(g.t, 1e-3f) / each_;
+                        sum = sum + through * bare.boxes[g.box].glow; through = through * bare.boxes[g.box].colour; m = dot(g.n, w) > 0 ? g.n * -1 : g.n; o = o + w * g.t + m * 4e-4f; sum = sum + through * lit_(o, m);
+                    }
+                    cpu[y * 32 + x] = cpu[y * 32 + x] + sum * (1.f / each_);
+                } });
+                for (u32 side = 0; side < 2; side++)
+                {
+                    double all_ = 0, all1 = 0, off = 0, dist = 0, dist1 = 0, offD = 0; double turned = 0;
+                    auto cell = [&](u32 x, u32 y, int c_) { double v = 0; for (u32 j = 0; j < 64; j++) { const float* q = m_ + (((side * 6 + k) * 128 + y * 8 + j / 8) * 256 + x * 8 + j % 8) * 4; v += c_ ? q[3] : lum(V{q[0], q[1], q[2]}); } return v / 64 / std::max(many, 1u); };
+                    for (u32 y = 0; y < 16; y++) for (u32 x = 0; x < 32; x++)
+                    {
+                        double wide = cos(3.14159265 * y / 16) - cos(3.14159265 * (y + 1) / 16), a = cell(x, y, 0), b_ = lum(cpu[y * 32 + x]), d_ = cell(x, y, 1), e_ = near_[y * 32 + x];
+                        all_ += a * wide; all1 += b_ * wide; off += fabs(a - b_) * wide; turned += fabs(cell((x + 8) % 32, y, 0) - b_) * wide; dist += d_ * wide; dist1 += e_ * wide; offD += fabs(d_ - e_) * wide;
+                    }
+                    printf("around %u by %s, %u frames: %.4f of the computer's own (%.4f), cells off by %.1f %% (turned by a quarter %.1f %%); one through how far: %.4f of its own, off by %.1f %%\n", k, side ? "the long ways" : "the light cache", many, all_ / std::max(all1, 1e-12), all1 / 64, 100 * off / std::max(all1, 1e-12), 100 * turned / std::max(all1, 1e-12), dist / std::max(dist1, 1e-12), 100 * offD / std::max(dist1, 1e-12));
+                }
+            }
+        }
     }
     // Of somebody: each part, the fine relief of their skin, and pictures of them alone.
     auto somebodyTold = [&](std::function<void(const char*, std::function<bool(u32)>)> told) {
