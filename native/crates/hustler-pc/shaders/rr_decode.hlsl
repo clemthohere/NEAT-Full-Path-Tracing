@@ -554,7 +554,8 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
     uint stuff = paths.Load(STUFF_AT + index_of(pixel) * 4u);
     bool velvet = (stuff & 0x400000u) != 0u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u);
     bool hair = (stuff & 0xfc7f0000u) == 0x4000000u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u);
-    float raise = hair ? 1.0 : relief(pixel);
+    bool person = (paths.Load(RAISE_SUN + index_of(pixel) * 4u) & 0xc0000000u) == 0xc0000000u;
+    float raise = (hair || person) ? 1.0 : relief(pixel);
     [branch] if ((over.y >> 31) != 0u)
     {
         float second = float((over.y >> 24) & 127u) / 127.0;
