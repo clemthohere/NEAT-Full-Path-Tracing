@@ -1197,6 +1197,8 @@ void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
 // A rough mirror that something bright stands in has a way of its own beside that for its light ("TWO_FROM", "aim"). Where "glints" knows how much light of that comes there,
 // such a way is left with all the rest, and that every other frame does for: in those in which the way for its light rests. In the others it has what the ones around found.
 bool turnsAt(uint2 id) { return ((id.x ^ id.y ^ gTick) & 1u) != 0u; }
+// The colour of the hair in a pixel, by its word at OFF_DYE.
+float3 dyeOf(uint word) { float3 root = float3(word & 255u, (word >> 8) & 255u, (word >> 16) & 255u) / 255.0; return hairDye(root * root); }
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {
@@ -1223,8 +1225,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     s.t = 0.0; s.much = 0.0; s.runs = s.dye = 0.0; s.sure = 0.0;
     [branch] if (s.hair)
     {
-        float3 root = float3(dye & 255u, (dye >> 8) & 255u, (dye >> 16) & 255u) / 255.0;
-        s.dye = hairDye(root * root);
+        s.dye = dyeOf(dye);
         s.runs = octDecode(float2(stuff & 255u, (stuff >> 8) & 255u) / 255.0);
         if (s.runs.z > 0.0) s.runs = -s.runs;
         s.sure = saturate(-4.0 * s.runs.z);
