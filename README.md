@@ -9,7 +9,8 @@
 
 <p align="center">
   <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.15.0"><strong>Download NEAT v0.15.0 (version 15)</strong></a>
-  · <a href="#get-it">Install</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
+  · version 16 is in the source, its download follows<br>
+  <a href="#get-it">Install</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 > **Bring your own legally obtained game files.** This independent project includes no game files, saves, shader dumps or proprietary runtimes, and has no affiliation with the publisher or platform holder.
@@ -18,18 +19,88 @@
 
 ## What NEAT is
 
-NEAT runs your own copy of an Xbox Series title as a native Windows x64 program and can replace its lighting with **photorealistic real-time path tracing**: multi-bounce **global illumination**, ray-traced **ambient occlusion**, **specular reflections**, **area-light and local-light shadows**, **emissive lighting**, **subsurface transmission** and **volumetric in-scattering**, reconstructed by **NVIDIA DLSS Ray Reconstruction**. Path tracing is off at first: switch it on with **F10** or in the launcher.
+NEAT runs your own copy of an Xbox Series title as a native Windows x64 program and lights it with **photorealistic real-time path tracing**: multi-bounce **global illumination**, ray-traced **ambient occlusion**, **specular reflections**, **area-light and local-light shadows**, **emissive lighting**, **subsurface transmission** and **volumetric in-scattering**, reconstructed by **NVIDIA DLSS Ray Reconstruction**. **Path tracing is why NEAT exists.** From version 16's download on it is on by default, at the preset `normal`. In version 15 you switch it on with **F10** or in the launcher.
 
 - **No console emulation.** The title's x64 code runs as it is. The engine functions that built packets for the console's GPU are replaced by a Direct3D 12 renderer.
 - **No shader translation during play.** Every console shader is recompiled to DXIL once on your PC, before the first launch.
 - **Built on Hustler**, CoinTosser's native renderer, with path-tracing passes that originate in noasden's **VIPT**. Full credits are [below](#license-and-credits).
 - **Always Xbox Series X**, with its graphics presets. Series S is no longer offered.
 
+### Version 16 at a glance
+
+RTX 5080 Laptop, 2560 × 1440, DLSS Performance. **Every frame rate on this page is without Frame Generation.**
+
+| | |
+| --- | --- |
+| **Path traced, at `normal`** | **38.6 fps** at noon and **36.7 fps** on a rainy night, driving through the city at 72 km/h |
+| **The same drive, path tracing off** | **48.0 fps** and **49.1 fps** |
+| **Against Hustler**, the renderer NEAT began with | **49.1 against 42.3 fps** on the same route, path tracing off |
+| **Against the exact light** | Over the whole picture, a street at noon has **99 %** of the light that a reference path tracer finds there, a person at noon **100 %**, trees and leaves **97 %**. A wet street at night is the weakest, with 89 % |
+| **RTX 40 and RTX 50 hardware** | Shader Execution Reordering for the rays and Opacity Micromaps for leaves and fences. We found neither in the four projects compared below |
+
+---
+
+## How NEAT compares
+
+As of 29 December 2026, read from each project's own documentation and public source.
+
+| | **NEAT 16** | [VIPT](https://github.com/noasden/VIPT) 0.3.4 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| --- | --- | --- | --- | --- | --- |
+| **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
+| **Path tracing** | Four presets, on by default from version 16's download on | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
+| **Bounced light** | Up to 6 bounces at `normal`, 8 at `max` | Up to 6 at Normal, 8 at Max | Full: one bounce, with one assumed surface colour | None by default; one bounce is behind an experimental switch | – |
+| **ReSTIR and a light cache** | Yes | Yes | Behind experimental switches, off | Behind experimental switches, off | – |
+| **Path guiding** | Yes | Yes | No | No | – |
+| **Hair and haze** | Traced lamp and bounced light on hair, traced sign light and lamp shadows in haze | The game's own, with some traced light in the haze | The game's own | The game's own | – |
+| **Shader Execution Reordering** | RTX 40 and newer | No | No | No | No |
+| **Opacity Micromaps** | RTX 40 and newer | No | No | No | No |
+| **Reference path tracer** to check the light | Up to 12 bounces, results [below](#checked-against-ground-truth) | Up to 8 bounces | None found | None found | – |
+
+NEAT's path-tracing passes come from VIPT and have been extended since with the emissive, material, volumetric and reordering work described on this page. The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
+
+### Speed on the same route
+
+Same PC, save and settings: a scripted walk of nearly three minutes at a motel, by day in light rain. Path tracing is off for all, because Hustler and VODKA 0.7.6 have none. The Hustler build is the source state of 0.1.5 (d137 as continued by SavageCore), as NEAT took it over in `3c9bfcc`.
+
+| Build | Output | Average | Median | 99th percentile |
+| --- | --- | ---: | ---: | ---: |
+| **NEAT version 16** | 2560 × 1440 | **49.1 fps** | **20.3 ms** | **26.6 ms** |
+| NEAT version 13 | 2560 × 1440 | 46.7 fps | 21.3 ms | 26.6 ms |
+| Hustler 0.1.5 | 2560 × 1440 | 42.3 fps | 23.6 ms | 29.1 ms |
+| VODKA 0.7.6 | 3840 × 2160 | **33.8 fps** | | 37.0 ms |
+| Hustler 0.1.5 | 3840 × 2160 | 33.5 fps | | **35.3 ms** |
+| **NEAT version 16** | 3840 × 2160 | 31.6 fps | 31.6 ms | 38.7 ms |
+| NEAT version 13 | 3840 × 2160 | 30.0 fps | 33.2 ms | 38.5 ms |
+
+- **At 1440p NEAT is ahead of Hustler by 16 %**, although its picture has raw ray-traced shadows, farther reflections, and shadows from lamps that cast none in the title. At 4K that extra work costs more, and NEAT is 6 % behind Hustler and 7 % behind VODKA 0.7.6.
+- Each build ran once, and two equal runs have differed by up to 11 %. Hustler's 1440p run had no direct sunlight and a 60 fps cap.
+- We have not measured VIPT, Tequila, larp-more-better or newer versions of VODKA on this PC, so this page makes no claim about their speed.
+
+### What NEAT adds to Hustler
+
+| Feature | Hustler 0.1.5 | NEAT |
+| --- | --- | --- |
+| Path tracing | None | `light`, `normal`, `high`, `max` |
+| Shadows for Ray Reconstruction | Filtered by console passes first | Raw rays |
+| Alpha-tested foliage and fences | Shader code tests every hole | Opacity Micromaps (RTX 40 and newer) |
+| GPU synchronization | Enhanced Barriers, but every memory barrier waits for all earlier work | Named pipeline stages for most memory waits too |
+| Moving objects rays can hit | 384 (1,024 at the highest quality) | 1,024 on cards with more than 10 GB |
+| Local lights without shadows | Shine through walls | Cast shadows (except vehicle headlights) |
+| Rain and wet ground | Off by default | On, with puddles |
+
+### Where others are ahead
+
+- **Graphics cards:** Tequila has early support for AMD Radeon and Intel Arc, and larp-more-better's guide lists AMD Radeon cards. NEAT is for NVIDIA RTX only.
+- **Small cards:** VIPT lists 8 GB as its minimum. NEAT has only been tested on a card with 16 GB.
+- **4K without path tracing:** see the table above.
+
+NEAT would not exist without these projects.
+
 ---
 
 ## Path tracing
 
-With path tracing on, one light transport solution replaces the engine's light probes, its ray-traced reflections, its diffuse gather and that gather's denoiser. It is a **wavefront path tracer** on DXR 1.1 inline ray queries, written for low sample counts: at `normal` it takes one sample per pixel (a path for diffuse light, and one for the reflection on smoother surfaces) and gets its quality from importance sampling and reuse, not from brute force.
+With path tracing on, one light transport solution replaces the light of the engine's probes on all surfaces, its ray-traced reflections, its diffuse gather and that gather's denoiser. It is a **wavefront path tracer** on DXR 1.1 inline ray queries, written for low sample counts: at `normal` it takes at most one sample per pixel, or two on people close to the camera (a path for diffuse light, and one for the reflection on smoother surfaces) and gets its quality from importance sampling and reuse, not from brute force.
 
 ### Light transport
 
@@ -42,6 +113,9 @@ With path tracing on, one light transport solution replaces the engine's light p
 | **World-space radiance cache** | Hashed cells from 12.5 cm near the camera end long paths early. By day, interior and exterior light are kept in separate cells to stop leaks around windows and doors |
 | **Next-event estimation** | Shadow rays to the sun's disc and to the title's local lights at each path vertex. Lamps stop at walls, pillars and people |
 | **Emissive importance sampling** | Neon, screens, signals and lit panels act as light sources, combined with BSDF sampling through **multiple importance sampling (MIS)**. Reflections on wet ground also aim at headlights and street lamps |
+| **Analytic lamp and sign reflections** | In rough wet ground, the streak of a sign, a signal or a street lamp is computed analytically, and rays decide how much of its light arrives. The streaks stay calm while you drive |
+| **Radiance reuse from the last frame** | Most bounced rays that land on a matte surface in view take their light from the finished, denoised picture: cleaner than the cache, and cheaper |
+| **Adaptive sampling** | Where bounced light is a small and even part of a pixel, in direct sun for example, new paths go out every second or fourth frame |
 | **Shader Execution Reordering** | On RTX 40 and newer, the GPU regroups hit shading by material for better coherence |
 
 ### Materials and media
@@ -55,26 +129,44 @@ With path tracing on, one light transport solution replaces the engine's light p
 | **Skin and hair** | Light through thin parts of the body with the Christensen-Burley diffusion profile. Local lights on hair use a Marschner/Karis BSDF |
 | **Foliage and fabric** | Leaves, curtains, lampshades and awnings transmit light, both in view and in secondary hits |
 | **Interior mapping** | Shops and rooms behind flat windows show up, lit, in reflections |
-| **Froxel volumetrics** | A camera-aligned grid of 160 × 90 × 64 cells (240 × 108 × 64 at higher internal resolutions) gives haze its in-scattered light from emissive surfaces and shadows the title's lamps in it |
+| **Froxel volumetrics** | A camera-aligned grid of 160 × 90 × 64 cells (240 × 108 × 64 at higher internal resolutions) gives haze its in-scattered light from emissive surfaces and shadows the title's lamps in it. Bounced light and reflections pass through the title's own fog and haze on their way |
 
 ### Checked against ground truth
 
-NEAT contains a **reference path tracer** for development: up to 12 bounces, no cache, no resampling and no clamping, accumulated over hundreds of frames. In the last comparison before release, at `normal`, the whole picture had on average this share of the reference's light: 0.91 on a wet street at night, 1.06 on a street with people at night, 1.07 among foliage, 1.05 in a motel room by day and 1.20 in its bathroom. Single parts differ more (see [Known issues](#known-issues)).
+NEAT contains a **reference path tracer** for development: up to 12 bounces, no cache, no resampling and no clamping, accumulated over hundreds of frames. This is how much of the reference's light version 16 shows at `normal`, over the whole picture, with one picture per scene. The reference itself still had a little grain, so differences of 0.02 to 0.03 mean little:
+
+| Scene | Share of the exact light |
+| --- | ---: |
+| Street at noon | **0.99** |
+| Person on a street at noon | **1.00** |
+| Trees and leaves | **0.97** |
+| Face in late afternoon sun | 0.94 |
+| Dry street at night | **0.98** |
+| Person on a street at night | **1.00** |
+| Wet street at night | 0.89 |
+| Motel room by day | 0.94 |
+| Its bathroom | **0.96** |
+
+Single parts differ more, above all on wet roads at night (see [Known issues](#known-issues)).
 
 ### Presets
 
-Switch live with **F10**, or set it in the launcher for the next start.
+**`normal` is the default** from version 16's download on (version 15 starts with path tracing off), and every frame rate with path tracing on this page was measured with it. Switch live with **F10**, or in the launcher for the next start.
 
-| Preset | Samples per pixel, at most | Max bounces | Cache cells relit per frame (target) | Ray length |
-| --- | ---: | ---: | ---: | ---: |
-| `light` | 1 on every other pixel | 3 | 32,768 | 1.2 km |
-| `normal` | 1 | 6 | 49,152 | 2.0 km |
-| `high` | 2 | 6 | 98,304 | 2.5 km |
-| `max` | 4 | 8 | 131,072 | 3.5 km |
+| Preset | Light paths per pixel, at most | Max bounces | Lamps tested per pixel, at most | Cache cells relit per frame (target) | Ray length |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `light` | 1 on every other pixel | 3 | 1 | 32,768 | 1.2 km |
+| **`normal`** (default) | 1 | 6 | 1 | 49,152 | 2.0 km |
+| `high` | 2 | 6 | 2 | 98,304 | 2.5 km |
+| `max` | 4 | 8 | 4 | 131,072 | 3.5 km |
 
-- **Ray budget:** a frame has room for about 4 million rays at internal resolutions up to 1920 × 1080. At 4K DLSS Performance, `high` and `max` therefore trace about the same number, a little under 2 rays per pixel. `max` still follows light over more bounces, samples more lamps and relights more of the cache.
-- **VRAM:** 544 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,166 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
-- **Start-up:** from the second start on, its programs are compiled before play, and it is ready 2 to 3 seconds after you switch it on. In the first session on a new installation it can take some minutes (see [Install](#install)).
+People closer than 14 m get twice as many paths and lamps, up to 4 of each.
+
+- **Cost of `normal`:** 5.2 ms per frame at noon and 7.0 ms on a rainy night at 1440p. That leaves 80 % and 75 % of the frame rate without path tracing.
+- **`light`, `high` and `max`** have not been measured in this version. Higher presets should give a steadier picture with less noise for fewer frames per second.
+- **Ray budget:** a frame has room for about 4 million rays at internal resolutions up to 1920 × 1080. At 4K DLSS Performance, `high` and `max` therefore trace about the same number where the picture needs all of them, a little under 2 rays per pixel. `max` still follows light over more bounces and relights more of the cache.
+- **VRAM:** 644 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,359 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
+- **Start-up:** from the second start on, its programs are compiled before play, and it comes on 2 to 3 seconds after the first picture, or after you switch it on. In the first session on a new installation it can take some minutes (see [Install](#install)).
 - **Needs** an NVIDIA RTX card and the upscaler set to DLSS, which is the default (DLAA counts). NEAT turns Ray Reconstruction on by itself.
 
 ---
@@ -115,16 +207,19 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ---
 
-## What is new in version 15
+## What is new in version 16
 
-Compared with version 12, which this page described until now:
+Version 16 is finished in the source, and its download follows. Until then, [version 15](#get-it) is the one to download.
 
-- **Path tracing:** emissive importance sampling, a ray of its own for each material layer, coloured glass, window sun reflections, skin and hair, bounced light through curtains and awnings, and fine froxel volumetrics. Puddles in storms and reflections in fog are fixed. Once its programs are compiled before play, it comes on in 2 to 3 seconds instead of up to a minute.
-- **Picture:** farther reflections, chrome without black streaks, calmer rough reflections.
-- **Stability:** shader preparation goes on when the driver's compiler crashes, textures that Windows moved out of graphics memory come back (not yet tested on a small card), and furniture no longer goes missing from rooms.
-- **Launcher:** a yellow filter setting, and `neat-launcher.exe --play` for a shortcut or Steam.
+- **Closer to the exact light:** our test picture of a street at noon has 99 % of the reference's light. Bounced light and reflections pass through the title's own fog and haze, and places under a roof or an awning get the title's own shade. Curtains keep their colour with the day behind them, and the bright line between wall and ceiling is gone.
+- **Wet roads at night:** the streaks of signs, signals and street lamps stand calmly in the road, and change colour together with the signal.
+- **Rain** is laid over the finished picture as whole, soft streaks, so DLSS no longer turns drops into chains of dots.
+- **Distant signs:** thin letters no longer flicker in rain at night.
+- **Faster path tracing:** its GPU passes take 7.7 ms by day (9.1 in version 15) and 10.2 to 10.6 ms on a rainy night (11.2).
+- **First start:** a long first picture no longer counts as a hang while the graphics driver compiles.
+- **Launcher:** next to no computing power while it is open.
 
-The [changelog](CHANGELOG.md) has the full list since v0.2.0. At its top is **version 16**, which has no download yet: street lamps and signs stand calmly in wet roads at night, rain falls as whole soft streaks, thin letters no longer flicker, and path tracing costs less.
+The [changelog](CHANGELOG.md) has the full list since v0.2.0.
 
 ---
 
@@ -132,64 +227,24 @@ The [changelog](CHANGELOG.md) has the full list since v0.2.0. At its top is **ve
 
 RTX 5080 Laptop (16 GB), Ryzen 9 8940HX, 16 GB RAM, NVIDIA driver 635.05. DLSS Performance, Ray Reconstruction and Reflex on, **no Frame Generation**, 120 fps cap.
 
-### Version 15 at 2560 × 1440
+### Version 16 at 2560 × 1440
 
-A repeatable 72 km/h drive along a city street without traffic, measured on 28 December 2026. Frame rates here come from the median frame time:
+A repeatable 72 km/h drive along a city street without traffic, measured on 28 and 29 December 2026:
 
-| Drive | Frame rate | Median | 95th percentile | 99th percentile | Longest frame |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Path tracing `normal`, noon | **37.4 fps** | 26.8 ms | 33.0 ms | 36.0 ms | 41.1 ms |
-| Path tracing `normal`, rainy night | **33.9 fps** | 29.5 ms | 36.9 ms | 41.1 ms | 57.1 ms |
-| Path tracing off, noon | **47.1 fps** | 21.2 ms | 26.9 ms | 33.8 ms | 71.9 ms |
-| Path tracing off, rainy night | **46.2 fps** | 21.6 ms | 26.1 ms | 28.7 ms | 48.0 ms |
+| Drive | Average | Median | 95th percentile | 99th percentile | Longest frame | Version 15 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Path tracing `normal`, noon | **38.6 fps** | 25.9 ms | 32.3 ms | 35.4 ms | 42.5 ms | 37.5 fps |
+| Path tracing `normal`, rainy night | **36.7 fps** | 27.2 ms | 31.6 ms | 35.8 ms | 51.3 ms | 33.7 fps |
+| Path tracing off, noon | **48.0 fps** | 20.7 ms | 24.8 ms | 27.5 ms | 39.4 ms | 46.0 fps |
+| Path tracing off, rainy night | **49.1 fps** | 20.2 ms | 24.7 ms | 29.5 ms | 40.4 ms | 45.9 fps |
 
-- **Cost of path tracing:** 5.6 ms per frame at noon and 7.9 ms on a rainy night. Its own GPU passes take 9.1 and 11.2 ms, part of which comes back from the engine passes they replace.
-- **Against earlier versions:** version 14 reached 35.1 and 32.8 fps with path tracing. Version 13 was faster (42.9 and 38.6 fps) because its path tracing did less.
-- **Memory on that drive:** 12.0 GiB on the graphics card and 26.3 GiB committed (RAM and page file together).
+- **Which builds:** the last two test builds before version 16 (`34148903` at noon, `e419d493` on the rainy night). They differ from it in how lamps are recognised and mirrored, and the earlier one also in how the engine waits for the driver. On the rainy night, the earlier build reached 33.9 fps with path tracing and 47.2 without, so read differences of a few fps with care.
+- **GPU time of path tracing:** its own passes take 7.7 ms at noon and 10.2 ms on the rainy night. Part of it comes back from the engine passes they replace.
+- **Memory:** in 14 minutes in the world with path tracing, the game used 9.9 to 14.3 GB on the graphics card and 24 to 29 GB of private memory (RAM and page file together).
 
 ### 3840 × 2160
 
-Version 15 has not been measured at 4K yet. These are the latest figures from earlier versions. Path tracing does more work per frame since version 12, so expect it to run slower than shown here:
-
-| Scene | Path tracing | Version | Median |
-| --- | --- | ---: | ---: |
-| Street at noon | off | 14 | 31.3 fps · 31.9 ms |
-| Street on a rainy night | off | 14 | 30.5 fps · 32.8 ms |
-| Street at noon, 72 km/h | `normal` | 12 | 28.2 fps · 35.5 ms |
-| Street on a wet night, 72 km/h | `normal` | 12 | 26.2 fps · 38.2 ms |
-
----
-
-## How NEAT compares
-
-### Baseline Hustler d137
-
-Same PC, save, settings and scripted city route of nearly three minutes at 2560 × 1440, path tracing off:
-
-| Build | Average | Median | 99th percentile |
-| --- | ---: | ---: | ---: |
-| **NEAT version 13** | **46.7 fps** | **21.3 ms** | **26.6 ms** |
-| Hustler d137 (`3c9bfcc`) | 42.3 fps | 23.6 ms | 29.1 ms |
-
-That is **10 % more frames per second** with more shadow and reflection work in the picture. Version 15 has not driven this route. With path tracing off, it was about level with version 13 on the street drive above at noon (47.1 and 47.6 fps, with some longer frames) and faster on a rainy night (46.2 and 43.7 fps). Hustler's run had no direct sunlight and a 60 fps cap. Each build was driven once.
-
-| Feature | Hustler d137 | NEAT |
-| --- | --- | --- |
-| Path tracing | None | `light`, `normal`, `high`, `max` |
-| Shadows for Ray Reconstruction | Filtered by console passes first | Raw rays |
-| Alpha-tested foliage and fences | Shader code tests every hole | Opacity Micromaps (RTX 40 and newer) |
-| GPU synchronization | Global waits | Enhanced Barriers with named pipeline stages for most waits |
-| Moving objects rays can hit | 384 (1,024 at the highest quality) | 1,024 on cards with more than 10 GB |
-| Local lights without shadows | Shine through walls | Cast shadows (vehicle headlights only with path tracing) |
-| Rain and wet ground | Off unless forced | On, with puddles |
-
-### Other projects
-
-- **[VIPT](https://github.com/noasden/VIPT)** brought path tracing to this title, and NEAT's passes come from its version 0.3.4. NEAT runs them in a native renderer and has extended them with the emissive, material, volumetric and reordering work above.
-- **[Tequila](https://github.com/recompdev/tequila) and larp-more-better** have path-tracing modes of their own by now. We have not measured them against NEAT.
-- **Where others are ahead:** Tequila has early support for AMD and Intel cards, while NEAT is for NVIDIA RTX only. VIPT lists 8 GB cards as its minimum, while NEAT has only been tested on 16 GB. At 4K without path tracing, version 13 averaged 30.0 fps on the city route, behind Hustler d137 (33.5) and VODKA 0.7.6 (33.8): NEAT's extra shadow and reflection passes cost more there.
-
-NEAT would not exist without these projects.
+Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#speed-on-the-same-route). With path tracing it has not been measured at 4K. The latest figures are from version 12, whose path tracing did less per frame: it averaged 27.8 fps at noon and 26.1 fps on a wet night, at 72 km/h.
 
 ---
 
@@ -252,24 +307,21 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 **With path tracing**
 
-- Dark corners of small tiled rooms are 2 to 3 times too bright, most visibly behind a shower curtain by day.
-- Reflections of lamps and signs on wet, rough asphalt reach only about 0.6 to 0.7 of their right brightness.
-- A thin bright line can appear by day where a wall meets the ceiling.
-- Things in distant fog are 12 to 17 % brighter at noon and 11 to 18 % darker at dawn than without path tracing.
+- Wet roads at night are too dark and too smooth. The wide shine of headlights is mostly missing, and streaks of lamps and signals reach about 0.5 to 0.8 of their right brightness.
+- Skin looks too smooth from close by, and throats are too dark in low sun. The weave of sofas and carpets is soft.
+- Bathrooms lack some red light, on tubs and curtains for example.
+- Ground that has just come into view on a wet night can show small squares of light for a moment.
 - Switching path tracing on or off can pause the picture for up to a second.
-
-**Without path tracing**
-
-- Thin letters on distant signs can flicker, above all in rain at night.
 
 **In general**
 
+- While you drive through rain, streaks close to the camera can look like ladders or have saw-toothed edges.
 - The first session on a new installation stutters while pipelines compile (see [Install](#install)).
-- One of about 65 test starts of version 14 ended with a crash inside the graphics driver. It did not come back in 13 starts of version 15.
+- One of about 65 test starts of version 14 ended with a crash inside the graphics driver. It has not come back in the test starts of versions 15 and 16.
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
 - HDR has not been checked on an HDR display.
 
-This list is for the download, version 15. In version 16, so far only as source, the ceiling line and the flickering letters are fixed, and dark bathroom corners are no longer too bright but somewhat too dark.
+This list is for version 16. The download, version 15, also has a thin bright line between wall and ceiling by day, letters that flicker on distant signs in rain at night, and dark bathroom corners that are too bright.
 
 ---
 
