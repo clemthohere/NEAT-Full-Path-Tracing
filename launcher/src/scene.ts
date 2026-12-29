@@ -16,18 +16,16 @@
  *
  * (The coast's sky has colours of its own, laid over the theme's.)
  *
- * A backdrop moves for some seconds when it comes up and then rests: each
- * step of it has the whole window drawn again, for as long as the launcher is
- * open. Nothing moves while the game runs, while the window is hidden or behind
- * another, and when the system asks for reduced motion.
+ * Motion stops while the game runs, while the window is hidden, and when the
+ * system asks for reduced motion, so the launcher costs nothing next to play.
  * ============================================================================ */
 
-export type SceneId = 'coast' | 'rays' | 'wavefront' | 'off'
+export type SceneId = 'rays' | 'wavefront' | 'coast' | 'off'
 
 export const SCENES: { id: SceneId; label: string }[] = [
-  { id: 'coast', label: 'Coast' },
-  { id: 'rays', label: 'Rays' },
+  { id: 'rays', label: 'Optics' },
   { id: 'wavefront', label: 'Wavefront' },
+  { id: 'coast', label: 'Coast' },
   { id: 'off', label: 'Off' },
 ]
 
@@ -37,12 +35,8 @@ const W = 1600
 const H = 1000
 
 let host: HTMLElement | null = null
-let current: SceneId = 'coast'
+let current: SceneId = 'rays'
 let pointerFrame = 0
-let restTimer = 0
-let still = false
-/** So long a backdrop moves (milliseconds; shell.css has how). */
-const MOVES = 8000
 
 /** Seeded PRNG so procedural geometry stays identical on every launch. */
 function rng(seed: number): () => number {
@@ -63,104 +57,105 @@ let raysCache = ''
 function raysSvg(): string {
   if (raysCache) return raysCache
 
-  // Incident raw rays from an off-canvas sun/emitter at upper right toward a
-  // curved optical lens element, refracting cleanly into a calm focal point.
-  const srcX = 1660
-  const srcY = -80
-  const focusX = 1140
-  const focusY = 365
-  const lensCx = 1360
-  const lensCy = 260
-  const lensR = 390
+  // Corporate optical precision backdrop matching NEAT's hero banner:
+  // coordinate grid + registration crosshairs + concentric calibration rings +
+  // translucent render-pass planes + incident-to-refracted ray fan.
+  const cx = 1230
+  const cy = 248
 
-  const incident: string[] = []
-  const refracted: string[] = []
-  const causticArcs: string[] = []
-
-  const rayCount = 22
-  for (let i = 0; i < rayCount; i++) {
-    const t = i / (rayCount - 1)
-    // Sample points along the curved lens interface (upper-right arc).
-    const angle = 2.08 + t * 1.18
-    const hitX = lensCx + Math.cos(angle) * lensR
-    const hitY = lensCy + Math.sin(angle) * lensR
-    const isMajor = i % 4 === 2
-    const cls = isMajor ? 'ray-line is-major' : 'ray-line'
-
-    // Incoming raw trace segment (emitter -> lens element)
-    const inDx = hitX - srcX
-    const inDy = hitY - srcY
-    const startX = srcX + inDx * 0.12
-    const startY = srcY + inDy * 0.12
-    incident.push(`<line x1="${f1(startX)}" y1="${f1(startY)}" x2="${f1(hitX)}" y2="${f1(hitY)}" class="${cls}"/>`)
-
-    // Refracted reconstructed ray passing through focus and extending softly
-    const outDx = focusX - hitX
-    const outDy = focusY - hitY
-    const endX = hitX + outDx * 3.1
-    const endY = hitY + outDy * 3.1
-    refracted.push(
-      `<line x1="${f1(hitX)}" y1="${f1(hitY)}" x2="${f1(endX)}" y2="${f1(endY)}" class="${isMajor ? 'ray-refracted is-major' : 'ray-refracted'}"/>`,
-    )
+  const gridLines: string[] = []
+  for (let x = 80; x < W; x += 80) {
+    gridLines.push(`<line x1="${x}" y1="0" x2="${x}" y2="${H}"/>`)
+  }
+  for (let y = 80; y < H; y += 80) {
+    gridLines.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}"/>`)
   }
 
-  // Concentric calibration rings centered on the focal point
-  const ringRadii = [44, 110, 200, 320, 470, 650]
-  for (let i = 0; i < ringRadii.length; i++) {
-    const rad = ringRadii[i]
-    causticArcs.push(
-      `<circle cx="${focusX}" cy="${focusY}" r="${rad}" class="${i === 1 || i === 3 ? 'optic-ring is-major' : 'optic-ring'}"/>`,
-    )
-  }
+  const crosshairs = [
+    [720, 80], [1120, 80], [1440, 80],
+    [880, 240], [1440, 480], [720, 560],
+  ].map(([x, y]) => `<path d="M${x - 5} ${y}h10M${x} ${y - 5}v10"/>`).join('')
 
-  // Subtle calibration tick marks along the refractive lens arc
-  const ticks: string[] = []
-  for (let i = 0; i <= 36; i++) {
-    const t = i / 36
-    const a = 1.92 + t * 1.48
-    const inner = lensR - (i % 6 === 0 ? 12 : 5)
-    const outer = lensR + 4
-    const x1 = lensCx + Math.cos(a) * inner
-    const y1 = lensCy + Math.sin(a) * inner
-    const x2 = lensCx + Math.cos(a) * outer
-    const y2 = lensCy + Math.sin(a) * outer
-    ticks.push(`<line x1="${f1(x1)}" y1="${f1(y1)}" x2="${f1(x2)}" y2="${f1(y2)}" class="${i % 6 === 0 ? 'optic-tick is-major' : 'optic-tick'}"/>`)
-  }
-
-  const arcStartA = 1.9
-  const arcEndA = 3.42
-  const ax1 = lensCx + Math.cos(arcStartA) * lensR
-  const ay1 = lensCy + Math.sin(arcStartA) * lensR
-  const ax2 = lensCx + Math.cos(arcEndA) * lensR
-  const ay2 = lensCy + Math.sin(arcEndA) * lensR
+  const fanTargets: [number, number, boolean][] = [
+    [520, 92, false],
+    [460, 178, false],
+    [420, 266, true],
+    [465, 362, false],
+    [540, 468, false],
+    [640, 580, false],
+  ]
+  const fanLines = fanTargets
+    .map(([ex, ey, major]) =>
+      `<line x1="${cx}" y1="${cy}" x2="${ex}" y2="${ey}" stroke-width="${major ? '2.2' : '1.2'}" opacity="${major ? '0.9' : '0.55'}"/>`)
+    .join('')
 
   raysCache = `
-    <svg class="scene-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <svg class="scene-svg optics-hero" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
-        <radialGradient id="neat-focal-glow" cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0" class="optic-glow-core"/>
-          <stop offset="0.45" class="optic-glow-mid"/>
-          <stop offset="1" class="optic-glow-edge"/>
+        <radialGradient id="optics-glow" cx="${(cx / W).toFixed(3)}" cy="${(cy / H).toFixed(3)}" r="0.48">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
+          <stop offset="46%" stop-color="var(--accent)" stop-opacity="0.06"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
         </radialGradient>
-        <linearGradient id="neat-beam-fade" x1="1" y1="0" x2="0" y2="1">
-          <stop offset="0" class="optic-beam-in"/>
-          <stop offset="0.55" class="optic-beam-mid"/>
-          <stop offset="1" class="optic-beam-out"/>
+        <radialGradient id="optics-grid-mask" cx="0.76" cy="0.28" r="0.58">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+          <stop offset="55%" stop-color="#ffffff" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+        </radialGradient>
+        <mask id="grid-fade">
+          <rect width="${W}" height="${H}" fill="url(#optics-grid-mask)"/>
+        </mask>
+        <linearGradient id="optics-beam-in" x1="${W + 20}" y1="-10" x2="${cx}" y2="${cy}" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="var(--fg)" stop-opacity="0.7"/>
+          <stop offset="55%" stop-color="var(--fg)" stop-opacity="0.4"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.95"/>
+        </linearGradient>
+        <linearGradient id="optics-fan" x1="${cx}" y1="${cy}" x2="460" y2="300" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.52"/>
+          <stop offset="52%" stop-color="var(--accent)" stop-opacity="0.16"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="optics-cone" x1="${cx}" y1="${cy}" x2="480" y2="280" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.11"/>
+          <stop offset="58%" stop-color="var(--accent)" stop-opacity="0.025"/>
+          <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
         </linearGradient>
       </defs>
-      <g class="optic-layer optic-depth-1" style="--depth:1">
-        <circle cx="${focusX}" cy="${focusY}" r="520" fill="url(#neat-focal-glow)" class="optic-bloom"/>
-        <g class="optic-rings">${causticArcs.join('')}</g>
+
+      <rect width="${W}" height="${H}" fill="url(#optics-glow)"/>
+
+      <g class="optic-layer" style="--depth:0.8" mask="url(#grid-fade)">
+        <g stroke="var(--fg)" stroke-opacity="0.055" stroke-width="1">${gridLines.join('')}</g>
+        <g stroke="var(--fg)" stroke-opacity="0.22" stroke-width="1">${crosshairs}</g>
       </g>
-      <g class="optic-layer optic-depth-2" style="--depth:2">
-        <g class="optic-incident">${incident.join('')}</g>
-        <g class="optic-refracted" stroke="url(#neat-beam-fade)">${refracted.join('')}</g>
+
+      <g class="optic-layer" style="--depth:1.6">
+        <polygon points="${cx},${cy} 440,68 580,590" fill="url(#optics-cone)"/>
+        <circle cx="${cx}" cy="${cy}" r="360" fill="none" stroke="var(--fg)" stroke-opacity="0.07" stroke-width="1" stroke-dasharray="4 9"/>
+        <circle cx="${cx}" cy="${cy}" r="260" fill="none" stroke="var(--fg)" stroke-opacity="0.085" stroke-width="1"/>
+        <circle cx="${cx}" cy="${cy}" r="172" fill="none" stroke="var(--accent)" stroke-opacity="0.26" stroke-width="1.3"/>
+        <circle cx="${cx}" cy="${cy}" r="94" fill="none" stroke="var(--accent)" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="3 6"/>
+        <path d="M ${cx} ${cy - 172} A 172 172 0 0 1 ${cx + 172} ${cy}" fill="none" stroke="var(--accent)" stroke-opacity="0.72" stroke-width="2" stroke-linecap="round"/>
       </g>
-      <g class="optic-layer optic-depth-3" style="--depth:3">
-        <path d="M${f1(ax1)},${f1(ay1)} A${lensR},${lensR} 0 0,1 ${f1(ax2)},${f1(ay2)}" class="optic-lens-arc"/>
-        <g class="optic-ticks">${ticks.join('')}</g>
-        <circle cx="${focusX}" cy="${focusY}" r="3.5" class="optic-focus-core"/>
-        <circle cx="${focusX}" cy="${focusY}" r="12" class="optic-focus-halo"/>
+
+      <g class="optic-layer" style="--depth:2.4" transform="translate(${cx} ${cy})">
+        <polygon points="-46,-132 96,-92 96,92 -46,132" fill="var(--fg)" fill-opacity="0.025" stroke="var(--fg)" stroke-opacity="0.16" stroke-width="1.1" transform="translate(36, 0)"/>
+        <polygon points="-64,-104 56,-68 56,68 -64,104" fill="var(--accent)" fill-opacity="0.03" stroke="var(--accent)" stroke-opacity="0.26" stroke-width="1.1" transform="translate(-14, 0)"/>
+      </g>
+
+      <g class="optic-layer" style="--depth:3.2">
+        <line x1="${W + 20}" y1="-10" x2="${cx}" y2="${cy}" stroke="var(--fg)" stroke-opacity="0.09" stroke-width="12"/>
+        <line x1="${W + 20}" y1="-10" x2="${cx}" y2="${cy}" stroke="url(#optics-beam-in)" stroke-width="2.2"/>
+        <line x1="${W + 20}" y1="42" x2="${cx + 58}" y2="${cy - 18}" stroke="var(--fg)" stroke-opacity="0.14" stroke-width="1" stroke-dasharray="4 7"/>
+        <g stroke="url(#optics-fan)">${fanLines}</g>
+      </g>
+
+      <g class="optic-layer" style="--depth:3.8">
+        <circle cx="${cx}" cy="${cy}" r="16" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.6"/>
+        <circle cx="${cx}" cy="${cy}" r="6" fill="var(--accent)" class="optic-focus-core"/>
+        <circle cx="${cx}" cy="${cy}" r="2.2" fill="var(--fg)"/>
+        <circle cx="${cx - 172}" cy="${cy + 4}" r="3.8" fill="var(--bg)" stroke="var(--accent)" stroke-opacity="0.75" stroke-width="1.3"/>
+        <circle cx="${cx + 150}" cy="${cy - 101}" r="3.8" fill="var(--bg)" stroke="var(--fg)" stroke-opacity="0.6" stroke-width="1.3"/>
       </g>
     </svg>`
   return raysCache
@@ -183,7 +178,7 @@ function wavefrontSvg(): string {
     if (dist < -40) continue
     const edgeFade = Math.max(0.08, Math.min(0.65, dist / 420))
     const rad = r() < 0.14 ? 1.7 : 0.9 + r() * 0.6
-    dots.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(rad)}" fill-opacity="${edgeFade.toFixed(2)}"/>`)
+    dots.push(`<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(rad)}" opacity="${edgeFade.toFixed(2)}"/>`)
   }
 
   // Smooth reconstructed curves on the right side
@@ -267,7 +262,7 @@ export function coastSvg(hour: number): string {
 
   const stars = Array.from({ length: 110 }, () => {
     const [x, y, size] = [r() * W, r() * (SEA - 60), 0.5 + r() * 0.9]
-    return `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(size)}" fill-opacity="${(0.25 + r() * 0.7).toFixed(2)}"/>`
+    return `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(size)}" opacity="${(0.25 + r() * 0.7).toFixed(2)}"/>`
   }).join('')
 
   // Two rows of houses, the far one paler, with windows in the near one.
@@ -289,7 +284,7 @@ export function coastSvg(hour: number): string {
   const houses = near.map(({ x, w, top }) => {
     for (let y = top + 6; y < SEA - 7; y += 6.5) {
       for (let at = x + 4; at < x + w - 5; at += 5.5) {
-        if (r() < 0.34) windows.push(`<rect x="${f1(at)}" y="${f1(y)}" width="2.4" height="3" fill-opacity="${(0.35 + r() * 0.65).toFixed(2)}"/>`)
+        if (r() < 0.34) windows.push(`<rect x="${f1(at)}" y="${f1(y)}" width="2.4" height="3" opacity="${(0.35 + r() * 0.65).toFixed(2)}"/>`)
       }
     }
     const mast = r() < 0.18 ? `<path d="M${f1(x + w / 2)},${f1(top)}v${f1(-9 - r() * 15)}" class="coast-mast"/>` : ''
@@ -301,11 +296,11 @@ export function coastSvg(hour: number): string {
     const down = (i / 46) ** 1.5
     const y = SEA + 5 + down * 420
     const w = (12 + down * 150) * (0.4 + r())
-    return `<path d="M${f1(sunX - w / 2 + (r() - 0.5) * (18 + down * 130))},${f1(y)}h${f1(w)}" opacity="${((1 - down) * (0.35 + r() * 0.5)).toFixed(2)}" style="animation-delay:${f1(r() * 1.9)}s"/>`
+    return `<path d="M${f1(sunX - w / 2 + (r() - 0.5) * (18 + down * 130))},${f1(y)}h${f1(w)}" opacity="${((1 - down) * (0.35 + r() * 0.5)).toFixed(2)}" style="animation-delay:${f1(-r() * 6)}s"/>`
   }).join('')
   const waves = Array.from({ length: 60 }, () => {
     const down = r()
-    return `<path d="M${f1(r() * W)},${f1(SEA + 8 + down * down * 640)}h${f1(20 + down * 130)}" stroke-opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`
+    return `<path d="M${f1(r() * W)},${f1(SEA + 8 + down * down * 640)}h${f1(20 + down * 130)}" opacity="${(0.08 + r() * 0.22).toFixed(2)}"/>`
   }).join('')
 
   // Palms in front, each leaf a curve from the crown.
@@ -366,9 +361,9 @@ export function readScene(): SceneId {
     if (value && SCENES.some(s => s.id === value)) return value as SceneId
     const legacy = localStorage.getItem(LEGACY_SCENE_KEY)
     if (legacy === 'off') return 'off'
-    return 'coast'
+    return 'rays'
   } catch {
-    return 'coast'
+    return 'rays'
   }
 }
 
@@ -380,7 +375,6 @@ export function setScene(id: SceneId): void {
   }
   current = id
   draw()
-  if (!still) stir()
 }
 
 function draw(): void {
@@ -391,7 +385,7 @@ function draw(): void {
 
 /** Shifts optical layers subtly with the pointer, at most once a frame. */
 function onPointer(event: PointerEvent): void {
-  if (!host || pointerFrame || !host.classList.contains('is-moving')) return
+  if (!host || pointerFrame || host.classList.contains('is-still')) return
   const x = event.clientX / window.innerWidth - 0.5
   const y = event.clientY / window.innerHeight - 0.5
   pointerFrame = requestAnimationFrame(() => {
@@ -401,30 +395,14 @@ function onPointer(event: PointerEvent): void {
   })
 }
 
-function rest(): void {
-  window.clearTimeout(restTimer)
-  host?.classList.remove('is-moving')
-}
-
-/** It moves, for a while. */
-function stir(): void {
-  window.clearTimeout(restTimer)
-  host?.classList.add('is-moving')
-  restTimer = window.setTimeout(rest, MOVES)
-}
-
 export function mountScene(target: HTMLElement): void {
   host = target
   current = readScene()
   draw()
-  stir()
   window.addEventListener('pointermove', onPointer, { passive: true })
   // (Behind another window, the game's too where it was started without the launcher, nobody sees it move.)
   for (const [event, away] of [['blur', true], ['focus', false]] as const) {
-    window.addEventListener(event, () => {
-      document.documentElement.classList.toggle('is-away', away)
-      if (!away && !still) stir()
-    })
+    window.addEventListener(event, () => document.documentElement.classList.toggle('is-away', away))
   }
   document.addEventListener('visibilitychange', () => {
     host?.classList.toggle('is-hidden', document.hidden)
@@ -432,14 +410,11 @@ export function mountScene(target: HTMLElement): void {
   })
   // The sun moves on.
   window.setInterval(() => {
-    if (current === 'coast' && !document.hidden && !still) draw()
+    if (current === 'coast' && !document.hidden && !host?.classList.contains('is-still')) draw()
   }, 5 * 60_000)
 }
 
 /** Stops every animation (the game is running, or the scene sits behind a page). */
-export function setSceneStill(now: boolean): void {
-  if (now === still) return
-  still = now
-  if (still) rest()
-  else stir()
+export function setSceneStill(still: boolean): void {
+  host?.classList.toggle('is-still', still)
 }

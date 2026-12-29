@@ -853,26 +853,26 @@ function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
       return ready && boot.nativeMissing
-        ? "NEAT's native program is missing here: Play starts the older compatibility layer. PC Setup says how to get it back."
+        ? 'Native renderer files are missing — Play will fall back to the legacy layer. Open PC Setup to restore them.'
         : ready
-        ? 'The Xbox Series X version as a native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
-        : 'Two steps: point NEAT at the game and at neat.exe. Everything else is set up for you.'
+        ? 'Photorealistic Path Tracing · Global Illumination, Ambient Occlusion & RT Reflections on Native Direct3D 12'
+        : 'Point NEAT to your game folder and executable — everything else is configured automatically.'
     case 'Setup':
-      return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
+      return 'Verifies NVIDIA RTX, Direct3D 12, Resizable BAR, and system settings for optimal performance.'
     case 'Settings':
-      return 'Changes save by themselves and apply the next time the game starts. In the game, F10 has those that change live.'
+      return 'Changes auto-save for your next launch. Press F10 in-game for live Path Tracing and visual tuning.'
     case 'Runtimes': {
       const verified = packages.filter(p => p.status === 'Verified').length
       return runtimesChecked
         ? `${verified} / ${packages.length} verified · SHA-256`
-        : 'Signed runtimes from their makers'
+        : 'Official vendor runtimes (Direct3D 12, DLSS, Streamline, XeSS)'
     }
     case 'Journal':
-      return "How your sessions ran, from the game's own log, and what a changed setting brought."
+      return 'Session frame rate, 1% lows, VRAM usage, and before/after impact of setting changes.'
     case 'Trophies':
-      return 'All of the game\'s, and how far you are with each.'
+      return 'Track all 54 game trophies, unlock progress, and in-game notification alerts.'
     case 'Mods':
-      return 'What others made for the game: add, order, turn on and off.'
+      return 'Install, reorder, and toggle game mods — changes apply on your next launch.'
     case 'Console':
       return `${logLines.length.toLocaleString()} lines captured`
   }
@@ -1423,39 +1423,34 @@ function renderQuickGraphicsInner(): string {
 
   return `
     <div class="quick-grid">
-      ${row(
-        onlyConsole.label,
-        'NEAT always runs the game as Xbox Series X.',
-        onlyConsoleHtml(),
-      )}
-      ${row('Resolution', 'Size of the finished picture. More than your screen has is slower.', renderResolutionSelectHtml('quick-resolution'))}
+      ${row('Resolution', 'Output resolution — higher than native increases GPU load.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
         'Upscaler',
-        'Draws at a lower resolution and upscales the picture.',
+        'DLSS Super Resolution internal render scale.',
         renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
       ${row(
-        'Ray Reconstruction',
-        rrDim.disabled && rrDim.offHint ? rrDim.offHint : 'DLSS AI denoiser for ray-traced shadows and reflections.',
-        renderSegmentedHtml('setting', 'ray_reconstruction', rr, segmentedTitleControls.ray_reconstruction, rrDim.disabled),
-      )}
-      ${row(
-        'Path tracing',
-        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Real rays for all light, for a quarter to a third more time a frame.',
+        'Path Tracing',
+        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Multi-bounce GI, Ambient Occlusion, reflections & per-light shadows.',
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
-        'Frame generation',
+        'DLSS Ray Reconstruction',
+        rrDim.disabled && rrDim.offHint ? rrDim.offHint : 'Neural denoiser for path tracing, shadows, and reflections.',
+        renderSegmentedHtml('setting', 'ray_reconstruction', rr, segmentedTitleControls.ray_reconstruction, rrDim.disabled),
+      )}
+      ${row(
+        'Frame Generation',
         !fgOff && gen === 'xess' && !isIntelGpu()
-          ? 'Intel XeSS runs at 2× on NVIDIA GPUs.'
-          : 'Inserts generated frames between rendered ones.',
+          ? 'Intel XeSS Frame Generation runs at 2× on NVIDIA RTX GPUs.'
+          : 'Optional DLSS / XeSS generated frames for smoother motion.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
       ${row(
-        'FPS cap',
-        'Highest frame rate the game runs at.',
+        'Frame Rate Cap',
+        'Maximum rendered FPS cap (generated frames stack on top).',
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
     </div>
@@ -1595,7 +1590,10 @@ function renderPlay(): string {
       <div id="last-session">${renderLastSession(sessions.at(-1), journalHost())}</div>
       <section class="loadout glass" aria-label="Launch settings">
         <div class="loadout-head">
-          <h2 class="section-title">Launch settings</h2>
+          <div class="loadout-title-wrap">
+            <h2 class="section-title">Launch settings</h2>
+            <span class="platform-chip"><span class="dot ok"></span>Xbox Series X · Native D3D12</span>
+          </div>
           <div class="loadout-links">
             <button type="button" class="link-btn quiet" data-jump-settings="quality">
               <span>Graphics quality</span>
@@ -5359,11 +5357,8 @@ function wireEvents(): void {
     void trophiesPage.refresh()
   })
 
-  let turn = 0
   window.setInterval(() => {
-    // (Behind another window every ten seconds will do, and it reads at once when it comes to the front.)
-    turn = (turn + 1) % 4
-    if (document.hidden || (turn && !document.hasFocus())) return
+    if (document.hidden) return
     if (tab === 'Settings' || tab === 'Play') void refreshSettings()
     if (tab === 'Settings' && settingsTab === 'keybinds') void refreshBindings()
     void trophiesPage.refresh()
@@ -5483,13 +5478,15 @@ function mountShell(): void {
 
       <header class="appbar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region aria-label="NEAT">
-          <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <path d="M14 3.25A10.75 10.75 0 1 0 24.75 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.88"/>
-            <path d="M24.2 3.8L14 14" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/>
-            <path d="M19.4 3.4L14 14" stroke="var(--accent)" stroke-width="1.15" stroke-linecap="round" opacity="0.52"/>
-            <path d="M24.6 8.6L14 14" stroke="var(--accent)" stroke-width="1.15" stroke-linecap="round" opacity="0.52"/>
-            <circle cx="14" cy="14" r="2.75" fill="var(--accent)"/>
-          </svg>
+          <span class="brand-squircle" aria-hidden="true">
+            <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <path d="M14 3.25A10.75 10.75 0 1 0 24.75 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+              <path d="M24.2 3.8L14 14" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round"/>
+              <path d="M19.4 3.4L14 14" stroke="var(--accent)" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/>
+              <path d="M24.6 8.6L14 14" stroke="var(--accent)" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/>
+              <circle cx="14" cy="14" r="2.8" fill="var(--accent)"/>
+            </svg>
+          </span>
           <span class="brand-name" data-tauri-drag-region>NEAT</span>
         </div>
         <nav class="rail-nav appnav" role="tablist" aria-orientation="horizontal" aria-label="Primary views">

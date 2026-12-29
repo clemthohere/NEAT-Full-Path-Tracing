@@ -51,8 +51,7 @@
   --well: color-mix(in srgb, var(--bg) 55%, transparent);
   --line: color-mix(in srgb, var(--fg) 8%, transparent);
   --line-hi: color-mix(in srgb, var(--fg) 14%, transparent);
-  /* (Nearly solid instead of blurred: blurring what is behind has the card draw every panel anew with each picture, and keep it twice.) */
-  --glass: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  --glass: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
   --glass-line: var(--line);
   --float-shadow: 0 24px 48px -28px rgba(0, 0, 0, 0.6);
   --accent-hi: color-mix(in oklab, var(--accent) 88%, var(--bg));
@@ -108,6 +107,7 @@ select:disabled {
   border: 1px solid var(--glass-line);
   border-radius: var(--r-lg);
   box-shadow: var(--float-shadow);
+  backdrop-filter: blur(24px) saturate(1.15);
 }
 
 /* ---------------------------------------------------------------------------
@@ -142,8 +142,7 @@ select:disabled {
 }
 
 .scene {
-  /* (Not hidden: that makes it a scroller, which keeps a picture of its own, and so does all that lies above it.) */
-  overflow: clip;
+  overflow: hidden;
   transition: opacity 0.6s var(--ease);
 }
 
@@ -195,12 +194,13 @@ select:disabled {
 .optic-beam-out { stop-color: var(--fg); stop-opacity: 0; }
 
 .optic-layer {
-  /* (Not translate3d: with that each layer keeps a picture as large as the window.) */
-  transform: translate(calc(var(--px, 0) * var(--depth) * -6px), calc(var(--py, 0) * var(--depth) * -3px));
+  transform: translate3d(calc(var(--px, 0) * var(--depth) * -6px), calc(var(--py, 0) * var(--depth) * -3px), 0);
   transition: transform 1.2s var(--ease);
 }
 
-.optic-bloom { opacity: 0.5; }
+.optic-bloom {
+  animation: neat-pulse 11s ease-in-out infinite alternate;
+}
 
 .optic-rings circle {
   fill: none;
@@ -267,6 +267,7 @@ select:disabled {
   stroke: var(--accent);
   stroke-width: 1;
   opacity: 0.42;
+  animation: neat-pulse 7s ease-in-out infinite alternate;
 }
 
 /* wavefront scene: stochastic samples resolving into optical contours */
@@ -296,28 +297,24 @@ select:disabled {
 .contour-set {
   transform-box: fill-box;
   transform-origin: center;
+  animation: scene-turn 240s linear infinite;
 }
 
-/* Each moves once and ends where it stands without: then it is no layer of its own any more, and nothing is drawn again. */
-.scene.is-moving .optic-bloom { animation: neat-pulse 8s ease-in-out; }
-.scene.is-moving .optic-focus-halo { animation: neat-pulse 4s ease-in-out 2; }
-.scene.is-moving .contour-set { animation: scene-turn 8s ease-in-out; }
-.scene.is-moving .contour-1 { animation-direction: reverse; }
-.scene.is-moving .coast-glints path { animation: coast-glint 3s ease-in-out 2; }
-.scene.is-moving .coast-palm { animation: coast-sway 8s ease-in-out; }
-.scene.is-moving .coast-palm:nth-child(2) { animation-duration: 7s; }
+.contour-1 { animation-direction: reverse; animation-duration: 300s; }
 
+.scene.is-still *,
 .scene.is-hidden *,
 .is-away .scene * {
   animation-play-state: paused !important;
 }
 
 @keyframes neat-pulse {
-  50% { opacity: 0.78; }
+  from { opacity: 0.34; }
+  to { opacity: 0.78; }
 }
 
 @keyframes scene-turn {
-  50% { transform: rotate(5deg); }
+  to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -590,8 +587,9 @@ select:disabled {
   align-items: center;
   gap: 14px;
   padding: 0 calc(var(--page-inset) - 10px) 0 var(--page-inset);
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
   border-top: 1px solid var(--line);
+  backdrop-filter: blur(16px);
 }
 
 .foot-status {
@@ -816,6 +814,7 @@ select:disabled {
   background: var(--glass);
   color: var(--fg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent);
+  backdrop-filter: blur(24px);
 }
 
 .hero-play.is-running:hover:not(:disabled) {
@@ -1102,6 +1101,7 @@ select:disabled {
   border-radius: var(--r);
   background: var(--glass);
   box-shadow: inset 2px 0 0 var(--accent);
+  backdrop-filter: blur(16px);
 }
 
 .notice {
@@ -1252,6 +1252,7 @@ select:disabled {
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
   box-shadow: none;
+  backdrop-filter: blur(20px);
 }
 
 /* the launch settings */
@@ -2042,6 +2043,7 @@ select:disabled {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--glass);
+  backdrop-filter: blur(16px);
 }
 
 .readiness-pill,
@@ -2368,15 +2370,19 @@ select:disabled {
 .coast-windows { fill: #ffd694; opacity: calc(0.12 + var(--dark) * 0.85); }
 .coast-waves { stroke: color-mix(in oklab, var(--low) 60%, #ffffff); stroke-width: 1.4; stroke-linecap: round; }
 .coast-glints { stroke: color-mix(in oklab, var(--low) 45%, #fff4dc); stroke-width: 2.2; stroke-linecap: round; }
+.coast-glints path { animation: coast-glint 6s ease-in-out infinite alternate; }
 .coast-front { fill: #07080f; }
+.coast-palm { animation: coast-sway 9s ease-in-out infinite alternate; }
+.coast-palm:nth-child(2) { animation-duration: 11s; }
 
 @keyframes coast-glint {
-  50% { transform: translateX(9px); stroke-opacity: 0.45; }
+  from { transform: translateX(-5px); }
+  to { transform: translateX(7px); stroke-opacity: 0.45; }
 }
 
 @keyframes coast-sway {
-  30% { transform: rotate(-0.6deg); }
-  70% { transform: rotate(0.8deg); }
+  from { transform: rotate(-0.5deg); }
+  to { transform: rotate(0.8deg); }
 }
 
 :root[data-theme="paper"] .coast,
@@ -2797,3 +2803,370 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 @media (max-width: 900px) {
   .coast-palm:not(:last-child) { display: none; }
 }
+
+/* ============================================================================
+ * Visual Polish Layer — Corporate Optical Precision (Linear × Vercel × RTX)
+ * Inherits strictly from the 14 theme tokens so dark and light themes alike
+ * stay crisp, legible, and free of overflow at 1040×700 and down to 820px.
+ * ============================================================================ */
+
+:root {
+  --r: 7px;
+  --r-in: 5px;
+  --r-lg: 11px;
+  --radius-md: 10px;
+}
+
+/* 1. Top App Bar — fix 8-tab overflow so window controls (— □ ×) never clip */
+.appbar {
+  gap: 14px;
+  padding-left: 16px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.appbar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 140px;
+  right: 80px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 48%, transparent) 52%,
+    color-mix(in srgb, var(--fg) 24%, transparent) 82%,
+    transparent 100%
+  );
+}
+
+.brand {
+  flex: none;
+  gap: 9px;
+}
+
+.brand-squircle {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--fg) 10%, var(--bg-elevated)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.brand-squircle .brand-mark {
+  width: 17px;
+  height: 17px;
+}
+
+.brand-name {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.appnav {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+
+.appnav .nav-item {
+  height: 30px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+
+.appnav .nav-item[aria-selected="true"]::before {
+  left: 9px;
+  right: 9px;
+  bottom: calc((var(--appbar-height) - 30px) / -2);
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.appbar-end {
+  flex: none;
+  gap: 4px;
+}
+
+.rail-update-btn {
+  height: 26px;
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  border: 1px solid transparent;
+  transition: background 0.14s var(--ease), border-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+
+.rail-update-btn:hover:not(:disabled) {
+  border-color: var(--line);
+}
+
+.rail-update-ver {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.win-controls {
+  flex: none;
+}
+
+.win-btn {
+  width: 40px;
+}
+
+/* 2. Elevated Glass Surfaces & Cards across all views */
+.home .glass,
+.card,
+.runtimes-header-bar,
+.journal-card {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg-elevated) 90%, transparent)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 100%
+  );
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 6.5%, transparent),
+    0 12px 32px -22px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(18px);
+}
+
+/* 3. Home Hero, Play CTA & Platform Chip */
+.overview {
+  padding-top: 2px;
+}
+
+.hero-title {
+  letter-spacing: -0.032em;
+}
+
+.hero-meta {
+  max-width: 60ch;
+  color: var(--fg-muted);
+}
+
+.hero-play {
+  height: 54px;
+  border-radius: 9px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--accent) 94%, #ffffff) 0%,
+    var(--accent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 34%, transparent),
+    0 10px 26px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: transform 0.15s var(--ease), filter 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+.hero-play:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 42%, transparent),
+    0 14px 32px -10px color-mix(in srgb, var(--accent) 68%, transparent);
+}
+
+.hero-play:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.96);
+}
+
+.hero-prep-actions .btn {
+  border-radius: 7px;
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 6%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.hero-prep-actions .btn:hover:not(:disabled) {
+  border-color: var(--line-hi);
+  background: color-mix(in srgb, var(--surface-hover) 90%, transparent);
+}
+
+.loadout {
+  padding: 16px 22px 20px;
+}
+
+.loadout-head {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+}
+
+.loadout-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.loadout #quick-graphics-body {
+  gap: 16px 28px;
+}
+
+/* 4. Last Session Sparkline Strip */
+.last-session {
+  padding: 12px 18px;
+  border-radius: var(--r-lg);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 5%, var(--bg-elevated)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 45%
+  );
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 6%, transparent);
+  transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.last-session:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+
+/* 5. Segmented Controls, Active Path Tracing Accent & Frame Gen Spacing */
+.segmented {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 68%, var(--surface));
+  border: 1px solid var(--line);
+}
+
+.seg-btn {
+  border-radius: 5.5px;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+
+.seg-btn[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--fg);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 10%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.seg-btn[data-seg-key="path_tracing"][aria-pressed="true"]:not([data-seg-value="off"]) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.loadout .quick-pair {
+  gap: 6px;
+}
+
+.loadout .seg-btn[data-seg-key="frame_generation"] {
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.loadout .seg-btn[data-seg-key="frame_generator"] {
+  padding-inline: 8px;
+  font-size: 12px;
+}
+
+/* 6. Primary Buttons (Topbar Play, Add Files, Apply) */
+.btn.primary {
+  border-radius: 7px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--accent) 94%, #ffffff) 0%,
+    var(--accent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 30%, transparent),
+    0 6px 18px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+/* 7. Journal KPI Cards & Gradient FPS Curve */
+.journal-tiles {
+  gap: 10px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+
+.journal-tile {
+  padding: 13px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 52%, var(--bg-elevated));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.journal-tile:first-child .journal-tile-value {
+  color: var(--accent);
+}
+
+.journal-tile-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-fill {
+  fill: url(#journal-curve-grad);
+  opacity: 1;
+}
+
+.curve-line {
+  stroke-width: 2.2;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+
+.journal-chip {
+  border-radius: 999px;
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+/* 8. Footer Status Bar */
+.status-footer,
+.statusbar {
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(16px);
+}
+
+@media (max-width: 940px) {
+  .appbar { gap: 8px; padding-left: 12px; }
+  .appnav .nav-item { padding: 0 7px; font-size: 12px; }
+  .rail-update-label { display: none; }
+}
+

@@ -342,14 +342,14 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'trophyNotice',
-    label: 'Trophy notices',
-    description: 'Says at the top of the picture when you get a trophy. They are kept either way.',
+    label: 'Trophy notifications',
+    description: 'Display an in-game toast banner when you unlock a trophy. Progress is tracked either way.',
     control: 'toggle',
   },
   {
     key: 'trophySound',
-    label: 'Trophy sound',
-    description: 'How loud the chime of a notice is.',
+    label: 'Unlock chime',
+    description: 'Volume and sound profile for trophy unlock notifications.',
     control: 'select',
     choices: [
       ['off', 'Off'],
@@ -599,7 +599,7 @@ export const sections: FieldSection[] = [
   {
     tab: 'graphics',
     title: 'Post-Processing & Screen Effects',
-    words: 'Post processing screen effects blur yellow tint color',
+    words: 'Post processing screen effects blur',
     keys: [
       'motion_blur',
       'motion_blur_limit',
@@ -609,7 +609,6 @@ export const sections: FieldSection[] = [
       'aim_vignette',
       'dark_edges',
       'heat_haze',
-      'yellow_filter',
     ],
   },
   {
@@ -712,13 +711,13 @@ export const hiddenSettings: string[] = [
 export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Borderless fills the whole monitor with Direct Flip and instant Alt+Tab (default). Windowed uses a standard movable frame. Alt+Enter toggles anytime.',
   hdr: 'HDR10 output (BT.2020 PQ). Needs an HDR display; without one the picture stays as it is.',
-  path_tracing: 'All light, shadows and reflections follow real rays: the best picture there is, for a quarter to a third more time a frame. Needs DLSS, and turns Ray Reconstruction on.',
+  path_tracing: 'Photorealistic multi-bounce Path Tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Requires DLSS and enables Ray Reconstruction automatically.',
   hdr_tonemap: 'How bright scenes are fitted to your HDR display. Game keeps the picture as its makers graded it; the others reach further into the display\'s range.',
   hdr_peak_nits: 'The brightest your display can show. Display takes what Windows reports, so run Windows HDR Calibration once.',
   hdr_game_nits: 'How bright white is in the scene, in nits (203 is the reference).',
   hdr_paper_white: 'HUD, menu, and overlay brightness in HDR (80–500 nits).',
-  resolution: 'Size of the finished picture. More than your screen has is smoother, but slower.',
-  frame_rate: 'The most frames the game itself draws in a second. Generated frames come on top.',
+  resolution: 'Output display resolution. Rendering above native screen resolution increases GPU load.',
+  frame_rate: 'Maximum rendered FPS cap. Frame Generation multiplies on top of this limit.',
   upscaler: 'Render at a lower internal resolution and reconstruct cleanly with NVIDIA DLSS.',
   upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (needs the most VRAM).',
   ray_reconstruction: "NVIDIA's AI denoiser for ray-traced light, shadows and reflections. Needs nvngx_dlssd.dll from Runtimes.",
@@ -737,7 +736,6 @@ export const friendlyDescriptions: Record<string, string> = {
   aim_vignette: 'Darkens the edges while you aim or move fast (game build 1.0.2.1).',
   dark_edges: 'Darkens the top, the bottom and the sides of the picture.',
   heat_haze: 'Air shimmers over hot ground.',
-  yellow_filter: "How much of the game's warm yellow-green tint stays. 100% is the game's own look, 0% takes it all away.",
   taa: "The game's own edge smoothing. An upscaler takes its place.",
   first_person: "Shows the game through the character's eyes, on foot and while driving. F7 changes it anytime (game build 1.0.2.1).",
   first_person_fov: 'How wide the first-person view is. Zooming in still works.',
