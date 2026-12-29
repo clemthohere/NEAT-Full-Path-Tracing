@@ -204,7 +204,6 @@ float3 skySeen(float3 d)
 void skyFine(uint3 id : SV_DispatchThreadID)
 {
     float3 d = octDecode((float2(id.xy) + 0.5) / float(FINE_N));
-    if (d.z < -0.05) return;
     d = normalize(float3(d.xy, max(d.z, 0.004)));
     world.Store2(OFF_FINE + (id.y * FINE_N + id.x) * 8u, packHalf4(skySeen(d), 0.0));
 }

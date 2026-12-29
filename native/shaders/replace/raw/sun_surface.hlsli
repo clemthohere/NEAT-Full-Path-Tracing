@@ -208,6 +208,12 @@ SunView sun_view(uint pass, uint title, bool leaf_mode)
     uint clouds_shift = sun_shift(clouds_raw);
     v.cloud_base = asfloat(sun_load_fast(clouds_slot, clouds_shift, 584u));
     v.cloud_edge = asfloat(sun_load_fast(clouds_slot, clouds_shift, 580u));
+    float overcast_max = 0.07f * smoothstep(0.85f, 0.0f, v.cloud_edge);
+    if (v.cosine.y < (v.cosine.x - 1.0e-5f))
+    {
+        overcast_max = max(overcast_max, 0.07f * smoothstep(0.85f, 0.0f, saturate(v.cloud_base)));
+    }
+    v.max_disc = max(v.max_disc, overcast_max + 1.0e-4f);
 
     uint counts_raw = sun_slot_u(pass, 64u);
     uint count_at = (asuint(sun_block4(sun_block_u(pass, 448u), 0u).x) & 31u) << 3u;
@@ -405,11 +411,13 @@ bool sun_surface_fast(SunView v, uint2 pixel, float depth, uint flags, bool laye
     movable = ((stencil & 3u) == 1u) || ((stencil & 7u) == 2u) || ((stencil & 64u) != 0u) || skin;
     indoors = (stencil & 8u) != 0u;
 
+    bool sample_clouds = ((flags & 8u) != 0u) || (v.cloud_edge < 0.99f) || (v.cosine.y < (v.cosine.x - 1.0e-5f));
 #if SUN_AWAY_ALONE
-    // Strictly back-facing opaque pixels have N.L < -max_disc across the entire sun disc and back == 0:
+    // Strictly back-facing opaque pixels have N.L < -reject_disc across the entire sun disc and back == 0:
     // lighting multiplies by max(N.L, 0) = 0, so skip all remaining G-buffer loads and ray setup.
     // `movable` is read above so back-facing moving character contours still trigger 8 spp on edge tiles.
-    if (!layer && !has_thin_back && (kind != 29u) && (dot(normal, v.sun.to_sun) < -v.max_disc))
+    float reject_disc = sample_clouds ? max(v.max_disc, 0.07f + 1.0e-4f) : v.max_disc;
+    if (!layer && !has_thin_back && (kind != 29u) && (dot(normal, v.sun.to_sun) < -reject_disc))
     {
         return true;
     }
@@ -434,13 +442,20 @@ bool sun_surface_fast(SunView v, uint2 pixel, float depth, uint flags, bool laye
     }
 
     // The sun's size: smaller or larger under clouds, and another one for what moves.
-    float cover = ((flags & 8u) != 0u) ? sun_cover(v, pos) : 1.0f;
+    // Interpolate in sin (angular radius) rather than cos so cloud cover scales penumbra width linearly.
+    float cover = sample_clouds ? saturate(sun_cover(v, pos)) : 1.0f;
     Texture2D<float4> moves_tex = ResourceDescriptorHeap[v.moves_slot];
     float moves = max(((stencil & 8u) != 0u) ? 1.0f : 0.0f, moves_tex.Load(int3(pixel, 0)).x);
-    float cosine = layer ? 1.0f : (cover * (v.cosine.x - v.cosine.y) + v.cosine.y);
+    float overcast = 0.07f * smoothstep(0.85f, 0.0f, cover);
+    float sin_clear = sqrt(max(0.0f, 1.0f - v.cosine.x * v.cosine.x));
+    float sin_cloudy = sqrt(max(0.0f, 1.0f - v.cosine.y * v.cosine.y));
+    float disc = layer ? 0.0f : max(lerp(sin_cloudy, sin_clear, cover), overcast);
     if (0.0f < moves)
     {
-        cosine = moves * ((cover * (v.moving.x - v.moving.y) + v.moving.y) - cosine) + cosine;
+        float mov_clear = sqrt(max(0.0f, 1.0f - v.moving.x * v.moving.x));
+        float mov_cloudy = sqrt(max(0.0f, 1.0f - v.moving.y * v.moving.y));
+        float mov_disc = max(lerp(mov_cloudy, mov_clear, cover), overcast);
+        disc = lerp(disc, mov_disc, moves);
     }
 
     // What lets light through from behind, by the kind of material.
@@ -523,7 +538,7 @@ bool sun_surface_fast(SunView v, uint2 pixel, float depth, uint flags, bool laye
     s.tmin = max(0.001000000047497451305389404296875f, (start + start) + bias);
     float away_f = clamp(0.01666666753590106964111328125f * (distance - 140.0f), 0.0f, 1.0f);
     s.far_step = (away_f * (away_f * (3.0f - 2.0f * away_f))) * (-5.0f) + 8.5f;
-    s.disc = sqrt(max(0.0f, 1.0f - cosine * cosine));
+    s.disc = disc;
 
     // The far query looks at one side of the triangles, and with the distance at the opaque ones alone.
     uint sides = (0.0f < moves) ? 16u : 32u;
