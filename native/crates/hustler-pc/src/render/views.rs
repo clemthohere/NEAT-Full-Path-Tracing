@@ -2043,6 +2043,13 @@ impl Shows for Views {
             self.waits[slot as usize].fetch_or(COMING | WORTH | WRITTEN, Release);
         }
     }
+
+    fn gave_up(&self, slot: u32, turn: u32, now: &dyn Fn() -> bool) {
+        let _making = self.places.making(slot);
+        if self.there(slot, turn) && now() {
+            self.waits[slot as usize].fetch_and(!(COMING | WORTH), Release);
+        }
+    }
 }
 
 /// What the engine does with its textures is told to the books of ours.
@@ -2991,5 +2998,49 @@ mod tests {
         v.structures_frame(|_| false);
         assert!(v.structures.lock().unwrap().pending_null.is_empty());
         assert_eq!(v.va(p2), 0x3000, "re-bound slot must not be overwritten by stale deferred null");
+    }
+
+    #[test]
+    fn failed_first_file_job_clears_coming_without_emptying_and_zero_read_is_noop() {
+        use crate::render::files::Landing;
+        use crate::render::files_tiles::{self as tiles, tests as painted};
+        use crate::render::handles::{Kind, Range};
+        let (_, textures, files, v) = on_paper();
+        let shape = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 28, 1, 0, 0, 1, 0];
+        let ours = textures.of(0x7100, &shape).expect("a texture");
+        v.own(62, 0x7100, &shape, None, false);
+        assert_eq!(v.texture_in(62), ours.id);
+
+        let key = painted::described(3, 256, 256, 1, 9, 28);
+        let layout = tiles::layout(&key).expect("a layout");
+        let (tiled, _) = painted::painted(&layout, 11);
+        let size = layout.bytes_from(0);
+        let handle = files.hand_out(&Range { kind: Kind::Whole, desc: key, first: 0, cpu_read: false, shifted: false, content: None });
+
+        // Zero-byte read_into must return a non-null pointer without registering a pending read or 0-byte landing.
+        let zero = files.read_into(handle, 0, 0);
+        assert!(!zero.is_null());
+        assert!(!files.reads_pending(handle));
+        assert!(matches!(files.landing(zero as usize, 0), Landing::There));
+
+        // Queue one real job in flight (r.flying == 1, r.shown == None, r.own == None).
+        let at = files.read_into(handle, 0, size) as usize;
+        // SAFETY: memory of the read.
+        unsafe { std::ptr::copy_nonoverlapping(tiled.as_ptr(), at as *mut u8, size as usize) };
+        let Landing::Texture(memory, 0) = files.landing(at, size as usize) else { panic!("no place") };
+        files.bytes_landed(&memory, 0, size as usize, true);
+        files.issued(handle);
+
+        let mut desc = [0; 16];
+        (desc[0], desc[1], desc[2], desc[4], desc[5]) = (28, 4, 0x1688, 0, u32::MAX);
+        (desc[10], desc[11]) = (handle as u32, (handle >> 32) as u32);
+        v.describe(62, &Says::Placed { unordered: false, resource: key, desc });
+        assert_eq!((v.is_coming(62), v.texture_in(62)), (true, ours.id));
+
+        // First job fails: COMING | WORTH must clear while preserving the old texture in slot 62.
+        files.arrive_nothing(handle);
+        assert_eq!((v.is_coming(62), v.waits[62].load(Relaxed) & (COMING | WORTH), v.texture_in(62)), (false, 0, ours.id));
+        v.bring(62);
+        assert_eq!(v.counts.without.load(Relaxed), 0);
     }
 }

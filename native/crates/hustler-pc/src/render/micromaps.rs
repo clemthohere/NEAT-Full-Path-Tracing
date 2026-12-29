@@ -33,7 +33,7 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::core::{Interface, s, w};
 
-use super::ends::FRAMES;
+use super::ends;
 use super::field::{ALIGN, Field};
 use super::mapper::Mapper;
 use super::pictures;
@@ -48,6 +48,11 @@ use crate::d3d::err;
 const ENTRIES: u32 = 8192;
 const ENTRY: u32 = 8;
 const SEEN: u64 = ENTRIES as u64 * 8;
+
+/// Slots in the `seen_back` readback ring: covers [`ends::kept`] frames in flight, capped to bound readback buffer size.
+fn seen_ring(keep: u64) -> u64 {
+    keep.min(64) + 1
+}
 /// What there is of a structure: nothing, it waits for an instance to say its materials, its double; the double of one that moves, and the
 /// same with micromaps that are not right any more.
 const NOTHING: u32 = 0;
@@ -844,7 +849,7 @@ impl Micromaps {
             table,
             seen: rays::own_buffer(device, SEEN)?,
             seen_zero,
-            seen_back: read_back(device, SEEN * (FRAMES + 1))?,
+            seen_back: read_back(device, SEEN * seen_ring(ends::kept()))?,
             kept: Field::new(device, mapper, SPAN, false)?,
             signature,
             programs,
@@ -983,7 +988,7 @@ impl Micromaps {
         let leaf = b.leaves[entry as usize].as_mut()?;
         let moved = |link: &Arc<Link>, whole, alone| Some(Moved { link: link.clone(), whole, alone });
         match &mut leaf.step {
-            Step::Linked { since, link } if *since + FRAMES <= now && !over => {
+            Step::Linked { since, link } if *since + ends::kept() <= now && !over => {
                 let link = link.clone();
                 let moved = moved(&link, true, false);
                 leaf.step = Step::Follows { since: now, link };
@@ -1031,6 +1036,7 @@ impl Micromaps {
 
     /// The structure of an entry is given back, or another is built in its place: no list from here on has it.
     pub(super) fn gone(&self, entry: u32, structures: &Field, now: u64) {
+        let keep = ends::kept();
         let mut b = self.books();
         let Some(mut leaf) = b.leaves[entry as usize].take() else { return };
         // (Lists that are on their way have the double of one that moves: the first one stood still. They are through when the entry is free.)
@@ -1040,11 +1046,11 @@ impl Micromaps {
         b.let_go(&self.kept, &mut leaf, now);
         let pieces = match leaf.step {
             Step::Looks { back, .. } => {
-                b.back().free(back, now + FRAMES);
+                b.back().free(back, now + keep);
                 vec![]
             }
             Step::Builds { array, double, size, .. } => {
-                b.back().free(size, now + FRAMES);
+                b.back().free(size, now + keep);
                 vec![array, double]
             }
             Step::Shrinks { array, double, small, .. } => vec![array, double, small],
@@ -1059,6 +1065,8 @@ impl Micromaps {
 
     /// What a frame's list has to do for micromaps: whatever came since goes one step on. `None`: somebody did this frame's already.
     pub(super) fn plan(&self, now: u64, views: &Views, space: &Space, structures: &Field) -> Option<Todo> {
+        let keep = ends::kept();
+        let seen_slots = seen_ring(keep);
         let mut b = self.books();
         if b.frame == now || b.over {
             return None;
@@ -1066,16 +1074,16 @@ impl Micromaps {
         (b.frame, b.steps) = (now, b.steps + 1);
         let steps = b.steps;
         b.back().frame(now);
-        while b.leaving.front().is_some_and(|(since, _)| since + FRAMES <= now) {
+        while b.leaving.front().is_some_and(|(since, _)| since + keep <= now) {
             let (_, entry) = b.leaving.pop_front().expect("just seen");
             self.write(entry, 1, NOTHING);
             b.free.push(entry);
         }
-        let mut todo = Todo { seen: now % (FRAMES + 1) * SEEN, ..Default::default() };
-        // SAFETY: a stretch the card wrote seven frames ago, or never; it is written again by the list this is for.
+        let mut todo = Todo { seen: now % seen_slots * SEEN, ..Default::default() };
+        // SAFETY: a stretch the card wrote `seen_slots` frames ago, or never; it is written again by the list this is for.
         let seen = unsafe { std::slice::from_raw_parts((self.seen_back.1 as u64 + todo.seen) as *const [u32; 2], ENTRIES as usize) };
 
-        let came: Vec<(Picture, u64)> = b.masks.iter().filter_map(|(p, (l, _))| if let Look::Comes { since, back } = l { (since + FRAMES <= now).then_some((*p, *back)) } else { None }).collect();
+        let came: Vec<(Picture, u64)> = b.masks.iter().filter_map(|(p, (l, _))| if let Look::Comes { since, back } = l { (since + keep <= now).then_some((*p, *back)) } else { None }).collect();
         for (picture, back) in came {
             let mask = Mask::new(&b.back().read::<u32>(back, MASK_WORDS + 1)).map(Arc::new);
             b.back().free(back, now);
@@ -1128,7 +1136,7 @@ impl Micromaps {
                         self.asks(&mut *b, &mut todo, leaf, record, (views, space), now, &mut looked);
                     }
                 }
-                Step::Looks { since, back, masks } if since + FRAMES <= now => {
+                Step::Looks { since, back, masks } if since + keep <= now => {
                     if leaf.same(views) {
                         let mut at = back;
                         let mut its = |triangles: u32| {
@@ -1146,7 +1154,7 @@ impl Micromaps {
                     let triangles = leaf.triangles(!0);
                     if !leaf.same(views) {
                         // (It is asked again.)
-                    } else if built != 0 && built + triangles > BUILT || !leaf.moves && b.arrays.get(&sum).is_some_and(|(_, since)| since + FRAMES > now) {
+                    } else if built != 0 && built + triangles > BUILT || !leaf.moves && b.arrays.get(&sum).is_some_and(|(_, since)| since + keep > now) {
                         // (Or another list is just making its micromaps, for one that is like it.)
                         leaf.step = Step::Baked(ready, sum);
                     } else {
@@ -1161,7 +1169,7 @@ impl Micromaps {
                         }
                     }
                 }
-                Step::Builds { since, array, double, size } if since + FRAMES <= now && todo.smaller.len() < SMALLER => {
+                Step::Builds { since, array, double, size } if since + keep <= now && todo.smaller.len() < SMALLER => {
                     let bytes = b.back().read::<u64>(size, 1)[0];
                     b.back().free(size, now);
                     // (A driver that says nothing of it, or no room: it stays as large as it is.)
@@ -1174,7 +1182,7 @@ impl Micromaps {
                         None => Step::Shrinks { since, array, double: (0, 0), small: double },
                     };
                 }
-                Step::Shrinks { since, array, double, small } if since + FRAMES <= now => {
+                Step::Shrinks { since, array, double, small } if since + keep <= now => {
                     b.pieces(structures, &[double], now);
                     leaf.step = Step::There { array, double: small };
                     self.shows(entry, leaf, structures.va + small.0, DOUBLE);
@@ -1198,14 +1206,14 @@ impl Micromaps {
                     let pieces = b.unlink(&self.kept, &link, now);
                     self.anew(leaf, pieces, steps, now);
                 }
-                Step::Follows { since, link } if since + FRAMES <= now => {
+                Step::Follows { since, link } if since + keep <= now => {
                     self.shows(entry, leaf, link.to, MOVES);
                     leaf.step = Step::Moves { link };
                 }
                 Step::Moves { link } => {
                     leaf.counts(came.map(|_| seen[1] >> 31 != 0), &mut got, &mut others);
                     if let Some(record) = came.filter(|_| seen[1] >> 31 == 0 && pictures::filming()) {
-                        pictures::film_note(pictures::Note::Others, &[entry.into(), leaf.number.into(), record.into(), now - (FRAMES + 1).min(now), leaf.strange.into()]);
+                        pictures::film_note(pictures::Note::Others, &[entry.into(), leaf.number.into(), record.into(), now - seen_slots.min(now), leaf.strange.into()]);
                     }
                     if !(turn && !leaf.same(views)) && (leaf.strange < STRANGE || leaf.again >= AGAIN) {
                         leaf.step = Step::Moves { link };
@@ -1214,7 +1222,7 @@ impl Micromaps {
                         leaf.step = Step::Leaves { since: None, link };
                     }
                 }
-                Step::Leaves { since: Some(since), link } if since + FRAMES <= now => {
+                Step::Leaves { since: Some(since), link } if since + keep <= now => {
                     self.write(entry, 1, WAITS);
                     let pieces = b.unlink(&self.kept, &link, now);
                     self.anew(leaf, pieces, steps, now);
@@ -1245,7 +1253,7 @@ impl Micromaps {
     fn anew(&self, leaf: &mut Leaf, pieces: Vec<Piece>, steps: u64, now: u64) {
         self.counts.again.fetch_add(1, Relaxed);
         leaf.old.push((steps, pieces));
-        (leaf.again, leaf.strange, leaf.tries, leaf.not_before) = (leaf.again + 1, 0, 0, now + 2 * FRAMES);
+        (leaf.again, leaf.strange, leaf.tries, leaf.not_before) = (leaf.again + 1, 0, 0, now + 2 * ends::kept());
         leaf.step = if leaf.again > AGAIN { Step::Without(Why::Changes) } else { Step::Waits };
     }
 
@@ -1282,7 +1290,7 @@ impl Micromaps {
         }
         let pictures: Vec<_> = materials.iter().map(|(_, m)| b.mask(todo, (m.texture, views.times(m.texture), m.least.to_bits()), now)).collect();
         if pictures.iter().any(Result::is_err) {
-            leaf.not_before = now + FRAMES;
+            leaf.not_before = now + ends::kept();
             return;
         }
         let with: Vec<_> = materials.into_iter().zip(pictures).filter_map(|((i, m), p)| Some((i, m, p.ok()??))).collect();
@@ -1450,7 +1458,7 @@ impl Micromaps {
                     whys[why as usize] += 1;
                     3
                 }
-                Step::Linked { since, .. } if since + FRAMES <= b.frame => 4,
+                Step::Linked { since, .. } if since + ends::kept() <= b.frame => 4,
                 _ => 1,
             }] += 1;
         }
@@ -1493,3 +1501,23 @@ impl Micromaps {
 
 /// (Its index format is written out where a geometry without micromaps has none.)
 const _: () = assert!(DXGI_FORMAT_UNKNOWN.0 == 0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seen_ring_tracks_kept_and_caps_readback_depth() {
+        assert_eq!(seen_ring(ends::FRAMES), ends::FRAMES + 1);
+        assert_eq!(seen_ring(60), 61);
+        assert_eq!(seen_ring(64), 65);
+        assert_eq!(seen_ring(10_000), 65);
+        for keep in [ends::FRAMES, 60, 10_000] {
+            let slots = seen_ring(keep);
+            assert!(slots * SEEN <= 65 * SEEN);
+            for now in [0, 1, slots - 1, slots, slots + 7] {
+                assert!(now % slots * SEEN + SEEN <= slots * SEEN);
+            }
+        }
+    }
+}

@@ -93,6 +93,8 @@ pub(crate) trait Shows: Send + Sync {
     fn left(&self, slot: u32, turn: u32);
     /// The title wrote what it shows. If that is still on its way (`now`), whoever reads the slot from now on waits for it.
     fn awaited(&self, slot: u32, turn: u32, now: &dyn Fn() -> bool);
+    /// Nothing came of what was on its way to it, and nothing else is (`now`).
+    fn gave_up(&self, _slot: u32, _turn: u32, _now: &dyn Fn() -> bool) {}
 }
 
 /// What a resource object that the engine asks for with a handle in the address's place is to be.
@@ -1146,7 +1148,7 @@ impl Files {
 
     /// What was on its way to a handle is there, or came to nothing.
     fn arrive(&self, handle: u64, tex: Option<&Arc<Tex>>) {
-        let told = {
+        let (told, gave_up) = {
             let mut books = self.books();
             if let Some(tex) = tex {
                 // (Those that show something else by now are forgotten from time to time.)
@@ -1158,7 +1160,7 @@ impl Files {
                     by.push(handle);
                 }
             }
-            books.get(handle).map_or(Vec::new(), |r| {
+            books.get(handle).map_or((Vec::new(), Vec::new()), |r| {
                 r.flying -= 1;
                 r.came = r.came.wrapping_add(1);
                 if tex.is_some() {
@@ -1168,12 +1170,30 @@ impl Files {
                     self.read_again(handle, r);
                 }
                 // (A slot whose handle never had anything keeps what it showed before.)
-                if r.shown.is_some() || r.own.is_some() { r.asks() } else { Vec::new() }
+                if r.shown.is_some() || r.own.is_some() {
+                    (r.asks(), Vec::new())
+                } else if r.flying == 0 {
+                    (Vec::new(), r.slots.iter().map(|(&slot, &(turn, _))| (slot, turn)).collect())
+                } else {
+                    (Vec::new(), Vec::new())
+                }
             })
         };
         self.tell(handle, told);
+        if !gave_up.is_empty()
+            && let Some(who) = self.tell.get().and_then(Weak::upgrade)
+        {
+            for (slot, turn) in gave_up {
+                who.gave_up(slot, turn, &|| self.books().get(handle).is_none_or(|r| r.flying == 0 && r.shown.is_none()));
+            }
+        }
         *lock(&self.done.0) += 1;
         self.done.1.notify_all();
+    }
+
+    #[cfg(test)]
+    pub(super) fn arrive_nothing(&self, handle: u64) {
+        self.arrive(handle, None);
     }
 
     /// Sends textures to the card and shows them when they are there, until the process ends.
@@ -1495,6 +1515,9 @@ impl Files {
     }
 
     pub(super) fn read_into(&self, handle: u64, offset: u64, bytes: u64) -> *mut u8 {
+        if bytes == 0 {
+            return std::ptr::NonNull::dangling().as_ptr();
+        }
         self.counts.reads.fetch_add(1, Relaxed);
         self.counts.read.fetch_add(bytes, Relaxed);
         let block = self.blocks.take(bytes as usize);
