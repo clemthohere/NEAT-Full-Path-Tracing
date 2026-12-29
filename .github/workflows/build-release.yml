@@ -2,13 +2,15 @@
 # Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 #
 # Builds the release package from the public source, on GitHub's own computers: a push to a branch release/<version> starts it. The package lands in a
-# draft of that release, which nobody else sees; a person publishes it. Nothing here is anyone else's action, and no pull request can start it.
+# draft of that release, which nobody else sees; a person publishes it. No pull request can start it. The launcher's tests run beside the build on a
+# computer of their own, and without them there is no draft. A branch whose name is not the version's (release/try-something) only shows that it builds.
 name: Build a release
 on:
   push:
     branches: ['release/**']
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: build-release-${{ github.ref }}
   cancel-in-progress: true
@@ -38,36 +40,77 @@ jobs:
           Get-ChildItem $dxc -Directory | Where-Object { Test-Path "$($_.FullName)\x64\dxcompiler.dll" } | ForEach-Object {
             $f = "$($_.FullName)\x64\dxcompiler.dll"; "$f $((Get-Item $f).VersionInfo.FileVersion) $((Get-FileHash $f).Hash.ToLower())" }
       - name: Build and package
-        run: .\scripts\build-release.ps1
-      - name: The launcher's tests
-        working-directory: launcher/src-tauri
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}\target\launcher
-          CARGO_PROFILE_RELEASE_DEBUG: '0'
-        run: |
-          $ErrorActionPreference = 'Continue'
-          cmd /c "cargo test --no-fail-fast --release --locked 2>&1"
-          exit $LASTEXITCODE
+        run: .\scripts\build-release.ps1 -Parallel
       - name: No path of the computer that built it
         shell: bash
         run: |
           for f in dist/neat-win64/neat.exe dist/neat-win64/neat-launcher.exe dist/neat-win64/native/*.exe dist/neat-win64/native/*.dll; do
-            echo "$f $(stat -c %s "$f") $(sha256sum "$f" | cut -d' ' -f1) home paths: $(grep -c -a -i 'runneradmin' "$f" || true)"
+            paths=$(grep -c -a -i 'runneradmin' "$f" || true)
+            echo "$f $(stat -c %s "$f") $(sha256sum "$f" | cut -d' ' -f1) home paths: $paths"
+            [[ $paths == 0 ]] || { echo "::error::$f names the folder it was built in"; exit 1; }
           done
           cat dist/SHA256SUMS.txt
           ls -l dist/neat-win64.zip
-      - name: Into the draft
+      - name: What the draft needs
         shell: bash
+        run: |
+          mkdir out
+          cp dist/neat-win64.zip dist/SHA256SUMS.txt RELEASE_NOTES.md out/
+          node -p "require('./launcher/package.json').version" > out/version.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: out
+          retention-days: 3
+          if-no-files-found: error
+  tests:
+    name: the launcher's tests
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - name: Get the source
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init --quiet .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git fetch --quiet --depth 1 origin "$GITHUB_SHA"
+          git checkout --quiet FETCH_HEAD
+          git log -1 --format='%H %s'
+      - name: The launcher's tests
+        working-directory: launcher
+        run: |
+          npx --yes pnpm install --frozen-lockfile
+          npx --yes pnpm build
+          cd src-tauri
+          cargo test --no-fail-fast --release --locked
+  draft:
+    needs: [package, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Into the draft
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          version=$(node -p "require('./launcher/package.json').version")
-          tag="v$version"
-          title=$(sed -n '1s/^# //p' RELEASE_NOTES.md)
+          gh run download "$GITHUB_RUN_ID" --name package --dir out
+          (cd out && tr -d '\r' < SHA256SUMS.txt | sha256sum --check -)
+          tag="v$(cat out/version.txt)"
+          if [[ $GITHUB_REF_NAME != "release/${tag#v}" ]]; then
+            echo "$GITHUB_REF_NAME is no release of $tag: no draft"
+            exit 0
+          fi
+          title=$(sed -n '1s/^# //p' out/RELEASE_NOTES.md)
           if gh release view "$tag" --json isDraft --jq .isDraft > draft.txt 2>/dev/null; then
             [[ $(cat draft.txt) == true ]] || { echo "::error::$tag is published already"; exit 1; }
-            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file RELEASE_NOTES.md
-            gh release upload "$tag" dist/neat-win64.zip dist/SHA256SUMS.txt --clobber
+            gh release edit "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file out/RELEASE_NOTES.md
+            gh release upload "$tag" out/neat-win64.zip out/SHA256SUMS.txt --clobber
           else
-            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file RELEASE_NOTES.md dist/neat-win64.zip dist/SHA256SUMS.txt
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "$title" --notes-file out/RELEASE_NOTES.md out/neat-win64.zip out/SHA256SUMS.txt
           fi
