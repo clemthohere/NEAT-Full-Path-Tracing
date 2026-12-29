@@ -55,7 +55,7 @@ cbuffer Settings : register(b0)
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
 #define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
                               // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
-#define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
+#define DULL_LEAST 0.45       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
 #define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
@@ -730,15 +730,18 @@ bool sunny(float3 o, float3 d) { return clear(o, d, reach, pictures() ? (SUN_SEE
 float sunDisc(float through)
 {
     float2 wide = asfloat(facts.Load2(928));
-    return sqrt(SUN_DISC * SUN_DISC + max(wide.y - wide.x, 0.0) * saturate(1.0 - through));
+    float cloud = saturate(1.0 - through);
+    float overcast = 0.07 * smoothstep(0.15, 1.0, cloud);
+    return sqrt(SUN_DISC * SUN_DISC + max(max(wide.y - wide.x, 0.0) * cloud, overcast * overcast));
 }
-float3 inSun(float3 s)
+float3 inSun(float3 s, float through)
 {
     float3 side = normalize(cross(abs(s.z) < 0.9 ? float3(0.0, 0.0, 1.0) : float3(1.0, 0.0, 0.0), s)), up = cross(s, side);
     float2 u = rnd2();
-    float r = sunDisc(asfloat(facts.Load(380))) * sqrt(u.x), a = 6.2831853 * u.y;
+    float r = sunDisc(through) * sqrt(u.x), a = 6.2831853 * u.y;
     return normalize(s + side * (r * cos(a)) + up * (r * sin(a)));
 }
+float3 inSun(float3 s) { return inSun(s, asfloat(facts.Load(380))); }
 static bool gMirrored = false; // whether the place is seen in a mirror
 #include "colour.hlsli"
 #ifndef LIGHT_ONES
@@ -975,6 +978,7 @@ Lamp lampWhole(uint i)
 float gapOf(Lamp o, float3 l)
 {
     float gap = max(LAMP_GAP, float(o.held & 65535u) * 0.001);
+    if ((o.haze & 0x800000u) != 0u) gap = max(gap, 1.2);
     return o.held >> 21 ? max(gap, min(float(o.held >> 21) * 0.001 / max(-dot(l, o.axis), 0.2), LENT_FAR)) : gap;
 }
 float gapOf(uint i, float3 l) { return gapOf(lampOf(i), l); }
@@ -1490,7 +1494,7 @@ static float gWorth = 0.0;
 // "direct" makes them of its own rays, beside the light that is spread: as GGX has it, with Smith's shadowing of both ways and
 // Schlick's Fresnel. "wide": the light's own size, taken for more roughness (Karis 2013). No light may count more than
 // GLINT_MOST times what comes: a path that finds the sun in chrome would be a white dot.
-#define GLINT_MOST 8.0
+#define GLINT_MOST 3.0
 static float gShine = 0.0;
 static float3 gShineTo, gShineF0, gGlints;
 static bool gSunApart = false; // the sun in it is asked for by itself (suns.hlsli)
@@ -1499,7 +1503,7 @@ float3 slanted(float3 f0, float vh) { return f0 + (max(saturate(50.0 * max(f0.x,
 float3 glint(float3 n, float3 l, float wide)
 {
     float3 h = normalize(l + gShineTo);
-    float a = min(gShine + wide, 1.0), a2 = a * a, nh = saturate(dot(n, h)), nl = saturate(dot(n, l)), nv = max(dot(n, gShineTo), 1e-3), e = nh * nh * (a2 - 1.0) + 1.0;
+    float a = min(max(gShine, 0.06) + wide, 1.0), a2 = a * a, nh = saturate(dot(n, h)), nl = saturate(dot(n, l)), nv = max(dot(n, gShineTo), 1e-3), e = nh * nh * (a2 - 1.0) + 1.0;
     float both = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
     float3 v = slanted(gShineF0, saturate(dot(l, h))) * min(a2 * INV_PI / max(e * e, 1e-12) * 0.5 / max(both, 1e-4), GLINT_MOST);
     return all(isfinite(v)) ? v : 0.0;
@@ -1534,12 +1538,16 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
     float3 o = p + n * 0.012;
     float3 s = asfloat(sun.xyz);
     float c = dot(n, s);
-    if (sun.w && c > 0.0 && sunny(o, gMirrored ? inSun(s) : s))
+    if (sun.w && c > 0.0)
     {
-        float3 v = asfloat(facts.Load3(64)) * (c * cloudAt(p + gCam.position - asfloat(facts.Load3(80)))) * panes();
-        e += v;
-        if (gShine > 0.0 && !gSunApart) gGlints += v * glint(n, s, 0.0);
-        gLit |= 1u;
+        float through = cloudAt(p + gCam.position - asfloat(facts.Load3(80)));
+        if (sunny(o, inSun(s, through)))
+        {
+            float3 v = asfloat(facts.Load3(64)) * (c * through) * panes();
+            e += v;
+            if (gShine > 0.0 && !gSunApart) gGlints += v * glint(n, s, 0.0);
+            gLit |= 1u;
+        }
     }
     // All that are asked for are picked in one walk over the lamps.
     float total = 0.0, u[MOST], chosen[MOST], stands[MOST];
@@ -1602,17 +1610,21 @@ float3 lens(Hit h, float3 a)
     [loop] for (uint j = 0u; j < count; j++)
     {
         uint i = lampHere(low, high, j);
-        float3 to = lampNear(i, h.position) - h.position, l;
+        Lamp lamp = lampOf(i);
+        float3 to = lampNear(lamp, h.position) - h.position, l;
         float d2 = dot(to, to), away;
         if (!(d2 < LENS_NEAR * LENS_NEAR) || !(dot(to, h.normal) < -0.3 * sqrt(d2))) continue;
-        gClose = 1e-3;
+        gClose = max(0.04, 0.25 * lamp.size * lamp.size);
         float3 v = lampLight(i, h.position, -h.normal, l, away);
         gClose = close;
         // A floor with a lamp under it has a ceiling between.
         if (!any(v > 0.0) || !all(isfinite(v)) || (away > 0.12 && !clear(h.position - h.normal * 0.03, l, away - 0.1))) continue;
         light += v;
     }
-    return light * a * (LENS_THROUGH * INV_PI);
+    light *= a * (LENS_THROUGH * INV_PI);
+    float top = CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), level = lum(light);
+    if (!isfinite(level) || !all(light >= 0.0)) return 0.0;
+    return level > top ? light * (top / level) : light;
 }
 #endif
 float3 skyLight(float3 d)

@@ -14,7 +14,7 @@
 // (Several sorts of ways weighed together: Veach and Guibas 1995. Even samples of an ellipsoid, by a cone in the space where it
 // is a ball: a linear change of space turns a solid angle by |det M| / |M d|^3.)
 #define SPOT_LEAST 0.5     // what glows less than this many times the picture's usual light is no spot: it is found soon enough
-#define SPOT_WIDE 2.5      // how many deviations an ellipsoid reaches: the corners of a rectangle lie at 2.45
+#define SPOT_WIDE 1.8      // how many deviations an ellipsoid reaches: tighter fit for thin neon tubes
 #define SPOT_THIN 0.012    // half as thick as this at the least, in metres,
 #define SPOT_FINE 0.0006   // and as this for each metre it is away
 #define SPOT_BOX 8.0       // how large its box is near by, in the smallest cells of the light cache
@@ -26,7 +26,7 @@
 #define SPOT_FAINT 0.1     // so much light from them, of the picture's usual, sends half of that
 #define SPOT_BOUND 4.0     // how many times what is usual one way there may bring
 #define SPOT_SHOWN 8.0     // so bright in the picture something matte is a lamp's work, and light's ways do not take it from there ("shownHere")
-#define SPOT_ALONE 32.0    // how bright the picture has to show what only it knows of (a lamp's glass) for that to be a spot of its own, for mirrors alone
+#define SPOT_ALONE 10.0    // how bright the picture has to show what only it knows of (a lamp's glass) for that to be a spot of its own, for mirrors alone
 #define SPOT_MOST 65000.0  // and no spot counts as brighter: a headlight at night is so many times as bright as the road before it
 #define SPOT_TURNS 0.2     // so far its colour has to be from what it was, in shares of all its light, for a signal to have changed, and more where it has several
 #define POOL_MOST 2000.0  // what all tiles together know of a spot counts for so many ways at the most
@@ -35,7 +35,7 @@
 
 // The box of a place (absolute) that faces that way.
 int3 spotBox(float3 at, float3 n, float size) { return int3(floor((at + n * (SPOT_OFF * size)) / size)); } // (what lies between two is always in the same)
-float spotSize(uint level) { return CELL_M * SPOT_BOX * float(1u << min(level & 255u, 15u)) * (level & SHOWN_ALONE ? 0.5 : 1.0); }
+float spotSize(uint level) { return CELL_M * SPOT_BOX * float(1u << min(level & 255u, 15u)) * ((level & SHOWN_ALONE) != 0u || (level & 255u) == 0u ? 0.5 : 1.0); }
 // (It grows far slower than those cells do. When it was 16 m large 90 m away, the signals over a crossing were one spot with all lamps beside them: hardly a way
 // through that met any of them, so it was soon given up, and the wet road before them had no gleam of them at all.)
 // (Those that only mirrors know, "alone", have boxes half as large: the two headlights of a car were one spot, and a way through the middle of it met neither.)
@@ -95,13 +95,13 @@ void spotSeen(float3 p, float3 n, float3 light, bool alone, uint turn)
         // The one that counts for least makes room: by how bright it is, and by how long nothing has met it. One that is still met does only for what is eight times as bright.
         // (It was the one that nothing had met for the longest. On a rainy night each glint of the wet road that a mirror shows took a place, all 4096 were gone, and a signal
         // far down the road that a ray meets every tenth frame lost its own each time: no tile knew it, and its streak in the road was a few lone dots.)
-        float least = 4.0 * bright * bright;
+        float least = 2.0 * bright;
         [loop] for (i = 0u; i < 4u; i++)
         {
             uint3 v = world.Load3(spotAt(key.y + i));
             uint ago = gTick - v.y;
             if (v.z != 0u || (v.x != 0u && ago == 0u)) continue;
-            float its = v.x == 0u ? -1.0 : asfloat(world.Load(spotAt(key.y + i) + 28u)) * (ago > 8u ? exp2(-float(min(ago - 8u, 1000u)) / 16.0) : 256.0);
+            float its = v.x == 0u ? -1.0 : sqrt(max(asfloat(world.Load(spotAt(key.y + i) + 28u)), 0.0)) * (ago > 8u ? exp2(-float(min(ago - 8u, 1000u)) / 16.0) : 16.0);
             if (its < least) { least = its; best = i; }
         }
         if (best == 4u) return;
@@ -184,6 +184,20 @@ float3 ballOf(Spot s, float3 v)
 float3 outOfBall(Spot s, float3 v) { return float3(v.x / s.i.x, s.l.x * v.x + v.y / s.i.y, s.l.y * v.x + s.l.z * v.y + v.z / s.i.z); }
 // The cone around a ball of 1 that is so far away (squared): 1 less its cosine.
 float ballCone(float v2) { float s2 = 1.0 / v2; return s2 / (1.0 + sqrt(max(1.0 - s2, 0.0))); }
+// Pulls a near shading point (inside SPOT_OUT, yet > 5 cm from center) out to SPOT_OUT + 0.05 in ball space,
+// shrinking the sampled ellipsoid uniformly so spotWay and spotChance stay an exact PDF/sampling pair.
+bool spotBall(Spot s, out float3 v)
+{
+    v = ballOf(s, s.to);
+    float v2 = dot(v, v), d2 = dot(s.to, s.to);
+    if (!s.there || !(d2 > 1e-8) || !isfinite(v2)) return false;
+    if (v2 <= SPOT_OUT)
+    {
+        if (!(d2 > 0.0025) || !(v2 > 1e-8)) return false;
+        v *= sqrt((SPOT_OUT + 0.05) / v2);
+    }
+    return true;
+}
 // How much light it may send there: what is known to come from it, squared ("worth"), by how large it is seen and how much
 // before the surface it lies. "v": where its middle is for its ball. "lean": the surface may lean by so much, and be near it.
 float spotWeight(Spot s, float worth_, float3 n, float lean, out float3 v)
@@ -192,6 +206,12 @@ float spotWeight(Spot s, float worth_, float3 n, float lean, out float3 v)
     float v2 = dot(v, v), d2 = dot(s.to, s.to), wide = PI;
     if (!s.there || !(d2 > 1e-8) || !isfinite(v2)) return 0.0;
     if (v2 > SPOT_OUT) { float k2 = v2 / d2; wide = min(6.28318530718 * ballCone(v2) * k2 * sqrt(k2) / (s.i.x * s.i.y * s.i.z), 6.28318530718); }
+    else if (d2 > 0.0025 && v2 > 1e-8)
+    {
+        float k2 = v2 / d2;
+        v *= sqrt((SPOT_OUT + 0.05) / v2);
+        wide = min(6.28318530718 * ballCone(SPOT_OUT + 0.05) * k2 * sqrt(k2) / (s.i.x * s.i.y * s.i.z), PI);
+    }
     else if (lean == 0.0) return 0.0;
     float3 l = s.to * rsqrt(d2);
     float r = min(sqrt(wide * INV_PI), 1.0) + lean;
@@ -204,9 +224,9 @@ float spotWeight(Spot s, float worth_, float3 n, float lean, out float3 v)
 float spotChance(Spot s, float3 v, float3 d)
 {
     float3 u = ballOf(s, d), c = cross(u, v);
-    float u2 = dot(u, u);
-    if (!(dot(u, v) > 0.0) || !(dot(c, c) <= u2)) return 0.0;
-    return s.i.x * s.i.y * s.i.z / (6.28318530718 * ballCone(dot(v, v)) * u2 * sqrt(u2));
+    float u2 = dot(u, u), v2 = dot(v, v);
+    if (!(v2 > 1.0) || !(u2 > 0.0) || !(dot(u, v) > 0.0) || !(dot(c, c) <= u2)) return 0.0;
+    return s.i.x * s.i.y * s.i.z / (6.28318530718 * ballCone(v2) * u2 * sqrt(u2));
 }
 float3 spotWay(Spot s, float3 v, float2 u)
 {
@@ -228,7 +248,7 @@ uint nearTold(uint hint, uint j) { return nearAt(hint) + 32u + (NEAR_ALL + NEAR_
 float spotShare(uint hint, float sum)
 {
     float x = sum * INV_PI, usual = hint == NO_HINT ? 0.0 : hintUsual(world.Load(OFF_HINT + hint * 16u + 8u)), share = SPOT_SHARE * x / (x + SPOT_FAINT + 0.3 * usual);
-    return share > 0.02 ? share : 0.0;
+    return share > 0.005 ? share : 0.0;
 }
 // One of a hint's spots, and what the hint keeps of it (false: it has no more). "tile": one of those the tile has chosen, those for mirrors from TILE_EACH on.
 #ifdef TILE_SPOTS
@@ -339,8 +359,8 @@ bool spotTaken(bool tile, uint hint, Spots o, float3 from, float pick, float2 u,
     [loop] for (; j < o.many; j++) { float its = gWeighs[j]; if (its > 0.0) { last = j; left -= its; if (left < 0.0) break; } }
     Spot s;
     if (!nearSpot(tile, hint, last, from, e, s)) return false;
-    float3 v = ballOf(s, s.to);
-    if (!s.there || !(dot(v, v) > SPOT_OUT)) return false;
+    float3 v;
+    if (!spotBall(s, v)) return false;
     // (As the row of rays keeps it. One that this puts out of the ellipsoid would count as a way of the other sorts.)
     float3 way = unpackNormal(packNormal(spotWay(s, v, u)));
     if (!(spotChance(s, v, way) > 0.0)) return false;
@@ -664,8 +684,16 @@ bool comesIn(uint which, float3 from, Lobe b)
         if (c < asks) { asks = c; least = i; }
     }
     Spot s = spotFrom(which, from), t = shownSpot(least, from);
-    float3 v; float gives;
-    return !s.there || lobeWeight(s, s.worth, b, v, gives) > 2.0 * lobeWeight(t, t.worth, b, v, gives);
+    if (!s.there) return true;
+    float3 v; float givesS, givesT;
+    float wt = lobeWeight(t, t.worth, b, v, givesT);
+    float ws = lobeWeight(s, s.worth, b, v, givesS);
+    if (ws > 2.0 * wt) return true;
+    // Bright near spots (large met or inside SPOT_OUT) are intentionally downweighted by 1/(1+16*met^2)
+    // because the mirror's own rays meet them directly; keep them in directional glitter instead of OFF_REST.
+    float v2 = dot(v, v);
+    if (isfinite(v2) && v2 <= SPOT_OUT) return true;
+    return givesS > 1.04 * ws && (givesS > givesT || givesS > 1.0);
 }
 // Which of those the tile asks for this spot is (TILE_SHOWN: none).
 uint shownPlace(uint spot)
@@ -954,7 +982,8 @@ void signsNear(uint hint : SV_DispatchThreadID)
         float best = 0.0;
         uint kept = 0u;
         [loop] for (j = 0u; j < o.have; j++) best = max(best, o.gives[j]);
-        [loop] for (j = 0u; j < o.have; j++) if (o.gives[j] > SHOWN_DROPS * best) { row[kept] = o.own[j]; most[kept++] = asuint(o.gives[j] / sqrt(max(nearWorth(o.own[j]), 1e-20))); }
+        float cut = SHOWN_DROPS * min(best, 4000.0);
+        [loop] for (j = 0u; j < o.have; j++) if (o.gives[j] > cut) { row[kept] = o.own[j]; most[kept++] = asuint(o.gives[j] / sqrt(max(nearWorth(o.own[j]), 1e-20))); }
     }
     [unroll] for (j = 0u; j < NEAR_SHOWN / 4u; j++) world.Store4(nearRow(hint, NEAR_SPOTS + 4u * j), uint4(row[4u * j], row[4u * j + 1u], row[4u * j + 2u], row[4u * j + 3u]));
     [unroll] for (j = 0u; j < NEAR_SHOWN / 4u; j++) world.Store4(nearBest(hint, 4u * j), uint4(most[4u * j], most[4u * j + 1u], most[4u * j + 2u], most[4u * j + 3u]));
