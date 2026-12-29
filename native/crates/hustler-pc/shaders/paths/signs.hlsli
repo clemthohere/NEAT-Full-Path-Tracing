@@ -259,6 +259,8 @@ uint nearPlace(bool tile, uint hint, uint j)
 #define SHOWN_FAR 13.0  // pixels: whoever is asked what stood in its mirror is no farther away than that, each way
 #define SHOWN_FOR 32u   // and that was no more frames ago
 #define SHOWN_NONE 0x7fffu
+#define SHOWN_GONE 8u   // frames
+float shownStill(uint which) { return gTick - world.Load(spotAt(which & (SPOTS - 1u)) + 4u) > SHOWN_GONE ? 0.02 : 1.0; }
 groupshared uint gsShown[TILE_SHOWN], gsShownWhich[64];
 groupshared uint4 gsShownAt[TILE_SHOWN], gsShownIs[TILE_SHOWN];
 groupshared uint3 gsShownLean[TILE_SHOWN];
@@ -516,9 +518,19 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
         else if (any(facts.Load2(OFF_SPOTS + 8u) != 0u))
         {
             uint dice = hash32(turn ^ lane * 0x85ebca77u);
+            [branch] if (lane >= 48u)
+            {
+                // (Or of a tile around: what one of them asks for is on the list of all there in a few frames, and the road has no squares.)
+                int2 b = int2(tile) + int2(dice & 3u, (dice >> 2) & 3u) - int2((dice >> 4) & 1u, (dice >> 5) & 1u) - 1;
+                uint its = any(b < 0) || any(b >= int2((gFull + 7u) >> 3)) ? 0u : world.Load(nearbyAt(uint2(b)) + 32u + (lane & 7u) * 4u), has = its ? world.Load(spotAt(shownWhich(its)) + 44u) : 0u;
+                if (shownChance(its) > 0.0 && (has >> 31)) which = shownWhich(its) | ((has >> 24) & 7u) << 12;
+            }
+            else
+            {
             int2 q = int2(tile * 8u + 4u) + int2(round((float2(dice & 65535u, dice >> 16) / 32768.0 - 1.0) * SHOWN_FAR));
             uint had = any(q < 0) || any(q >= int2(gFull)) ? SHOWN_NONE : world.Load(ownAt(uint(q.y) * gFull.x + uint(q.x)));
             if (((gTick - (had >> 16)) & 65535u) <= SHOWN_FOR) which = had & SHOWN_NONE;
+            }
         }
         [branch] if (which != SHOWN_NONE)
         {
@@ -536,6 +548,9 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
                 if (!s.there) best = 0.0;
             }
             weight += best;
+            // (One that no ray meets any more is out or gone, or it has another name since it is nearer or farther away. For four seconds each of those had its place on the
+            // list, and a third of all ways went there: a car that drives by leaves one behind it with each metre.)
+            weight *= shownStill(which);
             if (!isfinite(weight)) weight = 0.0;
         }
     }
@@ -546,7 +561,7 @@ void tileShown(uint lane, uint2 tile, bool2 there, float3 from0, float3 from1, f
     if (weight > 0.0) { [loop] for (uint j = 0u; j < lane; j++) if (gsShownWhich[j] == which) { weight = 0.0; break; } }
     if (weight > 0.0)
     {
-        key = weight * (any((last0 & (SPOTS - 1u)) == shownWhich(which)) || any((last1 & (SPOTS - 1u)) == shownWhich(which)) ? 1.0 : exp2(float(hash32(turn ^ (lane * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0));
+        key = weight * (any((last0 & (SPOTS - 1u)) == shownWhich(which)) || any((last1 & (SPOTS - 1u)) == shownWhich(which)) ? 1.0 : exp2(float(hash32(gTick ^ (shownWhich(which) * 0x9e3779b1u)) >> 8) * 0x1p-23 - 1.0));
     }
     gsSpotKey[lane] = key;
     GroupMemoryBarrierWithGroupSync();
@@ -625,6 +640,21 @@ float shownMet(float3 from, float3 d, out uint which)
         if (c > most) { most = c; which = i; }
     }
     return chance;
+}
+// Whether a spot on no list of the tile, that a way met, gives more there than one that is: then the tile has it soon ("tileShown").
+bool comesIn(uint which, float3 from, Lobe b)
+{
+    uint least = 0u;
+    float asks = 1.0;
+    [loop] for (uint i = 0u; i < TILE_SHOWN; i++)
+    {
+        float c = shownChance(gsShown[i]);
+        if (!(c > 0.0)) return true;
+        if (c < asks) { asks = c; least = i; }
+    }
+    Spot s = spotFrom(which, from), t = shownSpot(least, from);
+    float3 v; float gives;
+    return !s.there || lobeWeight(s, s.worth, b, v, gives) > 2.0 * lobeWeight(t, t.worth, b, v, gives);
 }
 // Which of those the tile asks for this spot is (TILE_SHOWN: none).
 uint shownPlace(uint spot)
@@ -822,6 +852,7 @@ void nearPick(uint hint, bool mirror, float3 from, float3 n, Lobe b, float comes
         // (One that was tried and gave nothing makes room for any other.)
         float its = nearGives(mirror, s, worth_, n, b);
         if (mirror) its = max(its, asfloat(world.Load(nearBest(hint, j))) * SHOWN_KEEP * sqrt(worth_));
+        if (mirror) its *= shownStill(e);
         o.gives[o.have] = ways > 8.0 && worth_ < 4.0 * NEAR_LEAST * s.worth ? 0.0 : its;
         o.own[o.have] = nearPack(e, worth_, ways);
         o.have++;
@@ -859,6 +890,7 @@ void nearPick(uint hint, bool mirror, float3 from, float3 n, Lobe b, float comes
         else s = spotFrom(which, from);
         promise *= s.worth;
         float its = nearGives(mirror, s, promise, n, b);
+        if (mirror && its > 0.0) its *= shownStill(which);
         // (By a little more, or two that are alike would take turns.)
         if (!(its > 0.0) || (o.have == room && !(its > 1.2 * o.gives[o.least]))) continue;
         bool known = false;
