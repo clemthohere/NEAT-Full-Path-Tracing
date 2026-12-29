@@ -1264,7 +1264,7 @@ Place place(uint2 id, uint index, uint4 g, float z)
     o.apart = film && (s.person || film >> 30 == 3u);
     // (Wet skin, clothes and eyes: the title takes its first mirror of people for the water's too.)
     [branch] if (o.apart) m = layerOn(s, s.person ? g.z >> 8 : film & 0xffffffu, s.person ? topRough(g, 0u) : filmRough(g, film));
-    o.coatRay = o.coat && c.rough < 0.55 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
+    o.coatRay = o.coat && c.rough < 0.8 && !o.velvet; // a dull one mirrors nearly all around: the light there does for it
     o.farOfTop = o.coatRay && film >> 30 != 1u;
     o.layers = !o.coat ? (o.apart ? 8u : 0u) : !film ? 1u : o.swapped ? 3u : o.apart ? 4u : 2u;
     o.thin = s.person || o.coatRay ? 0.0 : thinBy(said);
