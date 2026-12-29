@@ -13,8 +13,10 @@ cbuffer Constants : register(b0)
     float2 shift; // by how much that one is moved in this frame, in its pixels
     uint tick;    // 1 more than in the last frame; more than that: what was kept is of another view
     float still;  // over how many frames the mean goes while nothing moves
+    float whole_; // 1: what Ray Reconstruction lost of light that is known by formula comes back too
 };
 Texture2D<float2> vectors : register(t0);
+Texture2D<float4> given : register(t1); // the picture that it was given
 // For each pixel of the smaller picture by how much more its stone mirrors than ground without grain, and that ground's part of the picture ("pack9"); twice 0: none.
 RWTexture2D<uint2> sparks : register(u0);
 RWTexture2D<float4> made : register(u1);
@@ -30,6 +32,11 @@ RWTexture2D<uint> kept_at : register(u5);
 #define FASTEST 4.0  // so many pixels a frame
 #define FADES 0.25   // how much they fade with each pixel a frame
 #define MOST 256.0
+// Where so much of a pixel's light is that of ground without grain, there is no noise in what Ray Reconstruction was given, and the mean of that is the picture: what it made
+// of it less than this is loss, and more than it is none of the light's. (0: none of it, 1: all.)
+#define KNOWN_FROM 0.5
+#define KNOWN_TO 0.85
+#define LOST_MOST 6.0 // times
 
 groupshared uint gsAny;
 
@@ -110,7 +117,9 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
     float3 was = before(float2(id.xy) + moved);
     // What the picture has of it is no more than there is: Ray Reconstruction follows the light some frames later.
     float3 more = unpack9(v.x), share = unpack9(v.y) / max(light.rgb, 1e-9);
-    float3 now = 1.0 + (more > 1.0 ? min(share, 2.0) : min(share, 1.0)) * (more - 1.0);
+    float3 its = given[uint2(from)].rgb;
+    float known = whole_ * smoothstep(KNOWN_FROM, KNOWN_TO, dot(unpack9(v.y), 1.0) / max(dot(its, 1.0), 1e-9));
+    float3 now = 1.0 + min(share, lerp(more > 1.0 ? 2.0 : 1.0, LOST_MOST, known)) * (more - 1.0) + known * (min(its / max(light.rgb, 1e-9), LOST_MOST) - 1.0);
     now = all(now >= 0.0) ? min(now, MOST) : 1.0;
     float frames = speed < 0.02 ? still : lerp(SLOW, FAST, saturate(speed / FASTEST));
     near = lerp(near * ratio.x * ratio.y, 1.0, saturate(speed));
