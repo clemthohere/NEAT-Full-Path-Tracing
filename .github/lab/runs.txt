@@ -1,4 +1,1 @@
-neon | name=back grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0
-neon | name=fore grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0
-neon | name=backfast grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0
-neon | name=film film=1 grain=.12 truth=0 flies=40 warm=40 frames=40
+neon | name=dull rough=.65 w=320 h=180 truth=60 warm=70 frames=40 jitter=1 samples=1 film=1 grain=.3 limit=1300
