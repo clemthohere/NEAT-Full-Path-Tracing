@@ -1429,8 +1429,8 @@ void weighLevel()
 #define FOLD_LOOKS 3u // the title's measure trembles by a tenth from frame to frame: the pixel's own fold goes by the nearest of these looks as well
 float foldOf(float4 light) { return max(light.w - 1.0, FOLD_LEAST); }
 float3 unfolded(float4 light) { return light.rgb / foldOf(light); }
-// w: 0 on hair, which knows no slope.
-float4 leansAt(uint index) { uint2 v = world.Load2(pathAt(index, gTick & 1u)); return float4(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y), f16tof32(v.y >> 16)); }
+// (Of somebody alone: all else keeps a way there. 0 on hair, which knows no slope.)
+float3 leansAt(uint index) { uint2 v = world.Load2(pathAt(index, gTick & 1u)); return float3(f16tof32(v.x), f16tof32(v.x >> 16), f16tof32(v.y)); }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void skin(uint3 id : SV_DispatchThreadID)
@@ -1451,7 +1451,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     v[0] = float4(unfolded(own), foldOf(own));
     float mean = v[0].w * lum(v[0].rgb), total = v[0].w, fold = v[0].w, folds = 1.0;
     float3 middle = n * v[0].w; // how all of them face
-    t[0] = leansAt(index).xyz / v[0].w;
+    t[0] = leansAt(index) / v[0].w;
     [loop] for (uint i = 1u; i < 17u; i++)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
@@ -1468,7 +1468,7 @@ void skin(uint3 id : SV_DispatchThreadID)
         float w = same * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z)), its = foldOf(c);
         if (i <= FOLD_LOOKS) { fold += w * its; folds += w; }
         w *= its;
-        v[i] = float4(unfolded(c), w); t[i] = leansAt(j).xyz / its;
+        v[i] = float4(unfolded(c), w); t[i] = leansAt(j) / its;
         mean += w * lum(v[i].rgb); total += w; middle += w * faces;
     }
     mean /= total;
@@ -1479,8 +1479,8 @@ void skin(uint3 id : SV_DispatchThreadID)
     float3 sum = 0.0, slope = 0.0;
     [loop] for (k = 0u; k < 17u; k++)
     {
-        float left = v[k].w * min(1.0, 4.0 * even / max(lum(v[k].rgb), 1e-20));
-        sum += v[k].rgb * left; slope += t[k] * left;
+        float3 one = bounded(v[k].rgb, 4.0 * even);
+        sum += v[k].w * one; slope += t[k] * (v[k].w * lum(one) / max(lum(v[k].rgb), 1e-20));
     }
     // What is evened is the light of a face that lies as all of these do on the mean: along that there is no slope.
     middle = normalize(middle);

@@ -1531,10 +1531,10 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     else
     {
         // People keep no way, but in its place how much more of this light comes to what faces it than to the place as it lies: across its normal, as "skin" wants it.
-        // (Hair knows no such slope, and says so.)
+        // (Hair knows no such slope.)
         leans = (leans - s.n * dot(leans, s.n)) * (gCam.exposure / float(many));
         uint3 h = s.hair || !all(isfinite(leans)) ? 0u : f32tof16(clamp(leans, -60000.0, 60000.0)); // (both signs: not packHalf4)
-        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z | (s.hair ? 0u : 0x3c000000u), 0u, 0u));
+        world.Store4(pathAt(index, side), uint4(h.x | h.y << 16, h.z, 0u, 0u));
         world.Store(endAt(index, side), (here + 1u) << 17);
     }
     // What was found just now, should the way chosen be blocked, and for "evenFind": its last part says whether anything was.
@@ -3337,7 +3337,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         {
             lit = unpackHalf4(held_).rgb / gCam.exposure;
             cameFrom(s.n, s.n, lit);
-            [branch] if (gTells) gFrom += leansAt(index).xyz / gCam.exposure;
+            [branch] if (gTells) gFrom += leansAt(index) / gCam.exposure;
         }
         if (!o.keep || !o.one) gleam = mirror.rgb / gCam.exposure;
         coat_ = unpack9(thru_) / gCam.exposure;
