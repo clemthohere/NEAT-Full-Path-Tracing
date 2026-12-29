@@ -142,8 +142,8 @@ float3 under(Pixel s, uint index, out float part)
     float3 left = exp(-(WATER_TAKES + WATER_MURK) * (away * (1.0 + max(-d.z, 0.0))));
     float fade = WATER_SEE * (1.0 - smoothstep(2.0, 4.0, deep_)) * (1.0 - smoothstep(30.0, 60.0, s.z)) * (1.0 - fresnel(s.nv)) * (1.0 - smoothstep(0.15, 0.35, s.rough)); // (foam is rough)
     // The waves gather the sun on the ground here and spread it there.
-    float3 l = asfloat(world.Load3(48));
-    if (world.Load(60) && l.z > 0.01) left *= clamp(1.0 + 0.6 * WATER_RIPPLE * (dot(s.n, l) / max(l.z, 0.25) - 1.0), 0.55, 1.35);
+    float3 l = asfloat(facts.Load3(48));
+    if (facts.Load(60) && l.z > 0.01) left *= clamp(1.0 + 0.6 * WATER_RIPPLE * (dot(s.n, l) / max(l.z, 0.25) - 1.0), 0.55, 1.35);
     part = fade * lum(left);
     return bounded(light, CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20)) * left * fade;
 }
@@ -179,20 +179,20 @@ void tides(Pixel s, float open_)
 // Sun that enters a wave on the side towards it and comes out again green.
 float3 crest(Pixel s)
 {
-    float3 l = asfloat(world.Load3(48));
-    if (!world.Load(60) || l.z < 0.01 || s.z > 300.0) return 0.0;
+    float3 l = asfloat(facts.Load3(48));
+    if (!facts.Load(60) || l.z < 0.01 || s.z > 300.0) return 0.0;
     float lean = saturate(dot(s.n, l) / max(l.z, 0.25) - 1.0);
-    return asfloat(world.Load3(64)) * cloudAt(s.p + gCam.position - asfloat(world.Load3(80)))
+    return asfloat(facts.Load3(64)) * cloudAt(s.p + gCam.position - asfloat(facts.Load3(80)))
         * float3(0.05, 0.16, 0.13) * (l.z / PI * WATER_CREST * (1.0 - foamy(s)) * min(3.0 * lean, 1.0) * (1.0 - smoothstep(150.0, 300.0, s.z)));
 }
 // What a shadow leaves of the light that comes out of the water: the title has none
 // there. The sky's part stays. Water is not clear: its shadows have soft edges.
 float drowned(Pixel s, inout float open_)
 {
-    float3 l = asfloat(world.Load3(48));
-    if (!world.Load(60) || l.z < 0.01 || s.z > 600.0) return 1.0;
-    float3 at = s.p + gCam.position - asfloat(world.Load3(80));
-    float sun = lum(asfloat(world.Load3(64))) * l.z * (1.0 - fresnel(l.z)) * cloudAt(at);
+    float3 l = asfloat(facts.Load3(48));
+    if (!facts.Load(60) || l.z < 0.01 || s.z > 600.0) return 1.0;
+    float3 at = s.p + gCam.position - asfloat(facts.Load3(80));
+    float sun = lum(asfloat(facts.Load3(64))) * l.z * (1.0 - fresnel(l.z)) * cloudAt(at);
     float sky = PI * 0.5 * (lum(skyLight(float3(0.0, 0.0, 1.0))) + lum(skyLight(normalize(float3(-l.xy, 0.5)))));
     float part = saturate(sun / max(sun + sky, 1e-6) * WATER_DARK);
     if (part < 0.02) return 1.0;
@@ -223,7 +223,7 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         Pixel s = (Pixel)0;
         if (pane(id, s.z, s.n, s.rough))
         {
-            axes(gCam);
+            axes();
             s.p = outRay(id) * s.z; s.back = -normalize(s.p);
 #ifndef WATER
             // Seen from inside as from outside.
