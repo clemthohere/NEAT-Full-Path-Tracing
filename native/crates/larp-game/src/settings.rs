@@ -135,7 +135,8 @@ impl Target {
             Target::Sharpening => Some("0.2"),
             Target::RayReconstruction => Some("on with DLSS"),
             Target::RrRaw => Some("on"),
-            Target::PathTracing | Target::BeerRr | Target::RrRtBlend | Target::RtUltra => Some("off"),
+            Target::PathTracing => Some("normal with DLSS"),
+            Target::BeerRr | Target::RrRtBlend | Target::RtUltra => Some("off"),
             Target::ReflectionRays => Some("full"),
             Target::NeuralRendering => Some("off"),
             Target::NeuralRenderingScale => Some("100%"),
@@ -828,7 +829,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "path_tracing",
         page: Page::Picture,
         label: "Path tracing",
-        about: "All light, shadows and reflections follow real rays. The best picture there is, for about a quarter more time a frame. Needs an NVIDIA RTX card and DLSS, and turns Ray Reconstruction on.",
+        about: "All light follows real rays: on normal for a quarter to a third more time a frame. Paths a pixel, at most: light 1 on every other, normal 1, high 2, max 4. Needs an RTX card and DLSS, turns Ray Reconstruction on.",
         target: Target::PathTracing,
         choices: &[c("off", 0.0), c("light", 1.0), c("normal", 2.0), c("high", 3.0), c("max", 4.0)],
         when: When::Now,
@@ -1515,7 +1516,7 @@ mod tests {
         assert_eq!(at("path_tracing") + 1, at("ray_reconstruction"));
         let def = &SETTINGS[at("path_tracing")];
         assert_eq!((def.page, def.target, def.when), (Page::Picture, Target::PathTracing, When::Now));
-        assert_eq!(def.target.layer_default(), Some("off"));
+        assert_eq!(def.target.layer_default(), Some("normal with DLSS"));
         assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
         let choices: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
         assert_eq!(choices, [("off", 0.0), ("light", 1.0), ("normal", 2.0), ("high", 3.0), ("max", 4.0)]);

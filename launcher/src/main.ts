@@ -17,6 +17,7 @@ import {
   offeredChoice,
   offeredChoices,
   onlyConsole,
+  pathTracingLevels,
   pathFields,
   programKeys,
   promptStyleOptions,
@@ -348,7 +349,7 @@ const CONCRETE_TITLE_DEFAULTS: Record<string, string> = {
   display_mode: 'borderless',
   hdr: 'off',
   frame_rate: '30',
-  path_tracing: 'off',
+  path_tracing: 'normal',
   upscaler: 'dlss',
   upscaler_mode: 'quality',
   upscaler_sharpening: '0.2',
@@ -402,7 +403,7 @@ function isFieldModified(key: string): boolean {
 }
 
 function isPathTraced(): boolean {
-  return !['default', 'off'].includes(settingValue('path_tracing'))
+  return effectiveTitleValue('path_tracing', settingValue('path_tracing')) !== 'off'
 }
 
 /** What a row of the HDR grading needs from the tone mapper, where that is not chosen. */
@@ -441,6 +442,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   }
   if (key === 'renderScale' && up !== 'off') return { disabled: true, offHint: 'Only when Upscaler is Off.' }
   const noDlss = up === 'off'
+  if (key === 'path_tracing' && !isNvidiaGpu()) {
+    return { disabled: true, offHint: "Needs an NVIDIA RTX card. The game keeps its own light." }
+  }
   if ((key === 'ray_reconstruction' || key === 'path_tracing') && noDlss) {
     return { disabled: true, offHint: 'Only when Upscaler is set to DLSS.' }
   }
@@ -853,26 +857,26 @@ function getTopbarSubtitle(): string {
   switch (tab) {
     case 'Play':
       return ready && boot.nativeMissing
-        ? "NEAT's native program is missing here: Play starts the older compatibility layer. PC Setup says how to get it back."
+        ? 'Native renderer files are missing — Play will fall back to the legacy layer. Open PC Setup to restore them.'
         : ready
-        ? 'The Xbox Series X version as a native Windows program · Path tracing and DLSS Ray Reconstruction · Frame generation up to 6×'
-        : 'Two steps: point NEAT at the game and at neat.exe. Everything else is set up for you.'
+        ? 'Photorealistic Path Tracing · Global Illumination, Ambient Occlusion & RT Reflections on Native Direct3D 12'
+        : 'Point NEAT to your game folder and executable — everything else is configured automatically.'
     case 'Setup':
-      return 'Checks your PC for the usual causes of crashes and low FPS, and fixes them in one click.'
+      return 'Verifies your NVIDIA card, driver, page file and Windows settings, with one-click fixes.'
     case 'Settings':
-      return 'Changes save by themselves and apply the next time the game starts. In the game, F10 has those that change live.'
+      return 'Changes auto-save for your next launch. Press F10 in-game for live Path Tracing and visual tuning.'
     case 'Runtimes': {
       const verified = packages.filter(p => p.status === 'Verified').length
       return runtimesChecked
         ? `${verified} / ${packages.length} verified · SHA-256`
-        : 'Signed runtimes from their makers'
+        : 'Official vendor runtimes (Direct3D 12, DLSS, Streamline, XeSS)'
     }
     case 'Journal':
-      return "How your sessions ran, from the game's own log, and what a changed setting brought."
+      return 'Session frame rate, 1% lows, VRAM usage, and before/after impact of setting changes.'
     case 'Trophies':
-      return 'All of the game\'s, and how far you are with each.'
+      return 'Track all 54 game trophies, unlock progress, and in-game notification alerts.'
     case 'Mods':
-      return 'What others made for the game: add, order, turn on and off.'
+      return 'Install, reorder, and toggle game mods — changes apply on your next launch.'
     case 'Console':
       return `${logLines.length.toLocaleString()} lines captured`
   }
@@ -1403,6 +1407,27 @@ function renderRequiredRuntimesBanner(): string {
     </div>`
 }
 
+/** What the chosen level of path tracing does, in a line. */
+function pathTracingHint(): string {
+  const chosen = effectiveTitleValue('path_tracing', settingValue('path_tracing'))
+  const level = pathTracingLevels.find(level => level.value === chosen)
+  if (!level) return "The game's own light. Normal is the default."
+  const does = `${level.hint}, up to ${level.bounces} bounces.`
+  return chosen === 'normal' ? `${does} A quarter to a third more time a frame.` : does
+}
+
+/** What all of them do, under the setting. */
+function renderPathTracingLevels(): string {
+  const rows = pathTracingLevels.map(level => `
+          <tr data-level="${level.value}"><th scope="row">${level.label}${level.value === defaultChoice('path_tracing') ? ' <small>default</small>' : ''}</th><td>${level.paths}</td><td>${level.bounces}</td></tr>`)
+  return `
+        <table class="level-table">
+          <thead><tr><th scope="col">Level</th><th scope="col">Light paths per pixel, up to</th><th scope="col">Bounces, up to</th></tr></thead>
+          <tbody>${rows.join('')}</tbody>
+        </table>
+        <p class="setting-desc">Higher levels also check more lamps and follow light farther: less noise and a steadier picture, but fewer fps. Normal takes a quarter to a third more time a frame than Off. Where path tracing cannot run, as with DLAA at 4K, the game keeps its own light.</p>`
+}
+
 function renderQuickGraphicsInner(): string {
   const up = settingValue('upscaler')
   const rr = settingValue('ray_reconstruction')
@@ -1423,39 +1448,34 @@ function renderQuickGraphicsInner(): string {
 
   return `
     <div class="quick-grid">
-      ${row(
-        onlyConsole.label,
-        'NEAT always runs the game as Xbox Series X.',
-        onlyConsoleHtml(),
-      )}
-      ${row('Resolution', 'Size of the finished picture. More than your screen has is slower.', renderResolutionSelectHtml('quick-resolution'))}
+      ${row('Resolution', 'Output resolution — higher than native increases GPU load.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
         'Upscaler',
-        'Draws at a lower resolution and upscales the picture.',
+        'DLSS Super Resolution internal render scale.',
         renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
       ${row(
-        'Ray Reconstruction',
-        rrDim.disabled && rrDim.offHint ? rrDim.offHint : 'DLSS AI denoiser for ray-traced shadows and reflections.',
-        renderSegmentedHtml('setting', 'ray_reconstruction', rr, segmentedTitleControls.ray_reconstruction, rrDim.disabled),
-      )}
-      ${row(
-        'Path tracing',
-        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Real rays for all light, for a quarter to a third more time a frame.',
+        'Path Tracing',
+        ptDim.disabled && ptDim.offHint ? ptDim.offHint : pathTracingHint(),
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
-        'Frame generation',
+        'DLSS Ray Reconstruction',
+        rrDim.disabled && rrDim.offHint ? rrDim.offHint : 'Neural denoiser for path tracing, shadows, and reflections.',
+        renderSegmentedHtml('setting', 'ray_reconstruction', rr, segmentedTitleControls.ray_reconstruction, rrDim.disabled),
+      )}
+      ${row(
+        'Frame Generation',
         !fgOff && gen === 'xess' && !isIntelGpu()
-          ? 'Intel XeSS runs at 2× on NVIDIA GPUs.'
-          : 'Inserts generated frames between rendered ones.',
+          ? 'Intel XeSS Frame Generation runs at 2× on NVIDIA RTX GPUs.'
+          : 'Optional DLSS / XeSS generated frames for smoother motion.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
       ${row(
-        'FPS cap',
-        'Highest frame rate the game runs at.',
+        'Frame Rate Cap',
+        'Maximum rendered FPS cap (generated frames stack on top).',
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
     </div>
@@ -1595,7 +1615,10 @@ function renderPlay(): string {
       <div id="last-session">${renderLastSession(sessions.at(-1), journalHost())}</div>
       <section class="loadout glass" aria-label="Launch settings">
         <div class="loadout-head">
-          <h2 class="section-title">Launch settings</h2>
+          <div class="loadout-title-wrap">
+            <h2 class="section-title">Launch settings</h2>
+            <span class="platform-chip"><span class="dot ok"></span>Xbox Series X · Native D3D12</span>
+          </div>
           <div class="loadout-links">
             <button type="button" class="link-btn quiet" data-jump-settings="quality">
               <span>Graphics quality</span>
@@ -1689,7 +1712,7 @@ function renderTitleSettingRow(def: Definition): string {
           <label class="setting-label" for="${id}">${esc(def.label)}</label>
           <span class="mod-dot" title="Modified from default"></span>
         </div>
-        <p class="setting-desc">${esc(desc)}</p>
+        <p class="setting-desc">${esc(desc)}</p>${def.key === 'path_tracing' ? renderPathTracingLevels() : ''}
       </div>
       <div class="${cellClass}">
         <button type="button" class="btn sm icon-only ghost revert-btn"
@@ -1893,7 +1916,7 @@ function renderUpscalingCallout(): string {
       <div class="callout-body">
         <span class="callout-icon">${icons.spark}</span>
         <p class="callout-text">
-          <strong>NEAT RTX Default:</strong> DLSS Performance, Ray Reconstruction with raw reflections, ${hasDlssFrameGeneration() ? 'DLSS' : 'XeSS'} Frame Generation 2× and Reflex.${hasMultiFrameGeneration() ? ' Your card can go up to 6× below.' : ''}
+          <strong>NEAT RTX Default:</strong> DLSS Performance, path tracing on Normal, Ray Reconstruction, ${hasDlssFrameGeneration() ? 'DLSS' : 'XeSS'} Frame Generation 2× and Reflex.${hasMultiFrameGeneration() ? ' Your card can go up to 6× below.' : ''}
         </p>
       </div>
       <div class="callout-actions">
@@ -1909,13 +1932,13 @@ function renderUpscalingCallout(): string {
 
 function renderDlssRuntimeCallouts(): string {
   if (!runtimesChecked) return ''
-  const dlssAvailable = !getFieldDimState('ray_reconstruction').disabled
+  const dlssAvailable = settingValue('upscaler') !== 'off'
   const fg = settingValue('frame_generation')
   const fgActive = fg !== 'default' && fg !== 'off'
   const wantsXess = fgActive && settingValue('frame_generator') === 'xess'
   const features = [
     { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
-    { enabled: dlssAvailable && settingValue('ray_reconstruction') !== 'off', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
+    { enabled: dlssAvailable && (settingValue('ray_reconstruction') !== 'off' || isPathTraced()), id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
   ]
   const unavailable = !config.paths.larpExe
   const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
@@ -2910,6 +2933,8 @@ function journalHost(): JournalHost {
 async function refreshSessions(): Promise<void> {
   try {
     const next = await invoke<Session[]>('sessions')
+    // (Before path tracing was on by default, a session that says nothing of it had none.)
+    for (const one of next) one.settings.path_tracing ??= 'off'
     if (JSON.stringify(next) === JSON.stringify(sessions)) return
     sessions = next
     if (tab === 'Journal') renderPane()
@@ -4194,6 +4219,7 @@ function applyBestPreset(): void {
     const preset: Values = {
       upscaler: 'dlss',
       upscaler_mode: 'performance',
+      path_tracing: 'normal',
       ray_reconstruction: 'on',
       frame_generation: '2x',
       rr_raw: 'on',
@@ -4205,7 +4231,7 @@ function applyBestPreset(): void {
       pendingSettingWrites[k] = v
       values[k] = v
     }
-    void flushSettingWrites('DLSS Perf + RR + FG 2× + Reflex')
+    void flushSettingWrites('DLSS Perf + Path tracing + RR + FG 2× + Reflex')
   }
   refreshSettingsViewPreservingFocus()
 }
@@ -5483,13 +5509,15 @@ function mountShell(): void {
 
       <header class="appbar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region aria-label="NEAT">
-          <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <path d="M14 3.25A10.75 10.75 0 1 0 24.75 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" opacity="0.88"/>
-            <path d="M24.2 3.8L14 14" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/>
-            <path d="M19.4 3.4L14 14" stroke="var(--accent)" stroke-width="1.15" stroke-linecap="round" opacity="0.52"/>
-            <path d="M24.6 8.6L14 14" stroke="var(--accent)" stroke-width="1.15" stroke-linecap="round" opacity="0.52"/>
-            <circle cx="14" cy="14" r="2.75" fill="var(--accent)"/>
-          </svg>
+          <span class="brand-squircle" aria-hidden="true">
+            <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+              <path d="M14 3.25A10.75 10.75 0 1 0 24.75 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+              <path d="M24.2 3.8L14 14" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round"/>
+              <path d="M19.4 3.4L14 14" stroke="var(--accent)" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/>
+              <path d="M24.6 8.6L14 14" stroke="var(--accent)" stroke-width="1.25" stroke-linecap="round" opacity="0.55"/>
+              <circle cx="14" cy="14" r="2.8" fill="var(--accent)"/>
+            </svg>
+          </span>
           <span class="brand-name" data-tauri-drag-region>NEAT</span>
         </div>
         <nav class="rail-nav appnav" role="tablist" aria-orientation="horizontal" aria-label="Primary views">

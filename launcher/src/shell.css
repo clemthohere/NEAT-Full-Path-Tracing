@@ -163,13 +163,11 @@ select:disabled {
 }
 
 /* behind inner pages quiet the focal bloom so dense settings stay sharp */
-.optic-bloom,
-.optic-focus-halo {
+.optic-bloom {
   transition: opacity 0.6s var(--ease);
 }
 
-.app-frame:not([data-view="Play"]) .optic-bloom,
-.app-frame:not([data-view="Play"]) .optic-focus-halo {
+.app-frame:not([data-view="Play"]) .optic-bloom {
   opacity: 0.25;
 }
 
@@ -190,9 +188,6 @@ select:disabled {
 .optic-glow-core { stop-color: var(--accent); stop-opacity: 0.16; }
 .optic-glow-mid { stop-color: color-mix(in oklab, var(--accent) 55%, var(--fg)); stop-opacity: 0.05; }
 .optic-glow-edge { stop-color: var(--accent); stop-opacity: 0; }
-.optic-beam-in { stop-color: var(--accent); stop-opacity: 0.42; }
-.optic-beam-mid { stop-color: color-mix(in oklab, var(--accent) 70%, var(--fg)); stop-opacity: 0.18; }
-.optic-beam-out { stop-color: var(--fg); stop-opacity: 0; }
 
 .optic-layer {
   /* (Not translate3d: with that each layer keeps a picture as large as the window.) */
@@ -202,71 +197,9 @@ select:disabled {
 
 .optic-bloom { opacity: 0.5; }
 
-.optic-rings circle {
-  fill: none;
-  stroke: color-mix(in oklab, var(--fg) 14%, var(--bg));
-  stroke-width: 1;
-  opacity: 0.45;
-}
-
-.optic-rings circle.is-major {
-  stroke: color-mix(in oklab, var(--accent) 34%, var(--bg));
-  stroke-dasharray: 4 6;
-  opacity: 0.55;
-}
-
-.optic-incident .ray-line {
-  stroke: color-mix(in oklab, var(--fg) 24%, var(--bg));
-  stroke-width: 0.85;
-  stroke-dasharray: 3 5;
-  opacity: 0.48;
-}
-
-.optic-incident .ray-line.is-major {
-  stroke: color-mix(in oklab, var(--accent) 46%, var(--bg));
-  stroke-width: 1.05;
-  opacity: 0.65;
-}
-
-.optic-refracted .ray-refracted {
-  stroke-width: 0.9;
-  opacity: 0.42;
-}
-
-.optic-refracted .ray-refracted.is-major {
-  stroke-width: 1.25;
-  opacity: 0.72;
-}
-
-.optic-lens-arc {
-  fill: none;
-  stroke: color-mix(in oklab, var(--accent) 62%, var(--fg));
-  stroke-width: 1.4;
-  opacity: 0.55;
-}
-
-.optic-tick {
-  stroke: color-mix(in oklab, var(--fg) 30%, var(--bg));
-  stroke-width: 1;
-  opacity: 0.4;
-}
-
-.optic-tick.is-major {
-  stroke: var(--accent);
-  stroke-width: 1.25;
-  opacity: 0.68;
-}
-
 .optic-focus-core {
   fill: var(--accent);
   opacity: 0.85;
-}
-
-.optic-focus-halo {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1;
-  opacity: 0.42;
 }
 
 /* wavefront scene: stochastic samples resolving into optical contours */
@@ -300,7 +233,6 @@ select:disabled {
 
 /* Each moves once and ends where it stands without: then it is no layer of its own any more, and nothing is drawn again. */
 .scene.is-moving .optic-bloom { animation: neat-pulse 8s ease-in-out; }
-.scene.is-moving .optic-focus-halo { animation: neat-pulse 4s ease-in-out 2; }
 .scene.is-moving .contour-set { animation: scene-turn 8s ease-in-out; }
 .scene.is-moving .contour-1 { animation-direction: reverse; }
 .scene.is-moving .coast-glints path { animation: coast-glint 3s ease-in-out 2; }
@@ -2796,4 +2728,407 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 
 @media (max-width: 900px) {
   .coast-palm:not(:last-child) { display: none; }
+}
+
+/* ============================================================================
+ * Visual Polish Layer — Corporate Optical Precision (Linear × Vercel × RTX)
+ * Inherits strictly from the 14 theme tokens so dark and light themes alike
+ * stay crisp, legible, and free of overflow at 1040×700 and down to 820px.
+ * Nothing here blurs what is behind it: the panels are nearly solid instead
+ * (see --glass), which costs the card and the memory far less.
+ * ============================================================================ */
+
+:root {
+  --r: 7px;
+  --r-in: 5px;
+  --r-lg: 11px;
+  --radius-md: 10px;
+}
+
+/* 1. Top App Bar — fix 8-tab overflow so window controls (— □ ×) never clip */
+.appbar {
+  gap: 14px;
+  padding-left: 16px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+}
+
+.appbar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 140px;
+  right: 80px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 48%, transparent) 52%,
+    color-mix(in srgb, var(--fg) 24%, transparent) 82%,
+    transparent 100%
+  );
+}
+
+.brand {
+  flex: none;
+  gap: 9px;
+}
+
+.brand-squircle {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--fg) 10%, var(--bg-elevated)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 18%, transparent);
+}
+
+.brand-squircle .brand-mark {
+  width: 17px;
+  height: 17px;
+}
+
+.brand-name {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.1em;
+}
+
+.appnav {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 1px;
+}
+
+.appnav .nav-item {
+  height: 30px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  white-space: nowrap;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+
+.appnav .nav-item[aria-selected="true"]::before {
+  left: 9px;
+  right: 9px;
+  bottom: calc((var(--appbar-height) - 30px) / -2);
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.appbar-end {
+  flex: none;
+  gap: 4px;
+}
+
+.rail-update-btn {
+  height: 26px;
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  border: 1px solid transparent;
+  transition: background 0.14s var(--ease), border-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+
+.rail-update-btn:hover:not(:disabled) {
+  border-color: var(--line);
+}
+
+.rail-update-ver {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.win-controls {
+  flex: none;
+}
+
+.win-btn {
+  width: 40px;
+}
+
+/* 2. Elevated Glass Surfaces & Cards across all views */
+.home .glass,
+.card,
+.runtimes-header-bar,
+.journal-card {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg-elevated) 90%, transparent)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 100%
+  );
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 6.5%, transparent),
+    0 12px 32px -22px rgba(0, 0, 0, 0.55);
+}
+
+/* (The rows in a card have no space of their own at its sides.) */
+.card {
+  padding: 4px 18px;
+}
+
+.card.trophies-head {
+  padding: 14px 18px;
+}
+
+/* 3. Home Hero, Play CTA & Platform Chip */
+.overview {
+  padding-top: 2px;
+}
+
+.hero-title {
+  letter-spacing: -0.032em;
+}
+
+.hero-meta {
+  max-width: 60ch;
+  color: var(--fg-muted);
+}
+
+.hero-play {
+  height: 54px;
+  border-radius: 9px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--accent) 94%, #ffffff) 0%,
+    var(--accent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 34%, transparent),
+    0 10px 26px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: transform 0.15s var(--ease), filter 0.15s var(--ease), box-shadow 0.15s var(--ease);
+}
+
+.hero-play:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 42%, transparent),
+    0 14px 32px -10px color-mix(in srgb, var(--accent) 68%, transparent);
+}
+
+.hero-play:active:not(:disabled) {
+  transform: translateY(0);
+  filter: brightness(0.96);
+}
+
+.hero-prep-actions .btn {
+  border-radius: 7px;
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 6%, transparent);
+}
+
+.hero-prep-actions .btn:hover:not(:disabled) {
+  border-color: var(--line-hi);
+  background: color-mix(in srgb, var(--surface-hover) 90%, transparent);
+}
+
+.loadout {
+  padding: 16px 22px 20px;
+}
+
+.loadout-head {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+}
+
+.loadout-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.platform-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.loadout #quick-graphics-body {
+  gap: 16px 28px;
+}
+
+/* What the levels of path tracing do, under the setting; the chosen one stands out. */
+.level-table {
+  margin: 10px 0 8px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+
+.level-table th,
+.level-table td {
+  padding: 4px 22px 4px 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 500;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.level-table thead th {
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+}
+
+.level-table small {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.setting-row:has([data-seg-value="light"][aria-pressed="true"]) [data-level="light"],
+.setting-row:has([data-seg-value="normal"][aria-pressed="true"]) [data-level="normal"],
+.setting-row:has([data-seg-value="high"][aria-pressed="true"]) [data-level="high"],
+.setting-row:has([data-seg-value="max"][aria-pressed="true"]) [data-level="max"] {
+  color: var(--accent);
+}
+
+/* 4. Last Session Sparkline Strip */
+.last-session {
+  padding: 12px 18px;
+  border-radius: var(--r-lg);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 5%, var(--bg-elevated)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 45%
+  );
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 6%, transparent);
+  /* (At once: fading so wide a gradient takes a third of a processor core while the mouse is over it.) */
+  transition: none;
+}
+
+.last-session:hover {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+
+/* 5. Segmented Controls, Active Path Tracing Accent & Frame Gen Spacing */
+.segmented {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 68%, var(--surface));
+  border: 1px solid var(--line);
+}
+
+.seg-btn {
+  border-radius: 5.5px;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+
+.seg-btn[aria-pressed="true"] {
+  background: var(--surface-hover);
+  color: var(--fg);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--fg) 10%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.seg-btn[data-seg-key="path_tracing"][aria-pressed="true"]:not([data-seg-value="off"]) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--accent);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.loadout .quick-pair {
+  gap: 6px;
+}
+
+.loadout .seg-btn[data-seg-key="frame_generation"] {
+  padding-inline: 6px;
+  font-size: 12px;
+}
+
+.loadout .seg-btn[data-seg-key="frame_generator"] {
+  padding-inline: 8px;
+  font-size: 12px;
+}
+
+/* 6. Primary Buttons (Topbar Play, Add Files, Apply) */
+.btn.primary {
+  border-radius: 7px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--accent) 94%, #ffffff) 0%,
+    var(--accent) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 30%, transparent),
+    0 6px 18px -8px color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+/* 7. Journal KPI Cards & Gradient FPS Curve */
+.journal-tiles {
+  gap: 10px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+}
+
+.journal-tile {
+  padding: 13px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 52%, var(--bg-elevated));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.journal-tile:first-child .journal-tile-value {
+  color: var(--accent);
+}
+
+.journal-tile-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-fill {
+  fill: url(#journal-curve-grad);
+  opacity: 1;
+}
+
+.curve-line {
+  stroke-width: 2.2;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+
+.journal-chip {
+  border-radius: 999px;
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
+}
+
+@media (max-width: 940px) {
+  .appbar { gap: 8px; padding-left: 12px; }
+  .appnav .nav-item { padding: 0 7px; font-size: 12px; }
+  .rail-update-label { display: none; }
 }

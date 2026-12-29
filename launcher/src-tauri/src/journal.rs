@@ -114,7 +114,9 @@ pub fn told(launch: &LaunchOptions, settings: Values) -> Result<String> {
         anyhow::bail!("launch options are an object");
     };
     let launch = all.into_iter().filter(|(key, value)| own.get(key) != Some(value)).collect();
-    let settings = settings.into_iter().filter(|(_, value)| value != "default").collect();
+    let mut settings: Values = settings.into_iter().filter(|(_, value)| value != "default").collect();
+    // (Its default was another once: a session that says nothing of it had none.)
+    settings.entry("path_tracing".into()).or_insert_with(|| "normal".into());
     Ok(format!("{TOLD}{}", serde_json::to_string(&Told { at: now(), launch, settings })?))
 }
 
@@ -487,7 +489,7 @@ mod tests {
         let one = all(&text).1.remove(0);
         assert!(one.began > 1_798_282_800_500 / 2 && one.launch == Some(Map::from_iter([("anisotropy".to_owned(), 8.into())])));
         // (The game's own list says no more then.)
-        assert_eq!(one.settings, Values::from([("upscaler".to_owned(), "dlss".to_owned())]));
+        assert_eq!(one.settings, Values::from([("path_tracing", "normal"), ("upscaler", "dlss")].map(|(k, v)| (k.to_owned(), v.to_owned()))));
     }
 
     #[test]
