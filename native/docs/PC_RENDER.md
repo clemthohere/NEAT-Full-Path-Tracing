@@ -1367,11 +1367,13 @@ came from, and a cache of light by place.
   bound goes up by what the spot in that direction is known to give, and is none for what the picture shows in a smooth one: a lamp in a puddle, in car paint or in a
   pane is as bright as it is and not grey. Tried with 400,000 ways each on roughnesses from 0.1 to 0.45 seen from flat to steep: the same mean as without spots and
   without a bound, a fifth to a fortieth of the noise.
-  *A lamp's glass and its highlight* are the same light, and a wet road under a street lamp had both. In a dull mirror the glass counts only by what the highlight
-  lacks (`highlightHas`): nothing near by, all of it past the lamp's reach or beside its cone. The reference has it so as well.
+  *A lamp's glass and its highlight* are the same light. In a dull mirror the glass counts only by what the highlight lacks (`highlightHas`), and that goes by how
+  strong the highlight really is (`standsFor`): the title makes it as strong as if each lamp shone with a strength of 1 (`OFF_CLIP`), and leaves the rest to its own
+  rays that find the lamp. So of a street lamp nearly the whole glass counts, of a weak one next to nothing, and all of it past the lamp's reach or beside its cone.
+  The reference has it so as well. For a few hours of 28 December the highlight was taken for whole, and a wet road under street lamps had a quarter of its sheen.
   The same holds for *what a lamp gives to its own holder* (`ownLight`, `ownLights`). The engine's lamps shine from a point, and a holder a finger away gets half of all
-  the light; what it sends on made each street lamp nearly twice as bright in the reference's wet asphalt, as lone white dots. Now a dull mirror leaves out what a
-  lamp gives to places within 15 cm of it, and bit by bit less up to 35, by as much as its highlight has. Walls and ceilings around a lamp light the room as before.
+  the light. A dull mirror leaves out what a lamp gives to places within 15 cm of it, and bit by bit less up to 35, by as much as its highlight has: next to nothing
+  of it for a street lamp, whose holder shows in the wet road as it does to the eye. Walls and ceilings around a lamp light the room as before.
   *What is lit from close by* was too dark in all ways that bounce and in mirrors. A way that ends right beside a lamp is a rare white dot, so the lamp was taken to be
   farther away, by as much as the way is wide; but the wall kept how little it faces a lamp right before it, and got next to nothing: of a lamp 2 cm before a wall, for
   a way that knows 20 cm, a seventh. Now the lamp is lifted off the wall by that much instead (`lifted`): it faces it then, no place is brighter than before, and
