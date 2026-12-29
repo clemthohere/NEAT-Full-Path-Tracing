@@ -281,7 +281,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}, {"sunny", "1"}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
@@ -347,7 +347,7 @@ int main(int argc, char** argv)
     // The scene: a structure for each box, in the camera's place.
     Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); asked_.hanging = num("hanging"); Scene s = sceneOf(which, asked_);
     // ("at=x,y,z": the camera looks there, from the middle of the head; "fov": how wide.)
-    { V a; if (sscanf(keys["at"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.look = s.who.out(a); if (real_("fov") > 0) s.fov = real_("fov"); }
+    { V a; if (sscanf(keys["at"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.look = s.who.out(a); if (real_("fov") > 0) s.fov = real_("fov"); s.sunny = s.sunny * real_("sunny"); } // ("sunny=5": the sun so much stronger beside all else, as in a dark street)
     if (somebody) for (const Box& b : s.boxes) if (b.shape) printf("%s: %zu pieces\n", b.name, b.shape->pieces());
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
@@ -935,7 +935,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     {
         u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0}); const bool only_ = keys["truth"] == "exact"; const u32 first_ = ways_ / 2; if (only_) half1.assign(N, V{0, 0, 0});
         // (Once for each view on one computer.)
-        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
+        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact", "sunny"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
         if (only_) if (FILE* f = fopen(kept_e.c_str(), "rb")) { had_ = fread(exact.data(), 12, N, f) == N && fread(half1.data(), 12, N, f) == N; fclose(f); }
         auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
         auto straight = [&](V p, V n, bool sun) {
