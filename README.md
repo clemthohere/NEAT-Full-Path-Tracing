@@ -28,8 +28,8 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
       <br><sub><strong>Wet night reflections &amp; emissives</strong> — headlight and neon reflections across rain-soaked puddles</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with sharp ray-traced reflections and dappled foliage shadows">
-      <br><sub><strong>Crisp glass &amp; foliage shadows</strong> — sharp storefront reflections with ray-traced sun shadows</sub>
+      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with sharp path-traced reflections and dappled foliage shadows">
+      <br><sub><strong>Crisp glass &amp; foliage shadows</strong> — sharp storefront reflections with path-traced sun shadows</sub>
     </td>
   </tr>
   <tr>
