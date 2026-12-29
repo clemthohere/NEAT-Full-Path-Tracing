@@ -247,7 +247,7 @@ float3 hazed(float3 d, float away, float3 light, float open = 0.0)
 // eye and the place is taken off again: the mirror has another.)
 // "close": only what lies right there counts, for light and no mirror.
 static bool gMatte = false; // all it found last looks the same from everywhere ("remember_matte", rr_decode.hlsl)
-bool shownThen(float3 place, float3 n, bool close, out float3 light)
+bool shownThen(float3 place, float3 n, bool close, out float3 light, bool glass = false)
 {
     light = 0.0;
     uint3 of = facts.Load3(OFF_SHOWN + 80u);
@@ -262,7 +262,7 @@ bool shownThen(float3 place, float3 n, bool close, out float3 light)
     if (!(min(rim.x, rim.y) > 0.05 * rnd())) return false;
     float2 at = uv * float2(gFull) - 0.5, f = frac(at);
     int2 base = int2(floor(at));
-    float sum = 0.0, matte = 0.0, before = 0.03 + 0.004 * z, behind = close ? 0.03 + 0.01 * z : 4.0 + 0.15 * z;
+    float sum = 0.0, matte = 0.0, before = 0.03 + 0.004 * z, behind = close ? 0.03 + 0.01 * z : (glass ? 4.0 + 0.15 * z : 0.08 + 0.015 * z);
     [unroll] for (uint i = 0u; i < 4u; i++)
     {
         int2 q = clamp(base + int2(i & 1u, i >> 1), 0, int2(gFull) - 1);
@@ -491,27 +491,31 @@ void glossGlints(float alpha) { gShine = max(alpha, 0.03); gShineTo = gGloss.to;
 // What the varnish of a painted thing, or its metal, shows to whoever looks at
 // it in a mirror: the sky or what stands there, and the sun. Without it cars in
 // windows looked like clay.
-float3 varnish(Hit h, float3 d, float3 a, float2 finish)
+float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat)
 {
     float nv = saturate(-dot(h.normal, d)), rough = saturate(finish.y), alpha = max(rough * rough, 0.02);
     float3 f = lerp(0.04, a, saturate(finish.x));
     f += (max(1.0 - rough, f) - f) * pow(1.0 - nv, 5.0);
+    coat = saturate(f);
     float3 o = h.position + h.normal * 0.012, r = reflect(d, h.normal), light = 0.0;
     uint4 sun = facts.Load4(48);
     float3 l = asfloat(sun.xyz), m = normalize(l - d);
     float nl = dot(h.normal, l);
     if (sun.w && nl > 0.0)
     {
-        float nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m)), a2 = alpha * alpha, e = nh * nh * (a2 - 1.0) + 1.0;
-        float g = min(a2 * INV_PI * nl / max(e * e * 4.0 * lh * lh, 1e-6), 8.0);
+        float sa = max(alpha, 0.06), nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m)), a2 = sa * sa, e = nh * nh * (a2 - 1.0) + 1.0;
+        float g = min(a2 * INV_PI * nl / max(e * e * 4.0 * lh * lh, 1e-6), 3.0);
         if (g > 0.02 && sunny(o, inSun(l)))
             light += f * g * asfloat(facts.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * panes();
     }
     if (dot(r, h.normal) <= 0.0) return light;
     gRays++;
+    uint oldSees = gSees;
+    gSees = MIRROR_SEES;
     Hit q = beyond(o, r, 0.0, reach);
+    gSees = oldSees;
     f *= panes();
-    if (q.kind == 0u) return light + f * (rough < 0.35 ? skyFine(r) : aired(o, r, 10000.0, skyLight(r), 0.0));
+    if (q.kind == 0u) return r.z < 0.0 ? light : light + f * (rough < 0.35 ? skyFine(r) : aired(o, r, 10000.0, skyLight(r), 0.0));
     uint what, level;
     float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
     float3 b = albedo(q, foot, what);
@@ -550,6 +554,7 @@ Sheet sheetAs(float thin) { Sheet s; s.through = throughOf(thin); s.front = fron
 // Of the place met last.
 static Sheet gSheet = { 0.0, 1.0, 0.0 };
 static bool gLeaf = false; // it is a leaf
+static bool gVehicle = false; // it is a moving vehicle (skip light cache)
 // Curtains, lampshades and awnings that a ray meets do so as well: a room with its curtains drawn has its daylight from them. How thin one is only the title's picture
 // says ("matter"), so where one is seen near it is kept, by its material and its picture ("sheetSeen"); what was never seen is as good as a wall.
 // Only what hangs in the air, though: the title has the same number for a wall's wood or tiles, where it does nothing, for a lamp behind a wall lights it for nobody.
@@ -646,8 +651,9 @@ bool sunnyPart(float3 place, float3 n, Lit l)
 // goes from place to place kept it for each pixel all the way, through the longest part of its work.)
 void forget()
 {
-    gGloss = (Gloss)0; gGlints = 0.0; gShineTo = 0.0; gShineF0 = 0.0; gShines = 0.0; gSheen = 0.0; gFinish = 0.0; gGlows = 0.0; gSheet = noSheet(); gLeaf = false;
+    gGloss = (Gloss)0; gGlints = 0.0; gShineTo = 0.0; gShineF0 = 0.0; gShines = 0.0; gSheen = 0.0; gFinish = 0.0; gGlows = 0.0; gSheet = noSheet(); gLeaf = false; gVehicle = false;
 }
+bool isVehicle(uint record) { uint head = recordWord(record, 0); return (head & 7u) == 2u || carPart(head >> 22); }
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
 {
     forget();
@@ -675,7 +681,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     // the cells do, it looks itself for the sun and the lamps and goes on. (A
     // mirror's way that is as wide as a cell where it ends shows no more: what
     // it shows is five times as wide as "foot" says, to half its height.)
-    bool wide = !FIRST(b) || spread >= 0.1, all_ = gCoarse || (wide ? h.t : foot) * (wide ? 1.0 : 3.0) > size * (1.0 + rnd());
+    bool vehicle = isVehicle(h.record);
+    gVehicle = vehicle;
+    bool wide = !FIRST(b) || spread >= 0.1, all_ = !vehicle && (gCoarse || (wide ? h.t : foot) * (wide ? 1.0 : 3.0) > size * (1.0 + rnd()));
     // Leaves with the sun behind them glow: it comes through, yellower.
     behind = 0.0;
     bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
@@ -694,7 +702,12 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
     gSunApart = gFromPlace && gFlat == 2u;
     // (What is painted first and by itself: the ray to what stands in its varnish is where the most is held at once.)
-    [branch] if (painted_) { through *= a * (1.0 - saturate(finish.x)); light += came * varnish(h, d, a, finish); }
+    [branch] if (painted_)
+    {
+        float3 coat;
+        light += came * varnish(h, d, a, finish, coat);
+        through *= a * (1.0 - saturate(finish.x)) * (1.0 - most(coat));
+    }
     else
     {
         [branch] if (gGloss.on)
@@ -722,7 +735,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     // The other side of a corner or a fold stands in the last picture, with all its light: that is closer to it than what three more rays find. (Not what
     // mirrors: it has another light for the eye than for the place beside it.)
     float3 seen;
-    [branch] if (!all_ && wide && b == 0u && !painted_ && gFlat == 0u && !any(gGlows > 0.0) && !any(behind > 0.0) && (!shines_ || (finish.x < 0.5 && finish.y > 0.5))
+    [branch] if (!all_ && !vehicle && wide && b == 0u && !painted_ && gFlat == 0u && !any(gGlows > 0.0) && !any(behind > 0.0) && (!shines_ || (finish.x < 0.5 && finish.y > 0.5))
         && shownThen(h.position, h.normal, true, seen)) { light += came * seen; return true; }
 #endif
     // What comes through a curtain is what the cache has on its other side.
@@ -766,7 +779,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 }
 // From a place the cache does not know: the sun and the lamps on it, and where
 // the way goes from there (false: nowhere).
-bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 light, out float3 o, out float3 d)
+bool onward(Hit h, uint b, float spread, bool vehicle, inout float3 through, inout float3 light, out float3 o, out float3 d)
 {
     o = h.position + h.normal * 0.012; d = h.normal; gFine = 1.0;
     // (Of a way that shines "through" is what is spread of the light that comes to it, no more: it was whole when it came there.)
@@ -798,7 +811,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     gWorth = 0.0; gMirrored = false;
     if (b + 1u >= BOUNCES) return false;
     if (goes && gGloss.lit) through = 0.0;
-    else if (shown)
+    else if (shown && !vehicle)
     {
         uint level;
         float size = cellSize(length(h.position), level);
@@ -823,8 +836,8 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
     {
         // One way, by the light that is spread or by the mirror, as much as each sends on; it counts for what both make of it.
         float3 both = through + even;
-        float keep = clamp(max(both.x, max(both.y, both.z)) * (goes ? 5.0 : 2.5), 0.05, 1.0), mirror = lum(even) / max(lum(both), 1e-6);
-        if (rnd() >= keep) return false;
+        if (!(most(both) > 0.0)) return false;
+        float mirror = lum(even) / max(lum(both), 1e-6);
         if (!any(through > 0.0)) mirror = 1.0;
         if (rnd() < mirror)
         {
@@ -843,12 +856,16 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
             float lobe = facets(s, s.alpha, h2) / (2.0 * (s.nv + s.slant)), wide = nl * INV_PI;
             f = (through * wide + f * lobe) / max(mirror * lobe + (1.0 - mirror) * wide, 1e-9);
         }
-        through = f / keep;
+        through = f;
         return all(isfinite(through));
     }
     // Dark surfaces send little on: fewer paths go on from them, each for more.
-    float keep = clamp(max(through.x, max(through.y, through.z)) * (b == 0u ? 2.5 : 1.5), 0.05, 1.0);
-    if (rnd() >= keep) return false;
+    // Keep bounce 0 unconditionally and floor bounce 1 at 0.30 (matching truth.hlsl) so cold
+    // off-screen mirror hits and dark interiors do not die on early bounces.
+    float peak = most(through);
+    if (!(peak > 0.0)) return false;
+    float keep = b == 0u ? 1.0 : clamp(peak * 1.5, b == 1u ? 0.30 : 0.05, 1.0);
+    if (keep < 1.0 && rnd() >= keep) return false;
     through /= keep;
     d = cosineSample(h.normal, rnd2());
     return true;
@@ -856,7 +873,7 @@ bool onward(Hit h, uint b, float spread, inout float3 through, inout float3 ligh
 // The light that comes to "o" from "d": what is there, what shines on it, and
 // on from there; or, if "met", the light a way still finds from "h" on ("behind":
 // what "meet" said there). "face" is which way the place faces that it comes from.
-float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, float start, float spread, out float away, out float3 face)
+float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, float start, float spread, out float away, out float3 face, bool firstVehicle = false)
 {
     float3 light = 0.0, first = 1.0;
     away = 10000.0; face = -d;
@@ -906,10 +923,11 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             wanted(h, sharp, sharp);
             ends = meet(h, d, b, spread, through, light, behind);
         }
-        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, asfloat(facts.Load3(48)))) light += behind * panes();
+        if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, inSun(asfloat(facts.Load3(48))))) light += behind * panes();
         if (ends) break;
+        bool vehicle = met ? firstVehicle : isVehicle(h.record);
         met = false;
-        if (!onward(h, b, spread, through, light, o, d)) break;
+        if (!onward(h, b, spread, vehicle, through, light, o, d)) break;
         gCoarse = true;
         start = 0.0; // ("onward" has moved it out)
     }

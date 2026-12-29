@@ -34,7 +34,7 @@ float3 paneColour(uint record, uint4 head, uint prim, float2 bary)
     t.GetDimensions(0, size.x, size.y, mips);
     if (size.x < 1.0) return 1.0;
     if (family == 3u) { float4 xform = asfloat(recordWord4(record, 68)); uv = uv * xform.xy + xform.zw; }
-    float4 here = t.SampleLevel(wrapLinear, uv, min(2.0, mips - 1.0)), all_ = t.SampleLevel(wrapLinear, 0.5, mips - 1.0);
+    float4 here = t.SampleLevel(wrapLinear, uv, 0.0), all_ = t.SampleLevel(wrapLinear, 0.5, mips - 1.0);
     float dense = all_.w > PANE_DENSE ? PANE_FAINT : here.w;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)];
     if ((b.Load(4u + gVs) >> 7) & 0x1fffffcu)
@@ -43,8 +43,8 @@ float3 paneColour(uint record, uint4 head, uint prim, float2 bary)
         uint palette = recordWord(record, 60) & 0x7ffffffu;
         if (palette) here.rgb *= paletteTint(palette, uint(clamp(f16tof32(recordWord(record, 112) & 65535u), 0.0, 65535.0)), paletteIndex(16u));
     }
-    dense = saturate(dense);
-    float3 left = lerp(1.0, saturate(here.rgb) * (1.0 - 0.5 * dense), dense);
+    dense = min(saturate(dense), 0.55);
+    float3 left = lerp(1.0, max(saturate(here.rgb), 0.35), dense * 0.65);
     return all(isfinite(left)) ? left : 1.0;
 }
 static bool gLearns = false; // what panes there are is learned from these rays (suns.hlsli)

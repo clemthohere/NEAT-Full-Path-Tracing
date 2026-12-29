@@ -243,13 +243,14 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #ifdef LENSES
             gShown = 0.0;
 #endif
-            float3 light = follow(s.p + s.n * (0.004 + 0.0006 * s.z), d, 0.0, spread, away, face);
 #ifdef WATER
+            float3 light = follow(s.p + s.n * (0.004 + 0.0006 * s.z), d, 0.0, spread, away, face);
             light = hazed(d, away, light, 1.0);
             light = watery(s, light * (1.0 - WATER_SHADE * hollow * (1.0 - foamy(s))));
 #else
-            // (Lamps in smooth panes are as bright as they are: next to each other every way finds them.)
-            light = bounded(hazed(d, away, light), CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20) + (spread < 0.01 ? lum(gShown) : 0.0));
+            float3 light = follow(s.p + s.n * (0.015 + 0.0015 * s.z), d, 0.02 + 0.001 * s.z, spread, away, face);
+            // Clamp smooth-pane reflections (including lens() soffit/lamp glare) to CLAMP_MAX.
+            light = bounded(hazed(d, away, light), CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20));
 #endif
 #ifdef WATER
             // (its shadow for one pixel of two in turn: its neighbours know the rest)

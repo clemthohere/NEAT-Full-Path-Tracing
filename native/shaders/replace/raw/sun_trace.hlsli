@@ -188,10 +188,11 @@ void sun_block_of(SunView v, uint group, uint lane)
     bool disagree = false;
     bool turn0_was_lit = false;
     // Half- and quarter-rate tiles (SUN_PARTS < 4) probe 2 opposite Sobol points on Turn 0
+    // (4 on wide overcast discs where v.max_disc > 0.025f for clean DLSS-RR penumbra variance)
     // and run Turn 1. Static constant eighth-rate tiles stay 1 probe ray; movable/character
     // tiles trace 8 stratified Sobol rays (16 on disagreeing skin penumbrae) and moving-caster
     // tiles and rooms probe 4 stratified Sobol rays.
-    uint probe_rays = (SUN_PARTS < 4) ? 2u : 1u;
+    uint probe_rays = (SUN_PARTS < 4) ? ((v.max_disc > 0.025f) ? 4u : 2u) : 1u;
     uint extra_rays = probe_rays - 1u;
     bool wave_hit_moved = false;
     bool wave_movable = false;
