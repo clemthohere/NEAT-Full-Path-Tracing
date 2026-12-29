@@ -1,4 +1,2 @@
-face | name=base frames=64 truth=128
-facenoon | name=base frames=64 truth=128
-facenight | name=base frames=64 truth=128
-faceroom | name=base frames=64 truth=128
+face | name=guard frames=32 truth=0
+face | name=each each=1 frames=32 truth=0

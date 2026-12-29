@@ -21,6 +21,7 @@
 bool isSkin(uint record)
 {
     uint number = recordWord(record, 0) >> 22;
+    if (!gKnown && number == 159u) return true;
     if (!gKnown || number >= 512u) return false;
     uint rule = ruleOf(number), how = rule >> 3;
     return (rule & 7u) == 6u && how >= 8u && how < 32u;
@@ -41,7 +42,7 @@ float outOf(float3 o, float3 d, float most, out uint record)
 float hairOn(float3 o, float3 d, float most)
 {
     float at = 0.0, since = 0.0, deep = 0.0;
-    [loop] for (uint i = 0u; i < 4u; i++)
+    [loop] for (uint i = 0u; i < 4u && at < most; i++)
     {
         RayDesc r = { o, at, d, most };
         QUERY(RAY_FLAG_FORCE_OPAQUE) q;
