@@ -10,8 +10,11 @@
 //! * before the first that gathers the light of the frame all the rays are traced ([`passes`]);
 //! * behind others ours is written over what they made, and some need not run at all ([`skips`]).
 //!
+//! What a scene's `capture` takes of a head and its light is in [`capture`].
+//!
 //! Everything of the frame lies in one buffer of ours, [`World`], whose layout is `shaders/paths/shared.hlsli`'s. While the setting is off there is no
 //! such buffer, nothing is dispatched and nothing of the engine's is left out.
+pub(crate) mod capture;
 pub(super) mod passes;
 mod sorted;
 pub(super) mod tables;
@@ -410,6 +413,7 @@ fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
 pub(crate) fn as_usual() {
     TRIED.store(usual_parts(), Relaxed);
     REFERRED.store(false, Relaxed);
+    capture::give_up();
 }
 
 /// Our light stands on people as it is, and nothing of the title's is laid over it ([`super::edges`]).
@@ -567,6 +571,7 @@ fn unready() -> Option<&'static str> {
 pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     let now = super::frames::now();
     told::frame(now);
+    capture::frame(device, now);
     let leaving = {
         let mut leaving = LEAVING.lock().unwrap_or_else(PoisonError::into_inner);
         leaving.retain(|(since, _)| now < since + GONE);
@@ -916,6 +921,9 @@ const SIGNS: u32 = 1 << 6;
 /// Of the second word: the grain of ground goes into the finished picture ([`super::sparks`]).
 const SPARKS: u32 = 1 << 15;
 
+/// From which bit of it on the bits of [`ORDER`] lie (`TRIES` of `shaders/paths/trace.hlsl`).
+const ORDER_FROM: u32 = 17;
+
 /// How many words the settings are.
 const WORDS: usize = 8;
 
@@ -926,7 +934,7 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
-    let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << 17;
+    let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
     [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 

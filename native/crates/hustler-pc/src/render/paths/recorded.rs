@@ -3,7 +3,7 @@ use std::sync::PoisonError;
 
 use super::*;
 use crate::render::paths::passes::{self, Own, Program, Scenes, groups};
-use crate::render::paths::{self, Role, World, told};
+use crate::render::paths::{self, Role, World, capture, told};
 use crate::render::rays;
 
 /// What this recorder has done of ours since its segment began.
@@ -168,6 +168,7 @@ impl Recorder {
             Role::Haze => &[(FogLight, full), (AirKnown, ONCE)],
             Role::HazeSlices => &[(FogSlices, volume)],
             Role::Light => &[(PutLight, full), (PutWaves, every(groups(picture, 16)))],
+            Role::Matter if capture::colours() && own.captures() == Some(true) => &[(Matter, full), (CaptureColour, full)],
             Role::Matter => &[(Matter, full)],
             Role::Gleam => &[(PutGleam, full)],
             Role::GleamBlur => &[(PutGleamBlur, full)],
@@ -235,6 +236,7 @@ impl Recorder {
                 Frame::Light => {
                     paths::made(crate::render::frames::now());
                     let mut run = run.light();
+                    capture::fetch(list);
                     if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
                         run.notes(to);
                         told::fetch(list);

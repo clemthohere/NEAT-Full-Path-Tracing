@@ -30,6 +30,10 @@
 #                               row of each, then the second row of each, and NAME.rays what rays could hit in them (render/pictures.rs).
 #                               For what flashes: tools/films.py takes them apart and says where, and when. With EVERY (up to 6) one frame of so
 #                               many is kept: for what comes and stays on a longer way, which tools/pops.py finds
+#   capture NAME [PATH_ORDER ...]
+#                               the player's head as it is drawn, from 24 sides, with the path traced light on it by up to four rules (`set path_order`; none: the
+#                               one that is set) and by the reference, and the light that comes to it, as files in the folder capture-NAME beside the shots
+#                               (src/render/paths/capture.rs): 40 MB, 40 seconds and more. Wants path tracing, `freeze on` and a `camera near` a metre before the face
 #   freeze [on|off]             stands the world still (time and wind stopped, the frame still drawn) or lets it run; it waits for a save
 #                               the title is writing
 #   player hide|show            hides the player, whose idle pose differs run to run. With a `camera` at eye height it looks like first person to whoever watches

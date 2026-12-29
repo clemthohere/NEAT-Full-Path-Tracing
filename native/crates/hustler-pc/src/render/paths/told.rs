@@ -49,6 +49,12 @@ pub(crate) fn due(device: &ID3D12Device, now: u64) -> Option<u64> {
 pub(crate) fn fetch(list: &ID3D12GraphicsCommandList7) {
     let notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(n) = notes.as_ref() else { return };
+    // SAFETY: two buffers of this size that are never freed.
+    copied(list, || unsafe { list.CopyBufferRegion(&n.back, 0, &n.written, 0, BYTES) });
+}
+
+/// What programs of ours wrote is copied by `copy`, and may be written again behind that.
+pub(super) fn copied(list: &ID3D12GraphicsCommandList7, copy: impl FnOnce()) {
     let turn = |before: bool| {
         let one = [D3D12_GLOBAL_BARRIER {
             SyncBefore: if before { D3D12_BARRIER_SYNC_COMPUTE_SHADING } else { D3D12_BARRIER_SYNC_COPY },
@@ -61,8 +67,7 @@ pub(crate) fn fetch(list: &ID3D12GraphicsCommandList7) {
         unsafe { list.Barrier(&group) };
     };
     turn(true);
-    // SAFETY: two buffers of this size that are never freed.
-    unsafe { list.CopyBufferRegion(&n.back, 0, &n.written, 0, BYTES) };
+    copy();
     turn(false);
 }
 

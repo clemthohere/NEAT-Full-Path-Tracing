@@ -465,13 +465,23 @@ struct Hit
 #else
 #define QUERY(flags) RayQuery<(flags) | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>
 #endif
+// With -DNOBODY (capture.hlsl alone) people are there for no ray: everything is asked for who it is then, what is solid as well.
+#ifdef NOBODY
+#define EVERY RAY_FLAG_FORCE_NON_OPAQUE
+#define COUNTS(r, stops) ((recordWord(r, 0) & 7u) != 1u && (stops))
+#define STEPS(n) ((n) * 8u)
+#else
+#define EVERY RAY_FLAG_NONE
+#define COUNTS(r, stops) (stops)
+#define STEPS(n) (n)
+#endif
 #define WALK(q, limit) WALKS(q, limit, solid(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 #define WALKS(q, limit, stops) \
     { uint n = 0; while (q.Proceed()) { \
-        if (++n > limit) { q.Abort(); break; } \
+        if (++n > STEPS(limit)) { q.Abort(); break; } \
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) { \
             uint r = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u; \
-            if (stops) q.CommitNonOpaqueTriangleHit(); } } }
+            if (COUNTS(r, stops)) q.CommitNonOpaqueTriangleHit(); } } }
 
 static float3x3 gTurned; // how the thing hit last stands in the world
 // Which things a ray meets, by the bits the title gives them. Light that bounces: all but what is
@@ -485,7 +495,7 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
 {
     Hit h = (Hit)0;
     RayDesc r = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES) q;
+    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES | EVERY) q;
     if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, gSees, r);
     else q.TraceRayInline(scene, RAY_FLAG_NONE, gSees, r);
     WALK(q, 96u)
@@ -641,7 +651,7 @@ bool stops(uint record, uint prim, float2 bary, uint instance, float3 p)
 bool clear1(uint which, uint sees, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc w = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
+    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | EVERY) q;
     // The ground of the rays' scene is rougher than the picture's and here and
     // there above it: from below it does not count, as for the sun.
     if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, sees, w);
@@ -668,7 +678,7 @@ bool clearOfOwn(float3 o, float3 d, float tmin, float tmax, uint which = RAY_FLA
     float along = dot(o, d), left = OWN_REACH * OWN_REACH - dot(o, o);
     RayDesc w = { o, tmin, d, min(tmax, sqrt(along * along + max(left, 0.0)) - along) };
     if (!OWN || !(left > 0.0) || !(w.TMin < w.TMax)) return true;
-    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
+    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | EVERY) q;
     q.TraceRayInline(ofLamps, which, LAMP_SEES, w);
     // (What belongs to a lamp is marked above the 14 bits of its record: it does not count for that one.)
     WALKS(q, 48u, !(q.CandidateInstanceContributionToHitGroupIndex() & 0xFFC000u)
@@ -1804,19 +1814,19 @@ static bool gBlockerFront; // whether it was met from its front
 float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc r = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_NONE) q;
+    QUERY(EVERY) q;
     if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, mask, r);
     else q.TraceRayInline(scene, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, r);
     uint n = 0;
     while (q.Proceed())
     {
-        if (++n > 64u) { q.Abort(); break; }
+        if (++n > STEPS(64u)) { q.Abort(); break; }
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
         {
             uint record = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u;
             float3 at = o + d * q.CandidateTriangleRayT();
-            if (gSunRays ? stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), at)
-                         : solidShadow(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), at)) q.CommitNonOpaqueTriangleHit();
+            if (COUNTS(record, gSunRays ? stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), at)
+                         : solidShadow(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), at))) q.CommitNonOpaqueTriangleHit();
         }
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;

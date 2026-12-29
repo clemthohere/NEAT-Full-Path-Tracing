@@ -61,6 +61,8 @@ use rooms::Rooms;
 use things::{Process, Things};
 use world::{World, camera_away};
 
+use crate::render::paths::capture::{self, Turn};
+
 /// A shot not written in this long loses the run: the presenter stopped
 /// presenting, or the picture was never read back.
 const SHOT_MOST_MS: u128 = 30_000;
@@ -91,6 +93,8 @@ enum Step {
     Shot(String),
     /// So many frames of a stretch, none left out, or one of so many of them ([`crate::render::pictures`]).
     Film(String, u32, u32),
+    /// The player's head from many sides and the light on it, by each of these rules (`path_order`; none: the one that is set): [`crate::render::paths::capture`].
+    Capture(String, Vec<u32>),
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
@@ -277,6 +281,17 @@ fn step(words: &[&str]) -> Result<Step, String> {
             }
             _ => Err("`film` takes NAME FRAMES [EVERY]".into()),
         },
+        "capture" => match rest {
+            [name, rules @ ..] if word_name(name) && rules.len() <= 4 => {
+                let rule = |rule: &&str| rule.parse().ok().filter(|&n: &u32| n < 1 << 15).ok_or_else(|| format!("capture {name}: `{rule}` is no `path_order`"));
+                let rules: Vec<u32> = rules.iter().map(rule).collect::<Result<_, _>>()?;
+                if (1..rules.len()).any(|i| rules[..i].contains(&rules[i])) {
+                    return Err(format!("capture {name}: the same `path_order` twice"));
+                }
+                Ok(Step::Capture((*name).into(), rules))
+            }
+            _ => Err("`capture` takes NAME [PATH_ORDER ...], up to four of them".into()),
+        },
         "freeze" => match rest {
             [] | ["on"] => Ok(Step::Freeze(true)),
             ["off"] => Ok(Step::Freeze(false)),
@@ -371,7 +386,7 @@ fn step(words: &[&str]) -> Result<Step, String> {
             [key, value @ ..] if !value.is_empty() => Ok(Step::Set((*key).into(), value.join(" "))),
             _ => Err("`set` takes KEY VALUE, as in settings.ini".into()),
         },
-        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, camera, fly, stick, freeze, empty, player, key or set")),
+        _ => Err(format!("`{verb}` is not a step: go, clock, weather, wait, ready, shot, film, capture, camera, fly, stick, freeze, empty, player, key or set")),
     }
 }
 
@@ -391,6 +406,11 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
             && !names.insert(name.clone())
         {
             return Err(at(format!("a second shot named `{name}`")));
+        }
+        if let Step::Capture(name, _) = &step
+            && !names.insert(format!("capture {name}"))
+        {
+            return Err(at(format!("a second capture named `{name}`")));
         }
         match &step {
             Step::Camera(from) => camera = from.is_some(),
@@ -418,6 +438,12 @@ trait Pictures: Send {
     /// Wants the contact sheet that goes with a picture: files whose names begin with `path`.
     fn sheet(&mut self, path: &Path);
     fn sheet_under_way(&self) -> bool;
+    /// Wants the player's head and its light in that folder ([`Step::Capture`]); `player`: the middle of their body.
+    fn capture(&mut self, folder: &Path, rules: &[u32], player: [f32; 3]);
+    /// Each tick until it is over: where the scene's camera is to stand for it.
+    fn captured(&mut self) -> Turn;
+    /// It is wanted no more.
+    fn no_capture(&mut self);
 }
 
 /// What the window shows ([`crate::render::pictures`]).
@@ -450,6 +476,18 @@ impl Pictures for Screen {
     fn sheet_under_way(&self) -> bool {
         crate::render::contact_sheet_under_way()
     }
+
+    fn capture(&mut self, folder: &Path, rules: &[u32], player: [f32; 3]) {
+        capture::begin(folder, rules, player);
+    }
+
+    fn captured(&mut self) -> Turn {
+        capture::turn()
+    }
+
+    fn no_capture(&mut self) {
+        capture::give_up();
+    }
 }
 
 enum Doing {
@@ -465,6 +503,8 @@ enum Doing {
     Reference { since_ms: u128 },
     Shot { name: String, path: PathBuf, since_ms: u128 },
     Film { name: String, path: PathBuf, since_ms: u128 },
+    /// `back`: where the scene's camera stood before.
+    Capture { name: String, back: Option<Pose>, since_ms: u128 },
     /// The picture is there, its contact sheet not yet.
     Sheet { since_ms: u128 },
     Done,
@@ -780,6 +820,13 @@ impl Scene {
                             self.pictures.film(&path, frames, every);
                             self.doing = Doing::Film { name, path, since_ms: now };
                         }
+                        Step::Capture(name, rules) => {
+                            let folder = self.shots.join(format!("capture-{name}"));
+                            tracing::info!("scene: capture {name} asked for, by path_order {rules:?}, {}", stamp(frame));
+                            self.flight = None;
+                            self.pictures.capture(&folder, &rules, world.coords(world.player()));
+                            self.doing = Doing::Capture { name, back: self.hold.camera(), since_ms: now };
+                        }
                         Step::Shot(name) => {
                             if let Some(m) = camera_away(world) {
                                 let whose = if self.theirs { " (the player's own view)" } else { "" };
@@ -871,6 +918,28 @@ impl Scene {
                     }
                     None => return None,
                 },
+                // (A capture that fails is no lost run: what else the scene is for goes on.)
+                Doing::Capture { name, back, since_ms } => {
+                    let how = if self.theirs {
+                        self.pictures.no_capture();
+                        Err("the player has the controls".to_owned())
+                    } else {
+                        match self.pictures.captured() {
+                            Turn::Stand(at) => {
+                                self.hold.set_camera(at.map(|s| Pose { at: s.at, pitch: s.pitch, heading: s.heading, fov: s.fov }).or(*back));
+                                return None;
+                            }
+                            Turn::Over(how) => how,
+                        }
+                    };
+                    let seconds = (self.ms)().saturating_sub(*since_ms) / 1000;
+                    match how {
+                        Ok(what) => tracing::info!("scene: capture {name} written after {seconds} s: {what}, {}", stamp(frame)),
+                        Err(why) => tracing::warn!("scene: capture {name}: nothing after {seconds} s: {why}, {}", stamp(frame)),
+                    }
+                    self.hold.set_camera(*back);
+                    self.doing = Doing::Next;
+                }
                 Doing::Sheet { since_ms } => {
                     if self.pictures.sheet_under_way() && (self.ms)().saturating_sub(*since_ms) < SHOT_MOST_MS {
                         return None;
@@ -1026,10 +1095,13 @@ pub fn install(base: usize, info: &larp_pe::ImageInfo, fallback: &Path) {
             return;
         }
     };
-    let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)) | Step::Near(_))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
+    let camera = || if steps.iter().any(|s| matches!(s, Step::Camera(Some(_)) | Step::Near(_) | Step::Capture(..))) { camera::install(base, info.size_of_image as usize) } else { Ok(()) };
     if let Err(why) = natives::install(crate::title::BUILD, base, info).and_then(|()| camera()) {
         tracing::error!("scene: refused, not run: {why}");
         return;
+    }
+    if steps.iter().any(|s| matches!(s, Step::Capture(..))) {
+        capture::expect();
     }
     let shots = shots_folder(std::env::var_os("LARP_SCENE_SHOTS"), std::env::var_os("LARP_LOG_FILE"), fallback);
     if let Err(why) = std::fs::create_dir_all(&shots) {
@@ -1128,6 +1200,24 @@ mod tests {
             self.sheet.set(self.sheet.get().saturating_sub(1));
             self.sheet.get() != 0
         }
+
+        fn capture(&mut self, folder: &Path, rules: &[u32], player: [f32; 3]) {
+            self.ask(&folder.join(format!("{rules:?} of {player:?}")));
+        }
+
+        /// Looks from one other place, and is written.
+        fn captured(&mut self) -> Turn {
+            let path = self.pending.clone().unwrap();
+            match self.answer(&path) {
+                None if self.waited == 2 => Turn::Stand(Some(capture::Stand { at: [7.0, 8.0, 9.0], pitch: 0.0, heading: 0.0, fov: 40.0 })),
+                None => Turn::Stand(None),
+                Some(how) => Turn::Over(how.map(|()| "all of it".into())),
+            }
+        }
+
+        fn no_capture(&mut self) {
+            self.pending = None;
+        }
     }
 
     fn scene(text: &str, take: u32, fails: bool) -> (Scene, Arc<Mutex<Vec<PathBuf>>>) {
@@ -1165,6 +1255,31 @@ mod tests {
         let rain = joaat("am_rain");
         assert_eq!(did, ["go 10 20".to_owned(), "clock 21:30".into(), format!("weather {rain:#x}"), "go 40 50".into()]);
         assert_eq!(shots, ["dock-night.png", "dock.png", "pier.png"].map(|name| Path::new("/shots").join(name)));
+    }
+
+    /// The camera goes where a capture wants it and then back, whether it comes to anything or not: the scene goes on.
+    #[test]
+    fn a_capture_turns_the_camera_and_puts_it_back() {
+        assert_eq!(parse("capture late\ncapture noon 0 8704 16384").unwrap(), [Step::Capture("late".into(), vec![]), Step::Capture("noon".into(), vec![0, 8704, 16384])]);
+        for fails in [false, true] {
+            let (end, mut did, asked) = run("camera 1 2 3 0 90\ncapture late 0 512\nwait 1\nshot after", 4, fails);
+            assert_eq!(end, if fails { End::Lost("shot after: disk full".into()) } else { End::Done });
+            let player = Fake::default().coords([1, 0]);
+            assert_eq!(asked, [PathBuf::from("/shots/capture-late").join(format!("[0, 512] of {player:?}")), "/shots/after.png".into()]);
+            did.dedup();
+            assert_eq!(did, ["from 1 2 3", "from 7 8 9", "from 1 2 3", "title cameras"]);
+        }
+        // Whoever takes the controls has them at once.
+        let (mut scene, _) = scene("capture late\nwait 1", u32::MAX, false);
+        let world = Fake::default();
+        for frame in 0..700 {
+            NOW_MS.with(|c| c.set(c.get() + 100));
+            assert_eq!(scene.tick(frame, true, &world), None);
+        }
+        assert!(matches!(scene.doing, Doing::Capture { .. }));
+        TOUCH_MS.with(|c| c.set(Some(NOW_MS.with(Cell::get))));
+        assert_eq!(scene.tick(700, true, &world), None);
+        assert!(!matches!(scene.doing, Doing::Capture { .. }));
     }
 
     #[test]
@@ -1484,6 +1599,13 @@ mod tests {
             ("shot a\nshot a", 2),
             ("shot a\nfilm a 60", 2),
             ("film a", 1),
+            ("capture", 1),
+            ("capture .a", 1),
+            ("capture a many", 1),
+            ("capture a 32768", 1),
+            ("capture a 0 512 0", 1),
+            ("capture a 1 2 3 4 5", 1),
+            ("capture a\nshot a\ncapture a 0", 3),
             ("film a 1000", 1),
             ("film a 10 0", 1),
             ("film a 10 7", 1),
