@@ -1,14 +1,16 @@
-# NEAT v0.17.2 · Version 17.2: brighter lamps in wet roads at night
+# NEAT v0.17.3 · Version 17.3: renderer stability, crisp rain with DLSS-RR, and clean night vehicle reflections
 
-A small release on top of [version 17.1](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.1), whose notes say what else is new. If something goes wrong, [version 17.1](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.1) stays available.
+A release on top of [version 17.2](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.2), whose notes say what else is new. If something goes wrong, [version 17.2](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.2) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
 ## What is better
 
-- **Wet roads at night:** traffic lights and street lamps are mirrored brighter and with the grain of the wet stones, and no longer as a dim, smooth sheet. They still have only about half to three quarters of their right brightness.
+- **Renderer stability, synchronization and memory:** 27 fixes across deferred ray-tracing acceleration structure and overlap-twin teardown, lock-free resource publication, precompiled SDR and HDR tone-map shaders, enhanced layout barriers, queue fences, swapchain resize and HDR state handling, Opacity Micromap bounds and dynamic frame-retention tracking, stalled file-read and zero-byte read guards, NVIDIA Reflex boost, and DRED diagnostic settings.
+- **Crisper rain with DLSS Ray Reconstruction:** fixed async DLSS and rain pass overlap and fallback reuse, removing dark-bordered diagonal streak artifacts at night while keeping falling rain streaks sharp.
+- **Cleaner night headlights, wet car paint and emissives:** fixed self-shadowing from angled vehicle headlights on bumpers, balanced Fresnel clearcoat reflections on wet and varnished car paint, fixed bright emissive and spark silhouette halos and non-finite `RGBA16F` values, and added partial-fit handling when lamp slots exceed the per-frame budget.
 
-Tested on our PC in one short start.
+Verified on our RTX 5080 Laptop test PC across Alt-Tab, live window resizing, heavy rain traffic and indoor/outdoor transitions with no crashes or device removals and lower peak RAM commit.
 
 ## Install
 
@@ -33,6 +35,6 @@ Tested on our PC in one short start.
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.2). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.3). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
 NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).
