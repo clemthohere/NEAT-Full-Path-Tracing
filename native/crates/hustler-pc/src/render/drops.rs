@@ -37,6 +37,7 @@ use windows::core::Interface as _;
 use super::dlss::{self, Inputs, srv_turn, target_turn, turn, uav_turn};
 use super::hlsl;
 use super::rrdecode::{Kept, RecordError, texture};
+use super::skodar::{Eye, picture_to_picture};
 use super::textures::Tex;
 use crate::d3d::err;
 
@@ -276,7 +277,7 @@ impl Passes {
         let parameters = [
             D3D12_ROOT_PARAMETER {
                 ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
-                Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 7, ..Default::default() } },
+                Anonymous: D3D12_ROOT_PARAMETER_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: size_of::<Words>() as u32 / 4, ..Default::default() } },
                 ..Default::default()
             },
             D3D12_ROOT_PARAMETER {
@@ -387,10 +388,28 @@ impl Passes {
 /// A texture and the format to view it in.
 type View<'a> = (&'a ID3D12Resource, DXGI_FORMAT);
 /// The constants of the source.
-type Words = [u32; 7];
+type Words = [u32; 24];
+type Matrix = [[f32; 4]; 4];
 
-fn words(render: [u32; 2], upscale: [u32; 2], scale: [f32; 2], flags: u32) -> Words {
-    [render[0], render[1], upscale[0], upscale[1], scale[0].to_bits(), scale[1].to_bits(), flags]
+fn words(render: [u32; 2], upscale: [u32; 2], scale: [f32; 2], flags: u32, then: Option<Matrix>) -> Words {
+    let mut words = [0; 24];
+    words[..7].copy_from_slice(&[render[0], render[1], upscale[0], upscale[1], scale[0].to_bits(), scale[1].to_bits(), flags | u32::from(then.is_some()) << 3]);
+    then.iter().flatten().flatten().zip(&mut words[8..]).for_each(|(v, word)| *word = v.to_bits());
+    words
+}
+
+/// The way from this picture to the one before it for what stands still, by the camera of this one (`eye`). None: one of the two is not known.
+fn then(eye: Option<Eye>) -> Option<Matrix> {
+    /// The cameras of the last two pictures and their frames.
+    static EYES: Mutex<[Option<(u64, Eye)>; 2]> = Mutex::new([None; 2]);
+    let now = super::frames::now();
+    let mut eyes = EYES.lock().unwrap_or_else(PoisonError::into_inner);
+    if eyes[1].is_none_or(|(at, _)| at != now) {
+        eyes[0] = eyes[1];
+    }
+    eyes[1] = eye.map(|eye| (now, eye));
+    let ((_, eye), (_, before)) = (eyes[1]?, eyes[0].filter(|&(at, _)| now.saturating_sub(at) <= 2)?);
+    Some(picture_to_picture(&eye, &before)).filter(|m| m.iter().flatten().all(|v| v.is_finite()))
 }
 
 /// What DLSS is to be given in the place of the title's.
@@ -403,9 +422,10 @@ pub(super) struct Rain {
 }
 
 /// Takes the drops of rain out of the picture, or their motion into the vectors. None: no drop was drawn, or they do not count. (`falls`: there is a picture for
-/// them to fall into.) Everything is at home before and after, and what the list had set is not.
-pub(super) fn apart(list: &ID3D12GraphicsCommandList7, input: &Inputs, picture: &Tex, vectors: &Tex, falls: bool) -> Option<Rain> {
+/// them to fall into. `eye`: the picture's camera.) Everything is at home before and after, and what the list had set is not.
+pub(super) fn apart(list: &ID3D12GraphicsCommandList7, input: &Inputs, picture: &Tex, vectors: &Tex, falls: bool, eye: Option<Eye>) -> Option<Rain> {
     RENDER.store(packed(input.render), Relaxed);
+    let then = then(eye);
     LOOK.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).ok()?;
     let (passes, ours, card) = (passes()?, ours(input.render)?, super::card::get()?);
     // (Several threads record a frame: this may be recorded before the copy that the card makes before it. The frame before speaks for it then.)
@@ -418,7 +438,7 @@ pub(super) fn apart(list: &ID3D12GraphicsCommandList7, input: &Inputs, picture: 
     // SAFETY: an open list of ours; the title's textures live as long as the frame, ours for some frames more.
     unsafe {
         let views = [depth, Some((vectors.viewed(false, 0), DXGI_FORMAT(format as i32))), dry.then(|| (picture.viewed(false, 0), PICTURE)), dry.then_some((&ours.before, PICTURE))];
-        passes.apart(&card.device, list, views, &ours, &words(input.render, input.upscale, input.mv_scale, flags));
+        passes.apart(&card.device, list, views, &ours, &words(input.render, input.upscale, input.mv_scale, flags, then));
     }
     static SAID: AtomicU8 = AtomicU8::new(0);
     if SAID.fetch_or(1 << u8::from(dry), Relaxed) & 1 << u8::from(dry) == 0 {
@@ -465,7 +485,7 @@ impl Rain {
     pub(super) fn fall(&self, list: &ID3D12GraphicsCommandList7, input: &Inputs, made: &ID3D12Resource) {
         let (Some(_), Some(passes), Some(card)) = (&self.dry, passes(), super::card::get()) else { return };
         // SAFETY: an open list of ours; the title's picture lives as long as the frame, ours for some frames more.
-        unsafe { passes.fall(&card.device, list, &self.ours, made, &words(input.render, input.upscale, input.mv_scale, 0)) };
+        unsafe { passes.fall(&card.device, list, &self.ours, made, &words(input.render, input.upscale, input.mv_scale, 0, None)) };
     }
 }
 
@@ -542,11 +562,10 @@ mod tests {
         let falling = [near, under, hidden, late];
         let last = |n: usize| n % 64 >= 56 && n / 64 >= 8;
         let passes = Passes::new(device).unwrap();
-        let aside = std::cell::Cell::new(false);
+        let rides = std::cell::Cell::new(None);
         let apart = |dry: bool| {
-            let falls = if aside.get() { falls >> 16 } else { falls };
             fill(&ours.left, DXGI_FORMAT_R32G32_UINT, SIZE, (0..count).flat_map(|n| if falling.contains(&n) { [falls, drop.to_bits()] } else { [0; 2] }).collect());
-            let words = words(SIZE, whole, [1.0, 1.0], 3 | u32::from(dry) << 2);
+            let words = words(SIZE, whole, [1.0, 1.0], 3 | u32::from(dry) << 2, rides.get());
             gpu.run(|l| {
                 let left = uav_turn(ours.left.as_raw(), true);
                 turn(l, std::slice::from_ref(&left));
@@ -578,7 +597,7 @@ mod tests {
         let pixels = (whole[0] * whole[1]) as usize;
         fill(&made, PICTURE, whole, vec![grey(one); pixels].concat());
         // SAFETY: an open list, live textures of these sizes.
-        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0)) });
+        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0, None)) });
         assert_eq!(gpu.complaints(), Vec::<String>::new());
         let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff) - 1.0).collect();
         let at = |x: usize, y: usize| light[y * 128 + x];
@@ -598,23 +617,39 @@ mod tests {
         assert!(half(fallen[2 * under + 1] >> 16) < 2e-4, "it hides nothing");
         fill(&made, PICTURE, whole, vec![grey(one); pixels].concat());
         // SAFETY: as above.
-        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0)) });
+        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0, None)) });
         assert_eq!(gpu.complaints(), Vec::<String>::new());
         let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff)).collect();
         assert!(light.iter().all(|&l| l > 0.5 && l < 1.5), "{light:?}");
-        // From a car they move to the side, and the streak is still where its dots are, upright.
+        // From a car: what stands still where they are was 24 pixels further left and as much higher as they have come down, so they fall to the right alone.
         fill(&ours.before, PICTURE, SIZE, vec![grey(one); count].concat());
-        fill(&picture, PICTURE, SIZE, (0..count).flat_map(|n| grey(if n == near || n == under { lit } else { one })).collect());
-        aside.set(true);
+        fill(&picture, PICTURE, SIZE, (0..count).flat_map(|n| grey(if n == near { lit } else { one })).collect());
+        // (As its depth says: at twice that the camera's way would count half.)
+        let (left, up) = (-24.0 * 2.0 / 64.0 / drop, -8.0 * 2.0 / 16.0 / drop);
+        rides.set(Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [left, up, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]));
         apart(true);
         fill(&made, PICTURE, whole, vec![grey(one); pixels].concat());
         // SAFETY: as above.
-        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0)) });
+        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0, None)) });
         assert_eq!(gpu.complaints(), Vec::<String>::new());
         let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff) - 1.0).collect();
         let sum: f32 = light.iter().sum();
-        assert!((sum - 4.0).abs() < 0.1, "{sum}");
-        assert!((0..pixels).all(|n| light[n] == 0.0 || (38..44).contains(&(n % 128))), "it is a ladder");
+        assert!((sum - 2.0).abs() < 0.1, "{sum}");
+        assert!((0..pixels).all(|n| light[n] == 0.0 || (9..13).contains(&(n / 128))), "it falls as it moves");
+        assert!([28, 53].map(|x| light[11 * 128 + x]).iter().all(|&l| l > 0.0), "{:?}", &light[11 * 128..][..128]);
+    }
+
+    #[test]
+    fn what_stands_still_moves_as_the_camera_does() {
+        let eye = |x: f32| [[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [-x, 0.0, 0.0, 1.0]], [[1.0, 0.0, 0.0, 0.0], [0.0, 2.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.1, 0.0]]];
+        assert_eq!(then(Some(eye(5000.0))), None, "nothing is known of the picture before");
+        // (The same frame again is the same picture.)
+        assert_eq!(then(Some(eye(5000.0))), None);
+        // One step to the right moves what stands 4 m away and right before it a quarter of that back.
+        let way = picture_to_picture(&eye(5001.0), &eye(5000.0));
+        let (depth, at) = (0.1 / 4.0, |row: usize| way[row]);
+        let was: Vec<f32> = (0..4).map(|k| depth * at(2)[k] + at(3)[k]).collect();
+        assert!((was[0] / was[3] - 0.25).abs() < 1e-5 && was[1].abs() < 1e-6 && was[3] > 0.0, "{was:?}");
     }
 
     /// A half's number.

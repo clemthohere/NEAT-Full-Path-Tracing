@@ -451,11 +451,12 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
         }
     }
     let mut evaluated = Err("DLSS: no list of ours could be had for it".to_owned());
+    let eye = camera.or_else(|| title_camera(ask));
     // SAFETY: the caller's; the list is ours, opened by `aside`, and the textures are at home in it.
     let ran = unsafe {
         r.aside(&textures, |list| {
             // (Ours stays for some frames after nobody has asked for it.)
-            let rain = super::drops::apart(list, &input, &color, &vectors, super::drops::may_fall_into(format));
+            let rain = super::drops::apart(list, &input, &color, &vectors, super::drops::may_fall_into(format), eye);
             if let Some(rain) = &rain {
                 input.vectors = rain.vectors.as_raw();
                 if let Some(dry) = &rain.dry {

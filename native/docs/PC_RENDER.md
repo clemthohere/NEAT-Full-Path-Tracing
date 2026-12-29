@@ -998,13 +998,13 @@ of dots, two pixels from one to the next. DLSS made a small ring of each, and on
 `r8-storm`, with and without path traced light). What the drops do is known to the last bit, though: the picture is copied before the frame's first drop is drawn into it, and
 where the drops' program says that it drew, what changed is theirs. (The title draws them twice: first how they move, with that program, then their colour, with another.
 The copy is made at the second.) DLSS is given the picture as it was, with the vectors of what is behind the drops, so nothing is noise
-and nothing begins anew. Into what it made it is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 8 pixels), as in a
+and nothing begins anew. Into what it made it is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 12 pixels), as in a
 photograph taken with the shutter open for half of the time: the dots become the line whose light they are. As what they add, and how much of what is behind them they hide:
 with the plain difference drops on a wet road at night were hard dark strokes, or dark red, blue and magenta ones, for the picture they are drawn into is noise there, and what a
-drop hides of a spark a hundred times as light as the place was taken from the clean picture. The way is that of the drops in the 4 x 4 tiles around:
-the one in which their dots stand, and not the one in which they move. The two are the same for who stands still. From a car the drops go far more to the side than their
-streaks are drawn, and each dot drawn out that way made a ladder of a near streak, or gave a bright one a saw's edge. So each tile tries 16 ways and takes the one in which most dots
-have another a few pixels on (`rows`); a lone dot goes by those around it, and only then by how it moves. Tiles whose
+drop hides of a spark a hundred times as light as the place was taken from the clean picture. The way is that of the drops in the 4 x 4 tiles around,
+and it is how they fall, not how they move on the screen: the engine draws a streak along the drop's way through the world, wherever the camera goes. For who stands still that
+is the same. From a car a near drop goes far more to the side, and each dot drawn out that way was one rung of a ladder of five to eight, or gave a bright streak a saw's
+edge. So what the camera did at the drop's depth is taken off its motion (`fell`, by the cameras of the two pictures). Tiles whose
 other pixels are not what they were before the drops, for something came over them, go on as described above. It costs a copy of the small picture and two passes, the second
 at once done where no drop is near, and 22 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone` what was before. TO BE SEEN: the rain scenes
 `r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.

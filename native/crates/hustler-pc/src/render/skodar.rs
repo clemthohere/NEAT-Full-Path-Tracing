@@ -857,7 +857,7 @@ fn stands([to_view, _]: &Eye) -> ([f64; 3], [[f64; 3]; 3]) {
 /// The picture of one camera to the picture of another. (The way between the
 /// two places is taken before anything is multiplied: they are kilometres from
 /// the world's middle, and a step apart.)
-fn picture_to_picture(from: &Eye, to: &Eye) -> abi::Float4x4 {
+pub(super) fn picture_to_picture(from: &Eye, to: &Eye) -> abi::Float4x4 {
     let ((here, axes), (there, others)) = (stands(from), stands(to));
     let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|i| a[i] * b[i]).sum::<f64>();
     let way = [0, 1, 2].map(|i| here[i] - there[i]);
