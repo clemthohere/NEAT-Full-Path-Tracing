@@ -1281,14 +1281,20 @@ came from, and a cache of light by place.
   lamp and from all around, comes through by the profile of Christensen and Burley (2015) with the lengths Jensen and others measured (2001): red goes farthest, 3 mm leave
   30, 6 and 0.4 hundredths. The sun is left to the engine where it calls the skin thin itself. Hair is told by the engine's kind of material (6), with the way its
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
-  through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
+  through it when they stand behind (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
   the way (Zinke and others 2008). How much hair that is, the picture itself says for the first 4 cm of a way (`hairSeen`): six looks, each for a longer piece than the one before, and a piece
   counts where another pixel shows hair less than 3 cm before it. From there on it is the closed shell of hair that the rays' scene has around heads, which said it for the whole way before. That
   shell is simpler than the hair that is drawn, and it seems to be some millimetres smaller: the strands of a whole outline had nothing behind them, and a pale, soft band 1 cm wide lay inside the
-  hair's edge before everything brighter than the hair. Held against made-up heads of strands, whose light was followed hair by hair, a third of the light that is right there comes through now, evenly from
-  the outline to 3 cm further in, whether a shell fits the hair or is 8 mm smaller; by the shell alone it was 0.34 falling to 0.14 of it, or 0.42 rising to 1. (All of it would be a bright
-  outline, and how dense the engine's hair is nobody has measured.) For each pixel four ways are looked at, and the one that goes is chosen by what is left on it (`HAIR_WAYS`).
-  `set path_order 8192` goes by the shell alone. The sun on hair stays the engine's, which has bands of its own. The strands themselves
+  hair's edge before everything brighter than the hair. For each pixel four ways are looked at, and the one that goes is chosen by what is left on it (`HAIR_WAYS`).
+  `set path_order 8192` goes by the shell alone. The engine's colour of hair is that of a whole head of it, and one hair is much clearer, for light goes through many before it comes back
+  (Chiang and others 2016): by the head's own colour black hair let hardly anything through. Now each hair on the way takes what its own colour takes (`hairOwn`), and 400 of them stand on a metre (`HAIR_DENSE`),
+  which is no count of the engine's hair but what fits. What people's hair mirrors of the light from all around goes by its colour as well (`hairWhite`), for what one hair mirrors falls on others: dark ones swallow
+  it, light ones send it on, and dark hair had a grey veil without that. All of it was held against made-up heads of 28800 strands, whose light was followed from hair to hair as often as it goes, at 2.5 m from
+  behind. The white of black hair in the evening had 2.1 times what it should and has 1.0, that of brown hair 1.7 and 1.05; the light in their colour 0.62 and 0.91 (black), 0.79 and 0.92 (brown), by a lamp at
+  night 0.46 and 0.77, 0.59 and 0.72. All together black hair had 1.24 of the exact light in the evening, 1.18 in a room and 0.74 at night, and has 0.95, 0.84 and 0.84. Brown hair had 1.0, 0.87 and 0.68, and has
+  0.95, 0.79 and 0.76: in a room its veil made up for what was missing, and it is a little darker now. More comes through, but now and then, so what it may bring has a bound (`HAIR_MOST`): one frame has at most
+  1.2 times the noise it had (black hair at night 1.5, hair before a window seen from the side 1.8; dark hair in a room from behind has half to two thirds). The outline still has 0.45 to 0.9 of its light: what goes
+  on to the side between a few loose strands is in no part of this. The sun on hair stays the engine's, which has bands of its own. The strands themselves
   are in no structure for rays, but the colour that the engine gives hair is that of many strands and has the shade between them in it already (Chiang and others 2016). So the engine's
   measure of narrow places takes no light off hair: hair in shade had 0.75 to 0.85 of what the reference says while it did (which has no strands either). It only says how the light lies between the strands of
   some centimetres (`skin`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`FOLD_DEEP`). On skin and clothes it takes

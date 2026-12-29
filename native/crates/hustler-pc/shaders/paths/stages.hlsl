@@ -980,7 +980,7 @@ float hairSeen(uint own, float3 o, float3 d, float most, out float till)
 // lamp is large, for each look goes to another spot on it.) Hair is asked as for the light that comes through it ("oneLamp", people.hlsl); "own" is its pixel.
 #define SHADE_REACH 0.1
 #define SHADE_LEAST 0.02 // what is less is none
-#define LOCK_DYE 0.06 // the hair before somebody's skin: whose it is nobody knows, and it is taken for brown
+#define LOCK_DYE 0.067 // the hair before somebody's skin: whose it is nobody knows, and it is taken for brown
 #define HAIR_FAR 40.0 // nobody's body is known from there on
 float3 pastThem(uint own, float3 p, float3 d, float most, bool hair, float3 dye)
 {
@@ -992,6 +992,7 @@ float3 pastThem(uint own, float3 p, float3 d, float most, bool hair, float3 dye)
         till = CLOSE; dye = LOCK_DYE;
     }
     else if (!SHELLS_ALONE) deep = hairSeen(own, p, d, most, till);
+    dye = hairOwn(dye);
     float3 left = hairLeaves(dye, deep);
     if (any(left > SHADE_LEAST)) left = hairLeaves(dye, deep + hairOn(p, d, till, min(most, HEAD_WIDE)));
     return any(left > SHADE_LEAST) ? left : 0.0;

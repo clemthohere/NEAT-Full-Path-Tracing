@@ -1371,6 +1371,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             light += (other * (AROUND_THROUGH * sqrt(shade)) + lampBack) * o.through;
             lampLit *= o.front;
         }
+        if (s.hair && !o.apart) gleam *= hairWhite(s.dye);
         gleam = gleam * left + lampSpots;
         if (!s.person) { light += lampLit; lampLit = 0.0; }
         // (Water on vehicles is the other layer, not the first.)
