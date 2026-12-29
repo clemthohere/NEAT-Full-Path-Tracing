@@ -628,11 +628,12 @@ mod tests {
         let (left, up) = (-24.0 * 2.0 / 64.0 / drop, -8.0 * 2.0 / 16.0 / drop);
         rides.set(Some([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [left, up, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]));
         apart(true);
-        fill(&made, PICTURE, whole, vec![grey(one); pixels].concat());
+        // (Into the dark, where the halves are fine enough to add up so many small shares.)
+        fill(&made, PICTURE, whole, vec![grey(0); pixels].concat());
         // SAFETY: as above.
         gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0, None)) });
         assert_eq!(gpu.complaints(), Vec::<String>::new());
-        let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff) - 1.0).collect();
+        let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff)).collect();
         let sum: f32 = light.iter().sum();
         assert!((sum - 2.0).abs() < 0.1, "{sum}");
         assert!((0..pixels).all(|n| light[n] == 0.0 || (9..13).contains(&(n / 128))), "it falls as it moves");
