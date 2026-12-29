@@ -1,5 +1,16 @@
 # NEAT changelog
 
+## 0.17.0
+
+Released before its long tests: its speed and its light beside the exact light have not been measured yet.
+
+- **Wet ground at night** that has just come into view is calmer. In our test scenes its small squares of light are gone, and it is far less too bright after the camera
+  has moved backwards.
+- **Lamps and signals far down a wet road** keep their reflection on a rainy night: glints of the road close by no longer push them out. Their streaks are still too
+  weak.
+- **Rain from a car:** a streak lies the way its drop falls, wherever the camera goes. Farther drops are clean streaks instead of ladders of dots. Drops close to
+  the camera still look like small ladders.
+
 ## 0.16.0
 
 - **Path tracing is on by default**, on Normal, with DLSS on. Whoever chose Off or another level keeps it. The launcher has a table of what the levels do, and F10

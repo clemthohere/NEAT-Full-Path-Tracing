@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0"><strong>Download NEAT v0.16.0 (version 16)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.0"><strong>Download NEAT v0.17.0 (version 17)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -48,7 +48,7 @@ RTX 5080 Laptop (16 GB), 2560 × 1440, DLSS Performance, Ray Reconstruction on. 
 - **Against the exact light:** over the whole picture, a street at noon has **99 %** of the light that a [reference path tracer](#checked-against-ground-truth) finds there, a person at noon **100 %**, trees and leaves **97 %**. A wet street at night is the weakest, with 89 %.
 - **RTX 40 and RTX 50 hardware:** Shader Execution Reordering for the rays, and Opacity Micromaps for leaves and fences. We found neither in the four projects compared below.
 
-Version 16 was measured in its last two test builds. These, the frame times and 4K are under [Benchmarks](#benchmarks).
+**Version 17 has not been measured yet.** It was released before its long tests, and its figures follow here. Until then, all figures on this page are from version 16 or older. The builds they were measured with, the frame times and 4K are under [Benchmarks](#benchmarks).
 
 ---
 
@@ -66,9 +66,9 @@ Version 16 was measured in its last two test builds. These, the frame times and 
 People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 - **Cost of `normal`:** 5.2 ms per frame at noon and 7.0 ms on a rainy night at 1440p. That leaves 80 % and 75 % of the frame rate without path tracing.
-- **`light`, `high` and `max`** have not been measured in this version. Higher levels should give a steadier picture with less noise for fewer frames per second.
+- **`light`, `high` and `max`** have not been measured. Higher levels should give a steadier picture with less noise for fewer frames per second.
 - **Ray budget:** a frame has room for about 4 million rays at internal resolutions up to 1920 × 1080. At 4K DLSS Performance, `high` and `max` therefore trace about the same number where the picture needs all of them, a little under 2 rays per pixel. `max` still follows light over more bounces and relights more of the cache.
-- **VRAM:** 644 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,359 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
+- **VRAM:** 646 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,364 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
 - **Start-up:** from the second start on, its programs are compiled before play, and it comes on 2 to 3 seconds after the first picture, or after you switch it on. In the first session on a new installation they are compiled while the world loads, about a minute on our test PC (see [Install](#install)).
 - **Needs** an NVIDIA RTX card and the upscaler set to DLSS, which is the default (DLAA counts). NEAT turns Ray Reconstruction on by itself.
 
@@ -78,7 +78,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 As of 29 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 16** | [VIPT](https://github.com/noasden/VIPT) 0.3.4 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 17** | [VIPT](https://github.com/noasden/VIPT) 0.3.4 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -221,7 +221,19 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ---
 
-## What is new in version 16
+## What is new
+
+### Version 17
+
+- **Wet ground at night:** ground that has just come into view is calmer. In our test scenes its small squares of light are gone, and it is far less too bright after the camera has moved backwards.
+- **Lamps and signals far down a wet road** keep their reflection on a rainy night: glints of the road close by no longer push them out. Their streaks are still too weak.
+- **Rain from a car:** streaks lie the way the drops fall. Farther drops are clean streaks instead of ladders of dots. Drops close to the camera still look like small ladders.
+
+The two changes to wet roads came in last and have hardly been seen in the game yet.
+
+Version 17 was released before its long tests, which are the measured drives, a long session and the comparison with the reference path tracer. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
+
+### Version 16
 
 - **Path tracing is on by default**, at `normal`, and the launcher explains each level.
 - **Closer to the exact light:** our test picture of a street at noon has 99 % of the reference's light. Bounced light and reflections pass through the title's own fog and haze, and places under a roof or an awning get the title's own shade. Curtains keep their colour with the day behind them, and the bright line between wall and ceiling is gone.
@@ -242,7 +254,7 @@ RTX 5080 Laptop (16 GB), Ryzen 9 8940HX, 16 GB RAM, NVIDIA driver 635.05. DLSS P
 
 ### Version 16 at 2560 × 1440
 
-A repeatable 72 km/h drive along a city street without traffic, measured on 28 and 29 December 2026:
+Version 17 has not been measured yet. These figures are from a repeatable 72 km/h drive along a city street without traffic, on 28 and 29 December 2026:
 
 | Drive | Average | Median | 95th percentile | 99th percentile | Longest frame | Version 15, average |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -273,7 +285,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.16.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.0](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.0) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -299,7 +311,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.16.0`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.0`.
 
 ---
 
@@ -321,14 +333,14 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 **With path tracing**
 
 - Wet roads at night are too dark and too smooth. The wide shine of headlights is mostly missing, and streaks of lamps and signals reach about 0.5 to 0.8 of their right brightness.
-- Skin looks too smooth from close by, and throats are too dark in low sun. The weave of sofas and carpets is soft.
+- Skin looks too smooth from close by, throats are too dark in low sun, and so is hair in the shade. The weave of sofas and carpets is soft.
 - Bathrooms lack some red light, on tubs and curtains for example.
-- Ground that has just come into view on a wet night can show small squares of light for a moment.
+- Wet ground at night can be too bright for a moment when the camera stops after moving fast.
 - Switching path tracing on or off can pause the picture for up to a second.
 
 **In general**
 
-- While you drive through rain, streaks close to the camera can look like ladders or have saw-toothed edges.
+- While you drive through rain, drops close to the camera look like small ladders, and bright streaks can have a stepped edge.
 - The first session on a new installation stutters while pipelines compile (see [Install](#install)).
 - One of about 65 test starts of version 14 ended with a crash inside the graphics driver. It has not come back in the test starts of versions 15 and 16.
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
@@ -340,9 +352,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 16 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17 |
 | `hustler-17` | Development of version 17 |
-| [`v0.16.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.16.0) (tag) | Version 16, the download |
+| [`v0.17.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.0) (tag) | Version 17, the download |
+| [`v0.16.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.16.0) (tag) | Version 16 |
 | `hustler` | The main branch until version 16 |
 | `multithread` | The older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
