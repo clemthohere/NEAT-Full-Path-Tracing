@@ -1063,6 +1063,7 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     bool mirror = ((ray.x >> 23) & 1u) != 0u; // (never one of a cell's)
     if (closeHere(i, ray)) return true;
     if (!SHOWN || (ray.x & KNOWN) || (!mirror && !(SHOWS_LIGHT && (dice & 3u)))) return false;
+    if ((ray.x & OF_CELL) != 0u && innerOf(ray) == 1u) return false;
     Start s = startOfRay(ray);
     Hit h = loadHit(i, s, false);
     mirror = mirror && s.spread < 0.1;
@@ -1324,7 +1325,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
         if (hintKnows(hv) >= HINT_LEAST)
         {
             a.limit = min(16.0 * a.top, HINT_BOUND * hintUsual(hv) * gLevel / max(gCam.exposure, 1e-20));
-            if (cutKnown(a.here, unused_, unused1_, unused2_) || a.limit > a.top) a.top = a.limit;
+            if ((!mirrors && cutKnown(a.here, unused_, unused1_, unused2_)) || a.limit > a.top) a.top = a.limit;
         }
     }
     return a;
@@ -1629,7 +1630,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         if (o.one)
         {
             float spare_ = here != NO_HINT ? 2.0 * hintFrom(here, d) : 0.0;
-            float3 shone = bounded(came * shiny * value, 4.0 * (top * wider + room + spare_ * shiny));
+            float keepTop = max(CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), top);
+            float3 shone = bounded(came * shiny * value, 4.0 * (keepTop * wider + room + spare_ * shiny));
             gleam += shone; away += dist; // ("mix" gives back what is cut for both)
             if (part_) brought += float2(toldOf(came * shiny), toldOf(shone));
         }
@@ -1681,7 +1683,8 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             float had_ = 0.0;
             if (stands > 0.0 && dot(way, s.g) > 0.0 && part.x > 0.0)
             {
-                stands = min(stands, 2.0 * (top * wider + spare) / max(worth(had, part), 1e-20));
+                float keepTop = max(CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), top);
+                stands = min(stands, 2.0 * (keepTop * wider + spare) / max(worth(had, part), 1e-20));
                 had_ = age * stands * worth(had, part);
             }
             parts += age;
@@ -3556,7 +3559,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 float lobe;
                 float2 part = counts(s, unpackNormal(c.x), o.one, lobe);
                 float3 had = unpack9(c.z) / max(gCam.exposure, 1e-20);
-                lit = bounded(had * part.x, 2.0 * reTop);
+                lit = bounded(had * part.x, 4.0 * reTop);
                 cameFrom(unpackNormal(c.x), s.n, lit);
                 gleam = bounded(had * part.y, 4.0 * reTop);
             }
@@ -3597,7 +3600,10 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI * min(falls / cutFaces(c, s.n), 1.0) / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
         float rawShade = opened(int2(id.xy), s.n, s.person ? 0.0 : z, wide, open);
-        float contactPow = !s.person && !s.hair ? lerp(0.75, NARROW, smoothstep(0.10, 0.45, wide)) : NARROW_SKIN;
+        float openSky = here < HINTS ? openThere(here) : 0.5;
+        float indoorFade = smoothstep(0.03, 0.14, openSky);
+        float broadPow = NARROW * indoorFade;
+        float contactPow = !s.person && !s.hair ? lerp(lerp(0.45, 0.75, indoorFade), broadPow, smoothstep(lerp(0.06, 0.10, indoorFade), lerp(0.28, 0.45, indoorFade), wide)) : NARROW_SKIN;
         shade_ = pow(max(rawShade, 0.02), contactPow);
         // The lamps' ("lampsGive"), what glows ("glitterGive"), and what windows throw here beside them.
         uint4 lamps = world.Load4(lampsAt(index));
