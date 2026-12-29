@@ -690,15 +690,25 @@ int main(int argc, char** argv)
         }
     };
     // The grain put back as shaders/sparks.hlsl does it, behind a denoiser that is a running mean: what is left of the light in the end, by how bright the place is.
-    vector<V> given_, back1, back2, ownSum, plainSum; vector<double> share2(N, 0), varied(N, 0), logP(N, 0), logO(N, 0); u32 putFrames = 0; double dimP = 0;
+    vector<V> given_, back1, back2, ownSum, plainSum, logs3, back3, back4; vector<double> share2(N, 0), varied(N, 0), logP(N, 0), logO(N, 0); u32 putFrames = 0; double dimP = 0;
     auto putback = [&](u32 k, const vector<V>& own) {
-        if (given_.empty()) { given_ = plainG; back1.assign(N, V{1, 1, 1}); back2 = back1; ownSum.assign(N, V{0, 0, 0}); plainSum = ownSum; }
+        if (given_.empty()) { given_ = plainG; back1.assign(N, V{1, 1, 1}); back2 = back1; back3 = back1; back4 = back1; logs3.assign(N, V{0, 0, 0}); ownSum.assign(N, V{0, 0, 0}); plainSum = ownSum; }
         float keep = std::max(1.f / (k + 1), .05f), slow = std::max(1.f / (k + 1), 1.f / 96);
         for (u32 i = 0; i < N; i++) if (what[i] == 0)
         {
             given_[i] = given_[i] + (plainG[i] - given_[i]) * keep;
             float *a = &back1[i].x, *b = &back2[i].x; const float *g = &given_[i].x, *r = &timesG[i].x, *s_ = &shareG[i].x;
             for (int c = 0; c < 3; c++) { float sh = s_[c] / std::max(g[c], 1e-9f), one = 1 + (r[c] > 1 ? std::min(sh, 2.f) : std::min(sh, 1.f)) * (r[c] - 1), two = 1 + sh * (r[c] - 1); one = one >= 0 ? std::min(one, 256.f) : 1.f; a[c] += (one - a[c]) * slow; b[c] += (two - b[c]) * slow; }
+            // (And behind one that takes the mean of logarithms, which loses what flickers: without and with what is known of the light by formula, "KNOWN_FROM" of sparks.hlsl.)
+            {
+                const float *p_ = &plainG[i].x; float *l = &logs3[i].x, *e3 = &back3[i].x, *e4 = &back4[i].x, all1 = p_[0] + p_[1] + p_[2], known = std::clamp(((s_[0] + s_[1] + s_[2]) / std::max(all1, 1e-9f) - .5f) / .35f, 0.f, 1.f); known = known * known * (3 - 2 * known);
+                for (int c = 0; c < 3; c++)
+                {
+                    const float dim = 1e-3f; l[c] += (logf(p_[c] + dim) - l[c]) * keep; float light = std::max(expf(l[c]) - dim, 1e-9f), sh = s_[c] / light;
+                    float a3 = 1 + (r[c] > 1 ? std::min(sh, 2.f) : std::min(sh, 1.f)) * (r[c] - 1), cap = (r[c] > 1 ? 2.f : 1.f) * (1 - known) + 6 * known, a4 = 1 + std::min(sh, cap) * (r[c] - 1) + known * (std::min(p_[c] / light, 6.f) - 1);
+                    a3 = a3 >= 0 ? std::min(a3, 256.f) : 1.f; a4 = a4 >= 0 ? std::min(a4, 256.f) : 1.f; e3[c] += (a3 - e3[c]) * slow; e4[c] += (a4 - e4[c]) * slow;
+                }
+            }
             if (k >= warm_) { ownSum[i] = ownSum[i] + own[i]; plainSum[i] = plainSum[i] + plainG[i]; double q = lum(shareG[i]) / std::max(double(lum(given_[i])), 1e-9); share2[i] += q; varied[i] += q > 2; }
         }
         if (k >= warm_)
@@ -716,6 +726,7 @@ int main(int argc, char** argv)
             for (u32 j = 0; j < 64; j++) { u32 i = (y + j / 8) * W + x + j % 8; if (what[i] != 0) { in = false; break; } V m1 = {given_[i].x * back1[i].x, given_[i].y * back1[i].y, given_[i].z * back1[i].z}, m2 = {given_[i].x * back2[i].x, given_[i].y * back2[i].y, given_[i].z * back2[i].z}; double o = lum(ownSum[i]) / putFrames; r.own += o; r.plain += lum(plainSum[i]) / putFrames; r.one += lum(m1); r.two += lum(m2); r.toned[0] += tone(o); r.toned[1] += tone(lum(m1)); r.over += varied[i] / putFrames; r.fp += exp(logP[i] / putFrames) - dimP; r.fo += exp(logO[i] / putFrames) - dimP; }
             if (!in) continue; int c = int(floor(log2(std::max(r.own / 64 / all_, 1e-3)))); Row& q = rows[c]; q.own += r.own; q.plain += r.plain; q.one += r.one; q.two += r.two; q.toned[0] += r.toned[0]; q.toned[1] += r.toned[1]; q.over += r.over / 64; q.fp += r.fp; q.fo += r.fo; q.n++;
         }
+        { double a = 0, b = 0, c = 0, d = 0; for (u32 i = 0; i < N; i++) if (what[i] == 0) { V m = {expf(logs3[i].x) - 1e-3f, expf(logs3[i].y) - 1e-3f, expf(logs3[i].z) - 1e-3f}; a += lum(ownSum[i]) / putFrames; b += lum(plainSum[i]) / putFrames; c += lum(V{m.x * back3[i].x, m.y * back3[i].y, m.z * back3[i].z}); d += lum(V{m.x * back4[i].x, m.y * back4[i].y, m.z * back4[i].z}); } printf("behind logarithms: given %.3f, put back as it was %.3f, with what is known %.3f of ours\n", b / a, c / a, d / a); }
         Row s_; for (auto& [c, r] : rows) { printf("putback light 2^%d: %u tiles, given %.3f, put back %.3f, with no bounds %.3f, as the eye sees it %.3f, share above 2 in %.3f; left of what flickers: given %.3f, with grain %.3f\n", c, r.n, r.plain / r.own, r.one / r.own, r.two / r.own, r.toned[1] / r.toned[0], r.over / r.n, r.fp / r.plain, r.fo / r.own); s_.own += r.own; s_.plain += r.plain; s_.one += r.one; s_.two += r.two; }
         printf("putback all: given %.3f, put back %.3f, with no bounds %.3f\n", s_.plain / s_.own, s_.one / s_.own, s_.two / s_.own);
         vector<V> p1(N, V{0, 0, 0}), p2 = p1, p3 = p1; for (u32 i = 0; i < N; i++) if (what[i] == 0) { p1[i] = ownSum[i] * (1.f / putFrames); p2[i] = plainSum[i] * (1.f / putFrames); p3[i] = {given_[i].x * back1[i].x, given_[i].y * back1[i].y, given_[i].z * back1[i].z}; }
