@@ -73,8 +73,9 @@ float3 hairThrough(Strand h, float sure, float rough, float3 dye, float wide)
     float w = hairWide(rough);
     return bell(sqrt(0.25 * w * w + 0.25 * wide * wide), h.si + h.sr - HAIR_TILT * sure) * exp(-3.65 * h.azimuth - 3.98) * hairLets(dye, h.d, h.azimuth);
 }
-// What so much hair (metres) on the way leaves of light that goes on ahead through one hair after the other.
-float3 hairLeaves(float3 dye, float deep) { return pow(0.83 * pow(dye, 0.6), min(deep * HAIR_DENSE, 60.0)); }
+// What so much hair (metres) on the way leaves of light that goes on ahead through one hair after the other. Hairs stand at random: where "n" are met on the
+// average, e^(-n (1 - what one leaves)) is left, for some of the light meets none.
+float3 hairLeaves(float3 dye, float deep) { return exp((0.83 * pow(dye, 0.6) - 1.0) * min(deep * HAIR_DENSE, 60.0)); }
 // A way ahead through a hair, by its share: from where light comes that it sends to "v". (The bell around the hair is as wide as the lobe above.)
 float3 hairAhead(float3 v, float3 t, float sure, float rough, float4 u)
 {
