@@ -1,8 +1,8 @@
 # Rain as it is seen from a car: is a near streak one line, or a ladder of short strokes side by side, or one with a saw's edge? Version 16's first builds drew each dot of a
 # streak out the way the drop moves on the screen, which from a car is far more to the side than the streak lies. Some 60 seconds.
 #   LARP_RESOLUTION=2560x1440  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
-# All pictures are taken while the camera flies, at 20 m/s but for the last of each set.
-#   NAME-ahead   along the street: near streaks lean away from the middle of the picture, each one line from end to end
+# All pictures are taken while the camera flies, at 20 m/s but for the last of each set. The player stands beside the flight, or the engine leaves out most street lamps.
+#   NAME-ahead   along the street: near streaks are as steep as at rest, and each is one line from end to end
 #   NAME-side    a look out of the side window, where drops move most
 #   NAME-dots    the same with `rain_vectors alone`: the title's dots as DLSS makes them, to see how a streak lies
 #   NAME-rest    the camera at rest: as steep and as whole as ever
@@ -10,7 +10,7 @@
 empty on
 player hide
 set path_tracing normal
-go street -652.87 -182.82 2.39 0
+go street -657 -123.7 2.39 0
 clock 22:00
 weather rain
 set wet 1
