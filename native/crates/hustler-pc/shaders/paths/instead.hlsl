@@ -613,7 +613,6 @@ void fogLight(uint3 id : SV_DispatchThreadID)
     int2 cell = clamp(int2(floor(uv * float2(FOG_X, FOG_Y) - 0.5 + u.yx)), 0, int2(FOG_X, FOG_Y) - 1);
     float3 sum = 0, part = 0, before = 1.0, light = 0;
     float from = 0.0;
-    bool twice = world.Load(OFF_FOG + 8u) != 0u;
     float2 theirs = asfloat(farBuf.Load2(1024u + shift));
     [loop] for (uint k = 0u; k <= FOG_Z; k++)
     {
@@ -627,7 +626,7 @@ void fogLight(uint3 id : SV_DispatchThreadID)
         // (a cell that nothing is known of is as light as the one before it)
         float4 its = unpackHalf4(world.Load2(fogCell(uint3(cell, k > 0u ? k - 1u : 0u), side)));
         if (its.w > 0.0 && all(isfinite(its))) light = its.rgb;
-        float3 add = light * (before - t) * (twice ? 1.0 : oursInHaze(0.5 * (from + z), theirs));
+        float3 add = light * (before - t) * oursInHaze(0.5 * (from + z), theirs);
         sum += add;
         // (of the last cell before a clear thing only what lies before that)
         if (split) part += add * saturate((close - from) / max(z - from, 1e-4));
@@ -768,7 +767,7 @@ void airKnown(uint lane : SV_GroupIndex)
     if (lane == 0u)
     {
         MARK(15u)
-        // How light it is by itself, unexposed ("airLight", path.hlsl; "behindHaze", lamps.hlsl): where it hides enough of what stands behind it.
+        // How light it is by itself, unexposed ("airLight", path.hlsl): where it hides enough of what stands behind it.
         float2 sum = 0.0;
         [loop] for (k = 0u; k < 64u; k++) sum += gsHaze[k];
         uint3 had = world.Load3(OFF_AIR);
@@ -806,7 +805,14 @@ RWTexture3D<float4> shone : register(u2, space2);
 // haze later ("fogLight"). What is known of it lies in the cells of a camera beside the picture's (mist.hlsli), and all of it may be of the last frame: whichever
 // comes first in a frame, the title's haze or our light. By the title's own camera of this pass it comes to where the picture has it now.
 groupshared float3 gsThrough[64], gsGlows[64], gsAround[64], gsLamps[64], gsLeft[64];
-groupshared uint gsKnown[64]; // 1 for the coarse grid, 2 for the finer one
+groupshared float3 gsLeast[64];
+groupshared uint gsBits[6]; // a bit for each cell, 64 each: known by the coarse grid, known by the finer one, nothing to be read there
+// Which of 64 cells up to this one has its bit, the last of them; 64 if none has.
+uint lastOf(uint2 bits, uint2 upTo)
+{
+    bits &= upTo;
+    return bits.y != 0u ? 32u + firstbithigh(bits.y) : bits.x != 0u ? firstbithigh(bits.x) : 64u;
+}
 [numthreads(64, 1, 1)]
 void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
@@ -864,13 +870,14 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             if (its_.w > 0.0 && all(isfinite(its_))) { around += its_.rgb * part; total += part; }
         }
         if (total > 1e-3) { around *= is.exposure / (total * max(coarse.exposure, 1e-20)); known |= 1u; }
-        float ours = world.Load(OFF_FOG + 8u) != 0u ? 1.0 : oursInHaze(mid, asfloat(farBuf.Load2(1024u + shift)));
+        float ours = oursInHaze(mid, asfloat(farBuf.Load2(1024u + shift)));
         if (!(ours > 0.0)) { around = 0.0; known |= 1u; }
         around *= ours;
         if (!all(isfinite(glows + lamps + left))) known &= 1u;
         if (!all(isfinite(around))) known &= 2u;
     }
-    gsThrough[lane] = passes_; gsGlows[lane] = glows; gsAround[lane] = around; gsLamps[lane] = lamps; gsLeft[lane] = left; gsKnown[lane] = known;
+    gsThrough[lane] = passes_; gsGlows[lane] = glows; gsAround[lane] = around; gsLamps[lane] = lamps; gsLeft[lane] = left;
+    if (lane < 6u) gsBits[lane] = 0u;
     GroupMemoryBarrierWithGroupSync();
     if (all(group.xy == 0u) && lane == 0u)
     {
@@ -879,36 +886,37 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         world.Store4(MIST_THEIRS + 16u, uint4(asuint(is.y), 0u)); world.Store4(MIST_THEIRS + 32u, uint4(asuint(is.z), 0u)); world.Store4(MIST_THEIRS + 48u, uint4(asuint(is.position), 0u));
     }
     if (!good) return;
-    // (One thread adds them up for all: each by itself went over the same cells, two thousand steps to a column.)
-    [branch] if (lane == 0u)
-    {
-        float3 light = 0.0, sumLamps = 0.0, sumLeft = 0.0, before = 1.0;
-        bool ends = false;
-        glows = 0.0; around = 0.0; lamps = 0.0; left = 0.0;
-        [loop] for (i = 0u; i < 64u; i++)
-        {
-            // (A cell that nothing is known of is as light as the one before it.)
-            uint its = gsKnown[i];
-            if (its & 1u) around = gsAround[i];
-            if (its & 2u) { glows = gsGlows[i]; lamps = gsLamps[i]; left = gsLeft[i]; }
-            float3 t = gsThrough[i];
-            ends = ends || !all(isfinite(t));
-            if (!ends)
-            {
-                t = clamp(t, 0.0, before);
-                float3 takes = before - t;
-                light += (glows + around) * takes; sumLamps += lamps * takes; sumLeft += left * takes;
-                before = t;
-            }
-            gsGlows[i] = light; gsLamps[i] = sumLamps; gsLeft[i] = sumLeft;
-        }
-    }
+    // Added up by all threads at once, eight cells each and then the eights before them: by one thread for all it was 64 steps in which 63 waited.
+    uint word = lane >> 5, bit = 1u << (lane & 31u), first = lane & ~7u;
+    uint2 upTo = lane < 32u ? uint2(0xffffffffu >> (31u - lane), 0u) : uint2(0xffffffffu, 0xffffffffu >> (63u - lane));
+    if (known & 1u) InterlockedOr(gsBits[word], bit);
+    if (known & 2u) InterlockedOr(gsBits[2u + word], bit);
+    if (!all(isfinite(passes_))) InterlockedOr(gsBits[4u + word], bit);
+    // What is left of the light before this cell: haze only takes.
+    float3 before = 1.0;
+    [loop] for (i = first; i < lane; i++) before = min(before, max(gsThrough[i], 0.0));
+    gsLeast[lane] = min(before, max(passes_, 0.0));
     GroupMemoryBarrierWithGroupSync();
+    [loop] for (i = 7u; i < first; i += 8u) before = min(before, gsLeast[i]);
+    float3 takes = any(uint2(gsBits[4], gsBits[5]) & upTo) ? (float3)0.0 : before - min(before, max(passes_, 0.0));
+    // (A cell that nothing is known of is as light as the one before it.)
+    uint one = lastOf(uint2(gsBits[0], gsBits[1]), upTo), two = lastOf(uint2(gsBits[2], gsBits[3]), upTo);
+    around = one < 64u ? gsAround[one & 63u] : (float3)0.0;
+    glows = 0.0; lamps = 0.0; left = 0.0;
+    if (two < 64u) { glows = gsGlows[two & 63u]; lamps = gsLamps[two & 63u]; left = gsLeft[two & 63u]; }
+    glows = (glows + around) * takes; lamps *= takes; left *= takes;
+    GroupMemoryBarrierWithGroupSync();
+    gsGlows[lane] = glows; gsLamps[lane] = lamps; gsLeft[lane] = left;
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (i = first; i < lane; i++) { glows += gsGlows[i]; lamps += gsLamps[i]; left += gsLeft[i]; }
+    gsThrough[lane] = glows; gsAround[lane] = lamps; gsLeast[lane] = left;
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (i = 7u; i < first; i += 8u) { glows += gsThrough[i]; lamps += gsAround[i]; left += gsLeast[i]; }
     // (Rounded up as often as down, by another number for each column: else the sums would have steps.)
     uint seed = (group.x * 0x9e3779b1u) ^ (group.y * 0x85ebca77u) ^ (now * 0xc2b2ae3du);
     seed ^= seed >> 15; seed *= 0x2c1b3c6du; seed ^= seed >> 12;
     float by = float(seed >> 8) / 16777216.0;
-    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(gsGlows[lane], by), mistPack(gsLamps[lane], by), mistPack(gsLeft[lane], by)));
+    world.Store3(mistSum(uint3(group.xy, lane)), uint3(mistPack(glows, by), mistPack(lamps, by), mistPack(left, by)));
 }
 [numthreads(8, 8, 1)]
 void fogSlices(uint3 id : SV_DispatchThreadID)
@@ -935,7 +943,6 @@ void fogSlices(uint3 id : SV_DispatchThreadID)
     float2 at = (float2(id.xy) + 0.5) / float2(deep.xy) * float2(FOG_X, FOG_Y) - 0.5, f = frac(at);
     float3 sum = 0, before = 1.0, light = 0;
     float from = 0.0;
-    bool twice = world.Load(OFF_FOG + 8u) != 0u;
     float2 theirs = asfloat(farBuf.Load2(1024u + shift));
     [loop] for (i = 0u; i < deep.z; i++)
     {
@@ -956,7 +963,7 @@ void fogSlices(uint3 id : SV_DispatchThreadID)
                 if (its.w > 0.0 && all(isfinite(its))) all_ += float4(its.rgb, 1.0) * (share.x * share.y);
             }
             if (all_.w > 1e-3) light = all_.rgb / all_.w;
-            sum += light * (before - t) * saturate((FOG_FAR - from) / max(z - from, 1e-4)) * (twice ? 1.0 : oursInHaze(0.5 * (from + z), theirs));
+            sum += light * (before - t) * saturate((FOG_FAR - from) / max(z - from, 1e-4)) * oursInHaze(0.5 * (from + z), theirs);
         }
         if (any(sum > 0.0)) shone[uint3(id.xy, i)] += float4(sum * (FOG_AMOUNT * exposure), 0.0);
         before = t; from = z;
