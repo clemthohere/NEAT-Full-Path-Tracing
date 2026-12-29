@@ -1504,7 +1504,7 @@ came from, and a cache of light by place.
   to 1.21, as much as the ways alone bring there without any bound (1.18). TO BE SEEN on the card: `p12-shown-night-b`.
   One find counted for 65,536 times the picture's usual light at the most, for the sums are whole numbers. The headlights of a car that comes towards one are 160,000 times as bright as the wet road and
   more, so the near road had 0.67 to 0.84 of the exact light that is mirrored there, by the log's table (`p31g`: the brightest thing around was 165,527 times as bright), and less before a car. It is
-  4 million now (`REST_BRIGHT`). TO BE SEEN on the card: `p31j`.
+  4 million now (`REST_BRIGHT`). TO BE SEEN on the card: `p31k`.
   *Dull water has a ray too* (`TOP_DULL`). Water or varnish rougher than 0.55 had none, took the light from around for what it mirrors, and gave no grain to the finished picture. In a wet street the thin
   water in the tracks of tyres is as dull as that, and so they lay as dark strips with lone dots across every reflection; the exact light has none (`p31g`, below the left lamp: the road there had 0.46 of
   its light when all around it had 0.65 to 0.70). It is 0.8 now. Wet ground between those two has one ray more a pixel.
