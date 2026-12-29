@@ -6,7 +6,7 @@
 //  - captureSeen: the pixels around the head, or every fourth one of the whole picture, by which the head is found first;
 //  - captureLight: runs before and behind "skin", and adds up what that makes of the light from around, for one rule after the other;
 //  - captureTruth: the same light worked out the long way, by the rays of the reference ("truth"), for the head alone;
-//  - captureAround: what comes from all sides to six places on and beside the head, with nobody there (-DNOBODY).
+//  - captureAround: what comes from all sides to six places on and beside the head, with nobody there (-DNOBODY), by the light cache; captureAroundTruth: by the long ways.
 // All of it goes into a buffer of its own in place of "dump", which is there while a capture is.
 #include "truth.hlsl"
 
@@ -213,19 +213,24 @@ void captureTruth(uint3 id : SV_DispatchThreadID)
 }
 
 // ------------------------------------------------------------ light from around
-// One way for each direction of each place in a frame: the first six of the places by the light cache, as our own rays have it, then the same six by the long ways of the reference.
+// One way for each direction of each place in a frame: by the light cache, as our own rays have it, or by the long ways of the reference (-DTRULY, which come behind the others in the buffer).
+#ifdef TRULY
+#define FROM_PLACE PLACES
+#else
+#define FROM_PLACE 0u
+#endif
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void captureAround(uint3 id : SV_DispatchThreadID)
 {
     header();
     uint2 from, size;
-    if (any(id >= uint3(AROUND_W, AROUND_H, 2u * PLACES)) || !stands(from, size)) return;
-    if (all(id == 0u)) counted(RULES + 1u);
+    if (any(id >= uint3(AROUND_W, AROUND_H, PLACES)) || !stands(from, size)) return;
+    if (all(id == 0u) && FROM_PLACE == 0u) counted(RULES + 1u);
     loadLamps();
     axes();
-    uint index = (id.z * AROUND_H + id.y) * AROUND_W + id.x, at = AT_AROUND + index * 16u;
-    float3 p = asfloat(dump.Load3(AT_PLACES + (id.z % PLACES) * 16u)) - gCam.position, came, face;
+    uint index = ((FROM_PLACE + id.z) * AROUND_H + id.y) * AROUND_W + id.x, at = AT_AROUND + index * 16u;
+    float3 p = asfloat(dump.Load3(AT_PLACES + id.z * 16u)) - gCam.position, came, face;
     dice(index, 7u);
     // (Evenly over the piece of the sphere that is its own.)
     float up = lerp(cos(PI * float(id.y) / float(AROUND_H)), cos(PI * float(id.y + 1u) / float(AROUND_H)), rnd()), out_ = sqrt(max(1.0 - up * up, 0.0));
@@ -236,8 +241,11 @@ void captureAround(uint3 id : SV_DispatchThreadID)
     gInner = innerBy(hint);
     gClose = 0.01;
     gFromPlace = true;
-    if (id.z < PLACES) came = follow(p, d, 0.0, 0.12, away, face);
-    else came = truly(p, d, 0.0, 0.12, false, away);
+#ifdef TRULY
+    came = truly(p, d, 0.0, 0.12, false, away);
+#else
+    came = follow(p, d, 0.0, 0.12, away, face);
+#endif
     came = aired(p, d, away, came, outdoors) * cover(from + size / 2u, p + gCam.position, z);
     if (all(isfinite(came))) dump.Store4(at, asuint(asfloat(dump.Load4(at)) + float4(came, away > 5000.0 ? 0.0 : 1.0 / max(away, 1e-3))));
     tellWrong();

@@ -53,6 +53,7 @@ capture captureSeen captureSeen -DNOBODY
 capture captureLight captureLight
 capture captureTruth captureTruth
 capture captureAround captureAround -DNOBODY
+capture captureAround captureAroundTruth -DNOBODY -DTRULY
 trace settings settings
 trace ready ready
 trace tellFacts tellFacts

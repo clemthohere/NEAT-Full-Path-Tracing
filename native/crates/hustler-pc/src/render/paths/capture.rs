@@ -55,7 +55,7 @@ const LOOKED: usize = AT_VIEWS + LOOK_W * LOOK_H * 16;
 /// Groups of "captureSeen" for the look, of all that go over the box, and of "captureAround".
 pub(super) const OF_LOOK: [u32; 3] = [(LOOK_W as u32).div_ceil(8), (LOOK_H as u32).div_ceil(8), 1];
 pub(super) const OF_BOX: [u32; 3] = [BOX_W as u32 / 8, BOX_H as u32 / 8, 1];
-pub(super) const OF_AROUND: [u32; 3] = [AROUND_W as u32 / 8, AROUND_H as u32 / 8, 2 * PLACES as u32];
+pub(super) const OF_AROUND: [u32; 3] = [AROUND_W as u32 / 8, AROUND_H as u32 / 8, PLACES as u32];
 
 /// So many frames a rule has at a time; the first of them still have ways of light of the one before (they are kept for two frames: `PATH_TURNS`).
 const TURN: u32 = 24;
@@ -819,7 +819,7 @@ mod tests {
             assert!(text.contains(&format!("#define {name} {says}")), "{name}");
         }
         assert!(AT_PLACES == AT_RING + RING * 16 && AT_PLACES + PLACES * 16 <= AT_COUNTS && AT_COUNTS + 4 * (RULES + 2) <= AT_HEADS && AT_HEADS + (LOOK + 1) * HEAD <= AT_VIEWS);
-        assert!(LOOKED <= AT_SUMS && OF_AROUND.map(|n| n as usize) == [AROUND_W / 8, AROUND_H / 8, 12] && text.contains("[numthreads(8, 8, 1)]\nvoid captureAround"));
+        assert!(LOOKED <= AT_SUMS && OF_AROUND.map(|n| n as usize) == [AROUND_W / 8, AROUND_H / 8, PLACES] && text.contains("[numthreads(8, 8, 1)]\nvoid captureAround"));
     }
 
     #[test]

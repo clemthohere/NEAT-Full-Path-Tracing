@@ -187,6 +187,7 @@ programs! {
     CaptureLight "captureLight" None,
     CaptureTruth "captureTruth" None,
     CaptureAround "captureAround" None,
+    CaptureAroundTruth "captureAroundTruth" None,
     CaptureColour "captureColour" Some(Kit::Matter),
     // The reference of the scenes. The last one: it is made with the others only where somebody says so ([`Own::prepare_reference`]).
     Truth "truth" None,
@@ -859,6 +860,7 @@ impl<'a> Run<'a> {
                 let words = capture::long_ways(self.words);
                 self.for_capture(Program::CaptureTruth, capture::OF_BOX, to, &words);
                 self.for_capture(Program::CaptureAround, capture::OF_AROUND, to, &words);
+                self.for_capture(Program::CaptureAroundTruth, capture::OF_AROUND, to, &words);
             }
             if let (Some(sums), Some(Some(truth))) = (super::reference(self.world), self.own.truth.get()) {
                 // It adds to its sums where the others count, and writes over what they found.
