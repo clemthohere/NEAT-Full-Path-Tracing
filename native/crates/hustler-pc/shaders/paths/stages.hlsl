@@ -1565,8 +1565,10 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
         if (tries == 0u) continue;
         uint2 f = world.Load2(OFF_FG + j * 16u);
         float3 p = viewRay(uint2(q)) * asfloat(f.x), m = unpackNormal(f.y);
-        // Only surfaces that lie and face about the same.
-        if (dot(m, s.n) < 0.88 || abs(dot(p - s.p, s.n)) > 0.01 + 0.006 * s.z) continue;
+        float rough_;
+        float minDot = o.one && s.rough < 0.6 ? 0.96 : 0.5;
+        // Only surfaces that lie on the same geometric plane and face about the same.
+        if (dot(planeAt(j, rough_), s.g) < 0.88 || dot(m, s.n) < minDot || abs(dot(p - s.p, s.g)) > 0.01 + 0.006 * s.z) continue;
         at[i] = p; n[i] = m; many[i] = float(tries);
         float stand = f16tof32(w.z >> 16), length_ = f16tof32(w.z & 65535u);
         if (!(stand > 0.0)) continue;
