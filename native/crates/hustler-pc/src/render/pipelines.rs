@@ -1138,10 +1138,11 @@ impl Shared {
             SAID.call_once(|| tracing::warn!("PC renderer: {why}; there is too little memory for a pipeline, and such are tried again some seconds later (said once)"));
             return true;
         }
-        made.finish(result.map_err(|refusal| refusal.why));
+        // (Listed before `finish` wakes waiters, so `turn` and `wanted_since` already see it; `take` ignores a null state meanwhile.)
         if there {
             lock(&self.there).push(made.clone());
         }
+        made.finish(result.map_err(|refusal| refusal.why));
         true
     }
 }
