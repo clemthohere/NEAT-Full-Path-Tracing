@@ -1721,6 +1721,10 @@ came from, and a cache of light by place.
   the lab beside the exact light: the avenue 0.90 before, 1.01 now (its walls 0.98 and 0.99), a wet street under neon 0.92 and 0.96, a bath by day 1.07 and 1.07,
   a night street 1.02 and 1.02; from frame to frame the light of one pixel strays 0.83 and 1.15 of itself on the avenue and 0.82 and 0.89 under neon (1.24 and 0.93 with the old memory),
   before Ray Reconstruction. TO BE SEEN on the card: `p34`, `path_order 8192` of the measuring programs `switch18`.
+- **What bounced rays meet has its own colour** (`meet`): a ray for the light is as wide as 0.15 of its way, and the picture of what it met was read as coarsely as that, 30 cm at two
+  metres, four levels coarser than the reference. The pictures of many things are laid side by side in one, and that far down they run into each other. 0.02 of the way now. Rooms on
+  the card were short of red, 0.74 to 0.79 of it in a tub where blue was right, and the lab, whose things have no pictures, had nothing short, with a curtain or without. TO BE SEEN
+  on the card: `p34`, `path_order 512` of the measuring programs `switch18`.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_cover`, `path_haze`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror.
