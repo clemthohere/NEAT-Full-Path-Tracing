@@ -8,6 +8,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +18,7 @@
 #include <initializer_list>
 #include <atomic>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <string>
@@ -27,7 +29,7 @@ extern "C" { __declspec(dllexport) extern const UINT D3D12SDKVersion = AGILITY; 
 extern "C" { __declspec(dllexport) extern const char* D3D12SDKPath = ".\\D3D12\\"; }
 #endif
 using std::string; using std::vector;
-typedef uint32_t u32; typedef uint64_t u64;
+typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
 static void must(HRESULT hr, const char* what) { if (FAILED(hr)) { printf("FAILED %s: %08lx\n", what, (unsigned long)hr); fflush(stdout); ExitProcess(2); } }
 #define MUST(x) must(x, #x)
 static const char* doing = "start";
@@ -81,22 +83,25 @@ static u32 pack9(V c)
 
 // ------------------------------------------------------------- the scene
 enum { SEEN = 1, MET = 2 }; // in the picture, in the rays' scene
-struct Box { V lo, hi, colour; float rough, mirror; int where; V glow = {0, 0, 0}; };
+struct Shape; // (face.h)
+struct Box { V lo, hi, colour; float rough, mirror; int where; V glow = {0, 0, 0}; const char* name = ""; std::shared_ptr<Shape> shape; u32 number = 5, family = 0, mask = 255; int part = 0; }; // ("shape": no box, but that)
 struct Light { V at, rgb; float size, radius; };
 struct Scene
 {
     vector<Box> boxes; vector<Light> lights;
     V eye, look; float fov = 65;
     V sun = {0, 0, 1}, sunny = {0, 0, 0}, high = {0, 0, 0}, low = {0, 0, 0};
-    float exposure = 1;
+    float exposure = 1; struct Turned { V at = {0, 0, 0}; float c = 1, s = 0; V in(V p) const { p = p - at; return {p.x * c + p.y * s, p.y * c - p.x * s, p.z}; } V out(V p) const { return V{p.x * c - p.y * s, p.x * s + p.y * c, p.z} + at; } } who; // (where somebody's head is, and how turned)
 };
 static void wallWithHole(Scene& s, float x0, float x1, float y0, float y1, float z0, float z1, float hy0, float hy1, float hz0, float hz1, V c)
 {
     s.boxes.push_back({{x0, y0, z0}, {x1, hy0, z1}, c, .8f, 0, 3}); s.boxes.push_back({{x0, hy1, z0}, {x1, y1, z1}, c, .8f, 0, 3});
     s.boxes.push_back({{x0, hy0, z0}, {x1, hy1, hz0}, c, .8f, 0, 3}); s.boxes.push_back({{x0, hy0, hz1}, {x1, hy1, z1}, c, .8f, 0, 3});
 }
-static Scene sceneOf(const string& name)
+#include "face.h"
+static Scene sceneOf(const string& name, const Asked& asked)
 {
+    if (name.rfind("face", 0) == 0) return faceScene(name, asked);
     Scene s;
     V white = {.62f, .6f, .56f}, red = {.5f, .12f, .08f}, wood = {.3f, .18f, .1f}, green = {.15f, .32f, .14f}, blue = {.1f, .16f, .4f};
     if (name == "room" || name == "evening" || name == "gap" || name == "slit")
@@ -198,14 +203,15 @@ static Scene sceneOf(const string& name)
     }
     return s;
 }
-struct Seen { int box = -1; float t = 1e30f; V n = {0, 0, 0}; };
-static Seen cast(const Scene& s, V o, V d, int whom, float from = 0)
+struct Seen { int box = -1; float t = 1e30f; V n = {0, 0, 0}, runs = {0, 0, 0}; int piece = 0; };
+static Seen cast(const Scene& s, V o, V d, int whom, float from = 0, bool any = false, float most = 1e30f)
 {
-    Seen best;
+    Seen best; best.t = most;
     for (size_t i = 0; i < s.boxes.size(); i++)
     {
         const Box& b = s.boxes[i];
         if (!(b.where & whom)) continue;
+        if (b.shape) { V n, runs; int k = b.shape->cast(o, d, from, best.t, n, runs, any); if (k >= 0) { best.box = int(i); best.n = n; best.runs = runs; best.piece = k; if (any) return best; } continue; }
         float t0 = -1e30f, t1 = 1e30f; int axis = 0;
         const float *lo = &b.lo.x, *hi = &b.hi.x, *p = &o.x, *w = &d.x; bool out = false;
         for (int k = 0; k < 3; k++)
@@ -215,8 +221,9 @@ static Seen cast(const Scene& s, V o, V d, int whom, float from = 0)
             if (a > t0) { t0 = a; axis = k; } t1 = std::min(t1, c);
         }
         if (out || t0 > t1 || t0 <= from || t0 >= best.t) continue;
-        best.box = int(i); best.t = t0; float n[3] = {0, 0, 0}; n[axis] = w[axis] > 0 ? -1.f : 1.f; best.n = {n[0], n[1], n[2]};
+        best.box = int(i); best.t = t0; float n[3] = {0, 0, 0}; n[axis] = w[axis] > 0 ? -1.f : 1.f; best.n = {n[0], n[1], n[2]}; if (any) return best;
     }
+    if (best.box < 0) best.t = 1e30f;
     return best;
 }
 
@@ -261,12 +268,17 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"locks", "900"}, {"each", "32"}, {"beside", "1"}};
+    const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
+    auto real_ = [&](const char* k) { return float(atof(keys[k].c_str())); };
+    const bool somebody = which.rfind("face", 0) == 0;
     const u32 W = num("w"), H = num("h"), N = W * H;
     const std::map<string, u32> parts = {{"misty", 1}, {"half", 2}, {"shown", 8}, {"signs", 64}, {"glossy", 128}, {"glints", 1u << 13}, {"light", 1u << 15}, {"cover", 1u << 21}, {"through", 1u << 24}, {"alike", 1u << 27}, {"glitter", 1u << 29}, {"wet", 1u << 30}, {"rests", 1u << 23}};
     u32 tune = 1 | 8 | 64 | 128 | 16u << 8 | 1u << 13 | 1u << 15 | 1u << 27 | 1u << 29 | 1u << 30 | 1u << 23;
+    if (somebody) tune |= 1u << 24 | 4u << 16; // (as in the title: light comes through people, and the measure of narrow places counts a quarter on what is nobody)
+    if (keys.count("narrows")) tune = (tune & ~(31u << 16)) | num("narrows") << 16;
     for (auto& p : parts) { if (("," + keys["off"] + ",").find("," + p.first + ",") != string::npos) tune &= ~p.second; if (("," + keys["on"] + ",").find("," + p.first + ",") != string::npos) tune |= p.second; }
 
     IDXGIFactory4* factory; MUST(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
@@ -300,7 +312,7 @@ int main(int argc, char** argv)
     auto there = [&](const string& programs, const char* n) { FILE* f = fopen((programs + "/" + n + ".dxil").c_str(), "rb"); if (f) fclose(f); else printf("no %s\n", n); return f != nullptr; };
     {
         // (The long ones first, four at a time.)
-        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts"};
+        static const char* names[] = {"truth", "goOn", "shadeHeavy", "shade", "mix", "settle", "aim", "leafSun", "look", "ways", "shoot", "choose", "signsNear", "starts", "signs", "cellsSettle", "cellsAim", "hints", "cellsFind", "grid", "lent", "evenFind", "even", "settings", "ready", "tally", "tallyMore", "lampsGive", "glitterGive", "settleGleam", "tellFacts", "flesh", "skin"};
         std::atomic<size_t> next_ = keys.count("only") ? 0 : 1; vector<std::thread> crew;
         for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (size_t i; (i = next_++) < sizeof(names) / sizeof(names[0]);) if (there(programs, names[i])) program(names[i]); });
         for (auto& c : crew) c.join();
@@ -312,18 +324,28 @@ int main(int argc, char** argv)
 
     doing = "scene";
     // The scene: a structure for each box, in the camera's place.
-    Scene s = sceneOf(which);
+    Asked asked_; asked_.locks = num("locks"); asked_.each = num("each"); asked_.beside = real_("beside"); Scene s = sceneOf(which, asked_);
+    if (somebody) for (const Box& b : s.boxes) if (b.shape) printf("%s: %zu pieces\n", b.name, b.shape->pieces());
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
     V fwd = norm(s.look - s.eye), right = norm(cross(fwd, {0, 0, 1})), up = cross(right, fwd);
     float tanx = tanf(s.fov * .5f * 3.14159265f / 180), tany = tanx * float(H) / float(W);
-    vector<D3D12_RAYTRACING_INSTANCE_DESC> things; vector<u32> pool, offsets, records;
+    vector<D3D12_RAYTRACING_INSTANCE_DESC> things, late; vector<u32> pool, offsets, records, lateAt; // ("late": what only the reference has)
     vector<ID3D12Resource*> kept;
     for (size_t i = 0; i < s.boxes.size(); i++)
     {
         const Box& b = s.boxes[i];
         vector<V> at; vector<u32> facing;
-        for (int k = 0; k < 3; k++) for (int side = 0; side < 2; side++)
+        auto faces_ = [&](V m) { float ox, oy; oct(m, ox, oy); facing.push_back(u32(uint16_t(int16_t(roundf(ox * 32767)))) | u32(uint16_t(int16_t(roundf(oy * 32767)))) << 16); };
+        // (With "strands" the hair is in the reference's scene, too: each stretch of a hair a flat ribbon that lies anyhow, as wide as gives it a round one's shade on the mean.)
+        const bool strands_ = b.shape && b.part == OF_HAIR && num("strands");
+        if (strands_) for (const Thread& h : b.shape->threads)
+        {
+            V run = norm(h.b - h.a), t = norm(cross(run, fabsf(run.z) < .9f ? V{0, 0, 1} : V{1, 0, 0})), k = cross(run, t); float a = 6.2831853f * float(mixed(h.id * 31u + u32(facing.size())) >> 8) / 16777216.f; V side = t * cosf(a) + k * sinf(a), m = cross(run, side), p = side * (h.ra * 1.5707963f), q = side * (h.rb * 1.5707963f);
+            for (V v : {h.a - p, h.a + p, h.b - q, h.a + p, h.b + q, h.b - q}) at.push_back(v); faces_(m); faces_(m);
+        }
+        if (b.shape && (b.where & MET)) for (size_t k = 0; k + 2 < b.shape->tri.size(); k += 3) { V x = b.shape->at[b.shape->tri[k]], y = b.shape->at[b.shape->tri[k + 1]], z = b.shape->at[b.shape->tri[k + 2]], m = cross(y - x, z - x); float l = sqrtf(dot(m, m)); at.push_back(x); at.push_back(y); at.push_back(z); faces_(l > 1e-14f ? m * (1 / l) : V{0, 0, 1}); }
+        if (!b.shape) for (int k = 0; k < 3; k++) for (int side = 0; side < 2; side++)
         {
             const float *lo = &b.lo.x, *hi = &b.hi.x; float c[4][3], n[3] = {0, 0, 0}; n[k] = side ? 1.f : -1.f;
             int u = (k + 1) % 3, v = (k + 2) % 3;
@@ -338,7 +360,7 @@ int main(int argc, char** argv)
                 float ox, oy; oct(m, ox, oy); facing.push_back(u32(uint16_t(int16_t(roundf(ox * 32767)))) | u32(uint16_t(int16_t(roundf(oy * 32767)))) << 16);
             }
         }
-        if (b.where & MET)
+        if ((b.where & MET) || strands_)
         {
             ID3D12Resource* corners = filled(at.data(), at.size() * 12);
             D3D12_RAYTRACING_GEOMETRY_DESC g = {}; g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES; g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
@@ -346,12 +368,13 @@ int main(int argc, char** argv)
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {}; in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL; in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE; in.NumDescs = 1; in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; in.pGeometryDescs = &g;
             ID3D12Resource* body = structure(in); kept.push_back(body);
             D3D12_RAYTRACING_INSTANCE_DESC t = {}; t.Transform[0][0] = t.Transform[1][1] = t.Transform[2][2] = 1; t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z;
-            t.InstanceID = UINT(i << 10); t.InstanceMask = 255; t.InstanceContributionToHitGroupIndex = UINT(i); t.AccelerationStructure = body->GetGPUVirtualAddress();
-            things.push_back(t); offsets.push_back(u32(pool.size() * 4));
+            t.InstanceID = UINT(i << 10); t.InstanceMask = b.mask; t.InstanceContributionToHitGroupIndex = UINT(i); t.AccelerationStructure = body->GetGPUVirtualAddress();
+            if (strands_) { t.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE; late.push_back(t); lateAt.push_back(u32(pool.size() * 4)); }
+            else { things.push_back(t); offsets.push_back(u32(pool.size() * 4)); }
         }
         pool.push_back(1); pool.push_back(0); pool.push_back(u32(facing.size())); pool.insert(pool.end(), facing.begin(), facing.end());
         // Its record: a plain thing (family 0) of one colour, a picture of one pixel.
-        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : 5u) << 22; r[7] = bits(b.glow.x); r[8] = bits(b.glow.y); r[9] = bits(b.glow.z); r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
+        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : b.number) << 22 | b.family; r[7] = bits(b.glow.x); r[8] = bits(b.glow.y); r[9] = bits(b.glow.z); r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
     }
     records.resize(records.size() + 29 * 32); // (some programs look at the first few whatever there is)
     ID3D12Resource* named = filled(things.data(), things.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC));
@@ -401,16 +424,19 @@ int main(int argc, char** argv)
 
     // What the picture shows: its surfaces, and the sun on them.
     vector<u32> face(N * 4, 0); vector<int> what(N, -1); vector<float> deep(N, 0); vector<V> sunny(N, V{0, 0, 0});
-    float jx = 0, jy = 0; V zaxis = fwd;
+    float jx = 0, jy = 0; V zaxis = fwd; vector<u32> coned; // (the measure of narrow places, once it is known: "narrows")
     // "grain": the road is no mirror's plane: stones a few pixels large each lean another way, less so where a pixel has many of them.
     const float grain_ = keys.count("grain") ? float(atof(keys["grain"].c_str())) : 0.f; vector<V> leans(N, V{0, 0, 1});
     auto stones = [&](float x, float y, u32 which) { auto at = [&](int i, int j) { u32 h = u32(i) * 0x9e3779b1u ^ u32(j) * 0x85ebca77u ^ which * 0xc2b2ae3du; h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15; return float(h >> 8) / 8388608.f - 1.f; };
         int i = int(floorf(x)), j = int(floorf(y)); float u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; };
     auto leaning = [&](V p, V n, float deep_) { if (!(grain_ > 0)) return n; float wide = deep_ * 2 * tanx / W, sx = 0, sy = 0; for (float cell : {.06f, .2f}) { float a = grain_ * 1.5f / sqrtf(1 + wide * wide / (cell * cell)); sx += a * stones(p.x / cell, p.y / cell, 1); sy += a * stones(p.x / cell, p.y / cell, 2); } return norm(V{sx, sy, 1}); };
     const bool film_ = keys.count("film") != 0;
+    // Of somebody: which way the surface faces without its fine relief, what of them it is, how light its colour is there, and for hair the way it runs and its colour as "matter" keeps them.
+    vector<V> plain(N, V{0, 0, 0}), tint(N, V{1, 1, 1}); vector<u8> whose(N, 0); vector<u32> stuff(N, 0), dye(N, 0); const float pores = real_("pores"), relief = real_("relief"), narrow = real_("narrow");
+    auto rows = [&](std::function<void(u32)> of) { std::atomic<u32> next_{0}; vector<std::thread> crew; for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (u32 y; (y = next_++) < H;) of(y); }); for (auto& c : crew) c.join(); };
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
-        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+        rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
             float nx = (x + .5f) / W * 2 - 1, ny = 1 - (y + .5f) / H * 2; u32 i = y * W + x;
             V d = right * (nx * tanx) + up * (ny * tany) + zaxis; Seen h = cast(s, s.eye, d, SEEN);
@@ -418,7 +444,18 @@ int main(int argc, char** argv)
             face[i * 4] = face[i * 4 + 1] = face[i * 4 + 2] = face[i * 4 + 3] = 0;
             if (h.box < 0) continue;
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
-            face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
+            const Box& its = s.boxes[h.box]; const V place_ = s.eye + d * h.t; plain[i] = h.n; whose[i] = 0; stuff[i] = dye[i] = 0; tint[i] = {1, 1, 1};
+            if (its.shape)
+            {
+                const V q = s.who.in(place_); whose[i] = u8(partAt(its.part, q)); if (dot(h.n, d) > 0) { h.n = norm(h.n - d * (1.02f * dot(h.n, d) / dot(d, d))); plain[i] = h.n; }
+                if (its.part == OF_HAIR)
+                {
+                    V runs = h.runs.z > 0 ? h.runs * -1 : h.runs, c = its.colour * (tint[i] = V{1, 1, 1} * (.72f + .56f * float(its.shape->threads[h.piece - its.shape->tri.size() / 3].id & 255) / 255)); float ox, oy; oct(runs, ox, oy);
+                    stuff[i] = 0x4000000u | std::min(u32((ox * .5f + .5f) * 255 + .5f) | u32((oy * .5f + .5f) * 255 + .5f) << 8, 0xfffeu); dye[i] = u32(sqrtf(sat(c.x)) * 255 + .5f) | u32(sqrtf(sat(c.y)) * 255 + .5f) << 8 | u32(sqrtf(sat(c.z)) * 255 + .5f) << 16 | u32(its.rough * 255 + .5f) << 24;
+                }
+                else if (pores > 0) h.n = finely(q, h.n, std::max(pores * h.t * 2 * tanx / W, .0005f), its.part != OF_CLOTH, relief);
+            }
+            face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = coned.empty() ? 0xffffffu : coned[i];
             // "film": the ground is dull and flat, and what mirrors lies on it, as water does.
             if (h.box == 0 && film_)
             {
@@ -426,10 +463,39 @@ int main(int argc, char** argv)
                 face[i * 4 + 1] = packNormal({0, 0, 1}); face[i * 4 + 2] = u32(.85f * 127 + .5f) | 128u | faces << 8; face[i * 4 + 3] = 0x80ffffffu | u32(s.boxes[0].rough * 127 + .5f) << 24;
             }
             float nl = dot(h.n, s.sun);
-            if (nl > 0 && lum(s.sunny) > 0 && cast(s, s.eye + d * h.t + h.n * 1e-3f, s.sun, MET).box < 0) sunny[i] = s.sunny * (nl / 3.14159265f);
-        }
+            if (somebody)
+            {
+                // (By the picture's own shapes, hair and all, as the title's maps of shadows have them. On a hair it is as on a thread, which has no side.)
+                if (stuff[i]) { float c = dot(h.runs, s.sun); nl = sqrtf(std::max(1 - c * c, 0.f)) * .7f; }
+                if (nl > 0 && lum(s.sunny) > 0 && cast(s, place_ + plain[i] * 6e-4f, s.sun, SEEN, 0, true).box < 0) sunny[i] = s.sunny * (nl / 3.14159265f);
+            }
+            else if (nl > 0 && lum(s.sunny) > 0 && cast(s, s.eye + d * h.t + h.n * 1e-3f, s.sun, MET).box < 0) sunny[i] = s.sunny * (nl / 3.14159265f);
+        } });
     };
     look();
+    // The title's measure of narrow places (the last word of OFF_FG: the way that is open on the mean, as long as so much of all around is open): rays against what the picture has, strands
+    // and all, by their cosine, as far as "narrow" says; then evened a little over the pixels around, as one made of the picture alone is. (Once, for the camera's own place.)
+    vector<float> openness(N, 1);
+    auto narrows = [&]() {
+        if (!somebody && !given_narrow) return; vector<V> cone(N, V{0, 0, 0}); const u32 many = std::max(num("narrowrays"), 1u); const float power = real_("narrowpow");
+        rows([&](u32 y) { for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; if (what[i] < 0) continue; V n = plain[i], sum = {0, 0, 0}; if (!(narrow > 0)) { cone[i] = n; continue; }
+            V p = s.eye + (right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis) * deep[i] + n * 8e-4f, t = norm(cross(fabsf(n.z) < .9f ? V{0, 0, 1} : V{1, 0, 0}, n)), k = cross(n, t); u32 open_ = 0; Dice u = {i * 2654435761u};
+            for (u32 j = 0; j < many; j++) { float r2 = (j + u()) / many, a = 2.39996323f * j + 6.2831853f * u(), r = sqrtf(r2); V d = t * (r * cosf(a)) + k * (r * sinf(a)) + n * sqrtf(std::max(1 - r2, 0.f)); if (cast(s, p, d, SEEN, 0, true, narrow).box < 0) { open_++; sum = sum + d; } }
+            float l = sqrtf(dot(sum, sum)); cone[i] = open_ ? sum * (powf(float(open_) / many, power) / std::max(l, 1e-6f)) : n * .01f;
+        } });
+        rows([&](u32 y) { for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; if (what[i] < 0) continue; V sum = {0, 0, 0}; float all = 0, length_ = 0;
+            for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (what[o] < 0 || (stuff[o] != 0) != (stuff[i] != 0) || fabsf(deep[o] - deep[i]) > .02f + .01f * deep[i] || (!stuff[i] && dot(plain[o], plain[i]) < .6f)) continue;
+                float w = expf(-.25f * (j * j + k * k)); sum = sum + cone[o] * w; length_ += w * sqrtf(dot(cone[o], cone[o])); all += w; }
+            // (As long as the lengths are on the mean: ways that differ do not make a place narrow.)
+            float l = sqrtf(dot(sum, sum)); V c = sum * (length_ / std::max(all * l, 1e-6f)); openness[i] = length_ / std::max(all, 1e-6f); auto byte_ = [](float v) { return u32(sat(v * .5f + .5f) * 255 + .5f); }; face[i * 4 + 3] = (face[i * 4 + 3] & 0xff000000u) | byte_(c.x) | byte_(c.y) << 8 | byte_(c.z) << 16;
+        } });
+        coned.resize(N); for (u32 i = 0; i < N; i++) coned[i] = what[i] < 0 ? 0xffffffu : face[i * 4 + 3];
+    };
+    { u64 b = GetTickCount64(); narrows(); if (somebody) printf("narrow places: %.1f s\n", (GetTickCount64() - b) / 1000.0); }
     // The sky, twice.
     auto sky = [&](V d) { float t = sqrtf(sat(d.z)); return s.low * (1 - t) + s.high * t; };
     {
@@ -464,7 +530,8 @@ int main(int argc, char** argv)
         V x = right * tanx, y = up * tany;
         words(OFF_CAM + (tick & 1) * 96, {bits(x.x), bits(x.y), bits(x.z), bits(s.exposure), bits(y.x), bits(y.y), bits(y.z), 0, bits(zaxis.x), bits(zaxis.y), bits(zaxis.z), 0, bits(s.eye.x), bits(s.eye.y), bits(s.eye.z), 0});
         words(984, {0, 0}); words(OFF_GRID_OF, {tick});
-        if (faces) { put(OFF_FG, face.data(), face.size() * 4); vector<u32> had_(N); for (u32 i = 0; i < N; i++) had_[i] = lum(sunny[i]) > 0 ? 255u : 0u; put(OFF_SUN, had_.data(), N * 4); }
+        if (faces) { put(OFF_FG, face.data(), face.size() * 4); vector<u32> had_(N); for (u32 i = 0; i < N; i++) had_[i] = lum(sunny[i]) > 0 ? 255u : 0u; put(OFF_SUN, had_.data(), N * 4); if (somebody) put(OFF_DYE, dye.data(), N * 4); }
+        if (somebody) { vector<u32> v = stuff; for (u32& w : v) if (w) w |= (tick & 7) << 23; put(OFF_STUFF, v.data(), N * 4); } // (good for this frame alone)
         run();
     };
     bool factsSet = false; // (what is the same for a frame is there as constants)
@@ -483,6 +550,8 @@ int main(int argc, char** argv)
         turn(factsBuf, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         list->SetComputeRootUnorderedAccessView(4, orders->GetGPUVirtualAddress()); list->SetComputeRootConstantBufferView(11, factsBuf->GetGPUVirtualAddress()); factsSet = true;
     };
+    // ("skip=flesh,skin,even": those that are left out.)
+    auto goes = [&](const char* name) { return states.count(name) && ("," + keys["skip"] + ",").find("," + string(name) + ",") == string::npos; };
     // (Each alone on the card if they are timed.)
     const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
     bool timed = false;
@@ -507,18 +576,25 @@ int main(int argc, char** argv)
         const bool early = !parted || keys.count("early"); // ("signs" before the glitter, as it was)
         if (tune & 64 && early) one("signs", SPOTS / 64, 1, 1);
         if (parted) one("glitterGive", gx, gy, 1);
+        if (tune >> 24 & 1 && goes("flesh")) one("flesh", gx, gy, 1);
         one(apart ? "ways" : "choose", gx, gy, 1);
         if (tune & 64 && !early) one("signs", SPOTS / 64, 1, 1);
         if (tune & 64) one("signsNear", HINTS / 64, 1, 1);
         if (!apart) one("look", gx, gy, 1);
-        one("mix", gx, gy, 1); one("evenFind", gx, gy, 1); one("even", gx, gy, 1);
+        one("mix", gx, gy, 1); if (goes("skin")) one("skin", gx, gy, 1); if (goes("even")) { one("evenFind", gx, gy, 1); one("even", gx, gy, 1); }
         next("end"); run();
     };
     char* had; MUST(back->Map(0, nullptr, (void**)&had));
     auto fetch = [&](vector<V>& lit, vector<V>& gleam) {
-        begin(); list->CopyBufferRegion(back, 0, world, OFF_LIGHT, N * 8); list->CopyBufferRegion(back, N * 8, world, OFF_GLOW, N * 8); list->CopyBufferRegion(back, N * 16, world, OFF_SHOWN + 92u, 4); list->CopyBufferRegion(back, N * 16 + 16, world, OFF_RAYS, 64); list->CopyBufferRegion(back, N * 16 + 96, world, OFF_WRONG, 128); list->CopyBufferRegion(back, N * 16 + 256, world, OFF_SPARKS, N * 8); list->CopyBufferRegion(back, N * 16 + 224, world, OFF_CACHE, 16); run();
+        begin(); list->CopyBufferRegion(back, 0, world, OFF_LIGHT, N * 8); list->CopyBufferRegion(back, N * 8, world, OFF_GLOW, N * 8); list->CopyBufferRegion(back, N * 16, world, OFF_SHOWN + 92u, 4); list->CopyBufferRegion(back, N * 16 + 16, world, OFF_RAYS, 64); list->CopyBufferRegion(back, N * 16 + 96, world, OFF_WRONG, 128); list->CopyBufferRegion(back, N * 16 + 256, world, OFF_SPARKS, N * 8); list->CopyBufferRegion(back, N * 16 + 224, world, OFF_CACHE, 16); list->CopyBufferRegion(back, N * 24 + 256, world, OFF_THRU, N * 4); run();
         const u32* u = (const u32*)had; lit.resize(N); gleam.resize(N);
         for (u32 i = 0; i < N; i++) { lit[i] = {unhalf(u[i * 2] & 65535), unhalf(u[i * 2] >> 16), unhalf(u[i * 2 + 1] & 65535)}; gleam[i] = {unhalf(u[(N + i) * 2] & 65535), unhalf(u[(N + i) * 2] >> 16), unhalf(u[(N + i) * 2 + 1] & 65535)}; }
+        // People's lies where the second layer has its light, evened by "skin", their lamps' with it ("putLight", instead.hlsl); without "skin" that is their lamps' alone.
+        for (u32 i = 0; i < N; i++)
+        {
+            u32 beside_ = u[N * 6 + 64 + i]; if (!(unhalf(u[i * 2 + 1] >> 16) > .5f) || beside_ == ~0u) continue;
+            float e = exp2f(float(beside_ >> 27) - 24); V b = V{float(beside_ & 511), float(beside_ >> 9 & 511), float(beside_ >> 18 & 511)} * e; lit[i] = goes("skin") ? b : lit[i] + b;
+        }
         // (The grain of the ground, which goes back into the finished picture there: "sparks=1" has it in this one.)
         if (keys.count("sparks")) for (u32 i = 0; i < N; i++)
         {
@@ -557,7 +633,7 @@ int main(int argc, char** argv)
         for (u32 i = 0; i < N; i++)
         {
             if (what[i] < 0) { u32 x = i % W, y = i / W; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis; p[i] = p[i] + sky(norm(d)) * s.exposure; continue; }
-            const Box& b = s.boxes[what[i]]; p[i] = p[i] + b.colour * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror;
+            const Box& b = s.boxes[what[i]]; p[i] = p[i] + b.colour * tint[i] * (lit[i] + sunny[i] * s.exposure) + gleam[i] * b.mirror;
         }
         return p;
     };
@@ -568,10 +644,23 @@ int main(int argc, char** argv)
         f = fopen((out + "/" + name + ".bin").c_str(), "wb"); fwrite(p.data(), 12, p.size(), f); fclose(f);
     };
     // The last picture, for mirrors and light: as clean as if a denoiser had made it (a running mean), or as it is.
-    vector<V> cleanLit, cleanGleam; bool flying = false;
+    vector<V> cleanLit, cleanGleam, logLit, logGleam; bool flying = false;
+    // ("picture=logs": the mean of logarithms, of 3 x 3 pixels of the same thing and over the frames, which is about what Ray Reconstruction leaves of light that few find. "wide": 0 each pixel by itself.)
+    auto byLogs = [&](const vector<V>& from, vector<V>& had, vector<V>& to, int wide = 1) {
+        double usual = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { usual += lum(from[i]); n++; } const float least = float(usual / std::max(n, 1u)) * .002f + 1e-9f;
+        const bool first = had.empty() || flying; if (first) had.assign(N, V{0, 0, 0}); to.resize(N);
+        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; V a = {0, 0, 0}; float m = 0;
+            for (int j = -wide; j <= wide; j++) for (int k = -wide; k <= wide; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (what[o] != what[i]) continue; a = a + from[o]; m++; }
+            a = a * (1 / std::max(m, 1.f)); V l = {logf(std::max(a.x, 0.f) + least), logf(std::max(a.y, 0.f) + least), logf(std::max(a.z, 0.f) + least)};
+            had[i] = first ? l : had[i] + (l - had[i]) * .12f; to[i] = {std::max(expf(had[i].x) - least, 0.f), std::max(expf(had[i].y) - least, 0.f), std::max(expf(had[i].z) - least, 0.f)};
+        }
+    };
     auto showed = [&](u32 tick, const vector<V>& lit, const vector<V>& gleam) {
         if (cleanLit.empty() || flying || keys["picture"] == "raw") { cleanLit = lit; cleanGleam = gleam; }
         for (u32 i = 0; i < N; i++) { cleanLit[i] = cleanLit[i] + (lit[i] - cleanLit[i]) * .12f; cleanGleam[i] = cleanGleam[i] + (gleam[i] - cleanGleam[i]) * .12f; }
+        if (keys["picture"] == "logs") { byLogs(lit, logLit, cleanLit); byLogs(gleam, logGleam, cleanGleam); }
         vector<V> p = pictureOf(cleanLit, cleanGleam); vector<u32> v(N * 2);
         for (u32 i = 0; i < N; i++) { bool matte = what[i] >= 0 && s.boxes[what[i]].rough > .5f; v[i * 2] = pack9(p[i]); v[i * 2 + 1] = (bits(deep[i]) & ~1u) | (matte ? 1u : 0u); }
         V x = right * tanx, y = up * tany;
@@ -662,10 +751,11 @@ int main(int argc, char** argv)
     };
     doing = "light";
     // Ours.
-    vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; u32 inBlock = 0, manyBlocks = 0;
+    vector<V> lit, gleam, sumLit(N, V{0, 0, 0}), sumGleam(N, V{0, 0, 0}); vector<double> sq(N, 0), sqGleam(N, 0), step2(N, 0), block(N, 0), blocks(N, 0); vector<V> before; vector<double> byLog(N, 0); double leastSum = 0; u32 inBlock = 0, manyBlocks = 0;
     u32 warm = num("warm"), frames = num("frames"); double answered = 0, asked = 0, went = 0, heavy = 0, cellsLit = 0, cellsAsked = 0; t0 = GetTickCount64(); u32 bad = 0;
     // The camera comes from somewhere and stops at the scene's own place in frame "flies". What it sees in the first frames there against the mean of the last ones, when
     // all is settled, by tiles of 8 x 8: patches and light that lags behind, which a denoiser leaves, and no lone dots, which it does not.
+    vector<V> eachLog, eachLit, aboutLog, aboutLit, gleamLog, gleamLit; vector<vector<V>> ones, onesGleam; // (for the fine relief: "reliefs")
     const V goal = s.eye; V from = {0, 0, 0}; sscanf(keys["from"].c_str(), "%f,%f,%f", &from.x, &from.y, &from.z);
     std::map<u32, std::pair<vector<V>, vector<V>>> arrived;
     auto shake = [&]() { if (keys["jitter"] == "0") return false; auto halton = [](u32 i, u32 b) { float f = 1, r = 0; while (i) { f /= b; r += f * (i % b); i /= b; } return r - .5f; }; jx = halton(tick % 32 + 1, 2); jy = halton(tick % 32 + 1, 3); look(); return true; };
@@ -704,6 +794,17 @@ int main(int argc, char** argv)
             if (!before.empty()) { double d = l - lum(before[i]); step2[i] += d * d; }
         }
         before = lit;
+        // (What is left of the light to who takes the mean of logarithms of 3 x 3 pixels: "logs" in the table. Ray Reconstruction does about that where few ways find much.)
+        {
+            double usual = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { usual += lum(lit[i]); n++; } const double least = usual / std::max(n, 1u) * .002 + 1e-9; leastSum += least;
+            for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+            {
+                u32 i = y * W + x, m = 0; double a = 0; if (what[i] < 0) continue;
+                for (int j = -1; j <= 1; j++) for (int q = -1; q <= 1; q++) { int c = int(x) + q, r = int(y) + j; if (c < 0 || r < 0 || c >= int(W) || r >= int(H) || what[u32(r) * W + u32(c)] != what[i]) continue; a += lum(lit[u32(r) * W + u32(c)]); m++; }
+                byLog[i] += log(a / m + least);
+            }
+        }
+        if (somebody) { byLogs(lit, eachLog, eachLit, 0); byLogs(lit, aboutLog, aboutLit, 1); byLogs(gleam, gleamLog, gleamLit, 0); if (k + 16 >= warm + frames) { ones.push_back(lit); onesGleam.push_back(gleam); } }
         // (What a denoiser with a memory of some frames has left of the noise: how far the means of eight frames stray.)
         for (u32 i = 0; i < N; i++) block[i] += lum(lit[i]);
         if (++inBlock == 8) { inBlock = 0; manyBlocks++; for (u32 i = 0; i < N; i++) { double b = block[i] / 8; blocks[i] += b * b; block[i] = 0; } }
@@ -736,7 +837,8 @@ int main(int argc, char** argv)
     }
     { double a = 0, g = 0, v = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0) { double m = lum(sumLit[i]); a += m; g += lum(sumGleam[i]); v += std::max(sq[i] / frames - m * m, 0.0); n++; } printf("light %.4f noise %.3f mirror %.4f\n", a / n, sqrt(v / n) / (a / n), g / n); }
     // And the reference, if nobody has it yet for this scene.
-    vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}); string base = keys.count("base") ? which + "-" + keys["base"] : which, kept_ = out + "/" + base + "-truth.bin", keptG = out + "/" + base + "-truthg.bin";
+    vector<V> truth(N, V{0, 0, 0}), truthGleam(N, V{0, 0, 0}), half1, half2, halfG, halfG2; // (the reference's two halves, to know how much of it is noise)
+    string base = keys.count("base") ? which + "-" + keys["base"] : which, kept_ = out + "/" + base + "-truth.bin", keptG = out + "/" + base + "-truthg.bin";
     if (!num("truth"))
     {
         // (No reference: this is what others are compared with, by "base".)
@@ -751,36 +853,83 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     {
         program("truth"); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
         jx = jy = 0; if (keys["jitter"] != "0") look();
+        // ("strands": the reference's rays meet the hairs, too. Its first ones begin 3 cm and more off somebody, so what lies nearer than that is still not in their way.)
+        if (!late.empty())
+        {
+            u64 b = GetTickCount64(); vector<D3D12_RAYTRACING_INSTANCE_DESC> all_ = things; all_.insert(all_.end(), late.begin(), late.end()); offsets.insert(offsets.end(), lateAt.begin(), lateAt.end());
+            tin.NumDescs = UINT(all_.size()); tin.InstanceDescs = filled(all_.data(), all_.size() * sizeof(all_[0]))->GetGPUVirtualAddress(); scene = structure(tin); offsetBuf = given(offsets.data(), offsets.size() * 4); printf("hair by the strand for the reference: %.1f s\n", (GetTickCount64() - b) / 1000.0);
+        }
         for (u32 k = 0; k < many; k++)
         {
             tick++; frame(tick, k == 0);
             factsSet = false; begin(); bind(w); go("settings", 1, 1, 1); go("ready", 1, 1, 1); facts(); go("lent", 52, 1, 1); go("hints", 256, HINTS / 256, 1); go("grid", 6, 72, 1); go("starts", (W + 7) / 8, (H + 7) / 8, 1);
-            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
+            list->SetComputeRootUnorderedAccessView(4, sums->GetGPUVirtualAddress()); go("truth", (W + 7) / 8, (H + 7) / 8, 1); u64 b = GetTickCount64(); run(); if (somebody && many % 2 == 0 && k + 1 == many / 2) fetch(half1, halfG); if (k < 3) printf("reference frame %.1f s\n", (GetTickCount64() - b) / 1000.0);
         }
-        fetch(truth, truthGleam); save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
+        fetch(truth, truthGleam); if (!half1.empty()) for (u32 i = 0; i < N; i++) { V a = truth[i] * 2 - half1[i], b = truthGleam[i] * 2 - halfG[i]; half2.push_back(a); halfG2.push_back(b); }
+        save(which + "-truth", truth, .35f); save(which + "-truthg", truthGleam, .35f); save(which + "-true", pictureOf(truth, truthGleam), 1);
         printf("reference: %u frames %.1f s\n", many, (GetTickCount64() - t0) / 1000.0);
     }
     string tag = which + "-" + (keys.count("name") ? keys["name"] : string("ours"));
     if (worstOf >= 0) { save(tag + "-patches", worstOurs, .35f); save(tag + "-true", worstTrue, .35f); }
     save(tag, pictureOf(sumLit, sumGleam), 1); save(tag + "-one", pictureOf(lit, gleam), 1); save(tag + "-light", sumLit, .35f); save(tag + "-gleam", sumGleam, .35f);
 
+    // Of somebody: each part, the fine relief of their skin, and pictures of them alone.
+    auto somebodyTold = [&](std::function<void(const char*, std::function<bool(u32)>)> told) {
+        // (Hair in the sun: where more than a quarter of the hair around is. Its edge: two pixels, before what is nobody.)
+        vector<u8> part = whose;
+        for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; if (!stuff[i]) continue; int lit_ = 0, all_ = 0; bool edge = false;
+            for (int j = -4; j <= 4; j++) for (int k = -4; k <= 4; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (stuff[o]) { all_++; if (lum(sunny[o]) > 0) lit_++; } if (abs(j) <= 2 && abs(k) <= 2 && (what[o] < 0 || s.boxes[what[o]].family != 1)) edge = true; }
+            part[i] = edge ? HAIR_EDGE : lit_ * 4 > all_ ? HAIR_SUN : lit_ * 12 > all_ ? HAIR_BETWEEN : HAIR_SHADE;
+        }
+        auto skin_ = [&](u32 i) { return part[i] >= CHEEK && part[i] <= CHEST; };
+        printf("somebody:\n"); told("all skin", skin_); told("all hair", [&](u32 i) { return stuff[i] != 0; }); for (int k = 1; k < PARTS_OF; k++) told(PART_NAMES[k], [&](u32 i) { return part[i] == k; });
+        // Beside their outline: what is nobody within two pixels of hair.
+        told("beside", [&](u32 i) { if (stuff[i] || whose[i]) return false; int x = i % W, y = i / W; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && stuff[r * W + q]) return true; } return false; });
+        for (int k = 0; k < PARTS_OF; k++) { double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) { float c = .97f * (1 - powf(openness[i], 3)); a += powf(std::max(1 - c * c, .02f), .55f); n++; } if (n) { double o = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) o += openness[i]; printf("%s%s %.2f open, leaves %.2f", k ? ", " : "narrow places: ", PART_NAMES[k], o / n, a / n); } } printf("\n");
+        // The fine relief: what is left of the light's brightness once its mean over so many pixels of the same skin is taken away, against the reference's. "same": how much one goes with the
+        // other (1: the very same); "deep": how much of the reference's relief is in it (1: all; noise does not count); "rough": all that is left, noise too, against the reference's. The reference
+        // has noise as well: its two halves against each other say how much ("itself"), and "same" is what it would be without that.
+        auto high = [&](const vector<V>& p, float wide, std::function<bool(u32)> of) {
+            vector<double> to(N, 0); int reach = int(ceilf(wide * 2.5f)); for (u32 i = 0; i < N; i++) { if (!of(i)) continue; int x = i % W, y = i / W; double sum = 0, all = 0; for (int j = -reach; j <= reach; j++) for (int k = -reach; k <= reach; k++) { int q = x + k, r = y + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (!of(o) || dot(plain[o], plain[i]) < .7f) continue; double w = exp(-(j * j + k * k) / (2.0 * wide * wide)); sum += w * lum(p[o]); all += w; } to[i] = lum(p[i]) - sum / all; } return to; };
+        struct Pair { double ab = 0, aa = 0, bb = 0; void add(const vector<double>& a, const vector<double>& b) { for (size_t i = 0; i < a.size(); i++) { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i]; } } double same() const { return ab / std::max(sqrt(aa * bb), 1e-30); } };
+        for (int g = 0; g < 2; g++) for (float wide : {2.f, 4.f}) for (int which_ = 0; which_ < 3; which_++)
+        {
+            auto of = [&](u32 i) { return which_ == 0 ? skin_(i) : which_ == 1 ? part[i] == CHEEK : part[i] == THROAT; }; double mean = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (of(i)) { mean += lum((g ? truthGleam : truth)[i]); n++; } if (n < 30) continue;
+            vector<double> t = high(g ? truthGleam : truth, wide, of), a; Pair halves; double clean = 1; if (!half2.empty()) { vector<double> x = high(g ? halfG : half1, wide, of), y = high(g ? halfG2 : half2, wide, of); halves.add(x, y); clean = std::min(1.0, std::max(2 * halves.ab / std::max(halves.aa + halves.bb, 1e-30), 0.0)); clean = 2 * clean / (1 + clean); }
+            // ("clean": how much of the square of the reference's relief is no noise.)
+            Pair own; own.add(t, t); printf("%s of %s, finer than %.0f px: true %.3f of the light, itself %.2f", g ? "mirror" : "relief", which_ == 0 ? "skin" : which_ == 1 ? "cheek" : "throat", wide, sqrt(own.aa * clean / n) / std::max(mean / n, 1e-12), clean);
+            auto say = [&](const char* name, std::function<void(Pair&)> fill) { Pair p; fill(p); double b = std::max(p.bb * clean, 1e-30); printf(" | %s same %.2f deep %.2f rough %.2f", name, p.ab / sqrt(std::max(p.aa * b, 1e-60)), p.ab / b, sqrt(p.aa / b)); };
+            say("mean", [&](Pair& p) { p.add(high(g ? sumGleam : sumLit, wide, of), t); }); say("one", [&](Pair& p) { for (auto& v : g ? onesGleam : ones) p.add(high(v, wide, of), t); }); say("logs", [&](Pair& p) { p.add(high(g ? gleamLit : eachLit, wide, of), t); }); if (!g) say("logs3", [&](Pair& p) { p.add(high(aboutLit, wide, of), t); }); printf("\n");
+        }
+        // Them alone, twice as large.
+        u32 x0 = W, x1 = 0, y0 = H, y1 = 0; for (u32 i = 0; i < N; i++) if (stuff[i] || skin_(i)) { x0 = std::min(x0, i % W); x1 = std::max(x1, i % W); y0 = std::min(y0, i / W); y1 = std::max(y1, i / W); } x0 = x0 > 8 ? x0 - 8 : 0; y0 = y0 > 8 ? y0 - 8 : 0; x1 = std::min(x1 + 9, W); y1 = std::min(y1 + 9, H);
+        auto large = [&](const string& name, const vector<V>& p, float gain) { FILE* f = fopen((out + "/" + name + ".ppm").c_str(), "wb"); fprintf(f, "P6 %u %u 255\n", (x1 - x0) * 2, (y1 - y0) * 2); for (u32 y = y0 * 2; y < y1 * 2; y++) for (u32 x = x0 * 2; x < x1 * 2; x++) { V c = p[y / 2 * W + x / 2]; for (float v : {c.x, c.y, c.z}) { v = std::max(v * gain, 0.f); v = v / (1 + .4f * v); fputc(int(sat(powf(v, 1 / 2.2f)) * 255 + .5f), f); } } fclose(f); };
+        // (The light by itself: so bright that the skin's mean is a middle grey.)
+        double mean = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (skin_(i)) { mean += lum(truth[i]); n++; } float gain = float(.35 / std::max(mean / std::max(n, 1u), 1e-9)); auto alone = [&](vector<V> v) { for (u32 i = 0; i < N; i++) if (what[i] < 0) v[i] = {0, 0, 0}; return v; };
+        large(tag + "-face-light", alone(sumLit), gain); large(tag + "-face-one", alone(lit), gain); large(tag + "-face-logs", alone(eachLit), gain); large(tag + "-face", pictureOf(sumLit, sumGleam), 1);
+        if (num("truth")) { large(which + "-face-truth-light", alone(truth), gain); large(which + "-face-truth", pictureOf(truth, truthGleam), 1); }
+        { vector<V> v(N); for (u32 i = 0; i < N; i++) v[i] = V{1, 1, 1} * (what[i] < 0 ? 0 : openness[i]); large(which + "-face-narrow", v, 1.6f); }
+    };
     // How they compare: all of it, each thing, each part of 8 x 6.
     auto told = [&](const char* name, std::function<bool(u32)> of) {
-        double a = 0, b = 0, ga = 0, gb = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0, slow = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
+        double a = 0, b = 0, ga = 0, gb = 0, dim = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0, slow = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
         for (u32 i = 0; i < N; i++)
         {
             if (what[i] < 0 || !of(i)) continue;
-            double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i];
+            double m = lum(sumLit[i]), t = lum(truth[i]), g = lum(sumGleam[i]); n++; a += m; b += t; ga += g; gb += lum(truthGleam[i]); ca = ca + sumLit[i]; cb = cb + truth[i]; dim += std::max(exp(byLog[i] / frames) - leastSum / frames, 0.0);
             var += std::max(sq[i] / frames - m * m, 0.0); step_ += step2[i] / (frames - 1); gvar += std::max(sqGleam[i] / frames - g * g, 0.0); off += fabs(m - t); { double all1 = t + lum(sunny[i]) * s.exposure; shows += std::max(sq[i] / frames - m * m, 0.0) / std::max(all1 * all1, 1e-12); slow += std::max(blocks[i] / std::max(manyBlocks, 1u) - m * m, 0.0) / std::max(all1 * all1, 1e-12); }
         }
         if (!n) return;
-        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
-               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
+        printf("%-10s %6u px  light %.4f true %.4f ratio %.3f (%.2f %.2f %.2f) off %.3f noise %.3f step %.3f seen %.3f slow %.3f logs %.3f | mirror %.4f true %.4f ratio %.3f noise %.3f\n", name, n, a / n, b / n, a / std::max(b, 1e-9), ca.x / std::max(cb.x, 1e-9f), ca.y / std::max(cb.y, 1e-9f), ca.z / std::max(cb.z, 1e-9f), off / std::max(b, 1e-9),
+               sqrt(var / n) / std::max(b / n, 1e-9), sqrt(step_ / n) / std::max(b / n, 1e-9), sqrt(shows / n), sqrt(slow / n), dim / std::max(b, 1e-9), ga / n, gb / n, ga / std::max(gb, 1e-9), sqrt(gvar / n) / std::max(gb / n, 1e-9));
     };
     for (u32 c = 0; c < 48; c++) { if (c % 8 == 0) printf("mirror in parts:"); if (partTrue[c] > 0) printf(" %.2f (%.3f)", partOurs[c] / partTrue[c], partTrue[c] * 48 / N); else printf("  --         "); if (c % 8 == 7) printf("\n"); }
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
     told("all", [](u32) { return true; });
-    for (size_t b = 0; b < s.boxes.size(); b++) { char n[32]; snprintf(n, 32, "thing %zu", b); told(n, [&](u32 i) { return what[i] == int(b); }); }
+    for (size_t b = 0; b < s.boxes.size(); b++) { char n[48]; snprintf(n, 48, "thing %zu%s%s", b, *s.boxes[b].name ? " " : "", s.boxes[b].name); told(n, [&](u32 i) { return what[i] == int(b); }); }
+    if (somebody) somebodyTold(told);
     printf("parts:\n"); for (u32 y = 0; y < 6; y++) { for (u32 x = 0; x < 8; x++) { double a = 0, b = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && (i % W) * 8 / W == x && (i / W) * 6 / H == y) { a += lum(sumLit[i]); b += lum(truth[i]); } if (b > 0) printf(" %.2f", a / b); else printf("  -- "); } printf("\n"); }
     fflush(stdout); ExitProcess(0);
 }
