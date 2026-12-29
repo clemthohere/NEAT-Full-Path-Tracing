@@ -1317,6 +1317,29 @@ came from, and a cache of light by place.
   takes the rest. From near, what is still missing is by half in ways that find the skin too seldom, by a third in how `skin` lays the light out by the engine's measure (that
   knows of a fold that there is less light in it, not that its sunlit side glows on the other), and by a seventh in the bound on single finds. One frame has 0.19 of noise on skin where a whole person is in the picture
   (0.22 before), and from nearer the same as before (0.18).
+- **People throw their shade by lamplight** (`pastThem`, `intoThem`, `look`, `apartFrom`). No nose, no chin, no lip and no lock of hair threw any: by a street lamp a face was flat. Our rays to the lamps begin a finger's
+  breadth before somebody, 8 mm off the skin and 6 mm more towards the eye, for the body that they meet is coarse, and in the hard edge of a shadow its facets would show. Of what stops the light under a nose three quarters lie nearer than 2 cm and
+  the rest within 5 cm, and the rays began beyond most of that. And the hair around a head is in a structure that rays to lamps do not ask, as the engine's own do not. The lip under a nose had four to
+  seven times what the lamp gives there, an ear under hair seven times all its light.
+  The rays begin where they did, but the picture's own depth is asked before them, for the first 10 cm of the way to the lamp (`SHADE_REACH`), by the twelve looks that the ways of light around have. Those only count what a way goes into
+  from its front, for they need the light of that side; with that rule the lip still had 2.4 times the lamp's light, because a way to a lamp goes into a nose from below and from behind. A shade may come from any side, so that rule is left out
+  here, and what shows counts as 2 cm thick. Hair is no wall but takes as much as it is thick, a lock 1 cm, and from 5 cm on the shell of hair around the head says how much there is on the way (`hairOn`). Hair itself is asked
+  as for the light that comes through it from behind (`hairSeen`). Where the picture says that it is dark no ray goes. Each look goes to another spot on the lamp, so the edge is as soft as the
+  lamp is large, and a frame has about as much noise in it as exact light has with one ray to the lamp. The reference (`truth.hlsl`) goes by the same rule.
+  A tile of 8 x 8 pixels knows from the last frames how much is seen of each lamp. Shades finer than a tile made it know less of the wall behind somebody too, and around their outline that got half as much noise again. So where a tile
+  has both, only what is nobody tells, and people ask for each lamp that they choose (`apartFrom`).
+  In the lab, on the made-up head by two lamps, all light as it was and as it is, by the exact light (1: right):
+
+  | | near, lamp to the right | near, lamp left and high | whole person, lamp to the right | whole person, lamp before them and high |
+  |---|---|---|---|---|
+  | under the nose | 2.60 → 0.94 | 1.51 → 0.91 | 2.61 → 0.96 | 4.10 → 1.05 |
+  | under the lower lip | 1.32 → 1.00 | 1.82 → 1.01 | 1.27 → 1.00 | 1.76 → 1.10 |
+  | under the chin | 1.01 → 1.01 | 1.13 → 1.00 | 0.99 → 0.98 | 1.05 → 0.97 |
+  | throat | 2.90 → 1.05 | 1.46 → 0.99 | 1.23 → 1.01 | 1.56 → 1.04 |
+  | ear under or beside hair | 6.53 → 1.15 | 1.03 → 1.02 | 7.24 → 1.22 | 1.55 → 1.14 |
+  | cheek | 1.02 → 1.00 | 1.02 → 1.00 | 1.03 → 1.01 | 1.04 → 0.99 |
+  | hair | 1.68 → 1.28 | 1.50 → 1.19 | 1.51 → 1.29 | 1.40 → 1.19 |
+  | cloth | | | 1.01 → 1.00 | 1.01 → 1.01 |
 - **The engine's own rays to its lamps**: the lamps ours shine for are taken out of the engine's tiles before those light the picture, so the shadows it
   traces for them are seen by nobody (3.4 ms at night in a room at 2560x1440). Which lamps that are is known once our light is made, and `lampsTold` says it
   before the first of the traces, by the number of the engine's frame: those (`shaders/replace/raw/taken_lamps.hlsli`) write "lit" for such a lamp and ask no
