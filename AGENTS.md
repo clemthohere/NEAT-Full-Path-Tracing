@@ -37,3 +37,5 @@ For everything else, ideas included, the rule above is this project's own rule f
 
 The rule is for other projects. In this repository, keep the credits that are there, and add one for whatever you bring in from elsewhere.
 A new file gets the two lines of [NOTICE.md](NOTICE.md) only if nothing in it comes from another project.
+
+For README.md and all future README updates or rewrites, do not describe NEAT's path-tracing passes as originating from or coming from VIPT in the intro or body — keep VIPT credited only in the footer under License and credits.

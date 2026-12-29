@@ -28,7 +28,7 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 program 
 - **ReSTIR:** good light paths are reused from nearby pixels and earlier frames, and checked with rays, so light does not leak through walls.
 - **DLSS Ray Reconstruction:** NVIDIA's neural denoiser makes a clean picture out of very few rays per pixel.
 - **No console emulation, no shader translation during play:** the title's x64 code runs as it is. A Direct3D 12 renderer replaces the engine functions that built packets for the console's GPU, and every console shader is recompiled to DXIL once on your PC, before the first launch.
-- **Built on Hustler**, CoinTosser's native renderer, with path-tracing passes that originate in noasden's **VIPT**. Full credits are [below](#license-and-credits).
+- **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
 - **Always Xbox Series X**, with its graphics presets. Series S is no longer offered.
 
 ---
@@ -90,7 +90,7 @@ As of 29 December 2026, read from each project's own documentation and public so
 | **Opacity Micromaps** | RTX 40 and newer | No | No | No | No |
 | **Reference path tracer** to check the light | Up to 12 bounces, results [below](#checked-against-ground-truth) | Up to 8 bounces | None found | None found | – |
 
-NEAT's path-tracing passes come from VIPT and have been extended since with the emissive, material, volumetric and reordering work described on this page. The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
+The light of vehicles on what you see and the sun on hair and in haze are still the title's own in all of them.
 
 ### Speed on the same route
 
