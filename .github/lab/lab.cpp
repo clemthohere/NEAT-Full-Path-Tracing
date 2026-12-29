@@ -469,7 +469,7 @@ int main(int argc, char** argv)
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
             if (h.box == 0 && studs_ > 0)
             {
-                float high; V lean = stud(s.eye + d * h.t, high); studded[i] = high > 0; h.n = leans[i] = lean.x != 0 || lean.y != 0 ? norm(V{0, 0, 1} + lean) : h.n;
+                float high; V lean = stud(s.eye + d * h.t, high); studded[i] = high > 0; if (keys.count("ghost")) { high = 0; lean = {0, 0, 0}; } // (as many pixels left out, and none there) h.n = leans[i] = lean.x != 0 || lean.y != 0 ? norm(V{0, 0, 1} + lean) : h.n;
                 if (high > 0) { h.t += high / d.z; deep[i] = h.t; }
             }
             face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
