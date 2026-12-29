@@ -45,9 +45,17 @@ stages ask ask
 stages glitterGive glitterGive
 stages mix mix
 people flesh flesh
+people flesh flesh_skin -D LAB_HAIR=0
+people flesh flesh_hair -D LAB_HAIR=1
 stages evenFind evenFind
 stages even even
 truth truth truth
+capture captureSet captureSet
+capture captureSeen captureSeen -DNOBODY
+capture captureLight captureLight
+capture captureTruth captureTruth
+capture captureAround captureAround -DNOBODY
+capture captureAround captureAroundTruth -DNOBODY -DTRULY
 trace settings settings
 trace ready ready
 trace tellFacts tellFacts
@@ -96,6 +104,7 @@ instead mistBefore mistBefore -DFOG
 instead mistLamps mistLamps -DFOG
 instead mistSums mistSums -DFOG_SLICES
 matter matter matter
+painted captureColour captureColour
 pane glassInputs glassInputs
 pane glassPut glassPut -DPUT
 pane noPanes noPanes -DTILES

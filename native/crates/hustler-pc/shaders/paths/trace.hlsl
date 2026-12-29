@@ -53,8 +53,10 @@ cbuffer Settings : register(b0)
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
-                              // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
+#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: on what they mirror ("FOLD_DEEP"), and in hair, where it only shares
+                              // the light out between the strands ("skin")
+#define FOLD_DEEP 0.6         // and what it leaves there where a place is so deep that rays miss it: only from there on it counts on hair as a whole and on what people mirror
+#define FOLDS 0.8             // by which power of it the light on skin and clothes is laid out over the few centimetres that "skin" evens: no light is lost by that
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
@@ -465,13 +467,23 @@ struct Hit
 #else
 #define QUERY(flags) RayQuery<(flags) | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>
 #endif
+// With -DNOBODY (capture.hlsl alone) people are there for no ray: everything is asked for who it is then, what is solid as well.
+#ifdef NOBODY
+#define EVERY RAY_FLAG_FORCE_NON_OPAQUE
+#define COUNTS(r, stops) ((recordWord(r, 0) & 7u) != 1u && (stops))
+#define STEPS(n) ((n) * 8u)
+#else
+#define EVERY RAY_FLAG_NONE
+#define COUNTS(r, stops) (stops)
+#define STEPS(n) (n)
+#endif
 #define WALK(q, limit) WALKS(q, limit, solid(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 #define WALKS(q, limit, stops) \
     { uint n = 0; while (q.Proceed()) { \
-        if (++n > limit) { q.Abort(); break; } \
+        if (++n > STEPS(limit)) { q.Abort(); break; } \
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) { \
             uint r = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u; \
-            if (stops) q.CommitNonOpaqueTriangleHit(); } } }
+            if (COUNTS(r, stops)) q.CommitNonOpaqueTriangleHit(); } } }
 
 static float3x3 gTurned; // how the thing hit last stands in the world
 // Which things a ray meets, by the bits the title gives them. Light that bounces: all but what is
@@ -485,7 +497,7 @@ Hit intersect1(uint which, float3 o, float3 d, float tmin, float tmax)
 {
     Hit h = (Hit)0;
     RayDesc r = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES) q;
+    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES | EVERY) q;
     if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, gSees, r);
     else q.TraceRayInline(scene, RAY_FLAG_NONE, gSees, r);
     WALK(q, 96u)
@@ -641,7 +653,7 @@ bool stops(uint record, uint prim, float2 bary, uint instance, float3 p)
 bool clear1(uint which, uint sees, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc w = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
+    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | EVERY) q;
     // The ground of the rays' scene is rougher than the picture's and here and
     // there above it: from below it does not count, as for the sun.
     if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, sees, w);
@@ -668,7 +680,7 @@ bool clearOfOwn(float3 o, float3 d, float tmin, float tmax, uint which = RAY_FLA
     float along = dot(o, d), left = OWN_REACH * OWN_REACH - dot(o, o);
     RayDesc w = { o, tmin, d, min(tmax, sqrt(along * along + max(left, 0.0)) - along) };
     if (!OWN || !(left > 0.0) || !(w.TMin < w.TMax)) return true;
-    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
+    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | EVERY) q;
     q.TraceRayInline(ofLamps, which, LAMP_SEES, w);
     // (What belongs to a lamp is marked above the 14 bits of its record: it does not count for that one.)
     WALKS(q, 48u, !(q.CandidateInstanceContributionToHitGroupIndex() & 0xFFC000u)
@@ -873,7 +885,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     float2 e = (b - a) * size, f = (c - a) * size;
     float density = gShaped ? sqrt(abs(e.x * f.y - e.y * f.x) / max(gArea, 1e-6)) : 0.0;
     float3 colour = t.SampleLevel(wrapLinear, uv, levelOf(density, footprint, mips)).rgb;
-    if (family == 1u) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
+    if (family == 1u && gKnown) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
     what = 1;
     uint palette = its_.its.z & 0x7ffffffu;
     if (generic && palette != 0u && isRow(viewOf(palette), IS_ROW))
@@ -1805,19 +1817,19 @@ static bool gBlockerFront; // whether it was met from its front
 float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
 {
     RayDesc r = { o, tmin, d, tmax };
-    QUERY(RAY_FLAG_NONE) q;
+    QUERY(EVERY) q;
     if (which) q.TraceRayInline(scene1, RAY_FLAG_NONE, mask, r);
     else q.TraceRayInline(scene, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, r);
     uint n = 0;
     while (q.Proceed())
     {
-        if (++n > 64u) { q.Abort(); break; }
+        if (++n > STEPS(64u)) { q.Abort(); break; }
         if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
         {
             uint record = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u;
             float3 at = o + d * q.CandidateTriangleRayT();
-            if (gSunRays ? stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), at)
-                         : solidShadow(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), at)) q.CommitNonOpaqueTriangleHit();
+            if (COUNTS(record, gSunRays ? stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), at)
+                         : solidShadow(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), at))) q.CommitNonOpaqueTriangleHit();
         }
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
@@ -1936,6 +1948,13 @@ float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
     return o.found && !o.person ? p + n * (o.off + 0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
                                 : p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
 }
+// Light that bounces starts right off people, not a finger's breadth before them: what touches somebody, a collar the neck, a chin the throat, is in its way from there
+// on. The rays' body may lie up to a centimetre beside the picture's: "before" has the ways begin outside of it. (Not for lamps: their shadows have hard edges, and the
+// facets of that body would show in them.)
+// Hair is not in the rays' scene and has starts of its own.
+#define CLOSE_FROM 0.001
+bool isClose(Outer o, uint stuff) { return o.person && !isHair(stuff, gTick); }
+float3 closeStart(Outer o, float3 p, float3 n, float3 back, float z) { return p + n * (0.002 + 0.001 * z) + back * (o.before + 0.001 + 0.0006 * z); }
 // Whether a building is in the way: any will do.
 float building(float3 o, float3 d, float tmin, float tmax)
 {
