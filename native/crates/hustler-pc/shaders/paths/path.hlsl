@@ -1383,6 +1383,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
             light += (other * (AROUND_THROUGH * sqrt(shade)) + lampBack) * o.through;
             lampLit *= o.front;
         }
+        if (s.hair && !o.apart) gleam *= hairWhite(s.dye);
         gleam = gleam * left + lampSpots;
         if (!s.person) { light += lampLit; lampLit = 0.0; }
         // (Water on vehicles is the other layer, not the first.)
@@ -1411,7 +1412,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         }
     }
     // (On people 1, on their hair 3, and how the light is to lie there by the measure, for "skin".)
-    world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? (o.s.hair && !OLD_PEOPLE ? 3.0 + saturate(shade) : 1.0 + saturate(CONTACT ? NO_FOLDS ? 1.0 : pow(shade, FOLDS / NARROW_SKIN) : shade)) : 0.0));
+    world.Store2(OFF_LIGHT + index * 8u, packHalf4(lit, known && o.s.person ? (o.s.hair && !OLD_PEOPLE ? 3.0 + saturate(shade) : 1.0 + saturate(CONTACT ? pow(shade, FOLDS / NARROW_SKIN) : shade)) : 0.0));
     world.Store(OFF_THRU + index * 4u, through);
     world.Store2(OFF_GLOW + index * 8u, packHalf4(gleam, away));
 }

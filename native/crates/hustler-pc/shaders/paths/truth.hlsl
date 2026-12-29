@@ -621,6 +621,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         lampsOn(o, index, lane, k == 1u, left, lights, shines, coatSpots);
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
+    if (s.hair && !o.apart) mirrored *= hairWhite(s.dye);
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.
     float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ * AROUND_THROUGH + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;
     if (o.swapped) under = (over + coatSpots) / whole(c.rough, c.nv); // (water on vehicles: the title's second mirror)

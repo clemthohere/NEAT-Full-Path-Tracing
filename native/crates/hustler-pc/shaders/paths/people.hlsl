@@ -34,6 +34,16 @@ float outOf(float3 o, float3 d, float most, out uint record)
     record = BLOCKER(q);
     return q.CommittedRayT();
 }
+// What a hair sends on of a lamp's light from behind: through itself, and white by its outer face, at a slant, where the title has no mirror's light any more.
+float3 hairBehind(Pixel s, float3 l, float3 own, float wide)
+{
+    Strand h = strand(l, s.back, s.runs);
+    float3 goes = hairThrough(h, s.sure, s.rough, own, wide);
+    if (!HAIR_NEW || dot(l, s.n) > 0.0) return goes;
+    float white;
+    hairFront(h, s.sure, s.rough, own, wide, white);
+    return goes + white * hairFresnel(h.d * sqrt(saturate(0.5 + 0.5 * h.azimuth)));
+}
 // One of the lamps around, by how much of it comes through; what it brings for all of them. For hair ("s.hair") through the threads and in their colour,
 // for skin what falls on "p", which faces "n"; "own" the pixel that hair is seen in. Not those the title keeps ("choose"), as for the front.
 float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
@@ -48,6 +58,7 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     }
     uint4 low = world.Load4(cell), high = world.Load4(cell + 16u);
     float2 spot = rnd2();
+    float3 colour = hairOwn(s.dye);
     gClose = 1e-4;
     [loop] for (uint j = 0u; j < count; j++)
     {
@@ -57,7 +68,7 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
         if (i >= gCount || o.gleam < 0.0 || (o.clip & notFor(true))) continue;
         float3 l = normalize(o.at - p);
         float w = guess(o, p, s.hair ? l : n);
-        if (w > 0.0 && s.hair) w *= lum(hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, 0.3)) + 1e-3;
+        if (w > 0.0 && s.hair) w *= lum(hairBehind(s, l, colour, 0.3)) + 1e-3;
         if (!(w > 0.0)) continue;
         float stands = cell && j >= GRID_SURE ? many : 1.0;
         w *= stands;
@@ -78,9 +89,9 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
     float3 soft, sharp = inside(lamp, s, 2.0 * s.nv * s.n - s.back, l, soft);
     e *= soft * (for_ * total / its);
-    if (s.hair) e *= hairThrough(strand(l, s.back, s.runs), s.sure, s.rough, s.dye, saturate(lamp.size / max(dist, 0.05))) / max(faces, 0.2);
+    if (s.hair) e *= hairBehind(s, l, colour, saturate(lamp.size / max(dist, 0.05))) / max(faces, 0.2);
     float till = 0.0;
-    [branch] if (s.hair && !SHELLS_ALONE) e *= hairLeaves(s.dye, hairSeen(own, s.p, l, dist, till));
+    [branch] if (s.hair && !SHELLS_ALONE) e *= hairLeaves(colour, hairSeen(own, s.p, l, dist, till));
     // Too little to be seen: now and then a ray for all the times there was none.
     float often = min(lum(e) * gCam.exposure / max(0.01 * gLevel, 1e-20), 1.0);
     if (often < 1.0 && rnd() >= often) return 0.0;
@@ -93,7 +104,7 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     gSkip = 0.0;
     if (!gets) return 0.0;
     e *= panes();
-    if (s.hair) e *= hairLeaves(s.dye, hairOn(s.p, to, till, min(span, HEAD_WIDE)));
+    if (s.hair) e *= hairLeaves(colour, hairOn(s.p, to, till, min(span, HEAD_WIDE)));
     return e / max(often, 1e-6);
 }
 float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
@@ -121,11 +132,10 @@ float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
 // (Four ways are looked at, by what the hair that the picture shows leaves on each. One goes, chosen by that, and counts for all: Talbot and others 2005, "Importance Resampling for Global
 // Illumination". A look costs little and a ray much.)
 #define HAIR_WAYS 4u
+#define HAIR_MOST 0.01 // by "CLAMP_MAX": what one way ahead may bring at the most, as it is seen, for few of them meet a sunlit spot behind the hair. With the lamp four times that ("flesh")
 float3 throughHair(uint own, Pixel s, uint2 fit, float top)
 {
-    // The title gives all of it the hair's colour once more: that is taken out. And its matte light on hair stands for what goes to and fro between the
-    // threads: that sends the colour's share back, and only what is left can go straight through. White hair would give more than it gets else.
-    float3 left = (1.0 - s.dye) / s.dye;
+    float3 left = hairGoes(s.dye), colour = hairOwn(s.dye);
     float3 light = oneLamp(own, s, s.p, s.n, s.from, fit), d = 0.0, lets = 0.0;
     float till = 0.0, all_ = 0.0, its = 0.0;
     uint ways = SHELLS_ALONE ? 1u : HAIR_WAYS;
@@ -134,8 +144,8 @@ float3 throughHair(uint own, Pixel s, uint2 fit, float top)
         float3 way = hairAhead(s.back, s.runs, s.sure, s.rough, float4(rnd2(), rnd2()));
         Strand h = strand(way, s.back, s.runs);
         float known = 0.0;
-        float3 one = hairLets(s.dye, h.d, h.azimuth);
-        [branch] if (!SHELLS_ALONE) one *= hairLeaves(s.dye, hairSeen(own, s.p, way, HEAD_WIDE, known));
+        float3 one = hairLets(colour, h.d, h.azimuth);
+        [branch] if (!SHELLS_ALONE) one *= hairLeaves(colour, hairSeen(own, s.p, way, HEAD_WIDE, known));
         float w = lum(one);
         all_ += w;
         if (rnd() * all_ < w) { d = way; lets = one; till = known; its = w; }
@@ -146,13 +156,16 @@ float3 throughHair(uint own, Pixel s, uint2 fit, float top)
     if (often < 0.02 || !(its > 0.0) || rnd() >= often) return light * left;
     // Or the head. (What is on it has its light from the front, through all the hair before it.)
     if (block(1u, OF_PEOPLE, s.from, d, 0.0, HEAD_WIDE) >= 0.0) return light * left;
-    lets *= hairLeaves(s.dye, hairOn(s.p, d, till, HEAD_WIDE)) * (all_ / (its * often));
+    lets *= hairLeaves(colour, hairOn(s.p, d, till, HEAD_WIDE)) * (all_ / (its * often));
     often = min(8.0 * lum(lets), 1.0);
     if (often < 0.02 || rnd() >= often) return light * left;
     float away;
     float3 face;
     gClose = 0.01;
-    return (light + bounded(follow(s.from, d, 0.0, 0.12, away, face), top) * (lets / often)) * left;
+    float3 came = follow(s.from, d, 0.0, 0.12, away, face);
+    if (!HAIR_NEW) return (light + bounded(came, top) * (lets / often)) * left;
+    came *= lets / often;
+    return light * left + bounded(came * left * s.dye, HAIR_MOST * top) / s.dye;
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -177,6 +190,7 @@ void flesh(uint3 id : SV_DispatchThreadID)
     float3 light;
     if (hair) light = throughHair(index, o.s, fit, top);
     else light = throughSkin(o.s, outer.before, stuff, fit, top);
+    if (hair && HAIR_NEW) light = bounded(light * o.s.dye, 4.0 * HAIR_MOST * top) / o.s.dye;
     if (all(isfinite(light))) world.Store(otherAt(index), pack9(bounded(light, 8.0 * top) * gCam.exposure));
     tellWrong();
 }
