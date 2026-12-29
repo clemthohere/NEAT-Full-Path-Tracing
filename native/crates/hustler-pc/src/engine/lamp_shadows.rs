@@ -217,11 +217,11 @@ struct Is {
 /// its shadows are; below: the structure for its rays, `whole` the one that holds everything, if there is one), 104 (below: how near it its rays end)
 /// and 108 (bit 21: its shadows are traced; [`OWN`]).
 fn mended([before, dark, near, traced]: [u32; 4], is: Is, whole: u32, housing: Housing) -> [u32; 4] {
-    let through = if whole == 0 { dark & 0xFF_FFFF } else { whole };
-    // (A car's own body is among what moves, and was in the way of its lamps before.)
+    // (A car's own body/bumper/housing is in `whole`, millimeters from the bulb; leave engine vehicle lamps untouched.)
     if is.marks & VEHICLE != 0 && !is.ours {
-        return [before, (dark & 0xFF00_0000) | through, near, traced];
+        return [before, dark, near, traced];
     }
+    let through = if whole == 0 { dark & 0xFF_FFFF } else { whole };
     // Where what stands still was not in the rays' way, the lamp's housing now is, and most lamps do not say how far that goes: also not those whose own
     // fixture is no thing of theirs by name.
     let ends = is.marks & STILL == 0 || matches!(housing, Housing::Own | Housing::Near | Housing::Wide);
@@ -503,9 +503,10 @@ mod tests {
         assert_eq!(own(engine, is(false, MOVING, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0880_5678]);
         // The engine's own for what stands still alone: what moves is new to it, its own fixture with it.
         assert_eq!(own(engine, is(false, STILL, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x0880_5678]);
-        // That of a car: walls are in its way too, nothing else. A car's from us is like the others.
+        // That of a car: left untouched so headlights do not self-shadow against their own bumper/housing. A car's from us is like the others.
         for housing in [Housing::Map, Housing::Own, Housing::Any, Housing::Near, Housing::Wide] {
-            assert_eq!(mended(engine, is(false, VEHICLE | MOVING, true), 0x456, housing), [engine[0], 0x4000_0456, engine[2], engine[3]]);
+            assert_eq!(mended(engine, is(false, VEHICLE | MOVING, true), 0x456, housing), engine);
+            assert_eq!(mended(engine, is(false, VEHICLE, true), 0x456, housing), engine);
         }
         assert_eq!(own(engine, is(true, VEHICLE, true), 0x456), [engine[0], 0xFF00_0456, 0x7777_359A, 0x08A0_5678]);
         // A housing the lamp knows of and that is larger stays, and so does the structure where there is no other.
