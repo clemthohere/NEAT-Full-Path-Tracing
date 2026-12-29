@@ -10,8 +10,11 @@
 //! * before the first that gathers the light of the frame all the rays are traced ([`passes`]);
 //! * behind others ours is written over what they made, and some need not run at all ([`skips`]).
 //!
+//! What a scene's `capture` takes of a head and its light is in [`capture`].
+//!
 //! Everything of the frame lies in one buffer of ours, [`World`], whose layout is `shaders/paths/shared.hlsli`'s. While the setting is off there is no
 //! such buffer, nothing is dispatched and nothing of the engine's is left out.
+pub(crate) mod capture;
 pub(super) mod passes;
 mod sorted;
 pub(super) mod tables;
@@ -411,6 +414,7 @@ fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
 pub(crate) fn as_usual() {
     TRIED.store(usual_parts(), Relaxed);
     REFERRED.store(false, Relaxed);
+    capture::give_up();
 }
 
 /// Our light stands on people as it is, and nothing of the title's is laid over it ([`super::edges`]).
@@ -568,6 +572,7 @@ fn unready() -> Option<&'static str> {
 pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     let now = super::frames::now();
     told::frame(now);
+    capture::frame(device, now);
     let leaving = {
         let mut leaving = LEAVING.lock().unwrap_or_else(PoisonError::into_inner);
         leaving.retain(|(since, _)| now < since + GONE);

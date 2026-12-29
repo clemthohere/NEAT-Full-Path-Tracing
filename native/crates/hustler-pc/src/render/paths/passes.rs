@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 
+use super::capture;
 use super::sorted::{self, Sorted, Which};
 use super::tables::Kit;
 use super::{CELLS, CELLS_LIT, FINE, HINTS, ORDER_CELLS_WAYS, ORDER_HAZE_SHADE, ORDER_HAZE_SHOOT, ORDER_LOOK_SHADE, ORDER_ONCE, ORDER_THROWN, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World, ordered};
@@ -180,12 +181,20 @@ programs! {
     GlassPut "glassPut" Some(Kit::GlassPut),
     NoPanes "noPanes" Some(Kit::PaneTiles),
     WaterPut "waterPut" Some(Kit::Gleam),
+    // A scene's "capture" ([`super::capture`]): made where a scene has one, behind all others ([`Own::prepare_captures`]).
+    CaptureSet "captureSet" None,
+    CaptureSeen "captureSeen" None,
+    CaptureLight "captureLight" None,
+    CaptureTruth "captureTruth" None,
+    CaptureAround "captureAround" None,
+    CaptureColour "captureColour" Some(Kit::Matter),
     // The reference of the scenes. The last one: it is made with the others only where somebody says so ([`Own::prepare_reference`]).
     Truth "truth" None,
 }
 
 /// All that the light of a player is made with.
-const USUAL: &[Program] = Program::ALL.split_last().unwrap().1;
+const USUAL: &[Program] = Program::ALL.split_at(Program::CaptureSet as usize).0;
+const CAPTURES: &[Program] = Program::ALL.split_at(Program::CaptureSet as usize).1.split_last().unwrap().1;
 const _: () = assert!(matches!(Program::ALL.last(), Some(Program::Truth)));
 
 /// A root signature with what the recorder sets in it, for programs that run on the engine's tables.
@@ -322,6 +331,8 @@ pub(crate) struct Own {
     sorted: Option<Sorted>,
     /// [`Program::Truth`], once a scene has asked for it: no player's card is given it, and if one refuses it all else goes on.
     truth: OnceLock<Option<ID3D12PipelineState>>,
+    /// [`CAPTURES`], as the reference's; none: the card refused one.
+    captures: OnceLock<Option<Vec<ID3D12PipelineState>>>,
 }
 
 static OWN: [OnceLock<Own>; 2] = [OnceLock::new(), OnceLock::new()];
@@ -413,7 +424,7 @@ impl Own {
             return Err(format!("{} of {}: {}", refused.len(), pieces.len(), refused.join("; ")));
         }
         tracing::info!(by_the_card = sorted.is_some(), "path tracing: how its hits are sorted");
-        Ok(Own { on, states, sorted, truth })
+        Ok(Own { on, states, sorted, truth, captures: OnceLock::new() })
     }
 
     /// Begins to make the program of the reference, once: a driver that has never seen it needs some seconds.
@@ -437,9 +448,41 @@ impl Own {
         }
     }
 
+    /// The same for a scene's captures. (The two longest take the driver a minute each, at the same time.)
+    pub(super) fn prepare_captures(&'static self, device: &ID3D12Device, size: Size) {
+        static BEGUN: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+        if BEGUN[size as usize].set(()).is_err() {
+            return;
+        }
+        let device = device.clone();
+        let make = move || {
+            let began = Instant::now();
+            let one = |&program: &Program| state(&device, program.kit().map_or(&self.on.root, |kit| &self.on.kits[kit as usize].signature), program, size);
+            let made: Result<Vec<_>, String> = std::thread::scope(|threads| {
+                let all: Vec<_> = CAPTURES.iter().map(|program| threads.spawn(move || one(program))).collect();
+                all.into_iter().map(|thread| thread.join().unwrap_or_else(|_| Err("its thread broke off".into()))).collect()
+            });
+            match &made {
+                Ok(_) => tracing::info!(?size, ms = began.elapsed().as_millis() as u64, "path tracing: the programs for captures are there"),
+                Err(why) => tracing::warn!(?size, why, "path tracing: the programs for captures were refused"),
+            }
+            let _ = self.captures.set(made.ok());
+        };
+        if let Err(why) = std::thread::Builder::new().name("path tracing's captures".into()).spawn(make) {
+            tracing::warn!(%why, "path tracing: no thread to make the programs for captures");
+            let _ = self.captures.set(None);
+        }
+    }
+
+    /// Whether those are there; none: not yet.
+    pub(crate) fn captures(&self) -> Option<bool> {
+        self.captures.get().map(Option::is_some)
+    }
+
     /// (Asked for by what runs it, so it was made: [`Piece::all`].)
     pub(crate) fn state(&self, program: Program) -> &ID3D12PipelineState {
-        self.states[program as usize].as_ref().expect("a program that is run was made")
+        let captures = || self.captures.get()?.as_ref()?.get((program as usize).checked_sub(Program::CaptureSet as usize)?);
+        self.states[program as usize].as_ref().or_else(captures).expect("a program that is run was made")
     }
 
     fn has(&self, program: Program) -> bool {
@@ -491,7 +534,8 @@ pub(crate) struct Run<'a> {
     mark: &'a mut dyn FnMut(&'static str),
     /// Each program by itself on that clock, and nothing beside another ([`clock::wanted`]).
     apart: bool,
-    /// The picture in groups of 8 x 8.
+    /// The picture, and in groups of 8 x 8.
+    size: [u32; 2],
     full: [u32; 2],
 }
 
@@ -546,7 +590,7 @@ impl<'a> Run<'a> {
             list.SetComputeRootShaderResourceView(10, world.va);
             // (The constants, 11, once they are there: [`Self::facts`].)
         }
-        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, apart: clock::wanted() > 2, full: groups(picture, 8) }
+        Run { list, own, sorted: own.sorted.as_ref().filter(|_| !unsorted), world, words: *words, indirect, mark, apart: clock::wanted() > 2, size: picture, full: groups(picture, 8) }
     }
 
     /// Runs one beside what comes next: neither reads what the other writes.
@@ -708,6 +752,18 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// One for a scene's capture: with words of its own from the first one on, and the capture's memory where the others have the numbers of groups.
+    unsafe fn for_capture(&mut self, program: Program, groups: [u32; 3], to: u64, words: &[u32]) {
+        // SAFETY: as in `go`; what the others go by is set again.
+        unsafe {
+            self.list.SetComputeRoot32BitConstants(0, words, 0);
+            self.list.SetComputeRootUnorderedAccessView(4, to);
+            self.go(program, groups);
+            self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[Orders::Rays as usize].1);
+            self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
+        }
+    }
+
     /// All the light of a frame, from what its picture shows to what lies in the buffer for the engine's own passes to take.
     ///
     /// # Safety
@@ -731,6 +787,16 @@ impl<'a> Run<'a> {
             self.beside(Program::Grid, GRID_GROUPS);
             self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
             self.picture(Program::Starts);
+            let capture = super::capture::light(&self.words, self.size);
+            if let Some(does) = &capture {
+                // (Now: the colours it wants wait where the grain of the ground is kept, and that comes later.)
+                (self.mark)("paths: a capture");
+                does.rows.iter().for_each(|row| self.for_capture(Program::CaptureSet, [1; 3], does.to, row));
+                if let Some(what) = does.seen {
+                    self.for_capture(Program::CaptureSeen, if what == 0 { capture::OF_LOOK } else { capture::OF_BOX }, does.to, &[what]);
+                }
+            }
+            let captured = capture.as_ref().and_then(|does| Some((does.to, does.light?)));
             // The cells' rays and the picture's have places of their own in one row.
             (self.mark)("paths: aim");
             self.beside(Program::CellsAim, LIT);
@@ -756,7 +822,10 @@ impl<'a> Run<'a> {
                 self.beside(Program::Suns, [(SUNS / 64) as u32, 1, 1]);
             }
             // (What comes through people is for "mix", and "ways" has nothing to do with it.)
-            self.through();
+            // (A capture wants the light from around alone.)
+            if captured.is_none() {
+                self.through();
+            }
             self.picture(Program::Ways);
             // Then what glows is put in order beside the next ones, for the next frame's ways.
             (self.mark)("paths: mix");
@@ -775,9 +844,22 @@ impl<'a> Run<'a> {
             if signs {
                 self.beside(Program::SignsNear, [(HINTS / 64) as u32, 1, 1]);
             }
+            if let Some((to, Some(rule))) = captured {
+                self.for_capture(Program::CaptureLight, capture::OF_BOX, to, &[rule | 1 << 8]);
+            }
             self.beside(Program::Skin, [self.full[0], self.full[1], 1]);
+            if let Some((to, Some(rule))) = captured {
+                done(self.list);
+                self.for_capture(Program::CaptureLight, capture::OF_BOX, to, &[rule]);
+            }
             self.picture(Program::EvenFind);
             self.picture(Program::Even);
+            if let Some((to, _)) = captured {
+                (self.mark)("paths: a capture's light");
+                let words = capture::long_ways(self.words);
+                self.for_capture(Program::CaptureTruth, capture::OF_BOX, to, &words);
+                self.for_capture(Program::CaptureAround, capture::OF_AROUND, to, &words);
+            }
             if let (Some(sums), Some(Some(truth))) = (super::reference(self.world), self.own.truth.get()) {
                 // It adds to its sums where the others count, and writes over what they found.
                 (self.mark)("paths: the reference");
@@ -1033,6 +1115,11 @@ mod tests {
                     println!("{size:?}: {there} of {} there; the card sorts: {sorts}, by programs of ours: {}", own.states.len(), own.sorted.is_some());
                     if let Err(why) = state(&gpu.device, &own.on.root, Program::Truth, size) {
                         refused.push(format!("{size:?}: the reference: {why}"));
+                    }
+                    for &program in CAPTURES {
+                        if let Err(why) = state(&gpu.device, program.kit().map_or(&own.on.root, |kit| &own.on.kits[kit as usize].signature), program, size) {
+                            refused.push(format!("{size:?}: for captures: {why}"));
+                        }
                     }
                     if sorts && own.sorted.is_none() {
                         let why = Which::ALL.map(|which| sorted::object(&gpu.device, &own.on.root, size, which).err().unwrap_or_default());

@@ -1857,6 +1857,14 @@ What it shares with the normal way it can't show a fault of. That is:
 - **What comes behind it**: Ray Reconstruction still runs over the picture, and the window has the title's exposure and tone curve in it. `truth.py` undoes
   sRGB alone, so in bright parts a stop looks like less than one.
 
+**A capture of a head** (`capture NAME [PATH_ORDER ...]` in a scene; `render/paths/capture.rs`, `shaders/paths/capture.hlsl`) is for what the reference can't show either: its rays know people as a smooth body with
+shells for hair, and no hair by itself. It saves the player's head as it is drawn, from 24 sides, with the light from around on it by up to four rules and by the reference, and the light that comes to it with nobody
+there, so that the exact light can be worked out elsewhere on that very shape. The scene's camera goes round the head for a second and comes back; then the light is added up for some twenty seconds, the rules by turns of 24
+frames whose first eight do not count; a thread writes the files into `capture-NAME` beside the shots (some 40 MB, `capture.json` last). The light in them is what `skin` leaves, without the lamps, without the sun that windows
+throw, and without what comes through people (`flesh` rests meanwhile); the sun itself is the engine's and in none of them. It takes 118 MB on the card and as much beside it, six programs more (a new driver works on them
+for a minute or two; they are made as soon as a scene that has the word finds the others there), and nothing at all without that word. What goes wrong is one line in the log (`scene: capture NAME: nothing after ..`), and the scene goes on.
+**Not run on a card in play yet.**
+
 **Its one buffer** is bound by its address alone, so the card holds no program to its end. A place in the row of rays that nobody had written was taken for a ray,
 which can lead 100 MB past the end: most likely that is how the card was lost at `high`. `shaders/paths/bounds.hlsli` stands before every access now: what lies past the end is the end.
 
