@@ -169,10 +169,13 @@ float hintChance(uint packed, float3 d, float3 n)
 float sq(float x) { return x * x; }
 // The mean of the squares is learned: a way is worth more rays the more what
 // comes from there differs, not only the more there is.
-void teach(uint hint, float3 d, float3 came)
+void teach(uint hint, float3 d, float3 came, uint dice)
 {
     uint at = OFF_HINT_NEW + hint * HINT_BYTES + hintPlace(finesOf(hint), d) * 8u, old;
-    world.InterlockedAdd(at, uint(min(sq(lum(came) * gCam.exposure / gLevel), 65000.0) * 8.0 + 0.5), old);
+    float s = lum(came) * gCam.exposure / gLevel;
+    s = isfinite(s) ? clamp(s, 0.0, 2048.0) : 0.0;
+    float luck = float(dice >> 8) * 0x1p-24;
+    world.InterlockedAdd(at, uint(s * s * 0.125 + luck), old);
     world.InterlockedAdd(at + 4u, 1u, old);
 }
 // How much of the sky is seen from there, 0 to 1: indoors next to nothing.
@@ -243,10 +246,10 @@ groupshared uint gsCame[64], gsFineCame[64], gsFines;
 float2 hintTold(uint at, uint2 found, bool new_)
 {
     uint kept = new_ ? 0u : world.Load(at + 4u);
-    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? (f16tof32(kept) * had + float(found.x) / 8.0) / many : 0.0;
+    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? (sq(f16tof32(kept)) * had + float(found.x) * 8.0) / many : 0.0;
     return isfinite(mean) ? float2(mean, many) : 0.0;
 }
-uint packTold(float2 told) { return f32tof16(min(told.x, 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
+uint packTold(float2 told) { return f32tof16(min(sqrt(max(told.x, 0.0)), 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
 float hintWorth(float2 told, float else_, float least) { return sqrt(max((told.x * told.y + else_) / (told.y + 1.0), least)) + 1e-9; }
 // What a part of one of the four is worth. Half a metre beside, where the hint counts too, a window stands a little further: some of what is known of the parts
 // next to it counts for it, and it is never quite forgotten.

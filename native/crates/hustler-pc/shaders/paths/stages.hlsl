@@ -294,7 +294,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float sure = c.sure, turns = float(CELL_RAYS);
     // Only what no light is gets cut: beside a lamp close to its wall rays often find a
     // thousand times what is usual, and all places that wall lights went without it.
-    float top = 8.0 * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
+    float top = 32.0 * CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20);
     uint first = at * CELL_RAYS, hinted = world.Load(OFF_WENT + at * 4u);
     SpotsMet met = (SpotsMet)0;
     if (SIGNS && hinted) met = spotsMet(false, hinted >> 18, c.p + c.n * CELL_OUT, c.n, rayAt(first), CELL_RAYS);
@@ -321,6 +321,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 room = (1.0 - spotLeft(met, i, chance)) * spare;
                 chance = spotMixed(met, i, chance);
             }
+            room += 4.0 * hintFrom(hinted >> 18, d);
             came *= even / max(chance, 1e-20);
         }
         if (most(came) > bright) { bright = most(came); brightest = i; }
@@ -1127,8 +1128,12 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
     if (a.here != NO_HINT)
     {
         float3 unused_; float unused1_, unused2_;
-        a.limit = min(a.top, HINT_BOUND * hintUsual(world.Load(OFF_HINT + a.here * 16u + 8u)) * gLevel / max(gCam.exposure, 1e-20));
-        if (cutKnown(a.here, unused_, unused1_, unused2_)) a.top = a.limit;
+        uint hv = world.Load(OFF_HINT + a.here * 16u + 8u);
+        if (hintKnows(hv) >= HINT_LEAST)
+        {
+            a.limit = min(16.0 * a.top, HINT_BOUND * hintUsual(hv) * gLevel / max(gCam.exposure, 1e-20));
+            if (cutKnown(a.here, unused_, unused1_, unused2_) || a.limit > a.top) a.top = a.limit;
+        }
     }
     return a;
 }
@@ -1258,7 +1263,7 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             if (!(found.y & OF_PICTURE))
             {
                 if (SIGNS && a.hinted && met.chance == 0.0 && dist < 5000.0) spotMissed(a.hinted >> 18, false, spotMet(false, s.from + d * dist, endFace(found.y >> 16), came));
-                teach(taught, d, came * min(left, own));
+                teach(taught, d, came * min(left, own), luck);
             }
             if (dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         }
@@ -1363,9 +1368,9 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         float lobe, left = 1.0, room = 0.0, even = max(dot(d, s.n), 0.0) * INV_PI;
         float2 part = counts(s, d, o.one, lobe);
         float chance = hintedChance(hinted, d, s.n, o.one ? 0.5 * (even + lobe) : even);
+        uint luck = hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu);
         if (met.share > 0.0)
         {
-            uint luck = hash32((index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu);
             left = spotLeft(met, chance); room = (1.0 - left) * spare; chance = spotMixed(met, chance);
             if (met.chance > 0.0)
             {
@@ -1383,7 +1388,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 spotMissed(hinted >> 18, false, its);
                 if (o.one && !o.coat && !s.person) spotMissed(hinted >> 18, true, its); // (half of them are its mirror's: see "TWO_FROM")
             }
-            if (left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, 1.0));
+            if (left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, 1.0), luck);
             if (left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
         }
         // All that the shade outdoors gets can count for less than it is, and what is under cover does.
@@ -1544,7 +1549,8 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
     Pixel s = o.s;
     uint side = gTick & 1u;
     uint4 v = world.Load4(pathAt(index, side));
-    uint end = world.Load(endAt(index, side));
+    uint end = world.Load(endAt(index, side)), here = (end >> 17) - 1u;
+    if (here < HINTS) { uint hv = world.Load(OFF_HINT + here * 16u + 8u); if (hintKnows(hv) >= HINT_LEAST) top = max(top, min(16.0 * top, HINT_BOUND * hintUsual(hv) * gLevel / max(gCam.exposure, 1e-20))); }
     light = 0.0;
     way = unpackNormal(v.x);
     float3 had = unpack9(v.y) / gCam.exposure;
@@ -3259,6 +3265,10 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         Pixel s = o.s;
         float4 mirror = unpackHalf4(glow_);
         away = mirror.w;
+        // Of this place or the next, each pixel by itself, as in "settle".
+        uint here = (world.Load(endAt(index, side)) >> 17) - 1u;
+        float reTop = top;
+        if (here < HINTS) { uint hv = world.Load(OFF_HINT + here * 16u + 8u); if (hintKnows(hv) >= HINT_LEAST) reTop = max(top, min(16.0 * top, HINT_BOUND * hintUsual(hv) * gLevel / max(gCam.exposure, 1e-20))); }
         if (o.keep)
         {
             if ((c.w & (CHOICE_LOOK | CHOICE_OPEN)) == CHOICE_LOOK)
@@ -3279,9 +3289,9 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 float lobe;
                 float2 part = counts(s, unpackNormal(c.x), o.one, lobe);
                 float3 had = unpack9(c.z) / gCam.exposure;
-                lit = bounded(had * part.x, 2.0 * top);
+                lit = bounded(had * part.x, 2.0 * reTop);
                 cameFrom(unpackNormal(c.x), s.n, lit);
-                gleam = bounded(had * part.y, 4.0 * top);
+                gleam = bounded(had * part.y, 4.0 * reTop);
             }
         }
         else
@@ -3293,8 +3303,6 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         coat_ = unpack9(thru_) / gCam.exposure;
         // "even": all but people. (What is given back is no part of what it goes by: "settle" has it found without.)
         if (!s.person && all(isfinite(lit))) all_ = bounced = max(pack9(lit * gCam.exposure), 1u);
-        // Of this place or the next, each pixel by itself, as in "settle".
-        uint here = (world.Load(endAt(index, side)) >> 17) - 1u;
         float3 back; float face, left_;
         bool cut_ = here != NO_HINT && cutKnown(here, back, face, left_);
         float after = 0.0; // how much of that is not given back by what is left
