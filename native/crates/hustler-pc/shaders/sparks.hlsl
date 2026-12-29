@@ -66,8 +66,8 @@ bool there(int2 q, out float3 its)
     its = unpack9(v);
     return true;
 }
-// What was kept where "at" is, in pixels.
-float3 before(float2 at)
+// What was kept where "at" is, in pixels. No: nothing was, or somebody stood before it.
+bool before(float2 at, out float3 was)
 {
     float2 near = round(at);
     int2 b = int2(floor(at));
@@ -86,19 +86,8 @@ float3 before(float2 at)
             if (there(b + int2(k & 3u, k >> 2) - 1, its)) { sum += its * w; weights += w; }
         }
     }
-    [branch] if (!(weights > 0.5))
-    {
-        // Somebody stood before it: what the ground around has, on the mean. (Whoever walked through a light in the wet street left a dimmer trail.) As it was made
-        // where nothing was.
-        sum = 0.0; weights = 0.0;
-        [loop] for (uint n = 0u; n < 16u; n++)
-        {
-            float turn = 2.4 * float(n);
-            if (there(b + int2(float2(cos(turn), sin(turn)) * (4.0 + 2.5 * float(n))), its)) { sum += its; weights += 1.0; }
-        }
-        if (weights < 3.5) { sum = 1.0; weights = 1.0; }
-    }
-    return max(sum / weights, 0.0);
+    was = max(sum / max(weights, 1e-9), 0.0);
+    return weights > 0.5;
 }
 
 [numthreads(8, 8, 1)]
@@ -129,12 +118,13 @@ void sparks_back(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
         return;
     }
     if (!(speed < 4096.0)) { moved = 1e6; speed = 4096.0; }
-    float3 was = before(float2(id.xy) + moved);
     // What the picture has of it is no more than there is: Ray Reconstruction follows the light some frames later.
     float3 more = unpack9(v.x), share = unpack9(v.y) / max(light.rgb, 1e-9);
     float3 its = given[uint2(from)].rgb;
     float known = whole_ * smoothstep(KNOWN_FROM, KNOWN_TO, dot(unpack9(v.y), 1.0) / max(dot(its, 1.0), 1e-9));
-    float3 now = 1.0 + min(share, lerp(more > 1.0 ? 2.0 : 1.0, LOST_MOST, known)) * (more - 1.0) + known * (min(its / max(light.rgb, 1e-9), LOST_MOST) - 1.0);
+    float3 lost = known * (min(its / max(light.rgb, 1e-9), LOST_MOST) - 1.0), was, now = 1.0 + min(share, lerp(more > 1.0 ? 2.0 : 1.0, LOST_MOST, known)) * (more - 1.0) + lost;
+    // (The dots are 1 on the mean: ground that comes into sight begins with that and with what is missing there. Whoever walked through a light in the wet street left a dim trail.)
+    [branch] if (!before(float2(id.xy) + moved, was)) was = max(1.0 + lost, 0.0);
     now = all(now >= 0.0) ? min(now, MOST) : 1.0;
     float frames = speed < 0.02 ? still : lerp(SLOW, FAST, saturate(speed / FASTEST));
     near = lerp(near * ratio.x * ratio.y, 1.0, saturate(speed));
