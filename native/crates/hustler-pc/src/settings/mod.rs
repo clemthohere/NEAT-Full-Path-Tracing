@@ -535,11 +535,13 @@ fn effective(opts: &[Opt], target: Target) -> Option<f64> {
 }
 
 /// What makes the best picture, where the player said nothing: DLSS (the title's own upscaler stays where the card has none), Ray Reconstruction
-/// with it, and the reflections as they were traced, at the size that is drawn.
+/// and path traced light (`normal`) with it, and the reflections as they were traced, at the size that is drawn. (Where path tracing cannot be, the
+/// title's own light stays: `render::paths::hindered` has why.)
 fn best(opts: &[Opt], target: Target) -> Option<f64> {
     match target {
         Target::Upscaler | Target::RrRaw => Some(1.0),
         Target::RayReconstruction => (effective(opts, Target::Upscaler) == Some(1.0)).then_some(1.0),
+        Target::PathTracing => (effective(opts, Target::Upscaler) == Some(1.0)).then_some(2.0),
         _ => None,
     }
 }
@@ -1267,14 +1269,21 @@ mod tests {
             for target in [Target::Upscaler, Target::RayReconstruction, Target::RrRaw] {
                 assert_eq!(eff(text, target), Some(1.0), "{text:?}");
             }
+            assert_eq!(eff(text, Target::PathTracing), Some(2.0), "{text:?}");
             assert_eq!(eff(text, Target::BeerRr), None);
         }
+        let normal = setting("path_tracing").choices.iter().find(|c| c.text == "normal").unwrap();
+        assert_eq!(normal.value, 2.0);
         // (What is said stands, each by itself.)
+        assert_eq!(eff("path_tracing = off\n", Target::PathTracing), Some(0.0));
+        assert_eq!(eff("path_tracing = max\n", Target::PathTracing), Some(4.0));
+        assert_eq!(eff("path_tracing = default\n", Target::PathTracing), Some(2.0));
         assert_eq!(eff("rr_raw = off\n", Target::RrRaw), Some(0.0));
         assert_eq!(eff("rr_raw = off\n", Target::RayReconstruction), Some(1.0));
         assert_eq!(eff("ray_reconstruction = off\n", Target::RayReconstruction), Some(0.0));
-        // (Ray Reconstruction needs DLSS: with the game's own upscaler it is not asked for by itself.)
+        // (Ray Reconstruction and path tracing need DLSS: with the game's own upscaler they are not asked for by themselves.)
         assert_eq!(eff("upscaler = off\n", Target::RayReconstruction), None);
+        assert_eq!(eff("upscaler = off\n", Target::PathTracing), None);
     }
 
     #[test]

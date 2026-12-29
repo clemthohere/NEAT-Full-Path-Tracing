@@ -712,7 +712,7 @@ export const hiddenSettings: string[] = [
 export const friendlyDescriptions: Record<string, string> = {
   display_mode: 'Borderless fills the whole monitor with Direct Flip and instant Alt+Tab (default). Windowed uses a standard movable frame. Alt+Enter toggles anytime.',
   hdr: 'HDR10 output (BT.2020 PQ). Needs an HDR display; without one the picture stays as it is.',
-  path_tracing: 'Photorealistic multi-bounce Path Tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Takes a quarter to a third more time a frame. Requires DLSS and enables Ray Reconstruction automatically.',
+  path_tracing: 'Photorealistic multi-bounce Path Tracing — Global Illumination, Ambient Occlusion, specular reflections, volumetric fog, and per-light shadows. Requires DLSS and enables Ray Reconstruction automatically.',
   hdr_tonemap: 'How bright scenes are fitted to your HDR display. Game keeps the picture as its makers graded it; the others reach further into the display\'s range.',
   hdr_peak_nits: 'The brightest your display can show. Display takes what Windows reports, so run Windows HDR Calibration once.',
   hdr_game_nits: 'How bright white is in the scene, in nits (203 is the reference).',
@@ -768,6 +768,14 @@ export const friendlyDescriptions: Record<string, string> = {
   gamma: 'Display brightness curve. Console default is 15 (2.40γ).',
 }
 
+/** What the levels of path tracing do: `PROFILES` in native/crates/hustler-pc/src/render/paths.rs (parity.rs compares them). */
+export const pathTracingLevels = [
+  { value: 'light', label: 'Light', paths: '1, on every other pixel', bounces: 3, hint: '1 path on every other pixel' },
+  { value: 'normal', label: 'Normal', paths: '1', bounces: 6, hint: '1 path per pixel' },
+  { value: 'high', label: 'High', paths: '2', bounces: 6, hint: 'Up to 2 paths per pixel' },
+  { value: 'max', label: 'Max', paths: '4', bounces: 8, hint: 'Up to 4 paths per pixel' },
+]
+
 export interface SegmentedOption {
   value: string
   label: string
@@ -786,9 +794,9 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'on', label: 'On' },
   ],
   path_tracing: [
-    { value: 'off', label: 'Off', matches: ['default', 'off'] },
+    { value: 'off', label: 'Off' },
     { value: 'light', label: 'Light' },
-    { value: 'normal', label: 'Normal' },
+    { value: 'normal', label: 'Normal', matches: ['default', 'normal'] },
     { value: 'high', label: 'High' },
     { value: 'max', label: 'Max' },
   ],
