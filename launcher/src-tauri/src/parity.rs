@@ -13,6 +13,7 @@ use crate::{
 };
 
 const NATIVE_PRESETS: &str = include_str!("../../../native/crates/hustler-pc/src/settings/mod.rs");
+const NATIVE_PATHS: &str = include_str!("../../../native/crates/hustler-pc/src/render/paths.rs");
 const NATIVE_KEYS: &str = include_str!("../../../native/crates/hustler-input/src/mnk.rs");
 const NATIVE_KEYBOARD: &str = include_str!("../../../native/crates/hustler-input/src/keys.rs");
 
@@ -69,6 +70,30 @@ fn every_setting_has_a_row_or_a_reason() {
     for key in hidden {
         assert!(SETTINGS.iter().any(|def| def.key == key), "{key} is hidden, but no setting any more");
     }
+}
+
+/// What the page says of the levels of path tracing is what the program does, and the one it calls the default is the program's.
+#[test]
+fn the_levels_of_path_tracing_are_the_programs() {
+    let text = controls();
+    let number = |line: &str, name: &str| -> u32 {
+        let rest = &line[line.find(name).unwrap_or_else(|| panic!("{name} is gone")) + name.len()..];
+        rest.trim_start_matches([':', ' ', '\'']).chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap()
+    };
+    let said: Vec<_> = part(&text, "export const pathTracingLevels = [\n", "\n]\n")
+        .lines()
+        .map(|line| (names(line)[0], number(line, "paths"), line.contains("on every other pixel"), number(line, "bounces")))
+        .collect();
+    let native = NATIVE_PATHS.replace("\r\n", "\n");
+    let does: Vec<_> = part(&native, "const PROFILES: [Profile; 4] = [\n", "\n];")
+        .lines()
+        .map(|line| (number(line, "samples"), line.contains("half: true"), number(line, "bounces")))
+        .collect();
+    let def = SETTINGS.iter().find(|def| def.key == "path_tracing").unwrap();
+    let levels = def.choices.iter().skip(1).zip(does).map(|(choice, (paths, half, bounces))| (choice.text, paths, half, bounces));
+    assert_eq!(said, levels.collect::<Vec<_>>());
+    let usual = part(&text, "  path_tracing: [\n", "\n  ],").lines().find(|line| line.contains("'default'")).unwrap();
+    assert!(def.target.layer_default().unwrap().starts_with(names(usual)[0]), "{usual}");
 }
 
 /// Each launch option has a row that is shown, and all that the row offers is taken.

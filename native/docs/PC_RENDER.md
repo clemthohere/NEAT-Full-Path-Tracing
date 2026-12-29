@@ -1149,7 +1149,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 ### Path traced light
 
-`path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max; `render/paths.rs`) puts our own light in the place of the engine's:
+`path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max, and normal where nothing is said and DLSS is on; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
 noasden (`shaders/paths`, `compile.ps1` compiles them; 92 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
 in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in

@@ -17,6 +17,7 @@ import {
   offeredChoice,
   offeredChoices,
   onlyConsole,
+  pathTracingLevels,
   pathFields,
   programKeys,
   promptStyleOptions,
@@ -348,7 +349,7 @@ const CONCRETE_TITLE_DEFAULTS: Record<string, string> = {
   display_mode: 'borderless',
   hdr: 'off',
   frame_rate: '30',
-  path_tracing: 'off',
+  path_tracing: 'normal',
   upscaler: 'dlss',
   upscaler_mode: 'quality',
   upscaler_sharpening: '0.2',
@@ -402,7 +403,7 @@ function isFieldModified(key: string): boolean {
 }
 
 function isPathTraced(): boolean {
-  return !['default', 'off'].includes(settingValue('path_tracing'))
+  return effectiveTitleValue('path_tracing', settingValue('path_tracing')) !== 'off'
 }
 
 /** What a row of the HDR grading needs from the tone mapper, where that is not chosen. */
@@ -441,6 +442,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   }
   if (key === 'renderScale' && up !== 'off') return { disabled: true, offHint: 'Only when Upscaler is Off.' }
   const noDlss = up === 'off'
+  if (key === 'path_tracing' && !isNvidiaGpu()) {
+    return { disabled: true, offHint: "Needs an NVIDIA RTX card. The game keeps its own light." }
+  }
   if ((key === 'ray_reconstruction' || key === 'path_tracing') && noDlss) {
     return { disabled: true, offHint: 'Only when Upscaler is set to DLSS.' }
   }
@@ -1403,6 +1407,27 @@ function renderRequiredRuntimesBanner(): string {
     </div>`
 }
 
+/** What the chosen level of path tracing does, in a line. */
+function pathTracingHint(): string {
+  const chosen = effectiveTitleValue('path_tracing', settingValue('path_tracing'))
+  const level = pathTracingLevels.find(level => level.value === chosen)
+  if (!level) return "The game's own light. Normal is the default."
+  const does = `${level.hint}, up to ${level.bounces} bounces.`
+  return chosen === 'normal' ? `${does} A quarter to a third more time a frame.` : does
+}
+
+/** What all of them do, under the setting. */
+function renderPathTracingLevels(): string {
+  const rows = pathTracingLevels.map(level => `
+          <tr data-level="${level.value}"><th scope="row">${level.label}${level.value === defaultChoice('path_tracing') ? ' <small>default</small>' : ''}</th><td>${level.paths}</td><td>${level.bounces}</td></tr>`)
+  return `
+        <table class="level-table">
+          <thead><tr><th scope="col">Level</th><th scope="col">Light paths per pixel, up to</th><th scope="col">Bounces, up to</th></tr></thead>
+          <tbody>${rows.join('')}</tbody>
+        </table>
+        <p class="setting-desc">Higher levels also check more lamps and follow light farther: less noise and a steadier picture, but fewer fps. Normal takes a quarter to a third more time a frame than Off. Where path tracing cannot run, as with DLAA at 4K, the game keeps its own light.</p>`
+}
+
 function renderQuickGraphicsInner(): string {
   const up = settingValue('upscaler')
   const rr = settingValue('ray_reconstruction')
@@ -1432,7 +1457,7 @@ function renderQuickGraphicsInner(): string {
       )}
       ${row(
         'Path Tracing',
-        ptDim.disabled && ptDim.offHint ? ptDim.offHint : 'Multi-bounce GI & shadows, a quarter to a third more time a frame.',
+        ptDim.disabled && ptDim.offHint ? ptDim.offHint : pathTracingHint(),
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
@@ -1687,7 +1712,7 @@ function renderTitleSettingRow(def: Definition): string {
           <label class="setting-label" for="${id}">${esc(def.label)}</label>
           <span class="mod-dot" title="Modified from default"></span>
         </div>
-        <p class="setting-desc">${esc(desc)}</p>
+        <p class="setting-desc">${esc(desc)}</p>${def.key === 'path_tracing' ? renderPathTracingLevels() : ''}
       </div>
       <div class="${cellClass}">
         <button type="button" class="btn sm icon-only ghost revert-btn"
@@ -1891,7 +1916,7 @@ function renderUpscalingCallout(): string {
       <div class="callout-body">
         <span class="callout-icon">${icons.spark}</span>
         <p class="callout-text">
-          <strong>NEAT RTX Default:</strong> DLSS Performance, Ray Reconstruction with raw reflections, ${hasDlssFrameGeneration() ? 'DLSS' : 'XeSS'} Frame Generation 2× and Reflex.${hasMultiFrameGeneration() ? ' Your card can go up to 6× below.' : ''}
+          <strong>NEAT RTX Default:</strong> DLSS Performance, path tracing on Normal, Ray Reconstruction, ${hasDlssFrameGeneration() ? 'DLSS' : 'XeSS'} Frame Generation 2× and Reflex.${hasMultiFrameGeneration() ? ' Your card can go up to 6× below.' : ''}
         </p>
       </div>
       <div class="callout-actions">
@@ -1907,13 +1932,13 @@ function renderUpscalingCallout(): string {
 
 function renderDlssRuntimeCallouts(): string {
   if (!runtimesChecked) return ''
-  const dlssAvailable = !getFieldDimState('ray_reconstruction').disabled
+  const dlssAvailable = settingValue('upscaler') !== 'off'
   const fg = settingValue('frame_generation')
   const fgActive = fg !== 'default' && fg !== 'off'
   const wantsXess = fgActive && settingValue('frame_generator') === 'xess'
   const features = [
     { enabled: wantsXess, id: 'xess', label: 'Intel XeSS 3.0.2' },
-    { enabled: dlssAvailable && settingValue('ray_reconstruction') !== 'off', id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
+    { enabled: dlssAvailable && (settingValue('ray_reconstruction') !== 'off' || isPathTraced()), id: 'dlss-rr', label: 'DLSS Ray Reconstruction' },
   ]
   const unavailable = !config.paths.larpExe
   const disabled = unavailable || runtimeBusy || isBusyProcess() || updateInstalling
@@ -2908,6 +2933,8 @@ function journalHost(): JournalHost {
 async function refreshSessions(): Promise<void> {
   try {
     const next = await invoke<Session[]>('sessions')
+    // (Before path tracing was on by default, a session that says nothing of it had none.)
+    for (const one of next) one.settings.path_tracing ??= 'off'
     if (JSON.stringify(next) === JSON.stringify(sessions)) return
     sessions = next
     if (tab === 'Journal') renderPane()
@@ -4192,6 +4219,7 @@ function applyBestPreset(): void {
     const preset: Values = {
       upscaler: 'dlss',
       upscaler_mode: 'performance',
+      path_tracing: 'normal',
       ray_reconstruction: 'on',
       frame_generation: '2x',
       rr_raw: 'on',
@@ -4203,7 +4231,7 @@ function applyBestPreset(): void {
       pendingSettingWrites[k] = v
       values[k] = v
     }
-    void flushSettingWrites('DLSS Perf + RR + FG 2× + Reflex')
+    void flushSettingWrites('DLSS Perf + Path tracing + RR + FG 2× + Reflex')
   }
   refreshSettingsViewPreservingFocus()
 }

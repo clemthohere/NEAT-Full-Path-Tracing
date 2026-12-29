@@ -313,7 +313,7 @@ function advice(session: Session, host: JournalHost): string {
   const since = differences(session, host.now(), host)
   if (since.length) {
     const names = since.slice(0, 3).map(one => host.label(one.key)).join(', ')
-    return `<p class="journal-line">You changed ${host.esc(names)}${since.length > 3 ? ` and ${since.length - 3} more` : ''} since. The next session shows what that brings.</p>`
+    return `<p class="journal-line">Changed since: ${host.esc(names)}${since.length > 3 ? ` and ${since.length - 3} more` : ''}. The next session shows what that brings.</p>`
   }
   const found = advise(session, host)
   if (!found.length) {
