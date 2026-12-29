@@ -66,8 +66,8 @@ function raysSvg(): string {
   // coordinate grid + registration crosshairs + concentric calibration rings +
   // translucent render-pass planes + incident-to-refracted ray fan.
   // Positioned in the open space between the Home hero copy and the Play CTA
-  // so the focal intersection stays visible at both 1040×700 and 820×700.
-  const cx = 925
+  // so the focal intersection stays visible at 820, 1040 and 1600 wide.
+  const cx = 858
   const cy = 192
 
   const gridLines: string[] = []

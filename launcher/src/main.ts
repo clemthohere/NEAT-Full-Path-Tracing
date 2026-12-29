@@ -862,12 +862,12 @@ function getTopbarSubtitle(): string {
       return ready && boot.nativeMissing
         ? 'Native renderer files are missing — Play will fall back to the legacy layer. Open PC Setup to restore them.'
         : ready
-        ? 'Path tracing · Global Illumination, Ambient Occlusion & RT reflections on native Direct3D 12'
+        ? 'Path tracing · global illumination, ambient occlusion & RT reflections on native Direct3D 12'
         : 'Point NEAT to your game folder and executable — everything else is configured automatically.'
     case 'Setup':
       return 'Verifies your NVIDIA card, driver, page file and Windows settings, with one-click fixes.'
     case 'Settings':
-      return 'Changes auto-save for your next launch. Press F10 in-game for live Path tracing and visual tuning.'
+      return 'Changes auto-save for your next launch. Press F10 in-game for live path tracing and visual tuning.'
     case 'Runtimes': {
       const verified = packages.filter(p => p.status === 'Verified').length
       return runtimesChecked
@@ -1473,7 +1473,7 @@ function renderQuickGraphicsInner(): string {
       ${row(
         labelOf('frame_generation', 'Frame generation'),
         !fgOff && gen === 'xess' && !isIntelGpu()
-          ? 'Intel XeSS Frame generation runs at 2× on NVIDIA RTX GPUs.'
+          ? 'Intel XeSS Frame Generation runs at 2× on NVIDIA RTX GPUs.'
           : 'Optional DLSS / XeSS generated frames for smoother motion.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
