@@ -539,6 +539,9 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float4 parts = 0.0;
     float outdoors = m.many ? smoothstep(0.15, 0.4, float(m.sky) / float(m.many)) : 0.0; // (what "openThere" says, by this pixel's own ways)
     float3 covered = cover(id.xy, s.p + gCam.position, z);
+    Outer outer;
+    unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+    bool closely = isClose(outer, world.Load(stuffAt(index)));
     bool sky = false;
     [loop] for (uint turn = 0u; turn < ways * 4u; turn++)
     {
@@ -551,6 +554,9 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         float3 d, from = s.from, came;
         float begin = s.person ? 0.03 : 0.0, wide = 0.12, away = 0.2, weight = 1.0;
         bool goes, grown = false;
+        uint beside_ = 0u;
+        float near_ = 0.0;
+        bool close = false;
         if (kind == 0u)
         {
             d = cosineSample(s.n, u);
@@ -581,7 +587,10 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         }
         if (!goes) continue;
         gFromPlace = kind == 0u;
-        if (grown)
+        // (What comes from around to people as "startOfRay" and "closeHere" have it.)
+        if (kind < 2u && closely) { from = o.around; begin = closeFrom(kind == 1u, s.g, d); close = SHOWN && intoThem(s.p, d, rnd(), beside_, near_); }
+        if (close && block(1u, LIGHT_SEES, from, d, begin, max(near_, begin + 0.0005)) < 0.0 && fromThem(beside_, came)) { away = near_; gStraight = came; gSaid = gThere = 0.0; }
+        else if (grown)
         {
             // Grass is in no ray's scene. What it sends on is what falls on it: by these sums, not by the normal way's light, as soon as they know.
             Sum grass;

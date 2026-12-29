@@ -14,6 +14,9 @@ if (!(Test-Path (Join-Path (Split-Path $Dxc) 'dxil.dll'))) { throw "no dxil.dll 
 $all = @'
 path cellsFind cellsFind
 path skin skin
+path_old skin skin_old
+stages mix mix_more -DLAB_GLEAM=(s.hair?6.0:24.0)
+stages mix mix_twelve -DLAB_GLEAM=(s.hair?6.0:12.0)
 path fog fog -DHAZE
 mist mist mist -DHAZE
 stages tally tally
