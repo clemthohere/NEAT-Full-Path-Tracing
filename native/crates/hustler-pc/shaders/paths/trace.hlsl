@@ -53,8 +53,9 @@ cbuffer Settings : register(b0)
 #define PATH_TURNS 2.0        // for how many frames a way and a lamp are kept
 #define SHARED 2u             // how many pixels around share theirs
 #define CLAMP_MAX 100.0       // the bound on what one ray may bring, by how bright the picture is
-#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds and hair that rays do not see
-                              // (theirs start a centimetre and a half off them, "startOf", and strands of hair are not in their scene)
+#define NARROW_SKIN 0.55      // how much the title's own measure of narrow places counts on persons: the folds that rays do not see (theirs start a centimetre and a
+                              // half off them, "startOf"). On hair it only shares the light out between the strands ("skin")
+#define FOLD_DEEP 0.6         // and what it leaves there where a place is so deep that rays miss it: only from there on it counts on hair as a whole and on what people mirror
 #define DULL_LEAST 0.25       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
@@ -873,7 +874,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     float2 e = (b - a) * size, f = (c - a) * size;
     float density = gShaped ? sqrt(abs(e.x * f.y - e.y * f.x) / max(gArea, 1e-6)) : 0.0;
     float3 colour = t.SampleLevel(wrapLinear, uv, levelOf(density, footprint, mips)).rgb;
-    if (family == 1u) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
+    if (family == 1u && gKnown) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
     what = 1;
     uint palette = its_.its.z & 0x7ffffffu;
     if (generic && palette != 0u && isRow(viewOf(palette), IS_ROW))
