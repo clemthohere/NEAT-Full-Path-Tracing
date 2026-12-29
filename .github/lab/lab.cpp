@@ -287,6 +287,9 @@ int main(int argc, char** argv)
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
     auto real_ = [&](const char* k) { return float(atof(keys[k].c_str())); };
     const bool somebody = which.rfind("face", 0) == 0;
+    // (With somebody there the software card made the reference's program in a minute and a half and then sat on its first picture for more than a quarter of an hour. So this computer's own rays are
+    // the reference unless a line asks for another.)
+    { bool asked = false, ways = false; for (int i = 4; i < argc; i++) { asked |= !strncmp(argv[i], "truth=", 6); ways |= !strncmp(argv[i], "exact=", 6); } if (somebody && !asked) keys["truth"] = "exact"; if (keys["truth"] == "exact" && !ways) keys["exact"] = "512"; }
     const u32 W = num("w"), H = num("h"), N = W * H;
     const std::map<string, u32> parts = {{"misty", 1}, {"half", 2}, {"shown", 8}, {"signs", 64}, {"glossy", 128}, {"glints", 1u << 13}, {"light", 1u << 15}, {"cover", 1u << 21}, {"through", 1u << 24}, {"alike", 1u << 27}, {"glitter", 1u << 29}, {"wet", 1u << 30}, {"rests", 1u << 23}};
     u32 tune = 1 | 8 | 64 | 128 | 16u << 8 | 1u << 13 | 1u << 15 | 1u << 27 | 1u << 29 | 1u << 30 | 1u << 23;
@@ -990,7 +993,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     printf("RESULT %s %s tune %08x\n", which.c_str(), tag.c_str(), tune);
     told("all", [](u32) { return true; });
     for (size_t b = 0; b < s.boxes.size(); b++) { char n[48]; snprintf(n, 48, "thing %zu%s%s", b, *s.boxes[b].name ? " " : "", s.boxes[b].name); told(n, [&](u32 i) { return what[i] == int(b); }); }
-    if (somebody) somebodyTold(told);
+    if (somebody) { if (keys["truth"] == "exact") printf("(\"true\" is this computer's own rays here, for the light; the mirror is held against itself)\n"); somebodyTold(told); }
     printf("parts:\n"); for (u32 y = 0; y < 6; y++) { for (u32 x = 0; x < 8; x++) { double a = 0, b = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && (i % W) * 8 / W == x && (i / W) * 6 / H == y) { a += lum(sumLit[i]); b += lum(truth[i]); } if (b > 0) printf(" %.2f", a / b); else printf("  -- "); } printf("\n"); }
     fflush(stdout); ExitProcess(0);
 }
