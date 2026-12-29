@@ -281,7 +281,7 @@ int main(int argc, char** argv)
         printf("CRASH %08lx at %s+%llx, during %s\n", (unsigned long)e->ExceptionRecord->ExceptionCode, n, (unsigned long long)((char*)e->ExceptionRecord->ExceptionAddress - (char*)m), doing); ExitProcess(3); });
     if (argc < 4) return 1;
     string programs = argv[1], which = argv[2], out = argv[3];
-    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}};
+    std::map<string, string> keys = {{"w", "320"}, {"h", "180"}, {"warm", "40"}, {"narrowhair", ".02"}, {"truthmost", "420"}, {"frames", "48"}, {"truth", "128"}, {"off", ""}, {"on", ""}, {"picture", "clean"}, {"bounces", "6"}, {"samples", "1"}, {"picks", "1"}, {"cells", "48"}, {"jitter", "0"}, {"flies", "0"}, {"from", "-20,0,0"}, {"pores", "2"}, {"relief", "1"}, {"narrow", "0.5"}, {"narrowpow", "1"}, {"narrowrays", "64"}, {"skip", ""}, {"strands", "0"}, {"exact", "128"}, {"locks", "900"}, {"hairs", "32"}, {"beside", "1"}, {"order", "0"}, {"measure", "exact"}, {"slices", "6"}, {"looks", "8"}, {"reach", ".4"}, {"most", "100"}, {"fall", "2"}, {"hanging", "0"}, {"fov", "0"}, {"at", ""}};
     const bool given_narrow = [&] { for (int i = 4; i < argc; i++) if (!strncmp(argv[i], "narrow=", 7)) return true; return false; }();
     for (int i = 4; i < argc; i++) { string a = argv[i]; size_t e = a.find('='); if (e != string::npos) keys[a.substr(0, e)] = a.substr(e + 1); }
     auto num = [&](const char* k) { return u32(atoi(keys[k].c_str())); };
@@ -345,7 +345,9 @@ int main(int argc, char** argv)
 
     doing = "scene";
     // The scene: a structure for each box, in the camera's place.
-    Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); Scene s = sceneOf(which, asked_);
+    Asked asked_; asked_.locks = num("locks"); asked_.each = num("hairs"); asked_.beside = real_("beside"); asked_.hanging = num("hanging"); Scene s = sceneOf(which, asked_);
+    // ("at=x,y,z": the camera looks there, from the middle of the head; "fov": how wide.)
+    { V a; if (sscanf(keys["at"].c_str(), "%f,%f,%f", &a.x, &a.y, &a.z) == 3) s.look = s.who.out(a); if (real_("fov") > 0) s.fov = real_("fov"); }
     if (somebody) for (const Box& b : s.boxes) if (b.shape) printf("%s: %zu pieces\n", b.name, b.shape->pieces());
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
@@ -497,8 +499,33 @@ int main(int argc, char** argv)
     // The title's measure of narrow places (the last word of OFF_FG: the way that is open on the mean, as long as so much of all around is open): rays against what the picture has, strands
     // and all, by their cosine, as far as "narrow" says; those of hair begin "narrowhair" metres off, since the title's own sees a head of hair as one thing, not what lies between its strands; then evened a little over the pixels around, as one made of the picture alone is. (Once, for the camera's own place.)
     vector<float> openness(N, 1);
+    // ("measure=title": as an engine makes it, by the horizon in the picture's own depth of half size, in which strands of hair are walls: "slices" ways around, "looks" on each side of each, "reach" metres
+    // but no more than "most" pixels of the half size; what lies before by a "fall"th of the distance counts no more.)
+    auto horizons = [&](vector<V>& cone) {
+        const u32 hw = (W + 1) / 2, hh = (H + 1) / 2, S = num("slices"), T = num("looks"); vector<float> low(hw * hh); for (u32 y = 0; y < hh; y++) for (u32 x = 0; x < hw; x++) low[y * hw + x] = deep[std::min(y * 2, H - 1) * W + std::min(x * 2, W - 1)];
+        auto dir_ = [&](float x, float y) { return right * ((x / W * 2 - 1) * tanx) + up * ((1 - y / H * 2) * tany) + zaxis; }; const float fall = real_("fall");
+        rows([&](u32 y) { for (u32 x = 0; x < W; x++)
+        {
+            u32 i = y * W + x; if (what[i] < 0) continue; V n = plain[i], p = dir_(x + .5f, y + .5f) * deep[i], eye = norm(p * -1), sum = {0, 0, 0}; if (dot(n, eye) < 0) n = n * -1; float open_ = 0, all = 0; Dice u = {i * 2654435761u + 5}; const float t0 = u(), t1 = u(), most_ = std::min(2 * real_("most"), real_("reach") / std::max(deep[i] * 2 * tanx / W, 1e-6f));
+            for (u32 a_ = 0; a_ < S; a_++)
+            {
+                float a = 3.14159265f * (a_ + t0) / S, wx = cosf(a), wy = sinf(a); V way = right * wx - up * wy, t = norm(way - eye * dot(way, eye)), axis = norm(cross(way, eye)), pn = n - axis * dot(n, axis); float pl = std::max(sqrtf(dot(pn, pn)), 1e-4f), co = sat(dot(pn, eye) / pl), g = acosf(co) * (dot(pn, t) < 0 ? 1.f : -1.f), sg = sinf(g), lim[2] = {-sg, sg}, h[2];
+                // ("g": below 0 where the surface leans towards "t"; so what is open goes from g - 90 to g + 90 degrees, measured from the eye towards "-t".)
+                for (int side = 0; side < 2; side++) { lim[side] = cosf(g + (side ? 1.5707963f : -1.5707963f)); h[side] = lim[side]; }
+                for (int side = 0; side < 2; side++) for (u32 k = 0; k < T; k++)
+                {
+                    float v = (k + t1) / T, r = 1.3f + v * v * most_, q = side ? -1.f : 1.f; int px = int(floorf(x + .5f + q * r * wx)), py = int(floorf(y + .5f + q * r * wy)); if (px < 0 || py < 0 || px >= int(W) || py >= int(H)) continue; float z = low[u32(py / 2) * hw + u32(px / 2)]; if (!(z > 0)) continue;
+                    V d = dir_(px / 2 * 2 + .5f, py / 2 * 2 + .5f) * z - p; float l = sqrtf(dot(d, d)); if (l < 1e-6f) continue; float f = fall * (z - deep[i]) / deep[i]; h[side] = std::max(h[side], dot(d, eye) / l + (lim[side] - dot(d, eye) / l) * sat(f * f));
+                }
+                float h0 = std::max(-acosf(std::min(h[0], 1.f)), g - 1.5707963f), h1 = std::min(acosf(std::min(h[1], 1.f)), g + 1.5707963f), mid = .5f * (h0 + h1);
+                open_ += pl * .25f * (2 * co + 2 * (h0 + h1) * sg - cosf(2 * h0 - g) - cosf(2 * h1 - g)); all += pl * (co + g * sg); sum = sum + (eye * cosf(mid) - t * sinf(mid)) * pl;
+            }
+            cone[i] = norm(sum) * std::max(sat(open_ / std::max(all, 1e-6f)), .01f);
+        } });
+    };
     auto narrows = [&]() {
         if (!somebody && !given_narrow) return; vector<V> cone(N, V{0, 0, 0}); const u32 many = std::max(num("narrowrays"), 1u); const float power = real_("narrowpow"), off_ = std::min(real_("narrowhair"), .5f * narrow);
+        const bool titles = keys["measure"] == "title"; if (titles) horizons(cone); else
         rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
             u32 i = y * W + x; if (what[i] < 0) continue; V n = plain[i], sum = {0, 0, 0}; if (!(narrow > 0)) { cone[i] = n; continue; }
@@ -509,7 +536,7 @@ int main(int argc, char** argv)
         rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
             u32 i = y * W + x; if (what[i] < 0) continue; V sum = {0, 0, 0}; float all = 0, length_ = 0;
-            for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (what[o] < 0 || (stuff[o] != 0) != (stuff[i] != 0) || fabsf(deep[o] - deep[i]) > .02f + .01f * deep[i] || (!stuff[i] && dot(plain[o], plain[i]) < .6f)) continue;
+            for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = int(x) + k, r = int(y) + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (titles) { if (what[o] < 0 || abs(j) > 1 || abs(k) > 1 || fabsf(deep[o] - deep[i]) > .15f * deep[i]) continue; } else if (what[o] < 0 || (stuff[o] != 0) != (stuff[i] != 0) || fabsf(deep[o] - deep[i]) > .02f + .01f * deep[i] || (!stuff[i] && dot(plain[o], plain[i]) < .6f)) continue;
                 float w = expf(-.25f * (j * j + k * k)); sum = sum + cone[o] * w; length_ += w * sqrtf(dot(cone[o], cone[o])); all += w; }
             // (As long as the lengths are on the mean: ways that differ do not make a place narrow.)
             float l = sqrtf(dot(sum, sum)); V c = sum * (length_ / std::max(all * l, 1e-6f)); openness[i] = length_ / std::max(all, 1e-6f); auto byte_ = [](float v) { return u32(sat(v * .5f + .5f) * 255 + .5f); }; face[i * 4 + 3] = (face[i * 4 + 3] & 0xff000000u) | byte_(c.x) | byte_(c.y) << 8 | byte_(c.z) << 16;
@@ -574,7 +601,7 @@ int main(int argc, char** argv)
     // ("skip=flesh,skin,even": those that are left out.)
     auto goes = [&](const char* name) { return states.count(name) && ("," + keys["skip"] + ",").find("," + string(name) + ",") == string::npos; };
     // (Each alone on the card if they are timed.)
-    const u32 mode[8] = {num("bounces"), num("samples"), num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
+    const u32 mode[8] = {num("bounces"), num("samples") | num("order") << 17, num("picks"), num("cells") * 1024, 0, 1, bits(2000), tune};
     bool timed = false;
     auto light = [&]() {
         LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); const char* last = nullptr;
@@ -907,13 +934,16 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
     if (ways_)
     {
         u64 b = GetTickCount64(); exact.assign(N, V{0, 0, 0}); const bool only_ = keys["truth"] == "exact"; const u32 first_ = ways_ / 2; if (only_) half1.assign(N, V{0, 0, 0});
+        // (Once for each view on one computer.)
+        string kept_e = out + "/exact"; for (const char* k : {"w", "h", "fov", "at", "locks", "hairs", "hanging", "pores", "relief", "exact"}) kept_e += "-" + keys[k]; kept_e += "-" + which + ".kept"; bool had_ = false;
+        if (only_) if (FILE* f = fopen(kept_e.c_str(), "rb")) { had_ = fread(exact.data(), 12, N, f) == N && fread(half1.data(), 12, N, f) == N; fclose(f); }
         auto below = [&](V d) { V v = sky(norm(V{d.x, d.y, std::max(d.z, .012f)})); return d.z >= 0 ? v : v * .35f; };
         auto straight = [&](V p, V n, bool sun) {
             V e = {0, 0, 0}; float c = dot(n, s.sun); if (sun && c > 0 && lum(s.sunny) > 0 && cast(s, p, s.sun, SEEN, 0, true).box < 0) e = e + s.sunny * c;
             for (const Light& l : s.lights) { V to = l.at - p; float d2 = dot(to, to), x = d2 / (l.radius * l.radius); c = dot(n, to) / sqrtf(d2); if (c > 0 && x < 1 && cast(s, p, to, SEEN, 0, true, 1).box < 0) e = e + l.rgb * (c / d2 / 20 * (1 - x * x) * (1 - x * x)); }
             return e * (1 / 3.14159265f);
         };
-        rows([&](u32 y) { for (u32 x = 0; x < W; x++)
+        if (!had_) rows([&](u32 y) { for (u32 x = 0; x < W; x++)
         {
             u32 i = y * W + x; if (what[i] < 0) continue; V d = right * (((x + .5f) / W * 2 - 1) * tanx) + up * ((1 - (y + .5f) / H * 2) * tany) + zaxis, n = unpacked(face[i * 4 + 1]), at_ = s.eye + d * deep[i] + plain[i] * 4e-4f, base_ = straight(at_, n, false), sum = {0, 0, 0}; Dice u = {i * 2654435761u + 99}; const float u0 = u(), u1 = u();
             for (u32 j = 0; j < ways_; j++)
@@ -930,6 +960,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
             }
             exact[i] = (base_ + sum * (1.f / ways_)) * s.exposure;
         } });
+        if (only_ && !had_) if (FILE* f = fopen(kept_e.c_str(), "wb")) { fwrite(exact.data(), 12, N, f); fwrite(half1.data(), 12, N, f); fclose(f); }
         // ("truth=exact": this is the reference then, for the light alone. What is mirrored is held against itself.)
         if (only_) { truth = exact; truthGleam = sumGleam; if (first_) for (u32 i = 0; i < N; i++) half2.push_back((exact[i] * float(ways_) - half1[i] * float(first_)) * (1.f / (ways_ - first_))); halfG = halfG2 = sumGleam; }
         printf("exact: %u ways %.1f s\n", ways_, (GetTickCount64() - b) / 1000.0);
@@ -946,6 +977,13 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         }
         auto skin_ = [&](u32 i) { return part[i] >= CHEEK && part[i] <= CHEST; };
         printf("somebody:\n"); told("all skin", skin_); told("all hair", [&](u32 i) { return stuff[i] != 0; }); for (int k = 1; k < PARTS_OF; k++) told(PART_NAMES[k], [&](u32 i) { return part[i] == k; });
+        // The throat within ten pixels of hair, and all else of it; and folds: where the exact light is below three quarters of what skin has around, beside hair and away from it.
+        vector<u8> near_(N, 0), fold_(N, 0); for (u32 i = 0; i < N; i++) if (skin_(i)) { int x = i % W, y = i / W; for (int j = -10; j <= 10 && !near_[i]; j++) for (int k = -10; k <= 10; k++) { int q = x + k, r = y + j; if (j * j + k * k <= 100 && q >= 0 && r >= 0 && q < int(W) && r < int(H) && stuff[r * W + q]) { near_[i] = 1; break; } } }
+        const vector<V>& real__ = exact.empty() ? truth : exact; auto about = [&](u32 i, int reach) { int x = i % W, y = i / W; double sum = 0; u32 n = 0; for (int j = -reach; j <= reach; j++) for (int k = -reach; k <= reach; k++) { int q = x + k, r = y + j; if (j * j + k * k > reach * reach || q < 0 || r < 0 || q >= int(W) || r >= int(H) || !skin_(r * W + q)) continue; sum += lum(real__[r * W + q]); n++; } return sum / std::max(n, 1u); };
+        for (u32 i = 0; i < N; i++) if (skin_(i)) fold_[i] = about(i, 1) < .75 * about(i, 14);
+        told("throat edge", [&](u32 i) { return part[i] == THROAT && near_[i]; }); told("throat free", [&](u32 i) { return part[i] == THROAT && !near_[i]; }); told("skin edge", [&](u32 i) { return skin_(i) && near_[i]; }); told("skin free", [&](u32 i) { return skin_(i) && !near_[i]; });
+        told("folds edge", [&](u32 i) { return fold_[i] && near_[i]; }); told("folds free", [&](u32 i) { return fold_[i] && !near_[i]; });
+        { double o[2] = {0, 0}; u32 n[2] = {0, 0}; for (u32 i = 0; i < N; i++) if (part[i] == THROAT) { o[near_[i]] += openness[i]; n[near_[i]]++; } printf("open by the measure: throat edge %.3f, throat free %.3f\n", o[1] / std::max(n[1], 1u), o[0] / std::max(n[0], 1u)); }
         // Beside their outline: what is nobody within two pixels of hair.
         told("beside", [&](u32 i) { if (stuff[i] || whose[i]) return false; int x = i % W, y = i / W; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && stuff[r * W + q]) return true; } return false; });
         for (int k = 0; k < PARTS_OF; k++) { double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) { float c = .97f * (1 - powf(openness[i], 3)); a += powf(std::max(1 - c * c, .02f), .55f); n++; } if (n) { double o = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) o += openness[i]; printf("%s%s %.2f open, leaves %.2f", k ? ", " : "narrow places: ", PART_NAMES[k], o / n, a / n); } } printf("\n");
@@ -974,6 +1012,10 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         if (!exact.empty()) large(which + "-face-exact-light", alone(exact), gain);
         { vector<V> v(N); for (u32 i = 0; i < N; i++) v[i] = V{1, 1, 1} * (what[i] < 0 ? 0 : openness[i]); large(which + "-face-narrow", v, 1.6f); }
     };
+    // How uneven ours lies on the exact one: by how much their share, over 5 x 5 pixels of the same thing, strays from what it is on the mean.
+    auto patchy = [&](std::function<bool(u32)> of, double mean) {
+        double sum = 0, all = 0; for (u32 i = 0; i < N; i++) { if (what[i] < 0 || !of(i)) continue; int x = i % W, y = i / W; double a = 0, e = 0; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q < 0 || r < 0 || q >= int(W) || r >= int(H)) continue; u32 o = u32(r) * W + u32(q); if (what[o] != what[i] || !of(o)) continue; a += lum(sumLit[o]); e += lum(exact[o]); } double d = a / std::max(e, 1e-12) / std::max(mean, 1e-9) - 1; sum += std::min(d * d, 9.0); all++; }
+        return sqrt(sum / std::max(all, 1.0)); };
     // How they compare: all of it, each thing, each part of 8 x 6.
     auto told = [&](const char* name, std::function<bool(u32)> of) {
         double a = 0, b = 0, ga = 0, gb = 0, dim = 0, var = 0, step_ = 0, gvar = 0, off = 0, shows = 0, slow = 0; u32 n = 0; V ca = {0, 0, 0}, cb = {0, 0, 0};
@@ -989,7 +1031,7 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         if (!exact.empty())
         {
             V ce = {0, 0, 0}; double e = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && of(i)) { ce = ce + exact[i]; e += lum(exact[i]); }
-            printf("%-10s exact %.4f ours %.3f (%.2f %.2f %.2f) true %.3f (%.2f %.2f %.2f) logs %.3f\n", "", e / n, a / std::max(e, 1e-9), ca.x / std::max(ce.x, 1e-9f), ca.y / std::max(ce.y, 1e-9f), ca.z / std::max(ce.z, 1e-9f), b / std::max(e, 1e-9), cb.x / std::max(ce.x, 1e-9f), cb.y / std::max(ce.y, 1e-9f), cb.z / std::max(ce.z, 1e-9f), dim / std::max(e, 1e-9));
+            printf("%-10s exact %.4f ours %.3f (%.2f %.2f %.2f) true %.3f (%.2f %.2f %.2f) logs %.3f patchy %.3f\n", "", e / n, a / std::max(e, 1e-9), ca.x / std::max(ce.x, 1e-9f), ca.y / std::max(ce.y, 1e-9f), ca.z / std::max(ce.z, 1e-9f), b / std::max(e, 1e-9), cb.x / std::max(ce.x, 1e-9f), cb.y / std::max(ce.y, 1e-9f), cb.z / std::max(ce.z, 1e-9f), dim / std::max(e, 1e-9), patchy(of, a / std::max(e, 1e-9)));
         }
     };
     for (u32 c = 0; c < 48; c++) { if (c % 8 == 0) printf("mirror in parts:"); if (partTrue[c] > 0) printf(" %.2f (%.3f)", partOurs[c] / partTrue[c], partTrue[c] * 48 / N); else printf("  --         "); if (c % 8 == 7) printf("\n"); }
