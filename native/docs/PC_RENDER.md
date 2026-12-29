@@ -1273,7 +1273,13 @@ came from, and a cache of light by place.
   30, 6 and 0.4 hundredths. The sun is left to the engine where it calls the skin thin itself. Hair is told by the engine's kind of material (6), with the way its
   strands run and its colour (`matter.hlsl`, `OFF_DYE`). Lamps get the two bands of light that a strand mirrors, a white one and one of its own colour, and shine
   through it when they stand behind, by what its own colour does not send back already (`people.hlsli`: Marschner and others 2003 as Karis fitted them in 2016), and so does what is around, but where the head or more hair is in
-  the way (Zinke and others 2008; the rays' scene has a closed shell of hair around heads). The sun on hair stays the engine's, which has bands of its own. The strands themselves
+  the way (Zinke and others 2008). How much hair that is, the picture itself says for the first 4 cm of a way (`hairSeen`): six looks, each for a longer piece than the one before, and a piece
+  counts where another pixel shows hair less than 3 cm before it. From there on it is the closed shell of hair that the rays' scene has around heads, which said it for the whole way before. That
+  shell is simpler than the hair that is drawn, and it seems to be some millimetres smaller: the strands of a whole outline had nothing behind them, and a pale, soft band 1 cm wide lay inside the
+  hair's edge before everything brighter than the hair. Held against made-up heads of strands, whose light was followed hair by hair, a third of the light that is right there comes through now, evenly from
+  the outline to 3 cm further in, whether a shell fits the hair or is 8 mm smaller; by the shell alone it was 0.34 falling to 0.14 of it, or 0.42 rising to 1. (All of it would be a bright
+  outline, and how dense the engine's hair is nobody has measured.) For each pixel four ways are looked at, and the one that goes is chosen by what is left on it (`HAIR_WAYS`).
+  `set path_order 8192` goes by the shell alone. The sun on hair stays the engine's, which has bands of its own. The strands themselves
   are in no structure for rays, but the colour that the engine gives hair is that of many strands and has the shade between them in it already (Chiang and others 2016). So the engine's
   measure of narrow places takes no light off hair: hair in shade had 0.75 to 0.85 of what the reference says while it did (which has no strands either). It only says how the light lies between the strands of
   some centimetres (`skin`), and counts whole where all the hair around lies deep, for that is under other hair, which no ray meets (`FOLD_DEEP`). On skin and clothes it still
@@ -1720,7 +1726,7 @@ came from, and a cache of light by place.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_cover`, `path_haze`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror.
-  `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same. The marks of the
+  `path_order` takes a number, the sum of some `ORDER_`s there: other programs run beside each other then, or do a thing another way (`TRIES` of `trace.hlsl`), and the light is the same with all but 8192. The marks of the
   card's clock say in one start which of them is the fastest.
   Bounced light in the shade outdoors was cut by a quarter once and the title's measure of narrow places counted for 0.55 of its strength: `path_shade` is 1 now and
   `path_narrow` 0.25, for the rays find most of what is narrow themselves; on people's skin and clothes it stays at 0.55. `docs/scenes/light14.txt` shows all of it in some eleven minutes.
