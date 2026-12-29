@@ -21,6 +21,7 @@
 bool isSkin(uint record)
 {
     uint number = recordWord(record, 0) >> 22;
+    if (!gKnown && number == 159u) return true;
     if (!gKnown || number >= 512u) return false;
     uint rule = ruleOf(number), how = rule >> 3;
     return (rule & 7u) == 6u && how >= 8u && how < 32u;
@@ -166,6 +167,9 @@ void flesh(uint3 id : SV_DispatchThreadID)
     uint index = id.y * gFull.x + id.x, stuff = world.Load(stuffAt(index));
     Outer outer;
     bool known = unpackOuter(world.Load(OFF_SUN + index * 4u), outer), hair = isHair(stuff, gTick);
+#ifdef LAB_HAIR
+    if (hair != (LAB_HAIR != 0)) return;
+#endif
     uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     if (!known || !(hair || outer.person) || !(z > 0.0 && z < (hair ? HAIR_FAR : SKIN_FAR))) return;
