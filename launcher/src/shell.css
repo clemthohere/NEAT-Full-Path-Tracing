@@ -2858,15 +2858,32 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
   width: 40px;
 }
 
-/* 2. Elevated Glass Surfaces & Cards across all views */
+/* 2. Uniform Page Rail — every page (Home and all 7 tabs) shares exact left & right edges */
+.canvas-inner,
+.page-head,
+.app-frame[data-view="Play"] .canvas-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin-inline: auto;
+}
+
+.app-frame[data-view="Play"] .canvas-inner {
+  padding: 18px var(--page-inset) 14px;
+}
+
+.home {
+  gap: 13px;
+}
+
+/* Elevated Surfaces & Cards across all views (nearly solid, zero backdrop-filter) */
 .home .glass,
 .card,
 .runtimes-header-bar,
 .journal-card {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg-elevated) 90%, transparent)) 0%,
-    color-mix(in srgb, var(--bg-elevated) 92%, transparent) 100%
+    color-mix(in srgb, var(--fg) 3.2%, color-mix(in srgb, var(--bg-elevated) 92%, transparent)) 0%,
+    color-mix(in srgb, var(--bg-elevated) 94%, transparent) 100%
   );
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -2884,22 +2901,29 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
   padding: 14px 18px;
 }
 
-/* 3. Home Hero, Play CTA & Platform Chip */
+/* 3. Home Hero, Play CTA & Platform Chip — tuned so all rows fit above footer at 1040×700 */
 .overview {
-  padding-top: 2px;
+  padding-top: 0;
+  padding-bottom: 0;
+  gap: 24px;
+}
+
+.overview .facts-bar {
+  margin-top: 6px;
 }
 
 .hero-title {
+  font-size: 26px;
   letter-spacing: -0.032em;
 }
 
 .hero-meta {
-  max-width: 60ch;
+  max-width: 56ch;
   color: var(--fg-muted);
 }
 
 .hero-play {
-  height: 54px;
+  height: 50px;
   border-radius: 9px;
   background: linear-gradient(
     180deg,
@@ -2938,12 +2962,12 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 }
 
 .loadout {
-  padding: 16px 22px 20px;
+  padding: 14px 20px 16px;
 }
 
 .loadout-head {
-  margin-bottom: 14px;
-  padding-bottom: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
 }
 
 .loadout-title-wrap {
@@ -2970,7 +2994,11 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 }
 
 .loadout #quick-graphics-body {
-  gap: 16px 28px;
+  gap: 12px 26px;
+}
+
+.loadout .quick-item {
+  gap: 5px;
 }
 
 /* What the levels of path tracing do, under the setting; the chosen one stands out. */
@@ -3010,7 +3038,7 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 
 /* 4. Last Session Sparkline Strip */
 .last-session {
-  padding: 12px 18px;
+  padding: 10px 16px;
   border-radius: var(--r-lg);
   background: linear-gradient(
     90deg,
@@ -3090,13 +3118,14 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 
 /* 7. Journal KPI Cards & Gradient FPS Curve */
 .journal-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
   gap: 10px;
   padding: 14px 0;
   border-block: 1px solid var(--line);
 }
 
 .journal-tile {
-  padding: 13px 15px;
+  padding: 12px 13px;
   border-radius: 9px;
   border: 1px solid var(--line);
   background: color-mix(in srgb, var(--bg) 52%, var(--bg-elevated));
@@ -3131,4 +3160,191 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
   .appbar { gap: 8px; padding-left: 12px; }
   .appnav .nav-item { padding: 0 7px; font-size: 12px; }
   .rail-update-label { display: none; }
+}
+
+@media (max-width: 860px) {
+  .app-frame[data-view="Play"] .canvas-inner { padding: 18px var(--page-inset) 18px; }
+  .loadout #quick-graphics-body { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+
+/* ============================================================================
+ * Light Themes (Paper & Chalk) — Crisp Borders, Contrast & Selected Controls
+ * ============================================================================ */
+:root[data-theme="paper"],
+:root[data-theme="chalk"] {
+  --line: var(--border);
+  --line-hi: var(--border-strong);
+  --raise: color-mix(in srgb, var(--fg) 5.5%, transparent);
+  --raise-hi: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+:root[data-theme="paper"] .appbar,
+:root[data-theme="chalk"] .appbar {
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  border-bottom-color: var(--border);
+}
+
+:root[data-theme="paper"] .appbar::after,
+:root[data-theme="chalk"] .appbar::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--fg) 18%, transparent) 52%,
+    transparent 100%
+  );
+}
+
+:root[data-theme="paper"] .brand-squircle,
+:root[data-theme="chalk"] .brand-squircle {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.08);
+}
+
+:root[data-theme="paper"] .home .glass,
+:root[data-theme="paper"] .card,
+:root[data-theme="paper"] .runtimes-header-bar,
+:root[data-theme="paper"] .journal-card,
+:root[data-theme="chalk"] .home .glass,
+:root[data-theme="chalk"] .card,
+:root[data-theme="chalk"] .runtimes-header-bar,
+:root[data-theme="chalk"] .journal-card {
+  background: color-mix(in srgb, var(--bg-elevated) 96%, transparent);
+  border-color: var(--border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.75),
+    0 4px 16px -10px rgba(20, 20, 19, 0.14);
+}
+
+:root[data-theme="paper"] .last-session,
+:root[data-theme="chalk"] .last-session {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  box-shadow: 0 3px 12px -8px rgba(20, 20, 19, 0.12);
+}
+
+:root[data-theme="paper"] .last-session:hover,
+:root[data-theme="chalk"] .last-session:hover {
+  border-color: var(--border-strong);
+}
+
+:root[data-theme="paper"] .hero-play,
+:root[data-theme="paper"] .btn.primary,
+:root[data-theme="chalk"] .hero-play,
+:root[data-theme="chalk"] .btn.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: 0 6px 18px -8px rgba(20, 20, 19, 0.34);
+}
+
+:root[data-theme="paper"] .btn.primary:disabled,
+:root[data-theme="chalk"] .btn.primary:disabled {
+  background: var(--surface);
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+:root[data-theme="paper"] .filter-pill[aria-pressed="true"],
+:root[data-theme="paper"] .btn[aria-pressed="true"],
+:root[data-theme="paper"] .setup-chip.is-active,
+:root[data-theme="chalk"] .filter-pill[aria-pressed="true"],
+:root[data-theme="chalk"] .btn[aria-pressed="true"],
+:root[data-theme="chalk"] .setup-chip.is-active {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border-color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(20, 20, 19, 0.12);
+}
+
+:root[data-theme="paper"] .hero-prep-actions .btn,
+:root[data-theme="chalk"] .hero-prep-actions .btn {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.06);
+}
+
+:root[data-theme="paper"] .segmented,
+:root[data-theme="chalk"] .segmented {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+:root[data-theme="paper"] .seg-btn,
+:root[data-theme="chalk"] .seg-btn {
+  color: var(--fg-muted);
+}
+
+:root[data-theme="paper"] .seg-btn:hover:not(:disabled),
+:root[data-theme="chalk"] .seg-btn:hover:not(:disabled) {
+  color: var(--fg);
+}
+
+:root[data-theme="paper"] .seg-btn[aria-pressed="true"],
+:root[data-theme="chalk"] .seg-btn[aria-pressed="true"] {
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow:
+    inset 0 0 0 1px var(--border-strong),
+    0 1px 3px rgba(20, 20, 19, 0.12);
+}
+
+:root[data-theme="paper"] .seg-btn[data-seg-key="path_tracing"][aria-pressed="true"]:not([data-seg-value="off"]),
+:root[data-theme="chalk"] .seg-btn[data-seg-key="path_tracing"][aria-pressed="true"]:not([data-seg-value="off"]) {
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: 0 1px 3px rgba(20, 20, 19, 0.24);
+}
+
+:root[data-theme="paper"] .platform-chip,
+:root[data-theme="chalk"] .platform-chip {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+:root[data-theme="paper"] .journal-tile,
+:root[data-theme="chalk"] .journal-tile {
+  background: var(--bg);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+:root[data-theme="paper"] .curve-line,
+:root[data-theme="chalk"] .curve-line {
+  filter: none;
+}
+
+:root[data-theme="paper"] .appnav .nav-item[aria-selected="true"]::before,
+:root[data-theme="chalk"] .appnav .nav-item[aria-selected="true"]::before {
+  box-shadow: none;
+}
+
+:root[data-theme="paper"] .optics-hero line,
+:root[data-theme="chalk"] .optics-hero line {
+  stroke-opacity: 0.14;
+}
+
+:root[data-theme="paper"] .trophy.is-got,
+:root[data-theme="chalk"] .trophy.is-got {
+  background: var(--bg-elevated);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+:root[data-theme="paper"] .trophy.is-got::before,
+:root[data-theme="chalk"] .trophy.is-got::before {
+  background: var(--ok);
+}
+
+:root[data-theme="paper"] .is-got .trophy-cup,
+:root[data-theme="chalk"] .is-got .trophy-cup {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+:root[data-theme="paper"] .is-got .trophy-when,
+:root[data-theme="chalk"] .is-got .trophy-when {
+  color: var(--ok);
 }

@@ -859,12 +859,12 @@ function getTopbarSubtitle(): string {
       return ready && boot.nativeMissing
         ? 'Native renderer files are missing — Play will fall back to the legacy layer. Open PC Setup to restore them.'
         : ready
-        ? 'Photorealistic Path Tracing · Global Illumination, Ambient Occlusion & RT Reflections on Native Direct3D 12'
+        ? 'Path tracing · Global Illumination, Ambient Occlusion & RT reflections on native Direct3D 12'
         : 'Point NEAT to your game folder and executable — everything else is configured automatically.'
     case 'Setup':
       return 'Verifies your NVIDIA card, driver, page file and Windows settings, with one-click fixes.'
     case 'Settings':
-      return 'Changes auto-save for your next launch. Press F10 in-game for live Path Tracing and visual tuning.'
+      return 'Changes auto-save for your next launch. Press F10 in-game for live Path tracing and visual tuning.'
     case 'Runtimes': {
       const verified = packages.filter(p => p.status === 'Verified').length
       return runtimesChecked
@@ -1437,6 +1437,8 @@ function renderQuickGraphicsInner(): string {
   const fgOff = fg === 'default' || fg === 'off'
   const gen = settingValue('frame_generator')
 
+  const labelOf = (key: string, fallback: string): string => definitions.get(key)?.label ?? fallback
+
   const row = (label: string, hint: string, control: string): string => `
       <div class="quick-item" title="${esc(hint)}">
         <div class="quick-copy">
@@ -1448,33 +1450,33 @@ function renderQuickGraphicsInner(): string {
 
   return `
     <div class="quick-grid">
-      ${row('Resolution', 'Output resolution — higher than native increases GPU load.', renderResolutionSelectHtml('quick-resolution'))}
+      ${row(labelOf('resolution', 'Resolution'), 'Output resolution — higher than native increases GPU load.', renderResolutionSelectHtml('quick-resolution'))}
       ${row(
-        'Upscaler',
+        labelOf('upscaler', 'Upscaler'),
         'DLSS Super Resolution internal render scale.',
         renderSegmentedHtml('setting', 'upscaler', up, segmentedTitleControls.upscaler) +
           renderUpscalerModeSelectHtml('quick-upscaler-mode', up === 'off'),
       )}
       ${row(
-        'Path Tracing',
+        labelOf('path_tracing', 'Path tracing'),
         ptDim.disabled && ptDim.offHint ? ptDim.offHint : pathTracingHint(),
         renderSegmentedHtml('setting', 'path_tracing', settingValue('path_tracing'), segmentedTitleControls.path_tracing, ptDim.disabled),
       )}
       ${row(
-        'DLSS Ray Reconstruction',
+        labelOf('ray_reconstruction', 'Ray Reconstruction'),
         rrDim.disabled && rrDim.offHint ? rrDim.offHint : 'Neural denoiser for path tracing, shadows, and reflections.',
         renderSegmentedHtml('setting', 'ray_reconstruction', rr, segmentedTitleControls.ray_reconstruction, rrDim.disabled),
       )}
       ${row(
-        'Frame Generation',
+        labelOf('frame_generation', 'Frame generation'),
         !fgOff && gen === 'xess' && !isIntelGpu()
-          ? 'Intel XeSS Frame Generation runs at 2× on NVIDIA RTX GPUs.'
+          ? 'Intel XeSS Frame generation runs at 2× on NVIDIA RTX GPUs.'
           : 'Optional DLSS / XeSS generated frames for smoother motion.',
         renderSegmentedHtml('setting', 'frame_generation', fg, frameGenerationOptions()) +
           renderSegmentedHtml('setting', 'frame_generator', gen, segmentedTitleControls.frame_generator, fgOff),
       )}
       ${row(
-        'Frame Rate Cap',
+        labelOf('frame_rate', 'Frame-rate cap'),
         'Maximum rendered FPS cap (generated frames stack on top).',
         renderSegmentedHtml('setting', 'frame_rate', settingValue('frame_rate'), segmentedTitleControls.frame_rate),
       )}
