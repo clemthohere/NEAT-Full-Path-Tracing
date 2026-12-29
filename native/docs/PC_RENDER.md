@@ -1001,7 +1001,10 @@ The copy is made at the second.) DLSS is given the picture as it was, with the v
 and nothing begins anew. Into what it made it is put again, each pixel's drawn out over a quarter of a frame's fall to either side (2 to 8 pixels), as in a
 photograph taken with the shutter open for half of the time: the dots become the line whose light they are. As what they add, and how much of what is behind them they hide:
 with the plain difference drops on a wet road at night were hard dark strokes, or dark red, blue and magenta ones, for the picture they are drawn into is noise there, and what a
-drop hides of a spark a hundred times as light as the place was taken from the clean picture. The way is that of the drops in the 4 x 4 tiles around. Tiles whose
+drop hides of a spark a hundred times as light as the place was taken from the clean picture. The way is that of the drops in the 4 x 4 tiles around:
+the one in which their dots stand, and not the one in which they move. The two are the same for who stands still. From a car the drops go far more to the side than their
+streaks are drawn, and each dot drawn out that way made a ladder of a near streak, or gave a bright one a saw's edge. So each tile tries 16 ways and takes the one in which most dots
+have another a few pixels on (`rows`); a lone dot goes by those around it, and only then by how it moves. Tiles whose
 other pixels are not what they were before the drops, for something came over them, go on as described above. It costs a copy of the small picture and two passes, the second
 at once done where no drop is near, and 22 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone` what was before. TO BE SEEN: the rain scenes
 `r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.

@@ -6,7 +6,7 @@
 //! nothing said what they are DLSS made a small ring of each: on every picture of rain there were chains of rings before the sky and the houses. What a
 //! drop does to the picture is known, though: the picture is copied before the first one is drawn into it ([`keep`]), and what differs where the drops say
 //! that they were ([`DROPS`]) is theirs. DLSS gets the picture as it was ([`apart`]) and has nothing to take for noise, nothing hides what is behind it from its
-//! memory, and the drops are added to what it made, each drawn out along its way as in a photograph, where it falls while the shutter is open ([`fall`]).
+//! memory, and the drops are added to what it made, each drawn out along its streak as in a photograph, where it falls while the shutter is open ([`fall`]).
 //!
 //! Where the picture DLSS is given is none that the drops were drawn into, or something else came over them, it goes on as before, tile by tile:
 //!
@@ -542,7 +542,9 @@ mod tests {
         let falling = [near, under, hidden, late];
         let last = |n: usize| n % 64 >= 56 && n / 64 >= 8;
         let passes = Passes::new(device).unwrap();
+        let aside = std::cell::Cell::new(false);
         let apart = |dry: bool| {
+            let falls = if aside.get() { falls >> 16 } else { falls };
             fill(&ours.left, DXGI_FORMAT_R32G32_UINT, SIZE, (0..count).flat_map(|n| if falling.contains(&n) { [falls, drop.to_bits()] } else { [0; 2] }).collect());
             let words = words(SIZE, whole, [1.0, 1.0], 3 | u32::from(dry) << 2);
             gpu.run(|l| {
@@ -600,6 +602,19 @@ mod tests {
         assert_eq!(gpu.complaints(), Vec::<String>::new());
         let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff)).collect();
         assert!(light.iter().all(|&l| l > 0.5 && l < 1.5), "{light:?}");
+        // From a car they move to the side, and the streak is still where its dots are, upright.
+        fill(&ours.before, PICTURE, SIZE, vec![grey(one); count].concat());
+        fill(&picture, PICTURE, SIZE, (0..count).flat_map(|n| grey(if n == near || n == under { lit } else { one })).collect());
+        aside.set(true);
+        apart(true);
+        fill(&made, PICTURE, whole, vec![grey(one); pixels].concat());
+        // SAFETY: as above.
+        gpu.run(|l| unsafe { passes.fall(device, l, &ours, &made, &words(SIZE, whole, [1.0, 1.0], 0)) });
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+        let light: Vec<f32> = read(&made, PICTURE, whole, 8).iter().step_by(2).map(|w| half(w & 0xffff) - 1.0).collect();
+        let sum: f32 = light.iter().sum();
+        assert!((sum - 4.0).abs() < 0.1, "{sum}");
+        assert!((0..pixels).all(|n| light[n] == 0.0 || (38..44).contains(&(n % 128))), "it is a ladder");
     }
 
     /// A half's number.

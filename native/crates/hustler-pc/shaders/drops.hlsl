@@ -10,6 +10,9 @@ cbuffer Constants : register(b0)
     uint flags;   // bit 0: the depth can be read; bit 1: the nearer, the larger it is; bit 2: the picture without the drops is there
 };
 
+// How long a tile's way is where its dots do not say it.
+#define UNKNOWN 0.05
+
 #ifdef APART
 Texture2D<float> depth_in : register(t0);
 Texture2D<float4> vectors_in : register(t1);
@@ -22,11 +25,38 @@ RWTexture2D<float2> vectors_out : register(u1);
 RWTexture2D<float4> dry : register(u2);
 // What the drops add to each pixel, and in alpha how much of what is behind them they hide: never 0 where there are some (rr_mask.hlsl).
 RWTexture2D<float4> fallen : register(u3);
-// Of each 8 x 8 pixels: how far the drops there move, in pixels, and how much of them there is.
+// Of each 8 x 8 pixels: which way the streaks there lie, as twice its angle and the longer the surer that is ("lies"), how much of them there is, and how many pixels
+// the drops move.
 RWTexture2D<float4> tiles : register(u4);
 
 groupshared uint gsSame[64];
 groupshared float3 gsFall[64];
+groupshared float gsLine[64];
+
+// Which way a streak lies says the row of its dots. It is no matter of how the drop moves on the screen: seen from a car that is far more to the side than the title
+// draws it, and each dot drawn out that way made a ladder of the streak. So 16 ways are tried, and what counts is how often a dot has another one 2 to 7 pixels on.
+#define WAYS 16u
+float2 twice(float angle) { return float2(cos(2.0 * angle), sin(2.0 * angle)); }
+float rows(uint lane)
+{
+    float angle = float(lane % WAYS) * (3.14159265 / float(WAYS)), found = 0.0;
+    float2 way = float2(cos(angle), sin(angle));
+    uint first = lane / WAYS * 16u;
+    [loop] for (uint i = first; i < first + 16u; ++i)
+    {
+        float here = gsFall[i].z;
+        [branch] if (here > 0.0)
+        {
+            [loop] for (uint n = 2u; n < 8u; ++n)
+            {
+                int2 q = int2(floor(float2(i & 7u, i >> 3) + way * float(n) + 0.5));
+                if (all(q >= 0) && all(q < 8))
+                    found += min(here, gsFall[q.y * 8 + q.x].z);
+            }
+        }
+    }
+    return found;
+}
 
 [numthreads(8, 8, 1)]
 void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -89,12 +119,39 @@ void drops_apart(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint 
         fallen[id.xy] = fall;
     }
     GroupMemoryBarrierWithGroupSync();
+    gsLine[lane] = rows(lane);
+    GroupMemoryBarrierWithGroupSync();
     [branch] if (lane == 0u)
     {
         float3 sum = 0.0;
         [unroll] for (i = 0u; i < 64u; ++i)
             sum += gsFall[i];
-        tiles[group.xy] = float4(sum.z > 0.0 ? sum.xy / sum.z : (float2)0.0, sum.z, 0.0);
+        float4 tile = 0.0;
+        [branch] if (sum.z > 0.0)
+        {
+            float2 moves = sum.xy / sum.z, lies = 0.0;
+            float along = length(moves), most = 0.0, all_ = 0.0;
+            uint k;
+            [unroll] for (k = 0u; k < WAYS; ++k)
+                most = max(most, gsLine[k] + gsLine[k + 16u] + gsLine[k + 32u] + gsLine[k + 48u]);
+            [branch] if (most > 0.0)
+            {
+                [unroll] for (k = 0u; k < WAYS; ++k)
+                {
+                    float its = (gsLine[k] + gsLine[k + 16u] + gsLine[k + 32u] + gsLine[k + 48u]) / most;
+                    its *= its; its *= its;
+                    lies += twice(float(k) * (3.14159265 / float(WAYS))) * its;
+                    all_ += its;
+                }
+                lies *= saturate(most / sum.z) / all_;
+            }
+            // Where it is the way they move after all, that is known better. A lone dot says nothing: then those beside it do, and if they do not either, how it moves.
+            float2 moved = along > 1e-3 ? twice(atan2(moves.y, moves.x)) : float2(-1.0, 0.0);
+            float sure = length(lies);
+            lies = sure > UNKNOWN ? lerp(lies, moved * sure, smoothstep(0.7, 0.9, dot(lies, moved) / sure)) : moved * UNKNOWN;
+            tile = float4(lies, sum.z, along);
+        }
+        tiles[group.xy] = tile;
     }
 }
 #endif
@@ -108,12 +165,12 @@ RWTexture2D<float4> made : register(u0);
 // A drop is thinner than the pixels it is drawn in: only here and there one has its middle in it, so its streak is a row of dots, and DLSS made a ring of each.
 // In a photograph it is a line, for it falls while the picture is taken. So it falls here too, for half of the time from one picture to the next, and the dots
 // become the line whose light they are.
-#define OPEN 0.25  // so much of its way to either side
+#define OPEN 0.25  // so much of what it moves to either side, along the row of its dots
 #define LEAST 2.0  // pixels: dots lie that far apart in a steep line
 #define MOST 8.0
 #define STEPS 6
 
-groupshared float3 gsTile[16];
+groupshared float4 gsTile[16];
 
 [numthreads(8, 8, 1)]
 void drops_fall(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
@@ -124,7 +181,7 @@ void drops_fall(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint l
     if (lane < 16u)
     {
         int2 q = first + int2(lane & 3u, lane >> 2);
-        gsTile[lane] = all(q >= 0) && all(q < all_) ? tiles.Load(int3(q, 0)).xyz : (float3)0.0;
+        gsTile[lane] = all(q >= 0) && all(q < all_) ? tiles.Load(int3(q, 0)) : (float4)0.0;
     }
     GroupMemoryBarrierWithGroupSync();
     float much = 0.0;
@@ -134,17 +191,16 @@ void drops_fall(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint l
     if (!(much > 0.0) || any(id.xy >= whole))
         return;
     float2 at = (float2(id.xy) + 0.5) * ratio, tile = at / 8.0 - 0.5 - float2(first);
-    float3 way = 0.0;
+    float4 way = 0.0;
     [unroll] for (i = 0u; i < 16u; ++i)
     {
         float2 far = abs(tile - float2(i & 3u, i >> 2));
-        way += float3(gsTile[i].xy, 1.0) * (gsTile[i].z * max(2.0 - far.x, 0.0) * max(2.0 - far.y, 0.0));
+        way += float4(gsTile[i].xyw, 1.0) * (gsTile[i].z * max(2.0 - far.x, 0.0) * max(2.0 - far.y, 0.0));
     }
-    if (!(way.z > 0.0))
+    if (!(way.w > 0.0))
         return;
-    way.xy /= way.z;
-    float along = length(way.xy);
-    float2 stride = (along > 1e-3 ? way.xy / along : float2(0.0, 1.0)) * (clamp(along * OPEN, LEAST, MOST) / float(STEPS));
+    float angle = any(abs(way.xy) > 1e-6) ? 0.5 * atan2(way.y, way.x) : 1.57079633;
+    float2 stride = float2(cos(angle), sin(angle)) * (clamp(way.z / way.w * OPEN, LEAST, MOST) / float(STEPS));
     float4 sum = 0.0;
     float weights = 0.0;
     [unroll] for (int n = -STEPS; n <= STEPS; ++n)
