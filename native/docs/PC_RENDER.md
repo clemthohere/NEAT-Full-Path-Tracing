@@ -1006,10 +1006,19 @@ with the plain difference drops on a wet road at night were hard dark strokes, o
 drop hides of a spark a hundred times as light as the place was taken from the clean picture. The way is that of the drops in the 4 x 4 tiles around,
 and it is how they fall, not how they move on the screen: the engine draws a streak along the drop's way through the world, wherever the camera goes. For who stands still that
 is the same. From a car a near drop goes far more to the side, and each dot drawn out that way was one rung of a ladder of five to eight, or gave a bright streak a saw's
-edge. So what the camera did at the drop's depth is taken off its motion (`fell`, by the cameras of the two pictures). Tiles whose
-other pixels are not what they were before the drops, for something came over them, go on as described above. It costs a copy of the small picture and two passes, the second
-at once done where no drop is near, and 22 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone` what was before. TO BE SEEN: the rain scenes
-`r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
+edge. So what the camera did at the drop's depth is taken off its motion, by the cameras of the two pictures (`said`). That was not enough for the drops within a metre or two
+(version 17): the wind blows them to the camera or from it as well, which moves a drop on the screen the more, the farther from the middle it is, and as the last camera saw it
+a near drop was elsewhere. Backwards at 20 m/s a drop's strokes were up to 77 degrees off its streak, and 27 forwards. How far a drop came nearer its motion does not say. But
+the wind is the same for all, and what each has for itself is only how fast it falls: without that unknown each drop gives one equation for the wind, and those of all
+the picture's drops give it (`drops_wind`, two sums a tile, 240 x 135 tiles at the most), for the next picture, which it hardly changes to. With it a drop's way through the
+world is known to the last bit, and so is that of its streak. On the pictures of version 17 the streaks lie as one wind says to one degree at night, and the strokes of the ladders
+as this error does. What is drawn over the drops, a glow, came over the pixels around as well (`gsSince`) and stays in DLSS's picture, so no tile keeps its drops in
+that. A drop near a lamp was some 200 times as light as white, one drawn pixel in twenty of its streak: drawn out it was white to the very ends of its 50 pixels,
+with the steps of the pixels for an edge. `bounded` holds it to 1500 times how light the picture is (the title gives no exposure; that is 10 to 40 times white in
+streets at night, 80 and more by day), and it is drawn out in steps of half a pixel, for with 17 steps a lone dot was a string of beads. It costs a copy of the small
+picture and three passes, the last at once done where no drop is near, and 23 MB, both only while it rains. `set rain_vectors after` is that (as in play), `alone`
+what was before.
+TO BE SEEN: `docs/scenes/rain-drive.txt` and the rain scenes `r5` to `r8`; TO BE MEASURED: 0.2 to 0.3 ms expected in a storm.
 
 ### What rough things mirror
 
