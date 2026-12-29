@@ -59,6 +59,9 @@ float3 lookIn(uint number, int row, uint record, uint instance, float3 place, fl
     if (list == 0u || !(facing > 0.0)) return 0.0;
     #define ROOM(at) matReal(c + roomAt(number, at))
     bool block = number == 178u, one = number == 288u;
+    // (The lamp of that one first: it asks for much, and nothing else has to be kept meanwhile.)
+    float3 lamp = !one ? 1.0 : (row < 0 ? 0.0 : titleGlow(uint(row), record, instance, facing));
+    if (!any(lamp > 0.0)) return 0.0;
     // How large the box is: how many rooms side by side, floors, and rooms one behind the other. Either the corners say it all, or the constants do.
     ByteAddressBuffer vb = ResourceDescriptorHeap[NonUniformResourceIndex(gVb)];
     uint said_ = vb.Load(vertexAt(52u).x);
@@ -158,7 +161,7 @@ float3 lookIn(uint number, int row, uint record, uint instance, float3 place, fl
 
     // Its lamp, and what the glass keeps back.
     float3 kept = lerp(1.0, own, ROOM(300u)), strong = kept;
-    if (one) strong *= row < 0 ? 0.0 : titleGlow(uint(row), record, instance, facing);
+    if (one) strong *= lamp;
     else
     {
         strong *= tap(matWord(list + 48u), first, 0.0).rgb * ROOM(264u);
