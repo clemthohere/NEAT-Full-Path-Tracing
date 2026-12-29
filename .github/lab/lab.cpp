@@ -453,6 +453,9 @@ int main(int argc, char** argv)
         int i = int(floorf(x)), j = int(floorf(y)); float u = x - i, v = y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v; };
     auto leaning = [&](V p, V n, float deep_) { if (!(grain_ > 0)) return n; float wide = deep_ * 2 * tanx / W, sx = 0, sy = 0; for (float cell : {.06f, .2f}) { float a = grain_ * 1.5f / sqrtf(1 + wide * wide / (cell * cell)); sx += a * stones(p.x / cell, p.y / cell, 1); sy += a * stones(p.x / cell, p.y / cell, 2); } return norm(V{sx, sy, 1}); };
     const bool film_ = keys.count("film") != 0;
+    // "studs": small round caps on the road, as reflectors are, a foot wide or less and as steep as a roof at their rims, one on every metre and a half.
+    const float studs_ = keys.count("studs") ? float(atof(keys["studs"].c_str())) : 0.f;
+    auto stud = [&](V p, float& high) { V lean{0, 0, 0}; high = 0; if (!(studs_ > 0)) return lean; float x = p.x - 1.5f * roundf(p.x / 1.5f), y = p.y - 1.5f * roundf(p.y / 1.5f), q = (x * x + y * y) / (studs_ * studs_); if (q >= 1) return lean; high = .3f * studs_ * (1 - q); return V{.6f * x / studs_, .6f * y / studs_, 0}; };
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
         for (u32 y = 0; y < H; y++) for (u32 x = 0; x < W; x++)
@@ -463,6 +466,11 @@ int main(int argc, char** argv)
             face[i * 4] = face[i * 4 + 1] = face[i * 4 + 2] = face[i * 4 + 3] = 0;
             if (h.box < 0) continue;
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
+            if (h.box == 0 && studs_ > 0)
+            {
+                float high; V lean = stud(s.eye + d * h.t, high); h.n = leans[i] = lean.x != 0 || lean.y != 0 ? norm(V{0, 0, 1} + lean) : h.n;
+                if (high > 0) { h.t += high / d.z; deep[i] = h.t; }
+            }
             face[i * 4] = bits(h.t); face[i * 4 + 1] = packNormal(h.n); face[i * 4 + 2] = u32(s.boxes[h.box].rough * 127 + .5f); face[i * 4 + 3] = 0xffffff;
             // "film": the ground is dull and flat, and what mirrors lies on it, as water does.
             if (h.box == 0 && film_)
