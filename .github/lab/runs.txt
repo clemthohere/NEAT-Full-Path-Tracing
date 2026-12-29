@@ -1,4 +1,9 @@
-neon | name=back grain=.12 truth=0 flies=60 warm=60 frames=8 from=60,0,0
-neon | name=backfast grain=.12 truth=0 flies=40 warm=40 frames=8 from=120,0,0
-neon | name=fore grain=.12 truth=0 flies=60 warm=60 frames=8 from=-60,0,0
-neon | name=film film=1 grain=.12 truth=0 flies=40 warm=40 frames=8 from=80,0,0
+bath | name=base truth=300 limit=1900
+bath | name=logs picture=logs truth=300 limit=1900
+bath | name=raw picture=raw truth=300 limit=1900
+bath | name=noshown off=shown truth=300 limit=1900
+bath | name=norests off=rests truth=300 limit=1900
+bathday | name=base truth=300 limit=1900
+bathday | name=logs picture=logs truth=300 limit=1900
+room | name=base truth=300 limit=1900
+room | name=logs picture=logs truth=300 limit=1900
