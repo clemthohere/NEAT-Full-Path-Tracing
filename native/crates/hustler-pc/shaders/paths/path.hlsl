@@ -666,7 +666,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     uint what, level;
     float foot = (FIRST(b) && spread < 0.1 ? 0.0015 : 0.004) + (FIRST(b) ? spread : gFine < 0.1 ? gFine : 0.15) * h.t, size = cellSize(length(h.position), level);
     gAsks = GLOSSY;
-    float3 a = albedo(h, foot, what), came = through, even = 0.0, more = 1.0;
+    // (Its colour is read finer than the way is wide: at two metres that is 30 cm, four levels coarser than the reference reads, and a picture that has the colours of
+    // several things side by side is one mud there. Many ways to one place make up for the grain.)
+    float3 a = albedo(h, min(foot, 0.004 + 0.02 * h.t), what), came = through, even = 0.0, more = 1.0;
     bool shines_ = gAsks && gFinished, dimmed = false;
     gGloss.on = shines_ && FIRST(b) && !gCoarse && spread < 0.3;
     gAsks = false;

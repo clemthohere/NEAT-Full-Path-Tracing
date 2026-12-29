@@ -1722,6 +1722,18 @@ came from, and a cache of light by place.
   by the way it came, as above. (`even`, which has the pixels of a tile give together what the last frames found there, goes by what the rays found, so by the light without
   what was given back, and what came back grows and shrinks with that. Once it counted that in on one side alone, and took it away again: rooms by day had 0.7 to 0.85 of their
   light.)
+  **Rare light is believed.** What one ray may tell of what was cut from it was bounded too, at 2000 times how bright the picture is, and a small lamp far down a road is worth 15000
+  times that to the one ray in some thousand that finds it: the walls of a made-up avenue with a hundred such lamps had 0.81 and 0.88 of their light, all of it 0.90. The bound is 40000
+  now, and the sums are in coarser parts, up or down by chance. A place sees such a ray every thirtieth frame, and that made another thing show: where the last ten frames strayed far
+  from the long mean they were believed, so the mean jumped up with the ray and was gone ten frames later. One frame counts for no more than eight times the mean there now, and the last
+  frames have to be twenty times darker before it falls with them (2.5 times brighter, as before, for it to rise; lamps that go on or off are known by themselves, `changed`). In
+  the lab beside the exact light: the avenue 0.90 before, 1.01 now (its walls 0.98 and 0.99), a wet street under neon 0.92 and 0.96, a bath by day 1.07 and 1.07,
+  a night street 1.02 and 1.02; from frame to frame the light of one pixel strays 0.83 and 1.15 of itself on the avenue and 0.82 and 0.89 under neon (1.24 and 0.93 with the old memory),
+  before Ray Reconstruction. TO BE SEEN on the card: `p34`, `path_order 8192` of the measuring programs `switch18`.
+- **What bounced rays meet has its own colour** (`meet`): a ray for the light is as wide as 0.15 of its way, and the picture of what it met was read as coarsely as that, 30 cm at two
+  metres, four levels coarser than the reference. The pictures of many things are laid side by side in one, and that far down they run into each other. 0.02 of the way now. Rooms on
+  the card were short of red, 0.74 to 0.79 of it in a tub where blue was right, and the lab, whose things have no pictures, had nothing short, with a curtain or without. TO BE SEEN
+  on the card: `p34`, `path_order 512` of the measuring programs `switch18`.
 - **What a scene can leave out**, to compare (`PARTS` of `paths.rs`; `usual` puts it back, and so does the end of the scene): `path_signs`, `path_glossy`, `path_through`,
   `path_alike`, `path_cover`, `path_haze`, `path_fine`, `path_glitter`, `path_glints`, `path_tinted` and `path_wet` on or off, `path_shade` and `path_narrow` from 0 to 1 in sixteenths, `path_layers` on to see which
   layer is in which mirror.
