@@ -407,7 +407,7 @@ float3 plantLight(uint at) { return plantLight(at, max(unpackHalf4(world.Load2(O
 // How much of the light all around gets to a pixel between blades and leaves,
 // by the title's own measure and its own rule: a cone narrowed by a power of
 // how open the place is. "wide" is that openness.
-float opened(int2 id, float3 n, out float wide, out float3 way)
+float opened(int2 id, float3 n, float z, out float wide, out float3 way)
 {
     static const int2 beside[5] = { int2(0, 0), int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
     float sum = 0.0, total = 0.0;
@@ -415,9 +415,12 @@ float opened(int2 id, float3 n, out float wide, out float3 way)
     [unroll] for (uint i = 0; i < 5u; i++)
     {
         int2 q = clamp(id + beside[i], 0, int2(gFull) - 1);
-        uint v = world.Load(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u + 12u);
+        uint4 fg = world.Load4(OFF_FG + (uint(q.y) * gFull.x + uint(q.x)) * 16u);
+        uint v = fg.w;
+        float qz = asfloat(fg.x);
         float3 c = float3(v & 255u, (v >> 8) & 255u, (v >> 16) & 255u) / 127.5 - 1.0;
-        float w = i == 0u ? 1.0 : dot(c, n) > 0.0 ? 0.8 : 0.0;
+        float dw = i == 0u ? 1.0 : (qz > 0.0 ? exp(-abs(qz - z) / (0.015 + 0.01 * z)) : 0.0);
+        float w = i == 0u ? 1.0 : (dot(c, n) > 0.0 ? (z > 0.0 ? 0.5 * dw : 0.8) : 0.0);
         sum += length(c) * w; total += w; way += c * w;
     }
     wide = saturate(sum / total);
@@ -427,6 +430,7 @@ float opened(int2 id, float3 n, out float wide, out float3 way)
     float c = rule.y * (1.0 - pow(wide, rule.x));
     return 1.0 - c * c;
 }
+float opened(int2 id, float3 n, out float wide, out float3 way) { return opened(id, n, depthAt(id), wide, way); }
 // ---------------------------------------------------- metal and gloss that is met
 // What a way meets first shines as the title's own shading has it ("finished"): metal spreads no light, all else what its mirror
 // leaves of it, and the lamps and the sun stand in it as highlights. One thing about it is not true: it is taken for no smoother than
@@ -1360,7 +1364,7 @@ float hairNear(uint2 id, float z)
 }
 // All the light of a pixel put together: "lit" what came from around, "other" what comes from behind or stands in the
 // layer on top, the lamps' beside it, as the title's shading takes them.
-void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float shade, float top, bool sparked, float3 signs[2], float3 lamps[2])
+void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 other, float away, float3 lampLit, float3 lampSpots, float3 lampBack, float3 coatSpots, float shade, float top, bool sparked, float3 signs[2], float3 lamps[2], float crevice = 0.0)
 {
     uint through = 0xffffffffu;
     gSparks = 0u;
@@ -1381,11 +1385,13 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         // faces and throats mirror was gone by it, though the rays had met the
         // chin and the collar themselves. What lies deeper than FOLD_DEEP, a
         // nostril, an ear, hair under hair, keeps shade: rays start outside of it.
-        float left = s.person ? min(shade / FOLD_DEEP, 1.0) : lerp(1.0, shade, smoothstep(0.2, 0.55, m.rough));
+        float dull = max(smoothstep(0.2, 0.55, m.rough), 0.75 * crevice);
+        float left = s.person ? min(shade / FOLD_DEEP, 1.0) : lerp(1.0, shade, dull);
+        float over = 1.0;
         float3 third = 0.0; // the layer on top
         if (o.coat)
         {
-            float over = lerp(1.0, shade, smoothstep(0.2, 0.55, o.c.rough));
+            over = lerp(1.0, shade, max(smoothstep(0.2, 0.55, o.c.rough), 0.75 * crevice));
             // Velvet glances all around: the light there does for it, lamps' and all.
             third = o.velvet ? (light + lampLit) * over : (o.coatRay ? other : light * whole(o.c.rough, o.c.nv)) * over + bounded(coatSpots, 32.0 * top);
         }
@@ -1420,7 +1426,7 @@ void together(uint index, Place o, bool known, float3 lit, float3 gleam, float3 
         float as = power / (o.velvet ? 1.0 : whole(rough, nv));
         gleam *= as;
         // (As much of the signs' as "gleam" and "third" have of it.)
-        if (sparked) { float part = o.coat ? lerp(1.0, shade, smoothstep(0.2, 0.55, o.c.rough)) : left; gSparks = sparksOf(signs[0] * part + lamps[0], signs[1] * part + lamps[1], as); }
+        if (sparked) { float part = o.coat ? over : left; gSparks = sparksOf(signs[0] * part + lamps[0], signs[1] * part + lamps[1], as); }
         lit = light;
         InterlockedAdd(gsSum[2], uint(min(lum(light) / gLevel, 64.0) * 256.0));
         InterlockedAdd(gsSum[3], 1u);
