@@ -231,6 +231,19 @@ static int partAt(int part, V p) // ("p": from the middle of the head)
     if (headOf(p) < bodyOf(p) && p.z > -.112f) return p.z > -.06f && p.z < .0f && fabsf(p.x) > .02f && p.y < -.01f ? CHEEK : FACE;
     return p.z > -.205f ? THROAT : CHEST;
 }
+// Where sunlit skin glows on skin beside it that lies in shade: the upper lip under the nose, under the lower lip, the socket of the eye on the side of the sun, beside the nose there; and all of the
+// face below the eyes, which has the sum of it. (Bits, for a place may be in more than one.)
+enum { UNDER_NOSE = 1, UNDER_LIP = 2, EYE = 4, BESIDE_NOSE = 8, LOWER = 16, GLOWS_OF = 5 };
+static const char* const GLOW_NAMES[] = {"under nose", "under lip", "eye", "nose side", "lower face"};
+static int glowAt(int part, V p) // ("p": from the middle of the head)
+{
+    if (partAt(part, p) != FACE && partAt(part, p) != CHEEK) return 0; int of = p.z < -.006f && p.z > -.095f ? LOWER : 0;
+    if (fabsf(p.x) < .02f && p.z > -.046f && p.z < -.031f && p.y < -.07f && p.y > -.1f) of |= UNDER_NOSE;
+    if (fabsf(p.x) < .02f && p.z > -.083f && p.z < -.0665f && p.y < -.07f) of |= UNDER_LIP;
+    if (p.x > .012f && p.x < .05f && p.z > -.004f && p.z < .024f) of |= EYE;
+    if (p.x > .012f && p.x < .032f && p.z > -.03f && p.z < -.004f) of |= BESIDE_NOSE;
+    return of;
+}
 // Bumps by chance, smooth between places a unit apart: three numbers of -1 to 1.
 static V bumps(V p, u32 seed)
 {

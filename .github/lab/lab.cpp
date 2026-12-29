@@ -455,7 +455,7 @@ int main(int argc, char** argv)
     auto leaning = [&](V p, V n, float deep_) { if (!(grain_ > 0)) return n; float wide = deep_ * 2 * tanx / W, sx = 0, sy = 0; for (float cell : {.06f, .2f}) { float a = grain_ * 1.5f / sqrtf(1 + wide * wide / (cell * cell)); sx += a * stones(p.x / cell, p.y / cell, 1); sy += a * stones(p.x / cell, p.y / cell, 2); } return norm(V{sx, sy, 1}); };
     const bool film_ = keys.count("film") != 0;
     // Of somebody: which way the surface faces without its fine relief, what of them it is, how light its colour is there, and for hair the way it runs and its colour as "matter" keeps them.
-    vector<V> plain(N, V{0, 0, 0}), tint(N, V{1, 1, 1}); vector<u8> whose(N, 0); vector<u32> stuff(N, 0), dye(N, 0); const float pores = real_("pores"), relief = real_("relief"), narrow = real_("narrow");
+    vector<V> plain(N, V{0, 0, 0}), tint(N, V{1, 1, 1}); vector<u8> whose(N, 0), glows_(N, 0); vector<u32> stuff(N, 0), dye(N, 0); const float pores = real_("pores"), relief = real_("relief"), narrow = real_("narrow");
     auto rows = [&](std::function<void(u32)> of) { std::atomic<u32> next_{0}; vector<std::thread> crew; for (int k = 0; k < 4; k++) crew.emplace_back([&]() { for (u32 y; (y = next_++) < H;) of(y); }); for (auto& c : crew) c.join(); };
     auto look = [&]() {
         zaxis = fwd + right * (jx * 2 / W * tanx) + up * (jy * 2 / H * tany);
@@ -467,10 +467,10 @@ int main(int argc, char** argv)
             face[i * 4] = face[i * 4 + 1] = face[i * 4 + 2] = face[i * 4 + 3] = 0;
             if (h.box < 0) continue;
             if (h.box == 0 && grain_ > 0) h.n = leans[i] = leaning(s.eye + d * h.t, h.n, h.t);
-            const Box& its = s.boxes[h.box]; const V place_ = s.eye + d * h.t; plain[i] = h.n; whose[i] = 0; stuff[i] = dye[i] = 0; tint[i] = {1, 1, 1};
+            const Box& its = s.boxes[h.box]; const V place_ = s.eye + d * h.t; plain[i] = h.n; whose[i] = glows_[i] = 0; stuff[i] = dye[i] = 0; tint[i] = {1, 1, 1};
             if (its.shape)
             {
-                const V q = s.who.in(place_); whose[i] = u8(partAt(its.part, q)); if (dot(h.n, d) > 0) { h.n = norm(h.n - d * (1.02f * dot(h.n, d) / dot(d, d))); plain[i] = h.n; }
+                const V q = s.who.in(place_); whose[i] = u8(partAt(its.part, q)); glows_[i] = u8(glowAt(its.part, q)); if (dot(h.n, d) > 0) { h.n = norm(h.n - d * (1.02f * dot(h.n, d) / dot(d, d))); plain[i] = h.n; }
                 if (its.part == OF_HAIR)
                 {
                     V runs = h.runs.z > 0 ? h.runs * -1 : h.runs, c = its.colour * (tint[i] = V{1, 1, 1} * (.72f + .56f * float(its.shape->threads[h.piece - its.shape->tri.size() / 3].id & 255) / 255)); float ox, oy; oct(runs, ox, oy);
@@ -985,6 +985,13 @@ if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclos
         told("throat edge", [&](u32 i) { return part[i] == THROAT && near_[i] == 1; }); told("throat dark", [&](u32 i) { return part[i] == THROAT && near_[i] == 1 && openness[i] < .3f; }); told("throat between", [&](u32 i) { return part[i] == THROAT && near_[i] == 2; }); told("throat free", [&](u32 i) { return part[i] == THROAT && !near_[i]; }); told("skin edge", [&](u32 i) { return skin_(i) && near_[i] == 1; }); told("skin free", [&](u32 i) { return skin_(i) && !near_[i]; });
         told("folds edge", [&](u32 i) { return fold_[i] && near_[i] == 1; }); told("folds free", [&](u32 i) { return fold_[i] && !near_[i]; });
         { double o[3] = {0, 0, 0}; u32 n[3] = {0, 0, 0}; for (u32 i = 0; i < N; i++) if (part[i] == THROAT) { o[near_[i]] += openness[i]; n[near_[i]]++; } printf("open by the measure: throat edge %.3f, between hairs %.3f, throat free %.3f\n", o[1] / std::max(n[1], 1u), o[2] / std::max(n[2], 1u), o[0] / std::max(n[0], 1u)); }
+        // What of the glow of sunlit skin on skin in shade is there ("glowAt"): the light in red, green and blue, ours and the exact one; and hair in shade beside the sunlit cheek.
+        for (int k = 0; k <= GLOWS_OF; k++)
+        {
+            auto of = [&](u32 i) { if (what[i] < 0 || lum(sunny[i]) > 0) return false; if (k < GLOWS_OF) return (glows_[i] >> k & 1) != 0; if (!stuff[i]) return false; int x = i % W, y = i / W; for (int j = -4; j <= 4; j++) for (int l = -4; l <= 4; l++) { int q = x + l, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && skin_(r * W + q) && lum(sunny[r * W + q]) > 0) return true; } return false; };
+            V a = {0, 0, 0}, e = {0, 0, 0}; double var = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (of(i)) { a = a + sumLit[i]; e = e + real__[i]; var += std::max(sq[i] / frames - lum(sumLit[i]) * lum(sumLit[i]), 0.0); n++; } if (!n) continue; a = a * (1.f / n); e = e * (1.f / n);
+            printf("glow %-12s %5u px  ours (%.3f %.3f %.3f) exact (%.3f %.3f %.3f) warmth %.3f of %.3f, noise %.3f\n", k < GLOWS_OF ? GLOW_NAMES[k] : "hair beside", n, a.x, a.y, a.z, e.x, e.y, e.z, a.x / std::max(a.z, 1e-9f), e.x / std::max(e.z, 1e-9f), sqrt(var / n) / std::max(lum(e), 1e-9f));
+        }
         // Beside their outline: what is nobody within two pixels of hair.
         told("beside", [&](u32 i) { if (stuff[i] || whose[i]) return false; int x = i % W, y = i / W; for (int j = -2; j <= 2; j++) for (int k = -2; k <= 2; k++) { int q = x + k, r = y + j; if (q >= 0 && r >= 0 && q < int(W) && r < int(H) && stuff[r * W + q]) return true; } return false; });
         for (int k = 0; k < PARTS_OF; k++) { double a = 0; u32 n = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) { float c = .97f * (1 - powf(openness[i], 3)); a += powf(std::max(1 - c * c, .02f), .55f); n++; } if (n) { double o = 0; for (u32 i = 0; i < N; i++) if (what[i] >= 0 && part[i] == k) o += openness[i]; printf("%s%s %.2f open, leaves %.2f", k ? ", " : "narrow places: ", PART_NAMES[k], o / n, a / n); } } printf("\n");
