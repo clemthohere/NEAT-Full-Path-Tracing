@@ -65,8 +65,10 @@ function raysSvg(): string {
   // Corporate optical precision backdrop matching NEAT's hero banner:
   // coordinate grid + registration crosshairs + concentric calibration rings +
   // translucent render-pass planes + incident-to-refracted ray fan.
-  const cx = 1230
-  const cy = 248
+  // Positioned in the open space between the Home hero copy and the Play CTA
+  // so the focal intersection stays visible at 820, 1040 and 1600 wide.
+  const cx = 858
+  const cy = 192
 
   const gridLines: string[] = []
   for (let x = 80; x < W; x += 80) {
@@ -77,17 +79,17 @@ function raysSvg(): string {
   }
 
   const crosshairs = [
-    [720, 80], [1120, 80], [1440, 80],
-    [880, 240], [1440, 480], [720, 560],
+    [640, 80], [960, 80], [1280, 80],
+    [640, 320], [1120, 320], [800, 480],
   ].map(([x, y]) => `<path d="M${x - 5} ${y}h10M${x} ${y - 5}v10"/>`).join('')
 
   const fanTargets: [number, number, boolean][] = [
-    [520, 92, false],
-    [460, 178, false],
-    [420, 266, true],
-    [465, 362, false],
-    [540, 468, false],
-    [640, 580, false],
+    [280, 76, false],
+    [220, 148, false],
+    [180, 224, true],
+    [240, 312, false],
+    [320, 404, false],
+    [430, 496, false],
   ]
   const fanLines = fanTargets
     .map(([ex, ey, major]) =>
@@ -97,70 +99,70 @@ function raysSvg(): string {
   raysCache = `
     <svg class="scene-svg optics-hero" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
-        <radialGradient id="optics-glow" cx="${(cx / W).toFixed(3)}" cy="${(cy / H).toFixed(3)}" r="0.48">
+        <radialGradient id="optics-glow" cx="${(cx / W).toFixed(3)}" cy="${(cy / H).toFixed(3)}" r="0.44">
           <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.22"/>
           <stop offset="46%" stop-color="var(--accent)" stop-opacity="0.06"/>
           <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
         </radialGradient>
-        <radialGradient id="optics-grid-mask" cx="0.76" cy="0.28" r="0.58">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.9"/>
+        <radialGradient id="optics-grid-mask" cx="${(cx / W).toFixed(3)}" cy="${(cy / H).toFixed(3)}" r="0.54">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
           <stop offset="55%" stop-color="#ffffff" stop-opacity="0.32"/>
           <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
         </radialGradient>
         <mask id="grid-fade">
           <rect width="${W}" height="${H}" fill="url(#optics-grid-mask)"/>
         </mask>
-        <linearGradient id="optics-beam-in" x1="${W + 20}" y1="-10" x2="${cx}" y2="${cy}" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="var(--fg)" stop-opacity="0.7"/>
-          <stop offset="55%" stop-color="var(--fg)" stop-opacity="0.4"/>
+        <linearGradient id="optics-beam-in" x1="${W + 20}" y1="-60" x2="${cx}" y2="${cy}" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="var(--fg)" stop-opacity="0.72"/>
+          <stop offset="55%" stop-color="var(--fg)" stop-opacity="0.44"/>
           <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.95"/>
         </linearGradient>
-        <linearGradient id="optics-fan" x1="${cx}" y1="${cy}" x2="460" y2="300" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.52"/>
+        <linearGradient id="optics-fan" x1="${cx}" y1="${cy}" x2="220" y2="240" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.55"/>
           <stop offset="52%" stop-color="var(--accent)" stop-opacity="0.16"/>
           <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
         </linearGradient>
-        <linearGradient id="optics-cone" x1="${cx}" y1="${cy}" x2="480" y2="280" gradientUnits="userSpaceOnUse">
+        <linearGradient id="optics-cone" x1="${cx}" y1="${cy}" x2="240" y2="240" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.11"/>
           <stop offset="58%" stop-color="var(--accent)" stop-opacity="0.025"/>
           <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
         </linearGradient>
       </defs>
 
-      <rect width="${W}" height="${H}" fill="url(#optics-glow)"/>
+      <rect width="${W}" height="${H}" fill="url(#optics-glow)" class="optic-bloom"/>
 
       <g class="optic-layer" style="--depth:0.8" mask="url(#grid-fade)">
-        <g stroke="var(--fg)" stroke-opacity="0.055" stroke-width="1">${gridLines.join('')}</g>
+        <g stroke="var(--fg)" stroke-opacity="0.06" stroke-width="1">${gridLines.join('')}</g>
         <g stroke="var(--fg)" stroke-opacity="0.22" stroke-width="1">${crosshairs}</g>
       </g>
 
       <g class="optic-layer" style="--depth:1.6">
-        <polygon points="${cx},${cy} 440,68 580,590" fill="url(#optics-cone)"/>
-        <circle cx="${cx}" cy="${cy}" r="360" fill="none" stroke="var(--fg)" stroke-opacity="0.07" stroke-width="1" stroke-dasharray="4 9"/>
-        <circle cx="${cx}" cy="${cy}" r="260" fill="none" stroke="var(--fg)" stroke-opacity="0.085" stroke-width="1"/>
-        <circle cx="${cx}" cy="${cy}" r="172" fill="none" stroke="var(--accent)" stroke-opacity="0.26" stroke-width="1.3"/>
-        <circle cx="${cx}" cy="${cy}" r="94" fill="none" stroke="var(--accent)" stroke-opacity="0.18" stroke-width="1" stroke-dasharray="3 6"/>
-        <path d="M ${cx} ${cy - 172} A 172 172 0 0 1 ${cx + 172} ${cy}" fill="none" stroke="var(--accent)" stroke-opacity="0.72" stroke-width="2" stroke-linecap="round"/>
+        <polygon points="${cx},${cy} 200,56 360,510" fill="url(#optics-cone)"/>
+        <circle cx="${cx}" cy="${cy}" r="290" fill="none" stroke="var(--fg)" stroke-opacity="0.075" stroke-width="1" stroke-dasharray="4 9"/>
+        <circle cx="${cx}" cy="${cy}" r="210" fill="none" stroke="var(--fg)" stroke-opacity="0.09" stroke-width="1"/>
+        <circle cx="${cx}" cy="${cy}" r="138" fill="none" stroke="var(--accent)" stroke-opacity="0.28" stroke-width="1.3"/>
+        <circle cx="${cx}" cy="${cy}" r="74" fill="none" stroke="var(--accent)" stroke-opacity="0.20" stroke-width="1" stroke-dasharray="3 6"/>
+        <path d="M ${cx} ${cy - 138} A 138 138 0 0 1 ${cx + 138} ${cy}" fill="none" stroke="var(--accent)" stroke-opacity="0.78" stroke-width="2" stroke-linecap="round"/>
       </g>
 
       <g class="optic-layer" style="--depth:2.4"><g transform="translate(${cx} ${cy})">
-        <polygon points="-46,-132 96,-92 96,92 -46,132" fill="var(--fg)" fill-opacity="0.025" stroke="var(--fg)" stroke-opacity="0.16" stroke-width="1.1" transform="translate(36, 0)"/>
-        <polygon points="-64,-104 56,-68 56,68 -64,104" fill="var(--accent)" fill-opacity="0.03" stroke="var(--accent)" stroke-opacity="0.26" stroke-width="1.1" transform="translate(-14, 0)"/>
+        <polygon points="-36,-102 74,-70 74,70 -36,102" fill="var(--fg)" fill-opacity="0.03" stroke="var(--fg)" stroke-opacity="0.18" stroke-width="1.15" transform="translate(28, 0)"/>
+        <polygon points="-50,-80 44,-52 44,52 -50,80" fill="var(--accent)" fill-opacity="0.04" stroke="var(--accent)" stroke-opacity="0.32" stroke-width="1.15" transform="translate(-12, 0)"/>
       </g></g>
 
       <g class="optic-layer" style="--depth:3.2">
-        <line x1="${W + 20}" y1="-10" x2="${cx}" y2="${cy}" stroke="var(--fg)" stroke-opacity="0.09" stroke-width="12"/>
-        <line x1="${W + 20}" y1="-10" x2="${cx}" y2="${cy}" stroke="url(#optics-beam-in)" stroke-width="2.2"/>
-        <line x1="${W + 20}" y1="42" x2="${cx + 58}" y2="${cy - 18}" stroke="var(--fg)" stroke-opacity="0.14" stroke-width="1" stroke-dasharray="4 7"/>
+        <line x1="${W + 20}" y1="-60" x2="${cx}" y2="${cy}" stroke="var(--fg)" stroke-opacity="0.09" stroke-width="11"/>
+        <line x1="${W + 20}" y1="-60" x2="${cx}" y2="${cy}" stroke="url(#optics-beam-in)" stroke-width="2.2"/>
+        <line x1="${W + 20}" y1="-8" x2="${cx + 52}" y2="${cy - 18}" stroke="var(--fg)" stroke-opacity="0.15" stroke-width="1" stroke-dasharray="4 7"/>
         <g stroke="url(#optics-fan)">${fanLines}</g>
       </g>
 
       <g class="optic-layer" style="--depth:3.8">
-        <circle cx="${cx}" cy="${cy}" r="16" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.6"/>
-        <circle cx="${cx}" cy="${cy}" r="6" fill="var(--accent)" class="optic-focus-core"/>
-        <circle cx="${cx}" cy="${cy}" r="2.2" fill="var(--fg)"/>
-        <circle cx="${cx - 172}" cy="${cy + 4}" r="3.8" fill="var(--bg)" stroke="var(--accent)" stroke-opacity="0.75" stroke-width="1.3"/>
-        <circle cx="${cx + 150}" cy="${cy - 101}" r="3.8" fill="var(--bg)" stroke="var(--fg)" stroke-opacity="0.6" stroke-width="1.3"/>
+        <circle cx="${cx}" cy="${cy}" r="14" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.6"/>
+        <circle cx="${cx}" cy="${cy}" r="5.5" fill="var(--accent)" class="optic-focus-core"/>
+        <circle cx="${cx}" cy="${cy}" r="2" fill="var(--fg)"/>
+        <circle cx="${cx - 138}" cy="${cy + 6}" r="3.5" fill="var(--bg)" stroke="var(--accent)" stroke-opacity="0.8" stroke-width="1.3"/>
+        <circle cx="${cx + 128}" cy="${cy - 46}" r="3.5" fill="var(--bg)" stroke="var(--fg)" stroke-opacity="0.65" stroke-width="1.3"/>
       </g>
     </svg>`
   return raysCache
