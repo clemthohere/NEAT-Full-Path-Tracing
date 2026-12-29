@@ -1,5 +1,10 @@
 # NEAT changelog
 
+## 0.17.2
+
+- **Wet roads at night:** traffic lights and street lamps are mirrored brighter and with the grain of the wet stones, and no longer as a dim, smooth sheet. They
+  still have only about half to three quarters of their right brightness.
+
 ## 0.17.1
 
 - **Rain seen from a car:** drops close to the camera are single, clean streaks with soft ends, and no longer ladders of short strokes or lines with a saw edge.

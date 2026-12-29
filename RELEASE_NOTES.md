@@ -1,14 +1,14 @@
-# NEAT v0.17.1 · Version 17.1: clean rain streaks from a car
+# NEAT v0.17.2 · Version 17.2: brighter lamps in wet roads at night
 
-A small release on top of [version 17](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.0), whose notes say what else is new. If something goes wrong, [version 17](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.0) stays available.
+A small release on top of [version 17.1](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.1), whose notes say what else is new. If something goes wrong, [version 17.1](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.1) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
 ## What is better
 
-- **Rain seen from a car:** drops close to the camera are single, clean streaks with soft ends now, and no longer ladders of short strokes or lines with a saw edge.
+- **Wet roads at night:** traffic lights and street lamps are mirrored brighter and with the grain of the wet stones, and no longer as a dim, smooth sheet. They still have only about half to three quarters of their right brightness.
 
-Tested on our PC in short starts by night and by day, driving forwards and backwards.
+Tested on our PC in one short start.
 
 ## Install
 
@@ -24,7 +24,7 @@ Tested on our PC in short starts by night and by day, driving forwards and backw
 
 ## Known issues
 
-- Wet roads at night are too dark and too smooth with path tracing: the wide shine of headlights is mostly missing, and the streaks of lamps and signals are too weak.
+- Wet roads at night are too dark with path tracing: the wide shine of headlights is mostly missing, and the streaks of lamps and signals are too weak.
 - Wet ground at night can be too bright for a moment when the camera stops after moving fast.
 - While you drive through rain, a single drop right in front of the camera can still look like a small ladder. We have seen this once.
 - Skin looks too smooth from close by, hair in the shade is too dark, and bathrooms lack some red light.
@@ -33,6 +33,6 @@ Tested on our PC in short starts by night and by day, driving forwards and backw
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.1). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.2). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
 NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).

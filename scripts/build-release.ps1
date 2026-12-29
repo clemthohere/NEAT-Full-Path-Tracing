@@ -16,6 +16,12 @@ Packages existing builds. All must carry a build ID of the current commit, from 
 of this script.
 .PARAMETER AllowDirty
 Packages a checkout with uncommitted changes to tracked files (test builds only).
+.PARAMETER Part
+Builds only this program and packages nothing: the older layer, the native program or the launcher. So three
+computers can build a release at the same time (.github/workflows/build-release.yml); one of them, or a
+fourth, then has the results of all and packages them with -SkipBuild. Needs -BuildId, the same for all.
+.PARAMETER BuildId
+The build ID that a -Part build gets.
 .EXAMPLE
 .\scripts\build-release.ps1 -TargetDir F:\DevCaches\whiskey-fat
 #>
@@ -24,6 +30,9 @@ param(
     [string]$TargetDir = $env:CARGO_TARGET_DIR,
     [switch]$SkipBuild,
     [switch]$AllowDirty,
+    [ValidateSet('', 'Layer', 'Native', 'Launcher')]
+    [string]$Part = '',
+    [string]$BuildId = '',
     [switch]$Help
 )
 
@@ -157,7 +166,13 @@ if ($SkipBuild) {
     }
     $buildId = $ids[0]
 } else {
-    $buildId = $commit.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
+    if ($Part) {
+        if ($buildId -notmatch '^[0-9a-f]{12}-\d{14}$' -or -not $buildId.StartsWith($commit.Substring(0, 12))) {
+            throw "-Part needs the build ID of a build of this commit, not '$buildId'."
+        }
+    } else {
+        $buildId = $commit.Substring(0, 12) + '-' + (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
+    }
     $dxc = Find-Dxc
     & $dxc -help | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "DXC failed to start at '$dxc'." }
@@ -190,55 +205,62 @@ if ($SkipBuild) {
     $stripHome = "--remap-path-prefix=$HOME=build"
     $appFlags = @('-C','target-cpu=x86-64-v3',$stripHome) -join [char]31
 
-    # neat.exe: fat LTO and one codegen unit, as the published builds are.
-    Invoke-Build $repo @{
-        DXC = $dxc
-        RUSTFLAGS = $null
-        CARGO_ENCODED_RUSTFLAGS = $appFlags
-        CARGO_PROFILE_RELEASE_DEBUG = '0'
-        CARGO_TARGET_DIR = $TargetDir
-        CARGO_PROFILE_RELEASE_LTO = 'fat'
-        CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
-        WHISKEY_BUILD_ID = $buildId
-    } { cargo build --release --locked -p larp --target $targetTriple }
-
-    # The native program and what prepares it on the player's PC. (Its hand-written shaders are compiled here: no player needs a compiler.)
-    Invoke-Build $nativeDir @{
-        DXC = $dxc
-        RUSTFLAGS = $null
-        CARGO_ENCODED_RUSTFLAGS = $appFlags
-        CARGO_PROFILE_RELEASE_DEBUG = '0'
-        CARGO_TARGET_DIR = $nativeTargetDir
-        CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
-        HUSTLER_BUILD_ID = $buildId
-    } { cargo build --release --locked -p hustler-game -p pack-builder --target $targetTriple }
-    Invoke-Build $nativeDir @{ DXC = $dxc; LARP_SHADER_REPLACE = $null } {
-        & (Join-Path $nativeOutput 'pack-builder.exe') --compile-replacements
+    if (-not $Part -or $Part -eq 'Layer') {
+        # neat.exe: fat LTO and one codegen unit, as the published builds are.
+        Invoke-Build $repo @{
+            DXC = $dxc
+            RUSTFLAGS = $null
+            CARGO_ENCODED_RUSTFLAGS = $appFlags
+            CARGO_PROFILE_RELEASE_DEBUG = '0'
+            CARGO_TARGET_DIR = $TargetDir
+            CARGO_PROFILE_RELEASE_LTO = 'fat'
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+            WHISKEY_BUILD_ID = $buildId
+        } { cargo build --release --locked -p larp --target $targetTriple }
     }
 
-    # Only use this fork's origin. A local checkout without a feed stays offline.
-    $updateRepo = $env:WHISKEY_UPDATE_REPO
-    if (-not $updateRepo) { $updateRepo = $env:GITHUB_REPOSITORY }
-    if (-not $updateRepo -and ((& git -C $repo remote) -contains 'origin')) {
-        $origin = & git -C $repo remote get-url origin
-        if ($origin -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$') {
-            $updateRepo = $Matches[1]
+    if (-not $Part -or $Part -eq 'Native') {
+        # The native program and what prepares it on the player's PC. (Its hand-written shaders are compiled here: no player needs a compiler.)
+        Invoke-Build $nativeDir @{
+            DXC = $dxc
+            RUSTFLAGS = $null
+            CARGO_ENCODED_RUSTFLAGS = $appFlags
+            CARGO_PROFILE_RELEASE_DEBUG = '0'
+            CARGO_TARGET_DIR = $nativeTargetDir
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+            HUSTLER_BUILD_ID = $buildId
+        } { cargo build --release --locked -p hustler-game -p pack-builder --target $targetTriple }
+        Invoke-Build $nativeDir @{ DXC = $dxc; LARP_SHADER_REPLACE = $null } {
+            & (Join-Path $nativeOutput 'pack-builder.exe') --compile-replacements
         }
     }
-    if (-not $updateRepo) { $updateRepo = "clemthohere/NEAT-Xbox-compatibility-layer" }
-    Write-Host "NEAT release feed is $updateRepo"
 
-    # neat-launcher.exe: the web UI, then the Tauri program that embeds it.
-    Invoke-Build $launcherDir @{} { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
-    Invoke-Build $launcherDir @{} { & $pnpm[0] @pnpmArgs build }
-    Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
-        RUSTFLAGS = $null
-        CARGO_ENCODED_RUSTFLAGS = $stripHome
-        CARGO_PROFILE_RELEASE_DEBUG = '0'
-        CARGO_TARGET_DIR = $launcherTargetDir
-        WHISKEY_UPDATE_REPO = $updateRepo
-        WHISKEY_BUILD_ID = $buildId
-    } { cargo build --release --locked }
+    if (-not $Part -or $Part -eq 'Launcher') {
+        # Only use this fork's origin. A local checkout without a feed stays offline.
+        $updateRepo = $env:WHISKEY_UPDATE_REPO
+        if (-not $updateRepo) { $updateRepo = $env:GITHUB_REPOSITORY }
+        if (-not $updateRepo -and ((& git -C $repo remote) -contains 'origin')) {
+            $origin = & git -C $repo remote get-url origin
+            if ($origin -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?$') {
+                $updateRepo = $Matches[1]
+            }
+        }
+        if (-not $updateRepo) { $updateRepo = "clemthohere/NEAT-Xbox-compatibility-layer" }
+        Write-Host "NEAT release feed is $updateRepo"
+
+        # neat-launcher.exe: the web UI, then the Tauri program that embeds it.
+        Invoke-Build $launcherDir @{} { & $pnpm[0] @pnpmArgs install --frozen-lockfile }
+        Invoke-Build $launcherDir @{} { & $pnpm[0] @pnpmArgs build }
+        Invoke-Build (Join-Path $launcherDir 'src-tauri') @{
+            RUSTFLAGS = $null
+            CARGO_ENCODED_RUSTFLAGS = $stripHome
+            CARGO_PROFILE_RELEASE_DEBUG = '0'
+            CARGO_TARGET_DIR = $launcherTargetDir
+            WHISKEY_UPDATE_REPO = $updateRepo
+            WHISKEY_BUILD_ID = $buildId
+        } { cargo build --release --locked }
+    }
+    if ($Part) { return }
 }
 
 Assert-BuildId 'neat.exe' ([IO.File]::ReadAllBytes($exe)) $buildId
