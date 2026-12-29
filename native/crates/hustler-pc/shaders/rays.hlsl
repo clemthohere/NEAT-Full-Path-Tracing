@@ -270,13 +270,13 @@ void instances(uint3 id : SV_DispatchThreadID) {
     if (id.x < many) put(id.x, false);
 }
 
-// The most instances a second list may have (src/render/rays.rs, `MORE`: a street at night has some 5,900), as many places to
-// find them by as a group has room for (32 KiB), and one group for all.
-#define MORE 6144
-#define PLACES 7936
+// The most instances a second list may have (src/render/rays.rs, `MORE`), as many 16-bit places to find them by as a group has
+// room for (32 KiB: two per uint), and one group for all.
+#define MORE 10240
+#define PLACES 15360
 #define LANES 1024
-// By where they stand: an instance's number and one more (0: nobody). And a bit for each that the first list has.
-groupshared uint stand[PLACES], there[MORE / 32];
+// By where they stand: two 16-bit entries per uint, each an instance's number and one more (0: nobody). And a bit for each that the first list has.
+groupshared uint stand[PLACES / 2], there[MORE / 32];
 
 uint3 stands_at(ByteAddressBuffer list, uint a) { return uint3(list.Load(a + 12), list.Load(a + 28), list.Load(a + 44)); }
 uint first_place(uint3 p) { return ((p.x * 0x9e3779b1 ^ p.y * 0x85ebca77 ^ p.z * 0xc2b2ae3d) >> 16) * PLACES >> 16; }
@@ -285,16 +285,27 @@ uint first_place(uint3 p) { return ((p.x * 0x9e3779b1 ^ p.y * 0x85ebca77 ^ p.z *
 [numthreads(LANES, 1, 1)]
 void more(uint lane : SV_GroupIndex) {
     uint i, at;
-    for (i = lane; i < PLACES; i += LANES) stand[i] = 0;
-    if (lane < MORE / 32) there[lane] = 0;
+    for (i = lane; i < PLACES / 2; i += LANES) stand[i] = 0;
+    for (i = lane; i < MORE / 32; i += LANES) there[i] = 0;
     GroupMemoryBarrierWithGroupSync();
     uint count_ = min(many, MORE);
     for (i = lane; i < count_; i += LANES) {
         at = first_place(stands_at(from, descriptions + 64 * i));
         for (uint n = 0; n < PLACES; ++n) {
-            uint was;
-            InterlockedCompareExchange(stand[at], 0, i + 1, was);
-            if (was == 0) break;
+            uint word = at >> 1;
+            uint shift = (at & 1u) * 16u;
+            uint cur = stand[word];
+            bool placed = false;
+            while (((cur >> shift) & 0xffffu) == 0) {
+                uint prev;
+                InterlockedCompareExchange(stand[word], cur, cur | ((i + 1) << shift), prev);
+                if (prev == cur) {
+                    placed = true;
+                    break;
+                }
+                cur = prev;
+            }
+            if (placed) break;
             at = (at + 1) % PLACES;
         }
     }
@@ -303,7 +314,7 @@ void more(uint lane : SV_GroupIndex) {
         uint3 p = stands_at(known, known_at + 64 * i);
         at = first_place(p);
         for (uint n = 0; n < PLACES; ++n) {
-            uint e = stand[at];
+            uint e = (stand[at >> 1] >> ((at & 1u) * 16u)) & 0xffffu;
             if (e == 0) break;
             if (all(stands_at(from, descriptions + 64 * (e - 1)) == p)) InterlockedOr(there[(e - 1) / 32], 1u << ((e - 1) % 32));
             at = (at + 1) % PLACES;
@@ -313,6 +324,6 @@ void more(uint lane : SV_GroupIndex) {
     for (i = lane; i < many; i += LANES) {
         // (The record's number has 14 bits. Above it stands whose it is.)
         bool own = (from.Load(descriptions + 64 * i + 52) & 0xffc000) != 0;
-        put(i, own || i >= MORE || (there[i / 32] >> (i % 32) & 1) != 0);
+        put(i, own || i >= MORE || ((there[min(i, MORE - 1u) / 32u] >> (i % 32u)) & 1u) != 0);
     }
 }
