@@ -31,6 +31,17 @@ struct Job {
     of_file: bool,
 }
 
+/// Instances of another structure merged behind this one's own (`more` of `shaders/rays.hlsl`).
+#[derive(Clone, Copy)]
+struct Merge {
+    /// Unmodified engine instance list to read from.
+    source: Inputs,
+    /// 0: unfiltered copy (`cap == source.count`); non-zero: compact-copy only matching small props into `cap` slots.
+    mask_want: u32,
+    /// Slots reserved behind the target structure's own instances.
+    cap: u32,
+}
+
 /// The words one of our programs is given.
 #[derive(Clone, Copy)]
 struct Given {
@@ -238,7 +249,7 @@ impl Recorder {
             // (Those of instances that are built.)
             let mut tops = Vec::new();
             for job in jobs {
-                let more = completed.filter(|&(to, _)| to == job.to).map(|(_, more)| more);
+                let more = completed.iter().flatten().find(|&&(to, _)| to == job.to).map(|&(_, more)| more);
                 let done = self.prepare(&mut batch, job, more);
                 if done.is_ok() && job.of.kind == TOP {
                     tops.push(job.to);
@@ -290,27 +301,36 @@ impl Recorder {
         }
     }
 
-    /// Which of the structures gets the instances of another besides its own ([`paths::completed`]), if there is room for them.
-    fn completed(&self, jobs: &[Job]) -> Option<(u64, Inputs)> {
-        let [near, more] = paths::completed()?;
+    /// Which structures get instances of another besides their own ([`paths::completed`] and [`paths::sun_small_props`]), if there is room.
+    /// Both pairs read the unmodified engine source buffer from `jobs`, so there is no cyclic dependency even if `OF_SUN == OF_LAMPS`.
+    fn completed(&self, jobs: &[Job]) -> [Option<(u64, Merge)>; 2] {
+        const WHY_LAMPS: &str = "things the lamps' rays meet, for which the probes' structure has no room";
+        const WHY_SUN: &str = "small props of the probes' structure, for which the sun's shadow structure has no room";
+        const SUN_SMALL_PROPS_CAP: u32 = 1024;
+        let lamps = paths::completed().and_then(|[near, more]| self.merge_pair(jobs, near, more, 0, MORE, WHY_LAMPS));
+        let sun = paths::sun_small_props().and_then(|[sun, near]| self.merge_pair(jobs, sun, near, 0x04, SUN_SMALL_PROPS_CAP, WHY_SUN));
+        [lamps, sun]
+    }
+
+    fn merge_pair(&self, jobs: &[Job], target: u64, source: u64, mask_want: u32, max_cap: u32, why: &'static str) -> Option<(u64, Merge)> {
         let job = |to: u64| jobs.iter().find(|j| j.to == to && j.of.kind == TOP && j.of.count != 0);
-        let (first, second) = (job(near)?, job(more)?);
-        const WHY: &str = "things the lamps' rays meet, for which the probes' structure has no room";
+        let (first, second) = (job(target)?, job(source)?);
         let r = self.shared();
         // (The engine asked how big it gets, and was told more: `Rays::sizes_of`.)
         let some = second.of.at_most(MORE);
-        let (needs, room) = (r.rays.sizes(&first.of.and(some.count), &[])[0], r.rays.at(near).map_or(0, |(room, _)| room));
+        let want_cap = if mask_want == 0 { some.count } else { some.count.min(max_cap) };
+        let (needs, room) = (r.rays.sizes(&first.of.and(want_cap), &[])[0], r.rays.at(target).map_or(0, |(room, _)| room));
         if needs <= room {
-            if some.count < second.of.count {
-                r.example(WHY, 4, || format!("{} and {} instances take {needs} bytes of {room}", first.of.count, second.of.count));
-                r.why(WHY);
+            if mask_want == 0 && some.count < second.of.count {
+                r.example(why, 4, || format!("{} and {} instances take {needs} bytes of {room}", first.of.count, second.of.count));
+                r.why(why);
             }
             // (Of too many the last ones stay out, the same in every frame.)
-            return Some((near, some));
+            return Some((target, Merge { source: some, mask_want, cap: want_cap }));
         }
         let base = r.rays.sizes(&first.of, &[])[0];
         let fit = if room >= base {
-            let (mut lo, mut hi) = (0, some.count);
+            let (mut lo, mut hi) = (0, want_cap);
             while lo + 1 < hi {
                 let mid = lo + (hi - lo) / 2;
                 if r.rays.sizes(&first.of.and(mid), &[])[0] <= room {
@@ -323,12 +343,13 @@ impl Recorder {
         } else {
             0
         };
-        r.example(WHY, 4, || {
+        r.example(why, 4, || {
             format!("{} and {} instances take {needs} bytes of {room} (keeping {fit})", first.of.count, second.of.count)
         });
-        r.why(WHY);
-        // (Of too many the last ones stay out, the same in every frame.)
-        (fit > 0).then_some((near, second.of.at_most(fit)))
+        r.why(why);
+        // (When filtering with `mask_want != 0`, keep scanning `some` so all candidates up to `MORE` are checked and compacted into `fit` slots.)
+        let merged = if mask_want == 0 { second.of.at_most(fit) } else { some };
+        (fit > 0).then_some((target, Merge { source: merged, mask_want, cap: fit }))
     }
 
     /// Keeps all that rays can hit for files beside the frame's list, if it is wanted ([`listing::rays`]).
@@ -389,7 +410,7 @@ impl Recorder {
 
     /// Adds a job to those that can run beside each other. What is in the way of it runs first. (`more`: the instances of another structure, which come
     /// into this one behind its own.)
-    unsafe fn prepare(&mut self, batch: &mut Batch, job: &Job, more: Option<Inputs>) -> Result<(), String> {
+    unsafe fn prepare(&mut self, batch: &mut Batch, job: &Job, more: Option<Merge>) -> Result<(), String> {
         let r = self.shared();
         let all = &r.rays;
         let top = job.of.kind == TOP;
@@ -405,8 +426,10 @@ impl Recorder {
             });
             WHY
         })?;
-        let more = more.map(|m| (self.on_card(m.at, 64 * u64::from(m.count)), m.count)).filter(|m| m.0 != 0);
-        let of = job.of.and(more.map_or(0, |m| m.1));
+        let more = more
+            .map(|m| (self.on_card(m.source.at, 64 * u64::from(m.source.count)), m.source.count, m.mask_want, m.cap))
+            .filter(|m| m.0 != 0 && m.3 != 0);
+        let of = job.of.and(more.map_or(0, |m| m.3));
         let sum = job.of.sum(&geometries);
         // (One of instances never is: as many as it was built with would have to be there, and nobody looks at that.)
         if top && job.again {
@@ -550,13 +573,13 @@ impl Recorder {
             let bytes = if records != 0 { bytes.min(r.space.room(r.space.title_address(address))) as u32 } else { 0 };
             let leaves = all.micromaps().map_or(0, |m| m.list().1);
             let of_leaves = [leaves, records_at, records_at + bytes];
-            let words = Given::new(&[&[job.of.count, at, place, low, high, entries], &of_leaves, &[0, 0]]);
+            let words = Given::new(&[&[job.of.count, at, place, low, high, entries], &of_leaves, &[0, 0, 0, 0]]);
             let beside = self.bench(descriptions);
             build.instances = beside;
             let run = Run { step: Step::Instances, words, from: [from, table], to: all.pool(), beside, records, known: 0, groups: job.of.count.div_ceil(THREADS) };
-            if let Some((second, count)) = more {
+            if let Some((second, count, mask_want, cap)) = more {
                 let ((known, known_at), (from, at)) = ((from, at), split(second));
-                let words = Given::new(&[&[count, at, place, low, high, entries], &of_leaves, &[job.of.count, known_at]]);
+                let words = Given::new(&[&[count, at, place, low, high, entries], &of_leaves, &[job.of.count, known_at, mask_want, cap]]);
                 batch.unpacking.push(Run { step: Step::More, words, from: [from, table], known, groups: 1, ..run });
             }
             batch.unpacking.push(run);

@@ -653,8 +653,9 @@ pub(crate) enum Role {
     /// Of the materials: what they are made of, and what is said of things in series.
     Materials,
     Series,
-    /// The sun's shadows: any of the traces, and the first and the last of the passes over the picture.
+    /// The sun's shadows: any of the traces (tiled, or untiled whose near structure lies one entry earlier), and the first and the last of the passes over the picture.
     SunRays,
+    SunRaysUntiled,
     SunFirst,
     SunLast,
     /// The lamps' shadows: has the view when the sun has none.
@@ -706,18 +707,19 @@ impl Role {
             0xa53a_7977_fe76_2268 => Lights,
             0x3273_8648_a576_fea0 => Materials,
             0x008f_3e09_ac72_b1e0 => Series,
-            // `CS_RTDistantShadowTrace32_Tiled`, then `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates, by tiles or not.
+            // `CS_RTDistantShadowTrace32_Tiled`, then `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates, tiled (near TLAS at table 1 entry 3 / +0x60).
             0xa1b2_0bc4_7e3c_9597
             | 0xfb51_5ca9_5d69_4c18
             | 0x1250_dc06_56b3_c091
             | 0xffd9_788b_a9fe_c033
             | 0x693d_1d78_7d4a_22eb
-            | 0x7ec1_22fc_9eed_f367
-            | 0xe9c3_9e7e_fe3c_508d
+            | 0x7ec1_22fc_9eed_f367 => SunRays,
+            // Untiled `RTShadowTrace32HQ` and `RTShadowTrace32TemporalHQ` with their rates (near TLAS at table 1 entry 2 / +0x40).
+            0xe9c3_9e7e_fe3c_508d
             | 0x43ce_3255_529b_200a
             | 0xc2d3_fdef_fa83_9418
             | 0x9ad3_5778_22ed_8af2
-            | 0xd50c_03da_6d93_5d87 => SunRays,
+            | 0xd50c_03da_6d93_5d87 => SunRaysUntiled,
             0x191e_caed_66ee_a3b1 => SunFirst,
             // (The last of its eighteen kinds of tiles. Each writes tiles of its own: ours would be lost in those of a kind behind it.)
             0xabd7_a221_0689_8c66 => SunLast,
@@ -806,6 +808,8 @@ pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
 /// The one its rays to the lamps go through (0: nobody said), and the frame it was built in last. It has what is drawn within some 35 m of the
 /// camera, down to skirting boards and thresholds that the probes' near one lacks, its walls stop light from both sides, and panes are not in it.
 pub(super) static OF_LAMPS: AtomicU64 = AtomicU64::new(0);
+/// The near structure the engine's sun shadow rays go through (0: nobody said).
+pub(super) static OF_SUN: AtomicU64 = AtomicU64::new(0);
 /// The near structure and that one, if one call built both last, and the frame of it.
 static TOGETHER: Mutex<([u64; 2], u64)> = Mutex::new(([0; 2], 0));
 
@@ -858,6 +862,15 @@ pub(super) fn completed() -> Option<[u64; 2]> {
     let more = OF_LAMPS.load(Relaxed);
     static ON: OnceLock<bool> = OnceLock::new();
     (is_on(&ON, "LARP_PATH_MORE") && running() && near != 0 && more != 0 && near != more).then_some([near, more])
+}
+
+/// The sun's near shadow structure and the probes' near structure, whose small props (`0x04`) are compacted into it so thin posts and sidewalk
+/// fixtures cast crisp direct sun shadows (`more` of `shaders/rays.hlsl`).
+pub(super) fn sun_small_props() -> Option<[u64; 2]> {
+    let [far, near] = *SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+    let sun = OF_SUN.load(Relaxed);
+    static ON: OnceLock<bool> = OnceLock::new();
+    (is_on(&ON, "LARP_SUN_SMALL_PROPS") && sun != 0 && near != 0 && sun != near && sun != far).then_some([sun, near])
 }
 
 /// The structure of the rays to the lamps, if it was built along with the near one of this frame: when the engine has no use for it, it stays as it
@@ -1083,5 +1096,200 @@ mod tests {
         assert_eq!(reference_words(tried)[1], 1 | (ORDER_NO_SPARKS | 1) << ORDER_FROM);
         assert!(include_str!("../../shaders/paths/trace.hlsl").contains(&format!("#define TRIES(n) (((samples >> {ORDER_FROM}) & (n)) != 0u)")));
         assert!(text.contains("ways = clamp(samples & 255u, 1u, 4u)"));
+    }
+
+    #[test]
+    fn sun_shadow_roles_and_small_props_pair() {
+        for tiled in [
+            0xa1b2_0bc4_7e3c_9597,
+            0xfb51_5ca9_5d69_4c18,
+            0x1250_dc06_56b3_c091,
+            0xffd9_788b_a9fe_c033,
+            0x693d_1d78_7d4a_22eb,
+            0x7ec1_22fc_9eed_f367,
+        ] {
+            assert_eq!(Role::of(tiled), Some(Role::SunRays));
+            assert!(!Role::SunRays.skipped());
+        }
+        for untiled in [
+            0xe9c3_9e7e_fe3c_508d,
+            0x43ce_3255_529b_200a,
+            0xc2d3_fdef_fa83_9418,
+            0x9ad3_5778_22ed_8af2,
+            0xd50c_03da_6d93_5d87,
+        ] {
+            assert_eq!(Role::of(untiled), Some(Role::SunRaysUntiled));
+            assert!(!Role::SunRaysUntiled.skipped());
+        }
+        let saved_scenes = *SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+        let saved_sun = OF_SUN.load(Relaxed);
+        *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, 0x2000];
+        OF_SUN.store(0, Relaxed);
+        assert_eq!(sun_small_props(), None);
+        OF_SUN.store(0x1000, Relaxed);
+        assert_eq!(sun_small_props(), None);
+        OF_SUN.store(0x2000, Relaxed);
+        assert_eq!(sun_small_props(), None);
+        OF_SUN.store(0x3000, Relaxed);
+        assert_eq!(sun_small_props(), Some([0x3000, 0x2000]));
+        *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, 0];
+        assert_eq!(sun_small_props(), None);
+        *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = saved_scenes;
+        OF_SUN.store(saved_sun, Relaxed);
+    }
+
+    #[test]
+    fn rays_more_dxil_compacts_0x04_small_props_on_warp() {
+        use crate::render::testgpu::{Gpu, committed};
+        let Some(gpu) = Gpu::get() else { return };
+        let code: &[u8] = include_bytes!("../../shaders/rays_more.dxil");
+        // Verify DXBC container and non-zero DXIL signature.
+        assert_eq!(&code[..4], b"DXBC");
+        assert!(code[4..20].iter().any(|&b| b != 0), "rays_more.dxil must be signed");
+
+        let device = &gpu.device;
+        // SAFETY: plain D3D12 creations from embedded signed DXIL.
+        let (signature, pso) = unsafe {
+            let sig: ID3D12RootSignature = device.CreateRootSignature(0, code).expect("rays_more root signature");
+            let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::ManuallyDrop::new(Some(sig.clone())),
+                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                ..Default::default()
+            };
+            let pso: ID3D12PipelineState = device.CreateComputePipelineState(&desc).expect("rays_more PSO");
+            std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
+            (sig, pso)
+        };
+
+        const LOW: u32 = 0x1000_0000;
+        const ENTRIES: u32 = 64;
+        const NOBODY: u32 = 0xffff_ffff;
+        const BEFORE: u32 = 2;
+        const CANARY: u32 = 0xdead_beef;
+        let blas_a = u64::from(LOW) + 256;
+        let blas_b = u64::from(LOW) + 512;
+        let blas_unbuilt = u64::from(LOW) + 768;
+
+        let make_inst = |x: f32, id: u32, mask: u8, word13: u32, blas: u64| -> [u32; 16] {
+            let mut w = [0u32; 16];
+            w[0] = 1.0f32.to_bits();
+            w[3] = x.to_bits();
+            w[5] = 1.0f32.to_bits();
+            w[10] = 1.0f32.to_bits();
+            w[12] = id | (u32::from(mask) << 24);
+            w[13] = word13;
+            w[14] = blas as u32;
+            w[15] = (blas >> 32) as u32;
+            w
+        };
+        let as_bytes = |words: &[u32]| -> &[u8] {
+            // SAFETY: plain u32 slice reinterpreted as little-endian bytes.
+            unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 4) }
+        };
+
+        let known_words: Vec<u32> = [make_inst(0.0, 1, 0x40, 0, blas_a), make_inst(100.0, 99, 0x40, 0, blas_a)].into_iter().flatten().collect();
+        let from_list = [
+            make_inst(0.0, 11, 0x04, 0, blas_b),       // 0: duplicate translation -> deduplicated
+            make_inst(2.0, 2, 0x04, 0, blas_a),        // 1: new 0x04 prop -> kept
+            make_inst(4.0, 3, 0x01, 0, blas_a),        // 2: 0x01 hair shell -> excluded
+            make_inst(6.0, 4, 0x08, 0, blas_a),        // 3: 0x08 blocker -> excluded
+            make_inst(8.0, 5, 0x10, 0, blas_a),        // 4: 0x10 water -> excluded
+            make_inst(10.0, 6, 0x40, 0, blas_a),       // 5: 0x40 solid proxy -> excluded
+            make_inst(10.5, 9, 0x05, 0, blas_b),       // 6: 0x04|0x01 mixed mask -> excluded
+            make_inst(12.0, 7, 0x04, 1 << 14, blas_a), // 7: 0x04 lamp-owned -> excluded
+            make_inst(12.5, 10, 0x04, 0, 0),           // 8: 0x04 null BLAS -> excluded
+            make_inst(13.0, 12, 0x04, 0, blas_unbuilt), // 9: 0x04 unbuilt BLAS -> excluded
+            make_inst(14.0, 8, 0x06, 0, blas_b),       // 10: new 0x06 prop -> kept
+        ];
+        let many = from_list.len() as u32;
+        let from_words: Vec<u32> = from_list.into_iter().flatten().collect();
+
+        let mut places = vec![NOBODY; ENTRIES as usize];
+        places[1] = 0x100;
+        places[2] = 0x200;
+
+        let from_buf = committed(device, D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_FLAG_NONE);
+        let known_buf = committed(device, D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_FLAG_NONE);
+        let others_buf = committed(device, D3D12_HEAP_TYPE_DEFAULT, 4096, D3D12_RESOURCE_FLAG_NONE);
+        let dummy_srv = committed(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+        let to_buf = own_buffer(device, 4096).expect("to buffer");
+        let beside_buf = own_buffer(device, 4096).expect("beside buffer");
+        let seen_buf = own_buffer(device, 256).expect("seen buffer");
+
+        gpu.write_buffer(&from_buf, 0, as_bytes(&from_words));
+        gpu.write_buffer(&known_buf, 0, as_bytes(&known_words));
+        gpu.write_buffer(&others_buf, 0, as_bytes(&places));
+
+        let dispatch = |mask_want: u32, cap: u32| -> (Vec<[u32; 16]>, Vec<u32>) {
+            let fill_beside = vec![CANARY; 32 * 16];
+            let fill_to = vec![CANARY; 64];
+            gpu.write_buffer(&beside_buf, 0, as_bytes(&fill_beside));
+            gpu.write_buffer(&to_buf, 0, as_bytes(&fill_to));
+            let words = [many, 0, 0, LOW, 0, ENTRIES, 0, 0, 0, BEFORE, 0, mask_want, cap];
+            // SAFETY: valid committed buffers and compiled compute PSO.
+            gpu.run(|l| unsafe {
+                l.SetComputeRootSignature(&signature);
+                l.SetPipelineState(&pso);
+                l.SetComputeRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+                l.SetComputeRootShaderResourceView(1, from_buf.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(2, others_buf.GetGPUVirtualAddress());
+                l.SetComputeRootUnorderedAccessView(3, to_buf.GetGPUVirtualAddress());
+                l.SetComputeRootUnorderedAccessView(4, beside_buf.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(5, dummy_srv.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(6, dummy_srv.GetGPUVirtualAddress());
+                l.SetComputeRootUnorderedAccessView(7, seen_buf.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(8, known_buf.GetGPUVirtualAddress());
+                l.Dispatch(1, 1, 1);
+            });
+            let beside_raw = gpu.read_buffer(&beside_buf, 0, 32 * 64);
+            let beside: Vec<[u32; 16]> = beside_raw
+                .chunks_exact(64)
+                .map(|c| std::array::from_fn(|i| u32::from_le_bytes(c[4 * i..4 * i + 4].try_into().unwrap())))
+                .collect();
+            let to_raw = gpu.read_buffer(&to_buf, 0, 64 * 4);
+            let answers: Vec<u32> = to_raw.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+            (beside, answers)
+        };
+
+        // 1. Filtered compaction mode (mask_want = 0x04, cap = 6): exactly 2 surviving props compacted into slots 0..2, tail 2..6 zeroed.
+        let (beside, answers) = dispatch(0x04, 6);
+        assert_eq!(beside[0][0], CANARY, "slots before `before` must not be modified");
+        assert_eq!(beside[1][0], CANARY, "slots before `before` must not be modified");
+        let mut kept: Vec<(u32, u8, u64, u32)> = (0..2)
+            .map(|s| {
+                let d = beside[BEFORE as usize + s];
+                (d[12] & 0xff_ffff, (d[12] >> 24) as u8, u64::from(d[14]) | u64::from(d[15]) << 32, answers[BEFORE as usize + s])
+            })
+            .collect();
+        kept.sort_by_key(|k| k.0);
+        assert_eq!(kept, vec![(2, 0x04, blas_a, 0x100), (8, 0x06, blas_b, 0x200)]);
+        for s in 2..6 {
+            assert_eq!(beside[BEFORE as usize + s], [0u32; 16], "tail slot {s} must be zeroed");
+            assert_eq!(answers[BEFORE as usize + s], NOBODY, "tail answer {s} must be NOBODY");
+        }
+        assert_eq!(beside[BEFORE as usize + 6][0], CANARY, "must never write past before + cap");
+        assert_eq!(answers[BEFORE as usize + 6], CANARY, "must never write answer past before + cap");
+
+        // 2. Cap enforcement (mask_want = 0x04, cap = 1): writes 1 surviving prop and never overflows into slot 1.
+        let (beside_cap1, answers_cap1) = dispatch(0x04, 1);
+        let d0 = beside_cap1[BEFORE as usize];
+        let id0 = d0[12] & 0xff_ffff;
+        assert!(id0 == 2 || id0 == 8, "unexpected surviving id {id0}");
+        assert_eq!(beside_cap1[BEFORE as usize + 1][0], CANARY, "cap = 1 overflowed into slot 1");
+        assert_eq!(answers_cap1[BEFORE as usize + 1], CANARY, "cap = 1 overflowed answer slot 1");
+
+        // 3. Unfiltered mode (mask_want = 0): preserves 100% identical existing OF_LAMPS -> SCENES[1] behavior.
+        let (beside_all, _) = dispatch(0, 0);
+        let blas_of = |i: usize| u64::from(beside_all[BEFORE as usize + i][14]) | u64::from(beside_all[BEFORE as usize + i][15]) << 32;
+        assert_eq!(blas_of(0), 0, "duplicate translation must be nulled");
+        assert_eq!(blas_of(1), blas_a);
+        assert_eq!(blas_of(2), blas_a, "mask 0x01 kept when mask_want == 0");
+        assert_eq!(blas_of(5), blas_a, "mask 0x40 kept when mask_want == 0");
+        assert_eq!(blas_of(7), 0, "lamp-owned instance must be nulled");
+        assert_eq!(blas_of(8), 0, "null BLAS stays null");
+        assert_eq!(blas_of(9), 0, "unbuilt BLAS must be nulled");
+        assert_eq!(blas_of(10), blas_b);
+
+        assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
     }
 }
