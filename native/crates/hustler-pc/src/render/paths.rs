@@ -76,12 +76,12 @@ impl Size {
         let mist = 256 + columns * z as u64 * 36 + columns * 64 + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4;
         // What the engine is to keep at hand for our mirrors: twice 4 bytes for each of its 8192 things.
         let wanted = 8192 * 8;
-        // (And at the end 4 bytes a pixel: the light that stood in its mirror last; 192 for each tile: what glows that its ways go by, and its light there in this frame and the last; 16 a pixel: what its mirror found, 4 which way it faces;
+        // (And at the end 4 bytes a pixel: the light that stood in its mirror last; 192 for each tile: what glows that its ways go by, and its light there in this frame and the last; 16 a pixel: what its mirror found, 4 which way it faces (`OFF_PLANE`);
         // what lets light through. Behind it, for the log, how what glows and how our light and the reference's compare.)
-        let own = n * 4 + (n / 64 + 1024) * 192 + n * 20 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128 + 8192;
-        let sharp = dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + own;
+        let plane = dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + n * 4 + (n / 64 + 1024) * 192 + n * 16;
+        let sharp = plane + n * 4 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128 + 8192;
         let sparks = sharp + SHARP * 4 + n * ASKS + POOL;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, sharp, sparks, end: sparks + n * 8 + (n / 64 + 1024) * REST }
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, plane, sharp, sparks, end: sparks + n * 8 + (n / 64 + 1024) * REST }
     }
 }
 
@@ -106,6 +106,8 @@ pub(crate) struct Areas {
     pub(crate) shown: u64,
     /// The colour of people's hair, and the second layer of what is wet, 4 bytes.
     pub(crate) dye: u64,
+    /// Which way each pixel's geometric plane faces and how rough it is, 4 bytes (`OFF_PLANE`).
+    pub(super) plane: u64,
     /// The last picture as large as it was shown, for mirrors, 4 bytes ([`SHARP`] pixels).
     pub(crate) sharp: u64,
     /// The grain of ground that goes back into the finished picture, 8 bytes ([`super::sparks`]): 17 MB in the usual size.
@@ -978,8 +980,9 @@ mod tests {
             let mist = dye + n * 4 + 16 + 512 * (4 + 128) + n * 4;
             let columns = if size == Size::Usual { 160 * 90 } else { 240 * 108 };
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
-            let sharp = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16 + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128 + 8192;
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.sharp, a.end], [glass, rise, water, shown, dye, sharp, sharp + 4 * 8_388_608 + n * 28 + 65_536 + (n / 64 + 1024) * 64]);
+            let plane = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16;
+            let sharp = plane + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128 + 8192;
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.plane, a.sharp, a.end], [glass, rise, water, shown, dye, plane, sharp, sharp + 4 * 8_388_608 + n * 28 + 65_536 + (n / 64 + 1024) * 64]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }
