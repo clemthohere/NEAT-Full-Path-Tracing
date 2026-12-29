@@ -1,0 +1,166 @@
+#define MAGIC 0x50543237u
+#define PIXELS 2097152u
+#define OFF_CAM 128u
+#define OFF_CNT 384u
+#define OFF_MASK 512u
+#define OFF_SKY 1024u
+#define OFF_LAMP 16384u
+#define LAMP_SIZE 96u
+#define OFF_OLD 40960u
+#define OFF_BEAM 49152u
+#define OFF_LIST_OF 48896u
+#define OFF_LISTS 57344u
+#define OFF_FG 65536u
+#define OFF_LIGHT (OFF_FG + PIXELS * 16u)
+#define OFF_GLOW (OFF_LIGHT + PIXELS * 8u)
+#define OFF_THRU (OFF_GLOW + PIXELS * 8u)
+#define OFF_SUN (OFF_THRU + PIXELS * 4u)
+#define OFF_GONE (OFF_SUN + PIXELS * 4u)
+#define OFF_CLOUD (OFF_GONE + 4096u)
+#define CLOUD_N 256u
+#define OFF_FINE (OFF_CLOUD + 524288u)
+#define FINE_N 256u
+#define SAME_LAMP 6.0
+#define OFF_CLIP (OFF_FINE + FINE_N * FINE_N * 8u)
+#define OFF_FOG (OFF_CLIP + 65536u)
+#define FOG_X 64u
+#define FOG_Y 36u
+#define FOG_Z 24u
+#define FOG_CELLS (FOG_X * FOG_Y * FOG_Z)
+#define FOG_NEAR 0.7
+#define FOG_FAR 140.0
+#define OFF_GRID (OFF_FOG + 64u + FOG_CELLS * 16u)
+#define GRID_M 4.0
+#define OFF_SLOT (OFF_GRID + 884736u)
+#define OFF_PATHS (OFF_SLOT + 1088u)
+#define OFF_ENDS (OFF_PATHS + PIXELS * 32u)
+#define OFF_HELD (OFF_ENDS + PIXELS * 8u)
+#define OFF_CACHE (OFF_HELD + PIXELS * 16u)
+#define CELLS 524288u
+#define OFF_KEY (OFF_CACHE + 256u)
+#define OFF_ASKED (OFF_KEY + CELLS * 4u)
+#define OFF_PLACE (OFF_ASKED + CELLS * 4u)
+#define OFF_LIT (OFF_PLACE + CELLS * 16u)
+#define OFF_TODO (OFF_LIT + CELLS * 32u)
+#define TODO_MAX 131072u
+#define OFF_RAYS (OFF_TODO + TODO_MAX * 4u)
+#define RAYS (PIXELS * 2u)
+#define OFF_STUFF (OFF_RAYS + 64u + RAYS * 16u)
+#define STUFF_VELVET 0x400000u
+#define STUFF_CLOTH 0x10000u
+#define STUFF_PLANT 0xffffu
+#define STUFF_HAIR 0x4000000u
+#define HINTS 16384u
+#define OFF_HINT (OFF_STUFF + PIXELS * 4u)
+#define OFF_HINT_WAY (OFF_HINT + HINTS * 16u)
+#define HINT_BYTES 1024u
+#define OFF_HINT_NEW (OFF_HINT_WAY + HINTS * HINT_BYTES)
+#define OFF_HINTED (OFF_HINT_NEW + HINTS * HINT_BYTES)
+#define OFF_HINT_CUT (OFF_HINTED + PIXELS * 4u)
+#define CUT_BYTES 84u
+#define SEEN_N 16u
+#define OFF_SEEN (OFF_HINT_CUT + HINTS * CUT_BYTES)
+#define OFF_EVEN (OFF_SEEN + 256u + PIXELS / 4u * SEEN_N + 16384u * SEEN_N)
+#define OFF_READY (OFF_EVEN + PIXELS / 4u * 3u + 49152u)
+#define OFF_GRID_OF (OFF_READY + 17424u)
+#define OFF_PURE (OFF_READY + 17456u)
+#define OFF_SHORE (OFF_READY + 17664u)
+#define SHORE_N 128
+#define OFF_SHORE_WIDE (OFF_SHORE + 131072u)
+#define SHORE_WIDE 16.0
+#define OFF_GLASS (OFF_SHORE + 133120u)
+#define OFF_FIT (OFF_GLASS + 256u + PIXELS * 20u)
+#define OFF_NAME (OFF_FIT + PIXELS / 8u + 8192u)
+#define OFF_RISE (OFF_NAME + 4096u)
+#define OFF_WATER (OFF_RISE + 16u + PIXELS / 4u + 16384u)
+#define OFF_FROM (OFF_WATER + 256u + PIXELS * 16u)
+#define OFF_WENT (OFF_FROM + TODO_MAX * 16u)
+#define OFF_AIR (OFF_WENT + TODO_MAX * 4u)
+#define AIR_UP 8u
+#define AIR_FAR 16u
+#define AIR_NEAR 8.0
+#define AIR_KEPT 120u
+#define OFF_SHOWN (OFF_AIR + 16u + AIR_UP * AIR_FAR * 8u)
+#define SPOTS 4096u
+#define NEAR_SPOTS 24u
+#define NEAR_SHOWN 16u
+#define NEAR_ALL (NEAR_SPOTS + NEAR_SHOWN)
+#define NEAR_BYTES (32u + NEAR_ALL * 12u + NEAR_SHOWN * 4u)
+#define OFF_SPOTS (OFF_SHOWN + 96u + PIXELS * 8u)
+#define OFF_NEAR (OFF_SPOTS + 16u + SPOTS * 260u)
+#define OFF_DYE (OFF_NEAR + HINTS * NEAR_BYTES)
+#define FILM_ALONE 1u
+#define SUNS 512u
+#define OFF_SUNS (OFF_DYE + PIXELS * 4u)
+#define OFF_SUNLIT (OFF_SUNS + 16u + SUNS * 132u)
+#define MIST_X 160u
+#define MIST_Y 90u
+#define MIST_Z 64u
+#define MIST_NEAR 0.5
+#define MIST_CELLS (MIST_X * MIST_Y * MIST_Z)
+#define OFF_MIST (OFF_SUNLIT + PIXELS * 4u)
+#define OFF_MIST_SUM (OFF_MIST + 256u + MIST_CELLS * 24u)
+#define MIST_SPOTS 16u
+#define OFF_MIST_COLUMN (OFF_MIST_SUM + MIST_CELLS * 12u)
+#define OFF_MIST_HAD (OFF_MIST_COLUMN + MIST_X * MIST_Y * 64u)
+#define MIST_HAD (PIXELS / 4u + 4096u)
+#define MIST_DEEP 32u
+#define OFF_MIST_AIR (OFF_MIST_HAD + MIST_HAD * 8u)
+#define MIST_AIR ((PIXELS / 256u + 512u) * MIST_DEEP)
+#define THINGS 8192u
+#define WANTED_FOR 32u
+#define OFF_WANTED (OFF_MIST_AIR + MIST_AIR * 4u)
+#define OFF_OWN (OFF_WANTED + THINGS * 8u)
+#define OFF_NEARBY (OFF_OWN + PIXELS * 4u)
+#define OFF_GLITTER (OFF_NEARBY + (PIXELS / 64u + 1024u) * 64u)
+#define GLITTER_SPOT 0x10000000u
+#define GLITTER_MET 0x20000000u
+#define GLITTER_TURN 0x40000000u
+#define GLITTER_IS 0x80000000u
+#define OFF_FLUX (OFF_GLITTER + PIXELS * 16u)
+#define FLUX_TILES (PIXELS / 64u + 1024u)
+#define OFF_PLANE (OFF_FLUX + FLUX_TILES * 128u)
+#define OFF_SHEETS (OFF_PLANE + PIXELS * 4u)
+#define SHEETS 1024u
+#define OFF_GLOWN (OFF_SHEETS + SHEETS * 8u)
+#define GLOWN_N 64u
+#define GLOWN_FAR 60.0
+#define OFF_PARTS (OFF_GLOWN + 2u * GLOWN_N * 16u)
+#define PARTS 48u
+#define PART_SIZE 80u
+#define OFF_SAID (OFF_PARTS + PARTS * PART_SIZE)
+#define SAID_N 64u
+#define OFF_WORST (OFF_SAID + SAID_N * 32u)
+#define OFF_WHY (OFF_WORST + 96u)
+#define OFF_THEIRS (OFF_WHY + 128u)
+#define THEIR_HEIGHTS 64u
+#define OFF_SHARP (OFF_THEIRS + 8192u)
+#define OFF_ASKS (OFF_SHARP + 33554432u)
+#define ASKS_SIZE 20u
+#define OFF_POOL (OFF_ASKS + PIXELS * ASKS_SIZE)
+#define OFF_SPARKS (OFF_POOL + SPOTS * 16u)
+#define OFF_REST (OFF_SPARKS + PIXELS * 8u)
+#define REST_SIZE 32u
+#define OFF_END (OFF_REST + FLUX_TILES * 2u * REST_SIZE)
+#define OFF_PATH 9216u
+#define OFF_LEAVES (OFF_PATH + 576u)
+#define OFF_SILH 9792u
+#define OFF_LOOK 9856u
+#define OFF_HAZY 10000u
+#define OFF_COVER 10032u
+#define OFF_SIDES 10144u
+#define OFF_TRUTH 10240u
+#define OFF_UNKNOWN 10304u
+#define OFF_WORN 10368u
+#define OFF_MET 12480u
+#define OFF_SHINES 13504u
+#define OFF_MOVES 13904u
+#define OFF_WRONG 13952u
+#define OFF_CLOTH 14032u
+#define OFF_BARE 14112u
+#define BARE_N 6u
+#define OFF_GLOSS 15360u
+#define OFF_AMISS 15488u
+#define AMISS_N 48u
+#define SKY_N 32u
+#define FAR_FADE 20000.0

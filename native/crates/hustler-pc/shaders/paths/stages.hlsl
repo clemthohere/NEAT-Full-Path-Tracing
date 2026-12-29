@@ -883,7 +883,7 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     }
     asks = true;
     if (!shownThen(h.position, h.normal, false, light)) return false;
-    if (SIGNS && spotBright(light) > SPOT_SHOWN)
+    if (SIGNS && spotBright(light) > SPOT_ALONE)
     {
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
         uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22;
