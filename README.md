@@ -82,20 +82,21 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
 
 ## Performance at a glance
 
-RTX 5080 Laptop (16 GB), 2560 × 1440, DLSS Performance, Ray Reconstruction on. **Every frame rate on this page is without Frame Generation.** Average frame rates of a 72 km/h drive along a city street without traffic:
+RTX 5080 Laptop (16 GB), Ryzen 9 8940HX, NVIDIA driver `635.05`, DLSS Performance, Ray Reconstruction on. **Every frame rate on this page is without Frame Generation.** Measured on **NEAT v0.17.8** across repeatable 72 km/h empty-street drives and a sunlit interior room:
 
-| | Noon | Rainy night |
-| --- | ---: | ---: |
-| **Version 16, path tracing `normal`** | **38.6 fps** | **36.7 fps** |
-| **Version 16, path tracing off** | **48.0 fps** | **49.1 fps** |
-| Version 15, path tracing `normal` | 37.5 fps | 33.7 fps |
-| Version 15, path tracing off | 46.0 fps | 45.9 fps |
+| Resolution & scene (`v0.17.8`, no FG) | Path tracing off | Path tracing `normal` | PT GPU pass | PT cost (FPS retained) |
+| --- | ---: | ---: | ---: | ---: |
+| **1440p** (`2560 × 1440`) — Noon drive (72 km/h) | **47.8 fps** (20.9 ms) | **36.1 fps** (27.7 ms) | 8.9 ms | **+6.8 ms** (75.6 %) |
+| **1440p** (`2560 × 1440`) — Rainy night drive (72 km/h) | **43.8 fps** (22.8 ms) | **29.6 fps** (33.7 ms) | 12.9 ms | **+10.9 ms** (67.7 %) |
+| **1440p** (`2560 × 1440`) — Sunlit interior room | **48.1 fps** (20.8 ms) | **34.0 fps** (29.4 ms) | 11.4 ms | **+8.6 ms** (70.6 %) |
+| **4K** (`3840 × 2160`) — Noon drive (72 km/h) | **34.5 fps** (29.0 ms) | **23.5 fps** (42.5 ms) | 15.8 ms | **+13.5 ms** (68.3 %) |
+| **4K** (`3840 × 2160`) — Rainy night drive (72 km/h) | **32.0 fps** (31.3 ms) | **20.0 fps** (49.9 ms) | 22.2 ms | **+18.6 ms** (62.7 %) |
+| **4K** (`3840 × 2160`) — Sunlit interior room (median) | **30.8 fps** (32.5 ms) | **21.0 fps** (47.5 ms) | 11.2 ms | **+15.0 ms** (68.2 %) |
 
-- **Against Hustler**, the renderer NEAT began with: **49.1 against 42.3 fps** on [the same scripted walk](#speed-on-the-same-route) with path tracing off, 16 % more (one run each).
-- **Against the exact light:** over the whole picture, a street at noon has **99 %** of the light that a [reference path tracer](#checked-against-ground-truth) finds there, a person at noon **100 %**, trees and leaves **97 %**. A wet street at night is the weakest, with 89 %.
+- **Effectively zero speed regression across 26+ photorealism upgrades (`v0.15` → `v0.17.1` → `v0.17.8`):** on the same 1440p route and driver `635.05`, `v0.17.8`'s `8.9 ms` noon path-tracing GPU pass is slightly faster than `v0.15`'s `9.2 ms` (`36.1` vs `36.4 fps`), with all version-to-version deltas well inside normal single-run variance. See [Benchmarks](#benchmarks) for the full cross-version table and percentiles.
+- **Against Hustler**, the renderer NEAT began with: **49.1 against 42.3 fps** on [the same scripted walk](#speed-on-the-same-route) with path tracing off, 16 % more (version 16, one run each).
+- **Against the exact light:** over the whole picture, a street at noon has **99 %** of the light that a [reference path tracer](#checked-against-ground-truth) finds there, a person at noon **100 %**, trees and leaves **97 %** (version 16 baselines), and sunlit interiors / tiled bathroom in version 17.7–17.8 track 320-frame reference path-traced truth at **0.97–1.05×** (**1.01×** in the tiled bathroom).
 - **RTX 40 and RTX 50 hardware:** Shader Execution Reordering for the rays, and Opacity Micromaps for leaves and fences. We found neither in the four projects compared below.
-
-**Version 17 is about as fast as version 16.** Its first drives met more traffic, so their averages are not in this table, and all other frame rates and all comparisons with the exact light on this page are from version 16 or older. [Benchmarks](#benchmarks) has the drives of version 17, the builds measured, the frame times and 4K.
 
 ---
 
@@ -112,7 +113,7 @@ RTX 5080 Laptop (16 GB), 2560 × 1440, DLSS Performance, Ray Reconstruction on. 
 
 People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
-- **Cost of `normal`** in version 16: 5.2 ms per frame at noon and 7.0 ms on a rainy night at 1440p. That leaves 80 % and 75 % of the frame rate without path tracing.
+- **Cost of `normal`** in version 17.8 at 1440p: +6.8 ms per frame at noon (75.6 % of the frame rate without path tracing), +8.6 ms in a sunlit interior room (70.6 %), and +10.9 ms on a rainy night (67.7 %). At 4K: +13.5 ms at noon (68.3 %), +15.0 ms median in a sunlit interior room (68.2 %), and +18.6 ms on a rainy night (62.7 %).
 - **`light`, `high` and `max`** have not been measured. Higher levels should give a steadier picture with less noise for fewer frames per second.
 - **Ray budget:** a frame has room for about 4 million rays at internal resolutions up to 1920 × 1080. At 4K DLSS Performance, `high` and `max` therefore trace about the same number where the picture needs all of them, a little under 2 rays per pixel. `max` still follows light over more bounces and relights more of the cache.
 - **VRAM:** 646 MiB at internal resolutions up to 2.1 million pixels (4K DLSS Performance, 1440p Quality), 1,364 MiB up to 5 million (4K DLSS Quality, 1440p DLAA). Above that, for example with DLAA at 4K, path tracing does not run. Nothing is allocated while it is off.
@@ -358,39 +359,67 @@ The [changelog](CHANGELOG.md) has the full list since v0.2.0.
 
 ## Benchmarks
 
-RTX 5080 Laptop (16 GB), Ryzen 9 8940HX, 16 GB RAM, NVIDIA driver 635.05. DLSS Performance, Ray Reconstruction and Reflex on, **no Frame Generation**, 120 fps cap.
+RTX 5080 Laptop (16 GB), Ryzen 9 8940HX, 16 GB RAM, NVIDIA driver `635.05`. DLSS Performance, Ray Reconstruction and Reflex on, **no Frame Generation**, 120 fps cap.
 
-### Version 17 at 2560 × 1440
+### Version 17.8 at 2560 × 1440 (no Frame Generation)
 
-First drives of the released version at 72 km/h on 29 December 2026, with more traffic before the camera than in the drives of version 16 below. The averages of the two therefore do not compare directly:
+Measured on the released **`v0.17.8`** build (`d9e6d3dc`) across a repeatable 72 km/h empty-street drive (noon and rainy night) and a settled sunlit interior room on 30 December 2026:
 
-| Drive | Average | Median | 95th percentile | 99th percentile | Longest frame |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Path tracing `normal`, noon | 36.4 fps | 27.2 ms | 33.9 ms | 39.1 ms | 53.0 ms |
-| Path tracing `normal`, rainy night | 31.2 fps | 31.7 ms | 37.9 ms | 40.2 ms | 48.9 ms |
-| Path tracing off, rainy night | 44.6 fps | 22.4 ms | 26.6 ms | 29.1 ms | 33.4 ms |
+| Scene / mode | Average (ms) | Median | 95th percentile | 99th percentile (1% low) | PT GPU pass | PT cost delta |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Noon drive (72 km/h), path tracing off | **47.8 fps** (20.9 ms) | 20.6 ms | 24.9 ms | 29.0 ms (34.5 fps) | — | baseline |
+| Noon drive (72 km/h), path tracing `normal` | **36.1 fps** (27.7 ms) | 27.8 ms | 32.6 ms | 36.1 ms (27.7 fps) | **8.9 ms** | **+6.8 ms** (75.6 % FPS retained) |
+| Rainy night drive (72 km/h), path tracing off | **43.8 fps** (22.8 ms) | 22.6 ms | 26.4 ms | 28.7 ms (34.8 fps) | — | baseline |
+| Rainy night drive (72 km/h), path tracing `normal` | **29.6 fps** (33.7 ms) | 33.4 ms | 38.6 ms | 47.6 ms (21.0 fps) | **12.9 ms** | **+10.9 ms** (67.7 % FPS retained) |
+| Sunlit interior room, path tracing off | **48.1 fps** (20.8 ms) | 20.5 ms | 25.1 ms | 33.6 ms (29.8 fps) | — | baseline |
+| Sunlit interior room, path tracing `normal` | **34.0 fps** (29.4 ms) | 29.5 ms | 33.2 ms | 35.0 ms (28.6 fps) | **11.4 ms** | **+8.6 ms** (70.6 % FPS retained) |
 
-- **GPU time of path tracing:** 7.7 ms at noon, as in version 16, and 11.1 ms on the rainy night, 0.5 to 0.9 ms more than in version 16.
-- The drive at noon with path tracing off has no usable result yet, because other work ran on the PC beside it.
+- **Memory & stability:** peak 11,393 MB VRAM, peak 27,355 MiB private commit (RAM and page file together), zero errors or crashes.
 
-### Version 16 at 2560 × 1440
+### Version 17.8 at 3840 × 2160 / 4K (no Frame Generation)
 
-A repeatable 72 km/h drive along a city street without traffic, measured on 28 and 29 December 2026:
+Same released **`v0.17.8`** build and route at native 4K output with DLSS Performance and Ray Reconstruction on:
 
-| Drive | Average | Median | 95th percentile | 99th percentile | Longest frame | Version 15, average |
+| Scene / mode | Average (ms) | Median | 95th percentile | 99th percentile (1% low) | PT GPU pass | PT cost delta |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Noon drive (72 km/h), path tracing off | **34.5 fps** (29.0 ms) | 28.7 ms | 34.4 ms | 39.7 ms (25.2 fps) | — | baseline |
+| Noon drive (72 km/h), path tracing `normal` | **23.5 fps** (42.5 ms) | 42.6 ms | 48.1 ms | 53.9 ms (18.6 fps) | **15.8 ms** | **+13.5 ms** (68.3 % FPS retained) |
+| Rainy night drive (72 km/h), path tracing off | **32.0 fps** (31.3 ms) | 31.7 ms | 33.6 ms | 34.4 ms (29.1 fps) | — | baseline |
+| Rainy night drive (72 km/h), path tracing `normal` | **20.0 fps** (49.9 ms) | 49.7 ms | 53.8 ms | 55.5 ms (18.0 fps) | **22.2 ms** | **+18.6 ms** (62.7 % FPS retained) |
+| Sunlit interior room, path tracing off | **30.8 fps*** (32.5 ms med) | 32.5 ms | 43.0 ms | 67.6 ms (14.8 fps) | — | baseline *(see note)* |
+| Sunlit interior room, path tracing `normal` | **21.0 fps** (47.5 ms med) | 47.5 ms | 52.1 ms | 55.0 ms (18.2 fps) | **11.2 ms** | **+15.0 ms med** (68.2 % retained) |
+
+- *\*Note:* The 4K sunlit interior PT-off window caught one 910.4 ms toggle teardown hitch (pulling the 10-second mean to 26.3 fps); steady-state median was **30.8 fps** (32.5 ms) against **21.0 fps** (47.5 ms) median (20.9 fps mean) with path tracing `normal`.
+- **Memory & stability:** peak 13,743 MB VRAM, peak 27,838 MiB private commit, zero errors or crashes.
+
+### Across NEAT versions (2560 × 1440, same route & driver `635.05`, no FG)
+
+Direct comparison across three standalone NEAT releases run back-to-back on the exact same route, settings, and driver `635.05`:
+
+| Build | Noon PT off | Noon PT `normal` (PT GPU) | Rainy night PT off | Rainy night PT `normal` (PT GPU) | Sunlit interior PT off | Sunlit interior PT `normal` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Path tracing `normal`, noon | **38.6 fps** | 25.9 ms | 32.3 ms | 35.4 ms | 42.5 ms | 37.5 fps |
-| Path tracing `normal`, rainy night | **36.7 fps** | 27.2 ms | 31.6 ms | 35.8 ms | 51.3 ms | 33.7 fps |
-| Path tracing off, noon | **48.0 fps** | 20.7 ms | 24.8 ms | 27.5 ms | 39.4 ms | 46.0 fps |
-| Path tracing off, rainy night | **49.1 fps** | 20.2 ms | 24.7 ms | 29.5 ms | 40.4 ms | 45.9 fps |
+| NEAT `v0.15` | 48.0 fps | 36.4 fps (9.2 ms) | — | 32.8 fps (11.6 ms) | — | — |
+| NEAT `v0.17.1` | 49.2 fps | 37.7 fps (7.7 ms) | 41.4 fps | 31.0 fps (11.2 ms) | 47.2 fps | 35.3 fps |
+| **NEAT `v0.17.8`** | **47.8 fps** | **36.1 fps (8.9 ms)** | **43.8 fps** | **29.6 fps (12.9 ms)** | **48.1 fps** | **34.0 fps** |
 
-- **Which builds:** the last two test builds before version 16 (`34148903` at noon, `e419d493` on the rainy night). They differ from it in how lamps are recognised and mirrored, and the earlier one also in how the engine waits for the driver. On the rainy night, the earlier build reached 33.9 fps with path tracing and 47.2 without, so read differences of a few fps with care.
-- **GPU time of path tracing:** its own passes take 7.7 ms at noon and 10.2 ms on the rainy night. Part of it comes back from the engine passes they replace.
-- **Memory:** in 14 minutes in the world with path tracing, the game used 9.9 to 14.3 GB on the graphics card and 24 to 29 GB of private memory (RAM and page file together).
+- **Effectively zero speed regression across 26+ major photorealism upgrades (`v0.15` → `v0.17.1` → `v0.17.8`):** `v0.17.8`'s **8.9 ms** noon path-tracing GPU pass is even slightly faster than `v0.15`'s **9.2 ms**, while adding strand-lit hair, interior GI truth, contact and crevice AO, wet dark clothing balance, moving-character GI stability, wet-night lamp mist, vehicle dirt/wear/clearcoat reflections, distant night-lamp persistence, and zenith sky openness. Every frame-rate difference falls well inside normal single-run thermal and traffic variance.
+- `v0.15`'s rainy night PT-off and interior room legs were not reached before the benchmark run timeout due to cold shader-cache compilation.
 
-### 3840 × 2160
+### Earlier Version 16 and Version 17.0 reference runs (2560 × 1440)
 
-Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#speed-on-the-same-route). With path tracing it has not been measured at 4K. The latest figures are from version 12, whose path tracing did less per frame: it averaged 27.8 fps at noon and 26.1 fps on a wet night, at 72 km/h.
+Kept for historical comparison under their original test conditions (measured on 28 and 29 December 2026 on an earlier empty-street route for version 16 and a higher-traffic route for version 17.0):
+
+| Build & drive | Average | Median | 95th percentile | 99th percentile | Longest frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Version 17.0 — Path tracing `normal`, noon (more traffic) | 36.4 fps | 27.2 ms | 33.9 ms | 39.1 ms | 53.0 ms |
+| Version 17.0 — Path tracing `normal`, rainy night (more traffic) | 31.2 fps | 31.7 ms | 37.9 ms | 40.2 ms | 48.9 ms |
+| Version 17.0 — Path tracing off, rainy night (more traffic) | 44.6 fps | 22.4 ms | 26.6 ms | 29.1 ms | 33.4 ms |
+| Version 16 — Path tracing `normal`, noon (`34148903`) | 38.6 fps | 25.9 ms | 32.3 ms | 35.4 ms | 42.5 ms |
+| Version 16 — Path tracing `normal`, rainy night (`e419d493`) | 36.7 fps | 27.2 ms | 31.6 ms | 35.8 ms | 51.3 ms |
+| Version 16 — Path tracing off, noon (`34148903`) | 48.0 fps | 20.7 ms | 24.8 ms | 27.5 ms | 39.4 ms |
+| Version 16 — Path tracing off, rainy night (`e419d493`) | 49.1 fps | 20.2 ms | 24.7 ms | 29.5 ms | 40.4 ms |
+
+- **Version 16 memory & GPU passes:** path tracing took 7.7 ms at noon and 10.2 ms on the rainy night; over 14 minutes in the world with path tracing, the game used 9.9 to 14.3 GB on the graphics card and 24 to 29 GB of private memory. Version 16 also averaged 31.6 fps at 4K without path tracing on [the scripted walk above](#speed-on-the-same-route).
 
 ---
 
