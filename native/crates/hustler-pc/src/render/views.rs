@@ -47,6 +47,9 @@ use crate::d3d::err;
 use crate::system::pieces;
 use crate::title::get;
 
+#[path = "fade.rs"]
+pub(super) mod fade;
+
 /// Slots of the title's records (`view_heap_layout.hlsli`: the numbers are built into the programs).
 pub(crate) const TITLE: u32 = 606_782;
 /// Beside the length of a buffer view: it is one for writing.
@@ -305,7 +308,7 @@ unsafe fn sum(address: u64, size: u32) -> u64 {
 #[derive(Clone)]
 enum Keep {
     Ours(Arc<Tex>),
-    File(FileTexture),
+    File(FileTexture, Option<fade::Levels>),
 }
 
 /// How long work that is done only once waits for a texture whose bytes are on their way ([`Views::bring`]).
@@ -640,6 +643,10 @@ pub(crate) struct Views {
     records: AtomicU64,
     /// Which slots wait for a texture of the files ([`COMING`]). Whoever writes one has [`Places::making`] of the slot.
     waits: Box<[AtomicU8]>,
+    /// File handle currently shown by each persistent slot (0: none), used by [`fade::Levels`].
+    whose: Box<[AtomicU64]>,
+    /// Smooth 250 ms streamed texture mip-fade state (`LARP_PC_TEXTURE_FADE`).
+    fades: Option<fade::Fades>,
     keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
@@ -712,6 +719,8 @@ impl Views {
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             records: AtomicU64::new(0),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
+            whose: (0..TITLE).map(|_| AtomicU64::new(0)).collect(),
+            fades: fade::Fades::new(),
             keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             old: Mutex::new(VecDeque::new()),
             left: Mutex::new(textures::left(|_| true).into_iter().map(|l| (0, l)).collect()),
@@ -762,10 +771,15 @@ impl Views {
         Ok(v)
     }
 
+    /// Writes a slot into the shader-visible descriptor heap (and plain heap when needed by [`fade`]).
+    fn write_pair(&self, _slot: u32, write: impl FnOnce(&Heap)) {
+        write(&self.seen);
+    }
+
     /// The whole texture of the files that the title has a handle of, for a list that is recorded now.
     pub(crate) fn whole_file(&self, handle: u64) -> Option<FileTexture> {
         let t = self.files.now(handle, None, BRING)?;
-        self.past(Keep::File(t.clone()));
+        self.past(Keep::File(t.clone(), None));
         Some(t)
     }
 
@@ -1320,6 +1334,9 @@ impl Views {
             None => shard.remove(&slot),
         };
         drop(shard);
+        if matches!(before, Some(Keep::File(_, Some(_)))) {
+            self.cancel_fade(slot);
+        }
         if let Some(k) = before {
             self.old.lock().unwrap_or_else(|e| e.into_inner()).push_back((self.frame.load(Relaxed), k));
         }
@@ -1422,7 +1439,7 @@ impl Views {
         let is = |r: &ID3D12Resource| r.as_raw() as usize == stood;
         match keep {
             Some(Keep::Ours(t)) => is(&t.resource) || t.twins().is_some_and(|t| t.all().any(is)),
-            Some(Keep::File(t)) => is(t.resource()),
+            Some(Keep::File(t, _)) => is(t.resource()),
             None => false,
         }
     }
@@ -1959,7 +1976,7 @@ impl Views {
         let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         shard.get(&slot).map(|k| match k {
             Keep::Ours(t) => format!("tex{}", t.id),
-            Keep::File(t) => super::listing::file(t),
+            Keep::File(t, _) => super::listing::file(t),
         })
     }
 
@@ -2151,7 +2168,7 @@ impl Views {
             match self.files.now(handle, words, BRING) {
                 Some(t) => {
                     self.texture(slot, t.resource(), Some(&t.words), false);
-                    self.past(Keep::File(t));
+                    self.past(Keep::File(t, None));
                 }
                 None => {
                     no_view();
@@ -2161,6 +2178,7 @@ impl Views {
             return;
         }
         let turn = self.turns[slot as usize].fetch_add(1, Relaxed) + 1;
+        self.whose[slot as usize].store(handle, Release);
         self.waits[slot as usize].fetch_and(!WRITTEN, Release);
         let now = self.files.view(handle, slot, turn, words);
         if matches!(now, Seen::Here { what: None, .. }) {
@@ -2209,16 +2227,19 @@ impl Views {
 
     /// A slot shows this texture of the files from now on (`None`: nothing). `coming`: one it waits for is on its way.
     fn show(&self, slot: u32, what: Option<FileTexture>, coming: bool) {
-        match &what {
-            Some(t) => self.texture(slot, t.resource(), Some(&t.words), false),
-            None => self.emptied(slot),
+        let (levels, fading) = self.fades.as_ref().map_or((None, false), |f| f.show(self, slot, what.as_ref()));
+        if !fading {
+            match &what {
+                Some(t) => self.texture(slot, t.resource(), Some(&t.words), false),
+                None => self.emptied(slot),
+            }
         }
         // (One of ours it showed until now is let go: no list that copies this slot holds that any more.)
         self.texture_of[slot as usize].store(0, Relaxed);
         let before = {
             let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
             match what {
-                Some(t) => shard.insert(slot, Keep::File(t)),
+                Some(t) => shard.insert(slot, Keep::File(t, levels)),
                 None => shard.remove(&slot),
             }
         };
@@ -2228,10 +2249,11 @@ impl Views {
         }
     }
 
-    /// Whether the slot waits for a texture of the files that is worth waiting for ([`Self::bring`]).
+    /// Whether the slot waits for a texture of the files that is worth waiting for ([`Self::bring`]),
+    /// or has an active mip fade that a named read must finish immediately.
     #[inline]
     pub(crate) fn is_coming(&self, slot: u32) -> bool {
-        self.waits.get(slot as usize).is_some_and(|w| w.load(Acquire) & WORTH != 0)
+        self.waits.get(slot as usize).is_some_and(|w| w.load(Acquire) & WORTH != 0 || self.read_by_name(slot))
     }
 
     /// The view in `slot` is about to be read by work the engine may do only once: it copies a tile of a map out of a texture it has just loaded, and
@@ -2240,7 +2262,11 @@ impl Views {
     pub(crate) fn bring(&self, slot: u32) {
         let began = Instant::now();
         let waits = &self.waits[slot as usize];
-        let first = waits.load(Acquire) / CAME;
+        let now = waits.load(Acquire);
+        if now & WORTH == 0 {
+            return self.finish_fade(slot);
+        }
+        let first = now / CAME;
         // (One the title writes itself may be written faster than it is brought. The next to come may have been read before the last write, the one
         // behind it was not: nobody waits for a third.)
         let there = |w: u8| w & COMING == 0 || w & WRITTEN != 0 && (w / CAME + COUNTED - first) % COUNTED >= 2;
@@ -2257,6 +2283,7 @@ impl Views {
                 tracing::info!("PC renderer: slot {slot} ({w:#x}) was waited for in vain: {}", self.files.said_of(slot));
             }
         }
+        self.finish_fade(slot);
     }
 
     /// The engine wrote sampler `slot`.
@@ -2331,6 +2358,9 @@ impl Views {
 
     pub(crate) fn frame(&self) {
         let now = self.frame.fetch_add(1, Relaxed) + 1;
+        if let Some(fades) = &self.fades {
+            fades.advance(self);
+        }
         self.places.frame();
         self.vacate(now);
         self.look_through(now);
@@ -3558,4 +3588,8 @@ mod tests {
         assert_eq!(ring.valid, 0);
     }
 }
+
+#[cfg(test)]
+#[path = "views_fade_tests.rs"]
+mod fade_tests;
 

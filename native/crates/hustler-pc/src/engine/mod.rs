@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicUsize;
 use larp_game::hooks::{Function, Hooks};
 
 mod addon_records;
+mod at_speed;
 mod batch_contexts;
 mod beside;
 pub(crate) mod beside_shared;
@@ -21,8 +22,10 @@ pub mod effects;
 mod entity_components;
 mod event_pool;
 pub mod exit_game;
+mod fade_in;
 mod far_objects;
 pub mod first_person;
+mod gradient;
 mod hair;
 mod hand_over;
 mod image;
@@ -33,6 +36,7 @@ mod kind_lookup;
 pub(crate) mod lamp_shadows;
 pub(crate) mod mirror_trees;
 mod model_check;
+mod model_detail;
 pub(crate) mod model_waits;
 mod node_lock;
 mod node_wait;
@@ -40,6 +44,7 @@ mod occlusion;
 pub(crate) mod order;
 mod page_transitions;
 mod patch_pair;
+mod people;
 mod phone;
 mod pt_plants;
 pub mod rain;
@@ -55,11 +60,16 @@ mod shared_pages;
 mod small;
 mod steady_reflections;
 mod tables;
+mod texture_distance;
 mod textures;
 pub mod threads;
 pub(crate) mod timecycle;
 mod title_code;
 pub(crate) mod title_pools;
+mod tree_change;
+mod tree_fade;
+mod tree_keys;
+mod tree_quality;
 pub(crate) mod turns;
 mod uploads;
 mod vehicle_lod_distances;
@@ -192,11 +202,15 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         save_wait::install(base)?;
         model_waits::install(base)?;
         effects::install(base)?;
+        texture_distance::install(base)?;
+        at_speed::install(base);
         first_person::install(base, hooks)?;
         view_angle::install(base)?;
         crowds::install(base, hooks)?;
         color_filter::install(base);
         rain_range::install(base, hooks)?;
+        // Before tree_quality, which takes over from it at the four sites both change.
+        tree_change::install(crate::title::BUILD, base)?;
         // (Exit Game. Optional and on unless asked off in the settings: it steps aside for its standalone mod when that mod, loaded from
         // bin\mods first, has already done the same change, and it does not stop the start when this build's code is not as expected.)
         exit_game::install(base)?;
@@ -207,6 +221,10 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         batch_contexts::install(base);
         title_pools::install(base);
         hair::install(base);
+        let trees = tree_quality::install(crate::title::BUILD, base)?;
+        // Only a successful tree_quality installation owns all three group vtable slots.
+        model_detail::install(base, trees)?;
+        tree_fade::install(crate::title::BUILD, base);
         lamp_shadows::install(base);
         mirror_trees::install(base);
         beside::install(base);
@@ -231,6 +249,11 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     kind_lookup::install(base);
     addon_records::install(base);
     uploads::install(base);
+    // SAFETY: still idle. tree_quality checks the original selector before gradient wraps it.
+    unsafe {
+        gradient::install(crate::title::BUILD, base)?;
+        fade_in::install(crate::title::BUILD, base)?;
+    }
     watchdog::begin();
     // (Both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` say otherwise.)
     weather::install(base);

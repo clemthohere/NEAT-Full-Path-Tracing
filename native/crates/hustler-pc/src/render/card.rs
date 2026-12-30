@@ -168,6 +168,13 @@ pub(super) fn was_short() -> bool {
     WAS_SHORT.load(Relaxed)
 }
 
+/// Whether the card's memory is constrained (`(small, tight)`), without calling DXGI from streaming workers.
+pub(super) fn memory_pressure() -> (bool, bool) {
+    let tight = short() || governor::tight();
+    let small = !tight && get().is_some_and(|c| c.memory > 0 && c.memory <= (10 << 30));
+    (small, tight)
+}
+
 /// What is kept for so long with nothing in it is not wanted any more.
 const KEPT: Duration = Duration::from_secs(5);
 
