@@ -775,7 +775,13 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     glazed = glazed && any(left < 1.0);
     // Behind a surface: nothing shines inside of a wall, nor under the ground,
     // where the rays' scene has nothing at all and the sky would come in.
-    if (s.kind == 2u && ((!h.kind && s.way.z < 0.0) || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
+    // A cell of the cache lies a centimetre off a wall, or in the next one where two meet:
+    // sky seen from there came in as light in rooms. That it finds nothing below is no proof
+    // for it, though, high over the sea: only with something just around it.
+    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+    bool cell = (ray.x & OF_CELL) != 0u, below = !h.kind && s.way.z < 0.0;
+    if ((s.kind == 2u || cell) && ((below && (!cell || !clear(s.from + float3(0.0, 0.0, 0.125), s.way, 1.5)))
+        || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
     else if (h.kind && s.spread < 0.1) h.normal = rounded(h, s.way);
     uint area = f32tof16(clamp(h.stretch, 0.0, 65000.0));
     uint2 there = h.kind ? uint2(asuint(max(h.t, 1e-6)), packNormal(h.normal)) : 0u;
@@ -1256,6 +1262,7 @@ void goOn(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         Start s = startOfRay(ray);
         Hit h = loadHit(i, s, false);
         axes();
+        gSoft = SOFT_MIRROR;
         seedFor(ray, 0x60e50000u);
         gInner = innerOf(ray);
         if (entry & GLOSSED) { unpackGloss(left.x, -s.way); left.x = 0u; }
@@ -1682,6 +1689,14 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     float far = 0.0, stands = 0.0, age = 0.0;
     gDimension = 0u; // (as "aim" had it)
     bool past = o.keep && recallPath(s, way, far, face, had, stands, age), rest = a.rest;
+    // Without a ray nor a past: what the cells there know, not black.
+    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+    if (a.without && !past)
+    {
+        uint level; float size = cellSize(length(s.p), level);
+        Lit q = cellLight(cellSeen(s.p + gCam.position, s.n, size, level));
+        if (q.known) light = q.rest * INV_PI * shaded;
+    }
     if (rest && o.one) away = far;
     if (o.keep)
     {
@@ -1880,13 +1895,21 @@ float3 lampBy(Lamp o, float3 d)
     float len = 0.5 * f16tof32(o.cone >> 16), dd = dot(d, d), ad = dot(a, d), x = dd - ad * ad;
     return c + a * clamp((ad * dot(c, d) - dd * dot(c, a)) / max(x, 1e-4 * dd), -len, len);
 }
+// How deep the glass in front of this pixel is, 0 if there is none, and which way it faces.
+// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+float glassIn(uint index, out float3 m)
+{
+    uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
+    float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
+    float g = near.x / ((near.y + 1.0) - asfloat(t.y));
+    m = oct24(t.x & 0xffffffu);
+    return (t.x & 0xffffffu) && asfloat(t.y) > 0.0 && g > 0.0 && isfinite(g) ? g : 0.0;
+}
 // Whether the bulb of lamp i shows at this pixel: what is around the lamp and
 // turned away from it, solid or glass. Not the wall it hangs on, that it lights.
 bool bulb(uint i, float3 d, float z, float3 n, uint index)
 {
     Lamp o = lampOf(i);
-    uint2 of = world.Load2(OFF_GLASS + 16u), t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
-    float2 near = asfloat(world.Load2(OFF_GLASS + 160u));
     float3 l = lampBy(o, d);
     float deep = dot(l, gZ);
     if (deep < 0.1 || deep > 80.0) return false;
@@ -1898,11 +1921,34 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index)
         // ended with the tile.)
         if (behind > 0.0 && far2 < 0.0625 && behind * behind > 0.36 * far2) return true;
     }
-    if (any(of != gFull)) return false;
-    float g = near.x / ((near.y + 1.0) - asfloat(t.y));
-    if (!(t.x & 0xffffffu) || !(asfloat(t.y) > 0.0) || !(g > 0.0) || !isfinite(g)) return false;
+    if (any(world.Load2(OFF_GLASS + 16u) != gFull)) return false;
+    float3 m;
+    float g = glassIn(index, m);
+    if (!(g > 0.0)) return false;
     float3 to = l - d * g;
-    return dot(to, to) < 0.25 && dot(to, oct24(t.x & 0xffffffu)) < 0.0;
+    float off = dot(to, m);
+    if (!(dot(to, to) < 0.25) || !(off < 0.0)) return false;
+    bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
+    if (tube && !(dot(to, to) < 0.09)) return false;
+    // It may be a lantern, but not a window that a lamp stands behind: that goes on
+    // well past the lamp, and what shows through it is lit as everything else.
+    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+    float3 foot = l - m * off, a, b;
+    frame(m, a, b);
+    // (A tube's own glass goes on along it: asked is what lies aside.)
+    if (tube) b = normalize(cross(m, o.axis) + 1e-4 * b);
+    [loop] for (uint k = tube ? 2u : 0u; k < 4u; k++)
+    {
+        float3 p = foot + (k < 2u ? a : b) * (k & 1u ? 0.7 : -0.7), on;
+        float at = dot(p, gZ);
+        if (at < 0.05) continue;
+        float2 uv = float2(dot(p, gX), -dot(p, gY)) / at * 0.5 + 0.5;
+        if (any(uv < 0.0) || any(uv >= 1.0)) continue;
+        uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u);
+        float far = glassIn(q.y * gFull.x + q.x, on);
+        if (far > 0.0 && dot(on, m) > 0.98 && abs(dot(viewRay(q) * far - foot, m)) < 0.05 + 0.01 * at) return false;
+    }
+    return true;
 }
 groupshared uint2 gsPast[4u * SEEN_N];
 groupshared uint gsLow[256]; // by its number: the least that is seen of it around
@@ -2129,6 +2175,7 @@ float3 onThisLamp(uint i, float3 p, float2 u)
 // than its own housing then, but larger than LAMP_GAP, and on an awning lit from below there was no light but right at the lamp. The title asks no ray for it.
 // "u": from 0 to 1, by dice, for the edge of it.
 bool inShade(float3 to, float u) { return u >= smoothstep(0.6, 1.0, length(to)); }
+#define ROUND_FACE 0.12 // how large such a face is thought to be (adapted from VIPT 0.4.0 by noasden)
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void look(uint3 id : SV_DispatchThreadID)
@@ -2161,8 +2208,8 @@ void look(uint3 id : SV_DispatchThreadID)
         uint slot = firstbitlow(todo), v = a[slot], its = v;
         todo &= todo - 1u;
         float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot)), left = 1.0, way = to - p;
-        bool shade = false;
-        if (two && slot >= n)
+        bool behind = two && slot >= n, shade = false;
+        if (behind)
         {
             if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
             o = startBehind(p, facing_, under, deep, to); gn = -facing_;
@@ -2172,7 +2219,14 @@ void look(uint3 id : SV_DispatchThreadID)
         float span = max(length(to), 1e-4);
         float3 d = to / span;
         float far = max(span - gapOf(v & 255u, d), 0.01);
-        if (!(dot(shade ? way : d, gn) > 0.0)) its = v | LAMP_HIDDEN;
+        // Round things are made of flat faces, and shaded as if they were round. One
+        // that is just turned away from the lamp would be black among lit ones: from
+        // a little above it, the ray tells whether something is in the way.
+        // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+        float lean = dot(shade ? way : d, gn);
+        bool round_ = !behind && lean <= 0.0 && lean > -0.3 && dot(d, unpackNormal(g.y)) > 0.0;
+        if (round_) o += gn * (0.003 - ROUND_FACE * lean);
+        if (!round_ && !(lean > 0.0)) its = v | LAMP_HIDDEN;
         else if (!shade)
         {
             // (Half the way at the most: what holds the lamp is no shade.)

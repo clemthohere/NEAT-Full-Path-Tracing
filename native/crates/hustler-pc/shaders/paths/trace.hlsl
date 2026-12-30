@@ -615,10 +615,17 @@ Hit beyond(float3 o, float3 d, float tmin, float tmax)
 static float gSkip = 0.0;
 // What is wound around a thing, a string of lights on a trunk, is a closed shell
 // for the rays, a little off it. From the trunk they all run into its inside: that
-// does not count. (Not of people, vehicles nor leaves.)
+// does not count. (Not of people, vehicles nor leaves.) Nor does the ground from
+// below (4) within SHELL: where it is soft, mud or gravel, the picture has it some
+// centimetres under the rays' own, and it was black there in the sun.
+// Terrain exclusion adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
 #define SHELL 0.4
-bool fromBehind(bool front, uint record) { return !front && (recordWord(record, 0) & 7u) == 0u; }
-bool inShell(bool front, float t, uint record) { return t < SHELL && fromBehind(front, record); }
+bool fromBehind(bool front, float t, uint record)
+{
+    uint sort = recordWord(record, 0) & 7u;
+    return !front && (sort == 0u || (sort == 4u && t < SHELL));
+}
+bool inShell(bool front, float t, uint record) { return t < SHELL && fromBehind(front, t, record); }
 // A simplified tree is there twice: solid, for the light that bounces, and as a card with its picture
 // as the sun sees it, for the sun's rays alone.
 // (What the title's own rays to the sun and to its lamps meet, and no more: only its probes' structure has the
@@ -653,7 +660,7 @@ bool clear1(uint which, uint sees, float3 o, float3 d, float tmin, float tmax)
     // Plain things do not count from behind, however far: a pane is one sheet that looks out, and rooms got
     // none of the street lamps' light through their doors. (The title's own rays to the lamps, and ours for
     // light that bounces, meet nothing from behind; what has two sides is marked so in the scene.)
-    if (!which || !fromBehind(q.CommittedTriangleFrontFace(), BLOCKER(q))) return false;
+    if (!which || !fromBehind(q.CommittedTriangleFrontFace(), q.CommittedRayT(), BLOCKER(q))) return false;
     q.TraceRayInline(scene1, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, sees, w);
     WALK_CLEAR(q)
     return q.CommittedStatus() == COMMITTED_NOTHING;
@@ -1873,7 +1880,7 @@ struct Outer { float before, off; bool person, found; };
 float leftBehind(float3 o, float3 d, float most)
 {
     float t = block(1u, LIGHT_SEES & 0x73u, o, d, 0.0, most);
-    return t >= 0.0 && !(recordWord(gBlocker, 0) & 256u) && fromBehind(gBlockerFront, gBlocker) ? t + 0.002 : 0.0;
+    return t >= 0.0 && !(recordWord(gBlocker, 0) & 256u) && fromBehind(gBlockerFront, t, gBlocker) ? t + 0.002 : 0.0;
 }
 Outer outside(float3 p, float3 n, float3 back, float z)
 {
