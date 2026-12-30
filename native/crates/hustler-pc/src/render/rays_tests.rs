@@ -338,3 +338,32 @@ fn cached_unpacked_ibs_reuse_and_follow_compaction() {
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
 
+#[test]
+fn barrier_after_unpack_closes_cleanly_on_direct_and_compute_lists() {
+    let Some(gpu) = Gpu::get() else { return };
+    let src = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    let dst = committed(&gpu.device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    for kind in [D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_LIST_TYPE_COMPUTE] {
+        for copy_keeps in [false, true] {
+            // SAFETY: fresh allocator, list, and live default-heap buffers.
+            unsafe {
+                let allocator: ID3D12CommandAllocator = gpu.device.CreateCommandAllocator(kind).expect("allocator");
+                let raw: ID3D12GraphicsCommandList = gpu.device.CreateCommandList(0, kind, &allocator, None).expect("list");
+                let list: ID3D12GraphicsCommandList7 = raw.cast().expect("list 7");
+                barrier_after_unpack(&list, copy_keeps);
+                if copy_keeps {
+                    list.CopyBufferRegion(&dst, 0, &src, 0, 256);
+                }
+                list.Close().unwrap_or_else(|e| panic!("Close failed for kind={kind:?} copy_keeps={copy_keeps}: {e}"));
+                let queue: ID3D12CommandQueue = gpu.device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).expect("queue");
+                queue.ExecuteCommandLists(&[Some(list.cast().expect("command list"))]);
+                let fence: ID3D12Fence = gpu.device.CreateFence(0, D3D12_FENCE_FLAG_NONE).expect("fence");
+                queue.Signal(&fence, 1).expect("signal");
+                fence.SetEventOnCompletion(1, Default::default()).expect("wait");
+                gpu.device.GetDeviceRemovedReason().expect("device alive");
+            }
+        }
+    }
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}

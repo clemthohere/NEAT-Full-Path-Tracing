@@ -117,13 +117,16 @@ impl Default for Decodes {
 }
 
 impl Decodes {
-    /// Returns `(output_va, shared)`. Only an exact match against a live producer in `runs` can hit.
+    /// Returns `(output_va, shared)`. Only an exact match against a live producer in `runs`
+    /// whose destination address satisfies `allow` can hit.
+    #[allow(clippy::too_many_arguments)]
     fn output(
         &mut self,
         runs: &mut Vec<Run>,
         step: Step,
         from: u64,
         words: [u32; 5],
+        allow: impl Fn(u64) -> bool,
         reserve: impl FnOnce() -> u64,
         opt: bool,
     ) -> (u64, bool) {
@@ -137,6 +140,7 @@ impl Decodes {
                         && run.from[0] == from
                         && run.words.count == 5
                         && run.words.all[..5] == words
+                        && allow(run.to)
                 })
             };
             if let Some(run) = find(slot[0]) {
@@ -726,11 +730,13 @@ impl Recorder {
                     let end = self.end_of(g.numbers_at(), at);
                     let words = [g.triangles(), at, end, g.counts().1, u32::from(g.turned())];
                     let list_number = self.number;
+                    let bench_bounds = leaf.is_some().then(|| self.bench.as_ref().map(|b| (b.va, b.bytes))).flatten();
                     let (output, shared) = batch.decodes.output(
                         &mut batch.unpacking,
                         Step::Triangles,
                         from,
                         words,
+                        |to| bench_bounds.is_none_or(|(va, len)| to.checked_sub(va).is_some_and(|off| off + numbers <= len)),
                         || {
                             let own = use_ib_cache.then(|| all.cached_ib(job.to, i, key, numbers, false, list_number)).flatten();
                             own.map_or_else(|| self.bench(numbers), |(va, _)| va)
@@ -749,11 +755,13 @@ impl Recorder {
                 let (from, at) = split(corners_at - SMALL_HEAD);
                 let end = self.end_of(g.corners_at() - SMALL_HEAD, at);
                 let words = [g.counts().1, at, end, g.stride() as u32, 0];
+                let bench_bounds = leaf.is_some().then(|| self.bench.as_ref().map(|b| (b.va, b.bytes))).flatten();
                 let (output, _) = batch.decodes.output(
                     &mut batch.unpacking,
                     Step::Corners,
                     from,
                     words,
+                    |to| bench_bounds.is_none_or(|(va, len)| to.checked_sub(va).is_some_and(|off| off + corners <= len)),
                     || self.bench(corners),
                     rt_v2,
                 );
@@ -780,7 +788,10 @@ impl Recorder {
                 for (part, at) in [numbers_at, corners_at].into_iter().enumerate().filter(|p| p.1 != 0) {
                     let bytes = if unpacked[part] { g.unpacked()[part] } else { g.bytes()[part] };
                     let from = if unpacked[part] {
-                        self.bench.as_ref().map(|b| (b.buffer.clone(), at - b.va))
+                        self.bench.as_ref().and_then(|b| {
+                            let off = at.checked_sub(b.va)?;
+                            (off + bytes <= b.bytes).then(|| (b.buffer.clone(), off))
+                        })
                     } else {
                         let address = r.space.title_address(plain[part]);
                         r.space.place(address).filter(|_| r.space.room(address) >= bytes).map(|(buffer, at)| (buffer.clone(), at))
@@ -1159,14 +1170,14 @@ mod tests {
                 let mut b = a;
                 b[i] ^= 1;
                 runs.clear();
-                assert_eq!(cache.output(&mut runs, step, 16, a, || 256, true), (256, false));
-                assert_eq!(cache.output(&mut runs, step, 16, b, || 512, true), (512, false));
+                assert_eq!(cache.output(&mut runs, step, 16, a, |_| true, || 256, true), (256, false));
+                assert_eq!(cache.output(&mut runs, step, 16, b, |_| true, || 512, true), (512, false));
                 for (words, address) in [(a, 256), (b, 512)] {
-                    assert_eq!(cache.output(&mut runs, step, 16, words, || panic!("extra scratch"), true), (address, true));
+                    assert_eq!(cache.output(&mut runs, step, 16, words, |_| true, || panic!("extra scratch"), true), (address, true));
                 }
                 runs.clear();
-                assert_eq!(cache.output(&mut runs, step, 16, b, || 768, true), (768, false));
-                assert_eq!(cache.output(&mut runs, step, 16, a, || 1024, true), (1024, false));
+                assert_eq!(cache.output(&mut runs, step, 16, b, |_| true, || 768, true), (768, false));
+                assert_eq!(cache.output(&mut runs, step, 16, a, |_| true, || 1024, true), (1024, false));
             }
         }
     }
@@ -1181,7 +1192,7 @@ mod tests {
                 let k = i % distinct;
                 let from = 0x1000_0000 + (k / 2) * 4096;
                 let words = [512, (k % 2) as u32 * 4, 4096, 12, 0];
-                cache.output(&mut runs, Step::Triangles, from, words, || {
+                cache.output(&mut runs, Step::Triangles, from, words, |_| true, || {
                     let at = used;
                     used += 6144;
                     at
@@ -1196,5 +1207,35 @@ mod tests {
         for v2 in [false, true] {
             assert_eq!(measure(v2, 192), (192, 192 * 6144));
         }
+    }
+
+    /// Regression test for `025-verify-v0182` (`E_INVALIDARG 0x80070057` on taped `Close()`):
+    /// a `leaf.is_some()` BLAS that copies unpacked bytes out of `self.bench` must never reuse
+    /// an earlier `ALLOW_UPDATE` BLAS's `ib_cache` VA from `Decodes`, which lay outside `self.bench`
+    /// and turned `at - b.va` into an out-of-bounds `CopyBufferRegion` offset.
+    #[test]
+    fn leaf_decode_never_shares_an_ib_cache_output_outside_the_bench() {
+        let mut cache = Decodes { v2: true, ..Default::default() };
+        let mut runs = Vec::new();
+        let from = 0x1000_0000u64;
+        let words = [512, 0, 4096, 128, 0];
+        let bytes = 3072u64;
+        let ib_cache_va = 0x2000_0000u64;
+        let bench_va = 0x8000_0000u64;
+        let bench_len = 16384u64;
+        let in_bench = |to: u64| to.checked_sub(bench_va).is_some_and(|off| off + bytes <= bench_len);
+
+        // First BLAS (`leaf.is_none()`, `use_ib_cache = true`) unpacks into `ib_cache`.
+        assert_eq!(cache.output(&mut runs, Step::Triangles, from, words, |_| true, || ib_cache_va, true), (ib_cache_va, false));
+        // Second BLAS in the same batch (`leaf.is_some()`) needs a `bench` destination and must not hit `ib_cache_va`.
+        let (leaf_va, shared) = cache.output(&mut runs, Step::Triangles, from, words, in_bench, || bench_va + 256, true);
+        assert!(!shared && leaf_va == bench_va + 256 && in_bench(leaf_va));
+        assert_eq!(runs.len(), 2);
+        // A third `leaf.is_some()` BLAS in the same batch safely shares the `bench` output.
+        assert_eq!(cache.output(&mut runs, Step::Triangles, from, words, in_bench, || panic!("extra bench"), true), (bench_va + 256, true));
+        // A fourth `leaf.is_none()` BLAS can still share without allocating.
+        let (any_va, any_shared) = cache.output(&mut runs, Step::Triangles, from, words, |_| true, || panic!("extra"), true);
+        assert!(any_shared && (any_va == bench_va + 256 || any_va == ib_cache_va));
+        assert_eq!(runs.len(), 2);
     }
 }

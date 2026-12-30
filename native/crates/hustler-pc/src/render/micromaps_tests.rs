@@ -242,3 +242,59 @@ fn hit_the_same_leaves(moves: bool) {
     s.d.rec.segment();
     s.d.quiet();
 }
+
+/// Regression test for `025-verify-v0182` (`E_INVALIDARG 0x80070057` on taped `Close()`):
+/// an `ALLOW_UPDATE` solid BLAS (`leaf.is_none()`, unpacking into `ib_cache`) and a non-opaque
+/// leafy BLAS (`leaf.is_some()`, copying unpacked bytes from `self.bench` for micromaps) share
+/// the exact same packed (`format 53`) index buffer in the same batch, both untaped and taped.
+#[test]
+fn packed_leaf_after_updatable_ib_cache_in_same_batch_closes_cleanly() {
+    for taped in [false, true] {
+        if taped {
+            tape::begin(true).unwrap();
+        }
+        let result = std::panic::catch_unwind(|| {
+            let Some(mut s) = Scene::new("leaves-packed-batch", LOOKS) else { return };
+            if !micromaps::usable(&s.d.gpu.device) {
+                return;
+            }
+            let leaves = 2u32;
+            let mut places: Vec<f32> = Vec::new();
+            for i in 0..leaves {
+                places.extend([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].iter().flat_map(|c| [c[0], c[1], 5.0 + i as f32]));
+            }
+            let at: Vec<u32> = places.iter().map(|f| f.to_bits()).collect();
+            s.d.write(PLACES, &at);
+
+            // One packed block containing all 4 triangles (12 indices: 0,1,2, 2,1,3, 4,5,6, 6,5,7).
+            let tris = [
+                0u32 | 1 << 7 | 2 << 14,
+                2 | 1 << 7 | 3 << 14,
+                4 | 5 << 7 | 6 << 14,
+                6 | 5 << 7 | 7 << 14,
+            ];
+            let mut packed_words = vec![1, tris.len() as u32, 0, 0, 0, 0, 0];
+            packed_words.extend(tris);
+            packed_words.extend([0u32 | 1 << 16, 2 | 3 << 16, 4 | 5 << 16, 6 | 7 << 16]);
+            s.d.write(INDICES, &packed_words);
+
+            let solid = s.geometry([53, 6], [6 * leaves, 4 * leaves], 0, INDICES, PLACES, 12);
+            let mut leafy = solid;
+            leafy[0] = 0; // non-opaque -> `micromaps.wants(...)` returns `Some(leaf)`
+            let (a, a_at) = s.record(ALLOW_UPDATE | 4, &[solid], 0);
+            let (b, b_at) = s.record(4, &[leafy], 0);
+            // SAFETY: records of the test's.
+            unsafe { s.d.rec.build(&[a, b], &[a_at, b_at], &[0, 0]) };
+            s.top(&[(0.0, 1, b_at)]);
+            let _ = s.looks();
+            s.d.rec.segment();
+            s.d.quiet();
+        });
+        if taped {
+            tape::over();
+        }
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
+    }
+}
