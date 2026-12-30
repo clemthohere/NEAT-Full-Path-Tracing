@@ -372,6 +372,128 @@ float3 threeCoats(uint2 coats, uint coat, float along)
           + bytes4(rawWord(coats, coat + 80u)).rgb * saturate(1.0 - 2.0 * abs(along - 0.5))
           + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
 }
+// Dust, mud, wear, rust, and 3-coat clearcoat roughness on vehicles.
+// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+float eased(float x) { x = saturate(x); return x * x * (3.0 - 2.0 * x); }
+float rise(float x, float from, float to) { x -= from; return x == 0.0 ? 0.0 : eased(x / (to - from)); }
+float grown(float x, float2 from, float power) { float k = rise(x, from.x, from.y); return power == 0.0 ? 1.0 : (k > 0.0 ? pow(k, power) : 0.0); }
+float pickOf(float3 v, uint which) { return which == 2u ? v.z : (which == 1u ? v.y : v.x); }
+// Dust, grime along the edges, spray from the wheels and mud: what is said of this
+// vehicle, times a picture of where each gathers, times how low on the body it is.
+void soiled(uint list, uint look, uint flags, bool spared, float bare, inout float3 colour, inout float2 finish, inout float2 coat, inout float fold)
+{
+    uint2 states = noted(OFF_STATES);
+    if (list == 0u || states.x == 0u || (flags & 4u)) return;
+    uint stateIdx = rawWord(gLooks.xy, look * 48u + 36u) >> 16;
+    if (stateIdx == 0xffffu) return;
+    ByteAddressBuffer b = ResourceDescriptorHeap[states.x];
+    uint bytes;
+    b.GetDimensions(bytes);
+    uint s = states.y + stateIdx * 1580u;
+    if (s < states.y || bytes < 960u || s > bytes - 960u) return;
+    float much = asfloat(b.Load(s + 536u));
+    if (!(much > 0.0) || !isfinite(much)) return;
+    float size = asfloat(b.Load(s + 956u));
+    if (!isfinite(size)) return;
+    uint amiss = gAmiss, amissOf = gAmissOf;
+    float3 mask = tap(matWord(list + 72u), moved(coordinates(16u), size * asfloat(b.Load(s + 484u)), 0.0), 0.0).xyz, on = vertexColour(48u).rgb;
+    float4 low = asfloat(b.Load4(s + 512u)), one = asfloat(b.Load4(s + 828u)), two = asfloat(b.Load4(s + 844u)), all4 = asfloat(b.Load4(s + 392u)), lots = asfloat(b.Load4(s + 412u));
+    float2 edges = asfloat(b.Load2(s + 440u)), span = asfloat(b.Load2(s + 700u));
+    float from = asfloat(b.Load(s + 552u));
+    float mud = grown(on.r, asfloat(b.Load2(s + 496u)), two.w) * mask.z * two.z * all4.w;
+    float grime = max(grown(on.r, asfloat(b.Load2(s + 528u)), one.y) * mask.x * one.x * all4.x, spared ? 0.0 : mask.x * asfloat(b.Load(s + 352u)));
+    grime = max(grime, max(grown(on.r, low.zw, one.w) * mask.y * one.z * all4.y, grown(on.r, low.xy, two.y) * mask.z * two.x * all4.z));
+    grime = max(grime, edges.y * saturate((bare * on.b - from) / max(1.0 - from, 1e-4)));
+    [branch] if (lots.x != 0.0 || edges.x != 0.0)
+    {
+        float3 p = tap(matWord(list + 20u), coordinates(60u), 0.5).xyz;
+        uint2 which = b.Load2(s + 736u);
+        grime += lots.x * (pickOf(p, which.x) - 0.5) * saturate(on.b * 2.0 - 1.0) + edges.x * (pickOf(p, which.y) - 0.5) * saturate(1.0 - 2.0 * on.b);
+    }
+    [branch] if (!(flags & 0x10000u) && any(lots.yzw != 0.0))
+    {
+        float3 p = tap(matWord(list + 36u), moved(coordinates(56u), size * asfloat(b.Load(s + 488u)), 0.0), 0.5).xyz - 0.5;
+        grime += lots.y * saturate(1.0 - 2.0 * on.g) * p.x + lots.z * saturate(4.0 * on.g - 3.0) * p.y + lots.w * saturate(2.0 * on.g - 1.0) * p.z;
+    }
+    gAmiss = amiss; gAmissOf = amissOf;
+    float all_ = much * max(lerp(span.x, span.y, max(saturate(grime), mud)), mud);
+    mud *= much;
+    if (!(all_ > 0.0) || !isfinite(all_)) return;
+    float4 wet = asfloat(b.Load4(s + 748u)), at = asfloat(b.Load4(s + 660u)), its = asfloat(b.Load4(s + 324u));
+    float2 hides = asfloat(b.Load2(s + 692u)), fills = asfloat(b.Load2(s + 556u));
+    float damp = rise(on.r, wet.y - wet.z, wet.y) * max(asfloat(b.Load(s + 620u)) * mud, wet.x), dull = rise(all_, asfloat(b.Load(s + 872u)), 1.0);
+    float3 nextColour = lerp(colour, asfloat(b.Load3(s + 240u)) * max(1.0 - wet.w * damp, 0.0), rise(all_, hides.x, hides.y));
+    float2 nextFinish = float2(
+        lerp(finish.x, its.z, rise(all_, at.x, at.y)),
+        lerp(finish.y, lerp(its.x, asfloat(b.Load(s + 764u)), damp), rise(all_, at.z, at.w)));
+    float2 nextCoat = saturate(coat + dull * float2(-asfloat(b.Load(s + 40u)), asfloat(b.Load(s + 200u))));
+    float nextFold = lerp(fold, 1.0, mud == fills.x ? 0.0 : saturate((mud - fills.x) / (fills.y - fills.x)));
+    if (all(isfinite(nextColour))) colour = max(nextColour, 0.0);
+    if (all(isfinite(nextFinish))) finish = saturate(nextFinish);
+    if (all(isfinite(nextCoat))) coat = nextCoat;
+    if (isfinite(nextFold)) fold = saturate(nextFold);
+}
+// A paint's picture: along it, the row and which of the pile.
+float3 coatOf(uint table, uint row, float along)
+{
+    table &= 0x7ffffffu;
+    if (!named(table) || !isFlat(table, IS_ROW) || (row & 0xffffu) == 0xffffu) return 0.0;
+    Texture2DArray<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(table)];
+    float3 v = t.SampleLevel(wrapLinear, float3(clamp(along, 0.004, 0.996), (float(row & 255u) + 0.5) / 256.0, float((row >> 8) & 255u)), 0.0).rgb;
+    return all(isfinite(v)) ? v : 0.0;
+}
+// Wear. Where the vertex colours and a picture say so the paint is gone: to the bare
+// metal, the third coat of each paint, rusty or not; around it to the undercoat, the second.
+float3 rubbed(uint2 said, uint at, float3 seen, float3 on)
+{
+    float3 v = saturate(on * (bytes4(rawWord(said, at)).rgb * seen + bytes4(rawWord(said, at + 4u)).rgb) / 255.0), hard = bytes4(rawWord(said, at + 8u)).rgb;
+    return select(v > 0.0, pow(max(v, 1e-6), 100.0 / max(0.0015379 * hard * hard, 0.001)), 0.0);
+}
+float past(float v, uint word, uint from) { return (v * 255.0 - float((word >> from) & 255u)) / max(float((word >> (from + 8u)) & 255u), 0.001); }
+bool worn(uint2 said, uint row, uint look, uint flags, uint list, bool far, float spots, out float bare, out float under, out float2 along)
+{
+    bare = 0.0; under = 0.0; along = 0.0;
+    uint2 states = noted(OFF_STATES);
+    uint how = said.x ? rawWord(said, row + 48u) : 0u;
+    if (list == 0u || states.x == 0u || !(how & 1u) || (flags & 768u) == 768u) return false;
+    uint stateIdx = rawWord(gLooks.xy, look * 48u + 36u) >> 16;
+    if (stateIdx == 0xffffu) return false;
+    ByteAddressBuffer b = ResourceDescriptorHeap[states.x];
+    uint bytes;
+    b.GetDimensions(bytes);
+    uint s = states.y + stateIdx * 1580u;
+    if (s < states.y || bytes < 960u || s > bytes - 960u) return false;
+    float2 most = asfloat(b.Load2(s + 544u));
+    if (!(max(most.x, most.y) > 0.0) || !all(isfinite(most))) return false;
+    uint which = b.Load(s + 944u), a = rawWord(said, row + 36u), c = rawWord(said, row + 20u);
+    float3 on = vertexColour(which == 1u ? 48u : (which == 2u ? 52u : 4u)).rgb;
+    float size = asfloat(b.Load(s + 956u));
+    if (!isfinite(size)) return false;
+    Uv u = coordinates(16u);
+    uint amiss = gAmiss, amissOf = gAmissOf;
+    float3 seen = tap(matWord(list + (far ? 32u : 40u)), moved(u, size * f16tof32(a), float2((a >> 16) & 255u, a >> 24) / 255.0), 0.0).rgb;
+    if (!(flags & 512u))
+    {
+        float3 m = rubbed(said, row + 24u, seen, on);
+        float4 v = float4(m, f16tof32(rawWord(said, row + 52u)) * spots);
+        uint2 p = uint2(rawWord(said, row + 64u), rawWord(said, row + 68u)), q = uint2(rawWord(said, row + 80u), rawWord(said, row + 84u));
+        float4 soft = 255.0 / max(bytes4(rawWord(said, row + 88u)), 0.001);
+        bare = saturate(most.x * saturate(saturate(past(v.x, p.x, 0u)) + saturate(past(v.y, p.y, 0u)) + saturate(past(v.z, p.y, 16u)) + saturate(past(v.w, p.x, 16u))));
+        along.x = max(saturate(saturate(past(v.x, q.x, 0u) * soft.x) + saturate(past(v.y, q.y, 0u) * soft.y) + saturate(past(v.z, q.y, 16u) * soft.z)), saturate(past(v.w, q.x, 16u) * soft.w));
+    }
+    if (!(flags & 256u) && bare < 1.0)
+    {
+        if (!(how & 2u)) seen = tap(matWord(list + (far ? 64u : 76u)), moved(u, size * f16tof32(c), float2((c >> 16) & 255u, c >> 24) / 255.0), 0.0).rgb;
+        uint p = rawWord(said, row + 72u);
+        float3 m = rubbed(said, row + 8u, seen, float3(saturate(on.x - (on.y + on.z) * float((p >> 16) & 255u) / 255.0), on.yz));
+        float all_ = saturate(m.x + m.y + m.z);
+        under = min(saturate(past(all_, p, 0u)) * max(most.y, 0.0), 1.0) * (1.0 - bare);
+        along.y = saturate(past(all_, rawWord(said, row + 76u), 0u));
+    }
+    gAmiss = amiss; gAmissOf = amissOf;
+    if (!all(isfinite(float4(bare, under, along)))) { bare = 0.0; under = 0.0; along = 0.0; return false; }
+    return bare + under > 0.0;
+}
 bool painted(uint number, uint family, uint record, uint instance, out float3 colour)
 {
     colour = 0.05; gShines = 0.0;
@@ -385,7 +507,8 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     // 255: none, or not known.
     uint over = (number == 156u || number == 40u) ? 196u : (number == 204u ? 224u : ((!ours || number == 191u) ? 255u : 208u));
     uint2 coats = noted(OFF_WORN + 32u), said = noted(OFF_PATH + 568u);
-    uint paints = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 48u) & 0x7ffffffu;
+    uint row_ = ((instance >> 10) & 8191u) * 68u;
+    uint paints = rawWord(gLists.zw, row_ + 48u) & 0x7ffffffu;
     // As the title does: a vehicle without paints of its own wears the plain ones.
     if (paints == 0u) paints = facts.Load(OFF_WORN + 24u) & 0x7ffffffu;
     uint2 its = bytesOf(paints, IS_LIST);
@@ -406,10 +529,11 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     float4 own = tap(pictureOf(record, list, 0u), lies, 0.5);
     float along = saturate(own.y);
     uint coat = (first + paint) * 228u, rgb = rawWord(coats, coat + 16u) & 0xffffffu;
+    uint which_ = said.x != 0u ? rawWord(said, (first + paint) * 100u + 48u) : 0u;
     if (rgb != 0u)
     {
         colour = bytes4(rgb).rgb / 255.0;
-        if (said.x != 0u && (rawWord(said, (first + paint) * 100u + 48u) & 0x10000000u))
+        if (which_ & 0x10000000u)
             colour = threeCoats(coats, coat, along);
     }
     else
@@ -419,11 +543,10 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
         if (table == 0u || table >= NOTHING || !isFlat(table, IS_ROW) || (row & 0xffffu) == 0xffffu) return true; // (all ones: none)
         // A pile of pictures: the row's second byte says which. Read as how
         // blurred the first one is, whole cars came out magenta.
-        Texture2DArray<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(table)];
-        colour = t.SampleLevel(wrapLinear, float3(clamp(along, 0.004, 0.996), (float(row & 255u) + 0.5) / 256.0, float((row >> 8) & 255u)), 0.0).rgb;
+        colour = coatOf(table, row, along);
     }
     // Paint may shine by itself, evenly or as its picture has it: which of its colours do is said beside it, how much in the coat.
-    uint much = rawWord(coats, coat + 72u) >> 24, which_ = said.x != 0u ? rawWord(said, (first + paint) * 100u + 48u) : 0u;
+    uint much = rawWord(coats, coat + 72u) >> 24;
     if (SIGNS && much != 0u && shinyPaint(number))
     {
         if (which_ & 0x100u) gShines += bytes4(rgb).rgb / 255.0;
@@ -433,20 +556,47 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     }
     if (over != 255u && listed_) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
     // How much of a metal, and how rough: from, to, as a picture says; and how
-    // much light gets into the folds.
+    // much light gets into the folds. 3-coat finish, clearcoat roughness, wear/rust,
+    // and dirt/mud adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    float fold = 1.0;
+    float3 wear = 0.5;
+    float2 coated = 0.0; // how much varnish there is on it, and how rough that is
     if (number != 191u)
     {
-        float4 finish = bytes4(rawWord(coats, coat + 24u)) / 255.0;
         gReads = 4u;
-        float3 wear = tap(listed_ ? matWord(list + (far ? 60u : 68u)) : 0u, lies, float4(0.5, 0.5, 1.0, 1.0)).xyz;
-        gFinish = float2(lerp(finish.x, finish.y, wear.x), lerp(finish.z, finish.w, wear.y));
+        wear = tap(listed_ ? matWord(list + (far ? 60u : 68u)) : 0u, lies, float4(0.5, 0.5, 1.0, 1.0)).xyz;
+        // (A paint that turns from one into the next is all three of them, each for its part.)
+        bool turns = (which_ & 0x10000000u) != 0u;
+        float3 parts = turns ? float3(saturate(1.0 - 2.0 * along), saturate(1.0 - 2.0 * abs(along - 0.5)), saturate(2.0 * along - 1.0)) : float3(1.0, 0.0, 0.0);
+        gFinish = 0.0;
+        [loop] for (uint i = 0u; i < (turns ? 3u : 1u); i++)
+        {
+            float4 finish = bytes4(rawWord(coats, coat + i * 76u + 24u)) / 255.0;
+            uint top = rawWord(coats, coat + i * 76u + 60u);
+            if ((top >> 24) & 1u) finish.zw = float((top >> 16) & 255u) / 255.0; // as rough everywhere
+            gFinish += parts[i] * float2(lerp(finish.x, finish.y, wear.x), lerp(finish.z, finish.w, wear.y));
+            coated += parts[i] * float2(top & 255u, (top >> 8) & 255u) / 255.0;
+        }
         gVarnish = true;
-        if (gAsks) { gFinished = all(isfinite(gFinish)); gSheen = 0.0; }
-        colour *= wear.z;
+        fold = wear.z;
+    }
+    uint flags = rawWord(gLists.zw, row_ + 16u), look = rawWord(gLists.zw, row_ + 20u);
+    float bare, under;
+    float2 how;
+    if (listed_ && ours && !rim && number != 191u && worn(said, (first + paint) * 100u, look, flags, list, far, own.z, bare, under, how))
+    {
+        uint table = matWord(list + (far ? 28u : 32u)), third = coat + 152u, second = coat + 76u;
+        gReads = 2u;
+        float3 metal = lerp(bytes4(rawWord(coats, third + 16u)).rgb / 255.0, coatOf(table, rawWord(coats, third + 20u), saturate(own.x)), how.x);
+        float keep = saturate(1.0 - bare - under);
+        colour = colour * keep + metal * bare + coatOf(table, rawWord(coats, second + 20u), how.y) * under;
+        float4 a = bytes4(rawWord(coats, third + 24u)) / 255.0, b = bytes4(rawWord(coats, second + 24u)) / 255.0;
+        gFinish = gFinish * keep + float2(lerp(a.x, a.y, wear.x), lerp(a.z, a.w, wear.y)) * bare + float2(lerp(b.x, b.y, wear.x), lerp(b.z, b.w, wear.y)) * under;
+        coated.x *= keep;
     }
     if (ours && !rim && !far)
     {
-        uint marks = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 60u) & 0x7ffffffu;
+        uint marks = rawWord(gLists.zw, row_ + 60u) & 0x7ffffffu;
         if (marks == 0u) marks = facts.Load(OFF_WORN + 28u) & 0x7ffffffu;
         uint2 rows = noted(OFF_WORN + 40u);
         // (All ones: it has none. Asked for as a list, that was told to the log as a picture that is none, with an atomic addition for every ray to a car.)
@@ -459,6 +609,14 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
             if (which.x) marked(rows, which.x, colour);
             if (which.y) marked(rows, which.y, colour);
         }
+    }
+    if (number != 191u)
+    {
+        // The varnish makes it as smooth as itself: polished paint and dull paint differ by that alone.
+        if (listed_ && ours && !rim && !far) soiled(list, look, flags, (which_ & 8u) != 0u, 1.0 - own.y, colour, gFinish, coated, fold);
+        gFinish.y = lerp(gFinish.y, max(coated.y * coated.y, 0.001), saturate(coated.x));
+        if (gAsks) { gFinished = all(isfinite(gFinish)); gSheen = 0.0; }
+        colour *= fold;
     }
     return true;
 }

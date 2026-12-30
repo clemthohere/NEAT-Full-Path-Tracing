@@ -1212,8 +1212,8 @@ void tellFacts(uint lane : SV_GroupIndex)
     if (lane != 0u) return;
     header(); loadLamps();
     // (Lists that the title may have thrown away since are none: "noted".)
-    static const uint lists[] = { OFF_WORN, OFF_WORN + 8u, OFF_WORN + 16u, OFF_WORN + 32u, OFF_WORN + 40u, OFF_PATH + 484u, OFF_PATH + 568u };
-    [unroll] for (uint l = 0u; l < 7u; l++) dump.Store2(lists[l], noted(lists[l]));
+    static const uint lists[] = { OFF_WORN, OFF_WORN + 8u, OFF_WORN + 16u, OFF_WORN + 32u, OFF_WORN + 40u, OFF_PATH + 484u, OFF_PATH + 568u, OFF_STATES };
+    [unroll] for (uint l = 0u; l < 8u; l++) dump.Store2(lists[l], noted(lists[l]));
     factsOf(FACT_THEIRS, OFF_THEIRS, 6u); factsOf(FACT_SHOWN, OFF_SHOWN, 6u); factsOf(FACT_AIR, OFF_AIR, 1u); factsOf(FACT_SUNS, OFF_SUNS, 1u);
     factsOf(FACT_SPOTS, OFF_SPOTS, 1u); factsOf(FACT_MIST, OFF_MIST, 1u); factsOf(FACT_LEAVES, OFF_LEAVES, 1u); factsOf(FACT_PURE, OFF_PURE + 192u, 1u);
     dump.Store4(FACT_HEAD, uint4(asuint(gLevel), asuint(gReach), gKnown ? 1u : 0u, 0u));
