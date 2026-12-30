@@ -280,7 +280,24 @@ impl Pads {
 fn leaves() -> Vec<Leaf> {
     use larp_game::settings::Page;
     let all = settings::shown();
-    let leaf = |name, page| Leaf { name, items: all.iter().filter(|o| o.def.page == page).map(item).collect() };
+    let leaf = |name, page| {
+        let mut items: Vec<Item> = all.iter().filter(|o| o.def.page == page).map(item).collect();
+        if page == Page::Picture
+            && let Some(pos) = items.iter().position(|it| it.key == "hdr_vignette")
+        {
+            items.insert(
+                pos + 1,
+                Item {
+                    key: "reset_reno4",
+                    label: "Reset RenoDX settings",
+                    about: "Restore all 21 RenoDX.4 grading controls and automatic peak brightness to defaults. HDR10 mode, overlay brightness, Dolby Vision, and env-locked settings stay unchanged.".into(),
+                    when: None,
+                    is: Is::Does,
+                },
+            );
+        }
+        Leaf { name, items }
+    };
     let mut leaves = vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()];
     let trophies = crate::trophies::shown().into_iter().map(|t| Item { key: t.name, label: t.name, about: t.about.into(), when: None, is: Is::Says(t.state) });
     leaves.extend(Some(Leaf { name: "Trophies", items: trophies.collect() }).filter(|leaf| !leaf.items.is_empty()));
@@ -320,6 +337,10 @@ fn item(o: &settings::Shown) -> Item {
         "upscaler" => render::dlss::hindered().map(|why| format!("Not on: {why}.")),
         "ray_reconstruction" => render::dlss::rr_hindered().map(|why| format!("Not on: {why}.")),
         "frame_generation" => render::skodar::hindered().map(|why| format!("Not on: {why}.")),
+        "hdr" => render::hdr::status(),
+        _ if matches!(o.def.target, Target::Reno4(_) | Target::HdrUiNits | Target::DolbyVision) && !render::hdr::on() => {
+            Some("Inactive while SDR.".into())
+        }
         _ => None,
     };
     let about = why.map_or_else(|| o.def.about.into(), |why| format!("{why} {}", o.def.about).into());
@@ -540,6 +561,7 @@ fn done(menu: &mut Menu, act: Act) {
         Act::Set { key, to } if controls::has(key) => (key, controls::set(key, to)),
         Act::Set { key, to } => (key, settings::choose(key, to.checked_sub(1))),
         Act::Bind { key, to } => (key, controls::bind(key, to)),
+        Act::Told("reset_reno4") => ("reset_reno4", settings::reset_reno4()),
         Act::Told(key) => (key, controls::told(key)),
     };
     if let Err(why) = &went {

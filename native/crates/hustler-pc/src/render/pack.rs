@@ -307,9 +307,19 @@ impl Pack {
         Some(Code(Held::File { at: 0, len: map.len, map: Arc::new(map) }))
     }
 
-    /// Whether `hash` is one of the pixel programs that carry both SDR (`OTHER`) and HDR (`USUAL`) forms.
+    /// Whether `hash` is one of the RenoDX.4 HDR-joined programs (may carry an SDR `OTHER` form beside `USUAL`).
     pub(super) fn is_hdr_join(hash: u64) -> bool {
-        larp_shader::emit::hdr_join::ALL.contains(&hash)
+        larp_shader::emit::hdr_join::needs_layer_constants(hash)
+    }
+
+    /// Whether the pack's usual form of `(hash, stage)` carries the VSH5 `RENO4` flag.
+    fn marked(&self, hash: u64, stage: Stage) -> bool {
+        self.entry((hash, stage, USUAL))
+            .is_some_and(|e| self.binding_bytes(e).is_some_and(|b| Bindings::read(b).is_ok_and(|r| r.reno4)))
+    }
+
+    fn binding_bytes(&self, entry: &Entry) -> Option<&[u8]> {
+        self.map.bytes().get(entry.at..entry.at + entry.bindings)
     }
 
     /// Whether it has a finished program `hash` of `stage`.
@@ -334,6 +344,9 @@ impl Pack {
         let binding_bytes = &self.map.bytes()[entry.at..entry.at + entry.bindings];
         let bindings = entry.read.get_or_init(|| {
             let read = Bindings::read(binding_bytes)?;
+            if read.reno4 && !super::hdr_hooks::accepts(hash, stage) {
+                return Err("RenoDX constants on an unknown shader".into());
+            }
             let of = if stage == Stage::Quad { Stage::Pixel } else { stage };
             if read.stage == of { Ok(Arc::new(read)) } else { Err(format!("its binding data is that of a {} program", name(read.stage))) }
         });
@@ -342,7 +355,7 @@ impl Pack {
             return Ok(Program { code: self.code(entry), bindings });
         }
         let newer = || super::decal_tiles::of(hash, stage, &bindings).map(|code| Code(Held::Here(code)));
-        let builtin = || (!other_wanted(hash)).then(|| self.builtins.builtin_native(hash, stage, binding_bytes)).flatten();
+        let builtin = || (!other_wanted(hash) && !bindings.reno4).then(|| self.builtins.builtin_native(hash, stage, binding_bytes)).flatten();
         let code = self
             .other(hash, stage, "")
             .or_else(|| self.ours(hash, stage, WRITTEN))
@@ -378,6 +391,9 @@ impl Pack {
     /// The code of program `hash` with its 16-bit values packed, where the pack has it so; what it reads stands with the usual form. (Of a folder:
     /// `<hash>.<stage>-packed.dxil`.)
     pub fn packed(&self, hash: u64, stage: Stage) -> Option<Code> {
+        if self.marked(hash, stage) {
+            return None;
+        }
         let packed = || self.ours(hash, stage, WRITTEN_PACKED).or_else(|| self.entry((hash, stage, PACKED)).map(|e| self.code(e)));
         self.second(hash, stage).is_none().then(|| self.other(hash, stage, "-packed").or_else(packed)).flatten()
     }

@@ -63,6 +63,7 @@ static QUAD_MASK_BINDINGS: LazyLock<Bindings> = LazyLock::new(|| Bindings {
     root_srvs: Vec::new(),
     root_uavs: Vec::new(),
     system: false,
+    reno4: false,
     cbvs: Vec::new(),
     raw_srvs: Vec::new(),
     structures: Vec::new(),
@@ -486,7 +487,7 @@ impl Made {
 
     /// A pipeline there will be no state of.
     fn refused(why: String, name: Name) -> Self {
-        let made = Self::new(Arc::new(Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, stages: Vec::new(), dwords: 0 }), None, Rectangles::No, None, name);
+        let made = Self::new(Arc::new(Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, reno4: None, stages: Vec::new(), dwords: 0 }), None, Rectangles::No, None, name);
         made.finish(Err(why));
         made
     }
@@ -2219,7 +2220,7 @@ pub(crate) mod tests {
         let not_blob = |code: windows::core::HRESULT| Refusal::from(windows::core::Error::from(code)).not_blob();
         assert_eq!([E_OUTOFMEMORY, windows::Win32::Foundation::E_INVALIDARG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET].map(not_blob), [true, false, true, true]);
         assert!(!Refusal::from("it does not fit".to_owned()).memory && !Refusal::from("it does not fit".to_owned()).not_blob());
-        let plan = Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, stages: Vec::new(), dwords: 0 };
+        let plan = Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, reno4: None, stages: Vec::new(), dwords: 0 };
         let made = Made::new(Arc::new(plan), None, Rectangles::No, None, 7);
         made.wait_until_over();
         assert!(!made.is_stuck());
@@ -3114,7 +3115,10 @@ pub(crate) mod tests {
     fn the_programs_that_make_the_hdr_picture_are_made() {
         let device = chosen_device(false);
         let pack = Arc::new(Pack::open(&real()).unwrap());
-        let takes = |hash: u64| pack.find(hash, Stage::Pixel).is_some_and(|p| p.bindings.words.iter().any(|w| w.1 == Source::Other(super::super::hdr::FIRST)));
+        let takes = |hash: u64| {
+            pack.find(hash, Stage::Pixel)
+                .is_some_and(|p| p.bindings.reno4 || p.bindings.words.iter().any(|w| w.1 == Source::Other(super::super::hdr::FIRST)))
+        };
         let all = created::pipelines(&real().with_extension("pipelines")).unwrap();
         let of: Vec<_> = all.iter().filter(|p| p.pixel.is_some_and(takes)).collect();
         let programs: std::collections::BTreeSet<_> = of.iter().filter_map(|p| p.pixel).collect();

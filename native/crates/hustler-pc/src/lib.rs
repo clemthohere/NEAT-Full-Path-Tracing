@@ -19,6 +19,7 @@ pub mod engine;
 pub use larp_core::large_pages;
 pub mod mods;
 pub mod panels;
+pub(crate) mod reno4;
 pub mod render;
 pub mod scale;
 pub mod scene;

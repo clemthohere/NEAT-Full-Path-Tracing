@@ -42,6 +42,8 @@ const WINDOW_NIGHT: u32 = FROM_US + 0x113;
 const NAMED: u32 = 4;
 /// The bit of the flags that says [`Bindings::only_reads`].
 const ONLY_READS: u32 = 8;
+/// The bit of the flags that says [`Bindings::reno4`] (reads RenoDX.4 `b13, space50` layer constants).
+pub(crate) const RENO4: u32 = 16;
 /// Stands for "every entry of the table" where the data names an entry whose word is taken as a place in the view heap.
 pub(super) const EVERY_ENTRY: u32 = u32::MAX;
 
@@ -109,6 +111,8 @@ pub struct Bindings {
     pub root_uavs: Vec<u8>,
     /// It reads one of t252 to t255, space 1.
     pub system: bool,
+    /// It reads the RenoDX.4 layer constants CBV (`b13, space50`).
+    pub reno4: bool,
     pub cbvs: Vec<Constants>,
     pub raw_srvs: Vec<RawBuffer>,
     pub structures: Vec<Structure>,
@@ -178,8 +182,12 @@ impl Bindings {
             return Err(format!("{} bytes behind the binding data", r.0.len()));
         }
         // Bit 1: it decodes the engine's own records itself, which nothing of ours lays out for it.
-        if flags & !(1 | NAMED | ONLY_READS) != 0 {
+        if flags & !(1 | NAMED | ONLY_READS | RENO4) != 0 {
             return Err(format!("flags {flags:#x}"));
+        }
+        let reno4 = flags & RENO4 != 0;
+        if reno4 && !matches!(stage, Stage::Compute | Stage::Pixel) {
+            return Err(format!("RenoDX constants on a {stage:?} program"));
         }
 
         let words = words(&user_data, flags & 1 != 0)?;
@@ -254,7 +262,7 @@ impl Bindings {
             // the table a word of its own; ported from LarpSandwich_Native's reader.)
             Ok((byte(slot, "a table")?, entry))
         }))?;
-        Ok(Self { stage, words, static_samplers, root_cbvs, root_srvs, root_uavs, system, cbvs, raw_srvs, structures, srvs, bundle, uavs, samplers, halves, slot_entries, named: flags & NAMED != 0, only_reads: flags & ONLY_READS != 0 })
+        Ok(Self { stage, words, static_samplers, root_cbvs, root_srvs, root_uavs, system, reno4, cbvs, raw_srvs, structures, srvs, bundle, uavs, samplers, halves, slot_entries, named: flags & NAMED != 0, only_reads: flags & ONLY_READS != 0 })
     }
 }
 

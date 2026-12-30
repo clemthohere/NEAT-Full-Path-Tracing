@@ -742,6 +742,8 @@ pub(crate) struct Recorder {
     asking: Vec<Asking>,
     /// Our piece of the tables' buffer and our per-list transient view ring + 4-way buffer SRV cache.
     piece: (u64, u64),
+    /// Per-frame CPU snapshot and immutable GPU VA for RenoDX.4 `b13 space50` layer constants.
+    hdr_upload: Option<([u32; 36], u64)>,
     ring: DrawViews,
     v2: bool,
     /// The list that left textures where they were for the next one ([`Open::leads`]).
@@ -862,6 +864,7 @@ impl Recorder {
             narrow: None,
             asking: Vec::new(),
             piece: (0, PIECE),
+            hdr_upload: None,
             ring: DrawViews::new(),
             v2: recorder_v2(),
             led: 0,
@@ -996,6 +999,7 @@ impl Recorder {
         let new_frame = self.frame != frame;
         if new_frame {
             (self.frame, self.piece.1) = (frame, PIECE);
+            self.hdr_upload = None;
             self.copies.clear();
         }
         self.ring.begin(new_frame);
@@ -2353,6 +2357,22 @@ impl Recorder {
                 self.sets[n].anew(signature.as_raw() as usize);
                 if n == 0 { list.SetGraphicsRootSignature(signature) } else { list.SetComputeRootSignature(signature) }
             }
+        }
+        if let Some(param) = plan.reno4 {
+            let words = super::hdr::layer_constants();
+            let address = if let Some((old, address)) = &self.hdr_upload
+                && *old == words
+            {
+                *address
+            } else {
+                let (offset, dst) = self.room(256, 256);
+                // SAFETY: the frame owns these 256 aligned bytes until retirement, as for spilled root words.
+                unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), dst, words.len()) };
+                let address = self.r.views.tables.va + offset;
+                self.hdr_upload = Some((words, address));
+                address
+            };
+            self.set(list, n, param, Kind::Constants, address);
         }
         if let Some(param) = plan.system
             && !self.sets[n].system

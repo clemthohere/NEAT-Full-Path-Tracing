@@ -153,7 +153,6 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use hustler_pc::render::bindings::Bindings;
 use hustler_pc::render::desc::Stage as PackStage;
-use hustler_pc::render::plan::Source;
 use hustler_pc::render::joined;
 use hustler_pc::render::pack::Pack;
 use larp_game::sgd5;
@@ -528,7 +527,9 @@ fn root_code(root: RootType) -> u32 {
 /// Hustler's packs have: without it nothing is known).
 ///
 /// `only_reads`: a program written by hand that writes nowhere ([`only_reads`]; bit 3).
-fn encode_bindings(host: &HostShader, named: bool, only_reads: bool) -> Vec<u8> {
+///
+/// `reno4`: a translated RenoDX.4 HDR compute/pixel program that binds the host layer constants CBV (`b13 space50`; bit 4).
+fn encode_bindings(host: &HostShader, named: bool, only_reads: bool, reno4: bool) -> Vec<u8> {
     const STAGES: [HwStage; 8] = [
         HwStage::Ls,
         HwStage::Hs,
@@ -645,7 +646,11 @@ fn encode_bindings(host: &HostShader, named: bool, only_reads: bool) -> Vec<u8> 
     }
     word(
         &mut out,
-        u32::from(host.packed_shifts) | u32::from(host.direct_tables) << 1 | u32::from(named) << 2 | u32::from(only_reads) << 3,
+        u32::from(host.packed_shifts)
+            | u32::from(host.direct_tables) << 1
+            | u32::from(named) << 2
+            | u32::from(only_reads) << 3
+            | u32::from(reno4) << 4,
     );
     word(&mut out, u32::from(host.raw_uav_shift_base));
     let digest = blake3::hash(&out);
@@ -753,7 +758,11 @@ fn finished(hash: u64, pack_stage: u8, mut host: HostShader, ours: bool, raw: Op
     host = hustler_host(host);
     let mark = fingerprint(&host);
     let only_reads = ours && only_reads(&host.dxil) && raw.is_none_or(only_reads);
-    let bindings = encode_bindings(&host, named && !ours, only_reads);
+    let reno4 = !ours
+        && matches!(host.stage, HwStage::Cs | HwStage::Ps)
+        && emit::hdr_join::needs_layer_constants(hash)
+        && emit::declares_layer_constants(&host.dxil);
+    let bindings = encode_bindings(&host, named && !ours, only_reads, reno4);
     let read = Bindings::read(&bindings)?;
     if read.stage != bindings_stage(pack_stage) {
         return Err(format!(
@@ -1024,7 +1033,7 @@ fn only_tracing() -> bool {
 /// the hand-written one does not (the player's HDR settings), and where the layer draws the hand-written one another way than this renderer
 /// (rectangles without a geometry stage, mesh programs with limits of their own).
 fn translated_here(hash: u64, stage: HwStage) -> bool {
-    !matches!(stage, HwStage::Cs | HwStage::Ps) || emit::hdr_join::ALL.contains(&hash)
+    !matches!(stage, HwStage::Cs | HwStage::Ps) || emit::hdr_join::needs_layer_constants(hash)
 }
 
 /// The raw version of shadow program `hex`, bound as `host` is.
@@ -1167,7 +1176,7 @@ fn translate_one(index: usize, f: &Found, only: bool) -> Done {
             None
         } else if ours {
             Some(finished(f.hash, stage_byte, host.clone(), false, None, named))
-        } else if fits && emit::hdr_join::ALL.contains(&f.hash) {
+        } else if fits && emit::hdr_join::needs_layer_constants(f.hash) {
             Some(finished(f.hash, stage_byte, by_hand.clone(), true, None, false))
         } else {
             None
@@ -2044,20 +2053,21 @@ fn run() -> Result<(), String> {
     );
     let named = entries.iter().filter(|e| e.form == FORM_USUAL && Bindings::read(&e.bindings).is_ok_and(|b| b.named)).count();
     println!("views        {named} programs read only what is bound for them");
-    // Which of the HDR programs took the player's words (Sandwich 165078c's pack report):
-    // every program is translated afresh here, so the join is in or out by what its sites matched.
-    let hdr_taken = larp_shader::emit::hdr_join::ALL
+    // Count how many RenoDX.4 compute/pixel programs declare and take the host layer constants CBV.
+    let hdr_all = entries
         .iter()
-        .filter(|&&hash| {
-            entries.iter().any(|e| {
-                e.hash == hash
-                    && e.stage == STAGE_PIXEL
-                    && e.form == FORM_USUAL
-                    && Bindings::read(&e.bindings).is_ok_and(|b| b.words.iter().any(|w| w.1 == Source::Other(hustler_pc::render::hdr::FIRST)))
-            })
+        .filter(|e| e.form == FORM_USUAL && matches!(e.stage, STAGE_COMPUTE | STAGE_PIXEL) && larp_shader::emit::hdr_join::needs_layer_constants(e.hash))
+        .count();
+    let hdr_taken = entries
+        .iter()
+        .filter(|e| {
+            e.form == FORM_USUAL
+                && matches!(e.stage, STAGE_COMPUTE | STAGE_PIXEL)
+                && larp_shader::emit::hdr_join::needs_layer_constants(e.hash)
+                && Bindings::read(&e.bindings).is_ok_and(|b| b.reno4)
         })
         .count();
-    println!("HDR settings: {hdr_taken} of {} programs take them", larp_shader::emit::hdr_join::ALL.len());
+    println!("HDR settings: {hdr_taken} of {hdr_all} RenoDX.4 programs take layer constants");
     for note in joined_notes.iter().take(20) {
         println!("joined       not made: {note}");
     }
@@ -2119,12 +2129,14 @@ mod tests {
     #[test]
     fn an_empty_interfaces_bindings_read_back() {
         let host = empty_host(HwStage::Cs);
-        let read = Bindings::read(&encode_bindings(&host, false, false)).unwrap();
+        let read = Bindings::read(&encode_bindings(&host, false, false, false)).unwrap();
         assert_eq!(read.stage, PackStage::Compute);
         assert_eq!(read.word_count(), 0);
         assert!(!read.named);
-        assert!(Bindings::read(&encode_bindings(&host, true, false)).unwrap().named);
-        assert!(!read.only_reads && Bindings::read(&encode_bindings(&host, false, true)).unwrap().only_reads);
+        assert!(!read.reno4);
+        assert!(Bindings::read(&encode_bindings(&host, true, false, false)).unwrap().named);
+        assert!(!read.only_reads && Bindings::read(&encode_bindings(&host, false, true, false)).unwrap().only_reads);
+        assert!(Bindings::read(&encode_bindings(&host, false, false, true)).unwrap().reno4);
     }
 
     #[test]
@@ -2172,7 +2184,7 @@ mod tests {
             host.root_uavs.contains(&254),
             "the pool stands with the places"
         );
-        let read = Bindings::read(&encode_bindings(&host, false, false)).unwrap();
+        let read = Bindings::read(&encode_bindings(&host, false, false, false)).unwrap();
         assert_eq!(read.structures.len(), 1);
         assert!(read.structures[0].places && read.structures[0].entry == 3);
         assert!(

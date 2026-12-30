@@ -125,9 +125,40 @@ mod f16native;
 #[cfg(feature = "host")]
 pub mod host;
 mod interphigh;
-/// Where the player's HDR tone mapping goes into a composite and a blit (Sandwich 165078c).
+/// Where the player's HDR tone mapping goes into RenoDX.4 hooks (adapted from mqhaji v0.8.1-renodx.4 / Tequila v1.0.0).
 pub mod hdr_join;
 mod join;
+pub use hdr_join::set_ui_blit as set_reno4_ui;
+
+/// Whether DXIL container `dxil` binds the RenoDX.4 layer constants CBV (`b13, space50`).
+pub fn declares_layer_constants(dxil: &[u8]) -> bool {
+    const CBV: u32 = 2;
+    let Some(psv) = crate::dxbc::Container::parse(dxil)
+        .ok()
+        .and_then(|c| c.part(crate::dxbc::FourCC::PSV0).map(|p| p.data))
+    else {
+        return false;
+    };
+    let word = |at: usize| {
+        psv.get(at..at.checked_add(4)?)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let Some(at) = word(0).map(|info| 4 + info as usize) else {
+        return false;
+    };
+    let (Some(count), Some(size)) = (word(at), word(at + 4)) else {
+        return false;
+    };
+    let size = size as usize;
+    size >= 16
+        && (0..count as usize).any(|i| {
+            let r = at + 8 + i * size;
+            word(r) == Some(CBV)
+                && word(r + 4) == Some(shader::LAYER_CONSTANTS_SPACE)
+                && word(r + 8).is_some_and(|lower| lower <= shader::LAYER_CONSTANTS_REGISTER)
+                && word(r + 12).is_some_and(|upper| upper >= shader::LAYER_CONSTANTS_REGISTER)
+        })
+}
 pub mod key;
 pub use key::{
     EffectiveSettings, TranslatorFacts, effective_settings, set_translator_facts,

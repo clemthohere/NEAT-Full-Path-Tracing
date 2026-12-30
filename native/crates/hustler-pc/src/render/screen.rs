@@ -342,10 +342,11 @@ impl State {
         // SAFETY: an open list of ours; the buffer, the pictures (kept with the list) and the panels' sheets live until it has run.
         let read = unsafe {
             barrier(&list, &buffer, Use::Shown, Use::Target);
+            let ui_white = if bright { hdr::ui_white() } else { 0.0 };
             let laid = Laid {
                 under: Part { texture: &picture.resource, format, bright },
                 over: over.as_ref().map(|(t, f, bright)| Part { texture: &t.resource, format: *f, bright: *bright }),
-                white: chain.white,
+                white: ui_white,
             };
             self.pass.draw(&self.device, &list, n as u32, view, size, format, &laid)?;
             for pane in &panes {
@@ -367,7 +368,7 @@ impl State {
                 let bare = Laid {
                     under: Part { texture: &picture.resource, format, bright },
                     over: None,
-                    white: chain.white,
+                    white: ui_white,
                 };
                 match self.pass.draw(&self.device, &list, n as u32, set.hudless_view, size, format, &bare) {
                     Ok(()) => hudless_ok = true,
@@ -935,6 +936,7 @@ impl Chain {
 
     /// `number`: of this present ([`super::reflex::present_number`]).
     fn present(&mut self, number: u64) -> Result<(), String> {
+        hdr::refresh_metadata(&self.swap, self.bright);
         let (interval, how) = match (wants_refresh(), self.past_refresh()) {
             (true, _) => (1, DXGI_PRESENT(0)),
             (false, true) => (0, DXGI_PRESENT_ALLOW_TEARING),

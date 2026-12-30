@@ -397,8 +397,8 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> bool {
     let Ok(head) = compiled::card(device) else { return false };
     let Ok(program) = std::env::current_exe() else { return false };
     let ours: Vec<u8> = ours::all(device).iter().flat_map(|one| one.name.to_le_bytes()).collect();
-    let hdr_join: Vec<u8> = larp_shader::emit::hdr_join::ALL.iter().flat_map(|h| h.to_le_bytes()).collect();
-    let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, &ours, &hdr_join].concat(), &depends(places));
+    let hdr_join = larp_shader::emit::hdr_join::digest();
+    let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, &ours, &hdr_join[..]].concat(), &depends(places));
     if !looks() {
         return match ready.state() {
             ReadyState::WithWindowsCache => true,
@@ -918,7 +918,7 @@ fn all(
                 None
             }
         };
-        if of.pixel.is_some_and(Pack::is_hdr_join) {
+        if of.pixel.is_some_and(Pack::is_hdr_join) || of.compute.is_some_and(Pack::is_hdr_join) {
             let hdr = pack::with_hdr(true, || pipelines.missing(of, *quad));
             if !matches!(&hdr, Ok((_, name)) if Some(*name) == sdr_name) {
                 lock(&hdr_variants).push((i, hdr));

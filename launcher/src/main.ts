@@ -139,12 +139,13 @@ const TITLE_CASE: Values = {
   full: 'Full',
   display: 'Display',
   game: 'Game',
-  renodrt: 'RenoDRT (reference)',
-  aces: 'ACES',
-  dice: 'DICE',
-  reinhard: 'Reinhard',
-  renodx: 'RenoDX',
-  psychov: 'PsychoV',
+  vanilla: 'Vanilla',
+  vanilla_plus: 'Vanilla+',
+  photopic_drt: 'PhotopicDRT',
+  psychov: 'PsychoV-37',
+  sdr: 'SDR',
+  dci_p3: 'DCI-P3',
+  bt2020: 'BT.2020',
 }
 
 type CacheScope = 'pipelines' | 'textures' | 'old' | 'all'
@@ -409,27 +410,20 @@ function isPathTraced(): boolean {
   return effectiveTitleValue('path_tracing', settingValue('path_tracing')) !== 'off'
 }
 
-/** What a row of the HDR grading needs from the tone mapper, where that is not chosen. */
+/** What a row of the RenoDX.4 HDR grading needs from the tone mapper, where that is not chosen. */
 function hdrRowNeeds(key: string): string | undefined {
-  if (['hdr_tonemap', 'hdr_peak_nits', 'hdr_game_nits', 'hdr_paper_white'].includes(key)) return undefined
+  if (['dolby_vision', 'hdr_tonemap', 'hdr_peak_nits', 'hdr_game_nits', 'hdr_ui_nits', 'hdr_paper_white'].includes(key)) {
+    return undefined
+  }
   const mapper = effectiveTitleValue('hdr_tonemap', settingValue('hdr_tonemap'))
-  if (mapper === 'off') return 'The tone mapper is off.'
-  if (['hdr_hue_processor', 'hdr_per_channel'].includes(key)) {
-    return mapper === 'renodx' ? undefined : 'Only with the RenoDX tone mapper.'
+  if (['hdr_gamut_target', 'hdr_blowout', 'hdr_black_floor'].includes(key)) {
+    return mapper === 'photopic_drt' ? undefined : 'Only with PhotopicDRT.'
   }
-  const renodx = [
-    'hdr_white_clip',
-    'hdr_gamma_correction',
-    'hdr_renodx_upgrade',
-    'hdr_blowout_restoration',
-    'hdr_saturation_correction',
-    'hdr_grade_hue_correction',
-  ]
-  if (renodx.includes(key)) {
-    return ['renodx', 'psychov'].includes(mapper) ? undefined : 'Only with the RenoDX or PsychoV tone mapper.'
+  if (['hdr_highlights', 'hdr_shadows', 'hdr_contrast', 'hdr_saturation'].includes(key)) {
+    return ['photopic_drt', 'psychov'].includes(mapper) ? undefined : 'Only with PhotopicDRT or PsychoV-37.'
   }
-  if (['hdr_hue_correction', 'hdr_grade_strength'].includes(key) && mapper === 'game') {
-    return "Not with the game's own tone mapper."
+  if (key === 'hdr_vignette' && settingValue('vignette') === 'off') {
+    return 'Requires Vignette on.'
   }
   return undefined
 }
@@ -473,7 +467,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'lampShadows' && settingValue('rt_dynamic_shadows') === 'off') {
     return { disabled: true, offHint: 'Only with Ray-traced moving shadows, under Quality.' }
   }
-  if (key === 'hdrAuto' || (key.startsWith('hdr_') && key !== 'hdr')) {
+  if (key === 'hdrAuto' || key === 'dolby_vision' || (key.startsWith('hdr_') && key !== 'hdr')) {
     if (settingValue('hdr') !== 'on') return { disabled: true, offHint: 'Turn on HDR10 above.' }
     const offHint = hdrRowNeeds(key)
     if (offHint) return { disabled: true, offHint }
