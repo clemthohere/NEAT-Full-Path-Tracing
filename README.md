@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.1"><strong>Download NEAT v0.18.1 (version 18.1)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.2"><strong>Download NEAT v0.18.2 (version 18.2)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -50,7 +50,7 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
 - **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, path-traced shrub/fern and wind-swaying tree-leaf shadows, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
 - **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and ray-shadowed volumetric in-scattering in haze and wet night air.
 - **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
-- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability, synchronization, and memory fixes.
+- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability fixes, 20 engine crash and watchdog guards, a WDDM `D3DKMT` VRAM governor, and cached RT-BVH / D3D12 command recording.
 - **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
 
 ### More path-traced screenshots
@@ -126,7 +126,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 As of 30 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 18.1** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 18.2** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -270,6 +270,17 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 ---
 
 ## What is new
+
+### Version 18.2
+
+- **20 engine crash & 30 s watchdog deadlock guards:** prevents visible-list overflows, startup frame-heap races, infinite hash-probe loops, motion-task lock leaks and hangs, empty upload-queue faults, vehicle buffer-pool freelist loops, null model-info and freed child-entity crashes, and O(n²) render-target page overlap checks, plus 8 toggleable game null/bounds crash guards (`LARP_PC_GAME_GUARDS`).
+- **WDDM `D3DKMT` VRAM governor & 8–12 GB stability pack:** tracks live WDDM local video memory residency (`LARP_MEMORY_GOVERNOR`) and dedicated + shared eviction budgets, retires completed DLSS/NGX handles cleanly on reset (`LARP_PC_DLSS_RESET_RETIRE`), retains spare file-texture heaps for 5 seconds with urgent-pressure drop, lazily creates depth twins with early pressure eviction, keeps compute pipelines resident on low-RAM systems (`LARP_PC_KEEP_COMPUTE`), and enforces a shared 8 ms per-frame pipeline wait budget (`LARP_PIPELINE_WAIT_MS`).
+- **Lower memory footprint:** on our RTX 5080 Laptop test PC (1440p noon 72 km/h drive, path tracing `normal`, DLSS Performance + Ray Reconstruction, no Frame Generation), Peak Private Commit dropped by **2.6 GB** (`24,768 MiB` vs `27,355 MiB` in version 17.8) and Max VRAM dropped by **686 MB** (`10,707 MB` vs `11,393 MB`) with **0 MiB demoted** by WDDM.
+- **RT-BVH dynamic BLAS cache (`LARP_PC_RT_V2`):** caches ray-tracing prebuild sizes, dynamic BLAS update scratch, and unpacked 16-bit index buffers (hardened with destination-buffer filtering and bounds checks so Opacity Micromap builds never collide with cached index buffers), narrowing unpack barriers across moving characters and foliage.
+- **D3D12 command recording, DMA & worker throughput pack:** adds in-place barrier emission (`LARP_PC_BARRIER_V2`), a 4-way cache-line transient buffer SRV cache and batched stale-view sweep (`LARP_PC_VIEWS_V2`), bitmask-tracked root-slot command recording (`LARP_PC_RECORDER_V2`), early 8+ graphics command-list batch hand-over (`LARP_PC_HAND_OVER`), coalesced DMA reads with 4 KiB thread-local small-upload sub-allocation (`LARP_PC_DMA_FILES_V2`), coalesced adjacent streamed-memory page runs (`LARP_PC_STREAM_SMOOTH`), RAM-scaled `mimalloc` purge delay, and `ABOVE_NORMAL` process priority on 14+ CPU systems with `NtGetNextThread` enumeration.
+- **6 path-tracing-active optimized native shader overrides:** embeds 6 BLAKE3-verified native DXIL overrides (including volumetric clouds and the road normal bias fix) directly inside `hustler_game.dll`.
+
+Verified on our RTX 5080 Laptop test PC across an 8-shot shipping-path capture suite and a 5,125-frame 1440p noon 72 km/h drive (`34.9 fps` / `28.6 ms`, `9.8 ms` PT GPU pass with version 18.1's added plant, small-prop, and reflection rays; non-PT frame cost unchanged at `16.8 ms` vs `16.7 ms`) with zero errors, zero D3D12/TDR faults, zero micromap failures, and 0 MiB VRAM demoted.
 
 ### Version 18.1
 
@@ -448,7 +459,7 @@ Kept for historical comparison under their original test conditions (measured on
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.18.1](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.1) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.18.2](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.2) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -474,7 +485,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.1`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.2`.
 
 ---
 
@@ -513,9 +524,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.1 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.2 |
 | `hustler-17` | Integration branch (tracks `hustler-NEAT-path-tracing`) |
-| [`v0.18.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.1) (tag) | Version 18.1, the download |
+| [`v0.18.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.2) (tag) | Version 18.2, the download |
+| [`v0.18.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.1) (tag) | Version 18.1 |
 | [`v0.17.8`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8) (tag) | Version 17.8 |
 | [`v0.17.7`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7) (tag) | Version 17.7 |
 | [`v0.17.6`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6) (tag) | Version 17.6 |
