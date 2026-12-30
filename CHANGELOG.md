@@ -2,6 +2,18 @@
 
 > [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md) for license and attribution terms.
 
+## 0.18.1
+
+- **Path-traced shrub/fern shadows & 48 m wind-swaying tree-leaf shadows:** restores small bushes and ferns to the ray-tracing acceleration structure and animates tree-leaf sun shadows in the wind (`LARP_PT_PLANT_SHADOWS`, default on when path tracing is active).
+- **Clean overhead power cables under DLSS/RR/FSR/XeSS:** removes console-TAA widening and dither across 4 shaders so overhead cables render as crisp, unbroken wires instead of frayed dashed lines.
+- **RTX 50 Blackwell sky, cloud, and fog fix:** guards `cloudShadow` sampling under `[branch]` in `gather_classified.hlsli` to prevent dark square sky/cloud blocks on RTX 50 GPUs.
+- **DLSS Ray Reconstruction ≥32 jitter phases:** doubles the Ray Reconstruction jitter floor from 16 to 32 phases for cleaner subpixel convergence on hair, thin geometry, and glass.
+- **Windows Developer Mode `D3DSCache` stutter fix:** stops disabling Windows' `D3DSCache` alongside the driver-managed cache and probes cache health cleanly before device wake, eliminating 40–540 ms first-draw stalls on Developer-Mode Windows PCs.
+- **Steady reflected objects hysteresis:** keeps edge-of-threshold parked cars and props stable in wet-road and storefront reflections (`LARP_RT_STEADY_OBJECTS`).
+- **`fast-bcpack 0.2.1` & broadcast-black skipped Bink movie frames:** restores fast BC7 decoding and initializes skipped startup/TV Bink movie buffers to broadcast black (never solid green), skipping only the first startup film.
+- **Hardened small-prop sun-shadow merging:** adds a queue-safe 4-slot cross-batch GPU snapshot ring fallback for `SCENES[1] -> OF_SUN`, a `0x59` exclusion mask (blocking hair shells, room blockers, water, and distant tree proxies while admitting safe `0x04` combinations), and one-shot `sun_merge_check` telemetry (`result="merged"`).
+- Batch 1 ports credited to [Tequila](https://github.com/recompdev/tequila) v1.0.0 (GPL-3.0-or-later) and original upstream contributors: larp-more-better (v0.8.0/v0.9.0), jorjanion, xalow, Kole, Darner (TrustNo1 / C-GDev), and PengVIn.
+
 ## 0.17.8
 
 - **Vehicle wear, dirt, and 3-coat clearcoat reflections:** reflections now preserve vehicle dirt, mud, wear, rust, and three-coat clearcoat roughness alongside energy-conserving GGX VNDF clearcoat bounce, keeping glossy and weathered vehicles rich, crisp, and firefly-free.
