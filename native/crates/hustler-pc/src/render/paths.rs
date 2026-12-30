@@ -476,6 +476,68 @@ pub(crate) fn running() -> bool {
     on() && WHOLE.load(Relaxed) != 0
 }
 
+// Path traced plant shadows & wind BLAS telemetry, adapted from Tequila
+// (https://github.com/recompdev/tequila, render/pt/plants.rs) and larp-more-better v0.9.0 (GPL-3.0-or-later).
+static PLANT_SHADOWS: AtomicBool = AtomicBool::new(true);
+static PLANT_WIND_ACTIVE: AtomicBool = AtomicBool::new(false);
+static PLANT_SCENES: AtomicU64 = AtomicU64::new(0);
+static PLANT_WIND_SCENES: AtomicU64 = AtomicU64::new(0);
+static PLANT_DYNAMIC: PlantUsage = PlantUsage::new();
+static PLANT_INSTANCES: PlantUsage = PlantUsage::new();
+
+struct PlantUsage {
+    last: AtomicU64,
+    peak: AtomicU64,
+    limit: AtomicU64,
+    scenes_at_limit: AtomicU64,
+}
+
+impl PlantUsage {
+    const fn new() -> Self {
+        Self {
+            last: AtomicU64::new(0),
+            peak: AtomicU64::new(0),
+            limit: AtomicU64::new(0),
+            scenes_at_limit: AtomicU64::new(0),
+        }
+    }
+
+    fn note(&self, [used, limit]: [u32; 2]) {
+        self.last.store(used.into(), Relaxed);
+        self.peak.fetch_max(used.into(), Relaxed);
+        self.limit.store(limit.into(), Relaxed);
+        self.scenes_at_limit
+            .fetch_add(u64::from(limit != 0 && used >= limit), Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlantFilledScene {
+    pub wind: bool,
+    pub dynamic_structures: [u32; 2],
+    pub instances: [u32; 2],
+}
+
+pub(crate) fn set_plant_shadows_enabled(enabled: bool) {
+    PLANT_SHADOWS.store(enabled, std::sync::atomic::Ordering::Release);
+}
+
+pub(crate) fn plant_shadows_active() -> bool {
+    PLANT_SHADOWS.load(std::sync::atomic::Ordering::Acquire) && running()
+}
+
+pub(crate) fn note_plant_filled_scene(scene: PlantFilledScene) {
+    PLANT_WIND_ACTIVE.store(scene.wind, Relaxed);
+    PLANT_SCENES.fetch_add(1, Relaxed);
+    PLANT_WIND_SCENES.fetch_add(u64::from(scene.wind), Relaxed);
+    PLANT_DYNAMIC.note(scene.dynamic_structures);
+    PLANT_INSTANCES.note(scene.instances);
+}
+
+pub(crate) fn clear_plant_wind_override() {
+    PLANT_WIND_ACTIVE.store(false, Relaxed);
+}
+
 fn profile() -> Option<Profile> {
     PROFILES.get((WANTED.load(Relaxed) as usize).checked_sub(1)?).copied()
 }

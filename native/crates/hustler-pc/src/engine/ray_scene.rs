@@ -229,7 +229,11 @@ unsafe extern "system" fn gathers(scene: usize) -> usize {
         ROWS.iter().map(|(_, count)| unsafe { get::<u32>(scene + count) }).sum()
     };
     let fetched = ticks();
+    // SAFETY: `s.base` is the mapped title image and `scene` is the live argument to `INSERT`.
+    let plants = unsafe { super::pt_plants::before_insert(s.base, scene) };
     let answer = engines();
+    // SAFETY: `INSERT` has just completed filling `scene`.
+    unsafe { super::pt_plants::after_insert(s.base, scene, plants) };
     c.scenes.fetch_add(1, Relaxed);
     c.things.fetch_add(things.into(), Relaxed);
     c.fetching.fetch_add(fetched.saturating_sub(began), Relaxed);

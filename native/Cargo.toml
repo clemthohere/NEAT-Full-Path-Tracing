@@ -53,7 +53,7 @@ larp-shader = { path = "crates/larp-shader" }
 larp-tracy = { path = "crates/larp-tracy" }
 larp-deflate = { path = "crates/larp-deflate" }
 # BCPack, AVX2 with scalar fallback (MIT OR Apache-2.0). Verify cache parity before updating.
-fast-bcpack = "=0.2.0"
+fast-bcpack = "=0.2.1"
 larp-opus = { path = "crates/larp-opus" }
 
 # External crates

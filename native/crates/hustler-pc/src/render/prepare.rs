@@ -107,6 +107,24 @@ struct Ready {
     of: Name,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadyState {
+    Missing,
+    WithoutWindowsCache,
+    WithWindowsCache,
+}
+
+/// Below this pipeline cache size, Windows' cache file ratio is too noisy to judge.
+const MIN_CODE_FOR_CACHE_RATIO: u64 = 512 << 20;
+/// Windows' file has at least this part of `pipelines.bin`, if it is whole ([`windows_cache_healthy`]).
+const WHOLE_CACHE_PART: u64 = 32;
+
+/// Whether Windows' `D3DSCache` file is large enough relative to `pipelines.bin` to trust it instead of keeping the driver's own cache active.
+/// Adapted from Tequila (https://github.com/recompdev/tequila, GPL-3.0-or-later).
+fn windows_cache_healthy(place_bytes: u64, code_bytes: u64) -> bool {
+    code_bytes < MIN_CODE_FOR_CACHE_RATIO || place_bytes >= code_bytes / WHOLE_CACHE_PART
+}
+
 impl Ready {
     // (3: the places of a pipeline's samplers are part of what it is kept under, [`super::sampler_places::places`]; what is kept is made anew. 4: what
     // was compiled is finished in another process, [`Came::halves`]. 5: what the driver keeps of ours stays.)
@@ -131,17 +149,43 @@ impl Ready {
         std::fs::metadata(self.folder.join(compiled::LIST)).map_or(0, |m| m.len())
     }
 
+    fn code_bytes(&self) -> u64 {
+        std::fs::metadata(self.folder.join(compiled::CODE)).map_or(0, |m| m.len())
+    }
+
     /// (Somebody may have deleted what is kept: then the list is shorter than it was, or Windows' file is another one.)
-    fn is(&self) -> bool {
+    fn state(&self) -> ReadyState {
         let have = std::fs::read(&self.file).unwrap_or_default();
         let have = have.strip_prefix(Self::TAG).and_then(|have| have.strip_prefix(&self.of.to_le_bytes()));
         let Some(([len, made, bytes], name)) = have.and_then(|have| have.split_first_chunk::<24>()).map(|(numbers, name)| {
             let [len, made, bytes] = [0, 8, 16].map(|at| u64::from_le_bytes(numbers[at..at + 8].try_into().expect("eight bytes")));
             ([len, made, bytes], String::from_utf8_lossy(name).into_owned())
         }) else {
-            return false;
+            return ReadyState::Missing;
         };
-        len > 0 && self.kept() >= len && (name.is_empty() || Place { name, made, bytes }.is_there())
+        if len == 0 || self.kept() < len {
+            return ReadyState::Missing;
+        }
+        if name.is_empty() {
+            return ReadyState::WithoutWindowsCache;
+        }
+        match (Place { name, made, bytes }).current_bytes() {
+            None => ReadyState::Missing,
+            Some(live_bytes) if !windows_cache_healthy(live_bytes, self.code_bytes()) => {
+                tracing::warn!(
+                    "PC renderer: Windows D3DSCache is only {} MiB for a {} MiB pipeline cache; keeping the driver's own shader cache active",
+                    live_bytes >> 20,
+                    self.code_bytes() >> 20
+                );
+                ReadyState::WithoutWindowsCache
+            }
+            Some(_) => ReadyState::WithWindowsCache,
+        }
+    }
+
+    #[cfg(test)]
+    fn is(&self) -> bool {
+        self.state() != ReadyState::Missing
     }
 
     /// `place`: where Windows keeps its half, if that is known.
@@ -346,24 +390,30 @@ impl Drop for Shared {
 
 /// Before the game begins: has everything compiled that is missing for this card, its driver and these programs. The game begins when the other
 /// process says everything is compiled, or when that process fails, hangs or cannot write what it made; quitting in the window ends the game instead,
-/// and what is not kept then is compiled when it is first drawn with.
-pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
-    let Some(folder) = folder(places) else { return };
+/// and what is not kept then is compiled when it is first drawn with. Returns whether Windows' `D3DSCache` is active and healthy for this program.
+pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> bool {
+    let Some(folder) = folder(places) else { return false };
     // (Why there is no card to name is said where what is kept is opened.)
-    let Ok(head) = compiled::card(device) else { return };
-    if !looks() {
-        return;
-    }
-    let Ok(program) = std::env::current_exe() else { return };
+    let Ok(head) = compiled::card(device) else { return false };
+    let Ok(program) = std::env::current_exe() else { return false };
     let ours: Vec<u8> = ours::all(device).iter().flat_map(|one| one.name.to_le_bytes()).collect();
     let hdr_join: Vec<u8> = larp_shader::emit::hdr_join::ALL.iter().flat_map(|h| h.to_le_bytes()).collect();
     let ready = Ready::new(&folder, &program, &[&head[..], OFTEN, &ours, &hdr_join].concat(), &depends(places));
-    if ready.is() {
-        return;
+    if !looks() {
+        return match ready.state() {
+            ReadyState::WithWindowsCache => true,
+            ReadyState::WithoutWindowsCache => false,
+            ReadyState::Missing => driver::probe_cache(device),
+        };
+    }
+    match ready.state() {
+        ReadyState::WithWindowsCache => return true,
+        ReadyState::WithoutWindowsCache => return false,
+        ReadyState::Missing => {}
     }
     if !roomy(&folder) {
         tracing::warn!("PC renderer: whether pipelines are missing is not looked at: there is too little room for them in {}", folder.display());
-        return;
+        return driver::probe_cache(device);
     }
     ready.no_longer();
     let (began, mut speed) = (Instant::now(), Speed::default());
@@ -405,15 +455,18 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
         by_another(other, ours, &mut look)
     });
     let (Far { looked, missing, made, work, done }, minutes) = (last.get(), began.elapsed().as_secs_f64() / 60.0);
-    match came {
+    let windows_cache = match came {
         Ok(Came { whole: true, names, .. }) => {
             tracing::info!("PC renderer: everything is compiled before play: {missing} pipelines, {minutes:.1} minutes");
-            if let Err(why) = ready.say(Place::among(&names).as_ref()) {
+            let place = Place::among(&names);
+            if let Err(why) = ready.say(place.as_ref()) {
                 tracing::warn!("PC renderer: {}: {why}; the next start looks again", folder.display());
             }
+            place.is_some()
         }
         Ok(_) if missing == 0 => {
             tracing::info!("PC renderer: {looked} pipelines were looked at in {minutes:.1} minutes, and it stopped before the rest; the next start looks again");
+            driver::probe_cache(device)
         }
         Ok(_) => {
             let part = f64::from(done) / f64::from(work.max(1)) * 100.0;
@@ -421,15 +474,20 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) {
                 "PC renderer: {made} of {missing} pipelines ({part:.0} % of the work) are compiled before play, {minutes:.1} minutes; the next start goes \
                  on there"
             );
+            driver::probe_cache(device)
         }
-        Err(why) => tracing::warn!(why, "PC renderer: pipelines are not compiled before play"),
-    }
+        Err(why) => {
+            tracing::warn!(why, "PC renderer: pipelines are not compiled before play");
+            driver::probe_cache(device)
+        }
+    };
     if shown && waiting::wish() == Wish::End {
         tracing::info!("the player quit before the game had begun");
         gone(0);
     }
     // (It goes when the game's own window is there.)
     waiting::begins();
+    windows_cache
 }
 
 /// What the names of kept pipelines come from: the programs, and the lists that do not grow while the game runs. (This PC's own is looked at beside
@@ -595,7 +653,8 @@ fn by_another(mut other: Command, ours: bool, look: &mut dyn FnMut(Far) -> bool)
     let far = if gave_up { runs.shown } else { runs.far(sheet.far(), stopped.is_none()) };
     look(far);
     let (names, ours) = (sheet.names(), sheet.ours.load(Acquire));
-    let freed = if [NONE, LATER].contains(&ours) { driver::forget(&names) } else { 0 };
+    let has_place = Place::among(&names).is_some();
+    let freed = if [NONE, LATER].contains(&ours) && driver::should_forget(driver::cache_policy(), has_place) { driver::forget(&names) } else { 0 };
     if freed > 0 {
         tracing::info!("PC renderer: {} MiB that the driver had kept of the same are deleted", freed >> 20);
     }
@@ -709,7 +768,8 @@ pub fn compile_everything(places: &Places, threads: usize) -> Result<(), String>
     unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
     let card::Card { device, graphics, .. } = card::get().ok_or("PC renderer: there is no device")?;
     hlsl::keep_in(own(places));
-    let (compiled, _, drawn) = kept(device, graphics, folder(places).as_deref());
+    let windows_cache = driver::probe_cache(device);
+    let (compiled, _, drawn) = kept(device, graphics, folder(places).as_deref(), windows_cache);
     let compiled = compiled.ok_or("PC renderer: pipelines cannot be kept")?;
     let (finished, of_ours) = finished(device, folder(places).as_deref()).map_or((None, None), |[engines, ours]| (Some(engines), Some(ours)));
     let broken = broken(device, folder(places).as_deref());

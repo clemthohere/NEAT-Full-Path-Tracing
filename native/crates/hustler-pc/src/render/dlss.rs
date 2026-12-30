@@ -898,11 +898,17 @@ pub(crate) extern "system" fn destroy_context(context: *mut *mut c_void, _alloc:
     FFX_OK
 }
 
-/// The jitter phases DLSS takes for a render-to-display ratio: `ceil(8 * ratio^2)`, sixteen at the least. (The old renderer asked
+/// Ray Reconstruction gathers its picture over at least 32 jitter phases, even at native or high
+/// render scales (from Tequila https://github.com/recompdev/tequila 8e018ea, Darner #1229, GPL-3.0-or-later).
+const RR_JITTER_PHASES: i32 = 32;
+
+/// The jitter phases DLSS takes for a render-to-display ratio: `ceil(8 * ratio^2)`, at least 16
+/// for Super Resolution and at least 32 when Ray Reconstruction is active. (The old renderer asked
 /// NGX's driver version for more; here the floor is enough.)
-fn jitter_phase_count(render: u32, display: u32) -> i32 {
+fn jitter_phase_count(render: u32, display: u32, rr: bool) -> i32 {
     let ratio = display as f32 / render.max(1) as f32;
-    ((8.0 * ratio * ratio).ceil() as i32).max(16)
+    let floor = if rr { RR_JITTER_PHASES } else { 16 };
+    ((8.0 * ratio * ratio).ceil() as i32).max(floor)
 }
 
 /// FSR's Halton number (`ffx_fsr3upscaler.cpp` `halton`), as the old renderer answers it.
@@ -932,8 +938,9 @@ pub(crate) extern "system" fn query(_context: *mut *mut c_void, desc: *mut u8) -
             if render == 0 || out.is_null() {
                 return FFX_PARAMETER;
             }
+            let rr = rr_wanted() && !rr_broken();
             // SAFETY: the title's out pointer.
-            unsafe { out.write(jitter_phase_count(render, display)) };
+            unsafe { out.write(jitter_phase_count(render, display, rr)) };
             FFX_OK
         }
         QUERY_JITTER_OFFSET => {
@@ -1569,7 +1576,7 @@ fn sparks_back(list: &ID3D12GraphicsCommandList7, input: &Inputs, stuff: Option<
             size: input.render,
             scale: input.mv_scale,
             shift: input.jitter,
-            phases: jitter_phase_count(input.render[0], input.upscale[0]).unsigned_abs(),
+            phases: jitter_phase_count(input.render[0], input.upscale[0], true).unsigned_abs(),
             reset: input.reset,
             whole: super::paths::sparks_whole(),
         };
@@ -1884,7 +1891,7 @@ fn rr_dispatches(
         extra,
         colour,
         spec_mv,
-        jitter_phase_count(input.render[0], input.upscale[0]).unsigned_abs(),
+        jitter_phase_count(input.render[0], input.upscale[0], true).unsigned_abs(),
         input.reset,
         input.planes,
         input.flags & FFX_DEPTH_INVERTED != 0,
@@ -2298,8 +2305,16 @@ mod tests {
 
     #[test]
     fn phases_and_halton_are_the_ones_the_title_renders_with() {
-        assert_eq!(jitter_phase_count(1706, 2560), 19);
-        assert_eq!(jitter_phase_count(2560, 2560), 16);
+        assert_eq!(jitter_phase_count(1706, 2560, false), 19);
+        assert_eq!(jitter_phase_count(2560, 2560, false), 16);
+        assert_eq!(jitter_phase_count(1280, 2560, false), 32);
+        // Ray Reconstruction gathers over at least 32 jitter phases even at native/high render scales.
+        for drawn in [2560, 2240, 1707, 1485, 1280] {
+            assert_eq!(jitter_phase_count(drawn, 2560, true), 32, "{drawn}");
+        }
+        // Ultra Performance exceeds 32 phases either way.
+        assert_eq!(jitter_phase_count(853, 2560, true), 73);
+        assert_eq!(jitter_phase_count(853, 2560, false), 73);
         assert!((halton(1, 2) - 0.5).abs() < 1e-6);
         assert!((halton(2, 2) - 0.25).abs() < 1e-6);
         assert!((halton(3, 2) - 0.75).abs() < 1e-6);
