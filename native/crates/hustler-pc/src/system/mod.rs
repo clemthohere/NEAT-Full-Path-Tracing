@@ -111,6 +111,28 @@ fn game() -> &'static Game {
     })
 }
 
+/// `Sleep` for the title image: during initial load (`fast_startup::active()`),
+/// shortens only the 8 verified file-polling `Sleep(1|2)` call sites; every
+/// other `Sleep` call forwards directly to Windows `Sleep(ms)`.
+#[unsafe(naked)]
+extern "system" fn fast_startup_sleep(_ms: u32) {
+    core::arch::naked_asm!("mov rdx, [rsp]", "jmp {from}", from = sym fast_startup_sleep_from)
+}
+
+extern "system" fn fast_startup_sleep_from(ms: u32, caller: usize) {
+    let place = caller.wrapping_sub(base());
+    if crate::engine::fast_startup::active() && crate::engine::fast_startup::polling(place, ms) {
+        let began = std::time::Instant::now();
+        while began.elapsed().as_micros() < 25 {
+            std::hint::spin_loop();
+        }
+        std::thread::yield_now();
+        return;
+    }
+    // SAFETY: forwards unchanged to Windows `Sleep`.
+    unsafe { windows_sys::Win32::System::Threading::Sleep(ms) };
+}
+
 /// What the program asks others for and gets from us.
 fn ours(base: usize) -> Vec<Ours> {
     let lists = [
@@ -120,6 +142,7 @@ fn ours(base: usize) -> Vec<Ours> {
         window::imports(),
         ending::imports(),
         threads::imports(),
+        vec![("api-ms-win-core-synch-l1-2-0.dll", "Sleep", fast_startup_sleep as *const () as usize)],
         network::imports(),
         layouts::imports(),
         crate::render::libraries::imports(),

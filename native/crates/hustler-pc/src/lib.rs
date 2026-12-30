@@ -23,6 +23,7 @@ pub(crate) mod reno4;
 pub mod render;
 pub mod scale;
 pub mod scene;
+pub(crate) mod scripthook;
 mod session;
 pub mod settings;
 pub mod start;

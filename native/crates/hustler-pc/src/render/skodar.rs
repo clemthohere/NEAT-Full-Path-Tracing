@@ -248,6 +248,12 @@ fn most() -> u32 {
     MOST.load(Relaxed).min(TAKEN.load(Relaxed)).max(1)
 }
 
+/// The most generated frames per title frame the card itself reports supporting
+/// (1 on RTX 40, up to 5 on RTX 50), used by Reflex tick-hold pacing (`14cf6de`).
+pub(crate) fn by_itself() -> u32 {
+    MOST.load(Relaxed).max(1)
+}
+
 /// What the driver says the card can do.
 fn heard(state: &abi::DlssgState) {
     MOST.fetch_max(state.num_frames_to_generate_max, Relaxed);
@@ -886,12 +892,15 @@ impl Camera {
         // Depth is `a + b / z`: where it is 1 and where it is 0.
         let (one, none) = (b / (1.0 - a), if a == 0.0 { f64::INFINITY } else { -b / a });
         let (near, far) = if inverted { (one, none) } else { (none, if a == 1.0 { f64::INFINITY } else { one }) };
-        let before = before.unwrap_or(eye);
+        let (clip_to_prev_clip, prev_clip_to_clip) = match before {
+            Some(before) => (picture_to_picture(eye, before), picture_to_picture(before, eye)),
+            None => (IDENTITY, IDENTITY),
+        };
         Camera {
             view_to_clip: *to_clip,
             clip_to_view: unprojection(to_clip),
-            clip_to_prev_clip: picture_to_picture(eye, before),
-            prev_clip_to_clip: picture_to_picture(before, eye),
+            clip_to_prev_clip,
+            prev_clip_to_clip,
             position: single(position),
             up: single(up),
             right: single(right),
@@ -1057,6 +1066,36 @@ fn constants(f: &Frame, before: Option<&Eye>, reset: bool) -> abi::Constants {
     }
 }
 
+/// Whether a camera cut (`Frame::reset`) keeps DLSS-G active with a history
+/// reset (`reset = 1` and identity prev/curr matrices) instead of dropping
+/// DLSS-G off for the cut frame. Adapted from jorjanion (Ememas07/tequila #18,
+/// GPL-3.0-or-later). `LARP_PC_SL_KEEP_ON_CUT=0` restores drop-on-cut.
+fn keep_on_cut_value(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn keep_on_cut() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| keep_on_cut_value(std::env::var("LARP_PC_SL_KEEP_ON_CUT").ok().as_deref()))
+}
+
+/// Camera-cut continuity policy: returns `(tag_frame, reset_history)`.
+/// - On a non-cut frame: tags normally without resetting history.
+/// - On a camera cut while DLSS-G is running with `keep = true` (default):
+///   keeps DLSS-G active and resets camera/optical-flow history (`reset = 1`,
+///   identity prev/curr matrices) to avoid Streamline sync-present stalls.
+/// - With `keep = false` (`LARP_PC_SL_KEEP_ON_CUT=0`) while DLSS-G is running:
+///   drops generation for the cut frame and clears history.
+fn cut_action(cut: bool, was_on: bool, keep: bool) -> (bool, bool) {
+    if !cut {
+        (true, false)
+    } else if keep || !was_on {
+        (true, true)
+    } else {
+        (false, true)
+    }
+}
+
 /// Before the screen presents a title frame of `size` through Streamline's
 /// swap chain: the frame's constants and tags (with `frame`, the inputs of
 /// its upscaler dispatch; without, tags emptied: a menu or a load), and the
@@ -1100,13 +1139,15 @@ pub(crate) fn present(number: u64, frame: Option<&Frame>, size: [u32; 2], buffer
         fit
     });
     let rests = RESTS.swap(false, Relaxed);
+    let cut = frame.is_some_and(|f| f.reset);
+    let (tag_on_cut, cut_reset) = cut_action(cut, *given != OFF, keep_on_cut());
     let tagged = match frame {
-        Some(f) if count > 0 && !rests => {
+        Some(f) if count > 0 && !rests && tag_on_cut => {
             let sizes = [f.render, f.vectors_size, size];
             let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-            // No frame before it, or one of other sizes: start anew.
-            let before = last.as_ref().filter(|l| l.sizes == sizes);
-            let constants = constants(f, before.and_then(|l| l.eye.as_ref()), before.is_none());
+            // No frame before it, a camera cut, or one of other sizes: start anew.
+            let before = last.as_ref().filter(|l| l.sizes == sizes && !cut_reset);
+            let constants = constants(f, before.and_then(|l| l.eye.as_ref()), before.is_none() || cut_reset);
             // SAFETY: constants for this frame and viewport.
             let code = unsafe { (sl.set_constants)(&constants, token, &viewport) };
             if code != abi::RESULT_OK {
@@ -1915,5 +1956,36 @@ mod tests {
         assert_eq!(projection(0.1, f32::NAN, 1.0, 1.5, true), IDENTITY);
         assert_eq!(projection(f32::NAN, 1000.0, 1.0, 1.5, true), IDENTITY);
         assert_ne!(projection(0.1, f32::INFINITY, 1.0, 1.5, true), IDENTITY);
+    }
+
+    #[test]
+    fn camera_cut_keeps_dlssg_on_with_history_reset_unless_opted_out() {
+        assert!(keep_on_cut_value(None));
+        assert!(keep_on_cut_value(Some("1")));
+        assert!(keep_on_cut_value(Some("true")));
+        for off in ["0", "off", "false", "no", " OFF "] {
+            assert!(!keep_on_cut_value(Some(off)), "{off}");
+        }
+        // Normal frame: keep on, keep history.
+        assert_eq!(cut_action(false, true, true), (true, false));
+        assert_eq!(cut_action(false, true, false), (true, false));
+        // Camera cut while running with LARP_PC_SL_KEEP_ON_CUT=1 (default): stay on, reset history.
+        assert_eq!(cut_action(true, true, true), (true, true));
+        // Consecutive cut while running with opt-out LARP_PC_SL_KEEP_ON_CUT=0: drop frame, reset history.
+        assert_eq!(cut_action(true, true, false), (false, true));
+        // First frame (was_on = false) with cut: tag fresh with reset.
+        assert_eq!(cut_action(true, false, false), (true, true));
+
+        // Verify reset = true produces reset flag and identity prev/curr matrices even when `before` is passed.
+        let before = eye([4000.5, -2499.75, 30.1], 0.32, 0.8);
+        let after = eye([4120.0, -2300.0, 45.0], 1.45, 0.8);
+        let cut_cam = Camera::of(&after, None, true);
+        assert_eq!(cut_cam.clip_to_prev_clip, IDENTITY);
+        assert_eq!(cut_cam.prev_clip_to_clip, IDENTITY);
+        // Subsequent frame resumes normal motion history from `after`.
+        let next = eye([4121.0, -2299.0, 45.0], 1.47, 0.8);
+        let normal_cam = Camera::of(&next, Some(&after), true);
+        assert_ne!(normal_cam.clip_to_prev_clip, IDENTITY);
+        let _ = before;
     }
 }

@@ -168,7 +168,7 @@ pub enum Room {
 
 /// Sees to it that the driver keeps enough room for the programs of `program`, which need not run.
 pub fn room_for(program: &Path) -> Room {
-    match set(program) {
+    match set(program, false) {
         Ok((_, now)) => Room::There(now),
         Err(Refused(_, ADMINISTRATORS_ONLY)) => Room::Administrator,
         Err(Refused(why, _)) => Room::None(why),
@@ -176,7 +176,7 @@ pub fn room_for(program: &Path) -> Room {
 }
 
 /// Sees to it that the profile of the program at `path` has [`ENOUGH`]. The value there was, and the one there is now.
-fn set(path: &Path) -> Result<(u32, u32), Refused> {
+fn set(path: &Path, reuse_startup: bool) -> Result<(u32, u32), Refused> {
     let mut whole = path.to_str().and_then(text).ok_or("the program's path is too long for the driver")?;
     let name = path.file_name().and_then(|n| n.to_str()).and_then(text).ok_or("the program's name is too long for the driver")?;
     let driver = Driver::load()?;
@@ -188,6 +188,9 @@ fn set(path: &Path) -> Result<(u32, u32), Refused> {
         good(open(&mut all), "NvAPI_DRS_CreateSession")?;
         let done = in_session(&driver, all, &mut whole, name);
         close(all);
+        if reuse_startup {
+            super::startup_profiles::begin(driver.0);
+        }
         done
     }
 }
@@ -252,7 +255,7 @@ pub(super) fn ask_for_room() {
     if cfg!(test) {
         return;
     }
-    let there = std::env::current_exe().map_err(|e| Refused::from(e.to_string())).and_then(|path| set(&path));
+    let there = std::env::current_exe().map_err(|e| Refused::from(e.to_string())).and_then(|path| set(&path, true));
     if let Ok((before, _)) = &there {
         crate::session::room_for_programs(*before);
     }

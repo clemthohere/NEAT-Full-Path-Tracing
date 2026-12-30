@@ -122,6 +122,7 @@ pub(crate) mod xess;
 pub(crate) mod slow;
 pub(crate) mod space;
 mod start;
+pub(crate) mod startup_profiles;
 pub(crate) mod steady_light;
 mod stock;
 mod strayed;

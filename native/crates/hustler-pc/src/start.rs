@@ -193,6 +193,7 @@ fn set_up() -> Result<Option<usize>, String> {
     // SAFETY: the program of this build, by the hash of the file it was made from; nothing of it has run, and this is its first thread.
     unsafe {
         engine::threads::recording_threads(base);
+        engine::fast_startup::before_device(&is, base, image.info());
         render::before_card(&places);
         render::card()?;
         // (NGX, where DLSS is wanted, on the device just made and before the title runs.)
@@ -208,6 +209,8 @@ fn set_up() -> Result<Option<usize>, String> {
         scene::install(base, image.info(), &game.temporary);
         system::install(title::BUILD, base, game)?;
         hustler_input::install(base, host)?;
+        crate::scripthook::install(title::BUILD, base);
+        engine::fast_startup::install(&is, base, image.info())?;
     }
     let libraries = system::libraries();
     let programs: Vec<_> = std::iter::once((title::PROGRAM, &image)).chain(libraries.iter().map(|(name, library)| (&**name, library))).collect();

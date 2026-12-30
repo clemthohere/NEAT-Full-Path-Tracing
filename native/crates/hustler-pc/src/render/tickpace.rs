@@ -242,11 +242,103 @@ struct Frame {
     presented: bool,
 }
 
+/// Flip waits considered for cap-clock pacing and the spare margin kept before
+/// the cap clock, in microseconds (Tequila `14cf6de`, GPL-3.0-or-later).
+const CLOCKED: usize = 8;
+const SPARE_US: i64 = 2_000;
+/// Shortest title frame interval whose half is taken for a 2x FG lock (30 FPS)
+/// and the held-tick count before handing pacing to the driver (Tequila `c11b3cf`).
+const PERIODS: usize = 16;
+const SLOW_US: i64 = 30_000;
+const HALVES: u32 = 120;
+
+/// Detects when held ticks under DLSS 2x FG leave a 30 FPS title at half its
+/// frame rate for long (~10 s), adapted from Tequila `c11b3cf` (GPL-3.0-or-later).
+#[derive(Default)]
+struct Halved {
+    periods: VecDeque<i64>,
+    last_began: Option<i64>,
+    half: u32,
+}
+
+impl Halved {
+    const fn new() -> Self {
+        Self { periods: VecDeque::new(), last_began: None, half: 0 }
+    }
+
+    fn pace(&self) -> Option<i64> {
+        if self.periods.len() < PERIODS {
+            return None;
+        }
+        let mut sorted: Vec<_> = self.periods.iter().copied().collect();
+        let mid = sorted.len() / 2;
+        Some(*sorted.select_nth_unstable(mid).1)
+    }
+
+    fn observe_began(&mut self, began: i64) {
+        if let Some(prev) = self.last_began.replace(began) {
+            let period = began - prev;
+            if period > 0 {
+                if self.periods.len() == PERIODS {
+                    self.periods.pop_front();
+                }
+                self.periods.push_back(period);
+            }
+        }
+    }
+
+    /// A tick was held `held` microseconds at frame interval `interval` us.
+    /// Returns `true` once `HALVES` locked ticks accumulate, resetting the counter.
+    fn record(&mut self, held: i64, interval: u32) -> bool {
+        let interval = i64::from(interval);
+        let locked = interval >= SLOW_US && self.pace().is_some_and(|pace| pace * 10 >= interval * 19 && held * 3 >= pace);
+        self.half = if locked { self.half + 1 } else { self.half.saturating_sub(2) };
+        let halved = self.half >= HALVES;
+        if halved {
+            self.half = 0;
+        }
+        halved
+    }
+}
+
+/// Cap-clock flip wait tracker (Tequila `14cf6de`, GPL-3.0-or-later): when a
+/// binding frame-rate limit holds presents, lets ticks begin later by the least
+/// recent flip wait minus [`SPARE_US`] so frames do not line up before the cap.
+struct CapClock {
+    waits: VecDeque<i64>,
+    last_began: Option<i64>,
+}
+
+impl CapClock {
+    const fn new() -> Self {
+        Self { waits: VecDeque::new(), last_began: None }
+    }
+
+    fn flipped(&mut self, wait_us: i64) {
+        if self.waits.len() == CLOCKED {
+            self.waits.pop_front();
+        }
+        self.waits.push_back(wait_us);
+    }
+
+    fn target(&self, enabled: bool, interval_us: u32) -> Option<i64> {
+        let was = self.last_began.filter(|_| enabled && interval_us != 0)?;
+        let held = self.waits.iter().filter(|&&w| w > 0).count();
+        if self.waits.len() < CLOCKED || held <= CLOCKED / 2 {
+            return None;
+        }
+        let least = *self.waits.iter().min()?;
+        Some(was + i64::from(interval_us) + least - SPARE_US)
+    }
+}
+
 struct State {
     /// For the render thread, and for the card.
     threads: Dues,
     card: Dues,
     under: Under,
+    cap: CapClock,
+    halved: Halved,
     /// What [`State::at`] counts from.
     epoch: Option<Instant>,
     /// Oldest first.
@@ -278,6 +370,8 @@ impl State {
             threads: Dues::new(),
             card: Dues::new(),
             under: Under { forecasts: [None; 2], tick: None, over: None, stands: None },
+            cap: CapClock::new(),
+            halved: Halved::new(),
             epoch: None,
             frames: VecDeque::new(),
             number: 0,
@@ -314,15 +408,20 @@ impl State {
         // It is the next frame's, if it has one. (The render thread may not have begun the one before yet.)
         let number = self.number + 1 + u64::from(self.under.over.is_some());
         let (threads, card) = (self.threads.next(number), self.card.next(number));
+        let clocked = self.cap.target(by_clock(), super::pace::interval_us());
         self.under.forecasts = [threads.0, card.0];
         // (Before enough is known, as in the engine's first frames, a tick begins at once.)
-        threads.1.max(card.1).map_or(0, |begins| (begins - now).clamp(0, MOST_US))
+        threads.1.max(card.1).max(clocked).map_or(0, |begins| (begins - now).clamp(0, MOST_US))
     }
 
     /// A tick begins at `now`, after `waited`.
-    fn tick(&mut self, waited: i64, now: Instant) {
-        self.under.tick = Some(Tick { waited, began: self.at(now), forecasts: std::mem::take(&mut self.under.forecasts) });
+    fn tick(&mut self, waited: i64, now: Instant) -> i64 {
+        let began = self.at(now);
+        self.cap.last_began = Some(began);
+        self.halved.observe_began(began);
+        self.under.tick = Some(Tick { waited, began, forecasts: std::mem::take(&mut self.under.forecasts) });
         self.under.stands = None;
+        began
     }
 
     /// The tick is over: the update thread lets the render thread into the frame, and needs it to be through with the one before.
@@ -549,6 +648,17 @@ impl super::queued::Hears for Clock {
     }
 }
 
+/// Whether the tick hold paces to the frame-rate cap clock (`LARP_TICK_HOLD_CAP=0` disables).
+pub(super) fn by_clock() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_TICK_HOLD_CAP").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")))
+}
+
+/// A picture waited `wait` for the frame-rate cap clock ([`super::pace`]).
+pub(super) fn flipped(wait: Duration) {
+    state().cap.flipped(us(wait));
+}
+
 /// The engine has presented a frame.
 pub(super) fn presented() {
     let mut s = state();
@@ -564,7 +674,16 @@ pub(super) fn wait() {
     let give = if by() == By::Title { state().next(before) } else { 0 };
     super::pace::sleep(Duration::from_micros(give as u64));
     let now = Instant::now();
-    state().tick(us(now.saturating_duration_since(before)), now);
+    let held = us(now.saturating_duration_since(before));
+    let halved = {
+        let mut s = state();
+        s.tick(held, now);
+        let fg_2x = super::reflex::streamline_generates() && super::skodar::wanted_count() == 1;
+        fg_2x && crate::system::window::in_front() && super::frames::world_drawn() && s.halved.record(held, super::pace::interval_us())
+    };
+    if halved {
+        super::reflex::halved();
+    }
 }
 
 /// The tick about to run was paced by the driver, which slept for `waited` (or by nobody): its hand-over counts as one after a wait of this module's.
@@ -1022,5 +1141,47 @@ mod tests {
         assert_eq!(parse_by(" Driver "), By::Driver);
         assert_eq!(parse_by("none"), By::None);
         assert_eq!(parse_by("what"), By::Title);
+    }
+
+    #[test]
+    fn held_ticks_at_half_the_titles_rate_are_told() {
+        let of = |period: i64| {
+            let mut h = Halved::new();
+            h.periods.extend([period; PERIODS]);
+            h
+        };
+        // 2x in the report: 15 frames a second of 30, most ticks held some 45 ms, a few not at all.
+        let mut h = of(66_700);
+        let told = (1..=4 * HALVES).find(|i| h.record(if i % 16 == 0 { 0 } else { 45_000 }, 33_333));
+        assert!(told.is_some_and(|n| (HALVES..2 * HALVES).contains(&n)), "{told:?}");
+        assert_eq!(h.half, 0);
+        // At the title's rate, above half of it, with nothing held, and half of 60: never.
+        for (interval, period, held) in [(33_333, 33_333, 11_000), (33_333, 50_000, 30_000), (33_333, 66_700, 0), (16_667, 33_333, 20_000)] {
+            let mut h = of(period);
+            assert!((0..20 * HALVES).all(|_| !h.record(held, interval)), "{interval} {period} {held}");
+        }
+        // Nor where only every other tick says so.
+        let mut h = of(66_700);
+        assert!((0..20 * HALVES).all(|i| !h.record(if i % 2 == 0 { 45_000 } else { 0 }, 33_333)));
+    }
+
+    #[test]
+    fn cap_clock_holds_ticks_to_cap_with_spare_margin() {
+        let mut cap = CapClock::new();
+        cap.last_began = Some(100_000);
+        // Needs CLOCKED samples and more than half held.
+        for _ in 0..CLOCKED - 1 {
+            cap.flipped(5_000);
+        }
+        assert_eq!(cap.target(true, 26_316), None);
+        cap.flipped(4_000);
+        assert_eq!(cap.target(false, 26_316), None);
+        assert_eq!(cap.target(true, 0), None);
+        assert_eq!(cap.target(true, 26_316), Some(100_000 + 26_316 + 4_000 - SPARE_US));
+        // When half or more waits are zero (cap not binding), returns None.
+        for _ in 0..CLOCKED / 2 {
+            cap.flipped(0);
+        }
+        assert_eq!(cap.target(true, 26_316), None);
     }
 }

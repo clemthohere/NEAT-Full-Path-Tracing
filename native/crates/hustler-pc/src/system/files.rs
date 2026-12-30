@@ -187,6 +187,12 @@ impl File {
         /// (Windows counts them with 32 bits.)
         const MOST: usize = 1 << 30;
         let handle = self.handle.load(Relaxed);
+        if crate::engine::fast_startup::active()
+            && self.name.ends_with("shaders.rpf")
+            && crate::engine::fast_startup::shaders::copy(handle, at, out)
+        {
+            return Ok(out.len());
+        }
         LANDED.with(|landed| {
             // SAFETY: a structure of numbers and nothing.
             let mut place: OVERLAPPED = unsafe { std::mem::zeroed() };

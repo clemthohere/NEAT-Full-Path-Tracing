@@ -4,9 +4,24 @@
 //! goes on without, and the turn of the screen's picture, for which it does wait before each present. That holds it to its rate. Here one clock
 //! stands for all of them. It ticks once in the length of a frame, counted from its start, so that being late once does not add up; and an event
 //! happens once a tick, so no two waits for the same one end on one tick.
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+/// Current frame interval in microseconds (`Pace::set` / `Pace::wait`).
+static INTERVAL_US: AtomicU32 = AtomicU32::new(16_667);
+/// Whether the frame-rate cap clock held recent flip waits.
+static CAPPED: AtomicBool = AtomicBool::new(false);
+
+/// Current frame interval in microseconds (e.g. 33_333 at 30 FPS, 16_667 at 60 FPS).
+pub(super) fn interval_us() -> u32 {
+    INTERVAL_US.load(Relaxed)
+}
+
+/// Whether a binding frame-rate limit is currently holding presents.
+pub(super) fn capped() -> bool {
+    CAPPED.load(Relaxed)
+}
 
 /// What a wait of the engine's is for: that one counts its frames.
 const FRAME: u32 = 0;
@@ -83,6 +98,7 @@ impl Pace {
     pub(super) fn set(&self, microseconds: u32) {
         let asked = if microseconds == 0 { SIXTIETH } else { Duration::from_micros(microseconds.into()) };
         let every = length(asked, (self.cap)());
+        INTERVAL_US.store(every.as_micros().min(u128::from(u32::MAX)) as u32, Relaxed);
         {
             let mut c = self.clock();
             c.asked = asked;
@@ -95,11 +111,12 @@ impl Pace {
     pub(super) fn wait(&self, event: u32, milliseconds: u32, how: u32) -> (bool, Option<u64>) {
         let place = (event as usize).min(2);
         let limit = Duration::from_millis(milliseconds.into());
+        let cap = (self.cap)();
         let (tick, left, every) = {
             let mut c = self.clock();
             let now = Instant::now();
             // (The player may have changed it.)
-            let every = length(c.asked, (self.cap)());
+            let every = length(c.asked, cap);
             if every != c.every {
                 c.set(every, now);
             }
@@ -108,6 +125,14 @@ impl Pace {
         };
         let came = left <= limit;
         let slept = left.min(limit);
+        if event != FRAME {
+            INTERVAL_US.store(every.as_micros().min(u128::from(u32::MAX)) as u32, Relaxed);
+            let held = came && !left.is_zero();
+            if held != capped() {
+                CAPPED.store(held, Relaxed);
+            }
+            super::tickpace::flipped(if came { left } else { Duration::ZERO });
+        }
         sleep(slept);
         if came {
             let mut c = self.clock();

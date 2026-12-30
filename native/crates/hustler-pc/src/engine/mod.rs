@@ -16,6 +16,7 @@ pub mod budget;
 pub mod color_filter;
 mod crashguard;
 pub mod crowds;
+mod csm_tuning;
 pub(crate) mod driver_threads;
 mod early;
 pub mod effects;
@@ -24,6 +25,7 @@ mod event_pool;
 pub mod exit_game;
 mod fade_in;
 mod far_objects;
+pub(crate) mod fast_startup;
 pub mod first_person;
 mod gradient;
 mod hair;
@@ -258,6 +260,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // (Both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` say otherwise.)
     weather::install(base);
     rain::install(base, weather::installed());
+    // (Stops blocky dynamic half-res CSM fallback by default; `LARP_SHADOW_FIX=1` enables full sun + night shadow tuning.)
+    csm_tuning::install(crate::title::BUILD, base);
     tracing::info!("the engine: every change is in place");
     Ok(())
 }

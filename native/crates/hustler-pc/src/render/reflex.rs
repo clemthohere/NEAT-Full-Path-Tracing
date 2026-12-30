@@ -233,10 +233,75 @@ pub(super) fn asked_for() -> bool {
     wanted().on()
 }
 
-/// Whether the wait before a tick is [`super::tickpace`]'s and not the driver's: while Reflex is asked for, unless NVIDIA's frame generation makes
-/// frames, or the driver's was asked for by name. (Intel's has a wait of its own at the present, where no input is read. This one goes with it.)
+/// Set when NVAPI cannot turn off the driver's hold behind Streamline so FG
+/// pacing falls back cleanly to `slReflexSleep` (Tequila `14cf6de`).
+static FG_REFUSED: AtomicBool = AtomicBool::new(false);
+/// Set when held ticks under DLSS 2x halve a 30 FPS title's frame rate for
+/// ~10 seconds so pacing is handed back to the driver (Tequila `c11b3cf`).
+static HALVED: AtomicBool = AtomicBool::new(false);
+
+fn shared_by(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Some(true),
+        "0" | "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// `LARP_PC_REFLEX_FG_FIX=0` leaves DLSS 2x (and RTX 40 3x/4x) pacing to the driver.
+fn fg_fix() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_PC_REFLEX_FG_FIX").ok().as_deref().and_then(shared_by) != Some(false))
+}
+
+/// With a binding flip cap, an idle GPU can coexist with several queued ticks
+/// where our tick hold does not pace to the cap's clock (`tickpace::by_clock`).
+fn cap_holds() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    let enabled = *ON.get_or_init(|| {
+        std::env::var("LARP_PC_REFLEX_FG_CAP").ok().as_deref().and_then(shared_by) != Some(false)
+            && !super::tickpace::by_clock()
+    });
+    enabled && super::pace::capped()
+}
+
+/// How the ticks are held with `each` pictures to a frame on a card that makes
+/// `itself` of them natively. An RTX 40 (`itself == 1`) with 3x/4x enabled is
+/// held like 2x; RTX 50 (`itself > 1`) and proxy generators stay driver-paced.
+/// Adapted from Tequila `14cf6de` (GPL-3.0-or-later).
+const fn paced_as(each: u32, itself: u32, proxy: bool) -> u32 {
+    if itself == 1 && each > 1 && !proxy { 1 } else { each }
+}
+
+/// Whether Streamline FG ticks stay with `slReflexSleep` rather than our hold.
+fn driver_paces(each: u32, fix: bool, refused: bool, capped: bool, proxy: bool) -> bool {
+    each != 1 || !fix || refused || capped || proxy
+}
+
+/// Called by [`super::tickpace`] when held ticks under DLSS 2x halve a 30 FPS
+/// title's frame rate for long (Tequila `c11b3cf`, GPL-3.0-or-later).
+pub(super) fn halved() {
+    if !HALVED.swap(true, Relaxed) {
+        tracing::info!("Reflex: held ticks halved the frame rate with DLSS 2x; handing pacing to the driver");
+        arm();
+    }
+}
+
+/// Whether the wait before a tick is [`super::tickpace`]'s and not the driver's:
+/// while Reflex is asked for, including DLSS 2x (and RTX 40 3x/4x) unless opted
+/// out (`LARP_PC_REFLEX_FG_FIX=0`), refused behind Streamline, halved at 30 FPS,
+/// or held by a binding cap without cap-clock pacing.
 pub(super) fn title_paces() -> bool {
-    asked_for() && super::tickpace::by_title() && !streamline_generates()
+    if !asked_for() || !super::tickpace::by_title() {
+        return false;
+    }
+    if !streamline_generates() {
+        return true;
+    }
+    let each = super::skodar::wanted_count();
+    let alike = paced_as(each, super::skodar::by_itself(), false);
+    let left = FG_REFUSED.load(Relaxed) || HALVED.load(Relaxed);
+    !driver_paces(alike, fg_fix(), left, cap_holds(), false)
 }
 
 /// NVIDIA's frame generation is to make frames.
@@ -251,12 +316,13 @@ fn drivers(mode: Mode) -> Mode {
 }
 
 /// `ours`: the wait before a tick is not the driver's. `generates`: [`streamline_generates`], which makes none without Reflex (its status 2 says so).
-/// `Mode::Boost` is passed through even when `ours` is true so GPU clock boost stays active while [`tick_begin`] skips driver sleep.
+/// Streamline FG always receives `Mode::On` (or `Mode::Boost`) even when `ours` holds the ticks; the driver's low-latency hold behind Streamline is then
+/// turned off via NVAPI in [`give_streamline`]. `Mode::Boost` is passed through even when `ours` is true so GPU clock boost stays active while [`tick_begin`] skips driver sleep.
 fn told(mode: Mode, ours: bool, generates: bool) -> Mode {
     match mode {
         Mode::Boost => Mode::Boost,
+        _ if generates => Mode::On,
         _ if ours => Mode::Off,
-        Mode::Off if generates => Mode::On,
         _ => mode,
     }
 }
@@ -308,18 +374,50 @@ fn skodar_deferred() -> bool {
     true
 }
 
+/// When our own tick hold runs alongside Streamline FG, turns off the driver's
+/// low-latency hold behind Streamline via NVAPI so `Present()` does not stall
+/// while keeping Streamline's Reflex state active for DLSS-G (Tequila `14cf6de`).
+fn disable_driver_hold_behind_streamline(boost: bool) -> bool {
+    let Some(card) = super::card::get() else { return false };
+    let device = card.device.as_raw() as usize;
+    let Ok(api) = API.get_or_init(|| load(device)) else { return false };
+    let mut params = SleepMode {
+        version: version::<SleepMode>(),
+        low_latency: 0,
+        boost: u8::from(boost),
+        minimum_interval_us: 0,
+        use_markers: 1,
+        use_min_queue_time: 0,
+        reserved: [0; 30],
+    };
+    // SAFETY: host device and versioned `NV_SET_SLEEP_MODE_PARAMS_V1`.
+    let status = unsafe { (api.set_sleep_mode)(api.device as *mut c_void, &mut params) };
+    if status != 0 {
+        tracing::warn!(status, "Reflex: driver refused SleepMode(off) behind Streamline");
+    }
+    status == 0
+}
+
 /// Gives `mode` to Streamline's Reflex (Skodar in), one thread at a time, as
 /// [`apply`] gives it to NVAPI. Streamline took it or refused it is kept in
 /// `STREAMLINE_ACTIVE`; a refusal leaves the tick's sleep and markers undriven.
 fn give_streamline(mode: Mode) {
     let _held = APPLY.lock().unwrap_or_else(PoisonError::into_inner);
-    let ours = title_paces();
-    let driver = told(mode, ours, streamline_generates());
-    if STREAMLINE_GIVEN.load(Relaxed) == both(mode, driver) && STREAMLINE_ACTIVE.load(Relaxed) {
+    let generates = streamline_generates();
+    let mut ours = title_paces();
+    let driver = told(mode, ours, generates);
+    let key = both(mode, driver) | (u8::from(ours) << 7);
+    if STREAMLINE_GIVEN.load(Relaxed) == key && STREAMLINE_ACTIVE.load(Relaxed) {
         return;
     }
     let code = super::skodar::reflex_mode(driver as u32);
-    STREAMLINE_GIVEN.store(both(mode, driver), Relaxed);
+    if code == 0 && ours && generates && !disable_driver_hold_behind_streamline(mode == Mode::Boost) {
+        tracing::warn!("Reflex: cannot turn off the driver's hold behind Streamline, leaving FG pacing to the driver");
+        FG_REFUSED.store(true, Relaxed);
+        ours = false;
+    }
+    let key = both(mode, driver) | (u8::from(ours) << 7);
+    STREAMLINE_GIVEN.store(key, Relaxed);
     STREAMLINE_ACTIVE.store(code == 0, Relaxed);
     if code == 0 {
         if mode.on() || driver.on() {
@@ -632,9 +730,29 @@ mod tests {
     fn nvidias_frame_generation_has_reflex_on_whatever_is_asked_for() {
         let all = |ours, generates| [Mode::Off, Mode::On, Mode::Boost].map(|mode| told(mode, ours, generates));
         assert_eq!(all(false, true), [Mode::On, Mode::On, Mode::Boost]);
+        assert_eq!(all(true, true), [Mode::On, Mode::On, Mode::Boost]);
         assert_eq!(all(false, false), [Mode::Off, Mode::On, Mode::Boost]);
         assert_eq!(all(true, false), [Mode::Off, Mode::Off, Mode::Boost]);
         assert_eq!(told(Mode::Boost, true, false), Mode::Boost);
+    }
+
+    #[test]
+    fn an_unlocked_rtx_40_is_held_in_3x_and_4x_like_in_its_own_2x() {
+        let own = |each, itself, proxy, fix, refused, capped| {
+            let alike = paced_as(each, itself, proxy);
+            !driver_paces(alike, fix, refused, capped, proxy)
+        };
+        assert!((1..=3).all(|each| own(each, 1, false, true, false, false)));
+        // Opt-out switch, driver refusal/halved fallback, binding cap, and proxy leave them to the driver.
+        assert!((1..=3).all(|each| {
+            !own(each, 1, false, false, false, false)
+                && !own(each, 1, false, true, true, false)
+                && !own(each, 1, false, true, false, true)
+                && !own(each, 1, true, true, false, false)
+        }));
+        // An RTX 50 makes 3x and 4x natively (driver-paced); a card before RTX 40 makes none.
+        assert!((2..=3).all(|each| !own(each, 5, false, true, false, false) && !own(each, 0, false, true, false, false)));
+        assert_eq!([paced_as(0, 1, false), paced_as(2, 1, false), paced_as(2, 5, false), paced_as(2, 1, true)], [0, 1, 2, 2]);
     }
 
     #[test]
