@@ -77,6 +77,37 @@ fn choice(of: &Setting, text: &str) -> Option<Option<usize>> {
     if text.eq_ignore_ascii_case("default") {
         return Some(None);
     }
+    if of.target == Target::Hdr {
+        return match text.trim().to_ascii_lowercase().as_str() {
+            "0" | "off" | "false" | "no" => Some(Some(0)),
+            "1" | "on" | "true" | "yes" | "hdr10" | "renodx" => Some(Some(1)),
+            _ => None,
+        };
+    }
+    if of.target == Target::HdrUiNits {
+        let n = text.parse::<f64>().ok().filter(|v| v.is_finite())?.clamp(48.0, 500.0);
+        return of
+            .choices
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| (a.value - n).abs().total_cmp(&(b.value - n).abs()))
+            .map(|(i, _)| Some(i));
+    }
+    // Legacy NEAT Sandwich-v1 `settings.ini` compatibility for peak and tone mapper.
+    if of.target == Target::Reno4(1)
+        && (text.eq_ignore_ascii_case("auto") || text.eq_ignore_ascii_case("display") || text.trim() == "0")
+    {
+        return Some(None);
+    }
+    let text = if of.target == Target::Reno4(0) {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "game" | "off" => "vanilla",
+            "renodrt" | "renodx" | "aces" | "dice" | "reinhard" => "photopic_drt",
+            _ => text,
+        }
+    } else {
+        text
+    };
     let by_text = of.choices.iter().position(|c| c.text.eq_ignore_ascii_case(text));
     let by_number = || text.parse::<f64>().ok().and_then(|n| of.choices.iter().position(|c| (c.value - n).abs() < 1e-4));
     // (Upscalers and a generator for other cards, which files of older versions still name. DLSS stands in their place; the line stays until the player
@@ -117,6 +148,20 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => Some(1.0),
             _ => None,
         },
+        Target::Hdr => match word.as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" | "hdr10" | "renodx" => Some(1.0),
+            _ => None,
+        },
+        Target::DolbyVision => match word.as_str() {
+            "0" | "off" | "false" | "no" => Some(0.0),
+            "1" | "on" | "true" | "yes" => Some(1.0),
+            "2" | "auto" => Some(2.0),
+            _ => None,
+        },
+        Target::Reno4(field) => larp_game::settings::reno4_env(field, text),
+        Target::HdrUiNits => text.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(48.0, 500.0)),
+        Target::HdrPaperWhite => text.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(80.0, 500.0)),
         _ => match (choice(of, text).flatten(), word.as_str()) {
             (Some(i), _) => Some(of.choices[i].value),
             (None, "off" | "false" | "no") => Some(0.0),
@@ -199,11 +244,15 @@ fn write(path: &Path, before: Option<&str>, text: &str) -> std::io::Result<()> {
     done
 }
 
+fn one_writes() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Writes what is chosen for one option into the file. One after the other, and each what is chosen by then: of two changes in quick succession the last
 /// one stands there.
 fn keep_chosen(path: &Path, of: &'static Setting) -> Result<(), String> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let _one = one_writes();
     let pick = state().as_ref().and_then(|s| s.opts.iter().find(|o| o.def.key == of.key)?.pick);
     let kept = keep(path, of, pick.map_or("default", |i| of.choices[i].text));
     kept.map_err(|e| format!("it counts until the game ends; it is not kept: {e}"))
@@ -211,9 +260,16 @@ fn keep_chosen(path: &Path, of: &'static Setting) -> Result<(), String> {
 
 /// Writes a value for one option into the file, as it is by now.
 fn keep(path: &Path, of: &Setting, value: &str) -> std::io::Result<()> {
+    keep_lines(path, &[(of.key, value)], of.page)
+}
+
+/// Atomically updates multiple `key = value` lines in `path` under `page`.
+fn keep_lines(path: &Path, lines: &[(&str, &str)], page: Page) -> std::io::Result<()> {
     let before = read(path)?;
     let mut file = file::File::parse(&before.clone().unwrap_or_else(file::default_text));
-    file.set(of.key, value, of.page);
+    for &(key, value) in lines {
+        file.set(key, value, page);
+    }
     write(path, before.as_deref(), &file.text())
 }
 
@@ -265,7 +321,10 @@ fn tell(o: &Opt) {
         Target::Upscaler | Target::UpscalerScale | Target::RayReconstruction => crate::render::dlss::chosen(),
         Target::DisplayMode => crate::system::window::covers(value != Some(0.0)),
         Target::Hdr => crate::render::hdr::ask(value),
-        Target::HdrTonemap { field } => crate::render::hdr::ask_word(field, value),
+        Target::DolbyVision => crate::render::hdr::dolby::set(crate::render::hdr::dolby::Mode::of(value)),
+        Target::Reno4(field) => crate::reno4::set(field, value.map(|v| v as f32)),
+        Target::HdrUiNits => crate::render::hdr::set_ui_nits(value.unwrap_or(203.0) as f32),
+        Target::HdrPaperWhite => crate::render::hdr::set_white(value.map(|v| v as f32)),
         Target::Sharpening => crate::render::sharpen::ask(value),
         Target::Sharpener => crate::render::sharpen::ask_filter(value),
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
@@ -274,7 +333,12 @@ fn tell(o: &Opt) {
         Target::CrowdDensity => engine::crowds::set_people(value.map(|v| v as f32)),
         Target::TrafficDensity => engine::crowds::set_cars(value.map(|v| v as f32)),
         Target::ColorFilter => engine::color_filter::set(value.map(|v| v as f32)),
-        Target::ScreenEffect(effect) => engine::effects::keep(effect, value != Some(0.0)),
+        Target::ScreenEffect(effect) => {
+            if effect == ScreenEffect::Vignette {
+                crate::reno4::master_vignette(value != Some(0.0));
+            }
+            engine::effects::keep(effect, value != Some(0.0));
+        }
         Target::RainFix => engine::rain::set(value.map(|v| v != 0.0)),
         Target::ExitGameMenu => engine::exit_game::set(value != Some(0.0)),
         Target::ReflectionRays => engine::reflections::ask(value),
@@ -617,6 +681,40 @@ fn idle(of: &Setting) -> bool {
     // while the game runs is kept for the next start, as Streamline has
     // to be in before the device is made; see `choose`.)
     later.contains(&of.target) || ["sync_interval", "scaling_mode"].contains(&of.key)
+}
+
+/// Save the whole RenoDX.4 reset once, then publish it live only after the write succeeds.
+/// Skips env-locked settings and leaves `hdr`, `hdr_paper_white`, and `dolby_vision` untouched.
+pub(crate) fn reset_reno4() -> Result<(), String> {
+    let _writer = one_writes();
+    let mut guard = state();
+    let s = guard.as_mut().ok_or("Settings unavailable")?;
+    let mut lines = Vec::new();
+    let mut changes = Vec::new();
+    for (i, o) in s.opts.iter().enumerate() {
+        if o.env.is_some() {
+            continue;
+        }
+        let value = match o.def.target {
+            // Explicit diffuse white prevents inheriting an unrelated overlay white.
+            Target::Reno4(2) => "203",
+            Target::Reno4(_) | Target::HdrUiNits => "default",
+            _ => continue,
+        };
+        let pick = choice(o.def, value).ok_or_else(|| format!("Invalid default for {}", o.def.key))?;
+        lines.push((o.def.key, value));
+        changes.push((i, pick));
+    }
+    if changes.is_empty() {
+        return Err("All RenoDX settings are locked".into());
+    }
+    keep_lines(&s.path, &lines, Page::Picture).map_err(|e| e.to_string())?;
+    for (i, pick) in changes {
+        let o = &mut s.opts[i];
+        o.pick = pick;
+        tell(o);
+    }
+    Ok(())
 }
 
 /// The player chooses for an option: one of its choices, or none. It counts at once where that is possible; the file keeps it. An error says why it
@@ -1356,8 +1454,14 @@ mod tests {
         assert!(!idle(setting("graphics_preset")));
     }
 
+    fn alone() -> MutexGuard<'static, ()> {
+        static TEST_STATE: Mutex<()> = Mutex::new(());
+        TEST_STATE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     #[test]
     fn graphics_preset_applies_its_bundle_and_skips_what_the_environment_says() {
+        let _one = alone();
         let folder = std::env::temp_dir().join(format!("hustler-preset-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("settings.ini");
@@ -1396,6 +1500,77 @@ mod tests {
     }
 
     #[test]
+    fn reno4_controls_round_trip_for_all_native_fields() {
+        let mut file = file::File::parse("[picture]\nhdr = on\nhdr_ui_nits = 178\n");
+        let mut seen = 0;
+        for def in SETTINGS.iter().filter(|d| matches!(d.target, Target::Reno4(_))) {
+            seen += 1;
+            let count = def.choices.len();
+            for i in [0, count / 2, count - 1] {
+                let c = &def.choices[i];
+                assert_eq!(choice(def, c.text), Some(Some(i)), "{}", def.key);
+                file.set(def.key, c.text, Page::Picture);
+                let mut all = opts(&file.text());
+                assert_eq!(opt(&mut all, def.key).value(), Some(c.value), "{}", def.key);
+                assert_eq!(opt(&mut all, "hdr_ui_nits").value(), Some(178.0));
+            }
+        }
+        assert_eq!(seen, 20);
+        // Legacy Sandwich-v1 compatibility: `hdr_peak_nits = display` -> auto (None), `hdr_tonemap = renodx` -> photopic_drt.
+        assert_eq!(choice(setting("hdr_peak_nits"), "display"), Some(None));
+        assert_eq!(choice(setting("hdr_peak_nits"), "0"), Some(None));
+        assert_eq!(choice(setting("hdr_peak_nits"), "auto"), Some(None));
+        assert_eq!(opt(&mut opts("hdr_tonemap = renodx\n"), "hdr_tonemap").value(), Some(2.0));
+        assert_eq!(opt(&mut opts("hdr_tonemap = game\n"), "hdr_tonemap").value(), Some(0.0));
+    }
+
+    #[test]
+    fn reno4_ui_settings_round_trip_and_apply_live() {
+        let mut all = opts("[picture]\nhdr = on\ndolby_vision = auto\nhdr_paper_white = 150\nhdr_ui_nits = 178\n");
+        let def = setting("hdr_ui_nits");
+        assert_eq!(def.target.layer_default(), Some("203"));
+        let ui = opt(&mut all, "hdr_ui_nits");
+        assert_eq!(ui.value(), Some(178.0));
+        ui.pick = choice(def, "500").unwrap();
+        assert_eq!(ui.value(), Some(500.0));
+        assert_eq!(opt(&mut all, "hdr_paper_white").value(), Some(150.0));
+        assert_eq!(opt(&mut all, "dolby_vision").value(), Some(2.0));
+        for value in ["48", "178", "203", "500"] {
+            let mut file = file::File::parse("[picture]\nhdr = on\n");
+            file.set("hdr_ui_nits", value, Page::Picture);
+            assert_eq!(opt(&mut opts(&file.text()), "hdr_ui_nits").value(), value.parse::<f64>().ok());
+        }
+    }
+
+    #[test]
+    fn reno4_reset_skips_locked_and_aborts_on_write_failure() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let _one = alone();
+        let path = std::env::temp_dir().join(format!("neat-reno4-reset-{}.ini", std::process::id()));
+        let text = "[picture]\nhdr_ui_nits = 500\nhdr_game_nits = 300\nhdr_paper_white = 250\ndolby_vision = auto\n";
+        std::fs::write(&path, text).unwrap();
+        let mut all = opts(text);
+        opt(&mut all, "hdr_ui_nits").env = Some(178.0);
+        *state() = Some(State { path: path.clone(), unread: None, opts: all, output: None, changed: Vec::new(), several: false });
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(reset_reno4().is_err());
+        assert_eq!(opt(&mut state().as_mut().unwrap().opts, "hdr_game_nits").value(), Some(300.0));
+        drop(lock);
+        reset_reno4().unwrap();
+        assert_eq!(opt(&mut state().as_mut().unwrap().opts, "hdr_ui_nits").value(), Some(178.0));
+        assert_eq!(opt(&mut state().as_mut().unwrap().opts, "hdr_game_nits").value(), Some(203.0));
+        assert_eq!(opt(&mut state().as_mut().unwrap().opts, "hdr_paper_white").value(), Some(250.0));
+        assert_eq!(opt(&mut state().as_mut().unwrap().opts, "dolby_vision").value(), Some(2.0));
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("hdr_ui_nits = 500"), "{saved}");
+        assert!(saved.contains("hdr_game_nits = 203"), "{saved}");
+        assert!(saved.contains("hdr_paper_white = 250"), "{saved}");
+        assert!(saved.contains("dolby_vision = auto"), "{saved}");
+        *state() = None;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn what_failed_in_one_mode_is_tried_again_in_another() {
         use crate::render::dlss;
         let all = opts("upscaler = dlss\nupscaler_mode = performance\nray_reconstruction = on\n");
@@ -1422,7 +1597,16 @@ mod tests {
     fn a_menu_has_only_what_does_something() {
         let hidden: Vec<_> = SETTINGS.iter().filter(|d| idle(d)).map(|d| d.key).collect();
         let nothing = ["neural_rendering", "sync_interval", "rr_rt_blend", "rt_ultra"];
-        assert!(nothing.iter().all(|key| hidden.contains(key)) && !hidden.contains(&"dark_edges") && !hidden.contains(&"hdr") && !hidden.contains(&"hdr_tonemap") && !hidden.contains(&"hdr_paper_white"), "{hidden:?}");
+        assert!(
+            nothing.iter().all(|key| hidden.contains(key))
+                && !hidden.contains(&"dark_edges")
+                && !hidden.contains(&"hdr")
+                && !hidden.contains(&"dolby_vision")
+                && !hidden.contains(&"hdr_tonemap")
+                && !hidden.contains(&"hdr_ui_nits")
+                && !hidden.contains(&"hdr_paper_white"),
+            "{hidden:?}"
+        );
         // (Ray Reconstruction, Beer RR and the raw reflections do something now.)
         assert!(!hidden.contains(&"ray_reconstruction") && !hidden.contains(&"reflection_rays") && !hidden.contains(&"beer_rr") && !hidden.contains(&"rr_raw"), "{hidden:?}");
         // (Reflex does something now, live: see `render::reflex`.)

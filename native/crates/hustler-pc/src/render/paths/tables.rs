@@ -315,6 +315,7 @@ impl Reads<'_> {
             root_srvs: Vec::new(),
             root_uavs: vec![WORLD],
             system: self.lists,
+            reno4: false,
             cbvs: self.constants.iter().map(|&(register, (slot, entry))| Constants { register, slot, entry }).collect(),
             raw_srvs: self.raws.iter().map(|&(register, (slot, entry))| RawBuffer { register, slot, entry, max_bytes: 0 }).collect(),
             structures: Vec::new(),

@@ -27,9 +27,9 @@ pub(super) mod intersect;
 /// Host ray queries in place of structure walks (`emit::sites`), a child module likewise.
 #[path = "rayquery.rs"]
 mod rayquery;
-/// The tone mapping of a picture for a screen in HDR, a child module likewise (Sandwich 165078c).
-#[path = "hdr_lower.rs"]
-mod hdr_lower;
+/// RenoDX.4 HDR lowering hooks and 64^3 LUT baker (adapted from mqhaji v0.8.1-renodx.4 / Tequila v1.0.0).
+mod hdr;
+mod reno4_lut;
 /// Typed buffer accesses that move 16-bit halves, a child module likewise.
 #[path = "halves.rs"]
 mod halves;
@@ -1683,8 +1683,9 @@ struct Lower<'a> {
     /// (`window_rooms`, larp-more-better #437): SSA values live in their
     /// defining block, so a block change remakes them.
     window_gains: Option<(usize, [V; 3])>,
-    /// Where the player's HDR settings go in (`super::hdr_join`, Sandwich 165078c).
+    /// Where the player's HDR settings go in (`super::hdr_join`, RenoDX.4).
     hdr_sites: super::hdr_join::Sites,
+    hdr_footage_on: Option<V>,
     /// Where the title's noise is made, in the programs that have another beside it ([`even_noise`]).
     noises: HashMap<(usize, usize), even_noise::Noise>,
     /// What is written goes here instead (the HDR flag a join needs, made on the spot).
@@ -4860,7 +4861,8 @@ impl<'a> Lower<'a> {
             block: vec![None; p.blocks.len()],
             cur: 0,
             window_gains: None,
-            hdr_sites: super::hdr_join::sites(x.p, super::by_hash::current_hash()),
+            hdr_sites: super::hdr_join::Sites::default(),
+            hdr_footage_on: None,
             noises: even_noise::sites(x.p, super::by_hash::current_hash()),
             capture: None,
             bools: HashMap::new(),
@@ -5652,9 +5654,19 @@ impl<'a> Lower<'a> {
 
     fn run(mut self) -> Result<Lowered, Stop> {
         let p = self.x.p;
+        let hash = super::by_hash::current_hash();
+        let hdr_join = super::hdr_join::needs_layer_constants(hash);
+        if hdr_join {
+            self.hdr_sites = super::hdr_join::sites(p, hash);
+        }
         self.halves_only = self.places_read_as_halves();
         self.packed_shifts = Self::packed_shifts_enabled();
-        if super::abi::unified() {
+        // Both branches of either 64^3 LUT builder (and calibration) must resolve the exact
+        // same descriptors. Keep their entries in the table even under unified promotion.
+        let lut_builder = super::hdr_join::LUT_BAKERS.contains(&hash);
+        if lut_builder || super::hdr_join::CALIBRATION.contains(&hash) {
+            debug_assert!(self.promoted_cbvs.is_empty());
+        } else if super::abi::unified() {
             self.plan_unified();
             // 12-20 N5 begin
             // Native binding disables the unified planner. Only fixed
@@ -5725,6 +5737,10 @@ impl<'a> Lower<'a> {
             self.mesh_prologue(mesh).map_err(|w| unsupported(0, w))?;
             self.block[order[0]] = Some(self.cur);
         }
+        if let Some(baker) = self.hdr_sites.lut_baker {
+            self.hdr_lut_baker_prologue(baker).map_err(|w| unsupported(0, w))?;
+            self.block[order[0]] = Some(self.cur);
+        }
         for &b in &order {
             self.cur = self.block[b].expect("reachable");
             self.cur_ir = b;
@@ -5774,13 +5790,20 @@ impl<'a> Lower<'a> {
             let mut i = 0;
             self.mode16 = self.round16[b];
             while i < p.blocks[b].insts.len() {
+                if hdr_join {
+                    self.hdr_before_inst(b, i)
+                        .map_err(|w| unsupported(p.blocks[b].insts[i].machine.offset, w))?;
+                }
                 if let Err(e) = self.inst(b, i) {
                     if self.split_join_needed && matches!(e, Stop::Fail(_)) {
                         return Err(unsupported(0, LANE_MASK));
                     }
                     return Err(e);
                 }
-                self.hdr_after(b, i);
+                if hdr_join {
+                    self.hdr_after_inst(b, i)
+                        .map_err(|w| unsupported(p.blocks[b].insts[i].machine.offset, w))?;
+                }
                 self.mode16 = round16_after(&p.blocks[b].insts[i], self.mode16);
                 if let Some(end) = self.sections.get(&b).and_then(|s| s.get(&i)).map(|s| s.end) {
                     self.close_span();
@@ -15694,8 +15717,14 @@ impl<'a> Lower<'a> {
                     let a = f(self, 0)?;
                     return float(self, a);
                 }
-                let (a, bb) = (f(self, 0)?, f(self, 1)?);
-                let bb = self.hdr_finite(bb);
+                let (a, mut bb) = (f(self, 0)?, f(self, 1)?);
+                if self.hdr_sites.finite_adds.is_some_and(|adds| adds.contains(&self.cur_site)) {
+                    let finite = self.s.op(c, "isSpecialFloat.f32", Attr::ReadNone, self.s.t.i1, 10, &[bb]);
+                    let zero = self.s.m.f32(0);
+                    let cleaned = self.s.m.select(c, finite, bb, zero);
+                    let active = self.hdr_custom_active(c);
+                    bb = self.s.m.select(c, active, cleaned, bb);
+                }
                 let r = match name {
                     "v_add_f32" => self.s.m.bin(c, Bin::Add, a, bb),
                     "v_sub_f32" => self.s.m.bin(c, Bin::Sub, a, bb),
@@ -19141,8 +19170,15 @@ impl<'a> Lower<'a> {
                 })
                 .collect();
         }
-        if !*d16 && !int_load {
-            xs = self.hdr_sampled((b, i), h, join_sampler, xs)?;
+        if self.hdr_sites.bloom == Some((b, i)) && !*d16 && !int_load {
+            let active = self.hdr_custom_active(self.cur);
+            for x in &mut xs {
+                let cleaned = self.finite_bloom(*x);
+                *x = self.s.m.select(self.cur, active, cleaned, *x);
+            }
+        }
+        if !*d16 && !int_load && let Some(at) = self.hdr_sites.lut.filter(|at| at.sample == (b, i)) {
+            xs = self.hdr_join(&at, h, join_sampler, &xs)?;
         }
         for (k, x) in xs.into_iter().enumerate() {
             self.write(inst, Reg::V(reg + k as u8), x, guard);
@@ -20190,8 +20226,10 @@ impl<'a> Lower<'a> {
             stores = plain;
             self.store_packed(&packed)?;
         }
+        let export_rgb = self.hdr_export_rgb(&e, b, i, &stores)?;
         for (id, col, value, half) in stores {
-            let mut x = self.i32_of(value)?;
+            let replacement = export_rgb.filter(|_| col < 3 && half.is_none()).map(|rgb| rgb[usize::from(col)]);
+            let mut x = if let Some(f) = replacement { self.as_int(f) } else { self.i32_of(value)? };
             if let Some(high) = half {
                 // An f16 half, declared a 32-bit float on the host.
                 let c = self.cur;
@@ -20215,8 +20253,8 @@ impl<'a> Lower<'a> {
             let (suffix, x) = match el.comp {
                 9 if half.is_some() => (".f32", self.as_float(x)),
                 9 => {
-                    let f = match self.floats.get(&value) {
-                        Some(&f) => f,
+                    let f = match replacement.or_else(|| self.floats.get(&value).copied()) {
+                        Some(f) => f,
                         None => self.as_float(x),
                     };
                     (".f32", f)

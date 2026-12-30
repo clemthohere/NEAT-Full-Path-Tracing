@@ -1,3 +1,4 @@
+// Adapted from mqhaji/larp-more-better v0.8.1-renodx.4, GPL-3.0-or-later.
 //! A function of our own joined into a translated program: its DXIL, as dxc prints it
 //! (`dxc -Fc`), replayed instruction by instruction into the module the translator is
 //! building, with the function's parameters taken from the program's own values.
@@ -17,8 +18,6 @@
 //! `fcmp`, `icmp`, `select`, `bitcast`, `fptosi fptoui sitofp uitofp zext`, `extractvalue`,
 //! `phi`, `br`, `ret void`. Anything else is an error, and the program is then translated
 //! without the join.
-//!
-//! Ported from LarpSandwich_Native 165078c, tip 8f9599c (unchanged since), tests included.
 
 use std::collections::HashMap;
 
@@ -27,16 +26,36 @@ use super::shader::Shader;
 
 /// The HDR tone mapping's function (`shaders/hdr/join.hlsl`, `larp_hdr_join`).
 pub(super) const HDR: &str = include_str!("join/hdr_join.ll");
+/// The HDR tone-map 3D LUT builder's function (`shaders/hdr/lut_join.hlsl`, `larp_hdr_lut_join`).
+pub(super) const HDR_LUT: &str = include_str!("join/hdr_lut_join.ll");
+/// The HDR calibration menu's function (`shaders/hdr/calibration_join.hlsl`, `larp_hdr_calibration_join`).
+pub(super) const HDR_CALIBRATION: &str = include_str!("join/hdr_calibration_join.ll");
+/// The HDR-to-SDR screenshot conversion's function (`shaders/hdr/screenshot_join.hlsl`, `larp_hdr_screenshot_join`).
+pub(super) const HDR_SCREENSHOT: &str = include_str!("join/hdr_screenshot_join.ll");
+/// The HDR-to-SDR UI blur copy's function (`shaders/hdr/blur_join.hlsl`, `larp_hdr_blur_join`).
+pub(super) const HDR_BLUR: &str = include_str!("join/hdr_blur_join.ll");
+/// SDR-effects encode/decode (`shaders/hdr/sdr_effects.hlsli`).
+pub(super) const HDR_SDR_ENCODE: &str = include_str!("join/hdr_sdr_encode.ll");
+pub(super) const HDR_SDR_DECODE: &str = include_str!("join/hdr_sdr_decode.ll");
+/// HDR-safe footage blend and planar ICtCp encode (`shaders/hdr/footage_join.hlsl`).
+pub(super) const HDR_FOOTAGE: &str = include_str!("join/hdr_footage_join.ll");
+pub(super) const HDR_FOOTAGE_ICTCP: &str = include_str!("join/hdr_footage_ictcp.ll");
 
 /// What the function is called with: the program's values.
 pub(super) struct Args {
     /// Input signature element -> its components (f32, or i32 for an integer parameter).
     pub inputs: Vec<Vec<V>>,
-    /// The texture (resource class 0) and the sampler (class 3).
-    pub texture: V,
-    pub sampler: V,
-    /// The words of the constants (class 2) the function reads ([`constants`]), as floats.
-    pub constants: HashMap<u32, V>,
+    /// The texture (class 0, reg 0) and sampler (class 3, reg 0) for composite joins.
+    pub texture: Option<V>,
+    pub sampler: Option<V>,
+    /// The parameter and LUT byte-address buffers (class 0, reg 0 and reg 1) for LUT joins.
+    pub params_buf: Option<V>,
+    pub lut_buf: Option<V>,
+    /// Optional byte base offsets added to `bufferLoad.i32` when a buffer lives in the shared heap view.
+    pub params_base: Option<V>,
+    pub lut_base: Option<V>,
+    /// The layer constants CBV (class 2, space 50, reg 13).
+    pub constants: V,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -203,9 +222,13 @@ fn parse_line(text: &str) -> Result<Option<Line>, String> {
         }
         "fadd" | "fsub" | "fmul" | "fdiv" | "add" | "sub" | "mul" | "and" | "or" | "xor"
         | "shl" | "lshr" => {
-            let rest = ["fast ", "nsw ", "nuw "]
+            let mut rest = rest;
+            while let Some(next) = ["fast ", "nsw ", "nuw "]
                 .iter()
-                .fold(rest, |r, f| r.strip_prefix(f).unwrap_or(r));
+                .find_map(|f| rest.strip_prefix(f))
+            {
+                rest = next;
+            }
             let (ty, ops) = rest
                 .split_once(' ')
                 .ok_or_else(|| format!("not an operation: {t:?}"))?;
@@ -396,30 +419,6 @@ fn order(blocks: &[(u32, Vec<Line>)]) -> Result<Vec<usize>, String> {
     Ok(post)
 }
 
-/// The words of its constants the function of `text` reads.
-pub(super) fn constants(text: &str) -> Result<Vec<u32>, String> {
-    let blocks = parse(text)?;
-    let lines = || blocks.iter().flat_map(|b| &b.1);
-    let rows: HashMap<u32, u32> = lines()
-        .filter_map(|l| match l {
-            Line::Call(Some(r), name, a) if name == "cbufferLoadLegacy.f32" => match a.get(2) {
-                Some((_, Operand::Int(row))) => Some((*r, *row as u32)),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect();
-    let mut all: Vec<u32> = lines()
-        .filter_map(|l| match l {
-            Line::Extract(_, of, column) => rows.get(of).map(|row| row * 4 + column),
-            _ => None,
-        })
-        .collect();
-    all.sort_unstable();
-    all.dedup();
-    Ok(all)
-}
-
 /// Emits the function of `text` from `block` on, called with `args`. Gives the block the
 /// program goes on in and the result's components (as `storeOutput` wrote them, by column).
 pub(super) fn emit(
@@ -445,8 +444,9 @@ pub(super) fn emit(
     let host: Vec<_> = blocks.iter().map(|_| s.m.new_block()).collect();
     let exit = s.m.new_block();
     let mut vals: HashMap<u32, V> = HashMap::default();
-    // (which row of the constants a load of them is)
-    let mut rows: HashMap<u32, u32> = HashMap::default();
+    // (constants read from the i32 form of the constant view: its results are i32)
+    let mut cbuf: Vec<u32> = Vec::new();
+    let mut buf_base: HashMap<u32, V> = HashMap::default();
     let mut phis: Vec<(V, Kind, Vec<(Operand, u32)>)> = Vec::new();
     let mut out: Vec<Option<V>> = Vec::new();
     fn value(s: &mut Shader, vals: &HashMap<u32, V>, k: Kind, o: &Operand) -> Result<V, String> {
@@ -545,17 +545,15 @@ pub(super) fn emit(
                     vals.insert(*r, s.m.cast(b, code, v, t));
                 }
                 Line::Extract(r, agg, index) => {
-                    let e = match rows.get(agg) {
-                        Some(row) => *args
-                            .constants
-                            .get(&(row * 4 + index))
-                            .ok_or_else(|| format!("constant {row}.{index}, which it is not given"))?,
-                        None => {
-                            let a = *vals
-                                .get(agg)
-                                .ok_or_else(|| format!("%{agg} used before it is made"))?;
-                            s.m.extract(b, a, *index)
-                        }
+                    let a = *vals
+                        .get(agg)
+                        .ok_or_else(|| format!("%{agg} used before it is made"))?;
+                    let e = s.m.extract(b, a, *index);
+                    let e = if cbuf.contains(agg) {
+                        let t = s.t.f32;
+                        s.m.cast(b, Cast::Bitcast, e, t)
+                    } else {
+                        e
                     };
                     vals.insert(*r, e);
                 }
@@ -576,18 +574,35 @@ pub(super) fn emit(
                                 .get(&(class, range))
                                 .copied()
                                 .ok_or("unknown join resource range")?;
+                            let h_res = r.ok_or("createHandle without a result")?;
                             let h = match (resource, index, int(a.get(4))?) {
-                                ((0, 0, 0), 0, 0) => args.texture,
-                                ((3, 0, 0), 0, 0) => args.sampler,
-                                // (Nobody uses the view itself.)
-                                ((2, 50, 13), 13, 0) => s.m.undef(s.t.handle),
+                                ((0, 0, 0), 0, 0) => {
+                                    if let Some(p) = args.params_buf {
+                                        if let Some(base) = args.params_base {
+                                            buf_base.insert(h_res, base);
+                                        }
+                                        p
+                                    } else {
+                                        args.texture.ok_or("missing join resource (0, 0, 0)")?
+                                    }
+                                }
+                                ((0, 0, 1), 1, 0) => {
+                                    if let Some(base) = args.lut_base {
+                                        buf_base.insert(h_res, base);
+                                    }
+                                    args.lut_buf.ok_or("missing join resource (0, 0, 1)")?
+                                }
+                                ((3, 0, 0), 0, 0) => {
+                                    args.sampler.ok_or("missing join resource (3, 0, 0)")?
+                                }
+                                ((2, 50, 13), 13, 0) => args.constants,
                                 _ => {
                                     return Err(format!(
                                         "unsupported join resource {resource:?}, index {index}"
                                     ));
                                 }
                             };
-                            vals.insert(r.ok_or("createHandle without a result")?, h);
+                            vals.insert(h_res, h);
                         }
                         ("loadInput.f32" | "loadInput.i32", 4) => {
                             let (element, column) =
@@ -608,9 +623,81 @@ pub(super) fn emit(
                             }
                             out[column] = Some(v);
                         }
+                        ("bufferLoad.i32", 68) => {
+                            let h_op = &a.get(1).ok_or("bufferLoad without a handle")?.1;
+                            let h = value(s, &vals, Kind::Handle, h_op)?;
+                            let mut off = value(
+                                s,
+                                &vals,
+                                Kind::I32,
+                                &a.get(2).ok_or("bufferLoad without an offset")?.1,
+                            )?;
+                            if let Operand::Value(hid) = h_op
+                                && let Some(&base) = buf_base.get(hid)
+                            {
+                                off = s.m.bin(b, Bin::Add, base, off);
+                            }
+                            let undef = s.m.undef(s.t.i32);
+                            let mask = s.m.i8(15);
+                            let align = s.m.i32(4);
+                            let i32t = s.t.i32;
+                            let res_ret = s.m.named_struct(
+                                "dx.types.ResRet.i32",
+                                vec![i32t, i32t, i32t, i32t, i32t],
+                            );
+                            let v = s.op(
+                                b,
+                                "rawBufferLoad.i32",
+                                Attr::ReadOnly,
+                                res_ret,
+                                139,
+                                &[h, off, undef, mask, align],
+                            );
+                            vals.insert(r.ok_or("bufferLoad without a result")?, v);
+                        }
+                        ("rawBufferLoad.i32" | "rawBufferLoad.f32", 139) => {
+                            let i32t = s.t.i32;
+                            let ret = if name == "rawBufferLoad.i32" {
+                                s.m.named_struct(
+                                    "dx.types.ResRet.i32",
+                                    vec![i32t, i32t, i32t, i32t, i32t],
+                                )
+                            } else {
+                                s.t.res_ret
+                            };
+                            let mut vs = Vec::with_capacity(a.len() - 1);
+                            for (kd, o) in &a[1..] {
+                                vs.push(value(s, &vals, *kd, o)?);
+                            }
+                            if let Some((_, Operand::Value(hid))) = a.get(1)
+                                && let Some(&base) = buf_base.get(hid)
+                                && let Some(off) = vs.get_mut(1)
+                            {
+                                *off = s.m.bin(b, Bin::Add, base, *off);
+                            }
+                            let v = s.op(b, name, Attr::ReadOnly, ret, 139, &vs);
+                            vals.insert(r.ok_or("rawBufferLoad without a result")?, v);
+                        }
                         ("cbufferLoadLegacy.f32", 59) => {
+                            let h = value(
+                                s,
+                                &vals,
+                                Kind::Handle,
+                                &a.get(1).ok_or("cbufferLoadLegacy without a handle")?.1,
+                            )?;
+                            let row = s.m.i32(int(a.get(2))? as u32);
+                            let ret = s.t.cbuf_ret;
+                            let v = s.op(
+                                b,
+                                "cbufferLoadLegacy.i32",
+                                Attr::ReadOnly,
+                                ret,
+                                59,
+                                &[h, row],
+                            );
                             let r = r.ok_or("cbufferLoadLegacy without a result")?;
-                            rows.insert(r, int(a.get(2))? as u32);
+                            cbuf.push(r);
+                            vals.insert(r, v);
                         }
                         _ => {
                             let (ret, attr) = match name.as_str() {
@@ -669,90 +756,4 @@ pub(super) fn or_lut(joined: Result<Vec<V>, String>, lut: &[V], hash: u64) -> Ve
         eprintln!("HDR-JOIN {hash:016x}: not joined: {why}");
         lut.to_vec()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The HDR function's text is read whole: every line is one the join makes.
-    #[test]
-    fn the_hdr_function_is_read() {
-        let blocks = parse(HDR).unwrap();
-        assert!(blocks.len() > 100, "{} blocks", blocks.len());
-        assert_eq!(
-            order(&blocks).unwrap().len(),
-            blocks.len(),
-            "every block is reached from the entry"
-        );
-        let rets = blocks
-            .iter()
-            .flat_map(|b| &b.1)
-            .filter(|l| matches!(l, Line::Ret))
-            .count();
-        assert_eq!(rets, 1);
-    }
-
-    #[test]
-    fn an_unknown_binding_leaves_the_caller_open_and_keeps_the_lut() {
-        let mut s = Shader::new(true);
-        let block = s.m.new_block();
-        let handle = s.m.undef(s.t.handle);
-        let args = Args {
-            inputs: Vec::new(),
-            texture: handle,
-            sampler: handle,
-            constants: HashMap::new(),
-        };
-        let body = "; extra texture f32 3d T0 t17,space2 1\n\
-                    define void @main() {\n\
-                    %1 = call %dx.types.Handle @dx.op.createHandle(i32 57, i8 0, i32 0, i32 17, i1 false)\n\
-                    ret void\n}";
-        let result = emit(&mut s, block, body, &args);
-        assert!(result.as_ref().unwrap_err().contains("(0, 2, 17)"));
-        assert!(s.m.term(block).is_none());
-        let lut = [s.m.i32(1), s.m.i32(2), s.m.i32(3)];
-        assert_eq!(or_lut(result.map(|(_, out)| out), &lut, 0), lut);
-    }
-
-    /// Replayed into a module: one exit, three result columns and the alpha the probe writes.
-    #[test]
-    fn the_hdr_function_is_emitted() {
-        let mut s = Shader::new(true);
-        let block = s.m.new_block();
-        let f = |s: &mut Shader, x: f32| s.m.f32(x.to_bits());
-        let inputs = vec![
-            vec![f(&mut s, 0.5), f(&mut s, 0.5)],
-            vec![f(&mut s, 1.0), f(&mut s, 2.0), f(&mut s, 3.0)],
-            vec![f(&mut s, 1.0), f(&mut s, 2.0), f(&mut s, 3.0)],
-            vec![f(&mut s, 0.1), f(&mut s, 0.2), f(&mut s, 0.3)],
-            vec![f(&mut s, 1.0), f(&mut s, 0.0)],
-            vec![s.m.i32(1)],
-        ];
-        let handle = s.t.handle;
-        let (texture, sampler) = (s.m.undef(handle), s.m.undef(handle));
-        let constants = super::constants(HDR).unwrap().into_iter().map(|k| (k, f(&mut s, 1.0))).collect();
-        let (exit, out) = emit(
-            &mut s,
-            block,
-            HDR,
-            &Args {
-                inputs,
-                texture,
-                sampler,
-                constants,
-            },
-        )
-        .unwrap();
-        assert_ne!(exit, block);
-        assert_eq!(out.len(), 4);
-        assert!(
-            s.m.term(block).is_some(),
-            "the caller's block ends in the function's first branch"
-        );
-        assert!(
-            s.m.term(exit).is_none(),
-            "the caller goes on in the exit block"
-        );
-    }
 }

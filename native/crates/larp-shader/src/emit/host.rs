@@ -369,6 +369,19 @@ impl Host {
                     ShaderVisibility: vis,
                 });
             }
+            if super::declares_layer_constants(&s.dxil) {
+                params.push(D3D12_ROOT_PARAMETER1 {
+                    ParameterType: D3D12_ROOT_PARAMETER_TYPE_CBV,
+                    Anonymous: D3D12_ROOT_PARAMETER1_0 {
+                        Descriptor: D3D12_ROOT_DESCRIPTOR1 {
+                            ShaderRegister: super::shader::LAYER_CONSTANTS_REGISTER,
+                            RegisterSpace: super::shader::LAYER_CONSTANTS_SPACE,
+                            Flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE,
+                        },
+                    },
+                    ShaderVisibility: vis,
+                });
+            }
         }
         let mut samplers = Vec::new();
         for &(s, vis) in stages {

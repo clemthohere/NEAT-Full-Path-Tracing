@@ -1,104 +1,136 @@
-//! A screen in HDR: whether there is one, how bright it is, and what the player wishes of the picture on it (docs/PC_RENDER.md, "Present").
+//! A screen in HDR: whether there is one, how bright it is, and what the player wishes of the picture on it (`docs/PC_RENDER.md`, "Present").
 //!
 //! The engine asks once whether it may draw for such a screen ([`range`]). If it may, its picture comes in PQ and BT.2020, and the programs that
-//! make it take the player's tone mapping and grading as words of ours ([`word`]; `shaders/hdr/join.hlsl`: RenoDX's RenoDRT by clshortfuse, MIT).
-//! Windows' own HDR is switched on for as long as the game runs (`LARP_HDR_AUTO=0`: it is left as it is), after RHI's HDR Auto-Toggle
-//! (RankFTW/RHI, GPL-3.0).
+//! make it take the player's RenoDX.4 PhotopicDRT tone mapping and grading via `b13 space50` ([`layer_constants`]; PhotopicDRT by Musa Haji /
+//! mqhaji, MIT; RenoDX by clshortfuse, MIT; ported from Tequila v1.0.0 `a579ef1`, GPL-3.0-or-later).
 //!
-//! Ported from LarpSandwich_Native 165078c, tip 8f9599c (unchanged since), adapted to this
-//! tree's present path: no frame-generation "later" queue here, so the swap chain's colours are
-//! set from `render::screen` alone. The DLSS 5 rest that took [`shows`]/[`shown`] in Sandwich
-//! is not ported (no neural rendering here); `shown` is kept for whoever needs it next.
+//! Opt-in Windows Dolby Vision compatibility lives in [`dolby`] (Coroq v1.5.1 / Tequila v1.0.0 by albiiced, GPL-3.0-or-later): when engaged,
+//! HDR10 static metadata is withheld (`DXGI_HDR_METADATA_TYPE_NONE`) so Windows' Dolby Vision pipeline processes PQ BT.2020 directly.
+//!
+//! Windows' own HDR is switched on for as long as the game runs (`LARP_HDR_AUTO=0`: it is left as it is), after RHI's HDR Auto-Toggle
+//! (RankFTW/RHI, GPL-3.0). Swapchain colour-space latch & `ResizeBuffers` reset semantics from NEAT v0.17.3 are preserved.
+pub(crate) mod dolby;
+
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_COLOR_SPACE_TYPE, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_TYPE,
+};
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{HRESULT, Interface};
 
 use super::submit::lock;
 
-/// `larp_shader::emit::USER_HDR` (`larp-pack` compares them), and the last of them.
+/// `larp_shader::emit::USER_HDR` (kept for backward compatibility with pre-RenoDX.4 shader packs), and the last of them.
 pub const FIRST: u32 = 0x140;
 pub(super) const LAST: u32 = FIRST + WORDS as u32 - 1;
 const WORDS: usize = 26;
 
-// Places among them, as `shaders/hdr/join.hlsl` has them.
+// Legacy Sandwich-v1 word indices.
 const MAPPER: usize = 0;
 const PEAK: usize = 1;
 const SCENE: usize = 2;
 const FLAGS: usize = 15;
-/// (Ours alone: how bright the interface is.)
-const INTERFACE: usize = 26;
 
-/// What each is if nobody chose it. (The game's own curve and grade; the peak is the screen's.)
-const USUAL: [f32; WORDS + 1] = {
-    let mut all = [0.0; WORDS + 1];
-    let ones = [4, 5, 6, 7, 8, 9, 12, 13, 14, 21, 23];
-    let mut i = 0;
-    while i < ones.len() {
-        all[ones[i]] = 1.0;
-        i += 1;
-    }
-    (all[SCENE], all[16], all[INTERFACE]) = (203.0, 100.0, 150.0);
-    all
-};
 const NONE: u32 = u32::MAX;
-static CHOSEN: [AtomicU32; WORDS + 1] = [const { AtomicU32::new(NONE) }; WORDS + 1];
 static ON: AtomicBool = AtomicBool::new(false);
 /// The frame shown last was made for such a screen.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// What the screen can do, once the engine asked: its darkest, its brightest, and that all over (nits).
 static RANGE: OnceLock<Option<[f32; 3]>> = OnceLock::new();
+/// Display EDID gamut matrix (row-major RGB-to-XYZ, clamped to BT.2020), captured during the display probe.
+static GAMUT: OnceLock<Option<[f32; 9]>> = OnceLock::new();
+/// True when the loaded shader pack carries RenoDX.4 64^3 LUT baker hooks (`b13 space50`).
+static LUT_PACK: AtomicBool = AtomicBool::new(false);
+/// How bright NEAT's own F9/F10 panels are in HDR (`hdr_paper_white`, 80..=500 nits, default 150).
+static PANEL_WHITE: AtomicU32 = AtomicU32::new(NONE);
+/// How bright the game's HUD/UI is in HDR (`hdr_ui_nits`, 48..=500 nits, default 203), independent of scene & panels.
+static UI_NITS: AtomicU32 = AtomicU32::new(203f32.to_bits());
 
 pub(crate) fn ask(on: Option<f64>) {
-    ON.store(on == Some(1.0), Relaxed);
+    ON.store(matches!(on, Some(1.0) | Some(2.0)), Relaxed);
 }
 
-/// `which`: a place in [`CHOSEN`].
-pub(crate) fn ask_word(which: u8, value: Option<f64>) {
-    if let Some(slot) = CHOSEN.get(usize::from(which)) {
-        slot.store(value.map_or(NONE, |v| (v as f32).to_bits()), Relaxed);
-    }
+/// Sets NEAT's own overlay panel brightness (`hdr_paper_white`, 80..=500 nits; `None` restores 150).
+pub(crate) fn set_white(nits: Option<f32>) {
+    PANEL_WHITE.store(
+        nits.filter(|n| n.is_finite()).map_or(NONE, |n| n.clamp(80.0, 500.0).to_bits()),
+        Relaxed,
+    );
 }
 
-fn value(which: usize) -> f32 {
-    match CHOSEN[which].load(Relaxed) {
-        NONE => USUAL[which],
-        bits => f32::from_bits(bits),
-    }
+/// Sets the game's HUD/UI brightness in HDR (`hdr_ui_nits`, 48..=500 nits; non-finite restores 203).
+pub(crate) fn set_ui_nits(nits: f32) {
+    let nits = if nits.is_finite() { nits.clamp(48.0, 500.0) } else { 203.0 };
+    UI_NITS.store(nits.to_bits(), Relaxed);
 }
 
 fn number(name: &str) -> Option<f32> {
     std::env::var(name).ok()?.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0)
 }
 
-/// How bright the picture may get.
+/// How bright the picture may get (nits).
 fn peak(screens: f32) -> f32 {
     static MOST: OnceLock<Option<f32>> = OnceLock::new();
-    let given = Some(value(PEAK)).filter(|&n| n > 0.0);
-    given.or(*MOST.get_or_init(|| number("LARP_HDR_MAX_NITS"))).unwrap_or(screens).clamp(100.0, 10_000.0)
+    let fallback = (*MOST.get_or_init(|| number("LARP_HDR_MAX_NITS"))).unwrap_or(screens);
+    crate::reno4::effective_peak(fallback)
 }
 
-/// How bright white is that nobody made for such a screen (nits).
+/// How bright white is for NEAT's own F9/F10 panels in HDR (nits, default 150).
 pub(super) fn white() -> f32 {
-    value(INTERFACE).clamp(40.0, 1000.0)
+    match PANEL_WHITE.load(Relaxed) {
+        NONE => 150.0,
+        bits => f32::from_bits(bits).clamp(80.0, 500.0),
+    }
 }
 
-/// A word a program asks for.
+/// How bright white is for the game's own HUD/UI in HDR (nits, default 203), independent of scene white and panels.
+pub(super) fn ui_white() -> f32 {
+    f32::from_bits(UI_NITS.load(Relaxed)).clamp(48.0, 500.0)
+}
+
+/// Detected EDID display gamut matrix (RGB-to-XYZ, clamped into BT.2020), if available.
+pub(crate) fn gamut() -> Option<[f32; 9]> {
+    GAMUT.get().copied().flatten()
+}
+
+/// Builds the 36-dword RenoDX.4 `b13 space50` layer constant buffer.
+/// When `active` is false (SDR or HDR disabled), returns all zeros so every RenoDX.4 shader takes the untouched vanilla path.
+fn layer_words(active: bool, display_peak: f32, paper: f32, ui: f32) -> [u32; 36] {
+    let mut words = crate::reno4::constants(active, display_peak, paper, ui);
+    if active {
+        words[3] = super::views::ARENA;
+    }
+    words
+}
+
+/// Live 36-dword RenoDX.4 layer constants for `b13 space50`.
+pub(super) fn layer_constants() -> [u32; 36] {
+    let there = RANGE.get().copied().flatten();
+    let active = there.is_some();
+    let display_peak = there.map_or(1000.0, |r| peak(r[1]));
+    layer_words(active, display_peak, 203.0, ui_white())
+}
+
+/// Legacy `USER_HDR` word fallback for pre-RenoDX.4 packs (keeps older packs working cleanly without crashes).
 pub(super) fn word(code: u32) -> u32 {
     let there = RANGE.get().copied().flatten();
+    let words = layer_constants();
     let i = (code - FIRST) as usize;
-    let v = match i {
-        // (-1: the picture is the game's, whatever else is chosen.)
-        FLAGS => f32::from(there.is_some() && value(MAPPER) >= 0.0),
-        MAPPER => value(MAPPER).max(0.0),
-        PEAK => peak(there.map_or(1000.0, |r| r[1])),
-        _ => value(i),
-    };
-    v.to_bits()
+    match i {
+        FLAGS => f32::from(there.is_some()).to_bits(),
+        MAPPER => words[0],
+        PEAK => peak(there.map_or(1000.0, |r| r[1])).to_bits(),
+        SCENE => if there.is_some() { words[2] } else { 203.0f32.to_bits() },
+        4..=10 | 14 => words[i],
+        11 => words[10],
+        13 => words[11],
+        16 => 100.0f32.to_bits(),
+        _ => 0.0f32.to_bits(),
+    }
 }
 
 pub(super) fn shows(bright: bool) {
@@ -109,6 +141,38 @@ pub(super) fn shown() -> bool {
     SHOWN.load(Relaxed)
 }
 
+/// Whether the game is actively running in HDR10/RenoDX.4 mode.
+pub(crate) fn on() -> bool {
+    RANGE.get().copied().flatten().is_some()
+}
+
+/// Short human-readable HDR status line for the F10 settings menu.
+pub(crate) fn status() -> Option<String> {
+    if !ON.load(Relaxed) {
+        return None;
+    }
+    match RANGE.get() {
+        Some(Some([_, max, _])) => {
+            let mapper = match crate::reno4::mapper() {
+                0 => "Vanilla",
+                1 => "Vanilla+",
+                2 => "PhotopicDRT",
+                3 => "PsychoV-37",
+                4 => "SDR",
+                _ => "RenoDX.4",
+            };
+            let dv = match dolby::mode() {
+                dolby::Mode::Off => "",
+                dolby::Mode::Auto => ", Dolby Vision: auto",
+                dolby::Mode::On => ", Dolby Vision: on",
+            };
+            Some(format!("Active: RenoDX.4 {mapper} (peak {:.0} nits, HUD {:.0} nits{dv}).", peak(*max), ui_white()))
+        }
+        Some(None) => Some("Windows HDR is not active on this display (running SDR).".into()),
+        None => None,
+    }
+}
+
 /// What the screen can do, if the game is to draw for one in HDR. The first question settles it.
 pub(crate) fn range() -> Option<[f32; 3]> {
     let screens = (*RANGE.get_or_init(|| {
@@ -116,9 +180,16 @@ pub(crate) fn range() -> Option<[f32; 3]> {
             return None;
         }
         switch_on();
-        let found = screen().and_then(|d| screens_range(&d));
+        let found = screen().and_then(|d| {
+            let range = screens_range(&d)?;
+            let _ = GAMUT.set(crate::reno4::matrix(d.primaries[0], d.primaries[1], d.primaries[2]));
+            Some(range)
+        });
         match found {
-            Some([min, max, all]) => tracing::info!("HDR: on; the screen goes from {min} to {max} nits, {all} all over; highlights go to {}", peak(max)),
+            Some([min, max, all]) => tracing::info!(
+                "HDR: on (RenoDX.4); the screen goes from {min} to {max} nits, {all} all over; highlights go to {} nits",
+                peak(max)
+            ),
             None => tracing::warn!("HDR: Windows shows no screen in HDR, so the picture stays an ordinary one"),
         }
         found
@@ -133,17 +204,33 @@ pub(super) fn never() -> bool {
     settled.is_some_and(Option::is_none)
 }
 
-/// Whether the pack carries the HDR-joined forms (every one of
-/// `larp_shader::emit::hdr_join::ALL` reads the HDR words). A pack built
-/// before the join landed has the plain forms instead: drawing those into
-/// a PQ swap chain is black, so HDR stays off for the run (the words read
-/// nothing either way) and the log says to rebuild the pack. Called once
-/// at install, after the settings have been told (`ask`).
+/// Notes whether the loaded shader pack carries the RenoDX.4 64^3 LUT bakers (`b13 space50`).
+pub(super) fn use_pack(pack: &super::pack::Pack) {
+    let marked = super::hdr_hooks::LUT_BAKERS
+        .iter()
+        .any(|&hash| pack.find(hash, super::desc::Stage::Compute).is_some_and(|p| p.bindings.reno4));
+    LUT_PACK.store(marked, Relaxed);
+    if marked {
+        tracing::info!("HDR: RenoDX.4 LUT pack loaded (b13 space50, 160 shader hooks active)");
+    }
+}
+
+/// Whether the pack carries either RenoDX.4 (`b13 space50`) or legacy HDR-joined forms.
+/// A pack built before HDR join support has plain forms instead: drawing those into a PQ swap chain is black,
+/// so HDR stays off for the run and the log says to rebuild the pack.
 pub(crate) fn pack_ready(pack: &super::pack::Pack) -> bool {
-    let ready = larp_shader::emit::hdr_join::ALL.iter().all(|&hash| {
-        pack.find(hash, super::desc::Stage::Pixel)
-            .is_some_and(|p| p.bindings.words.iter().any(|w| w.1 == super::plan::Source::Other(FIRST)))
-    });
+    let reno4_ready = LUT_PACK.load(Relaxed)
+        || super::hdr_hooks::PROGRAMS
+            .iter()
+            .all(|&hash| pack.find(hash, super::desc::Stage::Pixel).is_some_and(|p| p.bindings.reno4));
+    let legacy_ready = super::hdr_hooks::PROGRAMS
+        .iter()
+        .chain(std::iter::once(&super::hdr_hooks::BLITS[0]))
+        .all(|&hash| {
+            pack.find(hash, super::desc::Stage::Pixel)
+                .is_some_and(|p| p.bindings.words.iter().any(|w| w.1 == super::plan::Source::Other(FIRST)))
+        });
+    let ready = reno4_ready || legacy_ready;
     if !ready && ON.load(Relaxed) {
         ON.store(false, Relaxed);
         tracing::warn!(
@@ -176,7 +263,8 @@ const _: () = assert!(size_of::<ScreenDesc>() == 152);
 fn screens_range(d: &ScreenDesc) -> Option<[f32; 3]> {
     let or = |n: f32, least: f32, else_: f32| if n > least && n.is_finite() { n } else { else_ };
     let max = or(d.brightest, 100.0, 1000.0);
-    (d.colours == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020).then(|| [or(d.darkest, 0.0, 0.001), max, or(d.all_over, 100.0, max)])
+    (d.colours == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+        .then(|| [or(d.darkest, 0.0, 0.001), max, or(d.all_over, 100.0, max)])
 }
 
 /// The screen the game comes up on: the first one, which begins at nought.
@@ -190,7 +278,8 @@ fn screen() -> Option<ScreenDesc> {
         let mut outputs = cards.flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok()));
         outputs.find_map(|o| {
             let o = o.cast::<IDXGIOutput6>().ok()?;
-            let ask: unsafe extern "system" fn(*mut c_void, *mut ScreenDesc) -> HRESULT = std::mem::transmute(*(*o.as_raw().cast::<*const usize>()).add(GET_DESC1));
+            let ask: unsafe extern "system" fn(*mut c_void, *mut ScreenDesc) -> HRESULT =
+                std::mem::transmute(*(*o.as_raw().cast::<*const usize>()).add(GET_DESC1));
             let mut d = ScreenDesc::default();
             ask(o.as_raw(), &mut d).ok().ok()?;
             let [left, top, right, bottom] = d.place;
@@ -200,26 +289,84 @@ fn screen() -> Option<ScreenDesc> {
 }
 
 /// Tells Windows how the colours of a window's buffers are meant.
+/// Preserves NEAT v0.17.3 latch semantics: returns `false` if `SetColorSpace1` fails so the caller retries.
 pub(super) fn colours(swap: &IDXGISwapChain3, bright: bool) -> bool {
     let space = if bright { DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 } else { DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 };
     // SAFETY: a live chain; the notes are plain numbers.
     unsafe {
-        if let Err(e) = swap.SetColorSpace1(space) {
+        let set = || swap.SetColorSpace1(space);
+        if let Err(e) = set().or_else(|_| set()) {
             tracing::warn!("HDR: Windows does not take the colours of the picture: {e}");
             return false;
         }
-        if let Ok(swap) = swap.cast::<IDXGISwapChain4>() {
-            let notes = RANGE.get().copied().flatten().filter(|_| bright).map(notes);
-            let bytes = notes.as_ref().map(|n| std::slice::from_raw_parts(std::ptr::from_ref(n).cast::<u8>(), size_of_val(n)));
-            let kind = if bytes.is_some() { DXGI_HDR_METADATA_TYPE_HDR10 } else { DXGI_HDR_METADATA_TYPE_NONE };
-            // (Only a television looks at them.)
-            let _ = swap.SetHDRMetaData(kind, bytes);
-        }
     }
+    send_metadata(swap, bright, true);
     if bright {
-        tracing::info!("HDR: the window shows PQ in BT.2020, the interface at {} nits", white());
+        let words = layer_constants();
+        tracing::info!(
+            "HDR: RenoDX.4 mapper {} (PQ BT.2020), scene white {} nits, peak {} nits, HUD {} nits, panels {} nits",
+            crate::reno4::mapper(),
+            f32::from_bits(words[2]),
+            f32::from_bits(words[1]),
+            ui_white(),
+            white()
+        );
     }
     true
+}
+
+/// Refreshes swapchain HDR10 / Dolby Vision metadata when live F10 settings (peak, gamut, Dolby Vision mode) change.
+pub(super) fn refresh_metadata(swap: &IDXGISwapChain3, bright: bool) {
+    if bright && on() {
+        send_metadata(swap, true, false);
+    }
+}
+
+fn send_metadata(swap: &IDXGISwapChain3, bright: bool, force: bool) {
+    static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
+    let Some(range) = RANGE.get().copied().flatten().filter(|_| bright) else {
+        if force {
+            LAST.store(u32::MAX, Relaxed);
+            // SAFETY: live swap chain, clearing metadata to NONE.
+            unsafe {
+                if let Ok(swap) = swap.cast::<IDXGISwapChain4>() {
+                    let _ = swap.SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, None);
+                }
+            }
+        }
+        return;
+    };
+    let most = peak(range[1]);
+    let effective_range = [range[0], most, range[2].min(most)];
+    let key = (most.round() as u32) << 4 | (crate::reno4::gamut_target() & 3) << 2 | (dolby::mode() as u32 & 3);
+    if !force && LAST.load(Relaxed) == key {
+        return;
+    }
+    LAST.store(key, Relaxed);
+    let (kind, mut of) = told_of(dolby::engaged(|| screen().map(|d| d.name)), effective_range);
+    if let Some(of) = &mut of {
+        [of.RedPrimary, of.GreenPrimary, of.BluePrimary] =
+            crate::reno4::primaries().map(|xy| xy.map(|v| (v.clamp(0.0, 1.0) * 50000.0).round() as u16));
+    }
+    // SAFETY: DXGI consumes the metadata synchronously while the value lives.
+    unsafe {
+        if let Ok(swap) = swap.cast::<IDXGISwapChain4>() {
+            let bytes = of.as_ref().map(|n| std::slice::from_raw_parts(std::ptr::from_ref(n).cast::<u8>(), size_of_val(n)));
+            // (Only a television looks at them; NONE clears stale static metadata for Dolby Vision.)
+            if let Err(e) = swap.SetHDRMetaData(kind, bytes) {
+                tracing::warn!("HDR: Windows is not told how bright the picture gets: {e}");
+            }
+        }
+    }
+}
+
+/// What the buffers are told of the picture's light: nothing while Dolby Vision compatibility is engaged ([`dolby`]).
+fn told_of(dolby: bool, range: [f32; 3]) -> (DXGI_HDR_METADATA_TYPE, Option<DXGI_HDR_METADATA_HDR10>) {
+    if dolby {
+        (DXGI_HDR_METADATA_TYPE_NONE, None)
+    } else {
+        (DXGI_HDR_METADATA_TYPE_HDR10, Some(notes(range)))
+    }
 }
 
 /// What a television is told of the picture: its peak is the screen's own, so that it is not tone mapped once more.
@@ -319,7 +466,19 @@ fn target_of(device: &str) -> Option<(Luid, u32)> {
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut np, &mut nm) != 0 {
             return None;
         }
-        let mut paths = vec![PathInfo { source_adapter: Luid::default(), source_id: 0, source_mode: 0, source_flags: 0, target_adapter: Luid::default(), target_id: 0, target_rest: [0; 9], flags: 0 }; np as usize];
+        let mut paths = vec![
+            PathInfo {
+                source_adapter: Luid::default(),
+                source_id: 0,
+                source_mode: 0,
+                source_flags: 0,
+                target_adapter: Luid::default(),
+                target_id: 0,
+                target_rest: [0; 9],
+                flags: 0,
+            };
+            np as usize
+        ];
         let mut modes = vec![ModeInfo { bytes: [0; 16] }; nm as usize];
         if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut np, paths.as_mut_ptr(), &mut nm, modes.as_mut_ptr(), std::ptr::null_mut()) != 0 {
             return None;
@@ -414,20 +573,51 @@ mod tests {
 
     #[test]
     fn windows_takes_what_is_handed_over() {
-        assert_eq!([size_of::<Header>(), size_of::<PathInfo>(), size_of::<ModeInfo>(), size_of::<ColorInfo>(), size_of::<ColorState>(), size_of::<SourceName>(), size_of::<ColorInfo2>()], [20, 72, 64, 32, 24, 84, 36]);
+        assert_eq!(
+            [
+                size_of::<Header>(),
+                size_of::<PathInfo>(),
+                size_of::<ModeInfo>(),
+                size_of::<ColorInfo>(),
+                size_of::<ColorState>(),
+                size_of::<SourceName>(),
+                size_of::<ColorInfo2>(),
+            ],
+            [20, 72, 64, 32, 24, 84, 36]
+        );
+    }
+
+    #[test]
+    fn reno4_lut_constants_match_reference() {
+        assert_eq!(layer_words(false, 1000.0, 150.0, 203.0), [0; 36]);
+        let words = layer_words(true, 446.0, 150.0, 178.0);
+        assert_eq!(words[3], super::super::views::ARENA);
+        assert_eq!(words[15], 1.0f32.to_bits());
+        assert_eq!(words[13], 178.0f32.to_bits());
+        assert_eq!(words[24], 0);
+    }
+
+    #[test]
+    fn dolby_vision_compatibility_says_no_metadata_and_hdr10_stays_as_it_was() {
+        let range = [0.005, 1000.0, 400.0];
+        let (kind, of) = told_of(true, range);
+        assert!(kind == DXGI_HDR_METADATA_TYPE_NONE && of.is_none());
+        let (kind, of) = told_of(false, range);
+        let of = of.expect("HDR10 metadata");
+        assert_eq!(kind, DXGI_HDR_METADATA_TYPE_HDR10);
+        assert_eq!(
+            (of.MaxMasteringLuminance, of.MinMasteringLuminance, of.MaxContentLightLevel, of.MaxFrameAverageLightLevel),
+            (1000, 50, 1000, 400)
+        );
+        assert_eq!((of.RedPrimary, of.WhitePoint), ([35400, 14600], [15635, 16450]));
     }
 
     #[test]
     fn without_a_screen_in_hdr_nothing_of_it_counts() {
-        let get = |i: usize| f32::from_bits(word(FIRST + i as u32));
-        assert_eq!((get(FLAGS), get(MAPPER), get(PEAK), get(SCENE), get(4), get(10), get(16)), (0.0, 0.0, 1000.0, 203.0, 1.0, 0.0, 100.0));
-        ask_word(PEAK as u8, Some(600.0));
-        ask_word(MAPPER as u8, Some(5.0));
-        assert_eq!((get(PEAK), get(MAPPER), get(FLAGS)), (600.0, 5.0, 0.0));
-        ask_word(MAPPER as u8, Some(-1.0));
-        assert_eq!(get(MAPPER), 0.0);
-        (ask_word(PEAK as u8, None), ask_word(MAPPER as u8, None), ask_word(200, None));
-        assert_eq!((get(PEAK), white()), (1000.0, 150.0));
+        assert_eq!(layer_constants(), [0; 36]);
+        assert_eq!(f32::from_bits(word(FIRST + FLAGS as u32)), 0.0);
+        assert_eq!(white(), 150.0);
+        assert_eq!(ui_white(), 203.0);
     }
 
     #[test]
@@ -445,22 +635,38 @@ mod tests {
         let d = screen().unwrap();
         let end = d.name.iter().position(|&c| c == 0).unwrap();
         let name = String::from_utf16_lossy(&d.name[..end]);
-        println!("{name}: colours {}, {} to {} nits, {} all over; HDR (can, is on, asked the new way): {:?}", d.colours.0, d.darkest, d.brightest, d.all_over, target_of(&name).and_then(state_of));
+        println!(
+            "{name}: colours {}, {} to {} nits, {} all over; HDR (can, is on, asked the new way): {:?}",
+            d.colours.0,
+            d.darkest,
+            d.brightest,
+            d.all_over,
+            target_of(&name).and_then(state_of)
+        );
     }
 
     #[test]
     fn a_pack_without_the_hdr_join_is_not_ready() {
-        use super::super::bindings::tests::{Data, PIXEL};
+        use super::super::bindings::tests::{COMPUTE, Data, PIXEL};
         use super::super::pack::tests::written;
-        // A word from ours at the HDR base: from = FROM_US (6) + FIRST (0x140).
-        let mut joined = Data::of(PIXEL);
-        joined.words = vec![[0, 0, 6 + FIRST, 0]];
+        // Legacy Sandwich-v1 word at HDR base: from = FROM_US (6) + FIRST (0x140).
+        let mut legacy = Data::of(PIXEL);
+        legacy.words = vec![[0, 0, 6 + FIRST, 0]];
+        // RenoDX.4 marked compute LUT baker (VSH5 bit 4 = RENO4).
+        let mut reno4_lut = Data::of(COMPUTE);
+        reno4_lut.flags = super::super::bindings::RENO4;
         let plain = Data::of(PIXEL);
-        let with_join: Vec<(u64, u8, u8, Vec<u8>, Vec<u8>)> = larp_shader::emit::hdr_join::ALL
+
+        let with_legacy: Vec<(u64, u8, u8, Vec<u8>, Vec<u8>)> = super::super::hdr_hooks::PROGRAMS
             .iter()
-            .map(|&hash| (hash, 2, 0, joined.written(), b"code".to_vec()))
+            .chain(std::iter::once(&super::super::hdr_hooks::BLITS[0]))
+            .map(|&hash| (hash, 2, 0, legacy.written(), b"code".to_vec()))
             .collect();
-        let without_join: Vec<(u64, u8, u8, Vec<u8>, Vec<u8>)> = larp_shader::emit::hdr_join::ALL
+        let with_reno4: Vec<(u64, u8, u8, Vec<u8>, Vec<u8>)> = super::super::hdr_hooks::LUT_BAKERS
+            .iter()
+            .map(|&hash| (hash, 3, 0, reno4_lut.written(), b"code".to_vec()))
+            .collect();
+        let without_join: Vec<(u64, u8, u8, Vec<u8>, Vec<u8>)> = super::super::hdr_hooks::PROGRAMS
             .iter()
             .map(|&hash| (hash, 2, 0, plain.written(), b"code".to_vec()))
             .collect();
@@ -472,10 +678,22 @@ mod tests {
             pack
         };
         ask(Some(1.0));
-        assert!(pack_ready(&open("joined", &with_join)));
-        assert!(ON.load(Relaxed), "a ready pack leaves HDR as asked");
-        assert!(!pack_ready(&open("plain", &without_join)));
-        assert!(!ON.load(Relaxed), "a pack without the join turns HDR off for the run");
+        let reno4_pack = open("reno4", &with_reno4);
+        use_pack(&reno4_pack);
+        assert!(LUT_PACK.load(Relaxed));
+        assert!(pack_ready(&reno4_pack));
+        assert!(ON.load(Relaxed), "a RenoDX.4 pack leaves HDR as asked");
+
+        let legacy_pack = open("legacy", &with_legacy);
+        use_pack(&legacy_pack);
+        assert!(!LUT_PACK.load(Relaxed));
+        assert!(pack_ready(&legacy_pack));
+        assert!(ON.load(Relaxed), "a legacy HDR-joined pack leaves HDR as asked");
+
+        let plain_pack = open("plain", &without_join);
+        use_pack(&plain_pack);
+        assert!(!pack_ready(&plain_pack));
+        assert!(!ON.load(Relaxed), "a pack without HDR join turns HDR off for the run");
         ask(None);
     }
 }

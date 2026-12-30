@@ -72,6 +72,7 @@ mod files_tiles;
 pub mod frames;
 pub(crate) mod handles;
 pub mod hdr;
+mod hdr_hooks;
 mod hooks;
 pub(crate) mod kept;
 pub(crate) mod labels;

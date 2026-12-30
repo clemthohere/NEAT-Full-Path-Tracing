@@ -90,6 +90,17 @@ pub fn build(stages: &[(Stage, &Bindings)], inputs: bool) -> Result<Signature, S
         plan.samplers = b.samplers.iter().map(run).collect();
     }
     let system = stages.iter().any(|s| s.1.system).then(|| params.system());
+    let reno4 = stages.iter().any(|s| s.1.reno4).then(|| {
+        params.add(
+            D3D12_SHADER_VISIBILITY_ALL,
+            Param::View {
+                kind: D3D12_ROOT_PARAMETER_TYPE_CBV,
+                register: 13,
+                space: 50,
+                flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_STATIC_WHILE_SET_AT_EXECUTE,
+            },
+        )
+    });
 
     let dwords = params.words();
     if dwords > MOST_WORDS {
@@ -102,13 +113,15 @@ pub fn build(stages: &[(Stage, &Bindings)], inputs: bool) -> Result<Signature, S
     let bytes = serialize(&params, &samplers, flags(stages, inputs))?;
     let named = stages.iter().all(|s| s.1.named);
     let writes_any = stages.iter().any(|s| !s.1.only_reads && s.1.slot_entries.iter().any(|e| e.1 == EVERY_ENTRY));
-    Ok(Signature { bytes, plan: Plan { slot_entries, writes_any, named, system, stages: plans, dwords } })
+    Ok(Signature { bytes, plan: Plan { slot_entries, writes_any, named, system, reno4, stages: plans, dwords } })
 }
 
 /// The stages whose words have to go behind a constant view for the rest to fit: the longest block first.
 fn words_in_views(stages: &[(Stage, &Bindings)]) -> Vec<bool> {
     let mut views = vec![false; stages.len()];
-    let mut total: u32 = stages.iter().map(|(_, b)| b.word_count() + others(b)).sum::<u32>() + if stages.iter().any(|s| s.1.system) { TABLE_WORDS } else { 0 };
+    let mut total: u32 = stages.iter().map(|(_, b)| b.word_count() + others(b)).sum::<u32>()
+        + if stages.iter().any(|s| s.1.system) { TABLE_WORDS } else { 0 }
+        + if stages.iter().any(|s| s.1.reno4) { VIEW_WORDS } else { 0 };
     let mut longest: Vec<usize> = (0..stages.len()).collect();
     longest.sort_by_key(|&i| std::cmp::Reverse(stages[i].1.word_count()));
     for i in longest {
@@ -437,11 +450,41 @@ pub(crate) mod tests {
         if let Some(param) = made.plan.system {
             is(param, D3D12_SHADER_VISIBILITY_ALL, "t..", 252, 1, 4);
         }
+        assert_eq!(made.plan.reno4.is_some(), stages.iter().any(|s| s.1.reno4));
+        if let Some(param) = made.plan.reno4 {
+            is(param, D3D12_SHADER_VISIBILITY_ALL, "b", 13, 50, 1);
+        }
         assert!(named.iter().all(|&n| n == 1), "each parameter named once: {named:?}");
         assert_eq!(samplers, wanted_samplers);
         let words: u32 = params.iter().map(|p| match p.kind { "constants" => p.count, "b" | "t" | "u" => 2, _ => 1 }).sum();
         assert_eq!(made.plan.dwords, words);
         assert!(words <= MOST_WORDS);
+    }
+
+    #[test]
+    fn reno4_lut_cbv_is_distinct_and_spills_words_when_needed() {
+        let mut data = Data::of(COMPUTE).with_words(64);
+        let plain = data.read().unwrap();
+        let plain_sig = super::build(&[(Stage::Compute, &plain)], false).unwrap();
+        assert!(plain_sig.plan.reno4.is_none());
+        data.flags = super::super::bindings::RENO4;
+        let lut = data.read().unwrap();
+        let stages = [(Stage::Compute, &lut)];
+        let marked = super::build(&stages, false).unwrap();
+        assert_ne!(plain_sig.bytes, marked.bytes);
+        assert_eq!(marked.plan.dwords, 4);
+        assert_agrees(&marked, &stages);
+        data.stage = PIXEL;
+        let pixel = data.read().unwrap();
+        let vertex = Data::of(VERTEX).with_words(4).read().unwrap();
+        for stage in [Stage::Pixel, Stage::Quad] {
+            let stages = [(Stage::Vertex, &vertex), (stage, &pixel)];
+            let sig = super::build(&stages, false).unwrap();
+            assert_agrees(&sig, &stages);
+            assert!(sig.plan.reno4.is_some());
+        }
+        data.stage = VERTEX;
+        assert!(data.read().is_err());
     }
 
     #[test]

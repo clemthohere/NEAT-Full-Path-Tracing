@@ -153,6 +153,8 @@ pub struct Plan {
     pub named: bool,
     /// The parameter of the table of [`SYSTEM_VIEWS`], when a program reads one of them.
     pub system: Option<u32>,
+    /// Immutable layer CBV (`b13, space50`) for RenoDX.4 HDR draws and dispatches.
+    pub reno4: Option<u32>,
     pub stages: Vec<StagePlan>,
     /// The words of the root signature all this takes (at most 64).
     pub dwords: u32,
