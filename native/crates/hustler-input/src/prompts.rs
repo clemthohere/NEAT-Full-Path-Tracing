@@ -9,7 +9,7 @@ use larp_loader::LoadedImage;
 
 use crate::mnk::{self, PromptMode};
 use crate::pad::{LastInput, last_input};
-use crate::{BUILD, playstation, xinput};
+use crate::{BUILD, pads, playstation};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
@@ -55,6 +55,8 @@ fn style(last: Option<LastInput>, playstation_pad: bool, other_pad: bool, bindin
 pub(crate) unsafe fn install(image: &LoadedImage) {
     if mnk::enabled() {
         larp_game::prompts::use_bound_keys(mnk::bound_keys());
+        larp_game::prompts::use_driving_keys(mnk::driving_keys());
+        larp_game::prompts::use_flight_keys(mnk::flight_keys());
     }
     let asked = std::env::var("LARP_PROMPTS").ok();
     let (styles, pick): (_, Pick) = match choice(asked.as_deref(), mnk::prompt_mode) {
@@ -62,7 +64,7 @@ pub(crate) unsafe fn install(image: &LoadedImage) {
         Choice::Always(style) => (vec![style], Box::new(move || Some(style))),
         Choice::Auto => (
             vec![Style::KeyCaps, Style::PlayStation],
-            Box::new(|| style(last_input(), playstation::present(), xinput::connected(), mnk::enabled())),
+            Box::new(|| style(last_input(), playstation::present(), pads::connected(), mnk::enabled())),
         ),
     };
     let Some(build) = larp_game::identify(BUILD) else {

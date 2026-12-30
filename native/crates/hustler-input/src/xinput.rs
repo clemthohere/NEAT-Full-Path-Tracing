@@ -95,6 +95,11 @@ pub(crate) fn connected() -> bool {
     CONNECTED.iter().any(|there| there.load(Relaxed))
 }
 
+/// Which places have an Xbox pad right now.
+pub(crate) fn there() -> [bool; PADS] {
+    std::array::from_fn(|i| CONNECTED[i].load(Relaxed))
+}
+
 /// What the pads read now; `last` is what this answered before. For the game's thread: it never waits here.
 pub(crate) fn read(last: &mut [Option<PadState>; PADS]) {
     let _library = match LIBRARY.try_lock() {

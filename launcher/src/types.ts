@@ -53,6 +53,7 @@ export interface LaunchOptions {
   dsHaptics: boolean
   dsHapticsStrength: string
   dsTouchpad: string
+  xboxImpulseTriggers: boolean
   mouseKeyboard: boolean
   anisotropy: number
   anisotropyAll: boolean

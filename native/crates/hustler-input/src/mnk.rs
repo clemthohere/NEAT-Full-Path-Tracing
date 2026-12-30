@@ -512,7 +512,6 @@ struct FlightControls {
     gear: u8,
     consumed: Vec<u8>,
     fire_fallback: u8,
-    caps: larp_game::prompts::KeyCapLayout,
 }
 
 impl FlightControls {
@@ -571,16 +570,6 @@ impl FlightControls {
             && !b.buttons.iter().any(|&(vk, bit)| vk == 0x20 && bit != X);
         if yaw_stole_rb && space_is_only_x && !yaw.contains(&0x20) {
             flight.fire_fallback = 0x20;
-            // The stock X and RB caps already carry Space and Q. Swap them
-            // only when those exact primary keys trade places in flight.
-            let first = |bit| b.buttons.iter().find(|&&(_, button)| button == bit).map(|&(vk, _)| vk);
-            if first(X) == Some(0x20) && first(RIGHT_SHOULDER) == Some(b.aircraft_yaw_left)
-                && flight.remaining(0x20) != 0 && flight.remaining(b.aircraft_yaw_left) != 0
-            {
-                flight.caps = larp_game::prompts::KeyCapLayout::foot(|source| match source {
-                    7 => 11, 11 => 7, other => other,
-                });
-            }
         }
         flight
     }
@@ -608,7 +597,7 @@ impl FlightControls {
     }
 }
 
-fn key(name: &str) -> Option<u8> {
+pub(crate) fn key(name: &str) -> Option<u8> {
     let name = name.trim().to_ascii_uppercase();
     if name.len() == 1 && name.as_bytes()[0].is_ascii_alphanumeric() {
         return Some(name.as_bytes()[0]);
@@ -740,7 +729,7 @@ pub fn vk_name(vk: u8) -> String {
     }
 }
 
-fn upsert_ini_key(text: &str, key_name: &str, aliases: &[&str], value: &str) -> String {
+pub(crate) fn upsert_ini_key(text: &str, key_name: &str, aliases: &[&str], value: &str) -> String {
     let matches_target = |k: &str| {
         k.eq_ignore_ascii_case(key_name) || aliases.iter().any(|a| k.eq_ignore_ascii_case(a))
     };
@@ -780,7 +769,7 @@ fn upsert_ini_key(text: &str, key_name: &str, aliases: &[&str], value: &str) -> 
 }
 
 /// Puts `text` in the file's place. After a power cut there is what was there before, or this, and nothing in between.
-fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn save_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     folder_of(path)?;
     let tmp = path.with_extension("ini.new");
     let mut file = std::fs::File::create(&tmp)?;
@@ -1538,15 +1527,40 @@ pub fn set_prompt_mode(mode: PromptMode) -> Result<PathBuf, String> {
     mutate_key("Prompts", &[], mode.as_str())
 }
 
+/// Whether a key only presses a button and moves nothing, by a stick or the
+/// d-pad: on the map it acts where the mouse points (`menumouse::on_keys`).
+pub(super) fn only_button(vk: u8) -> bool {
+    load_bindings().is_some_and(|b| b.only_button(vk))
+}
+
+impl Bindings {
+    fn only_button(&self, vk: u8) -> bool {
+        let bound = |key: u8| key_sides(key).contains(&vk);
+        let presses = |bits: u32| self.buttons.iter().any(|&(key, bit)| bit & bits != 0 && bound(key));
+        // `AXES` from MoveLeft to LookUp: the two sticks.
+        presses(!0) && !presses(UP | DOWN | LEFT | RIGHT) && !self.axes[2..10].iter().flatten().any(|&key| bound(key))
+    }
+}
+
 /// Maps `bindings.ini` bindings to `PadControl` (first choice first) for
 /// `larp_game::prompts::use_bound_keys`. Right-stick directions are omitted
-/// so camera-look prompts keep the stick/mouse picture.
+/// so camera-look prompts keep the stick/mouse picture; the driving keys have
+/// them, for the radio's list ([`StickContext::Radio`]).
 pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     let Some(b) = load_bindings() else {
         return Vec::new();
     };
     larp_game::prompts::use_driving_keys(driving_keys_of(&b));
+    larp_game::prompts::use_flight_keys(flight_keys_of(&b));
     bound_keys_of(&b)
+}
+
+pub fn driving_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    load_bindings().map_or_else(Vec::new, |b| driving_keys_of(&b))
+}
+
+pub fn flight_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    load_bindings().map_or_else(Vec::new, |b| flight_keys_of(&b))
 }
 
 fn on_foot_layout(b: &Bindings, layout: PadLayout) -> PadLayout {
@@ -1633,7 +1647,56 @@ fn driving_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
         (C::LeftTrigger, b.axes[4].clone()),
         (C::RightTrigger, b.axes[5].clone()),
         (C::RightShoulder, fire),
+        (C::RightStickLeft, b.axes[6].clone()),
+        (C::RightStickRight, b.axes[7].clone()),
+        (C::RightStickDown, b.axes[8].clone()),
+        (C::RightStickUp, b.axes[9].clone()),
     ]
+}
+
+/// Keys while piloting an aircraft (Tequila `3a062c6` by Kole, GPL-3.0-or-later):
+/// yaw on X/B, Space fire fallback on RB, landing gear on LS, pitch keys on
+/// LeftStickUp/Down with W/S shifted to RT/LT when both pitch keys are active.
+fn flight_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+    use larp_core::pad::PadControl as C;
+    let flight = &b.flight;
+    let yaw = [b.aircraft_yaw_left, b.aircraft_yaw_right];
+    let throttle = !flight.pitch[0].is_empty();
+    let mut all = bound_keys_of(b);
+    for (control, keys) in &mut all {
+        let control = *control;
+        let usual = std::mem::take(keys);
+        match control {
+            C::X => keys.push(yaw[0]),
+            C::B => keys.push(yaw[1]),
+            C::RightShoulder => keys.push(flight.fire_fallback),
+            C::LeftStick => keys.push(flight.gear),
+            C::RightTrigger | C::LeftTrigger => {
+                let brake = usize::from(control == C::LeftTrigger);
+                if throttle {
+                    keys.extend(&b.axes[5 - brake]);
+                }
+            }
+            C::LeftStickUp | C::LeftStickDown => {
+                let back = usize::from(control == C::LeftStickDown);
+                if !throttle {
+                    keys.extend(&b.axes[5 - back]);
+                }
+                keys.extend(&flight.pitch[back]);
+            }
+            _ => {}
+        }
+        let elsewhere = |vk| match control {
+            C::LeftStickLeft | C::LeftStickRight => false,
+            // Nobody sprints here, and the key that fires no longer presses X.
+            C::A if !b.buttons.contains(&(vk, A)) => true,
+            C::X if vk == flight.fire_fallback => true,
+            _ => yaw.contains(&vk),
+        };
+        keys.extend(usual.into_iter().filter(|&vk| !elsewhere(vk)).map(|vk| flight.remaining(vk)));
+        keys.retain(|&vk| vk != 0);
+    }
+    all
 }
 
 fn bound_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
@@ -2383,6 +2446,8 @@ fn eval_pad(
     buttons |= ui_pad.buttons;
     left_trigger = left_trigger.max(ui_pad.left_trigger);
     right_trigger = right_trigger.max(ui_pad.right_trigger);
+    left_trigger = crate::strength::scaled(left_trigger, crate::strength::lt());
+    right_trigger = crate::strength::scaled(right_trigger, crate::strength::rt());
     if in_world && b.focus.iter().copied().any(other_held) {
         buttons |= LEFT_STICK | RIGHT_STICK;
     }
@@ -2603,12 +2668,12 @@ pub(super) fn sample(window: Option<HWND>, lost: bool, mut keys: Keys, physical:
     } else if route_driving {
         gameplay_controls.layout = selected;
         driving_caps(b, seat, gameplay_controls.layout)
-    } else if in_world && seat == Seat::AircraftPilot && !quick_nav && !radial_wheel {
-        b.flight.caps
     } else {
         larp_game::prompts::KeyCapLayout::default()
     };
     caps.show();
+    larp_game::prompts::show_stick_keys(context == StickContext::Radio);
+    larp_game::prompts::show_flight_keys(in_world && seat == Seat::AircraftPilot && !quick_nav && !radial_wheel);
     if gameplay && !analog {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
@@ -4721,14 +4786,49 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_moves_the_map_is_not_only_a_button() {
+        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
+        // Space, X (X), Enter, both Shifts (A) and F (Y).
+        for vk in [0x20, b'X', 0x0D, 0xA0, 0xA1, b'F'] {
+            assert!(b.only_button(vk), "{vk:#x}");
+        }
+        // WASD, IJKL, the arrows, E (d-pad right too) and a key of nothing.
+        for vk in *b"WASDIJKLEP" {
+            assert!(!b.only_button(vk), "{vk:#x}");
+        }
+        for vk in 0x25..=0x28 {
+            assert!(!b.only_button(vk), "{vk:#x}");
+        }
+        // One key for both moves the map first.
+        assert!(!parse("X = W, Space\nMoveUp = W").unwrap().only_button(b'W'));
+    }
+
+    #[test]
+    fn the_radios_prompt_has_the_right_sticks_keys_and_the_look_prompts_none() {
+        use larp_core::pad::PadControl as C;
+        let keys = |b: &Bindings, control| driving_keys_of(b).into_iter().find(|(c, _)| *c == control).unwrap().1;
+        let sticks = [C::RightStickUp, C::RightStickDown, C::RightStickLeft, C::RightStickRight];
+        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
+        assert_eq!(sticks.map(|c| keys(&b, c)), [[b'I'], [b'K'], [b'J'], [b'L']]);
+        for (control, at) in [(C::RightStickUp, 1.0), (C::RightStickDown, -1.0)] {
+            let pressed = keys(&b, control)[0];
+            assert_eq!(flight_pad(&b, &[pressed], Seat::Driver, UiMode::None).right_y, at);
+        }
+        let own = parse("MoveUp = W\nLookUp = Num8, T\nLookDown = none").unwrap();
+        assert_eq!(keys(&own, C::RightStickUp), [0x68, b'T']);
+        assert!(keys(&own, C::RightStickDown).is_empty());
+        for b in [&b, &own] {
+            assert!(bound_keys_of(b).iter().all(|(control, _)| !sticks.contains(control)));
+        }
+    }
+
+    #[test]
     fn pilot_yaw_and_fire_prompts_match_the_keys_during_throttle() {
         use larp_core::pad::PadControl as C;
         let b = parse(DEFAULT_BINDINGS_INI).unwrap();
-        let normal = bound_keys_of(&b);
-        let key = |control| normal.iter().find(|(c, _)| *c == control).unwrap().1[0];
-        assert_eq!(b.flight.caps.foot_label(7), Some(11));
-        assert_eq!(b.flight.caps.foot_label(11), Some(7));
-        let (yaw, fire) = (key(C::RightShoulder), key(C::X));
+        let in_flight = flight_keys_of(&b);
+        let key = |control| in_flight.iter().find(|(c, _)| *c == control).unwrap().1[0];
+        let (yaw, fire) = (key(C::X), key(C::RightShoulder));
         assert_eq!((yaw, fire), (b'Q', 0x20));
         let fly = |vks: &[u8]| flight_pad(&b, vks, Seat::AircraftPilot, UiMode::None);
         for (vk, button) in [(yaw, X), (fire, RIGHT_SHOULDER)] {
@@ -4739,10 +4839,26 @@ mod tests {
             assert_eq!(fly(b"W").buttons, 0);
             assert_eq!(fly(&[]), PadState::default());
         }
-        for text in ["X = J, Space\nRB = Q", "X = Space\nRB = P", "X = Space\nRB = Q\nY = Space"] {
-            let custom = parse(text).unwrap();
-            assert_eq!(custom.flight.caps, larp_game::prompts::KeyCapLayout::default());
-        }
+    }
+
+    #[test]
+    fn a_pilots_prompts_name_the_keys_that_fly() {
+        use larp_core::pad::PadControl as C;
+        let keys = |b: &Bindings, control| {
+            let all = flight_keys_of(b);
+            all.into_iter().find(|(c, _)| *c == control).unwrap().1.first().copied()
+        };
+        let controls = [
+            C::RightTrigger, C::LeftTrigger, C::LeftStickUp, C::LeftStickDown, C::LeftStickLeft, C::LeftStickRight,
+            C::LeftStick, C::X, C::B, C::RightShoulder, C::A, C::Right,
+        ];
+        let b = parse(DEFAULT_BINDINGS_INI).unwrap();
+        let usual = [b'W', b'S', 0x10, 0x11, b'A', b'D', b'G', b'Q', b'E', 0x20, 13, 39];
+        assert_eq!(controls.map(|c| keys(&b, c)), usual.map(Some));
+        // Without a usable pair of pitch keys all is as on foot.
+        let text = upsert_ini_key(DEFAULT_BINDINGS_INI, "AircraftPitchBack", &[], "none");
+        let none = parse(&text).unwrap();
+        assert_eq!(controls[..4].iter().map(|&c| keys(&none, c)).collect::<Vec<_>>(), [1, 2, b'W', b'S'].map(Some));
     }
 
     #[test]

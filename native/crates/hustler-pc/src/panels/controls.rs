@@ -116,10 +116,14 @@ const CONTROLS: [Control; 10] = [
     },
 ];
 
-/// All of it as it is now. Nothing, if there is no keyboard and mouse for this player.
-pub(super) fn leaf() -> Leaf {
+/// All of it as it is now: controller vibration and trigger strength settings first, followed by keyboard and mouse controls when enabled.
+pub(super) fn leaf(settings: Vec<Item>) -> Leaf {
     let mut items = Vec::new();
+    let (controller, mnk_strength): (Vec<_>, Vec<_>) =
+        settings.into_iter().partition(|it| matches!(it.key, "vibration_strength" | "trigger_vibration_strength"));
+    items.extend(controller);
     if mnk::enabled() {
+        items.extend(mnk_strength);
         items.extend(CONTROLS.iter().map(|c| {
             let (of, at) = (c.now)();
             let when = (c.key == "Prompts").then_some("From the next start on.");
@@ -132,7 +136,7 @@ pub(super) fn leaf() -> Leaf {
         let about = "Every key and all of the above as they were in the beginning.".into();
         items.push(Item { key: RESET, label: "All as it was in the beginning", about, when: None, is: Is::Does });
     }
-    Leaf { name: "Keys and mouse", items }
+    Leaf { name: "Controls", items }
 }
 
 /// Whether `key` is one of these.
@@ -171,6 +175,29 @@ mod tests {
         let names: std::collections::HashSet<_> = CONTROLS.iter().map(|c| c.key).chain(mnk::CONTROLS.iter().map(|m| m.key)).chain([RESET]).collect();
         assert_eq!(names.len(), CONTROLS.len() + mnk::CONTROLS.len() + 1);
         assert!(has("InvertY") && !has("LT"));
+        assert!(!has("vibration_strength") && !has("trigger_vibration_strength") && !has("lt_strength") && !has("rt_strength"));
         assert!(set("LT", 0).is_err() && set("InvertY", 2).is_err() && told("InvertY").is_err());
+    }
+
+    #[test]
+    fn controls_leaf_always_shows_vibration_and_trigger_strength() {
+        let make = |key: &'static str| Item {
+            key,
+            label: key,
+            about: String::new(),
+            when: None,
+            is: Is::One { of: vec!["default".into(), "100%".into()], at: 0 },
+        };
+        let leaf = leaf(vec![
+            make("vibration_strength"),
+            make("trigger_vibration_strength"),
+            make("lt_strength"),
+            make("rt_strength"),
+        ]);
+        let keys: Vec<_> = leaf.items.iter().map(|it| it.key).collect();
+        assert!(keys.contains(&"vibration_strength"));
+        assert!(keys.contains(&"trigger_vibration_strength"));
+        assert_eq!(keys.contains(&"lt_strength"), mnk::enabled());
+        assert_eq!(keys.contains(&"rt_strength"), mnk::enabled());
     }
 }

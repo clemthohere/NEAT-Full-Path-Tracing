@@ -16,6 +16,7 @@
 //! [`title`] names the build all addresses are of; [`d3d`] is what every caller of Direct3D shares.
 pub mod d3d;
 pub mod engine;
+mod impulse;
 pub use larp_core::large_pages;
 pub mod mods;
 pub mod panels;
@@ -23,6 +24,7 @@ pub(crate) mod reno4;
 pub mod render;
 pub mod scale;
 pub mod scene;
+mod scripthook;
 mod session;
 pub mod settings;
 pub mod start;

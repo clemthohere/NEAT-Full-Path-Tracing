@@ -84,8 +84,10 @@ pub struct LaunchOptions {
     pub ds_haptics: bool,
     /// How strong the haptics are: `light`, `normal` or `strong` ([`LaunchOptions::haptics_gain_db`]).
     pub ds_haptics_strength: String,
-    /// What the touchpad does besides its click: `on`, `split` or `off`.
+    /// What the touchpad does besides its click: `off`, `map`, `swipes`, `on`, or `split`.
     pub ds_touchpad: String,
+    /// Xbox impulse trigger motors (Windows.Gaming.Input + vehicle telemetry).
+    pub xbox_impulse_triggers: bool,
     pub mouse_keyboard: bool,
     /// Samples for surfaces seen at a slant; 0 is the game's own.
     pub anisotropy: u8,
@@ -231,6 +233,7 @@ impl Default for LaunchOptions {
             ds_haptics: true,
             ds_haptics_strength: "normal".into(),
             ds_touchpad: "on".into(),
+            xbox_impulse_triggers: true,
             mouse_keyboard: true,
             anisotropy: 16,
             anisotropy_all: false,
@@ -494,7 +497,7 @@ impl Config {
             "Choose how strong the haptics are"
         );
         ensure!(
-            matches!(options.ds_touchpad.as_str(), "on" | "split" | "off"),
+            matches!(options.ds_touchpad.as_str(), "off" | "map" | "swipes" | "on" | "split"),
             "Choose what the touchpad does"
         );
         ensure!(

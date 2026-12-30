@@ -489,6 +489,9 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     return { disabled: true, offHint: 'Adaptive triggers are off.' }
   }
   if (key === 'dsHapticsStrength' && !config.launch.dsHaptics) return { disabled: true, offHint: 'Haptics are off.' }
+  if ((key === 'lt_strength' || key === 'rt_strength') && !config.launch.mouseKeyboard) {
+    return { disabled: true, offHint: 'Mouse and keyboard input is off.' }
+  }
   return { disabled: false }
 }
 

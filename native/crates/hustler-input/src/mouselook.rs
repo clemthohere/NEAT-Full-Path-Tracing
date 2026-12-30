@@ -181,17 +181,21 @@ fn ptr_ok(at: u64) -> bool {
     at >= 0x1_0000 && (at >> 47) == 0 && (at & 3) == 0
 }
 
+static LOOK_HOOKED: AtomicBool = AtomicBool::new(false);
+
 /// The look hook is in: the mouse aims 1:1.
 pub fn installed() -> bool {
-    BASE.load(Ordering::Acquire) != 0
+    LOOK_HOOKED.load(Ordering::Acquire)
 }
 
 /// Installs the look hook if mouse and keyboard is on (`bindings.ini`) and its
-/// `NativeAim` not off.
+/// `NativeAim` not off. Always records `base` so `ui_mode()`, `paused()`, and
+/// `menu_or_paused()` remain accurate even when `mnk` is disabled.
 ///
 /// # Safety
 /// As [`install`].
 pub(super) unsafe fn install_asked(base: usize) {
+    BASE.store(base, Ordering::Release);
     let Some(aim) = crate::mnk::aim_settings() else { return };
     if !aim.native {
         tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");
@@ -223,6 +227,7 @@ unsafe fn install(base: usize, sensitivity: Option<f32>, invert_y: bool, menus: 
     // SAFETY: the caller's promise; `hook_entry` compares the prologue first.
     match unsafe { callhook::hook_entry(base + LOOK_PULL, &LOOK_PULL_PROLOGUE, look_entered) } {
         Ok(()) => {
+            LOOK_HOOKED.store(true, Ordering::Release);
             tracing::info!(
                 at = format_args!("{:#x}", PREFERRED + LOOK_PULL),
                 sensitivity = sens,
@@ -236,7 +241,7 @@ unsafe fn install(base: usize, sensitivity: Option<f32>, invert_y: bool, menus: 
             }
         }
         Err(e) => {
-            BASE.store(0, Ordering::Release);
+            LOOK_HOOKED.store(false, Ordering::Release);
             tracing::warn!("mouse aiming: not in, the look's entry is not the code expected: {e}");
         }
     }
@@ -912,6 +917,26 @@ pub fn radial_wheel_active() -> bool {
     }
 }
 
+/// Whether the title is paused or showing its map/frontend/pause menu (Darner aaf197f7, GPL-3.0-or-later).
+///
+/// # Safety
+/// The verified 1.0.2.1 image is mapped at `base`.
+pub(crate) unsafe fn paused(base: usize) -> bool {
+    if base == 0 {
+        return false;
+    }
+    // SAFETY: globals of build 1.0.2.1 (or a test's synthetic image).
+    unsafe {
+        if ((base + LOCAL_PLAYER) as *const u64).read_unaligned() == 0 {
+            return false;
+        }
+        let byte = |rva: usize| *((base + rva) as *const u8);
+        map_active()
+            || [UI_FRONTEND_ACTIVE, USER_PAUSE, MENU_PAUSE, SYS_PAUSE].iter().any(|&flag| byte(flag) != 0)
+            || hud_table(base).is_some_and(|(entries, count)| hud_comp_visible(base, entries, count, HUD_PAUSE_MENU))
+    }
+}
+
 /// Why the mouse is not the look's now, of the title's screens: frontend,
 /// pause, no player yet, the pause or shop menu, a modal; `None` in the
 /// world (the weapon wheel included).
@@ -1163,6 +1188,11 @@ pub fn map_active() -> bool {
     }
 }
 
+/// The camera of the title's map while it is open and updating, else 0.
+pub(crate) fn live_map_camera() -> usize {
+    if map_active() { LIVE_MAP_CAM.load(Ordering::Acquire) } else { 0 }
+}
+
 fn forget_map() {
     LIVE_MAP_HANDLER.store(0, Ordering::Release);
     LIVE_MAP_CAM.store(0, Ordering::Release);
@@ -1345,7 +1375,7 @@ unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
     let cam = rax;
     // SAFETY: pointers checked before the map's state is read.
     if base == 0 || !ptr_ok(cam) || cam & 0x0f != 0 || !unsafe { map_active_at(base, handler, cam, true) } {
-        let _ = (mm::take_drag(), mm::take_zoom_wheel());
+        let _ = (mm::take_drag(), mm::take_zoom_wheel(), mm::take_touch());
         return;
     }
     LIVE_MAP_CAM.store(cam as usize, Ordering::Release);
@@ -1354,7 +1384,7 @@ unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
         tracing::info!("menu mouse: the map is open, its cursor follows the mouse");
     }
     if ui_mode() != UiMode::Map {
-        let _ = (mm::take_drag(), mm::take_zoom_wheel());
+        let _ = (mm::take_drag(), mm::take_zoom_wheel(), mm::take_touch());
         return;
     }
     // Opening: what is queued waits.
@@ -1364,19 +1394,25 @@ unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
     }
     let drag = mm::take_drag();
     let wheel = mm::take_zoom_wheel();
-    let follow = mm::map_cursor_active();
-    if !follow && drag.is_none() && wheel == 0 {
+    let moved = mm::take_map_cursor_if_moved();
+    // A PlayStation pad's touchpad (GIN TONIC AMERICA / VODKA 0.9.2): about the middle, where the pad's cursor is.
+    let (touch_drag, touch_zoom) = mm::take_touch();
+    let (drag, wheel, pivot) = if touch_drag.is_some() || touch_zoom != 0 {
+        (touch_drag, touch_zoom, [0.5; 2])
+    } else {
+        (drag, wheel, mm::cursor_norm())
+    };
+    if moved.is_none() && drag.is_none() && wheel == 0 {
         return;
     }
     let _ = std::panic::catch_unwind(|| {
         // SAFETY: handler and camera live on this, the map's, thread; every
         // function called had its prologue checked at install.
         unsafe {
-            if follow && MAP_HELPERS_OK.load(Ordering::Relaxed) {
+            if let Some(norm) = moved && MAP_HELPERS_OK.load(Ordering::Relaxed) {
                 ensure_map_cursor(base, handler);
-                // Not locked onto a blip or pulled toward one while the mouse points.
+                // Not locked onto a blip or pulled toward one while the mouse moves.
                 ((cam + 0x48b) as *mut u8).write(2);
-                let norm = mm::cursor_norm();
                 let set_norm: unsafe extern "C" fn(u64, *const [f32; 2]) =
                     std::mem::transmute(base + MAP_SET_CURSOR_NORM);
                 let set_active: unsafe extern "C" fn(u64, u8) = std::mem::transmute(base + MAP_SET_CURSOR_ACTIVE);
@@ -1418,7 +1454,7 @@ unsafe extern "C" fn map_cam_returned(rax: u64, slot: *mut u64) {
                 } else {
                     let factor = 1.24_f32.powf((wheel as f32 / 120.0).clamp(-12.0, 12.0));
                     if factor.is_finite() && factor > 0.0 {
-                        let [x, y] = mm::cursor_norm();
+                        let [x, y] = pivot;
                         let pivot = Vec4([x, y, 0.0, 0.0]);
                         let zoom: unsafe extern "C" fn(u64, f32, *const [f32; 4]) -> u8 =
                             std::mem::transmute(base + MAP_ZOOM_STEP_PIVOT);

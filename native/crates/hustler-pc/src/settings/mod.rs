@@ -306,6 +306,18 @@ pub(crate) fn trouble() -> Option<String> {
     state().as_ref()?.unread.clone()
 }
 
+/// Re-applies explicit `[controls]` values from `settings.ini` after `hustler_input::install` has loaded `controls.ini`.
+pub(crate) fn apply_controls() {
+    let controls: Vec<Opt> = state()
+        .as_ref()
+        .into_iter()
+        .flat_map(|s| &s.opts)
+        .filter(|o| o.def.page == Page::Controls && o.value().is_some())
+        .map(|o| Opt { def: o.def, pick: o.pick, env: o.env, own: o.own, begun: o.begun })
+        .collect();
+    controls.iter().for_each(tell);
+}
+
 // ---- What is ours -------------------------------------------------------------------------------------------------------------------------
 
 /// Tells who has to know of an option that is not only a field of the engine's settings.
@@ -342,6 +354,18 @@ fn tell(o: &Opt) {
         Target::RainFix => engine::rain::set(value.map(|v| v != 0.0)),
         Target::ExitGameMenu => engine::exit_game::set(value != Some(0.0)),
         Target::ReflectionRays => engine::reflections::ask(value),
+        Target::VibrationStrength => {
+            hustler_input::vibration::set_strength(hustler_input::vibration::STRENGTH_KEY, value.unwrap_or(100.0) as f32);
+        }
+        Target::TriggerVibrationStrength => {
+            hustler_input::vibration::set_strength(hustler_input::vibration::TRIGGER_KEY, value.unwrap_or(100.0) as f32);
+        }
+        Target::LtStrength => {
+            hustler_input::strength::set(hustler_input::strength::LT_KEY, value.unwrap_or(100.0) as f32);
+        }
+        Target::RtStrength => {
+            hustler_input::strength::set(hustler_input::strength::RT_KEY, value.unwrap_or(100.0) as f32);
+        }
         // (Beer RR composes at read time in `effective`; nothing's file value is rewritten for it.)
         Target::BeerRr if value == Some(1.0) => tracing::info!(
             "settings: beer_rr = on: effective upscaler = dlss, ray_reconstruction = on, rr_raw = on, rr_rt_blend = off, \
@@ -1616,6 +1640,39 @@ mod tests {
         assert_eq!(setting("frame_generator").choices.last().map(|c| (c.text, c.value)), Some(("skodar", crate::render::skodar::GENERATOR_SKODAR)));
         // (The upscaler and its mode do something now.)
         assert!(!hidden.contains(&"upscaler") && !hidden.contains(&"upscaler_mode"), "{hidden:?}");
+        assert!(!hidden.contains(&"vibration_strength") && !hidden.contains(&"trigger_vibration_strength"), "{hidden:?}");
+        assert!(!hidden.contains(&"lt_strength") && !hidden.contains(&"rt_strength"), "{hidden:?}");
         assert!(choose("no such thing", None).is_err());
+    }
+
+    #[test]
+    fn controls_vibration_and_trigger_strength_round_trip_and_apply_live() {
+        let mut file = file::File::parse("[controls]\nvibration_strength = 60%\ntrigger_vibration_strength = 45%\nlt_strength = 35%\nrt_strength = 80%\n");
+        let mut all = opts(&file.text());
+        for (key, expected) in [
+            ("vibration_strength", 60.0),
+            ("trigger_vibration_strength", 45.0),
+            ("lt_strength", 35.0),
+            ("rt_strength", 80.0),
+        ] {
+            assert_eq!(opt(&mut all, key).value(), Some(expected), "{key}");
+            tell(all.iter().find(|o| o.def.key == key).unwrap());
+        }
+        assert!((hustler_input::vibration::strength() - 60.0).abs() < 1e-4);
+        assert!((hustler_input::vibration::trigger_strength() - 45.0).abs() < 1e-4);
+        assert!((hustler_input::strength::lt() - 35.0).abs() < 1e-4);
+        assert!((hustler_input::strength::rt() - 80.0).abs() < 1e-4);
+        // Reset back to defaults (100%) and verify file::set writes into [controls].
+        file.set("vibration_strength", "default", Page::Controls);
+        assert!(file.text().contains("[controls]"));
+        assert!(file.text().contains("vibration_strength = default"));
+        for key in ["vibration_strength", "trigger_vibration_strength", "lt_strength", "rt_strength"] {
+            let mut reset = opts("");
+            tell(reset.iter_mut().find(|o| o.def.key == key).unwrap());
+        }
+        assert!((hustler_input::vibration::strength() - 100.0).abs() < 1e-4);
+        assert!((hustler_input::vibration::trigger_strength() - 100.0).abs() < 1e-4);
+        assert!((hustler_input::strength::lt() - 100.0).abs() < 1e-4);
+        assert!((hustler_input::strength::rt() - 100.0).abs() < 1e-4);
     }
 }
