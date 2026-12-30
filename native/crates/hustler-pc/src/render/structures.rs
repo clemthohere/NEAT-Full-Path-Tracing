@@ -1,7 +1,9 @@
 //! The recorder's part of [`super::super::rays`]: structures are built, brought up to date, made smaller, and bound.
+use std::sync::atomic::AtomicBool;
+
 use super::super::micromaps::Moved;
 use super::super::micromaps_bake::RECORD;
-use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, MORE, NOWHERE, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
+use super::super::rays::{self, ALLOW_COMPACTION, ALLOW_UPDATE, Built, Geometry, Inputs, MORE, NOWHERE, NearSnapshot, NearStats, PACKED_HEAD, Program as Step, SMALL_HEAD, TOP};
 use super::super::{micromaps, paths, pictures, records, tape, written};
 use super::*;
 
@@ -31,11 +33,20 @@ struct Job {
     of_file: bool,
 }
 
+/// Where a [`Merge`] reads its source instances from.
+#[derive(Clone, Copy)]
+enum MergeSource {
+    /// Unmodified engine instance list in title memory (built in the same `Recorder::structures` batch).
+    Engine(Inputs),
+    /// GPU-owned snapshot buffer (`Rays::near_cache`) captured from an earlier `SCENES[1]` build batch.
+    Snapshot { va: u64, count: u32 },
+}
+
 /// Instances of another structure merged behind this one's own (`more` of `shaders/rays.hlsl`).
 #[derive(Clone, Copy)]
 struct Merge {
-    /// Unmodified engine instance list to read from.
-    source: Inputs,
+    /// Unmodified engine instance list or GPU-owned snapshot to read from.
+    source: MergeSource,
     /// 0: unfiltered copy (`cap == source.count`); non-zero: compact-copy only matching small props into `cap` slots.
     mask_want: u32,
     /// Slots reserved behind the target structure's own instances.
@@ -83,6 +94,14 @@ struct Keep {
     bytes: u64,
 }
 
+/// Raw `SCENES[1]` instance descriptors copied into a `Rays`-owned snapshot slot for cross-batch `OF_SUN` merges.
+struct SnapshotCopy {
+    from: ID3D12Resource,
+    at: u64,
+    to: ID3D12Resource,
+    bytes: u64,
+}
+
 /// Builds that can run beside each other, and what has to run before them.
 #[derive(Default)]
 struct Batch {
@@ -90,6 +109,7 @@ struct Batch {
     /// What reads the same as the builds.
     beside: Vec<Run>,
     keeps: Vec<Keep>,
+    snapshots: Vec<SnapshotCopy>,
     builds: Vec<Build>,
     sizes: Vec<Size>,
 }
@@ -246,6 +266,12 @@ impl Recorder {
             let mut batch = Batch::default();
             let since = Instant::now();
             let completed = self.completed(jobs);
+            // If `OF_SUN` is not in the same `builds()` call as `SCENES[1]`, snapshot `SCENES[1]`'s raw engine
+            // instance descriptors into a `Rays`-owned GPU ring slot so `OF_SUN`'s separate batch can safely merge them.
+            let snapshot_near = paths::sun_small_props()
+                .filter(|&[sun, _]| !jobs.iter().any(|j| j.to == sun && j.of.kind == TOP && j.of.count != 0))
+                .map(|[_, near]| near);
+            let mut pending_snapshot: Option<(usize, NearSnapshot)> = None;
             // (Those of instances that are built.)
             let mut tops = Vec::new();
             for job in jobs {
@@ -253,6 +279,22 @@ impl Recorder {
                 let done = self.prepare(&mut batch, job, more);
                 if done.is_ok() && job.of.kind == TOP {
                     tops.push(job.to);
+                    if snapshot_near == Some(job.to)
+                        && job.of.count != 0
+                        && pending_snapshot.is_none()
+                        && let Some((slot, to_buf, va)) = r.rays.reserve_near_slot()
+                    {
+                        let count = job.of.count.min(MORE);
+                        let bytes = 64 * u64::from(count);
+                        let address = r.space.title_address(job.of.at);
+                        self.reach("a ray structure's input", address, bytes);
+                        self.reads_at(address, bytes);
+                        if let Some((from, at)) = r.space.place(address).filter(|_| r.space.room(address) >= bytes) {
+                            let stats = (!SUN_MERGED_LOGGED.load(Relaxed)).then(|| count_near_0x04(r, job.of, None).0).flatten();
+                            batch.snapshots.push(SnapshotCopy { from: from.clone(), at, to: to_buf, bytes });
+                            pending_snapshot = Some((slot, NearSnapshot { source: job.to, count, va, frame: r.rays.now(), compute_queue: self.compute_queue, stats }));
+                        }
+                    }
                 }
                 if let Err(why) = done {
                     r.why(&why);
@@ -263,6 +305,9 @@ impl Recorder {
                 }
             }
             self.finish(&mut batch);
+            if let Some((slot, snap)) = pending_snapshot {
+                r.rays.publish_near_slot(slot, snap);
+            }
             let there = jobs.iter().filter(|j| r.rays.at(j.to).is_some_and(|(_, built)| built.is_some()));
             r.views.structures_built(there.map(|j| (j.to, tops.contains(&j.to))));
             paths::built(&tops, r.rays.now());
@@ -302,13 +347,11 @@ impl Recorder {
     }
 
     /// Which structures get instances of another besides their own ([`paths::completed`] and [`paths::sun_small_props`]), if there is room.
-    /// Both pairs read the unmodified engine source buffer from `jobs`, so there is no cyclic dependency even if `OF_SUN == OF_LAMPS`.
+    /// Both pairs read unmodified source buffers (`jobs` or a GPU-owned snapshot), so there is no cyclic dependency even if `OF_SUN == OF_LAMPS`.
     fn completed(&self, jobs: &[Job]) -> [Option<(u64, Merge)>; 2] {
         const WHY_LAMPS: &str = "things the lamps' rays meet, for which the probes' structure has no room";
-        const WHY_SUN: &str = "small props of the probes' structure, for which the sun's shadow structure has no room";
-        const SUN_SMALL_PROPS_CAP: u32 = 1024;
         let lamps = paths::completed().and_then(|[near, more]| self.merge_pair(jobs, near, more, 0, MORE, WHY_LAMPS));
-        let sun = paths::sun_small_props().and_then(|[sun, near]| self.merge_pair(jobs, sun, near, 0x04, SUN_SMALL_PROPS_CAP, WHY_SUN));
+        let sun = paths::sun_small_props().and_then(|[sun, near]| self.sun_merge(jobs, sun, near));
         [lamps, sun]
     }
 
@@ -319,37 +362,118 @@ impl Recorder {
         // (The engine asked how big it gets, and was told more: `Rays::sizes_of`.)
         let some = second.of.at_most(MORE);
         let want_cap = if mask_want == 0 { some.count } else { some.count.min(max_cap) };
-        let (needs, room) = (r.rays.sizes(&first.of.and(want_cap), &[])[0], r.rays.at(target).map_or(0, |(room, _)| room));
+        let (needs, room) = (r.rays.sizes(&first.of.and(want_cap), &[])[0], r.rays.found(target).map_or(0, |(room, _)| room));
         if needs <= room {
             if mask_want == 0 && some.count < second.of.count {
                 r.example(why, 4, || format!("{} and {} instances take {needs} bytes of {room}", first.of.count, second.of.count));
                 r.why(why);
             }
             // (Of too many the last ones stay out, the same in every frame.)
-            return Some((target, Merge { source: some, mask_want, cap: want_cap }));
+            return Some((target, Merge { source: MergeSource::Engine(some), mask_want, cap: want_cap }));
         }
-        let base = r.rays.sizes(&first.of, &[])[0];
-        let fit = if room >= base {
-            let (mut lo, mut hi) = (0, want_cap);
-            while lo + 1 < hi {
-                let mid = lo + (hi - lo) / 2;
-                if r.rays.sizes(&first.of.and(mid), &[])[0] <= room {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            lo
-        } else {
-            0
-        };
+        let fit = fit_instances(&r.rays, first.of, want_cap, room);
         r.example(why, 4, || {
             format!("{} and {} instances take {needs} bytes of {room} (keeping {fit})", first.of.count, second.of.count)
         });
         r.why(why);
         // (When filtering with `mask_want != 0`, keep scanning `some` so all candidates up to `MORE` are checked and compacted into `fit` slots.)
         let merged = if mask_want == 0 { second.of.at_most(fit) } else { some };
-        (fit > 0).then_some((target, Merge { source: merged, mask_want, cap: fit }))
+        (fit > 0).then_some((target, Merge { source: MergeSource::Engine(merged), mask_want, cap: fit }))
+    }
+
+    /// Compacts non-duplicate `0x04` small props from `SCENES[1]` (`near`) into `OF_SUN` (`sun`), supporting both
+    /// same-batch builds and cross-batch / cross-queue builds via `Rays`'s 4-slot GPU snapshot ring.
+    fn sun_merge(&self, jobs: &[Job], sun: u64, near: u64) -> Option<(u64, Merge)> {
+        const WHY_SUN: &str = "small props of the probes' structure, for which the sun's shadow structure has no room";
+        const SUN_SMALL_PROPS_CAP: u32 = 1024;
+        let job = |to: u64| jobs.iter().find(|j| j.to == to && j.of.kind == TOP && j.of.count != 0);
+        let first = job(sun)?;
+        let r = self.shared();
+        let sun_queue = if self.compute_queue { "async" } else { "graphics" };
+        let (same_batch, used_cached_near, near_queue, near_count, source, snap_stats, same_batch_of) = match job(near) {
+            Some(second) => {
+                let some = second.of.at_most(MORE);
+                (true, false, sun_queue, some.count, MergeSource::Engine(some), None, Some(second.of))
+            }
+            None => match r.rays.near_snapshot(near, r.rays.now(), self.compute_queue) {
+                Some(snap) => (
+                    false,
+                    true,
+                    if snap.compute_queue { "async" } else { "graphics" },
+                    snap.count,
+                    MergeSource::Snapshot { va: snap.va, count: snap.count },
+                    snap.stats,
+                    None,
+                ),
+                None => {
+                    if !SUN_CHECK_LOGGED.swap(true, Relaxed) {
+                        let lamps = paths::OF_LAMPS.load(Relaxed);
+                        tracing::info!(
+                            sun = format_args!("{sun:#x}"),
+                            near = format_args!("{near:#x}"),
+                            lamps = format_args!("{lamps:#x}"),
+                            same_batch = false,
+                            used_cached_near = false,
+                            sun_queue,
+                            near_queue = "none",
+                            sun_before = first.of.count,
+                            near_count = 0u32,
+                            cap = 0u32,
+                            room = r.rays.found(sun).map_or(0, |(room, _)| room),
+                            needs = 0u64,
+                            result = "no_cached_near_yet",
+                            "sun_merge_check"
+                        );
+                    }
+                    return None;
+                }
+            },
+        };
+        let want_cap = near_count.min(SUN_SMALL_PROPS_CAP);
+        let (needs, room) = (r.rays.sizes(&first.of.and(want_cap), &[])[0], r.rays.found(sun).map_or(0, |(room, _)| room));
+        let cap = if needs <= room {
+            want_cap
+        } else {
+            let fit = fit_instances(&r.rays, first.of, want_cap, room);
+            r.example(WHY_SUN, 4, || format!("{} and {near_count} instances take {needs} bytes of {room} (keeping {fit})", first.of.count));
+            r.why(WHY_SUN);
+            fit
+        };
+        let result = if cap > 0 { "merged" } else { "no_room" };
+        let log_first = !SUN_CHECK_LOGGED.swap(true, Relaxed);
+        let log_merged = cap > 0 && !SUN_MERGED_LOGGED.swap(true, Relaxed);
+        if log_first || log_merged {
+            let lamps = paths::OF_LAMPS.load(Relaxed);
+            let (stats, dedup) = match same_batch_of {
+                Some(of) => count_near_0x04(r, of, Some(first.of)),
+                None => (snap_stats, None),
+            };
+            let s = stats.unwrap_or_default();
+            let valid = s.total_0x04.saturating_sub(s.lamp_owned_0x04).saturating_sub(s.bad_blas_0x04);
+            let expected_added = dedup.map(|d| valid.saturating_sub(d));
+            tracing::info!(
+                sun = format_args!("{sun:#x}"),
+                near = format_args!("{near:#x}"),
+                lamps = format_args!("{lamps:#x}"),
+                same_batch,
+                used_cached_near,
+                sun_queue,
+                near_queue,
+                sun_before = first.of.count,
+                near_count,
+                cap,
+                room,
+                needs,
+                near_0x04_total = s.total_0x04,
+                near_0x04_lamp_owned = s.lamp_owned_0x04,
+                near_0x04_bad_blas = s.bad_blas_0x04,
+                near_0x04_dedup = ?dedup,
+                near_0x04_expected_added = ?expected_added,
+                result,
+                "sun_merge_check"
+            );
+        }
+        (cap > 0).then_some((sun, Merge { source, mask_want: 0x04, cap }))
     }
 
     /// Keeps all that rays can hit for files beside the frame's list, if it is wanted ([`listing::rays`]).
@@ -427,7 +551,13 @@ impl Recorder {
             WHY
         })?;
         let more = more
-            .map(|m| (self.on_card(m.source.at, 64 * u64::from(m.source.count)), m.source.count, m.mask_want, m.cap))
+            .map(|m| {
+                let (va, count) = match m.source {
+                    MergeSource::Engine(src) => (self.on_card(src.at, 64 * u64::from(src.count)), src.count),
+                    MergeSource::Snapshot { va, count } => (va, count),
+                };
+                (va, count, m.mask_want, m.cap)
+            })
             .filter(|m| m.0 != 0 && m.3 != 0);
         let of = job.of.and(more.map_or(0, |m| m.3));
         let sum = job.of.sum(&geometries);
@@ -664,7 +794,7 @@ impl Recorder {
         if let Some(b) = &mut self.bench {
             b.used = 0;
         }
-        if batch.builds.is_empty() {
+        if batch.builds.is_empty() && batch.snapshots.is_empty() {
             return;
         }
         let r = self.shared();
@@ -759,6 +889,9 @@ impl Batch {
                     list.CopyBufferRegion(m.kept().resource(), k.to, &k.from, k.at, k.bytes);
                 }
             }
+            for s in &self.snapshots {
+                list.CopyBufferRegion(&s.to, 0, &s.from, s.at, s.bytes);
+            }
             for b in &self.builds {
                 says(b);
                 let flags = if b.again { rays.again(b.of.wanted()) } else { b.of.wanted() };
@@ -796,6 +929,78 @@ impl Batch {
         }
         rays.counts.writing.fetch_add(since.elapsed().as_nanos() as u64, Relaxed);
     }
+}
+
+/// 1-shot telemetry flags: once on the first `OF_SUN` check while `sun_small_props()` is active, and once on the first successful merge.
+static SUN_CHECK_LOGGED: AtomicBool = AtomicBool::new(false);
+static SUN_MERGED_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Largest `0..want_cap` extra instances that still fit within `room` bytes of the target TLAS.
+fn fit_instances(rays: &Rays, first: Inputs, want_cap: u32, room: u64) -> u32 {
+    let base = rays.sizes(&first, &[])[0];
+    if room < base {
+        return 0;
+    }
+    let (mut lo, mut hi) = (0, want_cap);
+    while lo + 1 < hi {
+        let mid = lo + (hi - lo) / 2;
+        if rays.sizes(&first.and(mid), &[])[0] <= room {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// 1-shot CPU breakdown of `0x04` candidates in `near_of` (matching `want_filtered` in `shaders/rays.hlsl`),
+/// plus optional exact translation deduplication count against `sun_of` when both are in the same batch.
+fn count_near_0x04(r: &Renderer, near_of: Inputs, sun_of: Option<Inputs>) -> (Option<NearStats>, Option<u32>) {
+    let near_n = near_of.count.min(MORE) as usize;
+    let mut near_raw = vec![0u8; 64 * near_n];
+    // SAFETY: `near_raw` has `64 * near_n` bytes; `space.read` bounds-checks title memory.
+    if !unsafe { r.space.read(r.space.title_address(near_of.at), near_raw.as_mut_ptr(), near_raw.len() as u64) } {
+        return (None, None);
+    }
+    let sun_pos = sun_of.and_then(|s| {
+        let sun_n = s.count as usize;
+        let mut sun_raw = vec![0u8; 64 * sun_n];
+        // SAFETY: `sun_raw` has `64 * sun_n` bytes; `space.read` bounds-checks title memory.
+        if !unsafe { r.space.read(r.space.title_address(s.at), sun_raw.as_mut_ptr(), sun_raw.len() as u64) } {
+            return None;
+        }
+        let mut set = std::collections::HashSet::with_capacity(sun_n);
+        for chunk in sun_raw.chunks_exact(64) {
+            let w = |i: usize| u32::from_le_bytes(chunk[4 * i..4 * i + 4].try_into().unwrap());
+            set.insert([w(3), w(7), w(11)]);
+        }
+        Some(set)
+    });
+    let mut stats = NearStats::default();
+    let mut dedup = 0u32;
+    for chunk in near_raw.chunks_exact(64) {
+        let w = |i: usize| u32::from_le_bytes(chunk[4 * i..4 * i + 4].try_into().unwrap());
+        let mask = w(12) >> 24;
+        if (mask & 0x04) == 0 || (mask & 0x59) != 0 {
+            continue;
+        }
+        stats.total_0x04 += 1;
+        if (w(13) & 0xff_c000) != 0 {
+            stats.lamp_owned_0x04 += 1;
+            continue;
+        }
+        let blas = u64::from(w(14)) | u64::from(w(15)) << 32;
+        if blas == 0 || !r.rays.at(blas).is_some_and(|(_, built)| built.is_some()) {
+            stats.bad_blas_0x04 += 1;
+            continue;
+        }
+        if let Some(ref set) = sun_pos
+            && set.contains(&[w(3), w(7), w(11)])
+        {
+            dedup += 1;
+        }
+    }
+    (Some(stats), sun_pos.map(|_| dedup))
 }
 
 /// Whether a structure with nothing in it is built where this one could not be. Not for one of instances: that would be a structure of triangles

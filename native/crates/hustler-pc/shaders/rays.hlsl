@@ -270,13 +270,13 @@ void put(uint which, bool out_) {
     put_at(which, which, out_);
 }
 
-// Strict small-prop filter for `mask_want != 0`: keeps only instances matching `mask_want` with no bits outside `0x06`
-// (excluding hair shells `0x01`, blockers `0x08`, water `0x10`, trees/buildings/people `0x20`/`0x40`/`0x80`),
-// not lamp-owned (`(w13 & 0xffc000) == 0`), and referencing a valid built BLAS.
+// Small-prop filter for `mask_want != 0`: keeps instances matching `mask_want` while strictly excluding
+// hair shells (`0x01`), blockers (`0x08`), water (`0x10`), and solid tree stand-ins (`0x40`) (`0x59`),
+// allowing `0x04`, `0x06`, `0x24`, `0x84`, `0xA4`, not lamp-owned (`(w13 & 0xffc000) == 0`), and referencing a valid built BLAS.
 bool want_filtered(uint which) {
     uint a = descriptions + 64u * which;
     uint mask = from.Load(a + 48u) >> 24u;
-    if ((mask & mask_want) == 0u || (mask & ~0x06u) != 0u) return false;
+    if ((mask & mask_want) == 0u || (mask & 0x59u) != 0u) return false;
     uint w13 = from.Load(a + 52u);
     if ((w13 & 0xffc000u) != 0u) return false;
     uint2 blas = from.Load2(a + 56u);
