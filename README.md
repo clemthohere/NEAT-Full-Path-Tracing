@@ -25,26 +25,26 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
   <tr>
     <td width="50%" align="center">
       <img src="docs/images/showcase-wet-night.jpg" alt="Rainy night street with path-traced headlights, neon sign bounce, mirror-like puddles and grounded vehicle shadows">
-      <br><sub><strong>Wet night reflections &amp; emissives</strong> — headlight and neon reflections across rain-soaked puddles</sub>
+      <br><sub><strong>Wet night reflections &amp; emissives</strong> — path-traced headlights, neon bounce, calm puddles and grounded traffic shadows</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with sharp path-traced reflections and dappled foliage shadows">
-      <br><sub><strong>Crisp glass &amp; foliage shadows</strong> — sharp storefront reflections with path-traced sun shadows</sub>
+      <img src="docs/images/showcase-day-street.jpg" alt="Noon city street with firefly-free vehicle clearcoat, deep tire and under-chassis contact shadows, and path-traced daylight">
+      <br><sub><strong>Daylight clearcoat &amp; grounded contact AO</strong> — firefly-free vehicle clearcoat, deep tire shadows and path-traced noon daylight</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-hair-day.jpg" alt="Golden-hour backlit hair with multi-bounce city daylight, scaffolding shade and vehicle clearcoat">
-      <br><sub><strong>Strand-lit hair &amp; grounded shade</strong> — backlit hair, deep scaffolding AO and clean vehicle clearcoat</sub>
+      <img src="docs/images/showcase-hair-day.jpg" alt="Golden-hour close-up portrait with path-traced backlit strand-lit hair, natural skin shading, rich shadowed dark leather and grounded background traffic">
+      <br><sub><strong>Backlit strand-lit hair &amp; shadowed leather</strong> — golden-hour portrait with clean skin shading, rich dark leather and grounded traffic</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-indoor-gi.jpg" alt="Interior room lit by multi-bounce global illumination through a doorway with natural colour bleed">
-      <br><sub><strong>Multi-bounce indoor GI</strong> — bounced daylight across rooms with natural colour bleed and zero light leaks</sub>
+      <img src="docs/images/showcase-indoor-gi.jpg" alt="Interior room lit by path-traced multi-bounce global illumination through sunlit green curtains, warm translucent lampshade glow and crisp fabric weave with zero ceiling leaks">
+      <br><sub><strong>Chromatic curtain bounce &amp; indoor GI</strong> — sunlit translucent curtains, warm lampshade glow, crisp fabric weave and zero light leaks</sub>
     </td>
   </tr>
 </table>
 
-<p align="center"><sub>Captured in-engine at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
+<p align="center"><sub>Captured in-engine up through version 17.6 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
 
 - **Real multi-bounce path tracing (`ReSTIR` + `DLSS Ray Reconstruction`):** up to 6 light bounces at `normal` (8 at `max`), world-space radiance cache, path guiding, and visibility-checked resampling so bounced light carries surface colour without leaking through walls.
 - **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
@@ -52,6 +52,31 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
 - **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
 - **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability, synchronization, and memory fixes.
 - **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
+
+### More path-traced screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with sharp path-traced reflections and dappled path-traced foliage shadows across the sidewalk">
+      <br><sub><strong>Daylight glass &amp; foliage shadows</strong> — sharp path-traced storefront reflections with dappled path-traced sun shadows</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-glass-night.jpg" alt="Rainy night storefront glass with crisp path-traced window reflections and rain-slicked sidewalk puddles">
+      <br><sub><strong>Night glass &amp; rain reflections</strong> — crisp path-traced night window reflections across rain-slicked sidewalk puddles</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-hair-night.jpg" alt="Night city street under fluorescent canopy lighting with path-traced strand-lit hair, zero grey streetlamp veil, rich shadowed dark leather and grounded night traffic">
+      <br><sub><strong>Night strand-lit hair &amp; dark leather</strong> — natural hair strands under overhead lights with zero grey veil and grounded night traffic</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/showcase-bathroom-gi.jpg" alt="Tiled bathroom lit by path-traced indirect bounce across glazed turquoise tiles, chrome faucet and shower hose reflections, and soft tub shadows">
+      <br><sub><strong>Tiled bathroom bounce &amp; chrome</strong> — path-traced indirect bounce across glazed tiles, chrome fixtures and soft tub shadows</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
