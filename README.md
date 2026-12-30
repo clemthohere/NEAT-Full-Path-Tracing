@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.8"><strong>Download NEAT v0.17.8 (version 17.8)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.2"><strong>Download NEAT v0.18.2 (version 18.2)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -44,13 +44,13 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
   </tr>
 </table>
 
-<p align="center"><sub>Captured in-engine up through version 17.8 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
+<p align="center"><sub>Captured in-engine up through version 18.1 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
 
 - **Real multi-bounce path tracing (`ReSTIR` + `DLSS Ray Reconstruction`):** up to 6 light bounces at `normal` (8 at `max`), world-space radiance cache, path guiding, and visibility-checked resampling so bounced light carries surface colour without leaking through walls.
-- **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
+- **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, path-traced shrub/fern and wind-swaying tree-leaf shadows, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
 - **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and ray-shadowed volumetric in-scattering in haze and wet night air.
 - **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
-- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability, synchronization, and memory fixes.
+- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability fixes, 20 engine crash and watchdog guards, a WDDM `D3DKMT` VRAM governor, and cached RT-BVH / D3D12 command recording.
 - **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
 
 ### More path-traced screenshots
@@ -59,7 +59,7 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
   <tr>
     <td width="50%" align="center">
       <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with razor-sharp path-traced near-mirror reflections, window continuity and dappled path-traced foliage shadows across the sidewalk">
-      <br><sub><strong>Daylight glass &amp; foliage shadows (v17.8)</strong> — razor-sharp path-traced storefront reflections and dappled path-traced sun shadows</sub>
+      <br><sub><strong>Daylight glass &amp; foliage shadows (v18.1)</strong> — razor-sharp path-traced storefront reflections and dappled path-traced foliage sun shadows</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/showcase-glass-night.jpg" alt="Rainy night storefront glass with crisp path-traced window reflections and rain-slicked sidewalk puddles">
@@ -126,7 +126,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 As of 30 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 17** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 18.2** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -270,6 +270,30 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 ---
 
 ## What is new
+
+### Version 18.2
+
+- **20 engine crash & 30 s watchdog deadlock guards:** prevents visible-list overflows, startup frame-heap races, infinite hash-probe loops, motion-task lock leaks and hangs, empty upload-queue faults, vehicle buffer-pool freelist loops, null model-info and freed child-entity crashes, and O(n²) render-target page overlap checks, plus 8 toggleable game null/bounds crash guards (`LARP_PC_GAME_GUARDS`).
+- **WDDM `D3DKMT` VRAM governor & 8–12 GB stability pack:** tracks live WDDM local video memory residency (`LARP_MEMORY_GOVERNOR`) and dedicated + shared eviction budgets, retires completed DLSS/NGX handles cleanly on reset (`LARP_PC_DLSS_RESET_RETIRE`), retains spare file-texture heaps for 5 seconds with urgent-pressure drop, lazily creates depth twins with early pressure eviction, keeps compute pipelines resident on low-RAM systems (`LARP_PC_KEEP_COMPUTE`), and enforces a shared 8 ms per-frame pipeline wait budget (`LARP_PIPELINE_WAIT_MS`).
+- **Lower memory footprint:** on our RTX 5080 Laptop test PC (1440p noon 72 km/h drive, path tracing `normal`, DLSS Performance + Ray Reconstruction, no Frame Generation), Peak Private Commit dropped by **2.6 GB** (`24,768 MiB` vs `27,355 MiB` in version 17.8) and Max VRAM dropped by **686 MB** (`10,707 MB` vs `11,393 MB`) with **0 MiB demoted** by WDDM.
+- **RT-BVH dynamic BLAS cache (`LARP_PC_RT_V2`):** caches ray-tracing prebuild sizes, dynamic BLAS update scratch, and unpacked 16-bit index buffers (hardened with destination-buffer filtering and bounds checks so Opacity Micromap builds never collide with cached index buffers), narrowing unpack barriers across moving characters and foliage.
+- **D3D12 command recording, DMA & worker throughput pack:** adds in-place barrier emission (`LARP_PC_BARRIER_V2`), a 4-way cache-line transient buffer SRV cache and batched stale-view sweep (`LARP_PC_VIEWS_V2`), bitmask-tracked root-slot command recording (`LARP_PC_RECORDER_V2`), early 8+ graphics command-list batch hand-over (`LARP_PC_HAND_OVER`), coalesced DMA reads with 4 KiB thread-local small-upload sub-allocation (`LARP_PC_DMA_FILES_V2`), coalesced adjacent streamed-memory page runs (`LARP_PC_STREAM_SMOOTH`), RAM-scaled `mimalloc` purge delay, and `ABOVE_NORMAL` process priority on 14+ CPU systems with `NtGetNextThread` enumeration.
+- **6 path-tracing-active optimized native shader overrides:** embeds 6 BLAKE3-verified native DXIL overrides (including volumetric clouds and the road normal bias fix) directly inside `hustler_game.dll`.
+
+Verified on our RTX 5080 Laptop test PC across an 8-shot shipping-path capture suite and a 5,125-frame 1440p noon 72 km/h drive (`34.9 fps` / `28.6 ms`, `9.8 ms` PT GPU pass with version 18.1's added plant, small-prop, and reflection rays; non-PT frame cost unchanged at `16.8 ms` vs `16.7 ms`) with zero errors, zero D3D12/TDR faults, zero micromap failures, and 0 MiB VRAM demoted.
+
+### Version 18.1
+
+- **Path-traced shrub/fern shadows & 48 m wind-swaying tree-leaf shadows:** restores small bushes and ferns to the ray-tracing acceleration structure and animates tree-leaf sun shadows in the wind (`LARP_PT_PLANT_SHADOWS`, on by default when path tracing is active).
+- **Clean overhead power cables under DLSS, Ray Reconstruction, FSR, and XeSS:** removes console-TAA widening and dither so overhead cables render as crisp, unbroken wires instead of frayed dashed lines.
+- **RTX 50 Blackwell sky, cloud, and fog fix:** guards `cloudShadow` sampling under an explicit `[branch]` to prevent dark square sky and cloud blocks on RTX 50 GPUs.
+- **DLSS Ray Reconstruction ≥32 jitter phases:** doubles the Ray Reconstruction jitter floor from 16 to 32 phases for cleaner subpixel convergence on hair, thin geometry, and glass.
+- **Windows Developer Mode `D3DSCache` stutter fix:** stops disabling Windows' `D3DSCache` alongside the driver-managed cache and probes cache health cleanly before device wake, eliminating 40–540 ms first-draw stalls on Developer-Mode Windows PCs.
+- **Steady reflected objects hysteresis:** keeps edge-of-threshold parked cars and props stable in wet-road and storefront reflections (`LARP_RT_STEADY_OBJECTS`).
+- **Faster BC7 texture decoding & clean skipped startup/TV movies:** upgrades `fast-bcpack` to `0.2.1` and initializes skipped Bink movie planes to broadcast black so skipped startup and in-world TV frames never show solid green.
+- **Hardened small-prop sun-shadow merging:** hardens `SCENES[1] -> OF_SUN` small-prop sun-shadow merging with a queue-safe 4-slot cross-batch GPU snapshot ring fallback, a `0x59` exclusion mask (blocking hair shells, room blockers, water, and distant tree proxies while admitting safe `0x04` combinations), and one-shot `sun_merge_check` startup telemetry.
+
+Verified on our RTX 5080 Laptop test PC across 10 shipping-path captures covering daylight streets, storefront glass, thin street fixtures, sunlit portraits and camera motion, sunlit interiors, wet daylight vehicles, and rainy nights with zero crashes and full FPS parity.
 
 ### Version 17.8
 
@@ -435,7 +459,7 @@ Kept for historical comparison under their original test conditions (measured on
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.8](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.8) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.18.2](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.2) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -461,7 +485,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.8`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.2`.
 
 ---
 
@@ -482,7 +506,6 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 **With path tracing**
 
-- Thin street-sign posts do not yet cast direct sun shadows on their own (planned for a follow-up update).
 - Wet roads at night still have brightness headroom remaining: streaks of lamps and signals are still somewhat below reference brightness.
 - Wet ground at night can be too bright for a moment when the camera stops after moving fast.
 - Switching path tracing on or off can pause the picture for up to a second.
@@ -501,9 +524,11 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.8 |
-| `hustler-17` | Development of version 17 |
-| [`v0.17.8`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8) (tag) | Version 17.8, the download |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.2 |
+| `hustler-17` | Integration branch (tracks `hustler-NEAT-path-tracing`) |
+| [`v0.18.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.2) (tag) | Version 18.2, the download |
+| [`v0.18.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.1) (tag) | Version 18.1 |
+| [`v0.17.8`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8) (tag) | Version 17.8 |
 | [`v0.17.7`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7) (tag) | Version 17.7 |
 | [`v0.17.6`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6) (tag) | Version 17.6 |
 | [`v0.17.5`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.5) (tag) | Version 17.5 |
