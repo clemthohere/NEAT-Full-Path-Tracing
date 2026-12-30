@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.2"><strong>Download NEAT v0.18.2 (version 18.2)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.3"><strong>Download NEAT v0.18.3 (version 18.3)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -50,7 +50,7 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
 - **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, path-traced shrub/fern and wind-swaying tree-leaf shadows, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
 - **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and ray-shadowed volumetric in-scattering in haze and wet night air.
 - **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
-- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability fixes, 20 engine crash and watchdog guards, a WDDM `D3DKMT` VRAM governor, and cached RT-BVH / D3D12 command recording.
+- **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability fixes, 20 engine crash and watchdog guards, a WDDM `D3DKMT` VRAM governor, smooth 3D tree/LOD/mip-fade streaming, and RenoDX.4 PhotopicDRT HDR.
 - **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
 
 ### More path-traced screenshots
@@ -126,7 +126,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 As of 30 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 18.2** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 18.3** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -258,7 +258,7 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 - **DLSS Super Resolution and DLAA**, with RCAS or CAS sharpening.
 - **DLSS Frame Generation:** 2× on RTX 40, up to 6× on RTX 50. **XeSS Frame Generation** at 2× on other RTX cards. Off in every benchmark here.
 - **NVIDIA Reflex** with NEAT's own frame pacer, which predicts CPU and GPU load to start each game tick as late as possible.
-- **HDR10** with a choice of tone mappers (RenoDRT, ACES, DICE, Reinhard and others), not yet verified on an HDR display.
+- **HDR10 & opt-in Dolby Vision:** RenoDX.4 PhotopicDRT HDR pipeline with 160 shader hooks, 21 live **F10 → Picture** grading controls, independent game HUD vs overlay white levels, and opt-in Windows Dolby Vision metadata isolation (not yet verified on an HDR display; SDR pass-through verified pixel-faithful).
 
 **World and comfort**
 
@@ -270,6 +270,14 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 ---
 
 ## What is new
+
+### Version 18.3
+
+- **3D trees & smooth 100 m tree crossfades (`T6`):** keeps trees in full 3D farther out with delayed imposter handoff and large-tree overlap (`tree_quality`, `tree_change`), widens the flat-to-far tree crossfade to 50 m and the imposter-to-3D crossfade from 5 m to 10 m (`tree_fade`), and keeps real 3D trees up to 4× farther in reflections (`mirror_trees`).
+- **Smooth LOD & 250 ms texture mip-fade anti-pop-in overhaul (`T6`):** replaces harsh 2×2 LOD pop-in with 16-step rotating dither masks, 400 ms standalone transitions, 25% group bands, and 3% hysteresis (`gradient`), adds 15-frame streamed geometry fade-in (`fade_in`), scales pedestrian and model LOD distances to output height (`1.33×` at 1440p, `people`, `model_detail`), fades newly streamed texture mips smoothly over 250 ms via `ResourceMinLODClamp` (`render/fade`), and adds 3.86× upscaler-aware texture streaming distance (`texture_distance`) plus driving texture detail retention (`at_speed`).
+- **RenoDX.4 PhotopicDRT HDR & opt-in Windows Dolby Vision (`T11`):** integrates the RenoDX.4 / PhotopicDRT HDR tone-mapping and live grading pipeline across 160 shader hooks (`hdr_join`, `b13 space50`) with 21 live **F10 → Picture** controls (exposure, gamma, contrast, saturation, shadows, highlights, highlight dechroma, bloom, film grain, vignette, and presets), independent game HUD vs overlay paper-white controls, faithful SDR pass-through, and opt-in Windows Dolby Vision DisplayConfig/WinRT detection with HDR10 metadata isolation (`dolby.rs`).
+
+Verified on our RTX 5080 Laptop test PC across an 8-shot shipping-path capture suite (8,425 frames) and a 5,180-frame 1440p noon 72 km/h drive (**`35.6 fps`** avg / **`35.7 fps`** med, `28.1 ms`, p99 `37.9 ms`, **`9.1 ms`** PT GPU pass — +0.7 fps faster than version 18.2 — and **`0 MiB`** WDDM demoted across 12,471 MB VRAM) with zero errors, zero D3D12/TDR faults, zero blocky dither, and pixel-faithful SDR pass-through.
 
 ### Version 18.2
 
@@ -459,7 +467,7 @@ Kept for historical comparison under their original test conditions (measured on
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.18.2](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.2) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.18.3](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.3) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -485,7 +493,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.2`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.3`.
 
 ---
 
@@ -516,7 +524,7 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 - The first session on a new installation stutters while pipelines compile (see [Install](#install)).
 - One of about 65 test starts of version 14 ended with a crash inside the graphics driver. It has not come back in the test starts of versions 15 and 16.
 - Memory recovery and the reflection fix for cards under 10 GB have not been tested on such a card.
-- HDR has not been checked on an HDR display.
+- HDR10 and opt-in Windows Dolby Vision output have not yet been checked on a physical HDR display (SDR pass-through is verified pixel-faithful).
 
 ---
 
@@ -524,9 +532,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.2 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.3 |
 | `hustler-17` | Integration branch (tracks `hustler-NEAT-path-tracing`) |
-| [`v0.18.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.2) (tag) | Version 18.2, the download |
+| [`v0.18.3`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.3) (tag) | Version 18.3, the download |
+| [`v0.18.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.2) (tag) | Version 18.2 |
 | [`v0.18.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.1) (tag) | Version 18.1 |
 | [`v0.17.8`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8) (tag) | Version 17.8 |
 | [`v0.17.7`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7) (tag) | Version 17.7 |
