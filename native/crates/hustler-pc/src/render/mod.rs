@@ -229,3 +229,8 @@ pub(crate) fn landed(landing: Landing, bytes: usize, ok: bool) {
 pub(crate) fn memory_goes(address: usize, bytes: usize) {
     hooks::streamed_out(address, bytes);
 }
+
+/// Whether the renderer overlaps a frame's end beside the beginning of the next.
+pub(crate) fn will_end_beside() -> bool {
+    overlap::ready() && overlap::wanted()
+}

@@ -8,6 +8,8 @@
 //! * [`text`]: text files players write in.
 
 pub mod config;
+#[cfg(windows)]
+pub mod large_pages;
 pub mod logging;
 pub mod pad;
 pub mod patience;

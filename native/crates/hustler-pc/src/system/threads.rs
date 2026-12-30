@@ -25,8 +25,29 @@ pub(super) fn imports() -> Vec<Ours> {
     ]
 }
 
+/// Guarded process priority policy (Tequila v1.0.0 @ 1140273, MagdalenaBaie #392, GPL-3.0-or-later):
+/// raise to `ABOVE_NORMAL` automatically on 14+ logical CPU hosts (`LARP_PC_PROCESS_PRIORITY` override).
+const CONSOLE_LOGICAL_CPUS: usize = 14;
+
+fn want_above_normal_process(raw: Option<&str>, logical_cpus: usize) -> bool {
+    let Some(v) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return logical_cpus >= CONSOLE_LOGICAL_CPUS;
+    };
+    if v.eq_ignore_ascii_case("auto") {
+        return logical_cpus >= CONSOLE_LOGICAL_CPUS;
+    }
+    if matches!(v.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no" | "normal") {
+        return false;
+    }
+    if matches!(v.to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes" | "above" | "above_normal") {
+        return true;
+    }
+    logical_cpus >= CONSOLE_LOGICAL_CPUS
+}
+
 /// What the process asks of Windows for as long as the game runs. On its first thread, before there is a window.
 pub(super) fn process() {
+    let logical_cpus = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
     // SAFETY: plain settings of this process and this thread.
     unsafe {
         // It counts in the screen's own pixels.
@@ -40,12 +61,15 @@ pub(super) fn process() {
         // The screen stays on. (Somebody with a gamepad touches neither keys nor mouse.)
         SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
         // Raise process priority when requested (skip during offline shader precompile so the PC stays responsive).
-        // From LarpSandwich_Native b6d1064 (v0.1.5, Game Priority).
-        if std::env::var_os("LARP_PC_RENDER_COMPILE").is_none()
-            && std::env::var("LARP_GAME_PRIORITY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("high"))
-            && SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) != 0
-        {
-            tracing::info!("process: Windows priority set to High (LARP_GAME_PRIORITY=high)");
+        // Explicit `LARP_GAME_PRIORITY=high` (LarpSandwich_Native b6d1064) takes precedence over `ABOVE_NORMAL` auto-policy (Tequila 1140273).
+        if std::env::var_os("LARP_PC_RENDER_COMPILE").is_none() {
+            if std::env::var("LARP_GAME_PRIORITY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("high")) {
+                if SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS) != 0 {
+                    tracing::info!("process: Windows priority set to High (LARP_GAME_PRIORITY=high)");
+                }
+            } else if want_above_normal_process(std::env::var("LARP_PC_PROCESS_PRIORITY").ok().as_deref(), logical_cpus) {
+                SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+            }
         }
     }
     near_nothing_is_nothing();
@@ -136,6 +160,23 @@ extern "system" fn place(thread: HANDLE, _wish: *const GROUP_AFFINITY, before: *
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn process_priority_gates_auto_to_14_plus_threads_and_honors_overrides() {
+        for small in [4, 8, 12, 13] {
+            assert!(!want_above_normal_process(None, small));
+            assert!(!want_above_normal_process(Some("auto"), small));
+            assert!(want_above_normal_process(Some("above"), small));
+            assert!(want_above_normal_process(Some("1"), small));
+        }
+        for roomy in [14, 16, 24, 32] {
+            assert!(want_above_normal_process(None, roomy));
+            assert!(want_above_normal_process(Some(" AUTO "), roomy));
+            for normal in ["0", "off", "FALSE", "no", "normal", " NORMAL "] {
+                assert!(!want_above_normal_process(Some(normal), roomy));
+            }
+        }
+    }
 
     fn control() -> u32 {
         let mut control = 0u32;

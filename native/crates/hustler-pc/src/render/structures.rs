@@ -102,10 +102,79 @@ struct SnapshotCopy {
     bytes: u64,
 }
 
+/// Batch-local decode sharing for packed indices and small corners (Tequila v1.0.0 @ 6c821b9,
+/// after VK v0.9.2 #20, GPL-3.0-or-later). Only indices into the current `unpacking` vec are kept,
+/// never GPU addresses across flushes.
+struct Decodes {
+    slots: [[[u32; 2]; 256]; 2],
+    v2: bool,
+}
+
+impl Default for Decodes {
+    fn default() -> Self {
+        Self { slots: [[[0; 2]; 256]; 2], v2: rays::rt_v2() }
+    }
+}
+
+impl Decodes {
+    /// Returns `(output_va, shared)`. Only an exact match against a live producer in `runs` can hit.
+    fn output(
+        &mut self,
+        runs: &mut Vec<Run>,
+        step: Step,
+        from: u64,
+        words: [u32; 5],
+        reserve: impl FnOnce() -> u64,
+        opt: bool,
+    ) -> (u64, bool) {
+        debug_assert!(matches!(step, Step::Triangles | Step::Corners));
+        if opt {
+            let index = (from.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56) as usize;
+            let slot = &mut self.slots[usize::from(step == Step::Corners)][index];
+            let find = |i: u32| {
+                runs.get(i as usize).filter(|run| {
+                    run.step == step
+                        && run.from[0] == from
+                        && run.words.count == 5
+                        && run.words.all[..5] == words
+                })
+            };
+            if let Some(run) = find(slot[0]) {
+                return (run.to, true);
+            }
+            if self.v2 {
+                if slot[1] != slot[0]
+                    && let Some(run) = find(slot[1])
+                {
+                    slot.swap(0, 1);
+                    return (run.to, true);
+                }
+                slot[1] = slot[0];
+            }
+            slot[0] = runs.len() as u32;
+        }
+        let to = reserve();
+        let per_group = if step == Step::Triangles { THREADS * TRIANGLES_A_THREAD } else { THREADS };
+        let groups = words[0].div_ceil(per_group);
+        runs.push(Run {
+            step,
+            words: Given::new(&[&words]),
+            from: [from; 2],
+            to,
+            beside: 0,
+            records: 0,
+            known: 0,
+            groups,
+        });
+        (to, false)
+    }
+}
+
 /// Builds that can run beside each other, and what has to run before them.
 #[derive(Default)]
 struct Batch {
     unpacking: Vec<Run>,
+    decodes: Decodes,
     /// What reads the same as the builds.
     beside: Vec<Run>,
     keeps: Vec<Keep>,
@@ -566,16 +635,30 @@ impl Recorder {
             r.why("a structure of instances the engine wants brought up to date: it is built anew");
         }
         let again = job.again && !top && before.is_some_and(|b| b.sum == sum && b.flags & ALLOW_UPDATE != 0);
-        let sizes = match before {
-            // (With the same sum it is made of the same: the driver says the same, too.)
-            Some(b) if again && tape::on() => b.sizes,
-            // (Asked now: what the engine was told once may have been for fewer instances.)
-            _ => all.sizes(&of, &geometries),
+        let rt_v2 = rays::rt_v2();
+        // Skip `GetRaytracingAccelerationStructurePrebuildInfo` on identical bottom-level `PERFORM_UPDATE` refits:
+        // for `!top`, `before.sum == sum` guarantees geometry count, flags, formats, and vertex/index counts match.
+        let cached_scratch = if !top && again && rt_v2 {
+            let s = all.update_scratch(job.to);
+            if s != 0 { s } else { before.map_or(0, |b| b.sizes[2]) }
+        } else {
+            0
         };
-        if !again && sizes[0] > room {
-            return Err("a structure that takes more than its memory".into());
-        }
-        let notes = sizes[if again { 2 } else { 1 }].max(256).next_multiple_of(256);
+        let (sizes, update_scratch, notes) = if cached_scratch != 0 {
+            let prev_sizes = before.map_or([0, 0, cached_scratch], |b| b.sizes);
+            (prev_sizes, cached_scratch, cached_scratch.max(256).next_multiple_of(256))
+        } else {
+            let sizes = match before {
+                // (With the same sum it is made of the same: the driver says the same, too.)
+                Some(b) if again && tape::on() => b.sizes,
+                // (Asked now: what the engine was told once may have been for fewer instances.)
+                _ => all.sizes(&of, &geometries),
+            };
+            if !again && sizes[0] > room {
+                return Err("a structure that takes more than its memory".into());
+            }
+            (sizes, if top { 0 } else { sizes[2] }, sizes[if again { 2 } else { 1 }].max(256).next_multiple_of(256))
+        };
 
         // Where everything is, before anything is written down of it.
         let instances = if top { self.on_card(job.of.at, 64 * u64::from(job.of.count)) } else { 0 };
@@ -620,28 +703,61 @@ impl Recorder {
         let leaf = all.micromaps().filter(|_| !top && !again && moves.is_none()).and_then(|m| unsafe { m.wants(&job.of, &geometries) });
         let entry = moves.or(leaf.as_ref().map(|l| l.entry));
         let place = all.built(job.to, is, kept, top, entry);
+        if rt_v2 {
+            all.set_update_scratch(job.to, update_scratch);
+        }
+        // An updatable BLAS keeps its unpacked 16-bit index buffers across refits (skip when `leaf` copies unpacked bytes from `self.bench`).
+        let use_ib_cache = rt_v2 && !top && (is.flags & ALLOW_UPDATE) != 0 && leaf.is_none();
+        if !top && (!again || !use_ib_cache) {
+            all.clear_cached_ibs(job.to);
+        }
         let double = moves.zip(all.micromaps()).and_then(|(entry, m)| m.moves(entry, !again, all.now()));
 
         let mut first = 0;
         for (i, (g, &[mut numbers_at, mut corners_at])) in geometries.iter().zip(&places).enumerate() {
             let [numbers, corners] = g.unpacked();
             if numbers != 0 {
-                let to = self.bench(numbers);
-                let (from, at) = split(numbers_at);
-                let end = self.end_of(g.numbers_at(), at);
-                let words = Given::new(&[&[g.triangles(), at, end, g.counts().1, u32::from(g.turned())]]);
-                batch.unpacking.push(Run { step: Step::Triangles, words, from: [from; 2], to, beside: 0, records: 0, known: 0, groups: g.triangles().div_ceil(THREADS * TRIANGLES_A_THREAD) });
-                numbers_at = to;
+                let key = (g.numbers_at(), g.triangles(), g.counts().1, g.turned());
+                let hit = (use_ib_cache && again).then(|| all.cached_ib_hit(job.to, i, key, numbers, self.number)).flatten();
+                if let Some(va) = hit {
+                    numbers_at = va;
+                } else {
+                    let (from, at) = split(numbers_at);
+                    let end = self.end_of(g.numbers_at(), at);
+                    let words = [g.triangles(), at, end, g.counts().1, u32::from(g.turned())];
+                    let list_number = self.number;
+                    let (output, shared) = batch.decodes.output(
+                        &mut batch.unpacking,
+                        Step::Triangles,
+                        from,
+                        words,
+                        || {
+                            let own = use_ib_cache.then(|| all.cached_ib(job.to, i, key, numbers, false, list_number)).flatten();
+                            own.map_or_else(|| self.bench(numbers), |(va, _)| va)
+                        },
+                        rt_v2,
+                    );
+                    if shared && use_ib_cache {
+                        all.forget_cached_ib(job.to, i);
+                    }
+                    numbers_at = output;
+                }
             } else if g.turned() {
                 r.why("a geometry whose triangles are turned and not packed");
             }
             if corners != 0 {
-                let to = self.bench(corners);
                 let (from, at) = split(corners_at - SMALL_HEAD);
                 let end = self.end_of(g.corners_at() - SMALL_HEAD, at);
-                let words = Given::new(&[&[g.counts().1, at, end, g.stride() as u32, 0]]);
-                batch.unpacking.push(Run { step: Step::Corners, words, from: [from; 2], to, beside: 0, records: 0, known: 0, groups: g.counts().1.div_ceil(THREADS) });
-                corners_at = to;
+                let words = [g.counts().1, at, end, g.stride() as u32, 0];
+                let (output, _) = batch.decodes.output(
+                    &mut batch.unpacking,
+                    Step::Corners,
+                    from,
+                    words,
+                    || self.bench(corners),
+                    rt_v2,
+                );
+                corners_at = output;
             }
             // (Rows of four floats, in the record itself.)
             let rows = match g.transform() {
@@ -880,7 +996,11 @@ impl Batch {
             }
             if !self.unpacking.is_empty() {
                 run(&self.unpacking);
-                rays::barrier(list);
+                if rays::rt_v2() {
+                    rays::barrier_after_unpack(list, !self.keeps.is_empty());
+                } else {
+                    rays::barrier(list);
+                }
                 rays.counts.unpacked.fetch_add(self.unpacking.iter().filter(|r| !matches!(r.step, Step::Instances | Step::More)).count() as u64, Relaxed);
             }
             run(&self.beside);
@@ -1027,5 +1147,54 @@ mod tests {
         let before = Built { flags: 0, sum: 1, sizes: [256; 3], small: false, of: [1; 3], file: false };
         assert!([None, Some((128, None)), Some((512, Some(before)))].into_iter().all(|there| !empty_instead(&triangles, there, 256)));
         assert!(!empty_instead(&Inputs::of_nothing(), Some((512, None)), 256));
+    }
+
+    #[test]
+    fn a_second_decode_requires_every_word_and_a_live_producer_after_flush() {
+        let mut cache = Decodes { v2: true, ..Default::default() };
+        let mut runs = Vec::new();
+        for step in [Step::Triangles, Step::Corners] {
+            for i in 0..5 {
+                let a = [129, 4, 4096, 8, 0];
+                let mut b = a;
+                b[i] ^= 1;
+                runs.clear();
+                assert_eq!(cache.output(&mut runs, step, 16, a, || 256, true), (256, false));
+                assert_eq!(cache.output(&mut runs, step, 16, b, || 512, true), (512, false));
+                for (words, address) in [(a, 256), (b, 512)] {
+                    assert_eq!(cache.output(&mut runs, step, 16, words, || panic!("extra scratch"), true), (address, true));
+                }
+                runs.clear();
+                assert_eq!(cache.output(&mut runs, step, 16, b, || 768, true), (768, false));
+                assert_eq!(cache.output(&mut runs, step, 16, a, || 1024, true), (1024, false));
+            }
+        }
+    }
+
+    #[test]
+    fn interleaved_decodes_share_only_live_outputs_and_their_scratch() {
+        let measure = |v2: bool, distinct: u64| {
+            let mut cache = Decodes { v2, ..Default::default() };
+            let mut runs = Vec::new();
+            let mut used = 0;
+            for i in 0..192u64 {
+                let k = i % distinct;
+                let from = 0x1000_0000 + (k / 2) * 4096;
+                let words = [512, (k % 2) as u32 * 4, 4096, 12, 0];
+                cache.output(&mut runs, Step::Triangles, from, words, || {
+                    let at = used;
+                    used += 6144;
+                    at
+                }, true);
+            }
+            (runs.len(), used)
+        };
+        let one_way = measure(false, 64);
+        let two_way = measure(true, 64);
+        assert!(two_way.0 < one_way.0);
+        assert_eq!(two_way, (64, 64 * 6144));
+        for v2 in [false, true] {
+            assert_eq!(measure(v2, 192), (192, 192 * 6144));
+        }
     }
 }

@@ -19,6 +19,7 @@ pub(crate) mod driver_threads;
 mod far_objects;
 pub mod first_person;
 mod hair;
+mod hand_over;
 pub(crate) mod job_trace;
 pub(crate) mod jobs;
 pub(crate) mod lamp_shadows;
@@ -149,6 +150,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         turns::install();
         jobs::install(base)?;
         job_trace::install(base)?;
+        hand_over::install(base);
         order::install(base, hooks)?;
         ray_scene::install(base)?;
         pt_plants::install(base);

@@ -409,6 +409,19 @@ pub(crate) fn wait_by(what: &str) -> Option<[bool; 2]> {
     Some([matches!(what, "every" | "draws"), matches!(what, "every" | "dispatches")]).filter(|by| by.contains(&true) || what == "usual")
 }
 
+/// `LARP_PC_BARRIER_V2=0` restores per-call heap barrier emission and full list-end home scans
+/// (Tequila v1.0.0 @ 1140273 + 6c821b9, MagdalenaBaie #392 and LarpSandwich Native by MochaMishu, GPL-3.0-or-later).
+const IN_PLACE: usize = 16;
+
+fn barrier_v2_word(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+pub(super) fn barrier_v2() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| barrier_v2_word(std::env::var("LARP_PC_BARRIER_V2").ok().as_deref()))
+}
+
 pub(crate) fn wait(by: [bool; 2]) {
     WAITS.iter().zip(by).for_each(|(waits, by)| waits.store(by, std::sync::atomic::Ordering::Relaxed));
 }
@@ -666,7 +679,13 @@ impl Tracker {
         self.bound.clear();
         self.settled = false;
         self.waits.all();
+        let v2 = barrier_v2();
         for state in self.states.values_mut() {
+            // As in LarpSandwich Native's Tracker::leave / Tequila 6c821b9: a texture already in COMMON
+            // across all subresources needs no return barrier.
+            if v2 && state.now.iter().all(|&l| l == Layout::Home) {
+                continue;
+            }
             let whole = Range::whole(&state.tex);
             Self::turn(&mut self.pending, &mut self.waits, state, whole, |_| Layout::Home);
         }
@@ -675,7 +694,9 @@ impl Tracker {
 
     /// Nothing recorded in the list is worth running: it is as if it had not begun (nothing was sent, everything is at home).
     pub(crate) fn forget(&mut self) {
-        self.pending = Pending::default();
+        self.pending.changes.clear();
+        self.pending.before.clear();
+        self.pending.batch = 0;
         self.waits.clear();
     }
 
@@ -736,6 +757,28 @@ impl Tracker {
         }
         self.emitted = true;
         let list = &list.into();
+        // Fast path (Tequila 1140273, MagdalenaBaie #392): single small batch with no twin handovers
+        // emits directly from stack storage without heap allocation and preserves Pending's Vec capacity.
+        if barrier_v2()
+            && self.pending.before.is_empty()
+            && self.pending.changes.len() <= IN_PLACE
+            && !self.pending.changes.iter().any(Change::hands_over)
+        {
+            let count = self.pending.changes.len();
+            let mut stack = [const { std::mem::MaybeUninit::<D3D12_TEXTURE_BARRIER>::uninit() }; IN_PLACE];
+            for (dst, c) in stack.iter_mut().zip(&self.pending.changes) {
+                dst.write(barrier(c.resource, c.from, c.to, c.range));
+            }
+            // SAFETY: the first `count` elements were just initialized above; `D3D12_TEXTURE_BARRIER`
+            // holds `ManuallyDrop<Option<ID3D12Resource>>`, so no drop runs on the borrowed pointers.
+            let slice = unsafe { std::slice::from_raw_parts(stack.as_ptr().cast::<D3D12_TEXTURE_BARRIER>(), count) };
+            self.counts.emitted += u64::from(put(list, &self.waits, slice));
+            self.counts.textures += count as u64;
+            self.pending.changes.clear();
+            self.pending.batch = 0;
+            self.waits.clear();
+            return;
+        }
         let changes = std::mem::take(&mut self.pending.changes);
         let mut starts = std::mem::take(&mut self.pending.before);
         starts.push(self.pending.batch);
@@ -1294,4 +1337,16 @@ mod tests {
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
     }
+
+    #[test]
+    fn barrier_v2_switch_defaults_on_and_honors_off() {
+        assert!(barrier_v2_word(None));
+        for on in ["1", "on", "TRUE", "yes", "auto"] {
+            assert!(barrier_v2_word(Some(on)));
+        }
+        for off in ["0", "off", "FALSE", "no", " 0 "] {
+            assert!(!barrier_v2_word(Some(off)));
+        }
+    }
 }
+

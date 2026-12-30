@@ -263,6 +263,42 @@ struct Shared {
     late: u16,
 }
 
+/// `LARP_PC_STREAM_SMOOTH=0` disables coalescing adjacent page commits and decommits
+/// (Tequila v1.0.0 @ 6c821b9, GPL-3.0-or-later).
+fn smooth_word(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn stream_smooth() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| smooth_word(std::env::var("LARP_PC_STREAM_SMOOTH").ok().as_deref()))
+}
+
+/// One Windows call per contiguous stretch of this batch, even across chunks.
+/// Keeps the individual records intact when `join` is false, and never merges across gaps.
+/// Prepares `batch` for run coalescing when `join` is enabled and adjacent/out-of-order runs exist.
+fn sort_runs(batch: &mut [(u32, u32)], join: bool) -> bool {
+    let join = join && batch.windows(2).any(|pair| pair[0].0 + pair[0].1 >= pair[1].0);
+    if join {
+        batch.sort_unstable_by_key(|&(page, _)| page);
+    }
+    join
+}
+
+/// Yields contiguous `(start_page, page_count)` runs from `batch`, merging adjacent runs when `join` is true.
+fn page_runs(batch: &[(u32, u32)], join: bool) -> impl Iterator<Item = (u32, u32)> + '_ {
+    let mut runs = batch.iter().copied().peekable();
+    std::iter::from_fn(move || {
+        let (page, mut pages) = runs.next()?;
+        if join {
+            while let Some((_, n)) = runs.next_if(|&(next, _)| next == page + pages) {
+                pages += n;
+            }
+        }
+        Some((page, pages))
+    })
+}
+
 struct Pool {
     at: usize,
     pages: u32,
@@ -280,6 +316,11 @@ struct Pool {
     /// Whether something is being read into these bytes.
     awaited: fn(usize, usize) -> bool,
     refused_in_a_row: u32,
+    smooth: bool,
+    batch_commit: bool,
+    batch_evict: bool,
+    cold: Vec<(u32, u32)>,
+    evicted: Vec<(u32, u32)>,
     counts: Counts,
 }
 
@@ -290,6 +331,8 @@ struct Counts {
     over_budget: u64,
     no_room: u64,
     landed_late: u64,
+    commits: u64,
+    decommits: u64,
 }
 
 impl Pool {
@@ -308,6 +351,11 @@ impl Pool {
             figures,
             awaited,
             refused_in_a_row: 0,
+            smooth: stream_smooth(),
+            batch_commit: false,
+            batch_evict: false,
+            cold: Vec::new(),
+            evicted: Vec::new(),
             counts: Counts::default(),
         }
     }
@@ -348,10 +396,17 @@ impl Pool {
             self.counts.no_room += 1;
             return None;
         };
-        if !self.kept.take(page, pages) && !memory::commit(self.address(page), pages as usize * PAGE) {
-            self.free.give(page, order);
-            self.counts.no_room += 1;
-            return None;
+        if !self.kept.take(page, pages) {
+            if self.batch_commit {
+                self.cold.push((page, pages));
+            } else {
+                self.counts.commits += 1;
+                if !memory::commit(self.address(page), pages as usize * PAGE) {
+                    self.free.give(page, order);
+                    self.counts.no_room += 1;
+                    return None;
+                }
+            }
         }
         self.charge(pages);
         Some(page)
@@ -369,9 +424,40 @@ impl Pool {
     }
 
     fn rest(&mut self, page: u32, order: usize, pages: u32) {
-        let at = self.at;
-        self.kept.give(page, pages, |page, pages| memory::empty(at + page as usize * PAGE, pages as usize * PAGE));
+        if let Some(i) = self.cold.iter().position(|&(p, n)| p == page && n == pages) {
+            // Uncommitted page from a rolled-back batch: never enter `kept` or call `empty`.
+            self.cold.swap_remove(i);
+            self.free.give(page, order);
+            return;
+        }
+        if self.batch_evict {
+            let evicted = &mut self.evicted;
+            self.kept.give(page, pages, |p, n| evicted.push((p, n)));
+        } else {
+            let at = self.at;
+            let decommits = &mut self.counts.decommits;
+            self.kept.give(page, pages, |p, n| {
+                *decommits += 1;
+                memory::empty(at + p as usize * PAGE, n as usize * PAGE);
+            });
+        }
         self.free.give(page, order);
+    }
+
+    fn flush_evicted(&mut self, mut empty: impl FnMut(usize, usize)) {
+        if self.evicted.is_empty() {
+            return;
+        }
+        let base = self.at;
+        let join = self.smooth;
+        let mut runs = std::mem::take(&mut self.evicted);
+        let join = sort_runs(&mut runs, join);
+        for (page, pages) in page_runs(&runs, join) {
+            self.counts.decommits += 1;
+            empty(base + page as usize * PAGE, pages as usize * PAGE);
+        }
+        runs.clear();
+        self.evicted = runs;
     }
 
     /// Whether something is being read into slots that lie in a row in a page.
@@ -448,12 +534,18 @@ impl Pool {
 
     /// The chunks of a list, or none of them.
     fn hand_out(&mut self, list: List) -> bool {
+        self.hand_out_with(list, memory::commit)
+    }
+
+    fn hand_out_with(&mut self, list: List, mut commit: impl FnMut(usize, usize) -> bool) -> bool {
         let chunks = 0..list.count();
         let large = chunks.clone().map(|i| list.bytes(i)).filter(|&bytes| bytes >= LARGE);
         let mut promised = large.fold(0u64, |sum, bytes| sum.saturating_add(u64::from(pages_of(bytes)) * PAGE as u64));
         if !self.allowed(promised) {
             return false;
         }
+        self.batch_commit = self.smooth;
+        self.batch_evict = self.smooth;
         for i in chunks {
             let (bytes, side) = (list.bytes(i), list.side(i));
             let at = if bytes < LARGE {
@@ -463,11 +555,54 @@ impl Pool {
                 self.block(bytes, side)
             };
             let Some(at) = at else {
+                self.batch_commit = false;
                 (0..i).rev().for_each(|i| self.back(list.address(i), slots_of(list.bytes(i))));
+                self.batch_evict = false;
+                self.flush_evicted(memory::empty);
+                debug_assert!(self.cold.is_empty());
                 return false;
             };
             list.put(i, at);
         }
+        self.batch_commit = false;
+        if !self.cold.is_empty() {
+            let base = self.at;
+            let join = self.smooth;
+            let mut cold = std::mem::take(&mut self.cold);
+            let join = sort_runs(&mut cold, join);
+            let mut committed_upto = 0usize;
+            let mut ok = true;
+            for (page, pages) in page_runs(&cold, join) {
+                self.counts.commits += 1;
+                if commit(base + page as usize * PAGE, pages as usize * PAGE) {
+                    if join {
+                        let run_end = page + pages;
+                        while committed_upto < cold.len() && cold[committed_upto].0 < run_end {
+                            committed_upto += 1;
+                        }
+                    } else {
+                        committed_upto += 1;
+                    }
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if !ok {
+                // Leave uncommitted records in `self.cold` so `rest` returns them directly to `free`.
+                self.cold = cold.split_off(committed_upto);
+                self.counts.no_room += 1;
+                (0..list.count()).rev().for_each(|i| self.back(list.address(i), slots_of(list.bytes(i))));
+                self.batch_evict = false;
+                self.flush_evicted(memory::empty);
+                debug_assert!(self.cold.is_empty());
+                return false;
+            }
+            cold.clear();
+            self.cold = cold;
+        }
+        self.batch_evict = false;
+        self.flush_evicted(memory::empty);
         list.put_first();
         self.counts.out += 1;
         true
@@ -535,12 +670,19 @@ impl Pool {
 
     /// All chunks of a list; of the processor's last one, what is to stay stays.
     fn give_back(&mut self, list: List) {
+        self.give_back_with(list, memory::empty);
+    }
+
+    fn give_back_with(&mut self, list: List, empty: impl FnMut(usize, usize)) {
+        self.batch_evict = true;
         for i in 0..list.count() {
             let (slots, stays) = (slots_of(list.bytes(i)), list.stays(i));
             if stays < slots {
                 self.back(list.address(i) + stays as usize * SLOT, slots - stays);
             }
         }
+        self.batch_evict = false;
+        self.flush_evicted(empty);
         self.counts.back += 1;
     }
 }

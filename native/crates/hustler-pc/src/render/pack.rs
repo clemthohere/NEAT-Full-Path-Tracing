@@ -192,12 +192,69 @@ pub struct Program {
     pub bindings: Arc<Bindings>,
 }
 
+/// A hand-optimized native shader override verified against its serialized bindings digest.
+/// Ported from recompdev/tequila (4d90112, af14da5; GPL-3.0-or-later), with road normal bias fix
+/// from VK / skuzadev (#1566) on `0xd4f7cbbbf181e452`.
+struct BuiltinNative {
+    hash: u64,
+    stage: Stage,
+    /// First 16 hex characters of the BLAKE3 digest of the usual-form serialized bindings.
+    expected_binds: &'static str,
+    nvidia_only: bool,
+    dxil: &'static [u8],
+}
+
+const ROAD: u64 = 0xd4f7_cbbb_f181_e452;
+
+/// PT-active subset of Tequila's optimized native shaders (volumetric clouds/fog, async instance
+/// update, and road/G-buffer pixel shaders that still execute when NEAT Path Tracing is active).
+const BUILTIN_NATIVE: &[BuiltinNative] = &[
+    BuiltinNative { hash: 0xa3d1_a26a_d0c8_c2cd, stage: Stage::Compute, expected_binds: "25f52bc05b2cda15", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/a3d1a26ad0c8c2cd.compute.dxil") },
+    BuiltinNative { hash: 0x8bbc_bda6_008e_aa37, stage: Stage::Compute, expected_binds: "830e17076b798c16", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/8bbcbda6008eaa37.compute.dxil") },
+    BuiltinNative { hash: 0xd4f7_cbbb_f181_e452, stage: Stage::Pixel, expected_binds: "f2ed702b30a30473", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/d4f7cbbbf181e452.pixel.dxil") },
+    BuiltinNative { hash: 0xd4f7_cbbb_f181_e452, stage: Stage::Quad, expected_binds: "f8e43aa648f034b1", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/d4f7cbbbf181e452.quad-mask-pixel.dxil") },
+    BuiltinNative { hash: 0x48e7_4d16_cbfa_45e3, stage: Stage::Pixel, expected_binds: "42fdd800ffe05c54", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/48e74d16cbfa45e3.pixel.dxil") },
+    BuiltinNative { hash: 0x48e7_4d16_cbfa_45e3, stage: Stage::Quad, expected_binds: "734ee5d5ecc0cbad", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/48e74d16cbfa45e3.quad-mask-pixel.dxil") },
+    BuiltinNative { hash: 0x5b6e_ed17_c131_f881, stage: Stage::Compute, expected_binds: "99f67003c4a64cfc", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/5b6eed17c131f881.compute.dxil") },
+    BuiltinNative { hash: 0xe5a6_ec76_5799_0b89, stage: Stage::Pixel, expected_binds: "a5d7b90b4626ae78", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/e5a6ec7657990b89.pixel.dxil") },
+    BuiltinNative { hash: 0xe5a6_ec76_5799_0b89, stage: Stage::Quad, expected_binds: "7e298cd268871ac2", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/e5a6ec7657990b89.quad-mask-pixel.dxil") },
+];
+
+struct Builtins {
+    shaders: &'static [BuiltinNative],
+    nvidia: bool,
+    road_normals: bool,
+}
+
+impl Builtins {
+    fn new(shaders: &'static [BuiltinNative], setting: Option<&str>, nvidia: bool, road_normals: bool) -> Self {
+        let off = setting.is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        Self { shaders: if off { &[] } else { shaders }, nvidia, road_normals }
+    }
+
+    fn from_env() -> Self {
+        let setting = std::env::var("LARP_PC_NATIVE_SHADERS").ok();
+        let road_normals = !std::env::var("LARP_PC_ROAD_NORMALS").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        Self::new(BUILTIN_NATIVE, setting.as_deref(), super::card::is_nvidias(), road_normals)
+    }
+
+    fn builtin_native(&self, hash: u64, stage: Stage, bindings_bytes: &[u8]) -> Option<Code> {
+        if hash == ROAD && !self.road_normals {
+            return None;
+        }
+        let shader = self.shaders.iter().find(|s| s.hash == hash && s.stage == stage && (!s.nvidia_only || self.nvidia))?;
+        let digest = blake3::hash(bindings_bytes).to_hex();
+        (shader.expected_binds == &digest[..16]).then_some(Code(Held::Here(shader.dxil)))
+    }
+}
+
 pub struct Pack {
     map: Arc<Map>,
     /// The programs of the two forms, by rising key.
     programs: Vec<Entry>,
     /// See [`Self::with_others`].
     others: Option<PathBuf>,
+    builtins: Builtins,
 }
 
 impl Pack {
@@ -218,7 +275,7 @@ impl Pack {
     pub fn open(path: &Path) -> Result<Self, String> {
         let map = Map::of(path)?;
         let programs = index(map.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { map: Arc::new(map), programs, others: None })
+        Ok(Self { map: Arc::new(map), programs, others: None, builtins: Builtins::from_env() })
     }
 
     /// A number for each program in a pack's file, that is another one for other code or other binding data. (Only the list in front is read.)
@@ -274,8 +331,9 @@ impl Pack {
         let other = self.second(hash, stage);
         let usual = || self.entry((hash, stage, USUAL)).ok_or_else(|| format!("no finished {} program {hash:016x} in the pack", name(stage)));
         let entry = other.map_or_else(usual, Ok)?;
+        let binding_bytes = &self.map.bytes()[entry.at..entry.at + entry.bindings];
         let bindings = entry.read.get_or_init(|| {
-            let read = Bindings::read(&self.map.bytes()[entry.at..entry.at + entry.bindings])?;
+            let read = Bindings::read(binding_bytes)?;
             let of = if stage == Stage::Quad { Stage::Pixel } else { stage };
             if read.stage == of { Ok(Arc::new(read)) } else { Err(format!("its binding data is that of a {} program", name(read.stage))) }
         });
@@ -284,7 +342,13 @@ impl Pack {
             return Ok(Program { code: self.code(entry), bindings });
         }
         let newer = || super::decal_tiles::of(hash, stage, &bindings).map(|code| Code(Held::Here(code)));
-        let code = self.other(hash, stage, "").or_else(|| self.ours(hash, stage, WRITTEN)).or_else(newer).unwrap_or_else(|| self.code(entry));
+        let builtin = || (!other_wanted(hash)).then(|| self.builtins.builtin_native(hash, stage, binding_bytes)).flatten();
+        let code = self
+            .other(hash, stage, "")
+            .or_else(|| self.ours(hash, stage, WRITTEN))
+            .or_else(newer)
+            .or_else(builtin)
+            .unwrap_or_else(|| self.code(entry));
         Ok(Program { code, bindings })
     }
 
@@ -600,5 +664,63 @@ pub(crate) mod tests {
         println!("opened in {opened:?}, all read after {:?}: {count:?}; refused: {refused:?}", began.elapsed());
         assert!(refused.is_empty());
         assert_eq!(count.values().sum::<usize>(), pack.programs().count());
+    }
+
+    #[test]
+    fn builtin_native_overrides_have_valid_dxbc_containers() {
+        assert_eq!(BUILTIN_NATIVE.len(), 9);
+        for shader in BUILTIN_NATIVE {
+            assert_eq!(shader.expected_binds.len(), 16, "{:016x} {:?}", shader.hash, shader.stage);
+            assert!(shader.expected_binds.bytes().all(|b| b.is_ascii_hexdigit()), "{:016x}", shader.hash);
+            assert!(shader.dxil.len() >= 32 && shader.dxil.starts_with(b"DXBC"), "{:016x} {:?}", shader.hash, shader.stage);
+            let declared = u32::from_le_bytes(shader.dxil[24..28].try_into().unwrap()) as usize;
+            assert_eq!(declared, shader.dxil.len(), "{:016x} {:?}", shader.hash, shader.stage);
+        }
+    }
+
+    #[test]
+    fn builtin_native_respects_digest_vendor_and_switches() {
+        let bindings = Data::of(PIXEL).with_words(3).written();
+        let digest: &'static str = Box::leak(blake3::hash(&bindings).to_hex()[..16].to_owned().into_boxed_str());
+        let sample = Box::leak(Box::new([
+            BuiltinNative { hash: 0x1111, stage: Stage::Pixel, expected_binds: digest, nvidia_only: false, dxil: b"native-any" },
+            BuiltinNative { hash: 0x2222, stage: Stage::Pixel, expected_binds: digest, nvidia_only: true, dxil: b"native-nv" },
+            BuiltinNative { hash: ROAD, stage: Stage::Pixel, expected_binds: digest, nvidia_only: false, dxil: b"native-road" },
+        ]));
+
+        // Matching digest returns override; mismatched bindings fall back.
+        let on_nv = Builtins::new(sample, None, true, true);
+        assert_eq!(on_nv.builtin_native(0x1111, Stage::Pixel, &bindings).as_deref(), Some(&b"native-any"[..]));
+        assert_eq!(on_nv.builtin_native(0x2222, Stage::Pixel, &bindings).as_deref(), Some(&b"native-nv"[..]));
+        assert_eq!(on_nv.builtin_native(ROAD, Stage::Pixel, &bindings).as_deref(), Some(&b"native-road"[..]));
+        assert!(on_nv.builtin_native(0x1111, Stage::Pixel, b"different-bindings").is_none());
+        assert!(on_nv.builtin_native(0x1111, Stage::Quad, &bindings).is_none());
+
+        // Non-NVIDIA skips nvidia_only entries.
+        let non_nv = Builtins::new(sample, None, false, true);
+        assert_eq!(non_nv.builtin_native(0x1111, Stage::Pixel, &bindings).as_deref(), Some(&b"native-any"[..]));
+        assert!(non_nv.builtin_native(0x2222, Stage::Pixel, &bindings).is_none());
+
+        // Road-normal switch gates only ROAD.
+        let no_road = Builtins::new(sample, None, true, false);
+        assert_eq!(no_road.builtin_native(0x1111, Stage::Pixel, &bindings).as_deref(), Some(&b"native-any"[..]));
+        assert!(no_road.builtin_native(ROAD, Stage::Pixel, &bindings).is_none());
+
+        // Master switch disables all builtin overrides.
+        let off = Builtins::new(sample, Some("0"), true, true);
+        assert!(off.builtin_native(0x1111, Stage::Pixel, &bindings).is_none());
+        assert!(off.builtin_native(ROAD, Stage::Pixel, &bindings).is_none());
+
+        // End-to-end Pack::program uses matching builtin and falls back on mismatch.
+        let mut p = pack(
+            "builtin-native",
+            &[
+                (0x1111, 2, USUAL, bindings.clone(), b"pack-usual".to_vec()),
+                (0x2222, 2, USUAL, Data::of(PIXEL).with_words(6).written(), b"pack-other-binds".to_vec()),
+            ],
+        );
+        p.builtins = on_nv;
+        assert_eq!(&p.find(0x1111, Stage::Pixel).unwrap().code[..], b"native-any");
+        assert_eq!(&p.find(0x2222, Stage::Pixel).unwrap().code[..], b"pack-other-binds");
     }
 }

@@ -147,7 +147,16 @@ mod tests {
     #[test]
     fn a_thread_that_stands_still_keeps_its_number() {
         let (go_on, waits) = std::sync::mpsc::channel::<()>();
-        let one = std::thread::Builder::new().name("stands still".into()).spawn(move || waits.recv().is_err()).unwrap();
+        let (ready, is_ready) = std::sync::mpsc::channel::<()>();
+        let one = std::thread::Builder::new()
+            .name("stands still".into())
+            .spawn(move || {
+                let _ = ready.send(());
+                waits.recv().is_err()
+            })
+            .unwrap();
+        // Wait until the spawned thread has run its Rust entry trampoline and SetThreadDescription.
+        let _ = is_ready.recv();
         let mut looks = Looks::default();
         looks.list();
         let id = looks.threads.iter().find(|t| t.name() == "stands still").expect("it is among them").id();

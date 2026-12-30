@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -386,6 +386,182 @@ pub(crate) struct Counts {
     changed: AtomicU64,
     /// How often a place began to show a structure for rays.
     structures: AtomicU64,
+    /// Transient buffer SRV draws reused from the recorder's per-list 4-way cache (`DrawViews`).
+    reused: AtomicU64,
+}
+
+/// `LARP_PC_VIEWS_V2=0` falls back to the 2-way cache layout (`ReadSet`).
+fn views_v2_word(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn sweep_opt_word(raw: Option<&str>) -> bool {
+    views_v2_word(raw)
+}
+
+fn views_v2() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| views_v2_word(std::env::var("LARP_PC_VIEWS_V2").ok().as_deref()))
+}
+
+/// Key for a decoded transient buffer SRV within one command list (Tequila v1.0.0 @ 6c821b9,
+/// adapted from VK v0.9.2 `FedTableSrvCache` and LarpSandwich Native by MochaMishu, GPL-3.0-or-later).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ReadKey {
+    address: u64,
+    count: u32,
+    stride: u32,
+    shift: u32,
+    format: u16,
+    _pad: u16,
+}
+
+impl ReadKey {
+    #[inline]
+    fn of(v: &BufferView) -> Self {
+        let format = match v.form {
+            Form::Raw => 0,
+            Form::Typed { format, .. } => format as u16,
+        };
+        Self { address: v.address, count: v.count, stride: v.stride, shift: v.shift, format, _pad: 0 }
+    }
+
+    #[inline]
+    fn index(self, four_way: bool) -> usize {
+        let start = if four_way { self.address ^ u64::from(self.shift) } else { self.address };
+        let base = (start.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 58) as usize;
+        base ^ (self.count.wrapping_mul(0x9e37_79b9) >> 26) as usize
+    }
+}
+
+/// Both ways fit in a single cache line. A decoded view always has a nonzero count, so default cannot match.
+#[repr(align(64))]
+#[derive(Clone, Copy, Default)]
+struct ReadSet([(ReadKey, u32); 2]);
+const _: () = assert!(size_of::<ReadSet>() == 64);
+
+/// Compact 16-byte entry so 4 ways fit in one 64-byte cache line.
+/// Raw views start on 16 bytes so low 4 bits hold `shift`; bit 47 separates typed from raw.
+#[derive(Clone, Copy, Default)]
+struct ReadSlot {
+    start: u64,
+    count: u32,
+    slot: u32,
+}
+
+impl ReadSlot {
+    #[inline]
+    fn start(key: ReadKey) -> u64 {
+        const TYPED: u64 = super::space::SPAN;
+        const _: () = assert!(TYPED == 1 << 47);
+        debug_assert!(key.address < TYPED);
+        if key.format == 0 {
+            debug_assert!(key.address & 15 == 0 && key.shift < 16 && key.stride <= u32::from(u16::MAX));
+            key.address | u64::from(key.shift) | u64::from(key.stride) << 48
+        } else {
+            key.address | TYPED | u64::from(key.format) << 48
+        }
+    }
+}
+
+#[repr(align(64))]
+#[derive(Clone, Copy, Default)]
+struct FourReads([ReadSlot; 4]);
+const _: () = assert!(size_of::<FourReads>() == 64);
+
+/// Both layouts use one 4 KiB allocation per recorder. `valid` invalidates all ways at a list boundary
+/// without clearing the 4 KiB backing storage.
+enum Recent {
+    Two(Box<[ReadSet; 64]>),
+    Four(Box<[FourReads; 64]>),
+}
+
+impl Recent {
+    #[inline]
+    fn find(&self, index: usize, key: ReadKey) -> Option<u32> {
+        match self {
+            Self::Two(sets) => sets[index].0.iter().find(|p| p.0 == key).map(|p| p.1),
+            Self::Four(sets) => {
+                let start = ReadSlot::start(key);
+                sets[index].0.iter().find(|p| p.start == start && p.count == key.count).map(|p| p.slot)
+            }
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, index: usize, key: ReadKey, slot: u32, keep: bool) {
+        match self {
+            Self::Two(sets) => {
+                let bucket = &mut sets[index].0;
+                bucket[1] = if keep { bucket[0] } else { Default::default() };
+                bucket[0] = (key, slot);
+            }
+            Self::Four(sets) => {
+                let bucket = &mut sets[index].0;
+                if keep {
+                    bucket.copy_within(..3, 1);
+                } else {
+                    bucket[1..].fill(ReadSlot::default());
+                }
+                bucket[0] = ReadSlot { start: ReadSlot::start(key), count: key.count, slot };
+            }
+        }
+    }
+}
+
+/// Per-recorder transient ring cursor + 4-way cache-line buffer SRV cache.
+/// Within a command list an ordinary buffer SRV in one of the recorder's ring blocks is immutable in both heaps.
+pub(super) struct DrawViews {
+    block: u64,
+    used: u32,
+    valid: u64,
+    recent: Recent,
+    written: u64,
+    reused: u64,
+}
+
+impl DrawViews {
+    pub(super) fn new() -> Self {
+        Self::with_cache(views_v2())
+    }
+
+    fn with_cache(v2: bool) -> Self {
+        let recent = if v2 {
+            Recent::Four(Box::new([FourReads::default(); 64]))
+        } else {
+            Recent::Two(Box::new([ReadSet::default(); 64]))
+        };
+        Self { block: 0, used: BLOCK, valid: 0, recent, written: 0, reused: 0 }
+    }
+
+    pub(super) fn begin(&mut self, new_frame: bool) {
+        self.valid = 0;
+        if new_frame {
+            self.used = BLOCK;
+        }
+    }
+
+    #[inline]
+    pub(super) fn take(&mut self, views: &Views, count: u32) -> u32 {
+        debug_assert!(count <= BLOCK);
+        if self.used + count > BLOCK {
+            (self.block, self.used) = (views.blocks.take(), 0);
+        }
+        let slot = Views::ring_slot(self.block, self.used);
+        self.used += count;
+        slot
+    }
+
+    pub(super) fn report(&mut self, views: &Views) {
+        if self.written != 0 {
+            let count = std::mem::take(&mut self.written);
+            views.counts.transient.fetch_add(count, Relaxed);
+            views.counts.buffers.fetch_add(count, Relaxed);
+        }
+        if self.reused != 0 {
+            views.counts.reused.fetch_add(std::mem::take(&mut self.reused), Relaxed);
+        }
+    }
 }
 
 /// What a slot shows, for programs of ours that ask before they read it (`kindOf` of `shaders/paths/trace.hlsl`): in the description of a picture the
@@ -1210,38 +1386,118 @@ impl Views {
         }
     }
 
-    /// Whether the slot shows a texture that it does not keep alive.
-    fn is_stale(&self, slot: u32) -> bool {
-        let stands = || self.stands_in[slot as usize].load(Acquire);
-        if stands() == 0 {
-            return false;
-        }
-        let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
-        let is = |r: &ID3D12Resource| r.as_raw() as usize == stands();
-        !match shard.get(&slot) {
+    /// `LARP_PC_VIEW_SWEEP_OPT=0` restores per-slot shard locking in [`Self::look_through`]
+    /// (Tequila v1.0.0 @ 1140273, MagdalenaBaie #392, GPL-3.0-or-later).
+    fn sweep_opt() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| sweep_opt_word(std::env::var("LARP_PC_VIEW_SWEEP_OPT").ok().as_deref()))
+    }
+
+    fn keep_matches(keep: Option<&Keep>, stood: usize) -> bool {
+        let is = |r: &ID3D12Resource| r.as_raw() as usize == stood;
+        match keep {
             Some(Keep::Ours(t)) => is(&t.resource) || t.twins.iter().flatten().any(is),
             Some(Keep::File(t)) => is(t.resource()),
             None => false,
         }
     }
 
+    /// Whether the slot shows a texture that it does not keep alive.
+    fn is_stale(&self, slot: u32) -> bool {
+        let stood = self.stands_in[slot as usize].load(Acquire);
+        if stood == 0 {
+            return false;
+        }
+        let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+        !Self::keep_matches(shard.get(&slot), self.stands_in[slot as usize].load(Acquire))
+    }
+
+    fn evict_if_stale(&self, slot: u32) {
+        // (Whoever writes it has this, and may have been between the two.)
+        let _making = self.places.making(slot);
+        if self.is_stale(slot) {
+            if self.counts.stale.fetch_add(1, Relaxed) < 32 {
+                tracing::warn!("PC renderer: slot {slot} (of {}) showed a texture that it did not keep: {:?}", self.of(slot), self.shown(slot));
+            }
+            self.turn(slot, None);
+            self.emptied(slot);
+        }
+    }
+
     /// Looks through some of the slots in each frame, through all in [`ROUND`]: one that shows a texture it does not keep would have the card read
     /// memory that is gone, and lose the device. It shows nothing instead, and the log hears of it.
     fn look_through(&self, now: u64) {
+        self.look_through_with(now, Self::sweep_opt());
+    }
+
+    fn look_through_with(&self, now: u64, batched: bool) {
         let each = TITLE.div_ceil(ROUND);
         let first = (now % u64::from(ROUND)) as u32 * each;
-        for slot in first..(first + each).min(TITLE) {
-            if !self.is_stale(slot) {
-                continue;
-            }
-            // (Whoever writes it has this, and may have been between the two.)
-            let _making = self.places.making(slot);
-            if self.is_stale(slot) {
-                if self.counts.stale.fetch_add(1, Relaxed) < 32 {
-                    tracing::warn!("PC renderer: slot {slot} (of {}) showed a texture that it did not keep: {:?}", self.of(slot), self.shown(slot));
+        let end = (first + each).min(TITLE);
+        if first >= end {
+            return;
+        }
+        if !batched {
+            for slot in first..end {
+                if self.is_stale(slot) {
+                    self.evict_if_stale(slot);
                 }
-                self.turn(slot, None);
-                self.emptied(slot);
+            }
+            return;
+        }
+        thread_local! {
+            static SWEEP: std::cell::RefCell<(Vec<u32>, Vec<u32>, Vec<u32>)> = const {
+                std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new()))
+            };
+        }
+        let candidates = SWEEP.with_borrow_mut(|(nonzero, grouped, stale)| {
+            nonzero.clear();
+            let mut counts = [0usize; SHARDS];
+            for (i, atom) in self.stands_in[first as usize..end as usize].iter().enumerate() {
+                if atom.load(Acquire) != 0 {
+                    let slot = first + i as u32;
+                    nonzero.push(slot);
+                    counts[slot as usize % SHARDS] += 1;
+                }
+            }
+            if nonzero.is_empty() {
+                return None;
+            }
+            let mut offsets = [0usize; SHARDS + 1];
+            for s in 0..SHARDS {
+                offsets[s + 1] = offsets[s] + counts[s];
+            }
+            let mut write = offsets;
+            grouped.resize(nonzero.len(), 0);
+            for &slot in nonzero.iter() {
+                let s = slot as usize % SHARDS;
+                grouped[write[s]] = slot;
+                write[s] += 1;
+            }
+            stale.clear();
+            for s in 0..SHARDS {
+                let (from, to) = (offsets[s], offsets[s + 1]);
+                if from == to {
+                    continue;
+                }
+                let shard = self.keeps[s].lock().unwrap_or_else(|e| e.into_inner());
+                for &slot in &grouped[from..to] {
+                    let stood = self.stands_in[slot as usize].load(Acquire);
+                    if stood != 0 && !Self::keep_matches(shard.get(&slot), stood) {
+                        stale.push(slot);
+                    }
+                }
+            }
+            if stale.is_empty() {
+                None
+            } else {
+                stale.sort_unstable();
+                Some(stale.clone())
+            }
+        });
+        if let Some(found) = candidates {
+            for slot in found {
+                self.evict_if_stale(slot);
             }
         }
     }
@@ -1505,6 +1761,90 @@ impl Views {
                 false
             }
         }
+    }
+
+    /// Materialize a transient draw view using the recorder's per-list 4-way buffer SRV cache
+    /// ([`DrawViews`]). Reuses an existing slot in this list when the decoded read-only buffer
+    /// range and its current GPU VA and backing length still match.
+    ///
+    /// # Safety
+    /// As [`Self::record`]. `ring` belongs to this open command list.
+    pub(super) unsafe fn draw_slot(&self, ring: &mut DrawViews, record: u64) -> u32 {
+        // SAFETY: the caller's.
+        let says = unsafe { self.read(record) };
+        if let Some(ref r) = says
+            && let Some(v) = self.draw_buffer(r)
+        {
+            // Twelve-byte texels may require a second window; UAVs must never be deduplicated.
+            let cache = !v.unordered
+                && !matches!(v.form, Form::Typed { texel: 12, .. })
+                && v.address < super::space::SPAN
+                && v.count != 0
+                && (v.form != Form::Raw || (v.address & 15 == 0 && v.shift < 16 && v.stride <= u32::from(u16::MAX)));
+            let key = ReadKey::of(&v);
+            let four_way = matches!(ring.recent, Recent::Four(_));
+            let index = key.index(four_way);
+            let bit = 1u64 << index;
+            let valid = ring.valid & bit != 0;
+            if cache
+                && valid
+                && let Some(slot) = ring.recent.find(index, key)
+                && self.same_buffer(slot, &v)
+            {
+                if u64::from(v.stride) == RECORD && v.form == Form::Raw {
+                    self.records.store(v.address + u64::from(v.shift) | (v.bytes() / RECORD).min(0xffff) << 48, Relaxed);
+                }
+                ring.reused += 1;
+                return slot;
+            }
+            let slot = ring.take(self, 1);
+            ring.written += 1;
+            self.turn(slot, None);
+            self.stands(slot, v.address, v.own_bytes(), r, false);
+            if self.buffer(slot, &v) && cache {
+                ring.recent.insert(index, key, slot, valid);
+                ring.valid |= bit;
+            }
+            return slot;
+        }
+        let slot = ring.take(self, 1);
+        self.counts.transient.fetch_add(1, Relaxed);
+        match says {
+            Some(r) => self.describe(slot, &r),
+            None => self.null(slot, 4),
+        }
+        slot
+    }
+
+    fn draw_buffer(&self, says: &Says) -> Option<BufferView> {
+        let (words, memory, unordered) = match says {
+            Says::Shader { resource, desc } => match resource.what()? {
+                What::Buffer { address, bytes } => (desc.unwrap_or_else(|| whole_buffer(bytes, false)), address, false),
+                What::Texture { .. } => return None,
+            },
+            Says::Placed { unordered: false, resource, desc } if resource[0] == D3D12_RESOURCE_DIMENSION_BUFFER.0 as u32 => {
+                (desc[..10].try_into().expect("ten"), u64::from(desc[10]) | u64::from(desc[11]) << 32, false)
+            }
+            _ => return None,
+        };
+        decode::buffer(&words, unordered, self.space.title_address(memory)).ok()
+    }
+
+    /// Confirms the cached slot still points at the live GPU address and capped byte length of `v`.
+    #[inline]
+    fn same_buffer(&self, slot: u32, v: &BufferView) -> bool {
+        let va = self.space.va(v.address);
+        if va == 0 || self.va(slot) != va + u64::from(v.shift) {
+            return false;
+        }
+        let element = match v.form {
+            Form::Raw => 4u64,
+            Form::Typed { texel, .. } => u64::from(texel),
+        };
+        let room = self.space.room(v.address);
+        let count = u64::from(v.count).min(room / element);
+        let expected = v.own_bytes().min(count * element).min(u64::from(!UNORDERED)) as u32;
+        self.len_of[slot as usize].load(Relaxed) == expected
     }
 
     /// The bytes a view made for one draw shows, if it is one of raw bytes for shaders to read: their address and number.
@@ -3043,4 +3383,102 @@ mod tests {
         v.bring(62);
         assert_eq!(v.counts.without.load(Relaxed), 0);
     }
+
+    #[test]
+    fn batched_look_through_matches_per_slot_stale_eviction_across_shards() {
+        assert!(sweep_opt_word(None));
+        for on in ["1", "on", "TRUE", "yes", "auto"] {
+            assert!(sweep_opt_word(Some(on)));
+            assert!(views_v2_word(Some(on)));
+        }
+        for off in ["0", "off", "FALSE", "no", " 0 "] {
+            assert!(!sweep_opt_word(Some(off)));
+            assert!(!views_v2_word(Some(off)));
+        }
+
+        let Some(gpu) = Gpu::get() else { return };
+        let run_case = |batched: bool| {
+            let space = Arc::new(Space::new(&gpu.device).expect("space"));
+            let textures = Arc::new(Textures::new(&gpu.device).expect("textures"));
+            let tables = Arc::new(Mapped::new(&gpu.device, WORDS + 65536).expect("tables"));
+            let v = Views::new(&gpu.device, space, textures, tables, Files::new(&gpu.device).expect("books")).expect("views");
+            let shape_color = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 28, 1, 0, 0, 1, 0];
+            let shape_depth = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 118, 1, 0, 0, 6, 0];
+            let _t1 = v.textures.of(0x9100, &shape_color).expect("color 1");
+            let _t2 = v.textures.of(0x9101, &shape_color).expect("color 2");
+            let _depth = v.textures.of(0x9102, &shape_depth).expect("depth");
+
+            let each = TITLE.div_ceil(ROUND);
+            let live_slots = [17u32, 17 + SHARDS as u32, 42, each * 3 + 9];
+            let stale_unkept = [19u32, 19 + SHARDS as u32, 19 + 2 * SHARDS as u32, 88, each * 3 + 15];
+            let stale_mismatch = [33u32, 33 + SHARDS as u32];
+
+            for &slot in &live_slots {
+                v.own(slot, 0x9100, &shape_color, None, false);
+            }
+            let twin_slot = 55u32;
+            v.own(twin_slot, 0x9102, &shape_depth, Some(&[56, 4, 0, 0, 0, 0, 0, 0, 0, 0]), true);
+            assert!(!v.is_stale(twin_slot));
+
+            for &slot in &stale_unkept {
+                v.own(slot, 0x9100, &shape_color, None, false);
+                v.turn(slot, None);
+                assert!(v.is_stale(slot));
+            }
+            for &slot in &stale_mismatch {
+                v.own(slot, 0x9101, &shape_color, None, false);
+                v.stands_in[slot as usize].store(0xdead_beef, Release);
+                assert!(v.is_stale(slot));
+            }
+
+            v.look_through_with(0, batched);
+            let after_round0 = (
+                v.counts.stale.load(Relaxed),
+                live_slots.map(|s| v.stands_in[s as usize].load(Acquire) != 0),
+                v.stands_in[twin_slot as usize].load(Acquire) != 0,
+                stale_unkept.map(|s| v.stands_in[s as usize].load(Acquire) != 0),
+                stale_mismatch.map(|s| v.stands_in[s as usize].load(Acquire) != 0),
+            );
+            v.look_through_with(3, batched);
+            let after_round3 = (
+                v.counts.stale.load(Relaxed),
+                live_slots.map(|s| v.stands_in[s as usize].load(Acquire) != 0),
+                v.stands_in[twin_slot as usize].load(Acquire) != 0,
+                stale_unkept.map(|s| v.stands_in[s as usize].load(Acquire) != 0),
+                stale_mismatch.map(|s| v.stands_in[s as usize].load(Acquire) != 0),
+            );
+            (after_round0, after_round3)
+        };
+
+        let per_slot = run_case(false);
+        let batched = run_case(true);
+        assert_eq!(batched, per_slot);
+        assert_eq!(batched.0, (6, [true; 4], true, [false, false, false, false, true], [false, false]));
+        assert_eq!(batched.1, (7, [true; 4], true, [false; 5], [false, false]));
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
+    #[test]
+    fn four_way_read_cache_holds_four_colliding_keys_and_resets_between_lists() {
+        let mut ring = DrawViews::with_cache(true);
+        let keys: Vec<ReadKey> = (0..4u32)
+            .map(|i| ReadKey { address: 0x1000_0000, count: 64 + i, stride: 16, format: 0, shift: 4, _pad: 0 })
+            .collect();
+        let idx = 7usize;
+        for (i, &k) in keys.iter().enumerate() {
+            ring.recent.insert(idx, k, 100 + i as u32, i > 0);
+        }
+        ring.valid |= 1u64 << idx;
+        for (i, &k) in keys.iter().enumerate() {
+            assert_eq!(ring.recent.find(idx, k), Some(100 + i as u32));
+        }
+        // Typed vs raw at the same address and count must never alias.
+        let typed = ReadKey { format: 28, shift: 0, stride: 0, ..keys[0] };
+        assert_eq!(ring.recent.find(idx, typed), None);
+        // Starting a new list clears the valid mask without zeroing the 4 KiB array.
+        ring.begin(false);
+        assert_eq!(ring.valid, 0);
+    }
 }
+

@@ -342,3 +342,53 @@ fn all_kinds_of_lists_in_any_order() {
     live.iter_mut().for_each(|(asks, _)| p.give_back(asks.list()));
     assert!(is_empty(&p) && WRONG.get() == 0);
 }
+
+#[test]
+fn a_batch_joins_only_neighbors_on_commit_and_decommit() {
+    assert!(smooth_word(None) && smooth_word(Some("1")) && !smooth_word(Some("0")));
+    for smooth in [false, true] {
+        let mut p = pool(9 * PAGE, 9 * PAGE);
+        p.kept = Kept::new(9, 0);
+        p.smooth = smooth;
+        let base = p.at;
+        let mut chunks = Asks::new(&[PAGE, 2 * PAGE, PAGE, 3 * PAGE, PAGE], &[]);
+        assert!(p.hand_out(chunks.list()));
+        // Pages 0..7 are contiguous across 4 chunks; page 7 is buddy padding; page 8 is separate.
+        assert_eq!(p.counts.commits, if smooth { 2 } else { 5 });
+        let mut calls = Vec::new();
+        p.give_back_with(chunks.list(), |at, bytes| {
+            calls.push(((at - base) / PAGE, bytes / PAGE));
+            memory::empty(at, bytes);
+        });
+        let joined = [(0, 7), (8, 1)];
+        let separate = [(0, 1), (2, 2), (1, 1), (4, 3), (8, 1)];
+        assert_eq!(calls, if smooth { &joined[..] } else { &separate[..] });
+        assert_eq!(p.counts.decommits, calls.len() as u64);
+        assert!(is_empty(&p) && WRONG.get() == 0);
+    }
+}
+
+#[test]
+fn a_failed_merged_commit_rolls_back_cleanly() {
+    let mut p = pool(9 * PAGE, 9 * PAGE);
+    p.kept = Kept::new(9, 9);
+    p.smooth = true;
+    let base = p.at;
+    let mut chunks = Asks::new(&[SLOT, 2 * PAGE, SLOT, PAGE, 3 * PAGE, PAGE], &[]);
+    let ok = p.hand_out_with(chunks.list(), |at, bytes| {
+        if at == base {
+            assert_eq!(bytes, 7 * PAGE);
+            memory::commit(at, bytes)
+        } else {
+            assert_eq!((at, bytes), (base + 8 * PAGE, PAGE));
+            false
+        }
+    });
+    assert!(!ok);
+    assert_eq!((p.counts.commits, p.counts.out, used(&p)), (2, 0, 0));
+    assert!(p.cold.is_empty());
+    assert!(p.hand_out(chunks.list()));
+    p.give_back(chunks.list());
+    assert!(is_empty(&p) && WRONG.get() == 0);
+}
+

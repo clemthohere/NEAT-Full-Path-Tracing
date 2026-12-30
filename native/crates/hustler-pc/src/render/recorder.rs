@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use windows::Win32::Foundation::RECT;
@@ -52,7 +52,7 @@ use super::space::{Space, Wants};
 use super::targets::Targets;
 use super::textures::{COMPUTE, Shape, Tex, Textures};
 use super::waits::{self, Wait};
-use super::views::{BLOCK, Blocks, Mapped, NO_BYTES, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
+use super::views::{Blocks, DrawViews, Mapped, NO_BYTES, NULL, SYSTEM, TITLE, Views, WORDS, short_word};
 use crate::d3d::err;
 use crate::title::get;
 
@@ -587,27 +587,48 @@ struct Table {
     words: Vec<(bool, usize, u64)>,
 }
 
-/// What one kind of root arguments is set to in the list.
+/// `LARP_PC_RECORDER_V2=0` disables the fast non-callback raised-bits path and bitmask root-arg tracking
+/// (Tequila v1.0.0 @ 6c821b9, GPL-3.0-or-later).
+fn recorder_v2_word(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn recorder_v2() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| recorder_v2_word(std::env::var("LARP_PC_RECORDER_V2").ok().as_deref()))
+}
+
+/// What one kind of root arguments is set to in the list. Keep the signature, validity mask, and
+/// constant block keys together in cache line 0 ahead of the parameter arrays.
+#[repr(C, align(64))]
 struct Set {
     signature: usize,
+    /// Parameters with a live address or descriptor handle in this signature.
+    bound_mask: u64,
+    /// The root constants: at which parameter and how many ([`NONE`]: none yet). (A stage has one block, two at most.)
+    blocks: [(u32, u32); 2],
     system: bool,
     values: [u64; 64],
-    /// The root constants: at which parameter and how many ([`NONE`]: none yet), and the words. (A stage has one block of them, and there are two at most.)
-    blocks: [(u32, u32); 2],
     words: [[u32; 64]; 2],
 }
 
 impl Default for Set {
     fn default() -> Self {
-        Set { signature: 0, system: false, values: [u64::MAX; 64], blocks: [(NONE, 0); 2], words: [[0; 64]; 2] }
+        Set { signature: 0, bound_mask: 0, blocks: [(NONE, 0); 2], system: false, values: [u64::MAX; 64], words: [[0; 64]; 2] }
     }
 }
 
 impl Set {
+    /// Clears root state for a new command list without touching the 512-byte value or constant arrays.
+    #[inline]
+    fn reset(&mut self) {
+        (self.signature, self.bound_mask, self.system, self.blocks) = (0, 0, false, [(NONE, 0); 2]);
+    }
+
     /// Another root signature is set: nothing of its arguments is.
+    #[inline]
     fn anew(&mut self, signature: usize) {
-        (self.signature, self.system, self.blocks) = (signature, false, [(NONE, 0); 2]);
-        self.values.fill(u64::MAX);
+        (self.signature, self.bound_mask, self.system, self.blocks) = (signature, 0, false, [(NONE, 0); 2]);
     }
 
     /// The constants at a parameter are to be these. Whether they are already.
@@ -708,9 +729,10 @@ pub(crate) struct Recorder {
     narrow: Option<(u64, u32, u64)>,
     /// Queries that have begun in this list.
     asking: Vec<Asking>,
-    /// Our piece of the tables' buffer and our block of the ring, and what is used of them.
+    /// Our piece of the tables' buffer and our per-list transient view ring + 4-way buffer SRV cache.
     piece: (u64, u64),
-    ring: (u64, u32),
+    ring: DrawViews,
+    v2: bool,
     /// The list that left textures where they were for the next one ([`Open::leads`]).
     led: u64,
     /// What builds of structures work in.
@@ -829,7 +851,8 @@ impl Recorder {
             narrow: None,
             asking: Vec::new(),
             piece: (0, PIECE),
-            ring: (0, BLOCK),
+            ring: DrawViews::new(),
+            v2: recorder_v2(),
             led: 0,
             bench: None,
             known: Default::default(),
@@ -945,7 +968,8 @@ impl Recorder {
         }
         self.worked = false;
         self.calls = 0;
-        self.sets = Default::default();
+        self.sets[0].reset();
+        self.sets[1].reset();
         self.chains = Default::default();
         self.fixed = Fixed::default();
         self.vertices.clear();
@@ -958,10 +982,12 @@ impl Recorder {
         // What is left of a piece or a block goes with its frame: some frames on it is another recorder's. (Each of the engine's: a copy shows what a
         // view was then.)
         let frame = r.ends.all();
-        if self.frame != frame {
-            (self.frame, self.piece.1, self.ring.1) = (frame, PIECE, BLOCK);
+        let new_frame = self.frame != frame;
+        if new_frame {
+            (self.frame, self.piece.1) = (frame, PIECE);
             self.copies.clear();
         }
+        self.ring.begin(new_frame);
         if std::mem::replace(&mut self.went, r.views.went()) != self.went {
             self.copies.clear();
         }
@@ -1015,6 +1041,7 @@ impl Recorder {
             return;
         }
         let (r, list) = (self.shared(), self.list());
+        self.ring.report(&r.views);
         self.end_queries(&list);
         let (Some(mut open), tape) = (self.open.take(), self.tape.take()) else { return };
         // (One that goes on from another has at least to take its textures home, or to do what it did for the next.)
@@ -1305,6 +1332,24 @@ impl Recorder {
         const SETS: [(usize, u64); 2] = [(at::DRAW_BITS, engine::DRAW_MASK), (at::DISPATCH_BITS, engine::DISPATCH_MASK)];
         let pending: u64 = ctx!(self, at::PENDING);
         let own = usize::from(pipe == Pipe::Compute);
+        // Only a callback can observe the intermediate masks or raise more bits on this thread
+        // (Tequila v1.0.0 @ 6c821b9, GPL-3.0-or-later).
+        if self.v2 && pending & engine::CALL_BACK == 0 {
+            if pipe == Pipe::Async {
+                self.put(at::PENDING, 0u64);
+                return (pending, pending);
+            }
+            let ((mine, mask), (others, other_mask)) = (SETS[own], SETS[1 - own]);
+            let bits = ctx!(self, mine, u64) | pending & mask;
+            if bits & engine::CALL_BACK == 0 {
+                self.put(mine, 0u64);
+                if pending != 0 {
+                    self.put(at::PENDING, 0u64);
+                    self.put(others, ctx!(self, others, u64) | pending & other_mask);
+                }
+                return (bits, bits);
+            }
+        }
         let before = if pipe == Pipe::Async {
             pending
         } else {
@@ -2296,11 +2341,13 @@ impl Recorder {
 
     #[inline]
     fn set(&mut self, list: &List, n: usize, param: u32, kind: Kind, value: u64) {
-        let was = &mut self.sets[n].values[param as usize];
-        if *was == value {
+        let set = &mut self.sets[n];
+        let bit = 1u64 << param;
+        if set.bound_mask & bit != 0 && set.values[param as usize] == value {
             return;
         }
-        *was = value;
+        set.bound_mask |= bit;
+        set.values[param as usize] = value;
         let handle = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: value };
         // SAFETY: a parameter of the root signature in place, of this kind (the plan is made with it), and a value for it.
         unsafe {
@@ -2464,19 +2511,18 @@ impl Recorder {
         if c.slot != NONE {
             return c.slot;
         }
-        let slot = self.ring_slots(1);
         // SAFETY: the engine's record of this draw.
-        unsafe {
+        let slot = unsafe {
             match if c.record != 0 && c.va != 0 { Views::constants_at(c.record) } else { None } {
                 Some((_, size)) => {
+                    let slot = self.ring_slots(1);
                     let va = if c.va % 256 == 0 { c.va } else { self.beside(n, i, entry).map_or(0, |(va, _)| va) };
                     self.r.views.copied(slot, va, size);
+                    slot
                 }
-                None => {
-                    self.r.views.transient(slot, c.record);
-                }
+                None => self.r.views.draw_slot(&mut self.ring, c.record),
             }
-        }
+        };
         if let Some(cell) = self.tables[n][i].cells.get_mut(entry as usize) {
             cell.slot = slot;
             if cell.va == 0 {
@@ -2610,13 +2656,7 @@ impl Recorder {
 
     /// `count` slots of the ring in a row.
     fn ring_slots(&mut self, count: u32) -> u32 {
-        debug_assert!(count <= BLOCK);
-        if self.ring.1 + count > BLOCK {
-            self.ring = (self.r.views.blocks.take(), 0);
-        }
-        let slot = Views::ring_slot(self.ring.0, self.ring.1);
-        self.ring.1 += count;
-        slot
+        self.ring.take(&self.r.views, count)
     }
 
     /// Room in the tables' buffer: its place there and where to write.

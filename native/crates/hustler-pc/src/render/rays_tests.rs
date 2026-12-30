@@ -286,3 +286,55 @@ fn small_corners_come_out_where_they_were() {
     let said = gpu.complaints();
     assert!(said.is_empty(), "{}", said.join(" | "));
 }
+
+#[test]
+fn cached_unpacked_ibs_reuse_and_follow_compaction() {
+    let Some((gpu, r)) = rays() else { return };
+    let (a, b) = (r.take(4096).unwrap(), r.take(4096).unwrap());
+    let key = (0x1000, 32, 64, false);
+    let list_a = super::super::listing::number();
+    let list_b = super::super::listing::number();
+    let list_c = super::super::listing::number();
+
+    // Initial build on list_a: allocates and reports cache miss.
+    let (va0, hit0) = r.cached_ib(a, 0, key, 256, false, list_a).unwrap();
+    assert!(!hit0);
+    // Same open list_a sees its own earlier unpack as a hit.
+    assert_eq!(r.cached_ib(a, 0, key, 256, true, list_a), Some((va0, true)));
+    // A different list_b before list_a has been handed over must miss.
+    let (va_b, hit_b) = r.cached_ib(a, 0, key, 256, true, list_b).unwrap();
+    assert!(!hit_b && va_b != va0);
+
+    // Once list_b is handed over, a subsequent list_c hits without re-allocating.
+    ran(list_b);
+    assert_eq!(r.cached_ib(a, 0, key, 256, true, list_c), Some((va_b, true)));
+
+    // Changed key: misses and allocates a fresh slot on list_c.
+    let key2 = (0x2000, 32, 64, true);
+    let (va2, hit2) = r.cached_ib(a, 0, key2, 256, true, list_c).unwrap();
+    assert!(!hit2 && va2 != va_b);
+
+    // Compaction moves cached entries to the compacted destination, keeping readiness tied to list_c.
+    let is = Built { flags: ALLOW_UPDATE | ALLOW_COMPACTION, sum: 9, sizes: [0, 0, 512], small: false, of: [1, 32, 0], file: false };
+    r.built(a, is, 0, false, None);
+    r.set_update_scratch(a, 512);
+    r.made_small(a, b);
+    assert_eq!(r.update_scratch(b), 512);
+    ran(list_c);
+    let list_d = super::super::listing::number();
+    assert_eq!(r.cached_ib(b, 0, key2, 256, true, list_d), Some((va2, true)));
+
+    // Clearing drops the cached entry; a subsequent lookup misses.
+    r.clear_cached_ibs(b);
+    let (_, hit_after_clear) = r.cached_ib(b, 0, key2, 256, true, list_d).unwrap();
+    assert!(!hit_after_clear);
+
+    // Giving back releases cached memory after the frame delay.
+    assert!(r.given_back(a, "") && r.given_back(b, ""));
+    (0..=super::super::ends::FRAMES).for_each(|_| r.frame());
+    assert_eq!(r.ib_cache.bytes().0, 0);
+
+    let said = gpu.complaints();
+    assert!(said.is_empty(), "{}", said.join(" | "));
+}
+

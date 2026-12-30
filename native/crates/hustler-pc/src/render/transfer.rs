@@ -21,9 +21,26 @@ use super::*;
 
 /// Memory the processor puts the bytes of its own copies into: pieces that go round.
 const CHUNK: u64 = 4 << 20;
-/// Frames after which no list reads such a piece.
 /// Pieces kept for later.
 const KEPT: usize = 8;
+
+/// Small updates from one recorder share a 4 KiB reservation in the ordinary ring
+/// (Tequila v1.0.0 @ 6c821b9, informed by LarpSandwich Native by MochaMishu, GPL-3.0-or-later).
+/// A weak reference must not pin a retired mapping or keep a previous device alive.
+const PAGE: u64 = 4096;
+struct Page {
+    owner: u64,
+    frame: u64,
+    buffer: std::sync::Weak<Mapped>,
+    next: u64,
+    end: u64,
+}
+
+thread_local! {
+    static UPLOAD_PAGE: std::cell::Cell<Option<Page>> = const { std::cell::Cell::new(None) };
+}
+
+static NEXT_UPLOADS_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
 struct Chunks {
@@ -33,6 +50,7 @@ struct Chunks {
 }
 
 pub(crate) struct Uploads {
+    id: u64,
     device: ID3D12Device,
     chunks: Mutex<Chunks>,
     frame: AtomicU64,
@@ -40,11 +58,44 @@ pub(crate) struct Uploads {
 
 impl Uploads {
     pub(super) fn new(device: &ID3D12Device) -> Uploads {
-        Uploads { device: device.clone(), chunks: Mutex::default(), frame: AtomicU64::new(0) }
+        Uploads {
+            id: NEXT_UPLOADS_ID.fetch_add(1, Relaxed),
+            device: device.clone(),
+            chunks: Mutex::default(),
+            frame: AtomicU64::new(0),
+        }
     }
 
     /// Room for bytes of one list: the buffer and the place in it.
     fn take(&self, bytes: u64, align: u64) -> Result<(Arc<Mapped>, u64), String> {
+        if bytes > 0 && bytes <= PAGE / 4 && matches!(align, 16 | 512) && files::dma_files_v2() {
+            return self.small(bytes, align);
+        }
+        self.reserve(bytes, align)
+    }
+
+    fn small(&self, bytes: u64, align: u64) -> Result<(Arc<Mapped>, u64), String> {
+        // Sample before reserving. A racing frame change can only shorten this page's use.
+        let frame = self.frame.load(Relaxed);
+        if let Some(mut page) = UPLOAD_PAGE.take()
+            && page.owner == self.id
+            && page.frame == frame
+        {
+            let at = page.next.next_multiple_of(align);
+            if at + bytes <= page.end
+                && let Some(m) = page.buffer.upgrade()
+            {
+                page.next = at + bytes;
+                UPLOAD_PAGE.set(Some(page));
+                return Ok((m, at));
+            }
+        }
+        let (m, at) = self.reserve(PAGE, 512)?;
+        UPLOAD_PAGE.set(Some(Page { owner: self.id, frame, buffer: Arc::downgrade(&m), next: at + bytes, end: at + PAGE }));
+        Ok((m, at))
+    }
+
+    fn reserve(&self, bytes: u64, align: u64) -> Result<(Arc<Mapped>, u64), String> {
         let now = self.frame.load(Relaxed);
         let mut c = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
         if bytes > CHUNK {
@@ -1118,3 +1169,46 @@ impl Recorder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::testgpu::Gpu;
+
+    #[test]
+    fn small_uploads_are_disjoint_across_recorders_pools_and_frames() {
+        let Some(gpu) = Gpu::get() else { return };
+        let uploads = Uploads::new(&gpu.device);
+        let other = Uploads::new(&gpu.device);
+        let regions = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    for (n, (bytes, align)) in [(13, 16), (256, 512), (257, 16), (1024, 512), (1025, 16)].into_iter().cycle().take(1024).enumerate() {
+                        let (m, at) = uploads.take(bytes, align).unwrap();
+                        assert_eq!(at % align, 0);
+                        assert!(at + bytes <= m.bytes);
+                        if n % 83 == 0 {
+                            let (different, _) = other.take(64, 16).unwrap();
+                            assert!(!Arc::ptr_eq(&m, &different));
+                        }
+                        mine.push((m.cpu, at, at + bytes));
+                    }
+                    regions.lock().unwrap().extend(mine);
+                });
+            }
+        });
+        let mut regions = regions.into_inner().unwrap();
+        regions.sort_unstable();
+        assert!(regions.windows(2).all(|p| p[0].0 != p[1].0 || p[0].2 <= p[1].1));
+        let (old, _) = uploads.small(16, 16).unwrap();
+        let used = uploads.chunks.lock().unwrap().open.as_ref().unwrap().1;
+        uploads.frame();
+        let (new, at) = uploads.small(16, 16).unwrap();
+        assert!(!Arc::ptr_eq(&old, &new) || at >= used);
+        drop(uploads);
+        assert_eq!(Arc::strong_count(&new), 1 + usize::from(Arc::ptr_eq(&old, &new)));
+    }
+}
+

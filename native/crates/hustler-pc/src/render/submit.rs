@@ -432,6 +432,7 @@ impl Submission {
                 self.keeps_apart(which, g, &mut open);
                 g.led = open.leads.map(|s| (open.name, s));
                 super::listing::ran(open.name, which);
+                super::rays::ran(open.name);
                 labels::went("run", which, open.name, 0);
                 g.group.push(Some(list));
                 let to = Self::goes_to(which, g);
@@ -530,6 +531,7 @@ impl Submission {
         g.signalled += 1;
         let n = g.signalled;
         super::listing::ran(open.name, 0);
+        super::rays::ran(open.name);
         labels::went("ahead", 0, open.name, n);
         self.call(0, &[Some(list)]);
         let card = &self.cards[0];

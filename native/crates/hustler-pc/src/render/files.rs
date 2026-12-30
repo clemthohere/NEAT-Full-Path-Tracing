@@ -16,10 +16,18 @@
 //! The few textures the title fills itself lie in memory of its own, at an address. Their handles are ours alone ([`Files::plain`]); every time the
 //! title says that it wrote one, what lies there becomes a new texture, which takes the place of the one before ([`Plain`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
+
+/// `LARP_PC_DMA_FILES_V2=0` disables small upload page sub-allocation, inline `Asks`,
+/// zero-allocation mip schedules, and duplicate in-flight texture reuse (Tequila v1.0.0 @ 6c821b9, GPL-3.0-or-later).
+pub(super) fn dma_files_v2() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_PC_DMA_FILES_V2").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")))
+}
 
 use larp_formats::texture::Layout;
 use windows::Win32::Graphics::Direct3D12::{ID3D12Device, ID3D12Resource};
@@ -412,10 +420,72 @@ impl Record {
             own: None,
         }
     }
+}
 
+/// Most completions have at most one slot: keep it inline so the books lock can be dropped
+/// without a heap allocation before calling the view writer (Tequila v1.0.0 @ 6c821b9).
+#[derive(Default)]
+struct Asks {
+    one: Option<Ask>,
+    rest: Vec<Ask>,
+}
+
+impl Asks {
+    fn iter(self) -> impl Iterator<Item = Ask> {
+        self.one.into_iter().chain(self.rest)
+    }
+}
+
+/// Zero-allocation static mip schedule for whole or partial 2D/cube reads (Tequila v1.0.0 @ 6c821b9).
+fn read_pieces(read: &Read<'_>, new: (u32, u32)) -> (Cow<'static, [(u32, u32)]>, bool) {
+    const LEVELS: usize = 16;
+    const fn schedule<const N: usize>(slices: u32) -> [(u32, u32); N] {
+        let mut out = [(0, 0); N];
+        let mut i = 0;
+        while i < N {
+            out[i] = (i as u32 / slices, i as u32 % slices);
+            i += 1;
+        }
+        out
+    }
+    static FLAT: [(u32, u32); LEVELS] = schedule(1);
+    static CUBE: [(u32, u32); LEVELS * 6] = schedule(6);
+
+    if dma_files_v2() {
+        let whole = read.offset == 0 && read.bytes.len() as u64 >= read.image.size;
+        let first = new.0.max(read.shift);
+        let end = new.1.min(read.image.desc.mips + read.shift);
+        if first < end && end as usize <= LEVELS {
+            let range = first as usize..end as usize;
+            match (tiles::slices(read.image), whole) {
+                (1, true) => return (Cow::Borrowed(&FLAT[range]), false),
+                (6, true) => return (Cow::Borrowed(&CUBE[range.start * 6..range.end * 6]), false),
+                (1, false) if !read.image.thick && !tiles::volume(read.image) => {
+                    let limit = read.offset.saturating_add(read.bytes.len() as u64);
+                    let prefix = read.offset == 0 && limit >= read.image.bytes_from(first - read.shift);
+                    if prefix
+                        || (first..end).all(|level| {
+                            let (from, to) = tiles::place(read.image, level - read.shift, 0);
+                            from >= read.offset && to <= limit
+                        })
+                    {
+                        return (Cow::Borrowed(&FLAT[range]), false);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let (pieces, partly) = read.pieces(new);
+    (Cow::Owned(pieces), partly)
+}
+
+impl Record {
     /// The slots that show it.
-    fn asks(&self) -> Vec<Ask> {
-        self.slots.iter().map(|(&slot, &(turn, words))| (slot, turn, words)).collect()
+    fn asks(&self) -> Asks {
+        let mut slots = self.slots.iter().map(|(&slot, &(turn, words))| (slot, turn, words));
+        let one = dma_files_v2().then(|| slots.next()).flatten();
+        Asks { one, rest: slots.collect() }
     }
 
     /// Whether what a view with these words shows of `tex` is about to be replaced.
@@ -876,10 +946,35 @@ impl Files {
         }
         let (layout, image, tex, new, plain) = {
             let mut books = self.books();
-            let Some(r) = books.get(b.handle) else { return };
+            let Books { all, store, .. } = &mut *books;
+            let Some(r) = record(all, b.handle) else { return };
             let front = r.changes.front().map(|c| c.id);
             let (cpu_read, shifted, kind, key, held) = (r.cpu_read, r.shifted, r.kind, r.key, r.latest.as_ref().map(|t| t.held));
             let Some(c) = r.changes.iter_mut().find(|c| Some(c.id) == b.change) else { return };
+            // Two handles can miss the same immutable Name at open. Reuse only a whole texture
+            // already published by the worker (Tequila v1.0.0 @ 6c821b9).
+            if dma_files_v2()
+                && !failed
+                && !cpu_read
+                && !shifted
+                && b.offset == 0
+                && c.issued
+                && c.open == 1
+                && !c.found
+                && c.since.is_none()
+                && let Some(name) = c.name
+                && let Some(l) = &r.layout
+                && c.new == (c.first, l.desc.mips)
+                && b.bytes as u64 >= l.bytes_from(c.first)
+                && store.named.get(&name).is_some_and(|s| s.key == key && !lock(&s.tex.by).is_empty())
+                && let Some(tex) = store.find(name, &key)
+            {
+                c.tex = Some(tex);
+                c.found = true;
+                c.open = 0;
+                c.since = Some(Instant::now());
+                return self.advance(&mut books, b.handle);
+            }
             c.since.get_or_insert_with(Instant::now);
             match (r.layout.clone(), c.tex.clone()) {
                 (Some(l), Some(tex)) if !failed => {
@@ -904,7 +999,7 @@ impl Files {
             Some((l, shift)) => Read { bytes, offset: b.offset, image: l, shift: *shift },
             None => Read { bytes, offset: b.offset, image: &layout, shift: 0 },
         };
-        let (pieces, partly) = read.pieces(new);
+        let (pieces, partly) = read_pieces(&read, new);
         if partly {
             self.odd("a read with levels cut in two", || format!("{} bytes at {:#x} of {:#x} for {new:?} of {:?}, slices of {:#x}", b.bytes, b.offset, b.handle, layout.desc, layout.slice_size));
         }
@@ -935,7 +1030,7 @@ impl Files {
     fn load(&self, handle: u64, tex: &Arc<Tex>, layout: &Arc<Layout>, bytes: &[u8]) {
         let began = Instant::now();
         let read = Read { bytes, offset: 0, image: layout, shift: 0 };
-        let (pieces, partly) = read.pieces((0, layout.desc.mips));
+        let (pieces, partly) = read_pieces(&read, (0, layout.desc.mips));
         let laid = (!pieces.is_empty()).then(|| self.card.lay(tex, &read, &pieces));
         let mut room = !matches!(laid, Some(None));
         let (mut uploads, done) = match laid.flatten() {
@@ -1095,15 +1190,15 @@ impl Files {
     fn moved(&self, tex: &Arc<Tex>) {
         let handles = lock(&tex.by).clone();
         for handle in handles {
-            let told = self.books().get(handle).filter(|r| r.shown.as_ref().is_some_and(|t| Arc::ptr_eq(t, tex))).map_or(Vec::new(), |r| r.asks());
+            let told = self.books().get(handle).filter(|r| r.shown.as_ref().is_some_and(|t| Arc::ptr_eq(t, tex))).map_or_else(Asks::default, |r| r.asks());
             self.tell(handle, told);
         }
     }
 
     /// Slots that show a handle are to look what there is to show now.
-    fn tell(&self, handle: u64, slots: Vec<Ask>) {
+    fn tell(&self, handle: u64, slots: Asks) {
         if let Some(who) = self.tell.get().and_then(Weak::upgrade) {
-            for (slot, turn, words) in slots {
+            for (slot, turn, words) in slots.iter() {
                 who.arrived(slot, turn, &|| self.seen(handle, words.as_ref()));
             }
         }
@@ -1160,7 +1255,7 @@ impl Files {
                     by.push(handle);
                 }
             }
-            books.get(handle).map_or((Vec::new(), Vec::new()), |r| {
+            books.get(handle).map_or_else(|| (Asks::default(), Vec::new()), |r| {
                 r.flying -= 1;
                 r.came = r.came.wrapping_add(1);
                 if tex.is_some() {
@@ -1173,9 +1268,9 @@ impl Files {
                 if r.shown.is_some() || r.own.is_some() {
                     (r.asks(), Vec::new())
                 } else if r.flying == 0 {
-                    (Vec::new(), r.slots.iter().map(|(&slot, &(turn, _))| (slot, turn)).collect())
+                    (Asks::default(), r.slots.iter().map(|(&slot, &(turn, _))| (slot, turn)).collect())
                 } else {
-                    (Vec::new(), Vec::new())
+                    (Asks::default(), Vec::new())
                 }
             })
         };
