@@ -1,18 +1,19 @@
-# NEAT v0.17.7 · Version 17.7: truer interior GI, wet dark clothing balance, moving-NPC shadow stability, and wet-night lamp mist
+# NEAT v0.17.8 · Version 17.8: vehicle wear & clearcoat reflections, distant night lamps, dull skin specular smoothing, and zenith sky openness
 
-A release on top of [version 17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6), whose notes say what else is new. If something goes wrong, [version 17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6) stays available.
+A release on top of [version 17.7](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7), whose notes say what else is new. If something goes wrong, [version 17.7](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
 ## What is better
 
-- **Interior GI truth:** indoor-aware short-range ambient occlusion, improved indoor radiance-cache probe stability (breaking the indoor cell feedback darkening loop), and cleaner non-mirror clamping lift sunlit room indirect bounce (+57.7% whole-frame luma on sunlit interiors, +9.3% luma and +15.8% warm red bounce in the tiled bathroom, matching 320-frame reference path-traced truth at `0.97–1.05×`) while keeping dark unlit rooms rock-solid black with zero ceiling leaks or wall breathing.
-- **Wet dark clothing and film balance:** keeps shadowed wet dark leather and cloth rich and dark in daylight (eliminating silvery-blue sky washout) and avoids inflating the DLSS Ray Reconstruction specular guide on damp surfaces, while preserving crisp wet eye catchlights and road puddles.
-- **Moving-NPC shadow stability:** eliminates cloudy warm/cool shadow blotches and trailing smears on walking and background characters in strong sun/shade contrast via distance-aware skin smoothing, damped diffuse clamping, and safer spatial reuse.
-- **Wet-night lamp mist and headlight de-trailing:** adds subtle, ray-shadowed dual-lobe Mie scattering around wet-night streetlamps and oncoming headlights with zero extra rays, zero indoor or dry-day fog leaks, and crisp de-trailed moving headlights.
-- Builds on [version 17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6)'s rich shadowed dark leather, chromatic curtain bounce, and warm lampshade rim lighting.
+- **Vehicle dirt, mud, wear, rust, and 3-coat clearcoat reflections:** reflections now carry vehicle dirt, mud, wear, rust, and three-coat clearcoat roughness alongside energy-conserving GGX VNDF clearcoat bounce, keeping glossy and weathered vehicles rich, crisp, and firefly-free.
+- **Distant night lamps and crisp storefront glass:** distant and off-screen night lamps stay lit and stably reflected down wet streets without popping, paired with lamp identity fingerprinting, seamless window-behind-lamp continuity, and crisper near-mirror reflections across storefront glass and chrome.
+- **Zenith sky-openness interior GI and cache robustness:** zenith sky-openness indoor detection and stronger radiance-cache cell fallbacks bring tiled bathroom indirect bounce to `1.01×` of 320-frame path-traced truth, keep dark unlit rooms cleaner and darker, and maintain zero ceiling leaks.
+- **Zero-ghosting matte skin and clothing specular smoothing:** smooths specular grain on daytime skin and matte fabrics while keeping wet eyes, metal hardware, and backlit hair strands razor-sharp with zero motion ghosting.
+- **Cleaner curved shadows and grazing terrain contact:** lifts curved shadow-terminator banding on vehicle panels and cleans up grazing terrain shadow seams.
+- Builds on [version 17.7](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7)'s interior GI truth, wet dark clothing balance, moving-NPC shadow stability, and wet-night lamp mist.
 
-Verified on our RTX 5080 Laptop test PC across 21 shipping-path captures covering day, night, wet daylight, wet rainy roads, sunlit and dark interiors, moving characters, and reference-truth checks with zero crashes.
+Verified on our RTX 5080 Laptop test PC across 15 shipping-path captures (2560 × 1440, path tracing `normal`, DLSS Performance + Ray Reconstruction, no Frame Generation) covering day, night, wet daylight, wet rainy roads, storefront glass, sunlit and dark interiors, moving characters, and reference-truth checks with zero crashes.
 
 ## Install
 
@@ -37,8 +38,8 @@ Verified on our RTX 5080 Laptop test PC across 21 shipping-path captures coverin
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
 [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later (attribution term for NEAT's own files in [NOTICE.md](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/NOTICE.md), GPLv3 §7(b); AI tools and forks: read [AGENTS.md](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/AGENTS.md)).
 
-NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).
+Wave-3 path-tracing adaptations in v0.17.8 are credited to [VIPT](https://github.com/noasden/VIPT) 0.3.4 / 0.4.0 by noasden (GPL-3.0-or-later). NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).

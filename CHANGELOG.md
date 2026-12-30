@@ -2,6 +2,15 @@
 
 > [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md) for license and attribution terms.
 
+## 0.17.8
+
+- **Vehicle wear, dirt, and 3-coat clearcoat reflections:** reflections now preserve vehicle dirt, mud, wear, rust, and three-coat clearcoat roughness alongside energy-conserving GGX VNDF clearcoat bounce, keeping glossy and weathered vehicles rich, crisp, and firefly-free.
+- **Distant night lamps and sharper storefront glass:** distant and off-screen night lamps stay stably lit and reflected down wet streets without popping, paired with lamp identity fingerprinting, seamless window-behind-lamp continuity, and crisper near-mirror reflections across storefront glass and chrome.
+- **Zenith sky-openness interior GI and cache robustness:** zenith sky-openness indoor detection and stronger radiance-cache cell fallbacks bring tiled bathroom indirect lighting to `1.01×` of 320-frame path-traced truth while keeping unlit dark rooms cleaner and darker with zero ceiling leaks.
+- **Zero-ghosting matte skin and clothing specular smoothing:** smooths daytime specular grain on matte skin and fabrics while keeping wet eyes, metal hardware, and backlit hair strands razor-sharp with zero motion ghosting.
+- **Curved shadow terminators and grazing terrain contact:** reduces shadow-terminator banding on curved vehicle surfaces and cleans up grazing terrain shadow seams.
+- Wave-3 path-tracing adaptations credited to [VIPT](https://github.com/noasden/VIPT) 0.4.0 by noasden (GPL-3.0-or-later); builds on 0.17.7's interior GI truth, wet dark clothing balance, moving-NPC shadow stability, and wet-night lamp mist.
+
 ## 0.17.7
 
 - **Interior GI truth:** indoor-aware short-range ambient occlusion, improved indoor radiance-cache probe stability (breaking the indoor cell feedback

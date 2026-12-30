@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7"><strong>Download NEAT v0.17.7 (version 17.7)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.8"><strong>Download NEAT v0.17.8 (version 17.8)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -44,7 +44,7 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
   </tr>
 </table>
 
-<p align="center"><sub>Captured in-engine up through version 17.7 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
+<p align="center"><sub>Captured in-engine up through version 17.8 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
 
 - **Real multi-bounce path tracing (`ReSTIR` + `DLSS Ray Reconstruction`):** up to 6 light bounces at `normal` (8 at `max`), world-space radiance cache, path guiding, and visibility-checked resampling so bounced light carries surface colour without leaking through walls.
 - **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
@@ -58,8 +58,8 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with sharp path-traced reflections and dappled path-traced foliage shadows across the sidewalk">
-      <br><sub><strong>Daylight glass &amp; foliage shadows</strong> — sharp path-traced storefront reflections with dappled path-traced sun shadows</sub>
+      <img src="docs/images/showcase-glass-day.jpg" alt="Daylight storefront glass with razor-sharp path-traced near-mirror reflections, window continuity and dappled path-traced foliage shadows across the sidewalk">
+      <br><sub><strong>Daylight glass &amp; foliage shadows (v17.8)</strong> — razor-sharp path-traced storefront reflections and dappled path-traced sun shadows</sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/images/showcase-glass-night.jpg" alt="Rainy night storefront glass with crisp path-traced window reflections and rain-slicked sidewalk puddles">
@@ -72,8 +72,8 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
       <br><sub><strong>Night strand-lit hair &amp; dark leather</strong> — natural hair strands under overhead lights with zero grey veil and grounded night traffic</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-bathroom-gi.jpg" alt="Tiled bathroom lit by path-traced multi-bounce indirect light across glazed turquoise tiles, chrome faucet and shower hose reflections, and warm shadowed tub bounce">
-      <br><sub><strong>Tiled bathroom GI &amp; chrome (v17.7)</strong> — path-traced multi-bounce indirect light across glazed tiles, chrome fixtures and warm tub corners</sub>
+      <img src="docs/images/showcase-bathroom-gi.jpg" alt="Tiled bathroom lit by path-traced multi-bounce indirect light at 1.01x reference truth across glazed turquoise tiles, chrome faucet and shower hose reflections, and warm shadowed tub bounce">
+      <br><sub><strong>Tiled bathroom GI &amp; chrome (v17.8)</strong> — path-traced indirect light at 1.01× reference truth across glazed tiles, chrome fixtures and warm tub corners</sub>
     </td>
   </tr>
 </table>
@@ -123,9 +123,9 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 ## How NEAT compares
 
-As of 29 December 2026, read from each project's own documentation and public source.
+As of 30 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 17** | [VIPT](https://github.com/noasden/VIPT) 0.3.4 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 17** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -270,6 +270,16 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ## What is new
 
+### Version 17.8
+
+- **Vehicle dirt, mud, wear, rust, and 3-coat clearcoat reflections:** reflections now carry vehicle dirt, mud, wear, rust, and three-coat clearcoat roughness alongside energy-conserving GGX VNDF clearcoat bounce, keeping glossy and weathered vehicles rich, crisp, and firefly-free.
+- **Distant night lamps and crisp storefront glass:** distant and off-screen night lamps stay lit and stably reflected down wet streets without popping, paired with lamp identity fingerprinting, seamless window-behind-lamp continuity, and crisper near-mirror reflections across storefront glass and chrome.
+- **Zenith sky-openness interior GI and cache robustness:** zenith sky-openness indoor detection and stronger radiance-cache cell fallbacks bring tiled bathroom indirect bounce to `1.01×` of 320-frame path-traced truth, keep dark unlit rooms cleaner and darker, and preserve zero ceiling leaks.
+- **Zero-ghosting matte skin and clothing specular smoothing:** smooths specular grain on daytime skin and matte fabrics while keeping wet eyes, metal hardware, and backlit hair strands razor-sharp with zero motion ghosting.
+- **Cleaner curved shadows and grazing terrain contact:** lifts curved shadow-terminator banding on vehicle panels and cleans up grazing terrain shadow seams.
+
+Verified on our RTX 5080 Laptop test PC across 15 shipping-path captures covering day, night, wet daylight, wet rainy roads, storefront glass, sunlit and dark interiors, moving characters, and reference-truth checks with zero crashes.
+
 ### Version 17.7
 
 - **Interior GI truth:** indoor-aware short-range ambient occlusion, improved indoor radiance-cache probe stability (breaking the indoor cell feedback darkening loop), and cleaner non-mirror clamping lift sunlit room indirect bounce (+57.7% whole-frame luma on sunlit interiors, +9.3% luma and +15.8% warm red bounce in the tiled bathroom, matching 320-frame reference path-traced truth at `0.97–1.05×`) while keeping dark unlit rooms rock-solid black with zero ceiling leaks or wall breathing.
@@ -396,7 +406,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.7](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.8](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.8) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -422,7 +432,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.7`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.8`.
 
 ---
 
@@ -462,9 +472,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.7 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.8 |
 | `hustler-17` | Development of version 17 |
-| [`v0.17.7`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7) (tag) | Version 17.7, the download |
+| [`v0.17.8`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8) (tag) | Version 17.8, the download |
+| [`v0.17.7`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7) (tag) | Version 17.7 |
 | [`v0.17.6`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6) (tag) | Version 17.6 |
 | [`v0.17.5`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.5) (tag) | Version 17.5 |
 | [`v0.17.4`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.4) (tag) | Version 17.4 |
@@ -504,7 +515,7 @@ Licensed under [GPL-3.0-or-later](LICENSE). All upstream copyright and license n
 NEAT builds on the work of these projects and contributors — if what you reuse came from one of them, credit them as well and do not present their work as clemthohere's:
 
 - **Hustler** (CoinTosser): foundation of the native renderer, from skodar's cleaned copy as continued by SavageCore. Originated as a fork of **VODKA** 0.7.0 (skuza and contributors), itself a fork of **larp**.
-- **[VIPT](https://github.com/noasden/VIPT) 0.3.4** (noasden): source of the path-tracing passes (read through and compiled from source; only the path-tracing portion is used).
+- **[VIPT](https://github.com/noasden/VIPT) 0.3.4 / 0.4.0** (noasden, GPL-3.0-or-later): source of the path-tracing passes (read through and compiled from source; only the path-tracing portion is used) and Wave-3 photorealism adaptations in v0.17.8 (vehicle dirt/wear/clearcoat reflections, distant night-lamp persistence, zenith sky openness, matte skin/cloth specular smoothing, shadow terminator and grazing terrain fixes, and window/lamp continuity).
 - **[Tequila](https://github.com/recompdev/tequila)**: several renderer rules for barriers, textures, and frame end; mod load order and error diagnostics (header exposure after Ememas07); the launcher's Mods page; trophy persistence; loudspeaker mixing, low addresses reserved before mods load, a dedicated thread for urgent reads, weather after a cheat, and `--play` (0.8). By Ememas07 there: farther cars and people in reflections, idle triggers on the map, earlier texture uploads (0.8), and the vertex room for cars at the lowest ray-tracing quality (0.8.1).
 - **larp-more-better**: expanded dynamic TLAS instance budget, save-flush timing, phone camera exposure, parts of the Mods page, and the lit rooms behind night windows (after crsN's crsn-nightlight-fix).
 - **[VISE](https://github.com/letilav0/vise)** (letilav0, MIT): asset layout knowledge used by the room-inventory diagnostic switch and by the fix for furniture missing from rooms.
