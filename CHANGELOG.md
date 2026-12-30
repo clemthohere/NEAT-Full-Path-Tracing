@@ -2,6 +2,20 @@
 
 > [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md) for license and attribution terms.
 
+## 0.17.7
+
+- **Interior GI truth:** indoor-aware short-range ambient occlusion, improved indoor radiance-cache probe stability (breaking the indoor cell feedback
+  darkening loop), and cleaner non-mirror clamping lift sunlit room indirect bounce (+57.7% whole-frame luma on sunlit interiors, +9.3% luma and +15.8%
+  warm red bounce in the tiled bathroom, matching 320-frame reference path-traced truth at `0.97–1.05×`) while keeping dark unlit rooms rock-solid black
+  with zero ceiling leaks or wall breathing.
+- **Wet dark clothing and film balance:** keeps shadowed wet dark leather and cloth rich and dark in daylight (eliminating silvery-blue sky washout) and
+  avoids inflating the DLSS Ray Reconstruction specular guide on damp surfaces, while preserving crisp wet eye catchlights and road puddles.
+- **Moving-NPC shadow stability:** eliminates cloudy warm/cool shadow blotches and trailing smears on walking and background characters in strong
+  sun/shade contrast via distance-aware skin smoothing, damped diffuse clamping, and safer spatial reuse.
+- **Wet-night lamp mist and headlight de-trailing:** adds subtle, ray-shadowed dual-lobe Mie scattering around wet-night streetlamps and oncoming
+  headlights with zero extra rays, zero indoor or dry-day fog leaks, and crisp de-trailed moving headlights.
+- Builds on 0.17.6's rich shadowed dark leather, chromatic curtain bounce, and warm lampshade rim lighting.
+
 ## 0.17.6
 
 - **Natural shadowed dark leather and two-layer clothing:** honors velvet sheen and coated clothing top layers on characters with tighter fold

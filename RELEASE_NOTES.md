@@ -1,17 +1,18 @@
-# NEAT v0.17.6 · Version 17.6: rich shadowed leather, chromatic curtain bounce, and warm lampshade rim light
+# NEAT v0.17.7 · Version 17.7: truer interior GI, wet dark clothing balance, moving-NPC shadow stability, and wet-night lamp mist
 
-A release on top of [version 17.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.5), whose notes say what else is new. If something goes wrong, [version 17.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.5) stays available.
+A release on top of [version 17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6), whose notes say what else is new. If something goes wrong, [version 17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
 ## What is better
 
-- **Natural shadowed dark leather and two-layer clothing:** honors velvet sheen and coated clothing top layers on characters with tighter fold self-occlusion, eliminating the chalky metallic blue-white specular washout on shadowed dark leather while keeping eyes, skin, hair, and wet mirrors untouched.
-- **Chromatic curtain bounce and safe air-gap translucency:** preserves full RGB cloth transmission tint so sunlit colored curtains cast true colored indirect bounce onto nearby walls, while keeping solid architectural walls and ceiling cavities 100% opaque with zero light leaks.
-- **Cleaner translucent lampshade rim lighting:** prevents close bulbs from being clipped near lampshade rims for smooth, warm translucent glow.
-- Builds on [version 17.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.5)'s strand-lit hair, truer sunlit room bounce, crisp fabric weave, and grounded wet-road crevices.
+- **Interior GI truth:** indoor-aware short-range ambient occlusion, improved indoor radiance-cache probe stability (breaking the indoor cell feedback darkening loop), and cleaner non-mirror clamping lift sunlit room indirect bounce (+57.7% whole-frame luma on sunlit interiors, +9.3% luma and +15.8% warm red bounce in the tiled bathroom, matching 320-frame reference path-traced truth at `0.97–1.05×`) while keeping dark unlit rooms rock-solid black with zero ceiling leaks or wall breathing.
+- **Wet dark clothing and film balance:** keeps shadowed wet dark leather and cloth rich and dark in daylight (eliminating silvery-blue sky washout) and avoids inflating the DLSS Ray Reconstruction specular guide on damp surfaces, while preserving crisp wet eye catchlights and road puddles.
+- **Moving-NPC shadow stability:** eliminates cloudy warm/cool shadow blotches and trailing smears on walking and background characters in strong sun/shade contrast via distance-aware skin smoothing, damped diffuse clamping, and safer spatial reuse.
+- **Wet-night lamp mist and headlight de-trailing:** adds subtle, ray-shadowed dual-lobe Mie scattering around wet-night streetlamps and oncoming headlights with zero extra rays, zero indoor or dry-day fog leaks, and crisp de-trailed moving headlights.
+- Builds on [version 17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6)'s rich shadowed dark leather, chromatic curtain bounce, and warm lampshade rim lighting.
 
-Verified on our RTX 5080 Laptop test PC with clean captures across day, night, wet roads, sunlit interiors, and close-up characters with no crashes.
+Verified on our RTX 5080 Laptop test PC across 21 shipping-path captures covering day, night, wet daylight, wet rainy roads, sunlit and dark interiors, moving characters, and reference-truth checks with zero crashes.
 
 ## Install
 
@@ -27,6 +28,7 @@ Verified on our RTX 5080 Laptop test PC with clean captures across day, night, w
 
 ## Known issues
 
+- Thin street-sign posts do not yet cast direct sun shadows on their own (planned for a follow-up update).
 - Wet roads at night still have brightness headroom remaining with path tracing: streaks of lamps and signals are still somewhat below reference brightness.
 - Wet ground at night can be too bright for a moment when the camera stops after moving fast.
 - While you drive through rain, a single drop right in front of the camera can still look like a small ladder. We have seen this once.
@@ -35,7 +37,7 @@ Verified on our RTX 5080 Laptop test PC with clean captures across day, night, w
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
 [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later (attribution term for NEAT's own files in [NOTICE.md](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/NOTICE.md), GPLv3 §7(b); AI tools and forks: read [AGENTS.md](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/AGENTS.md)).
 

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6"><strong>Download NEAT v0.17.6 (version 17.6)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7"><strong>Download NEAT v0.17.7 (version 17.7)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -38,17 +38,17 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
       <br><sub><strong>Backlit strand-lit hair &amp; shadowed leather</strong> — golden-hour portrait with clean skin shading, rich dark leather and grounded traffic</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-indoor-gi.jpg" alt="Interior room lit by path-traced multi-bounce global illumination through sunlit green curtains, warm translucent lampshade glow and crisp fabric weave with zero ceiling leaks">
-      <br><sub><strong>Chromatic curtain bounce &amp; indoor GI</strong> — sunlit translucent curtains, warm lampshade glow, crisp fabric weave and zero light leaks</sub>
+      <img src="docs/images/showcase-indoor-gi.jpg" alt="Sunlit room lit by path-traced multi-bounce global illumination through translucent green curtains, warm lampshade glow, crisp fabric weave and natural ceiling bounce with zero light leaks">
+      <br><sub><strong>True interior GI &amp; curtain bounce (v17.7)</strong> — path-traced sunlit room bounce, translucent curtains, warm lampshade glow and zero ceiling leaks</sub>
     </td>
   </tr>
 </table>
 
-<p align="center"><sub>Captured in-engine up through version 17.6 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
+<p align="center"><sub>Captured in-engine up through version 17.7 at 2560 × 1440 with path tracing <code>normal</code> and DLSS Ray Reconstruction on an RTX 5080 Laptop (no Frame Generation).</sub></p>
 
 - **Real multi-bounce path tracing (`ReSTIR` + `DLSS Ray Reconstruction`):** up to 6 light bounces at `normal` (8 at `max`), world-space radiance cache, path guiding, and visibility-checked resampling so bounced light carries surface colour without leaking through walls.
 - **Grounded shadows, clearcoat & glass:** real ray-visibility contact AO under vehicles, curbs, awnings, and thin street fixtures, firefly-free vehicle clearcoat, smooth wet-road reflections, and crisp storefront glass.
-- **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and volumetric in-scattering in haze.
+- **Living materials & atmosphere:** strand-lit hair, subsurface scattering through skin, leaves, and curtains, emissive neon and signals acting as true light sources, and ray-shadowed volumetric in-scattering in haze and wet night air.
 - **Built for NVIDIA RTX 40 & 50:** Shader Execution Reordering for hit shading and hardware Opacity Micromaps for foliage and fences — neither found in the other projects compared below.
 - **Native Direct3D 12, hardened for stability:** runs the title's x64 code natively with every console shader recompiled once to DXIL before play, backed by 27+ renderer stability, synchronization, and memory fixes.
 - **Built on Hustler**, CoinTosser's native renderer. Full credits are [below](#license-and-credits).
@@ -72,8 +72,8 @@ NEAT runs your own copy of an Xbox Series title as a native Windows x64 Direct3D
       <br><sub><strong>Night strand-lit hair &amp; dark leather</strong> — natural hair strands under overhead lights with zero grey veil and grounded night traffic</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/showcase-bathroom-gi.jpg" alt="Tiled bathroom lit by path-traced indirect bounce across glazed turquoise tiles, chrome faucet and shower hose reflections, and soft tub shadows">
-      <br><sub><strong>Tiled bathroom bounce &amp; chrome</strong> — path-traced indirect bounce across glazed tiles, chrome fixtures and soft tub shadows</sub>
+      <img src="docs/images/showcase-bathroom-gi.jpg" alt="Tiled bathroom lit by path-traced multi-bounce indirect light across glazed turquoise tiles, chrome faucet and shower hose reflections, and warm shadowed tub bounce">
+      <br><sub><strong>Tiled bathroom GI &amp; chrome (v17.7)</strong> — path-traced multi-bounce indirect light across glazed tiles, chrome fixtures and warm tub corners</sub>
     </td>
   </tr>
 </table>
@@ -270,6 +270,15 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 
 ## What is new
 
+### Version 17.7
+
+- **Interior GI truth:** indoor-aware short-range ambient occlusion, improved indoor radiance-cache probe stability (breaking the indoor cell feedback darkening loop), and cleaner non-mirror clamping lift sunlit room indirect bounce (+57.7% whole-frame luma on sunlit interiors, +9.3% luma and +15.8% warm red bounce in the tiled bathroom, matching 320-frame reference path-traced truth at `0.97–1.05×`) while keeping dark unlit rooms rock-solid black with zero ceiling leaks or wall breathing.
+- **Wet dark clothing and film balance:** keeps shadowed wet dark leather and cloth rich and dark in daylight (eliminating silvery-blue sky washout) and avoids inflating the DLSS Ray Reconstruction specular guide on damp surfaces, while preserving crisp wet eye catchlights and road puddles.
+- **Moving-NPC shadow stability:** eliminates cloudy warm/cool shadow blotches and trailing smears on walking and background characters in strong sun/shade contrast via distance-aware skin smoothing, damped diffuse clamping, and safer spatial reuse.
+- **Wet-night lamp mist and headlight de-trailing:** adds subtle, ray-shadowed dual-lobe Mie scattering around wet-night streetlamps and oncoming headlights with zero extra rays, zero indoor or dry-day fog leaks, and crisp de-trailed moving headlights.
+
+Verified on our RTX 5080 Laptop test PC across 21 shipping-path captures covering day, night, wet daylight, wet rainy roads, sunlit and dark interiors, moving characters, and reference-truth checks with zero crashes.
+
 ### Version 17.6
 
 - **Natural shadowed dark leather and two-layer clothing:** honors velvet sheen and coated clothing top layers on characters with tighter fold self-occlusion, eliminating the chalky metallic blue-white specular washout on shadowed dark leather while keeping eyes, skin, hair, and wet mirrors untouched.
@@ -387,7 +396,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.7](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.7) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -413,7 +422,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.6`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.17.7`.
 
 ---
 
@@ -434,6 +443,7 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 **With path tracing**
 
+- Thin street-sign posts do not yet cast direct sun shadows on their own (planned for a follow-up update).
 - Wet roads at night still have brightness headroom remaining: streaks of lamps and signals are still somewhat below reference brightness.
 - Wet ground at night can be too bright for a moment when the camera stops after moving fast.
 - Switching path tracing on or off can pause the picture for up to a second.
@@ -452,9 +462,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.6 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.7 |
 | `hustler-17` | Development of version 17 |
-| [`v0.17.6`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6) (tag) | Version 17.6, the download |
+| [`v0.17.7`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.7) (tag) | Version 17.7, the download |
+| [`v0.17.6`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6) (tag) | Version 17.6 |
 | [`v0.17.5`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.5) (tag) | Version 17.5 |
 | [`v0.17.4`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.4) (tag) | Version 17.4 |
 | [`v0.17.3`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.3) (tag) | Version 17.3 |
