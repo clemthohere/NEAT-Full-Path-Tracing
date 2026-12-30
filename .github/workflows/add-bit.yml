@@ -1,0 +1,54 @@
+# NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+# Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
+
+name: Add 1 bit to dummy.bin
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: add-bit-dummy
+  cancel-in-progress: false
+
+jobs:
+  add-bit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Add 1 bit to dummy.bin
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+
+          p = Path("dummy.bin")
+          data = bytearray(p.read_bytes()) if p.exists() else bytearray()
+
+          if not data or data[-1] == 0xFF:
+              data.append(0x01)
+          else:
+              data[-1] = ((data[-1] << 1) | 1) & 0xFF
+
+          p.write_bytes(data)
+          total_bits = (len(data) - 1) * 8 + data[-1].bit_count()
+          print(f"dummy.bin now has {total_bits} bit(s) ({len(data)} byte(s))")
+          EOF
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dummy.bin
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "chore: add 1 bit to dummy.bin"
+          git push
