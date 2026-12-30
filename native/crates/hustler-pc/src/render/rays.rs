@@ -15,7 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::Hasher;
 use std::ops::Not;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, mpsc};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
@@ -327,6 +327,65 @@ pub(crate) struct Counts {
     found: AtomicU64,
 }
 
+/// Number of GPU-owned snapshot slots for `SCENES[1]` so cross-batch / cross-queue `SCENES[1] -> OF_SUN`
+/// merges never race with an in-flight read or CPU overwrite of the engine's transient instance ring.
+const NEAR_SNAPSHOT_SLOTS: usize = 4;
+const NEAR_SNAPSHOT_BYTES: u64 = 64 * MORE as u64;
+
+/// Optional 1-shot CPU-side breakdown of `0x04` candidates captured when `SCENES[1]` is snapshotted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct NearStats {
+    pub(super) total_0x04: u32,
+    pub(super) lamp_owned_0x04: u32,
+    pub(super) bad_blas_0x04: u32,
+}
+
+/// Metadata for a GPU-owned snapshot of `SCENES[1]`'s raw engine instance descriptors.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NearSnapshot {
+    pub(super) source: u64,
+    pub(super) count: u32,
+    pub(super) va: u64,
+    pub(super) frame: u64,
+    pub(super) compute_queue: bool,
+    pub(super) stats: Option<NearStats>,
+}
+
+#[derive(Default)]
+pub(super) struct NearCache {
+    entries: [Option<NearSnapshot>; NEAR_SNAPSHOT_SLOTS],
+    seq: [u64; NEAR_SNAPSHOT_SLOTS],
+    next: usize,
+    next_seq: u64,
+}
+
+impl NearCache {
+    pub(super) fn reserve_slot(&mut self) -> usize {
+        let slot = self.next;
+        self.next = (slot + 1) % NEAR_SNAPSHOT_SLOTS;
+        self.entries[slot] = None;
+        slot
+    }
+
+    pub(super) fn publish(&mut self, slot: usize, snapshot: NearSnapshot) {
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.seq[slot] = self.next_seq;
+        self.entries[slot] = Some(snapshot);
+    }
+
+    pub(super) fn select(&self, source: u64, now: u64, compute_queue: bool) -> Option<NearSnapshot> {
+        let best = |pred: &dyn Fn(&NearSnapshot) -> bool| -> Option<NearSnapshot> {
+            self.entries
+                .iter()
+                .zip(self.seq.iter())
+                .filter_map(|(entry, &seq)| entry.filter(|e| e.source == source && e.count != 0 && pred(e)).map(|e| (seq, e)))
+                .max_by_key(|(seq, _)| *seq)
+                .map(|(_, e)| e)
+        };
+        best(&|e| e.frame == now && e.compute_queue == compute_queue).or_else(|| best(&|e| (1..=4).contains(&now.wrapping_sub(e.frame))))
+    }
+}
+
 /// See the module.
 pub(crate) struct Rays {
     device: ID3D12Device5,
@@ -359,6 +418,9 @@ pub(crate) struct Rays {
     micromaps: Option<Micromaps>,
     /// What became of each structure, if somebody looks at them ([`super::listing::follows_rays`]): when, what, its address, and a number.
     past: Mutex<Vec<(u64, &'static str, u64, u64)>>,
+    /// Lazily allocated 4-slot GPU ring holding raw `SCENES[1]` instance descriptors for cross-batch `OF_SUN` merges.
+    near_buffers: OnceLock<Option<[(ID3D12Resource, u64); NEAR_SNAPSHOT_SLOTS]>>,
+    near_cache: Mutex<NearCache>,
     pub(super) counts: Counts,
 }
 
@@ -514,6 +576,8 @@ impl Rays {
             allocator: AtomicUsize::new(0),
             ends: Mutex::default(),
             past: Mutex::default(),
+            near_buffers: OnceLock::new(),
+            near_cache: Mutex::default(),
             counts: Counts::default(),
         })
     }
@@ -537,6 +601,46 @@ impl Rays {
     /// The entry of a structure's leaves.
     pub(super) fn leaf_of(&self, address: u64) -> Option<u32> {
         self.taken().get(&address.wrapping_sub(self.structures.va))?.leaf
+    }
+
+    /// Lazily allocates the 4-slot GPU ring for `SCENES[1]` instance snapshots and reserves the next slot.
+    /// Clears the slot's published metadata before returning it so no concurrent reader can pick a slot being overwritten.
+    pub(super) fn reserve_near_slot(&self) -> Option<(usize, ID3D12Resource, u64)> {
+        let buffers = self.near_buffers.get_or_init(|| {
+            let device: ID3D12Device = self.device.cast().ok()?;
+            let mut made = Vec::with_capacity(NEAR_SNAPSHOT_SLOTS);
+            for _ in 0..NEAR_SNAPSHOT_SLOTS {
+                match own_buffer(&device, NEAR_SNAPSHOT_BYTES) {
+                    Ok(buf) => {
+                        // SAFETY: a live buffer just created on this device.
+                        let va = unsafe { buf.GetGPUVirtualAddress() };
+                        made.push((buf, va));
+                    }
+                    Err(why) => {
+                        tracing::warn!(why, "sun shadows: could not allocate cross-batch near-TLAS snapshot buffer");
+                        return None;
+                    }
+                }
+            }
+            made.try_into().ok()
+        });
+        let buffers = buffers.as_ref()?;
+        let mut cache = self.near_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = cache.reserve_slot();
+        let (buf, va) = &buffers[slot];
+        Some((slot, buf.clone(), *va))
+    }
+
+    /// Publishes a previously reserved near-TLAS snapshot slot after its `CopyBufferRegion` + barrier has been recorded.
+    pub(super) fn publish_near_slot(&self, slot: usize, snapshot: NearSnapshot) {
+        self.near_cache.lock().unwrap_or_else(|e| e.into_inner()).publish(slot, snapshot);
+    }
+
+    /// Returns the newest GPU-safe snapshot of `source` (`SCENES[1]`) for a cross-batch `OF_SUN` merge:
+    /// prefers a same-frame snapshot recorded on the same queue (0-frame lag, strictly GPU-ordered),
+    /// otherwise falls back to a fresh prior-frame snapshot (`1..=4` frames old) so cross-queue merges never race.
+    pub(super) fn near_snapshot(&self, source: u64, now: u64, compute_queue: bool) -> Option<NearSnapshot> {
+        self.near_cache.lock().unwrap_or_else(|e| e.into_inner()).select(source, now, compute_queue)
     }
 
     /// The flags a structure built with `flags` is brought up to date with.

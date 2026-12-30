@@ -876,6 +876,8 @@ pub(super) static SCENES: Mutex<[u64; 2]> = Mutex::new([0; 2]);
 pub(super) static OF_LAMPS: AtomicU64 = AtomicU64::new(0);
 /// The near structure the engine's sun shadow rays go through (0: nobody said).
 pub(super) static OF_SUN: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+pub(super) static TEST_SCENES_LOCK: Mutex<()> = Mutex::new(());
 /// The near structure and that one, if one call built both last, and the frame of it.
 static TOGETHER: Mutex<([u64; 2], u64)> = Mutex::new(([0; 2], 0));
 
@@ -1188,6 +1190,7 @@ mod tests {
             assert_eq!(Role::of(untiled), Some(Role::SunRaysUntiled));
             assert!(!Role::SunRaysUntiled.skipped());
         }
+        let _guard = TEST_SCENES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         let saved_scenes = *SCENES.lock().unwrap_or_else(PoisonError::into_inner);
         let saved_sun = OF_SUN.load(Relaxed);
         *SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, 0x2000];
@@ -1256,17 +1259,23 @@ mod tests {
 
         let known_words: Vec<u32> = [make_inst(0.0, 1, 0x40, 0, blas_a), make_inst(100.0, 99, 0x40, 0, blas_a)].into_iter().flatten().collect();
         let from_list = [
-            make_inst(0.0, 11, 0x04, 0, blas_b),       // 0: duplicate translation -> deduplicated
-            make_inst(2.0, 2, 0x04, 0, blas_a),        // 1: new 0x04 prop -> kept
-            make_inst(4.0, 3, 0x01, 0, blas_a),        // 2: 0x01 hair shell -> excluded
-            make_inst(6.0, 4, 0x08, 0, blas_a),        // 3: 0x08 blocker -> excluded
-            make_inst(8.0, 5, 0x10, 0, blas_a),        // 4: 0x10 water -> excluded
-            make_inst(10.0, 6, 0x40, 0, blas_a),       // 5: 0x40 solid proxy -> excluded
-            make_inst(10.5, 9, 0x05, 0, blas_b),       // 6: 0x04|0x01 mixed mask -> excluded
-            make_inst(12.0, 7, 0x04, 1 << 14, blas_a), // 7: 0x04 lamp-owned -> excluded
-            make_inst(12.5, 10, 0x04, 0, 0),           // 8: 0x04 null BLAS -> excluded
+            make_inst(0.0, 11, 0x04, 0, blas_b),        // 0: duplicate translation -> deduplicated
+            make_inst(2.0, 2, 0x04, 0, blas_a),         // 1: new 0x04 prop -> kept
+            make_inst(4.0, 3, 0x01, 0, blas_a),         // 2: 0x01 hair shell -> excluded
+            make_inst(6.0, 4, 0x08, 0, blas_a),         // 3: 0x08 blocker -> excluded
+            make_inst(8.0, 5, 0x10, 0, blas_a),         // 4: 0x10 water -> excluded
+            make_inst(10.0, 6, 0x40, 0, blas_a),        // 5: 0x40 solid proxy -> excluded
+            make_inst(10.5, 9, 0x05, 0, blas_b),        // 6: 0x04|0x01 hair mixed -> excluded
+            make_inst(12.0, 7, 0x04, 1 << 14, blas_a),  // 7: 0x04 lamp-owned -> excluded
+            make_inst(12.5, 10, 0x04, 0, 0),            // 8: 0x04 null BLAS -> excluded
             make_inst(13.0, 12, 0x04, 0, blas_unbuilt), // 9: 0x04 unbuilt BLAS -> excluded
-            make_inst(14.0, 8, 0x06, 0, blas_b),       // 10: new 0x06 prop -> kept
+            make_inst(14.0, 8, 0x06, 0, blas_b),        // 10: new 0x06 prop -> kept
+            make_inst(15.0, 13, 0x24, 0, blas_a),       // 11: new 0x24 prop -> kept
+            make_inst(16.0, 14, 0x84, 0, blas_b),       // 12: new 0x84 prop -> kept
+            make_inst(17.0, 15, 0xA4, 0, blas_a),       // 13: new 0xA4 prop -> kept
+            make_inst(18.0, 16, 0x0C, 0, blas_a),       // 14: 0x04|0x08 blocker mixed -> excluded
+            make_inst(19.0, 17, 0x14, 0, blas_a),       // 15: 0x04|0x10 water mixed -> excluded
+            make_inst(20.0, 18, 0x44, 0, blas_a),       // 16: 0x04|0x40 tree-proxy mixed -> excluded
         ];
         let many = from_list.len() as u32;
         let from_words: Vec<u32> = from_list.into_iter().flatten().collect();
@@ -1318,30 +1327,39 @@ mod tests {
             (beside, answers)
         };
 
-        // 1. Filtered compaction mode (mask_want = 0x04, cap = 6): exactly 2 surviving props compacted into slots 0..2, tail 2..6 zeroed.
-        let (beside, answers) = dispatch(0x04, 6);
+        // 1. Filtered compaction mode (mask_want = 0x04, cap = 8): 5 surviving props (0x04/0x06/0x24/0x84/0xA4) compacted into 0..5, tail 5..8 zeroed.
+        let (beside, answers) = dispatch(0x04, 8);
         assert_eq!(beside[0][0], CANARY, "slots before `before` must not be modified");
         assert_eq!(beside[1][0], CANARY, "slots before `before` must not be modified");
-        let mut kept: Vec<(u32, u8, u64, u32)> = (0..2)
+        let mut kept: Vec<(u32, u8, u64, u32)> = (0..5)
             .map(|s| {
                 let d = beside[BEFORE as usize + s];
                 (d[12] & 0xff_ffff, (d[12] >> 24) as u8, u64::from(d[14]) | u64::from(d[15]) << 32, answers[BEFORE as usize + s])
             })
             .collect();
         kept.sort_by_key(|k| k.0);
-        assert_eq!(kept, vec![(2, 0x04, blas_a, 0x100), (8, 0x06, blas_b, 0x200)]);
-        for s in 2..6 {
+        assert_eq!(
+            kept,
+            vec![
+                (2, 0x04, blas_a, 0x100),
+                (8, 0x06, blas_b, 0x200),
+                (13, 0x24, blas_a, 0x100),
+                (14, 0x84, blas_b, 0x200),
+                (15, 0xA4, blas_a, 0x100),
+            ]
+        );
+        for s in 5..8 {
             assert_eq!(beside[BEFORE as usize + s], [0u32; 16], "tail slot {s} must be zeroed");
             assert_eq!(answers[BEFORE as usize + s], NOBODY, "tail answer {s} must be NOBODY");
         }
-        assert_eq!(beside[BEFORE as usize + 6][0], CANARY, "must never write past before + cap");
-        assert_eq!(answers[BEFORE as usize + 6], CANARY, "must never write answer past before + cap");
+        assert_eq!(beside[BEFORE as usize + 8][0], CANARY, "must never write past before + cap");
+        assert_eq!(answers[BEFORE as usize + 8], CANARY, "must never write answer past before + cap");
 
         // 2. Cap enforcement (mask_want = 0x04, cap = 1): writes 1 surviving prop and never overflows into slot 1.
         let (beside_cap1, answers_cap1) = dispatch(0x04, 1);
         let d0 = beside_cap1[BEFORE as usize];
         let id0 = d0[12] & 0xff_ffff;
-        assert!(id0 == 2 || id0 == 8, "unexpected surviving id {id0}");
+        assert!(matches!(id0, 2 | 8 | 13 | 14 | 15), "unexpected surviving id {id0}");
         assert_eq!(beside_cap1[BEFORE as usize + 1][0], CANARY, "cap = 1 overflowed into slot 1");
         assert_eq!(answers_cap1[BEFORE as usize + 1], CANARY, "cap = 1 overflowed answer slot 1");
 
@@ -1357,6 +1375,80 @@ mod tests {
         assert_eq!(blas_of(9), 0, "unbuilt BLAS must be nulled");
         assert_eq!(blas_of(10), blas_b);
 
+        // 4. Cross-batch GPU snapshot path: CopyBufferRegion into an `own_buffer` snapshot slot + barrier, then run `rays_more` reading from it.
+        let snap_buf = own_buffer(device, 4096).expect("snapshot own_buffer");
+        let fill_beside = vec![CANARY; 32 * 16];
+        let fill_to = vec![CANARY; 64];
+        gpu.write_buffer(&beside_buf, 0, as_bytes(&fill_beside));
+        gpu.write_buffer(&to_buf, 0, as_bytes(&fill_to));
+        let snap_words = [many, 0, 0, LOW, 0, ENTRIES, 0, 0, 0, BEFORE, 0, 0x04, 8];
+        // SAFETY: valid committed buffers and compiled compute PSO.
+        gpu.run(|l| unsafe {
+            l.CopyBufferRegion(&snap_buf, 0, &from_buf, 0, u64::from(many) * 64);
+            crate::render::rays::barrier(l);
+            l.SetComputeRootSignature(&signature);
+            l.SetPipelineState(&pso);
+            l.SetComputeRoot32BitConstants(0, snap_words.len() as u32, snap_words.as_ptr().cast(), 0);
+            l.SetComputeRootShaderResourceView(1, snap_buf.GetGPUVirtualAddress());
+            l.SetComputeRootShaderResourceView(2, others_buf.GetGPUVirtualAddress());
+            l.SetComputeRootUnorderedAccessView(3, to_buf.GetGPUVirtualAddress());
+            l.SetComputeRootUnorderedAccessView(4, beside_buf.GetGPUVirtualAddress());
+            l.SetComputeRootShaderResourceView(5, dummy_srv.GetGPUVirtualAddress());
+            l.SetComputeRootShaderResourceView(6, dummy_srv.GetGPUVirtualAddress());
+            l.SetComputeRootUnorderedAccessView(7, seen_buf.GetGPUVirtualAddress());
+            l.SetComputeRootShaderResourceView(8, known_buf.GetGPUVirtualAddress());
+            l.Dispatch(1, 1, 1);
+        });
+        let snap_raw = gpu.read_buffer(&beside_buf, 0, 32 * 64);
+        let snap_beside: Vec<[u32; 16]> = snap_raw
+            .chunks_exact(64)
+            .map(|c| std::array::from_fn(|i| u32::from_le_bytes(c[4 * i..4 * i + 4].try_into().unwrap())))
+            .collect();
+        let mut snap_kept: Vec<u32> = (0..5).map(|s| snap_beside[BEFORE as usize + s][12] & 0xff_ffff).collect();
+        snap_kept.sort_unstable();
+        assert_eq!(snap_kept, vec![2, 8, 13, 14, 15], "cross-batch snapshot copy must yield identical surviving props");
+        assert_eq!(snap_beside[BEFORE as usize + 5], [0u32; 16]);
+
         assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+    }
+
+    #[test]
+    fn near_snapshot_ring_ordering_and_freshness() {
+        use crate::render::rays::{NearCache, NearSnapshot};
+        let mut cache = NearCache::default();
+        let snap = |source, va, frame, compute_queue| NearSnapshot { source, count: 115, va, frame, compute_queue, stats: None };
+
+        // Empty cache returns None.
+        assert!(cache.select(0x2000, 10, false).is_none());
+
+        // Same-frame snapshot on graphics queue is immediately visible to graphics, NOT to async (no intra-frame cross-queue race).
+        let s0 = cache.reserve_slot();
+        cache.publish(s0, snap(0x2000, 0xaa00, 10, false));
+        assert_eq!(cache.select(0x2000, 10, false).map(|s| s.va), Some(0xaa00));
+        assert!(cache.select(0x2000, 10, true).is_none());
+        assert!(cache.select(0x9999, 10, false).is_none(), "wrong source address must not match");
+
+        // Next frame (frame 11): prior-frame snapshot from frame 10 IS safe for BOTH graphics and async queues.
+        assert_eq!(cache.select(0x2000, 11, true).map(|s| s.va), Some(0xaa00));
+        assert_eq!(cache.select(0x2000, 11, false).map(|s| s.va), Some(0xaa00));
+
+        // Same-frame same-queue snapshot on frame 11 takes priority over prior-frame snapshot.
+        let s1 = cache.reserve_slot();
+        cache.publish(s1, snap(0x2000, 0xbb00, 11, true));
+        assert_eq!(cache.select(0x2000, 11, true).map(|s| s.va), Some(0xbb00));
+        // Graphics on frame 11 still uses retired frame-10 snapshot, avoiding intra-frame cross-queue hazard with async frame-11.
+        assert_eq!(cache.select(0x2000, 11, false).map(|s| s.va), Some(0xaa00));
+
+        // Freshness window: 1..=4 frames old is accepted; >=5 frames old is rejected as stale.
+        assert_eq!(cache.select(0x2000, 15, false).map(|s| s.va), Some(0xbb00));
+        assert!(cache.select(0x2000, 16, false).is_none(), "snapshot >4 frames old must be rejected");
+
+        // Reserving a slot clears its entry immediately so in-progress writes are never selected.
+        let s2 = cache.reserve_slot();
+        let s3 = cache.reserve_slot();
+        cache.publish(s2, snap(0x2000, 0xcc00, 20, false));
+        cache.publish(s3, snap(0x2000, 0xdd00, 21, false));
+        assert_eq!(cache.reserve_slot(), s0);
+        assert_eq!(cache.select(0x2000, 21, false).map(|s| s.va), Some(0xdd00));
     }
 }

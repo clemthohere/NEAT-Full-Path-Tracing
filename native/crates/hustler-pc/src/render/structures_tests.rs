@@ -398,30 +398,33 @@ fn sun_small_props_merge_compacts_only_0x04_and_deduplicates() {
 
     // Sun near TLAS has an existing instance at x = 0.0 (z = 5.0) and an off-screen instance for TLAS headroom.
     let (sun_rec, sun_at) = s.masked_instances(INSTANCES, &[(0.0, 1, 0x40, 0, blas_a), (100.0, 99, 0x40, 0, blas_a)]);
-    // Probes near TLAS has a duplicate 0x04 at x = 0.0 (closer z = 3.0 to catch broken dedup), valid 0x04/0x06 props, and excluded masks/flags.
+    // Probes near TLAS has a duplicate 0x04 at x = 0.0 (closer z = 3.0 to catch broken dedup), valid 0x04/0x24/0x84 props, and excluded masks/flags.
     let (probes_rec, probes_at) = s.masked_instances(
         INSTANCES + 0x400,
         &[
-            (0.0, 11, 0x04, 0, blas_b),       // duplicate translation -> must be deduplicated
-            (2.0, 2, 0x04, 0, blas_a),        // new 0x04 small prop -> must be hit
-            (4.0, 3, 0x01, 0, blas_a),        // 0x01 hair shell -> excluded
-            (6.0, 4, 0x08, 0, blas_a),        // 0x08 blocker -> excluded
-            (8.0, 5, 0x10, 0, blas_a),        // 0x10 water -> excluded
-            (10.0, 6, 0x40, 0, blas_a),       // 0x40 solid tree proxy -> excluded
-            (10.0, 9, 0x05, 0, blas_b),       // 0x04 | 0x01 mixed mask -> excluded
-            (12.0, 7, 0x04, 1 << 14, blas_a), // 0x04 lamp-owned -> excluded
-            (12.0, 10, 0x04, 0, 0),           // 0x04 null BLAS -> excluded
-            (14.0, 8, 0x06, 0, blas_b),       // new 0x06 small prop -> must be hit
+            (0.0, 11, 0x04, 0, blas_b),       // x=0: duplicate translation -> must be deduplicated
+            (2.0, 2, 0x04, 0, blas_a),        // x=2: new 0x04 small prop -> must be hit
+            (4.0, 3, 0x01, 0, blas_a),        // x=4: 0x01 hair shell -> excluded
+            (4.0, 12, 0x05, 0, blas_b),       // x=4: 0x04 | 0x01 hair mixed -> excluded
+            (6.0, 4, 0x08, 0, blas_a),        // x=6: 0x08 blocker -> excluded
+            (6.0, 13, 0x44, 0, blas_b),       // x=6: 0x04 | 0x40 tree-proxy mixed -> excluded
+            (8.0, 5, 0x10, 0, blas_a),        // x=8: 0x10 water -> excluded
+            (10.0, 6, 0x40, 0, blas_a),       // x=10: 0x40 solid tree proxy -> excluded
+            (10.0, 9, 0x24, 0, blas_b),       // x=10: new 0x24 small prop -> must be hit
+            (12.0, 7, 0x04, 1 << 14, blas_a), // x=12: 0x04 lamp-owned -> excluded
+            (12.0, 10, 0x04, 0, 0),           // x=12: 0x04 null BLAS -> excluded
+            (14.0, 8, 0x84, 0, blas_b),       // x=14: new 0x84 small prop -> must be hit
         ],
     );
 
+    let _scene_guard = paths::TEST_SCENES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let prev_scenes = *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner);
     let prev_sun = paths::OF_SUN.load(Relaxed);
     let _reset = ResetScenes(prev_scenes, prev_sun);
     *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, probes_at];
     paths::OF_SUN.store(sun_at, Relaxed);
 
-    // Build both TLASes in one batch as the engine does.
+    // Build both TLASes in one batch as the engine does when batched together.
     // SAFETY: records of the test's.
     unsafe { s.d.rec.build(&[probes_rec, sun_rec], &[probes_at, sun_at], &[]) };
 
@@ -435,11 +438,11 @@ fn sun_small_props_merge_compacts_only_0x04_and_deduplicates() {
             MISS,
             MISS,
             MISS,
-            MISS,
+            hit(90000, 3.0, 1),
             MISS,
             hit(80000, 3.0, 1),
         ],
-        "sun TLAS must compact only non-duplicate 0x04/0x06 small props"
+        "sun TLAS must compact only non-duplicate 0x04/0x06/0x24/0x84/0xA4 small props"
     );
 
     // Source probes TLAS must remain completely untouched.
@@ -449,6 +452,76 @@ fn sun_small_props_merge_compacts_only_0x04_and_deduplicates() {
     assert_eq!(probes_got[2], hit(30000, 5.0, 1));
     assert_eq!(probes_got[5], hit(90000, 3.0, 1));
     println!("sun_small_props WARP verified: {} sun hits, {} probes hits", got.iter().filter(|&&h| h != MISS).count(), probes_got.iter().filter(|&&h| h != MISS).count());
+
+    s.d.rec.segment();
+    s.d.quiet();
+}
+
+/// When `SCENES[1]` and `OF_SUN` are built in SEPARATE `Recorder::build` calls (same frame or across frames),
+/// `SCENES[1]`'s GPU snapshot ring feeds `OF_SUN`'s `0x04` small-prop merge cleanly with zero D3D12 errors.
+#[test]
+fn sun_small_props_cross_batch_snapshot_merges_0x04() {
+    use std::sync::PoisonError;
+    use super::super::super::paths;
+
+    struct ResetScenes([u64; 2], u64);
+    impl Drop for ResetScenes {
+        fn drop(&mut self) {
+            *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner) = self.0;
+            paths::OF_SUN.store(self.1, Relaxed);
+        }
+    }
+
+    let Some(mut s) = Scene::new("sun-small-props-cross-batch", RAYS) else { return };
+    let floats = |c: &[[f32; 3]]| c.iter().flatten().map(|f| f.to_bits()).collect::<Vec<_>>();
+    s.d.write(HIGH + 0x100, &floats(&corners(0.0, 5.0)));
+    s.d.write(HIGH + 0x200, &floats(&corners(0.0, 3.0)));
+    let geo_a = s.geometry([0, 6], [0, 3], 0, 0, HIGH + 0x100, 12);
+    let geo_b = s.geometry([0, 6], [0, 3], 0, 0, HIGH + 0x200, 12);
+    let (rec_a, blas_a) = s.record(4, &[geo_a], 0);
+    let (rec_b, blas_b) = s.record(4, &[geo_b], 0);
+    // SAFETY: records of the test's.
+    unsafe { s.d.rec.build(&[rec_a, rec_b], &[blas_a, blas_b], &[]) };
+
+    let (sun_rec, sun_at) = s.masked_instances(INSTANCES, &[(0.0, 1, 0x40, 0, blas_a), (100.0, 99, 0x40, 0, blas_a)]);
+    let (probes_rec, probes_at) = s.masked_instances(
+        INSTANCES + 0x400,
+        &[
+            (0.0, 11, 0x04, 0, blas_b),       // duplicate -> deduplicated
+            (2.0, 2, 0x04, 0, blas_a),        // x=2: 0x04 -> kept
+            (4.0, 3, 0x01, 0, blas_a),        // x=4: 0x01 hair -> excluded
+            (6.0, 4, 0x08, 0, blas_a),        // x=6: 0x08 blocker -> excluded
+            (8.0, 5, 0x10, 0, blas_a),        // x=8: 0x10 water -> excluded
+            (10.0, 6, 0x44, 0, blas_a),       // x=10: 0x44 tree proxy -> excluded
+            (12.0, 7, 0x04, 1 << 14, blas_a), // x=12: lamp-owned -> excluded
+            (14.0, 8, 0xA4, 0, blas_b),       // x=14: 0xA4 small prop -> kept
+        ],
+    );
+
+    let _scene_guard = paths::TEST_SCENES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let prev_scenes = *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner);
+    let prev_sun = paths::OF_SUN.load(Relaxed);
+    let _reset = ResetScenes(prev_scenes, prev_sun);
+    *paths::SCENES.lock().unwrap_or_else(PoisonError::into_inner) = [0x1000, probes_at];
+    paths::OF_SUN.store(sun_at, Relaxed);
+
+    let want = [hit(10000, 5.0, 1), hit(20000, 5.0, 1), MISS, MISS, MISS, MISS, MISS, hit(80000, 3.0, 1)];
+
+    // 1. Separate batches within the same frame (same queue, 0-frame lag).
+    // SAFETY: records of the test's.
+    unsafe {
+        s.d.rec.build(&[probes_rec], &[probes_at], &[]);
+        s.d.rec.build(&[sun_rec], &[sun_at], &[]);
+    }
+    s.show(sun_at);
+    assert_eq!(s.hits(), want, "same-frame cross-batch snapshot must merge 0x04/0xA4 small props into OF_SUN");
+
+    // 2. Prior-frame snapshot fallback (next frame, OF_SUN built before SCENES[1] is rebuilt).
+    s.d.r.rays.frame();
+    // SAFETY: records of the test's.
+    unsafe { s.d.rec.build(&[sun_rec], &[sun_at], &[]) };
+    s.show(sun_at);
+    assert_eq!(s.hits(), want, "prior-frame snapshot fallback must keep 0x04/0xA4 small props in OF_SUN");
 
     s.d.rec.segment();
     s.d.quiet();
