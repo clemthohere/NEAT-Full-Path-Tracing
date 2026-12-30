@@ -53,7 +53,7 @@ pub(super) fn ends(draws: u64) {
 }
 
 /// How many the window has shown.
-pub(super) fn so_far() -> u64 {
+pub(crate) fn so_far() -> u64 {
     SHOWN.all.load(Relaxed)
 }
 

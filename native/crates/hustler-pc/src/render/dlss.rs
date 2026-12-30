@@ -859,6 +859,7 @@ pub(crate) extern "system" fn create_context(context: *mut *mut c_void, desc: *c
         once_unknown("create", header_type(desc));
         return FFX_UNKNOWN_DESCTYPE;
     }
+    sweep_on_reset();
     let ctx = Context {
         flags: read(desc, 0x10),
         max_render: [read(desc, 0x14), read(desc, 0x18)],
@@ -895,6 +896,7 @@ pub(crate) extern "system" fn destroy_context(context: *mut *mut c_void, _alloc:
     // SAFETY: the title's slot.
     unsafe { context.write(std::ptr::null_mut()) };
     tracing::debug!("DLSS: the title destroyed its FidelityFX context");
+    sweep_on_reset();
     FFX_OK
 }
 
@@ -1253,6 +1255,8 @@ struct Feature {
     evaluated: bool,
     /// The frame a list last had it in ([`FRAMES`]).
     used: u64,
+    /// When a list last had it, for early retirement on upscaler reset ([`sweep_on_reset`]).
+    used_at: Instant,
     /// A Ray Reconstruction feature's camera matrices, kept at a stable
     /// address (boxed, updated in place): the evaluation hands NGX their
     /// pointers ([`evaluate_rr`]). Unused by Super Resolution.
@@ -1280,6 +1284,61 @@ fn let_go(made: &mut Vec<Feature>, now: u64, on: bool, rr: bool) -> Vec<Feature>
     made.extract_if(.., |f| now >= f.used + LEFT && (!on || (f.rr && !rr) || Some(size(f)) != last)).collect()
 }
 
+/// Extracts features whose GPU work has completed (`through`).
+fn extract_ready(made: &mut Vec<Feature>, through: impl Fn(Instant) -> bool) -> Vec<Feature> {
+    made.extract_if(.., |f| through(f.used_at)).collect()
+}
+
+/// Releases retired NGX features under NGX's lock.
+fn release_features(ngx: &ngx::Ngx, left: Vec<Feature>, reason: &str) {
+    if left.is_empty() {
+        return;
+    }
+    let _held = ngx::lock();
+    for f in left {
+        // SAFETY: a handle and a map of the core's, under its lock. Nobody finds them any more, and the card is through with every list that had them.
+        let result = unsafe {
+            let result = (ngx.release)(f.handle as *mut c_void);
+            (ngx.destroy)(f.params as *mut ngx::Params);
+            result
+        };
+        let ([width, height], [out_width, out_height]) = (f.wanted_render, f.upscale);
+        if ngx::succeeded(result) {
+            tracing::info!(ray_reconstruction = f.rr, "DLSS: the feature for {width}x{height} to {out_width}x{out_height} went ({reason})");
+        } else {
+            tracing::warn!("DLSS: the feature for {width}x{height} to {out_width}x{out_height} could not be released ({})", ngx::result_text(result));
+        }
+    }
+}
+
+/// The engine rebuilds targets and starts the next feature in the same frame on mode/resolution switches.
+/// Retire completed NGX handles at teardown and again before creation so old VRAM is freed before the
+/// replacement allocates (adapted from Tequila v1.0.0, GPL-3.0-or-later; `LARP_PC_DLSS_RESET_RETIRE=0` disables).
+/// Leave busy features to the normal frame-end sweep.
+fn sweep_on_reset() {
+    let Some(card) = super::card::get() else { return };
+    sweep_on_reset_with(&card.device, super::hooks::list_through);
+}
+
+fn sweep_on_reset_with(device: &ID3D12Device, through: impl Fn(Instant) -> bool) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| super::card::unless_off(std::env::var("LARP_PC_DLSS_RESET_RETIRE").ok().as_deref())) {
+        return;
+    }
+    let Some(ngx) = ngx::loaded() else { return };
+    let Ok(mut made) = FEATURES.try_lock() else { return };
+    if made.is_empty() {
+        return;
+    }
+    let left = extract_ready(&mut made, |when| {
+        // Device removal can signal all fences without completing GPU work.
+        // SAFETY: a plain query of the live device.
+        through(when) && unsafe { device.GetDeviceRemovedReason() }.is_ok()
+    });
+    drop(made);
+    release_features(ngx, left, "retired before upscaler reset");
+}
+
 /// Another frame that counts is over: the renderer's, where everything goes that lists used.
 pub(super) fn frame() {
     let now = FRAMES.fetch_add(1, Relaxed) + 1;
@@ -1291,21 +1350,7 @@ pub(super) fn frame() {
     let left = let_go(&mut made, now, active(), rr_wanted() && !rr_broken());
     drop(made);
     let Some(ngx) = ngx::loaded().filter(|_| !left.is_empty()) else { return };
-    let _held = ngx::lock();
-    for f in left {
-        // SAFETY: a handle and a map of the core's, under its lock. Nobody finds them any more, and the card is through with every list that had them.
-        let result = unsafe {
-            let result = (ngx.release)(f.handle as *mut c_void);
-            (ngx.destroy)(f.params as *mut ngx::Params);
-            result
-        };
-        let ([width, height], [out_width, out_height]) = (f.wanted_render, f.upscale);
-        if ngx::succeeded(result) {
-            tracing::info!(ray_reconstruction = f.rr, "DLSS: the feature for {width}x{height} to {out_width}x{out_height} went, nobody uses it any more");
-        } else {
-            tracing::warn!("DLSS: the feature for {width}x{height} to {out_width}x{out_height} could not be released ({})", ngx::result_text(result));
-        }
-    }
+    release_features(ngx, left, "nobody uses it any more");
 }
 
 /// The create flags for one dispatch, from what its context was made with.
@@ -1624,18 +1669,18 @@ fn rr_turns(input: &Inputs, guides: &Guides, stuff: &RrStuff, changes: &[Turn]) 
         }
     };
     for tex in &guides.targets {
-        srv_turn_once(tex.viewed(false, 0).as_raw(), &mut rr_turns);
+        srv_turn_once(tex.resource.as_raw(), &mut rr_turns);
     }
     if let Some(extras) = &input.extras {
         for tex in extras.textures() {
-            srv_turn_once(tex.viewed(false, 0).as_raw(), &mut rr_turns);
+            srv_turn_once(tex.resource.as_raw(), &mut rr_turns);
         }
     }
     if let Some(reactive) = &input.reactive {
-        srv_turn_once(reactive.viewed(false, 0).as_raw(), &mut rr_turns);
+        srv_turn_once(reactive.resource.as_raw(), &mut rr_turns);
     }
     if let Some(transparency) = &input.transparency {
-        srv_turn_once(transparency.viewed(false, 0).as_raw(), &mut rr_turns);
+        srv_turn_once(transparency.resource.as_raw(), &mut rr_turns);
     }
     for resource in [
         stuff.decoded.albedo.as_raw(),
@@ -1829,18 +1874,18 @@ fn rr_dispatches(
     let guide_input = |i: usize| {
         let tex = &guides.targets[i];
         super::rrdecode::Input {
-            resource: tex.viewed(false, 0),
+            resource: &tex.resource,
             format: super::rrdecode::view_format(tex.format, i == 0 && guides.albedo_srgb, &tex.casts),
         }
     };
     let depth = match (&input.depth_tex, input.depth_format) {
-        (Some(tex), format) if format != 0 => Some((tex.viewed(false, 0), format)),
+        (Some(tex), format) if format != 0 => Some((&tex.resource, format)),
         _ => None,
     };
     let camera = input.camera.as_ref().expect("checked by rr_ready");
     // (What a fresh frame left of its reflections, as the decode views it; nothing where there is none.)
     fn read_input<'a>(r: &'a super::rrhit::Read) -> super::rrdecode::Input<'a> {
-        super::rrdecode::Input { resource: r.tex.viewed(false, 0), format: r.format }
+        super::rrdecode::Input { resource: &r.tex.resource, format: r.format }
     }
     let mut extra = match &input.extras {
         Some(found) => super::rrdecode::Extra {
@@ -1870,7 +1915,7 @@ fn rr_dispatches(
     let colour_format = colour_tex.view(None, false).map(|(words, _)| words[0]).filter(|&f| f != 0).unwrap_or(colour_tex.format);
     let colour = match &input.dry {
         Some([dry, _]) => super::rrdecode::Input { resource: dry, format: DXGI_FORMAT_R16G16B16A16_FLOAT.0 as u32 },
-        None => super::rrdecode::Input { resource: colour_tex.viewed(false, 0), format: colour_format },
+        None => super::rrdecode::Input { resource: &colour_tex.resource, format: colour_format },
     };
     // (The specular motion vectors, where this frame's motion is at the drawn size and there is a
     // frame before this one: [`super::rrhit::spec_mv_words`] keeps this dispatch's camera either way.)
@@ -1907,9 +1952,9 @@ fn rr_dispatches(
     })?;
     let mask_bound = match &stuff.mask {
         Some(mask) => {
-            let reactive = input.reactive.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
+            let reactive = input.reactive.as_ref().map(|t| super::rrmask::Input { resource: &t.resource, format: t.format });
             let transparency =
-                input.transparency.as_ref().map(|t| super::rrmask::Input { resource: t.viewed(false, 0), format: t.format });
+                input.transparency.as_ref().map(|t| super::rrmask::Input { resource: &t.resource, format: t.format });
             // (Bright pixels are noise as others are, whether the light is path traced or the reflections are rays: not past the denoiser for that. Where a scene
             // asks for it: the colour as the decode left it, without the single ones it took out.)
             // And where drops of rain were taken out of the picture nothing is to be shown as it is.
@@ -1966,6 +2011,7 @@ fn feature_at(
         .position(|f| f.rr == rr && f.wanted_render == wanted_render && f.upscale == upscale && f.flags == flags && f.quality == quality)
     {
         made[at].used = FRAMES.load(Relaxed);
+        made[at].used_at = Instant::now();
         return Ok(at);
     }
     let (handle, params) = create(
@@ -1989,6 +2035,7 @@ fn feature_at(
         params,
         evaluated: false,
         used: FRAMES.load(Relaxed),
+        used_at: Instant::now(),
         camera: Box::new([[[0.0; 4]; 4]; 2]),
     });
     Ok(made.len() - 1)
@@ -2346,6 +2393,7 @@ mod tests {
 
     #[test]
     fn what_a_change_of_mode_leaves_behind_goes_after_a_while() {
+        let now = Instant::now();
         let of = |side: u32, rr, used| Feature {
             wanted_render: [side; 2],
             upscale: [2160; 2],
@@ -2356,6 +2404,7 @@ mod tests {
             params: 0,
             evaluated: true,
             used,
+            used_at: now,
             camera: Box::default(),
         };
         let gone = |now, on, rr| {
@@ -2370,6 +2419,30 @@ mod tests {
         assert_eq!(gone(90_000, true, true), [100]);
         // Without Ray Reconstruction its features go, without DLSS all of them.
         assert_eq!((gone(90_000, true, false), gone(90_000, false, false)), (vec![100, 700], vec![100, 160, 700]));
+    }
+
+    #[test]
+    fn reset_retires_completed_sr_and_rr_features_and_leaves_busy_ones() {
+        let base = Instant::now();
+        let done_at = base;
+        let busy_at = base + Duration::from_secs(1);
+        let mk = |handle, rr, used_at| Feature {
+            wanted_render: [1920, 1080],
+            upscale: [3840, 2160],
+            flags: 0,
+            quality: 0,
+            rr,
+            handle,
+            params: 0,
+            evaluated: true,
+            used: 1,
+            used_at,
+            camera: Box::default(),
+        };
+        let mut made = vec![mk(1, false, done_at), mk(2, true, done_at), mk(3, true, busy_at)];
+        let retired: Vec<_> = extract_ready(&mut made, |at| at <= done_at).into_iter().map(|f| f.handle).collect();
+        assert_eq!(retired, [1, 2]);
+        assert_eq!(made.iter().map(|f| f.handle).collect::<Vec<_>>(), [3]);
     }
 
     #[test]

@@ -316,6 +316,7 @@ impl State {
 
 /// A frame of the world's was shown, so long after the one before it.
 pub(crate) fn frame(took: Duration) {
+    super::view_guard::flipped();
     if let Some(state) = STATE.get() {
         state.frame(took);
     }

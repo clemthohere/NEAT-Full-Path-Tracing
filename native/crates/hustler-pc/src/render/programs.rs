@@ -20,6 +20,88 @@ use super::tape::List;
 /// After so many turns (seconds) what was drawn with in them is written down ([`Drawn::lately`]). What a session draws with after the last time is not
 /// made ahead in the next one: where the player stopped, a frame then waited a fifth of a second for some fifty pipelines from disk.
 const LATELY: u32 = 30;
+/// Default shared per-frame wait budget (ms) for in-world graphics pipelines (`LARP_PIPELINE_WAIT_MS`,
+/// from Tequila / Darner by TrustNo1, GPL-3.0-or-later).
+pub(super) const DEFAULT_PIPELINE_WAIT_MS: u64 = 8;
+
+/// Parses `LARP_PIPELINE_WAIT_MS`: unset/empty defaults to [`DEFAULT_PIPELINE_WAIT_MS`],
+/// `0`/`off`/`false`/`no` disables the budget (blocking up to the full wait as before).
+pub(super) fn pipeline_wait_budget_of(raw: Option<&str>) -> Option<Duration> {
+    let ms = match raw.map(|s| s.trim().to_ascii_lowercase()) {
+        None => DEFAULT_PIPELINE_WAIT_MS,
+        Some(ref s) if s.is_empty() => DEFAULT_PIPELINE_WAIT_MS,
+        Some(ref s) if matches!(s.as_str(), "0" | "off" | "false" | "no") => 0,
+        Some(ref s) => s.parse::<u64>().unwrap_or(DEFAULT_PIPELINE_WAIT_MS),
+    };
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
+/// `LARP_PIPELINE_WAIT_MS`: per-frame wait budget in milliseconds for in-world graphics pipelines (default `8`; `0` = block as before).
+/// When a mid-game graphics pipeline compile exceeds this budget, its draw is deferred until a later frame instead of stalling the frame.
+pub(super) fn pipeline_wait_budget() -> Option<Duration> {
+    pipeline_wait_budget_of(std::env::var("LARP_PIPELINE_WAIT_MS").ok().as_deref())
+}
+
+struct FrameBudget {
+    frame: u64,
+    spent: Duration,
+}
+
+impl Default for FrameBudget {
+    fn default() -> Self {
+        Self { frame: u64::MAX, spent: Duration::ZERO }
+    }
+}
+
+/// Shared per-frame wait budget across all recording threads (modeled on Darner's `run_with_frame_budget`, GPL-3.0-or-later).
+/// Fast wakes refund unused time so other draws in the same frame share the remaining budget.
+struct WaitBudget {
+    limit: Option<Duration>,
+    state: Mutex<FrameBudget>,
+}
+
+impl WaitBudget {
+    fn new(limit: Option<Duration>) -> Self {
+        Self { limit, state: Mutex::new(FrameBudget::default()) }
+    }
+
+    fn limit(&self) -> Option<Duration> {
+        self.limit
+    }
+
+    fn take<R>(&self, frame: u64, wait_fn: impl FnOnce(Duration) -> R) -> Option<R> {
+        let limit = self.limit?;
+        let left = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.frame != frame {
+                state.frame = frame;
+                state.spent = Duration::ZERO;
+            }
+            let left = limit.saturating_sub(state.spent);
+            state.spent = state.spent.saturating_add(left);
+            left
+        };
+        if left.is_zero() {
+            return None;
+        }
+        let began = Instant::now();
+        let out = wait_fn(left);
+        let refund = left.saturating_sub(began.elapsed().min(left));
+        if !refund.is_zero() {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if state.frame == frame {
+                state.spent = state.spent.saturating_sub(refund);
+            }
+        }
+        Some(out)
+    }
+}
+
+/// Only in-world graphics pipelines use the bounded wait budget. Compute pipelines and
+/// pre-world startup draws wait in full so one-time initialization is never dropped.
+fn should_budget_wait(is_compute: bool, world_drawn: bool, has_budget: bool) -> bool {
+    !is_compute && world_drawn && has_budget
+}
 
 /// `LARP_PC_RENDER_GO_ON=0`: who records a draw waits for its pipeline there and then, and comes to the next one that is missing only after that.
 fn goes_on() -> bool {
@@ -69,6 +151,8 @@ pub(crate) struct Programs {
     by_object: RwLock<Map<usize, Known>>,
     /// Draws wait this long for a pipeline that is not made yet; then they are left out.
     wait: Duration,
+    /// Shared per-frame wait budget for in-world graphics pipelines (`LARP_PIPELINE_WAIT_MS`).
+    wait_budget: WaitBudget,
     /// Lists go on without one that is not made yet, where they can ([`Self::ready`]).
     goes_on: bool,
     /// The list of what is drawn with, for the next start.
@@ -85,6 +169,8 @@ pub(crate) struct Counts {
     unknown: AtomicU64,
     /// Draws and dispatches left out because their pipeline was not there yet, and because there never will be one.
     pub(crate) late: AtomicU64,
+    /// In-world graphics draws deferred because the frame's pipeline wait budget expired.
+    pub(crate) deferred: AtomicU64,
     pub(crate) without: AtomicU64,
     /// Draws without their quad mask, because the pipeline for that was not there yet.
     whole: AtomicU64,
@@ -126,7 +212,25 @@ impl Program {
 
 impl Programs {
     pub(crate) fn new(pipelines: Pipelines, describe: Describe, wait: Duration) -> Programs {
-        Programs { raw: Raw::of(&pipelines), pipelines, describe, by_object: RwLock::default(), wait, goes_on: goes_on(), drawn: None, beside: OnceLock::new(), counts: Counts::default(), failed: Mutex::default() }
+        Programs {
+            raw: Raw::of(&pipelines),
+            pipelines,
+            describe,
+            by_object: RwLock::default(),
+            wait,
+            wait_budget: WaitBudget::new(None),
+            goes_on: goes_on(),
+            drawn: None,
+            beside: OnceLock::new(),
+            counts: Counts::default(),
+            failed: Mutex::default(),
+        }
+    }
+
+    /// Sets the shared per-frame wait budget for in-world graphics pipelines (`None` blocks up to `wait` as before).
+    pub(crate) fn with_wait_budget(mut self, limit: Option<Duration>) -> Programs {
+        self.wait_budget = WaitBudget::new(limit);
+        self
     }
 
     /// Writes down from now on what is drawn with.
@@ -213,6 +317,10 @@ impl Programs {
     /// `goes_on`: whether the list can go on without it, if it is not there. Then it is asked for, what comes behind it is asked for as soon as the
     /// recorder comes to that, and its state may be missing in what is returned: [`Self::set`] sees to it.
     pub(crate) fn ready<'a>(&self, p: &'a Program, quad: bool, goes_on: impl FnOnce() -> bool) -> Option<&'a Arc<Made>> {
+        self.ready_at(p, quad, goes_on, super::frames::now(), super::frames::world_drawn())
+    }
+
+    fn ready_at<'a>(&self, p: &'a Program, quad: bool, goes_on: impl FnOnce() -> bool, frame: u64, world_drawn: bool) -> Option<&'a Arc<Made>> {
         let with_mask = || {
             self.note(&p.of, true, &p.words);
             self.pipelines.get(&p.of, true)
@@ -238,19 +346,39 @@ impl Programs {
         if let Some(beside) = self.beside.get() {
             self.counts.beside.fetch_add(beside.ask(made, &self.pipelines), Relaxed);
         }
-        if !self.wait.is_zero() && self.goes_on && goes_on() {
+        let protected = p.window_protected();
+        let budgeted = should_budget_wait(made.is_compute() || protected, world_drawn, self.wait_budget.limit().is_some());
+        if !budgeted && !self.wait.is_zero() && self.goes_on && goes_on() {
             return Some(made);
         }
-        let there = if p.window_protected() {
+        let there = if protected {
             // Waited for outright (its maker always finishes, failed or not).
             made.wait_until_over();
             made.state().is_some()
+        } else if self.wait.is_zero() {
+            false
+        } else if budgeted {
+            self.wait_budget.take(frame, |left| made.wait(left.min(self.wait)).is_some()).unwrap_or(false)
         } else {
-            !self.wait.is_zero() && made.wait(self.wait).is_some()
+            made.wait(self.wait).is_some()
         };
         self.counts.waited_us.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         slow::spent(On::Programs, began.elapsed());
         if !there {
+            if let Some(why) = made.failed() {
+                self.say(why);
+            } else if budgeted {
+                let n = self.counts.deferred.fetch_add(1, Relaxed);
+                if n < 16 {
+                    tracing::info!(
+                        frame,
+                        deferred = n + 1,
+                        budget_ms = self.wait_budget.limit().map_or(0, |d| d.as_millis() as u64),
+                        programs = %p.names(),
+                        "PC renderer: deferred graphics draw while pipeline compiles on worker"
+                    );
+                }
+            }
             self.counts.late.fetch_add(1, Relaxed);
         }
         there.then_some(made)
@@ -315,8 +443,8 @@ impl Programs {
             "pipelines: {} objects of the engine's ({} not understood), {} made in {:.0} ms of threads (longest {:.0} ms), {} of them from disk in {:.0} ms, {} gone again ({} \
              may stay), {} waiting, {} failed; \
              {} by helpers while the picture stood still (up to {} at a time, and {} times without memory for another, with {} MiB free the last time); \
-             {} draws left out until theirs is there, {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
-             and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}",
+             {} draws left out until theirs is there ({} deferred by wait budget), {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
+             and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}; {}",
             n(&c.objects),
             n(&c.unknown),
             s.made,
@@ -333,6 +461,7 @@ impl Programs {
             s.no_room,
             s.free_then,
             n(&c.late),
+            n(&c.deferred),
             n(&c.without),
             n(&c.whole),
             n(&c.waited_us) / 1000,
@@ -342,6 +471,7 @@ impl Programs {
             s.signatures,
             self.pipelines.kept(),
             self.drawn.as_ref().map_or(0, Drawn::len),
+            self.pipelines.shortage(),
             self.raw.line(),
             super::meshtrim::line(),
         )
@@ -350,7 +480,7 @@ impl Programs {
 
 #[cfg(test)]
 mod tests {
-    use super::window_protected;
+    use super::*;
 
     /// The night-window programs (larp-more-better #437) and no neighbours.
     #[test]
@@ -362,5 +492,84 @@ mod tests {
         assert!(!window_protected(None, Some(0xee41_ebc3_eb3f_bbdd)));
         assert!(!window_protected(Some(0xa1f6_cdf8_8749_60a8), None));
         assert!(!window_protected(None, None));
+    }
+
+    #[test]
+    fn pipeline_wait_budget_parses_defaults_zero_and_numbers() {
+        let default = Some(Duration::from_millis(DEFAULT_PIPELINE_WAIT_MS));
+        assert_eq!(pipeline_wait_budget_of(None), default);
+        assert_eq!(pipeline_wait_budget_of(Some("")), default);
+        assert_eq!(pipeline_wait_budget_of(Some("   ")), default);
+        assert_eq!(pipeline_wait_budget_of(Some("invalid")), default);
+        for off in ["0", " 0 ", "off", "OFF", "false", "no"] {
+            assert_eq!(pipeline_wait_budget_of(Some(off)), None, "{off:?}");
+        }
+        assert_eq!(pipeline_wait_budget_of(Some("12")), Some(Duration::from_millis(12)));
+        assert_eq!(pipeline_wait_budget_of(Some(" 4 ")), Some(Duration::from_millis(4)));
+    }
+
+    #[test]
+    fn should_budget_wait_protects_compute_and_pre_world_draws() {
+        assert!(should_budget_wait(false, true, true));
+        assert!(!should_budget_wait(true, true, true), "compute pipelines must never be deferred");
+        assert!(!should_budget_wait(false, false, true), "pre-world startup draws must wait in full");
+        assert!(!should_budget_wait(false, true, false), "LARP_PIPELINE_WAIT_MS=0 disables the budget");
+    }
+
+    #[test]
+    fn wait_budget_shares_per_frame_refunds_unused_and_resets_next_frame() {
+        let budget = WaitBudget::new(Some(Duration::from_millis(20)));
+        let mut seen = Vec::new();
+        // Frame 0 (must not collide with initial sentinel u64::MAX).
+        let first = budget.take(0, |left| {
+            seen.push(left);
+            "fast"
+        });
+        assert_eq!(first, Some("fast"));
+        assert_eq!(seen[0], Duration::from_millis(20));
+        // Fast return refunded nearly all budget, so the next wait in the same frame still runs.
+        let second = budget.take(0, |left| {
+            seen.push(left);
+            std::thread::sleep(left);
+            "spent"
+        });
+        assert_eq!(second, Some("spent"));
+        assert!(seen[1] > Duration::from_millis(10));
+        // Budget is now exhausted for frame 0: returns None immediately.
+        assert_eq!(budget.take(0, |_| panic!("must not wait with exhausted budget")), None);
+        // Next frame resets the budget cleanly.
+        let next = budget.take(1, |left| left);
+        assert_eq!(next, Some(Duration::from_millis(20)));
+    }
+
+    #[test]
+    fn ready_at_defers_in_world_graphics_when_budget_is_spent() {
+        use super::super::bindings::tests::{Data, VERTEX};
+        use super::super::created::plain as state;
+        use super::super::pack::tests::pack;
+        use super::super::pipelines::tests::compiled;
+
+        let Some(gpu) = super::super::testgpu::Gpu::get() else { return };
+        let Some(code) = compiled("vs_6_0", "float4 main() : SV_Position { return float4(0,0,0,1); }") else { return };
+        let pack = pack("wait-budget-defer", &[(99, 1, 0, Data::of(VERTEX).written(), code)]);
+        // Zero worker threads: pipeline stays uncompiled.
+        let pipelines = Pipelines::new(&gpu.device, Arc::new(pack), 0).unwrap();
+        let of = Pipeline { compute: None, mesh: None, vertex: Some(99), pixel: None, graphics: Some(state()) };
+        let words: Arc<[u8]> = vec![0u8; 4].into();
+        let whole = pipelines.get(&of, false);
+        assert_eq!(whole.failed(), None);
+        let program = Program { of, words, whole: whole.clone(), quad: OnceLock::new(), samples: 1, sample_mask: 1 };
+        let programs = Programs::new(pipelines, Box::new(|_| None), Duration::from_secs(10)).with_wait_budget(Some(Duration::from_millis(5)));
+        let began = Instant::now();
+        // In-world graphics draw defers cleanly after ~5 ms instead of blocking for 10 s.
+        assert!(programs.ready_at(&program, false, || true, 10, true).is_none());
+        assert!(began.elapsed() < Duration::from_secs(2));
+        // Same frame hits exhausted budget immediately (0 ms).
+        let instant = Instant::now();
+        assert!(programs.ready_at(&program, false, || true, 10, true).is_none());
+        assert!(instant.elapsed() < Duration::from_millis(50));
+        assert_eq!(programs.counts.deferred.load(Relaxed), 2);
+        assert_eq!(programs.counts.late.load(Relaxed), 2);
+        let _ = whole;
     }
 }

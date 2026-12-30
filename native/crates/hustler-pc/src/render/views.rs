@@ -456,6 +456,8 @@ pub(crate) struct Views {
     shows: Box<[Mutex<HashMap<u32, Shown>>]>,
     /// Views of textures of ours nothing was done with so far, by the object: their slots show nothing.
     unborn: Mutex<Map<usize, Vec<Unborn>>>,
+    /// Views for shaders' writes of depth textures, by the object, whether their twins are allocated or not (`Views::twins_turned`).
+    beside: Mutex<Map<usize, Vec<Unborn>>>,
     /// Counts each slot's writes: what a thread brings for an older one is let go.
     turns: Box<[AtomicU32]>,
     /// Where the records of the materials rays hit are, as a view showed them last: the title's address, and above 48 bits how many (0: nowhere yet).
@@ -530,6 +532,7 @@ impl Views {
             described: Samplers::new(),
             shows: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             unborn: Mutex::default(),
+            beside: Mutex::default(),
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
             records: AtomicU64::new(0),
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
@@ -629,6 +632,28 @@ impl Views {
     #[inline]
     pub(crate) fn ring_slot(block: u64, n: u32) -> u32 {
         RING + block as u32 * BLOCK + n
+    }
+
+    /// A slot of ours that shows nothing (`unordered`: for shaders' writes).
+    fn nothing(&self, slot: u32, unordered: bool, dimension: u32) {
+        if !unordered {
+            return self.null(slot, dimension.clamp(1, 10));
+        }
+        self.says(slot, Kind::Nothing, 0, 0, 0, 0);
+        self.kind_of[slot as usize].store(dimension as u8, Relaxed);
+        let mut w = [0u32; 10];
+        (w[0], w[1]) = (28, dimension);
+        match dimension {
+            decode::BUFFER => (w[0], w[4], w[8]) = (39, 1, 1),
+            3 | 5 | 8 => w[4] = 1,
+            2 | 4 => {}
+            _ => w[1] = 4,
+        }
+        let desc = as_desc::<D3D12_UNORDERED_ACCESS_VIEW_DESC, 10>(&w);
+        for h in [&self.plain, &self.seen] {
+            // SAFETY: a view of nothing in our own heap.
+            unsafe { self.device.CreateUnorderedAccessView(None, None, Some(&desc), h.at(slot)) };
+        }
     }
 
     /// A slot of ours that shows nothing.
@@ -1219,7 +1244,7 @@ impl Views {
         let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
         let is = |r: &ID3D12Resource| r.as_raw() as usize == stands();
         !match shard.get(&slot) {
-            Some(Keep::Ours(t)) => is(&t.resource) || t.twins.iter().flatten().any(is),
+            Some(Keep::Ours(t)) => is(&t.resource) || t.twins().is_some_and(|t| t.all().any(is)),
             Some(Keep::File(t)) => is(t.resource()),
             None => false,
         }
@@ -1288,7 +1313,7 @@ impl Views {
                 None => false,
                 Some(Keep::Ours(t)) if Arc::strong_count(t) == 1 => {
                     self.counts.ended.fetch_add(1, Relaxed);
-                    self.counts.ended_bytes.fetch_add(t.bytes, Relaxed);
+                    self.counts.ended_bytes.fetch_add(t.bytes(), Relaxed);
                     true
                 }
                 Some(_) => true,
@@ -1472,6 +1497,22 @@ impl Views {
     /// Something is done with the texture of an object for the first time: the slots that were to show it do from now on.
     pub(crate) fn born(&self, object: usize) {
         let Some(all) = self.unborn().remove(&object) else { return };
+        self.anew(object, all);
+    }
+
+    /// What shaders write in place of a depth texture came or went: the slots that are to show it do now, or show nothing until it comes again.
+    pub(crate) fn twins_turned(&self, object: usize) {
+        // (Each writes itself into the book again: [`Self::own_beside`].)
+        let Some(mut all) = self.beside().remove(&object) else { return };
+        // (One of another texture that had the address before is none of this one's: asked for by its shape, it would send this one away.)
+        let tex = self.textures.get(object);
+        all.retain(|v| tex.as_ref().is_some_and(|t| t.fits(&Shape::of(&v.shape))));
+        self.anew(object, all);
+        // Copies of them from before show what they did then.
+        self.went.fetch_add(1, Release);
+    }
+
+    fn anew(&self, object: usize, all: Vec<Unborn>) {
         for v in all {
             {
                 let _making = self.places.making(v.slot);
@@ -1486,6 +1527,10 @@ impl Views {
 
     fn unborn(&self) -> MutexGuard<'_, Map<usize, Vec<Unborn>>> {
         self.unborn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn beside(&self) -> MutexGuard<'_, Map<usize, Vec<Unborn>>> {
+        self.beside.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The engine wrote a view for one draw at `record`: into `slot` of the ring. `false`: the slot shows nothing.
@@ -1704,11 +1749,15 @@ impl Views {
                 return nothing();
             }
         }
+        let asked = words;
         match tex.as_ref().and_then(|t| t.view(words, unordered)) {
             Some((words, part)) => {
                 let tex = tex.expect("it has a view");
+                if unordered && tex.has_beside() {
+                    return self.own_beside(slot, object, shape, asked, &tex, &words, part.plane);
+                }
                 self.turn(slot, Some(Keep::Ours(tex.clone())));
-                self.texture(slot, tex.viewed(unordered, part.plane), Some(&words), unordered);
+                self.texture(slot, &tex.resource, Some(&words), unordered);
                 if Self::of_ring(slot) {
                     self.texture_of[slot as usize].store(tex.id, Relaxed);
                 }
@@ -1722,6 +1771,33 @@ impl Views {
                 ));
                 self.null(slot, words.map_or(4, |w| w[1].clamp(2, 10)));
             }
+        }
+    }
+
+    /// A view for shaders' writes of a depth texture (`words`: as the card takes them, of plane `plane`): it shows what they write in its place, if that
+    /// is there. A draw's own view says that it is written now. One in a slot of the title's says nothing until a write barrier or ring view arrives.
+    #[allow(clippy::too_many_arguments)]
+    fn own_beside(&self, slot: u32, object: usize, shape: &[u32; 14], asked: Option<&[u32; 10]>, tex: &Arc<Tex>, words: &[u32; 10], plane: u32) {
+        if Self::of_ring(slot) {
+            self.textures.to_write(object, tex);
+        }
+        let turn = self.turn(slot, Some(Keep::Ours(tex.clone())));
+        if !Self::of_ring(slot) {
+            let mut all = self.beside();
+            let its = all.entry(object).or_default();
+            its.retain(|v| v.slot != slot && self.turns[v.slot as usize].load(Relaxed) == v.turn);
+            its.push(Unborn { slot, turn, shape: *shape, words: asked.copied(), unordered: true });
+        }
+        // (In this order: whoever makes them or takes them away does that first and looks into the book then. They are held until the view is written.)
+        let twins = tex.twins();
+        match twins.as_ref().and_then(|t| t.plane(plane)) {
+            Some(twin) => {
+                self.texture(slot, twin, Some(words), true);
+                if Self::of_ring(slot) {
+                    self.texture_of[slot as usize].store(tex.id, Relaxed);
+                }
+            }
+            None => self.nothing(slot, true, words[1].clamp(2, 10)),
         }
     }
 
@@ -2077,6 +2153,7 @@ impl Hears for Views {
 
     fn gone(&self, object: usize, address: u64, _: bool) {
         self.unborn().remove(&object);
+        self.beside().remove(&object);
         self.textures.let_go(object, address);
         if files::is_handle(address) {
             self.files.object_gone(address);

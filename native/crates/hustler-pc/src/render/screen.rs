@@ -323,7 +323,7 @@ impl State {
         let captured = if super::skodar::ready() || intel_chain { super::dlss::take_captured() } else { None };
         let copies = match (&captured, skodar_count + if intel_chain { intel } else { 0 }) {
             (Some(cap), count) if count > 0 => {
-                super::skodar::next_set(&self.device, cap.depth.viewed(false, 0), cap.vectors.viewed(false, 0), size, format)
+                super::skodar::next_set(&self.device, &cap.depth.resource, &cap.vectors.resource, size, format)
             }
             _ => None,
         };
@@ -361,9 +361,9 @@ impl State {
             // the interface (the picture alone, no panels) drawn into the
             // HUD-less copy. Streamline reads them after the present.
             if let (Some(cap), Some(set)) = (&captured, &copies) {
-                super::skodar::record_copies_begin(&list, set, cap.depth.viewed(false, 0), cap.vectors.viewed(false, 0));
-                list.CopyResource(&set.depth, cap.depth.viewed(false, 0));
-                list.CopyResource(&set.vectors, cap.vectors.viewed(false, 0));
+                super::skodar::record_copies_begin(&list, set, &cap.depth.resource, &cap.vectors.resource);
+                list.CopyResource(&set.depth, &cap.depth.resource);
+                list.CopyResource(&set.vectors, &cap.vectors.resource);
                 let bare = Laid {
                     under: Part { texture: &picture.resource, format, bright },
                     over: None,
@@ -373,7 +373,7 @@ impl State {
                     Ok(()) => hudless_ok = true,
                     Err(why) => note(&mut self.whys, format!("Skodar's colour without the interface: {why}")),
                 }
-                super::skodar::record_copies_end(&list, set, cap.depth.viewed(false, 0), cap.vectors.viewed(false, 0));
+                super::skodar::record_copies_end(&list, set, &cap.depth.resource, &cap.vectors.resource);
             }
             // (Intel's: what it needs of this frame, on this list after the copies; without a frame's, this one is shown as it is.)
             if let Some(proxy) = &mut chain.intel {

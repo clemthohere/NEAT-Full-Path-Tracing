@@ -188,16 +188,74 @@ pub(crate) fn kept_with(memory: u64) -> usize {
     }
 }
 
-/// As many as stay on this one.
-pub(crate) fn kept_here() -> usize {
+/// This PC's total physical memory in bytes; 0: Windows does not say.
+pub(super) fn memory_here() -> u64 {
     // SAFETY: a plain question; the structure says how large it is.
-    let memory = unsafe {
+    unsafe {
         let mut all: MEMORYSTATUSEX = std::mem::zeroed();
         all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
         if GlobalMemoryStatusEx(&mut all) == 0 { 0 } else { all.ullTotalPhys }
-    };
-    kept_with(memory)
+    }
 }
+
+/// Bytes of the PC's physical memory that are free now. (0: Windows does not say.)
+pub(super) fn memory_free() -> u64 {
+    // SAFETY: a plain question; the structure says how large it is.
+    unsafe {
+        let mut all: MEMORYSTATUSEX = std::mem::zeroed();
+        all.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        if GlobalMemoryStatusEx(&mut all) == 0 { 0 } else { all.ullAvailPhys }
+    }
+}
+
+/// As many as stay on this one.
+pub(crate) fn kept_here() -> usize {
+    kept_with(memory_here())
+}
+
+/// With less than half of this free, idle pipelines on small-RAM PCs are trimmed back toward [`KEPT`]
+/// (from Tequila 3d4e930, GPL-3.0-or-later).
+pub(super) const ROOMY: u64 = 2 << 30;
+
+/// Tracks physical RAM shortages across [`Pipelines::turn`] calls.
+#[derive(Default)]
+struct Shortage {
+    low: bool,
+    times: u32,
+    least: Option<u64>,
+}
+
+impl Shortage {
+    fn look(&mut self, free: u64) -> bool {
+        if free != 0 {
+            self.least = Some(self.least.map_or(free, |least| least.min(free)));
+        }
+        let begins = !self.low && (1..ROOMY).contains(&free);
+        self.low = begins || (self.low && free < ROOMY + (512 << 20));
+        self.times += u32::from(begins);
+        begins
+    }
+}
+
+/// `LARP_KEEP_GRAPHICS_PIPELINES=1`: keep all warmed graphics pipelines resident (never evict them mid-session),
+/// trading RAM for fewer cutscene and travel re-compile stalls on high-RAM PCs (64 GB+ recommended; off by default).
+pub(super) fn keep_graphics_asked() -> bool {
+    std::env::var("LARP_KEEP_GRAPHICS_PIPELINES")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
+/// `LARP_PC_SHORTAGE=0`: allow low-RAM trim down to [`KEPT`] even on PCs with > 20 GiB RAM.
+fn all_stay_short() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| super::card::says("LARP_PC_SHORTAGE") && kept_with(memory_here()) > KEPT)
+}
+
+/// `LARP_PC_KEEP_COMPUTE=0`: compute pipelines go like any other while memory is short ([`Pipelines::compute_stays`]).
+/// Default on (Tequila 3d4e930, GPL-3.0-or-later).
+pub(super) fn compute_stays_asked() -> bool {
+    super::card::says("LARP_PC_KEEP_COMPUTE")
+}
+
 /// So many turns a state stays at least after a draw wanted it.
 pub(crate) const STAYS: u32 = 60;
 /// One there was no memory for is tried so often in all, with so many turns between.
@@ -210,6 +268,10 @@ impl Made {
     /// The pipeline state, once it is made. It stays for [`STAYS`] turns after a draw wanted it ([`Pipelines::want`]).
     pub fn state(&self) -> Option<&ID3D12PipelineState> {
         Some(&self.there()?.state)
+    }
+
+    pub(super) fn is_compute(&self) -> bool {
+        self.recipe.as_ref().is_some_and(|r| r.graphics.is_none())
     }
 
     fn there(&self) -> Option<&State> {
@@ -485,8 +547,13 @@ pub struct Stats {
 pub struct Pipelines {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
+    /// Warmed graphics pipelines stay resident and are never evicted mid-session ([`Self::keep_graphics`]).
+    keep_graphics: bool,
+    /// Compute pipelines stay while memory is short ([`Self::compute_stays`]).
+    compute_stays: bool,
     /// So many states stay ([`KEPT`]).
     most: usize,
+    shortage: Mutex<Shortage>,
 }
 
 struct Shared {
@@ -615,7 +682,14 @@ impl Pipelines {
             std::thread::Builder::new().name(format!("pipelines {n}")).spawn(move || shared.make_all()).map_err(|e| format!("a thread for pipelines: {e}"))
         };
         let threads = (0..threads).map(start).collect::<Result<_, _>>()?;
-        Ok(Self { shared, threads, most: KEPT })
+        Ok(Self {
+            shared,
+            threads,
+            keep_graphics: false,
+            compute_stays: false,
+            most: KEPT,
+            shortage: Mutex::default(),
+        })
     }
 
     /// From now on what counts as kept ([`Self::keep`]) has its other half with Windows, too; what `finished` does not know is made for that.
@@ -649,6 +723,18 @@ impl Pipelines {
     /// Keeps so many states instead of [`KEPT`].
     pub(crate) fn at_most(mut self, most: usize) -> Self {
         self.most = most;
+        self
+    }
+
+    /// Keep all warmed graphics pipelines resident (never evict them mid-session); compute pipelines still follow normal eviction.
+    pub(crate) fn keep_graphics(mut self, keep: bool) -> Self {
+        self.keep_graphics = keep;
+        self
+    }
+
+    /// Retain compute pipelines when physical RAM is short so compute dispatches do not stall on recompilation (Tequila 3d4e930, GPL-3.0-or-later).
+    pub(crate) fn compute_stays(mut self, stay: bool) -> Self {
+        self.compute_stays = stay;
         self
     }
 
@@ -805,12 +891,36 @@ impl Pipelines {
         made.want(self.shared.turn.load(Ordering::Relaxed))
     }
 
+    pub(super) fn shortage(&self) -> String {
+        let s = lock(&self.shortage);
+        format!("{} MiB of memory free, {} at the least, short {} times", memory_free() >> 20, s.least.unwrap_or(0) >> 20, s.times)
+    }
+
+    /// How many states may stay in this turn, `count` being there.
+    fn stay_now(&self, count: usize, free: u64, all_stay: bool) -> usize {
+        let mut s = lock(&self.shortage);
+        if s.look(free) && s.times <= 20 {
+            tracing::info!("PC renderer: memory gets short, {} MiB are free", free >> 20);
+        }
+        drop(s);
+        if !all_stay && count > KEPT.min(self.most) && (1..ROOMY / 2).contains(&free) { KEPT.min(self.most) } else { self.most }
+    }
+
     /// A turn is over (a second or so). When there are too many states, those nobody wanted for longest are taken away; and those taken away
     /// earlier are given back to the driver as soon as `through` says that the card is through with all lists begun before a time.
     ///
     /// # Safety
     /// Whoever wanted a state ([`Self::want`]) has it in a list, or is through with it, [`STAYS`] turns later.
     pub(crate) unsafe fn turn(&self, through: &dyn Fn(Instant) -> bool) -> u32 {
+        // SAFETY: the caller's.
+        unsafe { self.turn_with(through, memory_free(), all_stay_short()) }
+    }
+
+    /// [`Self::turn`] with so much memory free. `all_stay`: no state goes for that.
+    ///
+    /// # Safety
+    /// As for [`Self::turn`].
+    unsafe fn turn_with(&self, through: &dyn Fn(Instant) -> bool, free_now: u64, all_stay: bool) -> u32 {
         /// So many at a time: this goes on beside the game.
         const AT_A_TIME: usize = 256;
         let s = &*self.shared;
@@ -822,14 +932,23 @@ impl Pipelines {
         };
         drop(free);
         let count = lock(&s.there).len();
-        if count <= self.most || now <= STAYS {
+        let most = self.stay_now(count, free_now, all_stay);
+        // (Only while memory is short: with enough of it the limit is for all of them, as ever.)
+        let compute_stays = self.compute_stays && !all_stay && (1..ROOMY / 2).contains(&free_now);
+        let count = if compute_stays { lock(&s.there).iter().filter(|m| !m.is_compute()).count() } else { count };
+        if count <= most || now <= STAYS {
             return now;
         }
         // (Some more than need be, or every new one would bring the next look at all of them.)
-        let over = (count - self.most + self.most / 16).min(AT_A_TIME);
+        let over = (count - most + most / 16).min(AT_A_TIME);
         let until = now - STAYS;
         let mut there = std::mem::take(&mut *lock(&s.there));
-        let mut idle: Vec<(u32, usize)> = there.iter().enumerate().map(|(i, m)| (m.last.load(Ordering::Relaxed), i)).filter(|(last, _)| *last <= until).collect();
+        let mut idle: Vec<(u32, usize)> = there
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.last.load(Ordering::Relaxed), i))
+            .filter(|&(last, i)| last <= until && !(self.keep_graphics && !there[i].is_compute()) && !(compute_stays && there[i].is_compute()))
+            .collect();
         idle.sort_unstable();
         let (mut went, states): (Vec<usize>, Vec<_>) = idle.iter().take(over).filter_map(|&(_, i)| Some((i, there[i].take(until)?))).unzip();
         went.sort_unstable();
@@ -2146,6 +2265,60 @@ pub(crate) mod tests {
         assert!(made.wait(Duration::from_secs(20)).is_none() && began.elapsed() < Duration::from_secs(1));
         made.finish(Err("at last".into()));
         assert!(!made.is_stuck() && made.failed().is_some());
+    }
+
+    #[test]
+    fn keep_graphics_retains_warmed_graphics_and_still_evicts_compute() {
+        let Some(device) = device() else { return };
+        let depth_word = |stage| Data { words: vec![[1, 1, 0, 3]], ..Data::of(stage) }.written();
+        let (Some(vs), Some(cs)) = (compiled("vs_6_0", TRIANGLE), compiled("cs_6_0", "[numthreads(1,1,1)] void main() {}")) else { return };
+        let pack = Arc::new(pack(
+            "keep-graphics",
+            &[
+                (V_TRIANGLE, 1, 0, depth_word(VERTEX), vs),
+                (99, 3, 0, Data::of(super::super::bindings::tests::COMPUTE).written(), cs),
+            ],
+        ));
+        let pipelines = Pipelines::new(&device, pack, 1).unwrap().at_most(0).keep_graphics(true);
+        let gfx = [0, 1].map(|sample_mask| pipelines.prepare(&described(V_TRIANGLE, None, Graphics { sample_mask, ..depth_alone() }), false));
+        let compute = pipelines.prepare(&Pipeline { compute: Some(99), mesh: None, vertex: None, pixel: None, graphics: None }, false);
+        assert!(gfx.iter().all(|m| m.wait(Duration::from_secs(20)).is_some()), "gfx failed: {:?}", gfx.iter().map(|m| m.failed()).collect::<Vec<_>>());
+        assert!(compute.wait(Duration::from_secs(20)).is_some(), "compute failed: {:?}", compute.failed());
+        // SAFETY: nothing here has a state in a list.
+        (0..2 * STAYS).for_each(|_| _ = unsafe { pipelines.turn(&|_| true) });
+        assert!(gfx.iter().all(|m| m.state().is_some()), "warmed graphics pipelines stay resident even with last == 0");
+        assert!(compute.state().is_none(), "compute pipelines still follow normal eviction when idle");
+    }
+
+    /// Three that draw and two that compute, none ever wanted, with room for one: which are there after a while with so much memory free.
+    fn left_with(name: &str, compute_stays: bool, free: u64) -> Option<(usize, usize)> {
+        let device = device()?;
+        let depth_word = |stage| Data { words: vec![[1, 1, 0, 3]], ..Data::of(stage) }.written();
+        let (vs, cs) = (compiled("vs_6_0", TRIANGLE)?, compiled("cs_6_0", "[numthreads(1,1,1)] void main() {}")?);
+        let compute = || Data::of(super::super::bindings::tests::COMPUTE).written();
+        let pack = Arc::new(pack(name, &[(V_TRIANGLE, 1, 0, depth_word(VERTEX), vs), (98, 3, 0, compute(), cs.clone()), (99, 3, 0, compute(), cs)]));
+        let pipelines = Pipelines::new(&device, pack, 1).unwrap().at_most(1).compute_stays(compute_stays);
+        let draws = [0, 1, 2].map(|sample_mask| pipelines.prepare(&described(V_TRIANGLE, None, Graphics { sample_mask, ..depth_alone() }), false));
+        let computes = [98, 99].map(|hash| pipelines.prepare(&Pipeline { compute: Some(hash), mesh: None, vertex: None, pixel: None, graphics: None }, false));
+        assert!(draws.iter().chain(&computes).all(|m| m.wait(Duration::from_secs(20)).is_some()));
+        // SAFETY: nothing here has a state in a list.
+        (0..3 * STAYS).for_each(|_| _ = unsafe { pipelines.turn_with(&|_| true, free, false) });
+        let there = |of: &[Arc<Made>]| of.iter().filter(|m| m.state().is_some()).count();
+        Some((there(&draws), there(&computes)))
+    }
+
+    #[test]
+    fn compute_stays_while_memory_is_short() {
+        let Some(left) = left_with("compute-short", true, 512 << 20) else { return };
+        assert_eq!(left, (1, 2), "a frame cannot do without a compute pipeline, so those stay beside the one there is room for");
+    }
+
+    #[test]
+    fn compute_goes_as_before_with_the_switch_off_or_memory_enough() {
+        let Some(off) = left_with("compute-off", false, 512 << 20) else { return };
+        assert_eq!(off.0 + off.1, 1, "LARP_PC_KEEP_COMPUTE=0: {off:?}");
+        let enough = left_with("compute-enough", true, 8 << 30).unwrap();
+        assert_eq!(enough.0 + enough.1, 1, "the limit of a PC with memory free is what it was: {enough:?}");
     }
 
     #[test]
