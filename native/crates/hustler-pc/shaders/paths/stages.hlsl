@@ -1505,7 +1505,12 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 if (SIGNS && a.hinted && met.chance == 0.0 && dist < 5000.0) spotMissed(a.hinted >> 18, false, spotMet(false, s.from + d * dist, endFace(found.y >> 16), came));
                 teach(taught, d, came * min(left, own), luck);
             }
-            if (dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
+            if (dist > 5000.0)
+            {
+                uint old_;
+                world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_);
+                if (goesUp(hintBin(d))) world.InterlockedAdd(OFF_HINT_UP + taught * 8u, 1u, old_);
+            }
         }
         float3 all1 = hazed(d, dist, came, outdoors) * (shadowing(m, d) * its_), shone = bounded(all1 - crowd * shadowing(m, d), 4.0 * (top + room + spare_));
         if (kind == 1u) { gleam += shone; away += dist; }
@@ -1629,7 +1634,12 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 if (o.one && !o.coat && !s.person) spotMissed(hinted >> 18, true, its); // (half of them are its mirror's: see "TWO_FROM")
             }
             if (left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, 1.0), luck);
-            if (left >= 0.0 && dist > 5000.0) { uint old_; world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_); }
+            if (left >= 0.0 && dist > 5000.0)
+            {
+                uint old_;
+                world.InterlockedAdd(OFF_HINT + taught * 16u + 12u, 1u, old_);
+                if (goesUp(hintBin(d))) world.InterlockedAdd(OFF_HINT_UP + taught * 8u, 1u, old_);
+            }
         }
         // All that the shade outdoors gets can count for less than it is, and what is under cover does.
         came *= shaded;
@@ -3665,8 +3675,9 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI * min(falls / cutFaces(c, s.n), 1.0) / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
         float rawShade = opened(int2(id.xy), s.n, s.person ? 0.0 : z, wide, open);
-        float openSky = here < HINTS ? openThere(here) : 0.5;
-        float indoorFade = smoothstep(0.03, 0.14, openSky);
+        // Zenith-aware outdoor openness (VIPT 0.4.0 by noasden): sunlit rooms beside big windows
+        // see lateral sky without zenith sky and remain indoor (indoorFade -> 0).
+        float indoorFade = here < HINTS ? outThere(here) : 1.0;
         float broadPow = NARROW * indoorFade;
         float contactPow = !s.person && !s.hair ? lerp(lerp(0.45, 0.75, indoorFade), broadPow, smoothstep(lerp(0.06, 0.10, indoorFade), lerp(0.28, 0.45, indoorFade), wide)) : NARROW_SKIN;
         shade_ = pow(max(rawShade, 0.02), contactPow);

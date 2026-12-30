@@ -37,6 +37,7 @@ pub(crate) enum Kit {
     LampRays,
     LampTiles,
     Haze,
+    FarLamps,
     HazeSlices,
     GlassPut,
     PaneTiles,
@@ -116,6 +117,7 @@ impl Kit {
             LampRays,
             LampTiles,
             Haze,
+            FarLamps,
             HazeSlices,
             GlassPut,
             PaneTiles,
@@ -273,6 +275,13 @@ impl Kit {
                 raws: &[(128, (0, 8))],
                 views: vec![view(9, (1, 3), SPACE), view(15, (1, 4), PLANE), view(18, (1, 7), PLANE)],
                 writes: vec![view(0, (1, 9), SPACE), view(1, (1, 10), PLANE), view(2, (1, 12), PLANE)],
+                ..none()
+            },
+            // Distant lamps from the title's tiled picture list on the same Role::Haze pass (9c15f00bc28065f6; VIPT 0.4.0 by noasden).
+            Kit::FarLamps => Reads {
+                words: vec![shifts(8)],
+                count: 12,
+                views: vec![raw(0, (0, 10), 15), raw(2, (0, 12), 13)],
                 ..none()
             },
             Kit::HazeSlices => Reads {

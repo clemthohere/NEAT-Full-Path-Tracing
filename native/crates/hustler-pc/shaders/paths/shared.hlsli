@@ -421,7 +421,24 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define REST_SIZE 32u
 #define REST_BRIGHT 4e6 // one find of it is no brighter, against the picture's usual ("restTold"),
 #define REST_FINE 32.0  // and is counted in such parts
-#define OFF_END (OFF_REST + FLUX_TILES * 2u * REST_SIZE)
+// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// How open each hint is to the sky (counted over at least HINT_OPEN rays) and to the zenith (HINT_UP_LEAST upward rays).
+#define OFF_HINT_SKY (OFF_REST + FLUX_TILES * 2u * REST_SIZE)
+#define HINT_OPEN 64u
+#define HINT_OPENED 0x80000000u
+#define OFF_HINT_UP (OFF_HINT_SKY + HINTS * 4u)
+#define HINT_UP_LEAST 16u
+#define HINT_UP_KNOWN 0x10000u
+// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Distant lamps from the title's tiled picture lists that its rays do not know ("farLamps"), kept for a while when looking away:
+// 4: how many of ours its rays know, 8: bounce multiplier, 12: tick of the 128-byte active tiled lamp mask (16..143).
+// Then FAR_N heads of 32 bytes (key, last tick, seen count, score; world pos, what) and bodies of FAR_SIZE bytes ("lampKeep").
+#define FAR_N 512u
+#define OFF_FAR (OFF_HINT_UP + HINTS * 8u)
+#define OFF_FAR_HEAD (OFF_FAR + 144u)
+#define OFF_FAR_BODY (OFF_FAR_HEAD + FAR_N * 32u)
+#define FAR_SIZE 384u
+#define OFF_END (OFF_FAR_BODY + FAR_N * FAR_SIZE)
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

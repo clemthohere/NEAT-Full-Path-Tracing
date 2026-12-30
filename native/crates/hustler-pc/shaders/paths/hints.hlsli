@@ -110,7 +110,11 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
         world.Store(near_ + 16u, 0u); world.Store(near_ + 28u, 0u);
         world.Store4(near_, uint4(asuint(at), goes_on ? world.Load(nearAt(from) + 12u) : 0u));
     }
-    world.Store3(at_ + 4u, uint3(gTick, knew.x, knew.y & 0xff000000u));
+    bool same = hintKnows(knew.x) >= HINT_LEAST;
+    world.Store3(at_ + 4u, uint3(gTick, knew.x, same ? knew.y & 0xff000000u : 0u));
+    // From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    world.Store2(OFF_HINT_UP + to * 8u, uint2(0u, same ? world.Load(OFF_HINT_UP + from * 8u + 4u) & (0xff000000u | HINT_UP_KNOWN) : 0u));
+    world.Store(OFF_HINT_SKY + to * 4u, same ? world.Load(OFF_HINT_SKY + from * 4u) & HINT_OPENED : 0u);
     return to;
 }
 // The hint of a place, or of one beside it, if it knows enough.
@@ -187,6 +191,18 @@ void teach(uint hint, float3 d, float3 came, uint dice)
 }
 // How much of the sky is seen from there, 0 to 1: indoors next to nothing.
 float openThere(uint hint) { return float(world.Load(OFF_HINT + hint * 16u + 12u) >> 24) / 255.0; }
+// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// The ways of a table that go up: those within some 45 degrees of the zenith.
+bool goesUp(uint bin) { return hintWay(bin, 0.5).z > 0.7; }
+// How much of a place is outdoors, 0 to 1. A big window lets in as much sky as a
+// porch does, but there is a ceiling over the place: none of it comes from above.
+// A place that sees much of the sky is outdoors whatever is over it.
+float outThere(uint hint)
+{
+    float open_ = openThere(hint), some = smoothstep(0.03, 0.12, open_);
+    uint up = world.Load(OFF_HINT_UP + hint * 8u + 4u);
+    return up & HINT_UP_KNOWN ? some * max(smoothstep(0.05, 0.3, float(up >> 24) / 255.0), smoothstep(0.3, 0.5, open_)) : 0.0;
+}
 // The light that was cut from what pixels found goes to all the pixels around, by
 // the way it came: it is from a window or a door, or from what one of them lights.
 // To each as much as it faces there, or folds and corners lose their light and
@@ -340,12 +356,13 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // All that comes to a surface of its side, by what the ways before it are
         // worth: the bound on a ray there ("settle") goes by it.
         float many = 0.0, worth_ = 0.0, faces_ = 0.0;
-        uint side = head.z >= HINT_NEW ? head.z & 7u : head.z >> 29, came = 0u;
+        uint side = head.z >= HINT_NEW ? head.z & 7u : head.z >> 29, came = 0u, rose = 0u;
         float3 up = sideWay(side);
         [loop] for (uint j = 0; j < 64u; j++)
         {
             float f = hintFaces(hintWay(j, 0.5), up);
             many += gsTold[j].y; came += gsCame[j]; faces_ += f;
+            if (goesUp(j)) rose += gsCame[j];
             worth_ += f * sqrt(max((gsTold[j].x * gsTold[j].y + usual) / (gsTold[j].y + 1.0), 0.0004 * usual));
         }
         world.Store(OFF_HINT + hint * 16u + 8u, packKnows(many, worth_ / max(faces_, 1e-3), side));
@@ -382,13 +399,30 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // came since is none either: believed as one, the mean went up at once and was gone ten frames later.)
         float l = lum(back), held = clamp(l, soon.x / CUT_STRAY, soon.x * CUT_RARE);
         if (held != l) { back *= l > 0.0 ? held / l : 0.0; of_ = min(of_, 2.0 * soon.y); }
-        uint sky = world.Load(OFF_HINT + hint * 16u + 12u), was = sky >> 24;
-        if (came > 32u)
+        // From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+        // Over as many frames as it takes, the rays and those that got to the sky alike.
+        uint sky = world.Load(OFF_HINT + hint * 16u + 12u), was = sky >> 24, ago = world.Load(OFF_HINT_SKY + hint * 4u);
+        came += ago & ~HINT_OPENED;
+        if (came >= HINT_OPEN)
         {
             uint now_ = uint(saturate(float(sky & 0xffffffu) / float(came)) * 255.0 + 0.5);
-            was = head.z >= HINT_NEW ? now_ : was < now_ ? was + max((now_ - was) / 16u, 1u) : was > now_ ? was - max((was - now_) / 16u, 1u) : was;
+            was = !(ago & HINT_OPENED) ? now_ : was < now_ ? was + max((now_ - was) / 16u, 1u) : was > now_ ? was - max((was - now_) / 16u, 1u) : was;
             world.Store(OFF_HINT + hint * 16u + 12u, was << 24);
+            ago = HINT_OPENED; came = 0u;
         }
+        world.Store(OFF_HINT_SKY + hint * 4u, (ago & HINT_OPENED) | came);
+        // The same for those that went up. What looks down sends none: how open it
+        // is says all of it.
+        uint2 up_ = world.Load2(OFF_HINT_UP + hint * 8u);
+        rose += up_.y & 0xffffu;
+        if (side == 5u) world.Store2(OFF_HINT_UP + hint * 8u, uint2(0u, 0xff000000u | HINT_UP_KNOWN));
+        else if (rose >= HINT_UP_LEAST)
+        {
+            uint now_ = uint(saturate(float(up_.x) / float(rose)) * 255.0 + 0.5), had_ = up_.y >> 24;
+            had_ = !(up_.y & HINT_UP_KNOWN) ? now_ : had_ < now_ ? had_ + max((now_ - had_) / 16u, 1u) : had_ > now_ ? had_ - max((had_ - now_) / 16u, 1u) : had_;
+            world.Store2(OFF_HINT_UP + hint * 8u, uint2(0u, had_ << 24 | HINT_UP_KNOWN));
+        }
+        else world.Store(OFF_HINT_UP + hint * 8u + 4u, (up_.y & 0xffff0000u) | rose);
         world.Store4(cutAt, 0u);
         world.Store4(cutAt + 16u, 0u);
         world.Store4(cutAt + 32u, uint4(asuint(back), packCut(soon.x, of_, soon.y)));

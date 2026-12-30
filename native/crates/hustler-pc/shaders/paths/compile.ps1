@@ -49,6 +49,8 @@ stages evenFind evenFind
 stages even even
 truth truth truth
 trace settings settings
+trace farAge farAge
+trace farAdd farAdd
 trace ready ready
 trace tellFacts tellFacts
 trace tellFacts tellFactsWet -DWATER
@@ -89,6 +91,7 @@ instead lampsNone lampsNone -DLAMPS -DTABLES
 instead lampsKnown lampsKnown -DLAMPS -DTABLES
 instead lampsTold lampsTold -DLAMPS -DTABLES
 instead lampsTaken lampsTaken -DLAMPS -DTABLES
+instead farLamps farLamps -DFAR
 instead fogLight fogLight -DFOG
 instead airKnown airKnown -DFOG
 instead fogSlices fogSlices -DFOG_SLICES

@@ -180,9 +180,9 @@ impl Recorder {
                 }
                 return;
             }
-            Role::Haze if paths::fine() => &[(FogLight, full), (MistLamps, volume), (AirKnown, ONCE)],
+            Role::Haze if paths::fine() => &[(FarLamps, [16, 1, 1]), (FogLight, full), (MistLamps, volume), (AirKnown, ONCE)],
             Role::HazeSlices if paths::fine() => &[(MistSums, [x, y, 1]), (FogSlices, volume)],
-            Role::Haze => &[(FogLight, full), (AirKnown, ONCE)],
+            Role::Haze => &[(FarLamps, [16, 1, 1]), (FogLight, full), (AirKnown, ONCE)],
             Role::HazeSlices => &[(FogSlices, volume)],
             Role::Light => &[(PutLight, full), (PutWaves, every(groups(picture, 16)))],
             Role::Matter => &[(Matter, full)],
