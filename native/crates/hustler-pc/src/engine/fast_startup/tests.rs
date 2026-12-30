@@ -127,36 +127,3 @@ fn startup_idle_waits_are_limited_to_checked_device_calls() {
     assert!(!idle_wait(LOST));
     assert!(!idle_wait(0x41_E838));
 }
-
-#[test]
-fn pad_claim_binds_once_without_simulated_press_and_forwards_otherwise() {
-    unsafe extern "system" fn fake_is_one(entry: *const u8) -> bool {
-        // SAFETY: test entry buffer.
-        unsafe { *entry == 0x5a }
-    }
-    unsafe extern "system" fn fake_copy(out: *mut u8, entry: *const u8) {
-        // SAFETY: test entry buffers of ENTRY_STRIDE bytes.
-        unsafe { std::ptr::copy_nonoverlapping(entry, out, ENTRY_STRIDE) };
-    }
-
-    let mut entries = [[0u8; ENTRY_STRIDE]; 2];
-    entries[1][0] = 0x5a;
-    entries[1][1] = 0x42;
-    let mut out = [0u8; ENTRY_STRIDE];
-
-    AUTO_CLAIM_PAD.store(false, Release);
-    // SAFETY: local buffers matching ENTRY_STRIDE.
-    assert!(!unsafe { try_auto_claim(out.as_mut_ptr(), 2, entries.as_ptr().cast(), fake_is_one, fake_copy) });
-    assert_eq!(out[0], 0);
-
-    // Armed: claims the matching pad once and clears the flag.
-    AUTO_CLAIM_PAD.store(true, Release);
-    assert!(unsafe { try_auto_claim(out.as_mut_ptr(), 2, entries.as_ptr().cast(), fake_is_one, fake_copy) });
-    assert_eq!((out[0], out[1]), (0x5a, 0x42));
-    assert!(!AUTO_CLAIM_PAD.load(Acquire));
-
-    // Subsequent poll does not claim again.
-    out.fill(0);
-    assert!(!unsafe { try_auto_claim(out.as_mut_ptr(), 2, entries.as_ptr().cast(), fake_is_one, fake_copy) });
-    assert_eq!(out[0], 0);
-}

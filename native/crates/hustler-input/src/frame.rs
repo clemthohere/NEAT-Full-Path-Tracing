@@ -7,11 +7,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::create_tap::CreateTap;
 use crate::joined::{AutoHid, InHand, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
-use crate::pad::{LastInput, PADS, PadState, fallback, note_input, with_keys};
+use crate::pad::{LastInput, OURS, PADS, PadState, fallback, note_input, with_keys};
 use crate::script::{Scripted, played_over};
-use crate::{menumouse, mnk, playstation, rumble, xinput};
+use crate::{flight, menumouse, mnk, pads, playstation, rumble, strength};
 
 /// The game's window is in front. Until a frame has looked it counts as if it were.
 static FOCUSED: AtomicBool = AtomicBool::new(true);
@@ -51,6 +52,11 @@ pub(crate) fn focused() -> bool {
 
 /// Whether this frame's input is the game's: its window is in front, and nothing of ours has the input.
 pub(crate) fn is_the_games() -> bool {
+    THE_GAMES.load(Relaxed)
+}
+
+/// Whether this frame's pad input is the game's.
+pub(crate) fn is_the_pads() -> bool {
     THE_GAMES.load(Relaxed)
 }
 
@@ -110,7 +116,9 @@ struct Reader {
     script: Option<Scripted>,
     auto: AutoHid,
     in_hand: InHand,
-    /// What the Xbox pads read, by their places.
+    /// What the Xbox pads read last, by their places in Windows.
+    xbox: [Option<PadState>; PADS],
+    /// What the host pads read, by their places.
     pads: [Option<PadState>; PADS],
     /// What the PlayStation pads read, by their numbers, the one in the player's hands first.
     reports: Vec<(u64, PadState)>,
@@ -118,12 +126,17 @@ struct Reader {
     motors: Vec<MotorTarget>,
     /// A pad was used: from then on a keyboard without bindings is a keyboard, and no stand-in for a pad.
     pad_used: bool,
+    create: CreateTap,
+    /// Create pressed alone is the game's View.
+    create_is_view: bool,
     buttons: Kept,
     keys: Kept,
     /// Something of ours had the input in the frame before.
     out: bool,
     /// The next frame shows every press since this one, not only the last.
     every_press: bool,
+    /// The keyboard in the frame before.
+    held: Keys,
 }
 
 /// What all pads together read, and which kind of them the player is using.
@@ -139,14 +152,18 @@ impl Reader {
             script,
             auto: AutoHid::default(),
             in_hand: InHand::default(),
+            xbox: [None; PADS],
             pads: [None; PADS],
             reports: Vec::new(),
             motors: Vec::new(),
             pad_used: false,
+            create: CreateTap::default(),
+            create_is_view: crate::create_tap::wanted(),
             buttons: Kept::default(),
             keys: Kept::default(),
             out: false,
             every_press: false,
+            held: Keys::default(),
         }
     }
 
@@ -187,7 +204,7 @@ impl Reader {
 
     /// The game's part of what the pads read, nothing while something of ours has the input (`out`).
     fn game_pad(&mut self, out: bool, all: PadState) -> PadState {
-        let buttons = self.buttons.pass_buttons(out, all.buttons);
+        let buttons = self.buttons.pass_buttons(out, all.buttons & !OURS);
         if out { PadState::REST } else { PadState { buttons, ..all } }
     }
 }
@@ -212,10 +229,22 @@ pub(crate) fn next() -> Keys {
     if let Some(script) = &mut reader.script {
         script.advance(Instant::now(), made, world);
     }
-    xinput::read(&mut reader.pads);
+    reader.pads = pads::read(&mut reader.xbox);
     let now = reader.began.elapsed().as_micros() as u64;
-    let Pads { all, used } = reader.pads(playstation::mode(), focused, now, playstation::pads_into);
+    let Pads { mut all, used } = reader.pads(playstation::mode(), focused, now, playstation::pads_into);
     rumble::route(&reader.motors);
+    if !focused {
+        // (The pad reads as let go then, which is no press of Create.)
+        reader.create.spend();
+    }
+    if reader.create_is_view {
+        let raw = all.buttons;
+        if out {
+            reader.create.spend();
+        }
+        reader.create.step(raw, &mut all, Instant::now());
+    }
+    all.buttons &= !OURS;
     *lock(&PADS_NOW) = all;
     if let Some(input) = used
         && !out
@@ -224,20 +253,25 @@ pub(crate) fn next() -> Keys {
         menumouse::on_pad_activity();
         reader.pad_used = true;
     }
-    let pad = reader.game_pad(out, all);
+    let pad = flight::pad(reader.game_pad(out, all));
 
     let down = if focused { keys::down() } else { Keys::default() };
     // (Fingers only: the script's presses are not in `used`, and those a scene makes come as messages of the window's.)
     if used.is_some() || !down.is_empty() {
         touched();
     }
-    let passed = reader.keys.pass(out, down);
+    let passed = reader.keys.pass(out, flight::keys(out, down));
     if out || reader.out {
         // What was pressed for something of ours, the key that closed it among them.
         keys::forget_all();
     }
     reader.out = out;
+    if focused && !out {
+        strength::frame();
+    }
     let held = keys::frame(passed, if reader.every_press { keys::ALL } else { keys::LAST });
+    let previous = std::mem::replace(&mut reader.held, held);
+    menumouse::on_keys(held, previous, crate::mouselook::ui_mode, mnk::only_button);
     let typed = mnk::sample(window.filter(|_| !out), keys::was_unfocused(), held, passed.buttons());
     reader.every_press = typed.as_ref().is_some_and(|typed| typed.retain_taps);
     let keyboard = held.without(keys::MOUSE);
@@ -448,7 +482,7 @@ mod tests {
             return;
         }
         begin(None);
-        xinput::start();
+        pads::start();
         rumble::start();
         let mut times: Vec<_> = (0..1000)
             .map(|_| {

@@ -9,11 +9,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Once;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 
 use crate::keys::Keys;
 use crate::pad;
-use crate::{feedback, frame, rumble};
+use crate::{feedback, frame, rumble, vibration};
 
 /// Where the program is mapped.
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -190,21 +190,37 @@ unsafe extern "system" fn keep_gamepads(count: u32, entries: *const Entry, out: 
     }
 }
 
+/// One-shot flag allowing an automated start screen bypass to bind Player 0's
+/// virtual pad without a simulated button press.
+static AUTO_CLAIM_PAD: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn claim_virtual_pad() {
+    AUTO_CLAIM_PAD.store(true, std::sync::atomic::Ordering::Release);
+}
+
 /// The first of the free pads that was pressed or let go, for the engine to give to a player; an empty entry without one.
 unsafe extern "system" fn pressed_free_pad(book: Object, out: *mut Entry, count: u32, entries: *const Entry) -> *mut Entry {
     let read = frame::shown();
-    let buttons = read.pad.buttons;
+    let buttons = read.pad.buttons & !pad::OURS;
+    let before = read.before & !pad::OURS;
+    let auto_claim = AUTO_CLAIM_PAD.load(std::sync::atomic::Ordering::Acquire);
     // SAFETY: the engine's book, its list of so many entries, and its room for one.
     unsafe {
-        let pressed = if book.add(0x661).read() != 0 {
-            buttons != 0
-        } else {
-            // Let go; the triangle, or Y, may be down still.
-            read.before != buttons && buttons & !pad::Y == 0
-        };
+        let pressed = auto_claim
+            || if book.add(0x661).read() != 0 {
+                buttons != 0
+            } else {
+                // Let go; the triangle, or Y, may be down still.
+                before != buttons && buttons & !pad::Y == 0
+            };
         let found = (0..count as usize).map(|i| entries.add(i)).find(|&entry| pressed && ENTRY_IS_ONE.get()(entry));
         match found {
-            Some(entry) => ENTRY_COPY.get()(out, entry),
+            Some(entry) => {
+                if auto_claim {
+                    AUTO_CLAIM_PAD.store(false, std::sync::atomic::Ordering::Release);
+                }
+                ENTRY_COPY.get()(out, entry);
+            }
             None => ENTRY_NONE.get()(out),
         }
     }
@@ -247,8 +263,9 @@ unsafe extern "system" fn update_pad(pad: Object) {
 
         if there {
             let read = frame::shown().pad;
+            let game_buttons = read.buttons & !pad::OURS;
             for (number, button) in BUTTONS {
-                PAD_SET_BUTTON.get()(pad, number, read.buttons & button);
+                PAD_SET_BUTTON.get()(pad, number, game_buttons & button);
             }
             for (number, pull) in [read.left_trigger, read.right_trigger].into_iter().enumerate() {
                 let [rest, rest_over, end, end_over] = field::TRIGGER_PARTS[number].map(level);
@@ -266,7 +283,8 @@ unsafe extern "system" fn update_pad(pad: Object) {
             if pad.add(field::SHAKE_CHANGED).read() == 1 {
                 pad.add(field::SHAKE_CHANGED).write(0);
                 if there {
-                    rumble::set(level(field::LOW_MOTOR), level(field::HIGH_MOTOR));
+                    let [low, high, ..] = vibration::game_levels([level(field::LOW_MOTOR), level(field::HIGH_MOTOR), 0.0, 0.0]);
+                    rumble::set(low, high);
                 }
             }
             PAD_REST_LOW.get()(pad, 0);

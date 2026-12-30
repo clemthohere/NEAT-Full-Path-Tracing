@@ -298,7 +298,8 @@ fn leaves() -> Vec<Leaf> {
         }
         Leaf { name, items }
     };
-    let mut leaves = vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf()];
+    let control_settings: Vec<Item> = all.iter().filter(|o| o.def.page == Page::Controls).map(item).collect();
+    let mut leaves = vec![leaf("Picture", Page::Picture), leaf("The engine's own", Page::Untested), controls::leaf(control_settings)];
     let trophies = crate::trophies::shown().into_iter().map(|t| Item { key: t.name, label: t.name, about: t.about.into(), when: None, is: Is::Says(t.state) });
     leaves.extend(Some(Leaf { name: "Trophies", items: trophies.collect() }).filter(|leaf| !leaf.items.is_empty()));
     leaves

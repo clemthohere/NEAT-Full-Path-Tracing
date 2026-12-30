@@ -127,6 +127,14 @@ pub enum Target {
     ExitGameMenu,
     /// Rain where the title's data says rain and none falls: 0 off, 1 on.
     RainFix,
+    /// Controller grip vibration & DualSense haptics strength (0..=100%).
+    VibrationStrength,
+    /// Controller trigger vibration strength (Xbox impulse triggers & DualSense trigger rumble, 0..=100%).
+    TriggerVibrationStrength,
+    /// Keyboard/mouse left-trigger key press strength (5..=100%).
+    LtStrength,
+    /// Keyboard/mouse right-trigger key press strength (5..=100%).
+    RtStrength,
 }
 
 impl Target {
@@ -160,7 +168,15 @@ impl Target {
             Target::Reno4(field) => Some(reno4_default(field)),
             Target::HdrUiNits => Some("203"),
             Target::HdrPaperWhite => Some("150"),
-            Target::DrawScale | Target::CrowdDensity | Target::TrafficDensity | Target::ColorFilter | Target::PanelScale => Some("100%"),
+            Target::DrawScale
+            | Target::CrowdDensity
+            | Target::TrafficDensity
+            | Target::ColorFilter
+            | Target::PanelScale
+            | Target::VibrationStrength
+            | Target::TriggerVibrationStrength
+            | Target::LtStrength
+            | Target::RtStrength => Some("100%"),
             Target::PanelSide => Some("right"),
             Target::GraphicsPreset => Some("off"),
             Target::ExitGameMenu | Target::RainFix => Some("on"),
@@ -206,7 +222,11 @@ impl Target {
             | Target::PanelSide
             | Target::GraphicsPreset
             | Target::ExitGameMenu
-            | Target::RainFix => false,
+            | Target::RainFix
+            | Target::VibrationStrength
+            | Target::TriggerVibrationStrength
+            | Target::LtStrength
+            | Target::RtStrength => false,
         }
     }
 }
@@ -323,6 +343,8 @@ pub enum Page {
     /// Fields whose effect was read in the title's code, and the layer's
     /// own option.
     Picture,
+    /// Controller vibration and keyboard trigger strength controls.
+    Controls,
     /// Fields the title reads whose effect on this host is not known.
     Untested,
 }
@@ -405,6 +427,22 @@ const DRAW_SCALE: &[Choice] = &[
     c("100%", 1.0),
     c("125%", 1.25),
     c("150%", 1.50),
+];
+/// Whole-percent strengths in 5% steps from 0% to 100% (vibration & trigger rumble).
+const STRENGTH_0_100: &[Choice] = &[
+    c("0%", 0.0), c("5%", 5.0), c("10%", 10.0), c("15%", 15.0), c("20%", 20.0),
+    c("25%", 25.0), c("30%", 30.0), c("35%", 35.0), c("40%", 40.0), c("45%", 45.0),
+    c("50%", 50.0), c("55%", 55.0), c("60%", 60.0), c("65%", 65.0), c("70%", 70.0),
+    c("75%", 75.0), c("80%", 80.0), c("85%", 85.0), c("90%", 90.0), c("95%", 95.0),
+    c("100%", 100.0),
+];
+/// Keyboard/mouse trigger strengths in 5% steps from 5% to 100% (0% would unbind).
+const STRENGTH_5_100: &[Choice] = &[
+    c("5%", 5.0), c("10%", 10.0), c("15%", 15.0), c("20%", 20.0),
+    c("25%", 25.0), c("30%", 30.0), c("35%", 35.0), c("40%", 40.0), c("45%", 45.0),
+    c("50%", 50.0), c("55%", 55.0), c("60%", 60.0), c("65%", 65.0), c("70%", 70.0),
+    c("75%", 75.0), c("80%", 80.0), c("85%", 85.0), c("90%", 90.0), c("95%", 95.0),
+    c("100%", 100.0),
 ];
 const PANEL_SCALES: &[Choice] = &[
     c("50%", 0.50),
@@ -1046,6 +1084,46 @@ pub const SETTINGS: &[Setting] = &[
         when: When::Now,
         env: None,
     },
+    Setting {
+        key: "vibration_strength",
+        page: Page::Controls,
+        label: "Vibration strength",
+        about: "How strongly controller grips vibrate, including DualSense haptics. 100% is full strength; 0% turns it off.",
+        target: Target::VibrationStrength,
+        choices: STRENGTH_0_100,
+        when: When::Now,
+        env: Some("LARP_VIBRATION_STRENGTH"),
+    },
+    Setting {
+        key: "trigger_vibration_strength",
+        page: Page::Controls,
+        label: "Trigger vibration strength",
+        about: "How strongly Xbox impulse triggers and trigger motors vibrate. 0% turns it off; DualSense resistance has its own row.",
+        target: Target::TriggerVibrationStrength,
+        choices: STRENGTH_0_100,
+        when: When::Now,
+        env: Some("LARP_TRIGGER_VIBRATION_STRENGTH"),
+    },
+    Setting {
+        key: "lt_strength",
+        page: Page::Controls,
+        label: "Left trigger key strength",
+        about: "How hard keyboard and mouse buttons press the left trigger (aim, brake). Controllers are unchanged.",
+        target: Target::LtStrength,
+        choices: STRENGTH_5_100,
+        when: When::Now,
+        env: Some("LARP_LT_STRENGTH"),
+    },
+    Setting {
+        key: "rt_strength",
+        page: Page::Controls,
+        label: "Right trigger key strength",
+        about: "How hard keyboard and mouse buttons press the right trigger (shoot, gas). Controllers are unchanged.",
+        target: Target::RtStrength,
+        choices: STRENGTH_5_100,
+        when: When::Now,
+        env: Some("LARP_RT_STRENGTH"),
+    },
     untested("desired_fps", "Desired frame rate", "A frame rate the title keeps beside the cap; no reader of it was found.", 0x49c, Kind::U32, &[c("30", 30.0), c("40", 40.0), c("60", 60.0)], When::Now),
     untested("directional_shadow_quality", "Sun shadow quality", "Quality of the sun's shadows.", 0x4a0, Kind::I32, QUALITY, When::Reset),
     untested("global_illumination_quality", "Global illumination quality", "Quality of the global illumination.", 0x4a8, Kind::I32, QUALITY, When::Reset),
@@ -1414,6 +1492,27 @@ mod tests {
             // (Its hook asks this switch as it runs.)
             assert_eq!(matches!(def.when, When::Start(_)), at_start, "{key}");
             assert_eq!(def.env, Some(env), "{key}");
+            assert!(lines(def.about, 74) <= 2, "{key}: {}", def.about);
+        }
+    }
+
+    #[test]
+    fn vibration_and_trigger_strength_settings_are_live_controls() {
+        for (key, target, env, min_text) in [
+            ("vibration_strength", Target::VibrationStrength, "LARP_VIBRATION_STRENGTH", "0%"),
+            ("trigger_vibration_strength", Target::TriggerVibrationStrength, "LARP_TRIGGER_VIBRATION_STRENGTH", "0%"),
+            ("lt_strength", Target::LtStrength, "LARP_LT_STRENGTH", "5%"),
+            ("rt_strength", Target::RtStrength, "LARP_RT_STRENGTH", "5%"),
+        ] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(def.page, Page::Controls, "{key}");
+            assert_eq!(def.target, target, "{key}");
+            assert_eq!(def.when, When::Now, "{key}");
+            assert_eq!(def.env, Some(env), "{key}");
+            assert_eq!(def.target.layer_default(), Some("100%"), "{key}");
+            assert_eq!(def.choices.first().unwrap().text, min_text, "{key}");
+            assert_eq!(def.choices.last().unwrap().text, "100%", "{key}");
+            assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only(), "{key}");
             assert!(lines(def.about, 74) <= 2, "{key}: {}", def.about);
         }
     }

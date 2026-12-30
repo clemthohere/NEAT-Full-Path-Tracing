@@ -490,3 +490,24 @@ fn the_players_strength_is_read_once_there_are_settings() {
     assert_eq!(strength(), Some(7));
     program.put(SETTINGS, &[0; 8]);
 }
+
+#[test]
+fn claim_virtual_pad_binds_once_without_a_button_press() {
+    let program = program();
+    let book = program.at(BOOK) as Object;
+    let mut entry = Entry { name: NAME, device: 0, lock: [0; 0x20] };
+    let mut out = Entry { name: [0; 32], device: 0, lock: [0; 0x20] };
+    frame::show(PadState::REST);
+
+    // SAFETY: synthetic book and entries in our test image.
+    unsafe { pressed_free_pad(book, &mut out, 1, &mut entry) };
+    assert_eq!(out.name, [0; 32]);
+
+    claim_virtual_pad();
+    unsafe { pressed_free_pad(book, &mut out, 1, &mut entry) };
+    assert_eq!(out.name, NAME);
+
+    out.name = [0; 32];
+    unsafe { pressed_free_pad(book, &mut out, 1, &mut entry) };
+    assert_eq!(out.name, [0; 32]);
+}

@@ -8,17 +8,26 @@
 //!
 //! No reading waits: whatever can take time (a pad that has gone, motors, looking for new pads) is a thread's of its own.
 
+mod band;
+mod controls_ini;
+mod create_tap;
 mod engine;
 mod feedback;
+mod feel;
+pub mod flight;
 mod frame;
+pub mod gin_feel;
 mod haptics;
+pub mod impulse;
 mod joined;
 mod keys;
+mod mapmark;
 mod menumouse;
 pub mod mnk;
 mod mouselook;
 mod native_actions;
 pub mod pad;
+mod pads;
 mod playstation;
 #[cfg(test)]
 mod program_tests;
@@ -26,8 +35,11 @@ mod prompts;
 mod ps5_trigger;
 mod rumble;
 mod script;
-mod touchpad;
+mod sdl;
+pub mod strength;
+pub mod touchpad;
 mod vehicle;
+pub mod vibration;
 mod xinput;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -82,14 +94,22 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     // The engine's functions being ours now, this is the first time.
     let _ = HOST.set(host);
     frame::begin(script::load());
-    xinput::start();
+    let controls = controls_ini::all();
+    let get = |key: &str| controls.get(key).cloned();
+    vibration::sync(get);
+    strength::sync(get);
+    strength::bind(get);
+    pads::start();
+    impulse::start();
     rumble::start();
+    let size = image.info().size_of_image as usize;
     // SAFETY: the caller's promise; each compares the program's code before it changes any.
     unsafe {
         prompts::install(&image);
-        playstation::install_hook(base, image.info().size_of_image as usize);
-        haptics::install(base);
+        playstation::install_hook(base, size);
+        haptics::install(base, size);
         mouselook::install_asked(base);
+        mapmark::install(base);
         vehicle::install(base);
         native_actions::install(base);
     }
@@ -115,6 +135,11 @@ pub fn window_message(window: isize, message: u32, wparam: usize, lparam: isize)
 /// reads the pads.
 pub fn pads_now() -> pad::PadState {
     frame::pads_now()
+}
+
+/// Claims the engine's virtual pad on the next pad-book update without waiting for a button press.
+pub fn claim_virtual_pad() {
+    engine::claim_virtual_pad();
 }
 
 /// Holds the left or the right stick of the first pad there, from -1 to 1 and up positive, for a scene that walks the player; `None` lets it go. It is
@@ -170,6 +195,7 @@ extern "system" fn no_library(library: *mut usize) -> i32 {
 /// way out of the program, while its threads still run; more than once does no harm. A pad that does not answer is waited for a quarter of a
 /// second.
 pub fn shut_down() {
+    impulse::stop();
     haptics::stop();
     rumble::stop();
     playstation::stop_rumble();

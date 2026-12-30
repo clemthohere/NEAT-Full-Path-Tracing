@@ -366,6 +366,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_LIGHTBAR",
     "LARP_DS_TOUCHPAD",
     "LARP_HAPTICS_GAIN_DB",
+    "LARP_IMPULSE_TRIGGERS",
     "LARP_MNK",
     "LARP_ANISO",
     "LARP_ANISO_ALL",
@@ -428,6 +429,7 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
         ("LARP_SHADER_TOAST", off(launch.shader_toast)),
         ("LARP_HAPTICS_GAIN_DB", launch.haptics_gain_db().map(|db| db.to_string())),
         ("LARP_DS_TOUCHPAD", other(&launch.ds_touchpad, "on")),
+        ("LARP_IMPULSE_TRIGGERS", off(launch.xbox_impulse_triggers)),
         ("LARP_MNK", off(launch.mouse_keyboard)),
         ("LARP_GAME_LANGUAGE", other(&launch.game_language, "auto")),
         ("LARP_GAME_PRIORITY", launch.high_priority.then(|| "high".to_owned())),
@@ -2281,6 +2283,7 @@ mod tests {
             shader_toast: false,
             ds_haptics_strength: "strong".into(),
             ds_touchpad: "split".into(),
+            xbox_impulse_triggers: false,
             mouse_keyboard: false,
             game_language: "fr-FR".into(),
             high_priority: true,
@@ -2290,7 +2293,7 @@ mod tests {
             parachute_guard: true,
             ..Default::default()
         });
-        assert_eq!(all.len(), 23);
+        assert_eq!(all.len(), 24);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");

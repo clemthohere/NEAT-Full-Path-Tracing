@@ -224,8 +224,9 @@ fn everything_finds_its_place_in_the_program() {
         unsafe {
             engine::install(base).unwrap();
             playstation::install_hook(base, size);
-            haptics::install(base);
+            haptics::install(base, size);
             mouselook::install_asked(base);
+            mapmark::install(base);
             vehicle::install(base);
             native_actions::install(base);
         }

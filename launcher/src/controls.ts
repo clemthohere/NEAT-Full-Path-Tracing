@@ -242,8 +242,8 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'dsHaptics',
-    label: 'DualSense haptics (USB)',
-    description: 'Plays the game\'s PS5 haptic effects on the controller\'s actuators. USB cable only; the controller speaker stays silent.',
+    label: 'DualSense haptics',
+    description: 'Plays the game\'s PS5 haptic effects on the controller\'s actuators over USB and Bluetooth (with soft-knee limiter and low-CPU Bluetooth pacing).',
     control: 'toggle',
   },
   {
@@ -260,12 +260,14 @@ export const launchFields: LaunchFieldMeta[] = [
   {
     key: 'dsTouchpad',
     label: 'Touchpad',
-    description: 'Swipes work as the D-Pad and a click opens the map. Split: a click on the right half opens the pause menu.',
-    control: 'segmented',
+    description: '1-finger map pan, 2-finger pinch zoom, D-Pad swipes, and click-to-map. Split: a click on the right half opens the pause menu.',
+    control: 'select',
     choices: [
       ['off', 'Click only'],
-      ['on', 'Swipes'],
-      ['split', 'Swipes + split'],
+      ['map', 'Map pan & zoom'],
+      ['swipes', 'Swipes only'],
+      ['on', 'Map + swipes'],
+      ['split', 'Map + swipes + split'],
     ],
   },
   {
@@ -282,6 +284,12 @@ export const launchFields: LaunchFieldMeta[] = [
       ['magenta', 'Magenta'],
       ['white', 'White'],
     ],
+  },
+  {
+    key: 'xboxImpulseTriggers',
+    label: 'Xbox impulse triggers',
+    description: 'Drives Xbox One / Series trigger motors from vehicle acceleration, braking, wheel slip, gear shifts, and impacts.',
+    control: 'toggle',
   },
   {
     key: 'mouseKeyboard',
@@ -651,15 +659,25 @@ export const sections: FieldSection[] = [
   },
   {
     tab: 'keybinds',
-    title: 'DualSense Controller',
-    words: 'DualSense controller gamepad triggers haptics lightbar touchpad',
-    keys: ['dsTriggers', 'dsTriggerStrength', 'dsHaptics', 'dsHapticsStrength', 'dsTouchpad', 'dsLightbar'],
+    title: 'Controller & Feedback',
+    words: 'DualSense Xbox controller gamepad triggers impulse haptics vibration rumble lightbar touchpad',
+    keys: [
+      'vibration_strength',
+      'trigger_vibration_strength',
+      'xboxImpulseTriggers',
+      'dsTriggers',
+      'dsTriggerStrength',
+      'dsHaptics',
+      'dsHapticsStrength',
+      'dsTouchpad',
+      'dsLightbar',
+    ],
   },
   {
     tab: 'keybinds',
     title: 'Mouse & Keyboard',
-    words: 'Mouse keyboard input',
-    keys: ['mouseKeyboard'],
+    words: 'Mouse keyboard input brake throttle lt rt strength',
+    keys: ['mouseKeyboard', 'lt_strength', 'rt_strength'],
   },
   {
     tab: 'game',
@@ -773,6 +791,10 @@ export const friendlyDescriptions: Record<string, string> = {
   crowd_density: 'How many pedestrians spawn. Lower cuts CPU AI and draw load.',
   traffic_density: 'How many road and parked vehicles spawn. Lower cuts CPU simulation and draw load.',
   gamma: 'Display brightness curve. Console default is 15 (2.40γ).',
+  vibration_strength: 'Master vibration strength for rumble motors, DualSense haptics, and Xbox impulse triggers (0% mutes all feedback, 100% default).',
+  trigger_vibration_strength: 'Xbox impulse trigger motor strength for vehicle throttle, braking, wheel slip, and impacts (0% off, 100% default).',
+  lt_strength: 'How strongly keyboard Brake / Reverse (LT) presses the virtual trigger (5%–100%, 100% default).',
+  rt_strength: 'How strongly keyboard Accelerate (RT) presses the virtual trigger (5%–100%, 100% default).',
 }
 
 /** What the levels of path tracing do: `PROFILES` in native/crates/hustler-pc/src/render/paths.rs (parity.rs compares them). */

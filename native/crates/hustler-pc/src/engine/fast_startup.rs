@@ -14,7 +14,7 @@ mod tests;
 use super::image;
 use crate::{scripthook, title};
 use std::sync::atomic::{
-    AtomicBool, AtomicU8, AtomicUsize,
+    AtomicU8, AtomicUsize,
     Ordering::{AcqRel, Acquire, Release},
 };
 
@@ -23,18 +23,6 @@ const ACCOUNT: u8 = 1;
 const PASSED: u8 = 2;
 static PHASE: AtomicU8 = AtomicU8::new(OFF);
 static BASE: AtomicUsize = AtomicUsize::new(0);
-
-/// One-shot flag armed when Fast Startup confirms the account screen without a
-/// physical button press, so the next `pressed_free_pad` poll binds Player 0's
-/// virtual pad and avoids the "CONTROLLER DISCONNECTED" modal once the first
-/// load finishes. Chained after `hustler_input::install` at `+0x6A_ECE0`.
-static AUTO_CLAIM_PAD: AtomicBool = AtomicBool::new(false);
-static PRESSED_FREE_PAD_ORIG: AtomicUsize = AtomicUsize::new(0);
-
-const PRESSED_FREE_PAD: usize = 0x6A_ECE0;
-const ENTRY_IS_ONE: usize = 0x6A_EC10;
-const ENTRY_COPY: usize = 0x221_1310;
-const ENTRY_STRIDE: usize = 0x48;
 
 pub(crate) fn active() -> bool {
     PHASE.load(Acquire) != OFF
@@ -200,69 +188,6 @@ unsafe fn apply(base: usize, sites: &[Hook], mut place: impl FnMut(&Hook) -> Res
     Ok(true)
 }
 
-/// Chains a one-shot virtual pad auto-claim wrapper onto `hustler_input`'s
-/// `pressed_free_pad` replacement at `+0x6A_ECE0`, so Fast Startup binds
-/// Player 0's pad on account confirm without simulated button presses.
-///
-/// # Safety
-/// Called once after `hustler_input::install` and before title entry.
-unsafe fn install_pad_claim(base: usize) {
-    let at = base + PRESSED_FREE_PAD;
-    let mut jump = [0u8; 5];
-    if !image::read(at, &mut jump) || jump[0] != 0xe9 {
-        tracing::warn!("fast startup: pressed_free_pad jump not found at +{PRESSED_FREE_PAD:#x}; skipping pad auto-claim");
-        return;
-    }
-    let rel = i32::from_le_bytes([jump[1], jump[2], jump[3], jump[4]]);
-    let prev = (at + 5).wrapping_add_signed(rel as isize);
-    PRESSED_FREE_PAD_ORIG.store(prev, Release);
-    // SAFETY: verified 5-byte `E9` jump written by `hustler_input::install`, still single-threaded.
-    if let Err(why) = unsafe { larp_loader::replace(at, &jump, pad_claim_detour as *const () as usize) } {
-        PRESSED_FREE_PAD_ORIG.store(0, Release);
-        tracing::warn!(%why, "fast startup: could not chain pressed_free_pad auto-claim");
-    }
-}
-
-/// Core one-shot auto-claim helper shared with unit tests.
-/// Returns `true` if a free pad entry was claimed and copied to `out`.
-unsafe fn try_auto_claim(
-    out: *mut u8,
-    count: u32,
-    entries: *const u8,
-    is_one: unsafe extern "system" fn(*const u8) -> bool,
-    copy: unsafe extern "system" fn(*mut u8, *const u8),
-) -> bool {
-    if !AUTO_CLAIM_PAD.load(Acquire) || out.is_null() || entries.is_null() {
-        return false;
-    }
-    for i in 0..count as usize {
-        // SAFETY: `entries` holds `count` contiguous `Entry` structs of `ENTRY_STRIDE` bytes.
-        let entry = unsafe { entries.add(i * ENTRY_STRIDE) };
-        if unsafe { is_one(entry) } {
-            AUTO_CLAIM_PAD.store(false, Release);
-            unsafe { copy(out, entry) };
-            return true;
-        }
-    }
-    false
-}
-
-unsafe extern "system" fn pad_claim_detour(book: *mut u8, out: *mut u8, count: u32, entries: *const u8) -> *mut u8 {
-    let base = base();
-    if base != 0 && AUTO_CLAIM_PAD.load(Acquire) {
-        // SAFETY: verified retail build entry helpers and caller-provided entry array.
-        let is_one: unsafe extern "system" fn(*const u8) -> bool = unsafe { std::mem::transmute(base + ENTRY_IS_ONE) };
-        let copy: unsafe extern "system" fn(*mut u8, *const u8) = unsafe { std::mem::transmute(base + ENTRY_COPY) };
-        if unsafe { try_auto_claim(out, count, entries, is_one, copy) } {
-            return out;
-        }
-    }
-    type Original = unsafe extern "system" fn(*mut u8, *mut u8, u32, *const u8) -> *mut u8;
-    // SAFETY: target resolved from `hustler_input::install`'s jump at `+0x6A_ECE0`.
-    let orig: Original = unsafe { std::mem::transmute(PRESSED_FREE_PAD_ORIG.load(Acquire)) };
-    unsafe { orig(book, out, count, entries) }
-}
-
 /// NVIDIA resolves its own imports during device setup, before our script
 /// hook can be installed. Check the image both here and after mod setup.
 pub(crate) fn before_device(hash: &str, base: usize, info: &larp_pe::ImageInfo) {
@@ -300,8 +225,6 @@ pub(crate) unsafe fn install(hash: &str, base: usize, info: &larp_pe::ImageInfo)
     .inspect_err(|_| crate::render::startup_profiles::finish())?;
     if placed {
         BASE.store(base, Release);
-        // SAFETY: `hustler_input::install` ran before us on this same single thread.
-        unsafe { install_pad_claim(base) };
         PHASE.store(ACCOUNT, Release);
         scripthook::each_update(flight::tick);
         tracing::info!("fast startup: first load only (LARP_FAST_STARTUP=0 disables)");
@@ -337,7 +260,7 @@ extern "system" fn update(screen: usize) {
         }
         let player = std::mem::transmute::<usize, extern "system" fn() -> usize>(base() + PLAYER);
         if player() != 0 && PHASE.compare_exchange(ACCOUNT, PASSED, AcqRel, Acquire).is_ok() {
-            AUTO_CLAIM_PAD.store(true, Release);
+            hustler_input::claim_virtual_pad();
             title::put(screen + 0x18, 0x3cca_f19bu32);
         }
     }
