@@ -1109,6 +1109,82 @@ void ready(uint lane : SV_GroupIndex)
     if (lane == 0u) world.Store4(OFF_READY + 16384u, uint4(known, gsFarSoFar, copy, had ? 1u : 0u));
 }
 #ifndef FACTS
+// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Distant lamps captured from the title's tiled picture lists ("farLamps", instead.hlsl) are aged
+// and deduplicated here, then top-ranked ones appended into free slots behind live RT lamps before "ready".
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void farAge(uint e : SV_DispatchThreadID)
+{
+    if (e >= FAR_N) return;
+    uint ours = min(world.Load(OFF_FAR + 4u), 256u);
+    if (e == 0u) world.Store(76, ours);
+    uint at = OFF_FAR_HEAD + e * 32u;
+    uint4 a = world.Load4(at), b = world.Load4(at + 16u);
+    if (a.x == 0u) return;
+    uint now = world.Load(0);
+    Camera cam = camera(now & 1u);
+    uint old = now - a.y;
+    float3 p = asfloat(b.xyz) - cam.position;
+    bool gone = AGED || JUMPED || (old > 2u && a.z < 8u) || old > 1800u || dot(p, p) > 1e6;
+    uint2 full = world.Load2(16);
+    if (!gone && !EARLY && old > 2u && full.x * full.y <= PIXELS)
+    {
+        float3 yz = cross(cam.y, cam.z), zx = cross(cam.z, cam.x), xy = cross(cam.x, cam.y);
+        float det = 1.0 / dot(cam.x, yz);
+        float c = dot(p, xy * det);
+        float2 uv = float2(dot(p, yz * det), -dot(p, zx * det)) / max(c, 0.1) * 0.5 + 0.5;
+        if (c > 0.1 && all(uv > 0.0) && all(uv < 1.0))
+        {
+            int2 q = int2(uv * float2(full));
+            float there = any(q < 0) || any(q >= int2(full)) ? 0.0 : asfloat(world.Load(OFF_FG + (uint(q.y) * full.x + uint(q.x)) * 16u));
+            gone = c < there * 1.01 + 0.1;
+        }
+    }
+    // The same one twice, where it lies between two of the steps it is known by.
+    [loop] for (uint j = 0; j < FAR_N && !gone; j++)
+    {
+        uint4 f = world.Load4(OFF_FAR_HEAD + j * 32u + 16u);
+        if (j == e || f.w != b.w || distance(asfloat(f.xyz), asfloat(b.xyz)) > 0.05) continue;
+        uint2 g = world.Load2(OFF_FAR_HEAD + j * 32u);
+        gone = g.x != 0u && (now - g.y < old || (now - g.y == old && j < e));
+    }
+    if (gone) { world.Store(at, 0u); return; }
+    // The title's rays know it now: it is there already.
+    uint body = OFF_FAR_BODY + e * FAR_SIZE;
+    uint3 own = uint3(world.Load(body + 12u), world.Load(body + 28u), world.Load(body + 56u));
+    float3 there = asfloat(b.xyz) - asfloat(world.Load3(80));
+    bool known = false;
+    [loop] for (uint k = 0; k < ours && !known; k++)
+    {
+        uint l = OFF_LAMP + k * LAMP_SIZE;
+        known = distance(asfloat(world.Load3(l)), there) < 0.05 && all(uint3(world.Load(l + 12u), world.Load(l + 28u), world.Load(l + 56u)) == own);
+    }
+    world.Store(at + 12u, known ? 0u : asuint(asfloat(world.Load(body + 92u)) / (dot(p, p) + 100.0)));
+}
+[RootSignature(RS)]
+[numthreads(64, 1, 1)]
+void farAdd(uint e : SV_DispatchThreadID)
+{
+    if (e >= FAR_N) return;
+    uint at = OFF_FAR_HEAD + e * 32u;
+    float counts = world.Load(at) ? asfloat(world.Load(at + 12u)) : 0.0;
+    if (!(counts > 0.0)) return;
+    uint slot = min(world.Load(OFF_FAR + 4u), 256u);
+    [loop] for (uint j = 0; j < FAR_N; j++)
+    {
+        uint4 a = world.Load4(OFF_FAR_HEAD + j * 32u);
+        float other = a.x ? asfloat(a.w) : 0.0;
+        if (other > counts || (other == counts && j < e)) slot++;
+    }
+    if (slot >= 255u) return;
+    uint body = OFF_FAR_BODY + e * FAR_SIZE, to = OFF_LAMP + slot * LAMP_SIZE, k, prev;
+    world.InterlockedMax(76, slot + 1u, prev);
+    [unroll] for (k = 0u; k < 6u; k++) world.Store4(to + k * 16u, world.Load4(body + k * 16u));
+    world.Store3(to, asuint(asfloat(world.Load3(at + 16u)) - asfloat(world.Load3(80))));
+    [unroll] for (k = 0u; k < 2u; k++) world.Store4(OFF_BEAM + slot * 32u + k * 16u, world.Load4(body + LAMP_SIZE + k * 16u));
+    [loop] for (k = 0u; k < 16u; k++) world.Store4(OFF_CLIP + slot * 256u + k * 16u, world.Load4(body + 128u + k * 16u));
+}
 // Behind "settings" and "ready": what is the same for all pixels of the frame, for all programs that come ("facts.hlsli"). "dump" is that buffer here.
 void factsOf(uint to, uint from, uint rows) { [unroll] for (uint i = 0u; i < rows; i++) dump.Store4(to + i * 16u, world.Load4(from + i * 16u)); }
 void factsFrom(uint to, Camera c)

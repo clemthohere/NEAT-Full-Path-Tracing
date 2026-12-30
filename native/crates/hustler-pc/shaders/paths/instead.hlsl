@@ -22,7 +22,7 @@ cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[172]; };
 cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[49]; };
 #elif defined(FOG_SLICES)
 cbuffer CbCam : register(b128, space1) { uint4 cbCam_d[30]; };
-#else
+#elif !defined(FAR)
 cbuffer CbMain : register(b128, space1) { uint4 cbMain_d[43]; };
 #endif
 RWByteAddressBuffer worldBytes : register(u247, space1);
@@ -253,7 +253,12 @@ void putGleam(uint3 id : SV_DispatchThreadID)
     if (part <= 0.0) return;
     float3 was = packed ? unpack9e5(asuint(gleamPacked[id.xy].x)) : gleamFloat[id.xy].rgb;
     if (part >= 1.0) was = max(was, 0.0);
-    float3 ours = unpackHalf4(world.Load2(OFF_GLOW + (id.y * full.x + id.x) * 8u)).rgb;
+    uint idx = id.y * full.x + id.x;
+    float3 ours = unpackHalf4(world.Load2(OFF_GLOW + idx * 8u)).rgb;
+    // Dull skin & matte cloth specular smoothed by "skin" (VIPT 0.4.0 by noasden) is staged in the idle half of OFF_HELD.
+    float personW = f16tof32(world.Load(OFF_LIGHT + idx * 8u + 4u) >> 16);
+    if (personW > 0.5 && personW < 2.5 && world.Load(OFF_THRU + idx * 4u) != 0xffffffffu && (world.Load(OFF_PLANE + idx * 4u) >> 22) > 256u)
+        ours = unpack9e5(world.Load(heldAt(idx, (world.Load(0) & 1u) ^ 1u)));
 #ifndef BLUR
     if ((world.Load(OFF_PATH + 392u) & 4u) == 0u) return;
     if (all((id.xy & 15u) == 7u))
@@ -308,8 +313,8 @@ uint lampWord(uint at) { return lampBuf.Load(at + ((ud[1].w >> 28) & 12u)); }
 [numthreads(32, 1, 1)]
 void lampsNone(uint3 id : SV_DispatchThreadID)
 {
-    world.Store(OFF_PATH + id.x * 4u, 0u);
-    if (id.x == 0u) { MARK(7u) world.Store(OFF_PATH + 396u, 0u); world.Store(OFF_PATH + 436u, 0x7f7fffffu); world.Store(OFF_PATH + 508u, 0u); world.Store(OFF_PATH + 504u, 0u); world.Store(OFF_PATH + 556u, 0u); }
+    world.Store(OFF_PATH + id.x * 4u, 0u); world.Store(OFF_FAR + 16u + id.x * 4u, 0u);
+    if (id.x == 0u) { MARK(7u) world.Store(OFF_FAR + 12u, world.Load(0)); world.Store(OFF_PATH + 396u, 0u); world.Store(OFF_PATH + 436u, 0x7f7fffffu); world.Store(OFF_PATH + 508u, 0u); world.Store(OFF_PATH + 504u, 0u); world.Store(OFF_PATH + 556u, 0u); }
 }
 // Which of the lamps the title lights the picture with are on our list.
 [numthreads(64, 1, 1)]
@@ -407,7 +412,9 @@ void lampsTaken(uint3 id : SV_DispatchThreadID)
     {
         if (k + 1u >= size.z) return;
         uint3 at = uint3(id.xy, k + 1u);
-        uint v = asuint(tiles[at].x), taken = v & world.Load(OFF_PATH + k * 4u);
+        uint v = asuint(tiles[at].x);
+        if (v & ~world.Load(OFF_FAR + 16u + k * 4u)) world.InterlockedOr(OFF_FAR + 16u + k * 4u, v);
+        uint taken = v & world.Load(OFF_PATH + k * 4u);
         // But for the lamp of a bulb this tile shows: ours leaves that one out here.
         if (any(fit != 0xffffffffu)) for (uint rest = taken; rest; rest &= rest - 1u)
         {
@@ -511,6 +518,48 @@ void tellWanted(uint3 id : SV_DispatchThreadID)
     if (id.x < THINGS) tellIf(0u, id.x);
     tellMarked(farOnes.Load(id.x * 64u + 48u + ((ud[2].z >> 24) & 12u)));
     tellMarked(nearOnes.Load(id.x * 64u + 48u + ((ud[2].z >> 22) & 12u)));
+}
+#endif
+
+#ifdef FAR
+// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Each lamp of the title's lists of the picture that its rays do not know (OFF_FAR), on its last
+// pass over the lamps that shine in the haze (9c15f00bc28065f6), which has them all and their colours.
+ByteAddressBuffer pictured : register(t0, space2);
+ByteAddressBuffer hues : register(t2, space2);
+uint lightWord(uint at) { return pictured.Load(at + ((ud[2].x >> 28) & 12u)); }
+uint hueShift() { return (ud[2].x >> 24) & 12u; }
+#include "lamp.hlsli"
+uint mixed(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
+[numthreads(64, 1, 1)]
+void farLamps(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x, at = i << 9, now = world.Load(0);
+    if (i >= 1024u || world.Load(4) != MAGIC || world.Load(OFF_FAR + 12u) != now || !((world.Load(OFF_FAR + 16u + (i >> 5) * 4u) >> (i & 31u)) & 1u)) return;
+    uint size;
+    pictured.GetDimensions(size);
+    if (at + 512u > size) return;
+    if (world.Load(OFF_NAME + i * 4u) < world.Load(OFF_FAR + 4u)) return;
+    float4 colour = asfloat(hues.Load4(((lightWord(at + 16) & 511u) << 4) + hueShift()));
+    float3 pos = lampPlace(at), rgb = lampColour(at, colour);
+    float r2 = lampSize2(at), bounce = lampBounce(at, asfloat(world.Load(OFF_FAR + 8u)));
+    if (!all(isfinite(rgb)) || !all(isfinite(pos)) || !(lum(rgb) * r2 > 0.0) || (lightWord(at + 24) & 0x20000u)) return;
+    float3 place = pos + asfloat(world.Load3(80));
+    int3 q = int3(floor(place * 10.0));
+    uint what = mixed(lightWord(at + 12) ^ mixed(lightWord(at + 28) ^ mixed(lightWord(at + 44) ^ lightWord(at + 24) >> 30)));
+    uint key = mixed(uint(q.x) ^ mixed(uint(q.y) ^ mixed(uint(q.z) ^ what))) | 1u;
+    [loop] for (uint k = 0; k < 8u; k++)
+    {
+        uint slot = (key + k) % FAR_N, head = OFF_FAR_HEAD + slot * 32u, was;
+        world.InterlockedCompareExchange(head, 0u, key, was);
+        if (was != 0u && was != key) continue;
+        uint2 past = world.Load2(head + 4u);
+        world.Store2(head + 4u, uint2(now, was == 0u ? 1u : min(past.y + 1u, 255u)));
+        world.Store4(head + 16u, uint4(asuint(place), what));
+        uint body = OFF_FAR_BODY + slot * FAR_SIZE;
+        lampKeep(at, body, body + LAMP_SIZE, body + 128u, pos, rgb, r2, bounce, 255u, true);
+        return;
+    }
 }
 #endif
 

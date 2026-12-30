@@ -81,7 +81,9 @@ impl Size {
         let plane = dye + n * 4 + 16 + SUNS * 132 + n * 4 + mist + wanted + n * 4 + (n / 64 + 1024) * 192 + n * 16;
         let sharp = plane + n * 4 + SHEETS * 8 + GLOWN * 16 + COMPARED * COMPARED_SIZE + SAID * 32 + 96 + 128 + 8192;
         let sparks = sharp + SHARP * 4 + n * ASKS + POOL;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, plane, sharp, sparks, end: sparks + n * 8 + (n / 64 + 1024) * REST }
+        // Behind OFF_REST: hint sky/zenith openness (HINTS * 12) and distant night-lamp cache (OFF_FAR: 144 + 512 * 416).
+        let extra = HINTS * 12 + FAR;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, plane, sharp, sparks, end: sparks + n * 8 + (n / 64 + 1024) * REST + extra }
     }
 }
 
@@ -134,6 +136,8 @@ const ASKS: u64 = 20;
 const POOL: u64 = SPOTS * 16;
 /// What each tile knows of all that glows and is on no list of its own, of this frame and the last (`OFF_REST`): 2 MB in the usual size.
 const REST: u64 = 64;
+/// Distant night lamps from the title's tiled picture lists (`OFF_FAR`: 144 + 512 * (32 + 384) = 213,136 bytes).
+const FAR: u64 = 144 + 512 * (32 + 384);
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -999,7 +1003,8 @@ mod tests {
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
             let plane = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16;
             let sharp = plane + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128 + 8192;
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.plane, a.sharp, a.end], [glass, rise, water, shown, dye, plane, sharp, sharp + 4 * 8_388_608 + n * 28 + 65_536 + (n / 64 + 1024) * 64]);
+            let end = sharp + 4 * 8_388_608 + n * 28 + 65_536 + (n / 64 + 1024) * 64 + 16384 * (4 + 8) + 144 + 512 * (32 + 384);
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.plane, a.sharp, a.end], [glass, rise, water, shown, dye, plane, sharp, end]);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }

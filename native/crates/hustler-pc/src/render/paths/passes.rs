@@ -77,6 +77,8 @@ macro_rules! programs {
 programs! {
     // The frame's: what is set, what is known of its lamps and places.
     Settings "settings" None,
+    FarAge "farAge" None,
+    FarAdd "farAdd" None,
     Ready "ready" None,
     TellFacts "tellFacts" None,
     TellFactsWet "tellFactsWet" None,
@@ -171,6 +173,7 @@ programs! {
     LampsNone "lampsNone" Some(Kit::LampTiles),
     LampsKnown "lampsKnown" Some(Kit::LampTiles),
     LampsTaken "lampsTaken" Some(Kit::LampTiles),
+    FarLamps "farLamps" Some(Kit::FarLamps),
     FogLight "fogLight" Some(Kit::Haze),
     AirKnown "airKnown" Some(Kit::Haze),
     FogSlices "fogSlices" Some(Kit::HazeSlices),
@@ -721,6 +724,8 @@ impl<'a> Run<'a> {
                 sorted.describe(self.list, self.world);
             }
             self.beside(Program::Settings, [1; 3]);
+            self.go(Program::FarAge, [8, 1, 1]);
+            self.go(Program::FarAdd, [8, 1, 1]);
             self.go(Program::Ready, [1; 3]);
             self.facts(Orders::Rays);
             // None of these five needs another: which lamps are lent to a pane, from where light comes, the lamps near each place, the cells whose
@@ -828,6 +833,8 @@ impl<'a> Run<'a> {
         // SAFETY: the caller's.
         unsafe {
             (self.mark)(if wet { "paths: water" } else { "paths: glass" });
+            self.go(FarAge, [8, 1, 1]);
+            self.go(FarAdd, [8, 1, 1]);
             self.go(Ready, [1; 3]);
             self.facts(orders);
             self.beside(Lent, LENT_GROUPS);

@@ -1516,11 +1516,24 @@ void skin(uint3 id : SV_DispatchThreadID)
     v[0] = float4(own.rgb, 1.0); t[0] = leansAt(index); folds[0] = fold;
     float strands = t[0].w;
     float2 hairs = 0.0; // what lies in hair around skin, and how many looks that were: for the bound alone
+    // Dull-specular smoothing on skin & matte cloth (VIPT 0.4.0 by noasden, GPL-3.0-or-later):
+    // glossy glasses/leather/wet eyes (rough <= 0.25) and hair stay sharp and untouched.
+    bool dull = !hair && (world.Load(OFF_PLANE + index * 4u) >> 22) > 256u;
+    float3 shine[17];
+    float shineW[17];
+    float glow = 0.0, glowTotal = 1.0;
+    shine[0] = 0.0; shineW[0] = 1.0;
+    if (dull)
+    {
+        shine[0] = unpackHalf4(world.Load2(OFF_GLOW + index * 8u)).rgb;
+        if (!all(isfinite(shine[0]))) shine[0] = 0.0;
+        glow = lum(shine[0]);
+    }
     [loop] for (uint i = 1u; i < 17u; i++)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
         int2 off = int2(round(float2(cos(a), sin(a)) * r)), q = int2(id.xy) + off;
-        v[i] = 0.0; t[i] = 0.0; folds[i] = 1.0;
+        v[i] = 0.0; t[i] = 0.0; folds[i] = 1.0; shine[i] = 0.0; shineW[i] = 0.0;
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint j = uint(q.y) * gFull.x + uint(q.x);
         float4 c = unpackHalf4(world.Load2(OFF_LIGHT + j * 8u));
@@ -1545,6 +1558,11 @@ void skin(uint3 id : SV_DispatchThreadID)
         [branch] if (!hair) { t[i] = leansAt(j); middle += w * faces; strands += w * t[i].w; }
         v[i] = float4(c.rgb, w);
         folds[i] = ofHair(c) == hair ? foldOf(c) : fold;
+        if (dull && !ofHair(c) && (world.Load(OFF_PLANE + j * 4u) >> 22) > 256u)
+        {
+            float3 m = unpackHalf4(world.Load2(OFF_GLOW + j * 8u)).rgb;
+            if (all(isfinite(m))) { shine[i] = m; shineW[i] = w; glow += w * lum(m); glowTotal += w; }
+        }
     }
     // Each look counts by its fold, and what it found is as much more in the open: all of them together have what they found.
     float says = hair ? 1.0 : saturate(1.0 - 4.0 * strands / looks), mean = 0.0, total = 0.0, even = 0.0;
@@ -1563,6 +1581,17 @@ void skin(uint3 id : SV_DispatchThreadID)
     {
         float3 one = bounded(v[k].rgb, 4.0 * even) * v[k].w;
         sum += one; slope += t[k].rgb * (lum(one) / max(lum(v[k].rgb), 1e-20));
+    }
+    if (dull)
+    {
+        glow /= glowTotal;
+        float evenGlow = 0.0;
+        [loop] for (k = 0u; k < 17u; k++) evenGlow += shineW[k] * min(lum(shine[k]), 4.0 * glow);
+        evenGlow /= glowTotal;
+        float3 mirrored = 0.0;
+        [loop] for (k = 0u; k < 17u; k++) mirrored += shineW[k] * bounded(shine[k], 4.0 * evenGlow);
+        // Stage in the unused half of OFF_HELD to avoid OFF_GLOW read/write races and EvenFind on the active half.
+        world.Store(heldAt(index, (gTick & 1u) ^ 1u), pack9(mirrored / glowTotal));
     }
     if (hair) fold *= min(total / (FOLD_DEEP * near), 1.0); // (deeper than that on the mean it lies under other hair, which no ray meets: it keeps that shade)
     else fold = max(pow(fold, says), FOLD_BOUND * total / near);
