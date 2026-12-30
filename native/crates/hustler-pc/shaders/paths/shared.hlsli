@@ -468,6 +468,9 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // How pictures move over their surfaces: the matrices (8), the things that stand in
 // series (8, "series"), the seconds (4), the tick of the series (4).
 #define OFF_MOVES 13904u
+// The table of the title's that says how dirty and worn each vehicle is ("materials", 8).
+// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+#define OFF_STATES 13928u
 // For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes),
 // then the head and the triangle of a thing without a list of corners.
 #define OFF_WRONG 13952u
