@@ -492,7 +492,12 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat)
     float3 f = lerp(0.04, a, saturate(finish.x));
     f += (max(1.0 - rough, f) - f) * pow(1.0 - nv, 5.0);
     coat = saturate(f);
-    float3 o = h.position + h.normal * 0.012, r = reflect(d, h.normal), light = 0.0;
+    // Polished paint is a mirror; what is dull sends each way its own share, as a facet of it lies.
+    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+    float3 t, k;
+    frame(h.normal, t, k);
+    float3 lean_ = facet(float3(-dot(d, t), -dot(d, k), max(nv, 0.02)), max(mirrorSpread(rough), 1e-5).xx, rnd2());
+    float3 o = h.position + h.normal * 0.012, r = reflect(d, t * lean_.x + k * lean_.y + h.normal * lean_.z), light = 0.0;
     uint4 sun = facts.Load4(48);
     float3 l = asfloat(sun.xyz), m = normalize(l - d);
     float nl = dot(h.normal, l);
@@ -785,6 +790,12 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 }
 // From a place the cache does not know: the sun and the lamps on it, and where
 // the way goes from there (false: nowhere).
+// From how much on a mirror is soft: the noise of single ways is evened in it, but not that of
+// the cells, that go up and down each on its own. On a floor near a wall its foot came and went
+// in patches as large as they are. ("goOn" sets it lower; panes and water are as they were.)
+// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+#define SOFT_MIRROR 0.02
+static float gSoft = 0.1;
 bool onward(Hit h, uint b, float spread, bool vehicle, inout float3 through, inout float3 light, out float3 o, out float3 d)
 {
     o = h.position + h.normal * 0.012; d = h.normal; gFine = 1.0;
@@ -798,6 +809,7 @@ bool onward(Hit h, uint b, float spread, bool vehicle, inout float3 through, ino
     // bounces there as the cache has it, not one way's luck.
     gWorth = lum(through) * INV_PI * gCam.exposure / gLevel;
     gMirrored = b == 0u && spread < 0.1;
+    bool shown = b == 0u && spread < gSoft;
     [branch] if (glossy)
     {
         s = glossAt(h.normal, glossAlpha(spread));
@@ -806,14 +818,13 @@ bool onward(Hit h, uint b, float spread, bool vehicle, inout float3 through, ino
         gWorth += lum(gGloss.f0 * more) * min(0.08 / (gShine * gShine), GLINT_MOST) * gCam.exposure / gLevel;
     }
     float3 straight = 0.0;
-    if (!(glossy && gGloss.lit)) straight = through * INV_PI * direct<2>(h.position, h.normal, gMirrored ? 2u : 1u, min(close * close, 1.0));
+    if (!(glossy && gGloss.lit)) straight = through * INV_PI * direct<2>(h.position, h.normal, shown ? 2u : 1u, min(close * close, 1.0));
     straight *= gSheet.front;
     if (gLeaf) through *= 1.0 + AROUND_THROUGH * gSheet.through;
     light += straight;
     TOLD(straight, 3u, h, (Lit)0)
     if (glossy) light += gGlints * more;
     gShine = 0.0;
-    bool shown = gMirrored;
     gWorth = 0.0; gMirrored = false;
     if (b + 1u >= BOUNCES) return false;
     if (goes && gGloss.lit) through = 0.0;

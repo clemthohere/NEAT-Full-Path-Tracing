@@ -106,15 +106,19 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     float a = f16tof32(w44 & 65535u), b = f16tof32(w44 >> 16);
     float r2 = type == 3u ? 4.0 * a * b : a * a;
     if (!all(isfinite(rgb)) || !all(isfinite(pos)) || !(lum(rgb) * r2 > 0.0)) return;
-    // The same lamp in the last frame: was it as bright?
+    // The same lamp in the last frame: was it as bright? (The same by its kind, size and reach too: the
+    // title's list changes its order, and of two lamps a foot apart one stood where the other had been.
+    // The bright one seemed to have gone out, and all the light known around was forgotten, over and over.)
+    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
+    uint its = type ^ (w12 & 65535u) * 0x9e3779b1u ^ w44 * 0x85ebca77u;
     float3 whole = pos + asfloat(cbView[12].xyz) * -1.0;
     uint kept = OFF_OLD + (bit - 8u) * 32u;
     uint4 was = world.Load4(kept), glow = world.Load4(kept + 16u);
     world.Store4(kept, uint4(asuint(whole), world.Load(0)));
-    world.Store4(kept + 16u, uint4(asuint(max(rgb, 0.0)), 0u));
+    world.Store4(kept + 16u, uint4(asuint(max(rgb, 0.0)), its));
     // (not those of vehicles: a car that passes changes nothing on most of what is
     // in sight, and all the light known there was forgotten each time one did)
-    if (!(w24 & 0xC20000u) && was.w + 1u >= world.Load(0) && distance(asfloat(was.xyz), whole) < 0.5)
+    if (!(w24 & 0xC20000u) && glow.w == its && was.w + 1u >= world.Load(0) && distance(asfloat(was.xyz), whole) < 0.5)
     {
         float3 old = asfloat(glow.xyz);
         float part = lum(max(old, rgb)) * r2 / (dot(pos, pos) + 9.0), gone = lum(abs(old - rgb)) * r2 / (dot(pos, pos) + 9.0);
