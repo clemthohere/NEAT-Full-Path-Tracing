@@ -16,6 +16,34 @@ use windows::core::{Interface, PCSTR};
 use super::{crash, driver_profile, sampler_places, strayed};
 use crate::d3d::err;
 
+#[path = "governor.rs"]
+pub(super) mod governor;
+#[path = "residency.rs"]
+mod residency;
+
+/// Whether an env-var toggle is enabled unless explicitly set to `0`/`off`/`false`/`no`.
+pub(super) fn unless_off(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// Whether the named environment variable is enabled (defaults to on unless set to `0`/`off`/`false`/`no`).
+pub(super) fn says(name: &str) -> bool {
+    unless_off(std::env::var(name).ok().as_deref())
+}
+
+/// Whether this process runs under Wine / Proton (`ntdll!wine_get_version`).
+pub(super) fn on_wine() -> bool {
+    static WINE: OnceLock<bool> = OnceLock::new();
+    *WINE.get_or_init(|| {
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+        // SAFETY: static null-terminated module and export names; handle is not owned.
+        unsafe {
+            let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+            !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+        }
+    })
+}
+
 /// What this renderer cannot do without, as far as a device says it can.
 #[derive(Clone, Copy, Debug, Default)]
 struct Can {
@@ -114,17 +142,30 @@ pub(super) fn memory_used() -> Option<[u64; 2]> {
 }
 
 /// So much of what Windows gives us is left free, or the card's memory is short.
-const SHORT: u64 = 768 << 20;
+pub(super) const SHORT: u64 = 768 << 20;
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
+static WAS_SHORT: AtomicBool = AtomicBool::new(false);
 
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
-    IS_SHORT.store(memory_used().is_some_and(|[used, room]| used + SHORT > room), Relaxed);
+    let now = Instant::now();
+    let memory = memory_used();
+    governor::frame(now, memory);
+    let short = memory.is_some_and(|[used, room]| used + SHORT > room);
+    if short || governor::tight() {
+        WAS_SHORT.store(true, Relaxed);
+    }
+    IS_SHORT.store(short, Relaxed);
 }
 
 /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.
 pub(super) fn short() -> bool {
     IS_SHORT.load(Relaxed)
+}
+
+/// Whether the card's memory has been short (or under governor pressure) at any point since the renderer started.
+pub(super) fn was_short() -> bool {
+    WAS_SHORT.load(Relaxed)
 }
 
 /// What is kept for so long with nothing in it is not wanted any more.
@@ -133,7 +174,7 @@ const KEPT: Duration = Duration::from_secs(5);
 /// Whether memory nothing has been in since then goes back to the card. (By the clock and not by frames alone: those are longest when there is not
 /// enough memory.)
 pub(super) fn is_done_with(since: Instant) -> bool {
-    short() || since.elapsed() >= KEPT
+    short() || governor::urgent() || since.elapsed() >= KEPT
 }
 
 /// This memory of the card's is to stay there when there is not enough for everybody. Windows puts away what counts least, and what it put away lies
@@ -152,8 +193,40 @@ pub(super) fn memory() -> Option<[u64; 3]> {
     Some([used, room, beside])
 }
 
+/// What Windows gives this process and what it has, of the card's own memory and of the PC's beside it (`[[room, used]; 2]`).
+pub(super) fn groups() -> Option<[[u64; 2]; 2]> {
+    let of = |kind| memory_of(kind).map(|[used, room]| [room, used]);
+    Some([of(DXGI_MEMORY_SEGMENT_GROUP_LOCAL)?, of(DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)?])
+}
+
+/// Whether the card shares the processor's own memory (`UMA`, or DXGI exposes no separate non-local segment).
+/// BIOS-carveout APUs report a non-zero dedicated carveout alongside `non_local_room == 0`.
+pub(super) fn shares_memory(uma: bool, groups: Option<[[u64; 2]; 2]>) -> bool {
+    uma || groups.is_some_and(|[_, [non_local_room, _]]| non_local_room == 0)
+}
+
+pub(super) fn is_uma() -> bool {
+    let uma = get().is_some_and(|card| {
+        let mut arch = D3D12_FEATURE_DATA_ARCHITECTURE1::default();
+        // SAFETY: a plain query for node 0 into a structure of the size given.
+        unsafe {
+            card.device.CheckFeatureSupport(
+                D3D12_FEATURE_ARCHITECTURE1,
+                (&raw mut arch).cast(),
+                size_of_val(&arch) as u32,
+            )
+        }
+        .is_ok()
+            && arch.UMA.as_bool()
+    });
+    shares_memory(uma, groups())
+}
+
 /// The same in a few words, for the log.
 pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
+    if let Some(line) = governor::line() {
+        return format!("{} of {} MiB on the card, {} beside it (DXGI); {line}", used >> 20, room >> 20, beside >> 20);
+    }
     let moved = strayed::bytes().map_or(String::new(), |bytes| format!(" ({} MiB of the card's are moved out by Windows)", bytes >> 20));
     format!("{} of {} MiB on the card, {} beside it{moved}", used >> 20, room >> 20, beside >> 20)
 }
@@ -349,5 +422,15 @@ mod tests {
         let all = cards().unwrap();
         let enough = all.iter().any(|(card, _)| device_of(card).is_ok_and(|device| Can::of(&device).lacks().is_empty()));
         assert!(enough, "{:?}", all.iter().map(|(card, _)| device_of(card).map(|d| Can::of(&d))).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn unified_memory_cards_are_detected_with_or_without_a_bios_carveout() {
+        assert!(!shares_memory(false, Some([[7 << 30, 2 << 30], [15 << 30, 1 << 30]])));
+        assert!(!shares_memory(false, None));
+        assert!(shares_memory(true, None));
+        assert!(shares_memory(true, Some([[2 << 30, 1 << 30], [14 << 30, 0]])));
+        // A 2 GiB BIOS UMA carveout where DXGI places all unified memory in LOCAL (`non_local_room == 0`).
+        assert!(shares_memory(false, Some([[8 << 30, 5 << 30], [0, 0]])));
     }
 }

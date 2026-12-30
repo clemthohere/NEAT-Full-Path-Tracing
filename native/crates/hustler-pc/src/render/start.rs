@@ -139,16 +139,37 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let pack = Arc::new(Pack::open(&places.programs)?.with_others(std::env::var_os("LARP_PC_RENDER_SWAP").map(Into::into)));
     super::hdr::pack_ready(&pack);
     let most = std::env::var("LARP_PC_RENDER_PIPELINES").ok().and_then(|v| v.trim().parse().ok()).unwrap_or_else(kept_here);
-    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?.at_most(most).without(broken(&device, folder.as_deref())).helped(helpers());
+    let keep_graphics = super::pipelines::keep_graphics_asked();
+    if keep_graphics {
+        let ram_gb = super::pipelines::memory_here() >> 30;
+        if ram_gb > 0 && ram_gb < 48 {
+            tracing::warn!(ram_gb, "PC renderer: LARP_KEEP_GRAPHICS_PIPELINES=1 enabled on <48 GB RAM; graphics pipelines will not be evicted mid-session");
+        } else {
+            tracing::info!(ram_gb, "PC renderer: LARP_KEEP_GRAPHICS_PIPELINES=1 enabled — warmed graphics pipelines stay resident");
+        }
+    }
+    let compute_stays = super::pipelines::compute_stays_asked();
+    let pipelines = Pipelines::with(&device, pack.clone(), PIPELINE_THREADS, compiled)?
+        .at_most(most)
+        .keep_graphics(keep_graphics)
+        .compute_stays(compute_stays)
+        .without(broken(&device, folder.as_deref()))
+        .helped(helpers());
     let space = Arc::new(Space::new(&device)?);
     let textures = Arc::new(Textures::new(&device)?);
     let tables = Arc::new(space.near(TABLES)?);
     let files = Files::new(&device)?;
     let views = Views::new(&device, space.clone(), textures.clone(), tables, files.clone())?;
     // A draw waits for its pipeline. What is left out may never come again: the engine fills tables its lighting divides by once, while it
-    // starts, and draws into atlases when something appears.
+    // starts, and draws into atlases when something appears. Once in-world, graphics draws share a bounded per-frame wait budget (`LARP_PIPELINE_WAIT_MS`).
     let wait = if std::env::var("LARP_PC_RENDER_WAIT").is_ok_and(|v| v.trim() == "0") { Duration::ZERO } else { WAIT };
-    let programs = Programs::new(pipelines, Box::new(device::described), wait).noted_in(drawn);
+    let wait_budget = super::programs::pipeline_wait_budget();
+    if let Some(budget) = wait_budget {
+        tracing::info!(budget_ms = budget.as_millis() as u64, "PC renderer: in-world graphics pipeline wait budget enabled (LARP_PIPELINE_WAIT_MS)");
+    } else {
+        tracing::info!("PC renderer: in-world graphics pipeline wait budget disabled (LARP_PIPELINE_WAIT_MS=0)");
+    }
+    let programs = Programs::new(pipelines, Box::new(device::described), wait).with_wait_budget(wait_budget).noted_in(drawn);
     super::clock::start(&device);
     {
         let space = space.clone();

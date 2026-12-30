@@ -455,12 +455,12 @@ pub(super) fn apart(list: &ID3D12GraphicsCommandList7, input: &Inputs, picture: 
     let copied = COPIED.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|(size, at)| size == input.render && super::frames::now().saturating_sub(at) <= 1);
     // SAFETY: a plain query.
     let dry = copied && falls && way() == Way::After && floats(unsafe { picture.resource.GetDesc() }.Format);
-    let depth = input.depth_tex.as_ref().filter(|_| input.depth_format != 0).map(|tex| (tex.viewed(false, 0), DXGI_FORMAT(input.depth_format as i32)));
+    let depth = input.depth_tex.as_ref().filter(|_| input.depth_format != 0).map(|tex| (&tex.resource, DXGI_FORMAT(input.depth_format as i32)));
     let format = vectors.view(None, false).map(|(words, _)| words[0]).filter(|&f| f != 0).unwrap_or(vectors.format);
     let flags = depth.map_or(0, |_| 1 | u32::from(input.flags & dlss::FFX_DEPTH_INVERTED != 0) << 1) | u32::from(dry) << 2;
     // SAFETY: an open list of ours; the title's textures live as long as the frame, ours for some frames more.
     unsafe {
-        let views = [depth, Some((vectors.viewed(false, 0), DXGI_FORMAT(format as i32))), dry.then(|| (picture.viewed(false, 0), PICTURE)), dry.then_some((&ours.before, PICTURE))];
+        let views = [depth, Some((&vectors.resource, DXGI_FORMAT(format as i32))), dry.then(|| (&picture.resource, PICTURE)), dry.then_some((&ours.before, PICTURE))];
         passes.apart(&card.device, list, views, &ours, &words(input.render, input.upscale, input.mv_scale, flags, then));
     }
     static SAID: AtomicU8 = AtomicU8::new(0);

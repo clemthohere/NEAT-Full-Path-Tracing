@@ -7,26 +7,39 @@ use std::sync::atomic::AtomicUsize;
 
 use larp_game::hooks::{Function, Hooks};
 
+mod addon_records;
 mod batch_contexts;
 mod beside;
 pub(crate) mod beside_shared;
 pub mod budget;
 pub mod color_filter;
+mod crashguard;
 pub mod crowds;
-pub mod effects;
-pub mod exit_game;
 pub(crate) mod driver_threads;
+mod early;
+pub mod effects;
+mod entity_components;
+mod event_pool;
+pub mod exit_game;
 mod far_objects;
 pub mod first_person;
 mod hair;
 mod hand_over;
+mod image;
+mod interior_bounds;
 pub(crate) mod job_trace;
 pub(crate) mod jobs;
+mod kind_lookup;
 pub(crate) mod lamp_shadows;
 pub(crate) mod mirror_trees;
+mod model_check;
 pub(crate) mod model_waits;
+mod node_lock;
+mod node_wait;
 mod occlusion;
 pub(crate) mod order;
+mod page_transitions;
+mod patch_pair;
 mod phone;
 mod pt_plants;
 pub mod rain;
@@ -38,15 +51,24 @@ mod record_room;
 mod record_sets;
 pub(crate) mod reflections;
 mod save_wait;
+mod shared_pages;
 mod small;
 mod steady_reflections;
 mod tables;
 mod textures;
 pub mod threads;
 pub(crate) mod timecycle;
+mod title_code;
 pub(crate) mod title_pools;
 pub(crate) mod turns;
+mod uploads;
+mod vehicle_lod_distances;
+mod vehicleguard;
+mod vehfree;
+mod vehlock;
 pub mod view_angle;
+mod view_guard;
+mod visible;
 pub(crate) mod watchdog;
 mod water_order;
 pub(crate) mod weather;
@@ -112,6 +134,11 @@ fn on_unless_off(name: &str) -> bool {
     !std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 
+/// Alias used by guards adapted from Tequila / LarpSandwich Native.
+fn enabled(name: &str) -> bool {
+    on_unless_off(name)
+}
+
 /// How many bytes the program mapped at `base` takes, by its own headers.
 ///
 /// # Safety
@@ -140,8 +167,12 @@ pub(crate) fn thread_block() -> usize {
 /// The program of this build ([`crate::title::BUILD`]) is mapped at `base` and nothing of it runs yet; the settings are loaded.
 pub unsafe fn install(base: usize) -> Result<(), String> {
     let hooks = places()?;
+    let bytes = unsafe { image_bytes(base) };
     // SAFETY: by contract.
     unsafe {
+        early::install(crate::title::BUILD, base)?;
+        visible::install(crate::title::BUILD, base)?;
+        shared_pages::install(crate::title::BUILD, base);
         ranges::install(base, hooks)?;
         tables::install(base, hooks)?;
         textures::install(base)?;
@@ -180,9 +211,26 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         mirror_trees::install(base);
         beside::install(base);
         occlusion::install(base);
-        water_order::install(base, image_bytes(base));
+        water_order::install(base, bytes);
         watchdog::install(base);
+        // (Engine crash and 30 s watchdog deadlock guards from Tequila v1.0.0, larp-more-better, Darner, LarpSandwich Native, and Suspect Native.)
+        crashguard::install(crate::title::BUILD, base);
+        vehicleguard::install(crate::title::BUILD, base);
+        view_guard::install(crate::title::BUILD, base);
     }
+    vehfree::install(crate::title::BUILD, base, bytes);
+    vehlock::install();
+    node_lock::install(crate::title::BUILD, base);
+    node_wait::install(crate::title::BUILD, base);
+    event_pool::install(base);
+    vehicle_lod_distances::install(base);
+    interior_bounds::install(base);
+    entity_components::install(base);
+    page_transitions::install(base);
+    model_check::install(base);
+    kind_lookup::install(base);
+    addon_records::install(base);
+    uploads::install(base);
     watchdog::begin();
     // (Both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` say otherwise.)
     weather::install(base);

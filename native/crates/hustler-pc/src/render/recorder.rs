@@ -339,6 +339,12 @@ impl Renderer {
                 space.no_longer(address, len);
             }
         }));
+        let of = Arc::downgrade(&views);
+        textures.on_twins(Box::new(move |object| {
+            if let Some(views) = of.upgrade() {
+                views.twins_turned(object);
+            }
+        }));
         let (of, all) = (Arc::downgrade(&views), lists.clone());
         textures.on_want_of_room(Box::new(move |these| {
             all.still(&mut || {
@@ -377,13 +383,18 @@ impl Renderer {
     /// The texture of an object, if something was done with it so far or is now (`written`: shaders are to write it).
     pub(crate) fn texture(&self, object: usize, written: bool) -> Option<Arc<Tex>> {
         let there = self.textures.get(object);
-        if there.is_some() || !written {
+        if !written {
             return there;
         }
-        match resources::what(object) {
-            Some(What::Texture { desc, .. }) if Shape::of(&desc).drawn() => self.textures.of(object, &desc),
-            _ => None,
-        }
+        let tex = match there {
+            Some(tex) => tex,
+            None => match resources::what(object) {
+                Some(What::Texture { desc, .. }) if Shape::of(&desc).drawn() => self.textures.of(object, &desc)?,
+                _ => return None,
+            },
+        };
+        self.textures.to_write(object, &tex);
+        Some(tex)
     }
 
     /// The texture of the API object `object` is one the card writes: what is in it is in ours, and not in the title's memory.
@@ -1434,10 +1445,27 @@ impl Recorder {
         if self.compute_queue || !waits::exact() { self.tracker.memory() } else { self.tracker.wait(w) }
     }
 
+    fn views_turned(&mut self) {
+        self.went = self.r.views.went();
+        self.copies.clear();
+        self.runs.clear();
+        self.tables.iter_mut().flatten().for_each(|t| t.dirty = true);
+    }
+
+    /// [`Renderer::texture`], for a barrier. What shaders write in place of a depth texture may be made just now, by us or by somebody else, and the
+    /// list may have copies of views from before that.
+    fn texture_for(&mut self, object: usize, written: bool) -> Option<Arc<Tex>> {
+        let tex = self.r.texture(object, written)?;
+        if written && tex.has_beside() && self.open.is_some() && self.went != self.r.views.went() {
+            self.views_turned();
+        }
+        Some(tex)
+    }
+
     /// One texture barrier of the engine's: its layouts before and after, the texture, the part.
     pub(crate) fn texture_barrier(&mut self, layouts: [u32; 2], object: usize, sub: [u32; 6]) {
         let after = layouts[1];
-        if let Some(tex) = self.r.texture(object, after == WRITTEN) {
+        if let Some(tex) = self.texture_for(object, after == WRITTEN) {
             // (Targets become ones when they are bound.)
             let target = matches!(after, 2 | 4);
             // Between halves of a split, enter keeps the pending changes instead of rebuilding them.
@@ -1448,7 +1476,7 @@ impl Recorder {
 
     /// The engine wants a texture in a state for the first time in its segment (`written`: shaders write it).
     pub(crate) fn first_use(&mut self, object: usize, range: [u16; 3], written: bool) {
-        if let Some(tex) = self.r.texture(object, written) {
+        if let Some(tex) = self.texture_for(object, written) {
             self.tracker.state(&tex, Range::of_engine(range, &tex), written, self.open.is_some() || self.tracker.carried());
         }
     }
@@ -1683,7 +1711,7 @@ impl Recorder {
         let mut found: Vec<(Arc<Tex>, [Writes; 2])> = Vec::with_capacity(entries.len());
         for &entry in entries {
             let Some(Says::Unordered { resource, desc }) = (Look { recorder: self, roots }).says(1, entry) else { continue };
-            let Some(tex) = self.r.textures.get(resource.object).filter(|t| t.twins[0].is_some()) else { continue };
+            let Some(tex) = self.r.textures.get(resource.object).filter(|t| t.has_beside()) else { continue };
             let Some((_, part)) = tex.view(desc.as_ref(), true) else { continue };
             let all = counted && texels != 0 && [tex.title.width as u32, tex.title.height].iter().zip(groups).all(|(&size, n)| u64::from(n) * u64::from(texels) >= u64::from(size));
             let at = found.iter().position(|f| f.0.id == tex.id).unwrap_or_else(|| {

@@ -121,6 +121,32 @@ struct Heap {
     born: Instant,
 }
 
+/// Pure retention rule for empty file-texture heaps (Tequila `9cc05f6`, `328eb7f`, GPL-3.0-or-later):
+/// keep one empty nominal heap for `keep` (5 s) even under `short`, unless `closing` or `spare` is false
+/// (compacting, moving strayed heaps, or urgent VRAM pressure).
+fn empty_heap_goes(empty: Option<Instant>, closing: bool, short: bool, keep: Duration, spare: &mut bool) -> bool {
+    let Some(empty) = empty else {
+        return false;
+    };
+    if closing || empty.elapsed() >= keep {
+        return true;
+    }
+    if !short {
+        return false;
+    }
+    if *spare {
+        *spare = false;
+        return false;
+    }
+    true
+}
+
+impl Heap {
+    fn goes(&self, short: bool, keep: Duration, spare: &mut bool) -> bool {
+        empty_heap_goes(self.empty, self.closing.is_some(), short, keep, spare)
+    }
+}
+
 /// A stretch of a heap: of which kind and number, where, and how long.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Place {
@@ -470,16 +496,19 @@ impl Card {
     fn take(&self, kind: usize, bytes: u64, of: &Weak<Tex>, since: Option<Instant>) -> Result<(ID3D12Heap, Place), String> {
         let bytes = bytes.max(1).next_multiple_of(STEP[kind]);
         let mut heaps = lock(&self.heaps);
-        for (n, h) in heaps[kind].iter_mut().enumerate() {
-            if let Some(h) = h
-                && h.closing.is_none()
-                && since.is_none_or(|since| h.born >= since)
-                && let Some(at) = h.stretches.take(bytes)
-            {
-                h.empty = None;
-                h.used += bytes;
-                h.of.insert(at, of.clone());
-                return Ok((h.heap.clone(), Place { kind, heap: n, at, bytes }));
+        for only_free in [true, false] {
+            for (n, h) in heaps[kind].iter_mut().enumerate() {
+                if let Some(h) = h
+                    && h.closing.is_none()
+                    && (h.used > 0 || (!only_free && since.is_none()))
+                    && since.is_none_or(|since| h.born >= since)
+                    && let Some(at) = h.stretches.take(bytes)
+                {
+                    h.empty = None;
+                    h.used += bytes;
+                    h.of.insert(at, of.clone());
+                    return Ok((h.heap.clone(), Place { kind, heap: n, at, bytes }));
+                }
             }
         }
         let size = HEAP[kind].max(bytes);
@@ -536,8 +565,10 @@ impl Card {
                     (h.closing, h.rests) = (None, Some(Instant::now()));
                     self.counts.stubborn.fetch_add(1, Relaxed);
                 }
-                all += h.bytes;
-                free += h.bytes - h.used;
+                if h.used > 0 {
+                    all += h.bytes;
+                    free += h.bytes - h.used;
+                }
                 closing += usize::from(h.closing.is_some());
             }
             if let Some(since) = since {
@@ -606,8 +637,10 @@ impl Card {
         let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
         // SAFETY: a plain query into our own structure.
         unsafe { self.adapter.as_ref()?.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
-        self.short.store(info.CurrentUsage + SHORT > info.Budget, Relaxed);
-        Some((info.Budget, info.CurrentUsage))
+        let effective = info.Budget.min(super::card::governor::target());
+        let short = info.CurrentUsage + SHORT > effective || super::card::governor::tight();
+        self.short.store(short, Relaxed);
+        Some((effective, info.CurrentUsage))
     }
 
     fn chunk(&self, bytes: u64) -> Result<Arc<Chunk>, String> {
@@ -1033,10 +1066,27 @@ impl Worker {
     fn tidy(card: &Card) {
         let mut gone = Vec::new();
         let short = card.short.load(Relaxed);
-        for h in lock(&card.heaps).iter_mut().flatten() {
-            if h.as_ref().is_some_and(|h| h.empty.is_some_and(|e| short || h.closing.is_some() || e.elapsed() >= KEPT)) {
-                card.counts.emptied.fetch_add(u64::from(h.as_ref().is_some_and(|h| h.closing.is_some())), Relaxed);
-                gone.extend(h.take());
+        let moving = lock(&card.back).since().is_some();
+        let urgent = super::card::governor::urgent();
+        for (kind, list) in lock(&card.heaps).iter_mut().enumerate() {
+            let mut spare = !moving && !urgent;
+            let nominal = HEAP[kind];
+            for h in list {
+                let Some(is) = h else { continue };
+                if is.empty.is_none() {
+                    continue;
+                }
+                let closed = is.closing.is_some();
+                let mut one = spare && is.bytes == nominal;
+                let had = one;
+                if is.goes(short, KEPT, &mut one) {
+                    if closed {
+                        card.counts.emptied.fetch_add(1, Relaxed);
+                    }
+                    gone.extend(h.take());
+                } else if had && !one {
+                    spare = false;
+                }
             }
         }
         card.choose();
@@ -1334,5 +1384,25 @@ mod tests {
             assert!(view(not).is_none(), "{format} as {not}");
         }
         assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn spare_empty_heap_stays_under_short_and_drops_on_urgent_or_expiry() {
+        let recent = Some(Instant::now());
+        let old = Some(Instant::now() - Duration::from_secs(60));
+        // Non-empty heaps never go.
+        let mut spare = true;
+        assert!(!empty_heap_goes(None, false, true, KEPT, &mut spare) && spare);
+        // Under normal short pressure, the first empty nominal heap is kept as a spare for KEPT (5 s); the second goes.
+        assert!(!empty_heap_goes(recent, false, true, KEPT, &mut spare) && !spare);
+        assert!(empty_heap_goes(recent, false, true, KEPT, &mut spare));
+        // Under urgent VRAM pressure (`spare == false`), even the first empty heap drops immediately.
+        let mut urgent_spare = false;
+        assert!(empty_heap_goes(recent, false, true, KEPT, &mut urgent_spare));
+        // Closing or expired heaps always go without consuming the spare slot.
+        let mut spare = true;
+        assert!(empty_heap_goes(recent, true, true, KEPT, &mut spare) && spare);
+        assert!(empty_heap_goes(old, false, true, KEPT, &mut spare) && spare);
+        assert!(!empty_heap_goes(recent, false, false, KEPT, &mut spare) && spare);
     }
 }

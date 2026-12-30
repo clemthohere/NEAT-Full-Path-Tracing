@@ -1152,7 +1152,7 @@ fn draws_of_every_kind_make_the_picture_they_should() {
         assert!(d.r.textures.get(other).is_none());
         println!("{}", d.r.views.line());
         d.rec.first_use(other, [0xffff; 3], true);
-        assert!(d.r.textures.get(other).is_some_and(|t| t.bytes >= 4 * 64));
+        assert!(d.r.textures.get(other).is_some_and(|t| t.bytes() >= 4 * 64));
         println!("{}\n{}", d.r.views.line(), d.r.textures.line());
         d.set(at::PROGRAM, compute[1]);
         d.bind(1, 2, d.record(32));

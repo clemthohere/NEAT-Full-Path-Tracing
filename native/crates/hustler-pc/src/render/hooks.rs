@@ -99,6 +99,11 @@ struct State {
 
 static STATE: OnceLock<State> = OnceLock::new();
 
+/// Whether the card is through with every command list begun before `when`.
+pub(super) fn list_through(when: Instant) -> bool {
+    STATE.get().is_some_and(|state| state.lists.through(when))
+}
+
 /// Where the engine's program is mapped, once its functions are ours.
 pub(super) fn base() -> Option<usize> {
     STATE.get().map(|s| s.base)
@@ -396,10 +401,10 @@ unsafe fn dlss_in(r: &mut Recorder, ask: &super::dlss::Ask) -> Result<(), String
     let format = output.view(None, true).map(|(words, _)| words[0]);
     let first = format.and_then(|f| super::sharpen::instead(ask.upscale, f, ask.flags & super::dlss::FFX_HDR != 0));
     let mut input = super::dlss::Inputs {
-        color: color.viewed(false, 0).as_raw(),
-        depth: depth.viewed(false, 0).as_raw(),
-        vectors: vectors.viewed(false, 0).as_raw(),
-        exposure: exposure.as_ref().map_or(std::ptr::null_mut(), |t| t.viewed(false, 0).as_raw()),
+        color: color.resource.as_raw(),
+        depth: depth.resource.as_raw(),
+        vectors: vectors.resource.as_raw(),
+        exposure: exposure.as_ref().map_or(std::ptr::null_mut(), |t| t.resource.as_raw()),
         output: first.as_ref().map_or(&output.resource, |f| &f.texture).as_raw(),
         jitter: ask.jitter,
         mv_scale: ask.mv_scale,
@@ -505,7 +510,7 @@ fn tell_of_inputs(of: [Option<&Arc<Tex>>; 7]) {
     let all: Vec<String> = names
         .iter()
         .zip(of)
-        .filter_map(|(name, t)| t.map(|t| format!("{name} {} ({}x{} format {}, at {:#x})", t.id, t.title.width, t.title.height, t.format, t.viewed(false, 0).as_raw() as usize)))
+        .filter_map(|(name, t)| t.map(|t| format!("{name} {} ({}x{} format {}, at {:#x})", t.id, t.title.width, t.title.height, t.format, t.resource.as_raw() as usize)))
         .collect();
     tracing::info!("PC renderer: DLSS in frame {} is given {}", super::frames::now(), all.join(", "));
 }
@@ -562,7 +567,7 @@ unsafe fn dlss_beside(
         Some(copy) => copy.twin.as_raw(),
         None => {
             reads.push(tex.id);
-            tex.viewed(false, 0).as_raw()
+            tex.resource.as_raw()
         }
     };
     let engines = (input.depth, input.exposure);
