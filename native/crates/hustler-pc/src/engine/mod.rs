@@ -28,6 +28,7 @@ pub mod first_person;
 mod gradient;
 mod hair;
 mod hand_over;
+pub mod hud_width;
 mod image;
 mod interior_bounds;
 pub(crate) mod job_trace;
@@ -56,6 +57,7 @@ mod record_room;
 mod record_sets;
 pub(crate) mod reflections;
 mod save_wait;
+pub mod shapes;
 mod shared_pages;
 mod small;
 mod steady_reflections;
@@ -83,6 +85,8 @@ pub(crate) mod watchdog;
 mod water_order;
 pub(crate) mod weather;
 pub(crate) mod wet_ground;
+pub mod wide;
+pub mod wide_interface;
 
 pub use small::leave_out_levels;
 

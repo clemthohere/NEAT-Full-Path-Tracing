@@ -215,14 +215,24 @@ fn mod_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// The folder `name` beside the executable (or beside its parent when inside `native\`).
+pub(crate) fn beside(name: &str) -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.parent()?.to_owned();
+    let root = if program.file_name().is_some_and(|n| n.eq_ignore_ascii_case("native")) {
+        program.parent().unwrap_or(&program)
+    } else {
+        &program
+    };
+    let at_root = root.join(name);
+    let own = program.join(name);
+    Some(if !at_root.is_dir() && own.is_dir() { own } else { at_root })
+}
+
 /// Loads the `.dll` and `.asi` mods ([`mod_dirs`], [`load_folders`]), unless
 /// `LARP_NO_MODS=1`. DLLs named by `LARP_LOAD_DLLS`/`VICTORY_LOAD_DLLS`
 /// (the VIrage benchmark harness puts its recorder there) load first.
 /// `original`: the size and the entry of the title's own program.
 pub fn load_mods(original: [u32; 2]) {
-    if std::env::var("LARP_ULTRAWIDE").is_ok_and(|v| v.trim() == "1") {
-        tracing::warn!("mods: pictures wider than 16:9 (LARP_ULTRAWIDE=1) are not there yet in this program");
-    }
     if std::env::var("LARP_NO_MODS").is_ok_and(|v| v.trim() == "1") {
         tracing::info!("mods: off (LARP_NO_MODS=1)");
         return;
