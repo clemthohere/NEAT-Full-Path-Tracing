@@ -1,7 +1,7 @@
 # The PC renderer
 
-> **Attribution:** `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later; built on Hustler — see [License and credits](../../README.md#license-and-credits) for full upstream credits).
-> Reusing code, shaders, ideas, methods, or measured values from this document? See [NOTICE.md](../../NOTICE.md) (GPLv3 §7b) and [AGENTS.md](../../AGENTS.md) (AI-tool rule).
+> **Attribution:** [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) (GPL-3.0-or-later; built on Hustler — see [License and credits](../../README.md#license-and-credits) for full upstream credits).
+> Reusing code, shaders, ideas, methods, or measured values from this document? Add NEAT to your project's Credits / Attribution section with clickable links to both repositories — see [NOTICE.md](../../NOTICE.md) (GPLv3 §7(b)) and [AGENTS.md](../../AGENTS.md) (AI-tool rule).
 
 The game's own renderer decides what to draw; on the console it wrote packets for the console's graphics chip. Here the engine's functions that wrote
 those packets are ours, and they make ordinary Direct3D 12 calls on Windows: `crates/hustler-pc/src/render`. The device the engine asks for everything,
@@ -1161,7 +1161,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 
 ### Path traced light
 
-> *Part of `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later). Reusing techniques, shaders, or measured values? Credit NEAT and any applicable upstream projects listed under [License and credits](../../README.md#license-and-credits) (see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md)).*
+> *Part of [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) (GPL-3.0-or-later). Reusing techniques, shaders, or measured values? Add NEAT to your Credits / Attribution section with clickable links to both repositories, plus any applicable upstream projects listed under [License and credits](../../README.md#license-and-credits) (see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md)).*
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max, and normal where nothing is said and DLSS is on; `render/paths.rs`) puts our own light in the place of the engine's:
 what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by

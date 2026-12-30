@@ -1,6 +1,6 @@
 # NEAT v0.17.6 · Version 17.6: rich shadowed leather, chromatic curtain bounce, and warm lampshade rim light
 
-A release on top of [version 17.5](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.5), whose notes say what else is new. If something goes wrong, [version 17.5](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.5) stays available.
+A release on top of [version 17.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.5), whose notes say what else is new. If something goes wrong, [version 17.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.5) stays available.
 
 **NVIDIA RTX only.** Bring your own legally obtained game files: none are included here.
 
@@ -9,7 +9,7 @@ A release on top of [version 17.5](https://github.com/clemthohere/NEAT-Xbox-comp
 - **Natural shadowed dark leather and two-layer clothing:** honors velvet sheen and coated clothing top layers on characters with tighter fold self-occlusion, eliminating the chalky metallic blue-white specular washout on shadowed dark leather while keeping eyes, skin, hair, and wet mirrors untouched.
 - **Chromatic curtain bounce and safe air-gap translucency:** preserves full RGB cloth transmission tint so sunlit colored curtains cast true colored indirect bounce onto nearby walls, while keeping solid architectural walls and ceiling cavities 100% opaque with zero light leaks.
 - **Cleaner translucent lampshade rim lighting:** prevents close bulbs from being clipped near lampshade rims for smooth, warm translucent glow.
-- Builds on [version 17.5](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.5)'s strand-lit hair, truer sunlit room bounce, crisp fabric weave, and grounded wet-road crevices.
+- Builds on [version 17.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.5)'s strand-lit hair, truer sunlit room bounce, crisp fabric weave, and grounded wet-road crevices.
 
 Verified on our RTX 5080 Laptop test PC with clean captures across day, night, wet roads, sunlit interiors, and close-up characters with no crashes.
 
@@ -35,8 +35,8 @@ Verified on our RTX 5080 Laptop test PC with clean captures across day, night, w
 
 ## About the download
 
-GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.6). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
+GitHub built these files from the [public source](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6). They are not signed, so Windows may warn you. Compare the ZIP with `SHA256SUMS.txt` if you want to be sure.
 
-NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer · GPL-3.0-or-later (attribution term for NEAT's own files in [NOTICE.md](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/NOTICE.md), GPLv3 §7b; AI tools: read [AGENTS.md](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/AGENTS.md)).
+[NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later (attribution term for NEAT's own files in [NOTICE.md](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/NOTICE.md), GPLv3 §7(b); AI tools and forks: read [AGENTS.md](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/AGENTS.md)).
 
-NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).
+NEAT stands on the work of Hustler, VODKA, larp, VIPT, Tequila, larp-more-better, Darner, VISE, whibwhi, Beer, Fidelity and Whiskey. See [License and credits](https://github.com/clemthohere/NEAT-Full-Path-Tracing/blob/hustler-NEAT-path-tracing/README.md#license-and-credits).

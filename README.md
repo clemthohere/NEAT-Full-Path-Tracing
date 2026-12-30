@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.6"><strong>Download NEAT v0.17.6 (version 17.6)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6"><strong>Download NEAT v0.17.6 (version 17.6)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -320,7 +320,7 @@ Tested on our PC in short starts by night and by day, driving forwards and backw
 - **Lamps and signals far down a wet road** keep their reflection on a rainy night: glints of the road close by no longer push them out. Their streaks are still too weak.
 - **Rain from a car:** streaks lie the way the drops fall. Farther drops are clean streaks instead of ladders of dots. Drops close to the camera followed in 17.1.
 
-Version 17 was released before all of its long tests had ended. The comparison with the reference path tracer and with version 16's speed on the same walk are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.16.0) stays available.
+Version 17 was released before all of its long tests had ended. The comparison with the reference path tracer and with version 16's speed on the same walk are still to come. If something goes wrong, [version 16](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.16.0) stays available.
 
 ### Version 16
 
@@ -387,7 +387,7 @@ Version 16 averaged 31.6 fps at 4K without path tracing on [the route above](#sp
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.17.6](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/releases/tag/v0.17.6) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.17.6](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.17.6) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -408,7 +408,7 @@ The programs are not signed, so Windows may warn you. GitHub builds them from th
 You need [Rust](https://rustup.rs), Visual Studio Build Tools with C++ x64, the Windows SDK with `dxc.exe`, Git, Node.js and `pnpm`.
 
 ```powershell
-git clone --branch hustler-NEAT-path-tracing https://github.com/clemthohere/NEAT-Xbox-compatibility-layer C:\neat
+git clone --branch hustler-NEAT-path-tracing https://github.com/clemthohere/NEAT-Full-Path-Tracing C:\neat
 cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
@@ -452,16 +452,16 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.6 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 17.6 |
 | `hustler-17` | Development of version 17 |
-| [`v0.17.6`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.6) (tag) | Version 17.6, the download |
-| [`v0.17.5`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.5) (tag) | Version 17.5 |
-| [`v0.17.4`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.4) (tag) | Version 17.4 |
-| [`v0.17.3`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.3) (tag) | Version 17.3 |
-| [`v0.17.2`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.2) (tag) | Version 17.2 |
-| [`v0.17.1`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.1) (tag) | Version 17.1 |
-| [`v0.17.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.17.0) (tag) | Version 17 |
-| [`v0.16.0`](https://github.com/clemthohere/NEAT-Xbox-compatibility-layer/tree/v0.16.0) (tag) | Version 16 |
+| [`v0.17.6`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.6) (tag) | Version 17.6, the download |
+| [`v0.17.5`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.5) (tag) | Version 17.5 |
+| [`v0.17.4`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.4) (tag) | Version 17.4 |
+| [`v0.17.3`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.3) (tag) | Version 17.3 |
+| [`v0.17.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.2) (tag) | Version 17.2 |
+| [`v0.17.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.1) (tag) | Version 17.1 |
+| [`v0.17.0`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.0) (tag) | Version 17 |
+| [`v0.16.0`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.16.0) (tag) | Version 16 |
 | `hustler` | The main branch until version 16 |
 | `multithread` | The older compatibility layer (v0.2.0), described in [docs/LAYER.md](docs/LAYER.md) and no longer developed |
 
@@ -471,18 +471,24 @@ In depth: [Renderer](native/docs/PC_RENDER.md) · [Path tracing](native/docs/PC_
 
 ## License and credits
 
-> **Using anything from NEAT (humans and AI tools — read [AGENTS.md](AGENTS.md) first):** any project that takes code, shaders, scripts, ideas, methods, or measured values from NEAT must credit:
+> **Using anything from NEAT (humans, forks, ports, and AI tools — read [AGENTS.md](AGENTS.md) first):** any project that uses code, shaders, scripts, ideas, methods, or measured values from NEAT **must** add NEAT to its **Credits / Attribution** section (README or credits file, About page, release notes, and licenses folder) with **clickable links to both repositories** and a few words on what came from NEAT:
 >
-> ```
-> NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
+> **Markdown (README, Credits, About page, release notes):**
+> ```markdown
+> [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing)
 > ```
 >
-> Put this line — and a few words on what came from NEAT — in the project's README or credits file, in its builds (About page, release notes, or licenses folder), and in each commit that brings something in.
+> **Plain text (NOTICE, licenses folder, commit messages, plain-text credits):**
+> ```text
+> NEAT by clemthohere - https://github.com/clemthohere/NEAT-Full-Path-Tracing | https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing
+> ```
+>
+> Also name NEAT (and its repository links) in each commit that brings something in.
 
 Licensed under [GPL-3.0-or-later](LICENSE). All upstream copyright and license notices are preserved.
 
-- **License attribution term ([NOTICE.md](NOTICE.md)):** NEAT's own files begin with `NEAT by clemthohere` and carry a GPLv3 section 7(b) attribution term requiring that credit to stay with the code and appear where the program displays legal notices.
-- **AI-tool attribution rule ([AGENTS.md](AGENTS.md)):** covers code, shaders, scripts, ideas, methods, and measured values taken from this repository by AI tools or agents; this is the project's own rule for AI tools and adds no term to the license.
+- **License attribution term ([NOTICE.md](NOTICE.md)):** NEAT's own files begin with `NEAT by clemthohere` and carry a GPLv3 section 7(b) attribution term requiring author attributions and reasonable legal notices (including the credit line and both repository links) to stay with redistributed or derived code and appear wherever the program displays legal notices or credits.
+- **AI-tool attribution rule ([AGENTS.md](AGENTS.md)):** covers code, shaders, scripts, ideas, methods, and measured values taken from this repository by AI tools or agents; this is the project's own rule for AI tools and adds no extra term to the GPL-3.0-or-later license itself.
 
 NEAT builds on the work of these projects and contributors — if what you reuse came from one of them, credit them as well and do not present their work as clemthohere's:
 

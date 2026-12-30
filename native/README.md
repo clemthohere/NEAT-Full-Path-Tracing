@@ -1,6 +1,6 @@
 # NEAT native
 
-> Part of `NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer` (GPL-3.0-or-later) — see [NOTICE.md](../NOTICE.md) and [AGENTS.md](../AGENTS.md) for license and attribution terms.
+> Part of [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) (GPL-3.0-or-later) — see [NOTICE.md](../NOTICE.md) and [AGENTS.md](../AGENTS.md) for license and attribution terms (reusing anything from NEAT requires crediting NEAT with clickable links to both repositories).
 
 The title as a Windows program with a renderer of its own. The title's x64 code runs as it is; the 84 functions of its engine that wrote packets
 for the console's graphics chip are replaced by ours, which make ordinary Direct3D 12 calls. No console is imitated, and nothing is translated
