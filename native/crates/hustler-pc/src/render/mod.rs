@@ -111,7 +111,7 @@ pub(crate) mod records;
 pub(crate) mod resources;
 mod rings;
 mod sampler_places;
-mod samplers;
+pub(crate) mod samplers;
 mod sizes;
 pub(crate) mod sharpen;
 mod shown;
@@ -196,6 +196,11 @@ pub(crate) fn card_memory() -> u64 {
 /// What the game has of the card's memory, and what Windows gives it.
 pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
     card::memory_used()
+}
+
+/// Whether the card's memory is constrained (`(small, tight)`), safe to call from streaming workers.
+pub(crate) fn card_memory_pressure() -> (bool, bool) {
+    card::memory_pressure()
 }
 
 /// How many bytes of the card's memory Windows has moved out of it, if they are worth a word.

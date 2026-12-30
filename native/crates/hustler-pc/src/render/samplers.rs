@@ -107,6 +107,16 @@ fn detail_of(bias: Option<&str>, second: Option<&str>) -> Detail {
     Detail::Asked(bias.and_then(|v| v.trim().parse::<f32>().ok()).filter(|n| n.is_finite()).unwrap_or(0.0))
 }
 
+/// The sampler mip-bias mode for `engine::texture_distance`: 0.0 when secondary bias is off,
+/// 101.0 for `auto-soft`, and 102.0 for the default upscaler bias.
+pub(crate) fn bias_for_streaming() -> f64 {
+    match detail() {
+        Detail::Ignored => 0.0,
+        Detail::Soft => 101.0,
+        Detail::Asked(_) => 102.0,
+    }
+}
+
 impl Detail {
     /// What is added to the level: the engine's `first` number (a sampler's own) and its `second`. While it enlarges the picture `n` times, it
     /// gives every sampler of a surface a second number of `-log2(n) - 1`, which is what NVIDIA and AMD advise: -2 from half the size. (Sixteenths
