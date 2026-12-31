@@ -1326,7 +1326,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
     // What is known of the place: each pixel asks for itself, here or right
     // beside. The hint its rays went by is that of all its tile, and would
     // show as a square ("mix" asks the same).
-    a.here = hintNear(a.o.s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
+    a.here = hintNear(a.o.s.p, unpackNormal(g.y), length(a.o.s.p), hash32(index ^ gTick * 0x9e3779b9u));
     a.sky = a.here != NO_HINT ? openThere(a.here) : 0.0;
     // A place that is known has a bound of its own on what one ray may bring:
     // a few times what usually comes. What that cuts is given back in "mix".
@@ -1350,7 +1350,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
 }
 // Whether the tile's ways teach a hint in this frame. (All of a tile or none of it, or those that do not would wait for the others all the same.)
 bool teaches(uint2 at) { return (hash32(((at.y >> 3) << 16 | (at.x >> 3)) ^ hash32(gTick * 0x9e3779b9u)) & 1u) != 0u; }
-uint taughtBy(Settled a) { float3 its = unpackNormal(world.Load(OFF_FG + a.index * 16u + 4u)); return hintAt(a.o.s.p + gCam.position, its, hintSide(its, a.index * 0x85ebca77u + gTick), a.z, true); }
+uint taughtBy(Settled a) { float3 its = unpackNormal(world.Load(OFF_FG + a.index * 16u + 4u)); return hintAt(a.o.s.p + gCam.position, its, hintSide(its, a.index * 0x85ebca77u + gTick), hintFar(length(a.o.s.p), a.index * 0x85ebca77u + gTick), true); }
 // How often a mirror's own rays meet this spot (matching lobeWeight's met) and how much it gives.
 float spotHitRate(uint which, float3 from, Lobe b, out float gives)
 {

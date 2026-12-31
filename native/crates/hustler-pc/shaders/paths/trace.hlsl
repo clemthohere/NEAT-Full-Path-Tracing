@@ -1809,7 +1809,11 @@ void settings()
     uint2 sum = world.Load2(704);
     float level = sum.y > 16u ? exp2(float(sum.x) / (256.0 * float(sum.y)) - 24.0) : 0.05;
     world.Store(112, leftOut);
-    world.Store(124, asuint(level));
+    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // The hints count in steps of how bright the picture was ("gLevel"). By how much such a step is another
+    // now: else what they give back on a wall went up and down with whatever else came into the picture.
+    float step_ = gLevel * gCam.exposure / max(level * camera(gTick ^ 1u).exposure, 1e-20);
+    world.Store2(120, uint2(asuint(step_ > 0.01 && step_ < 100.0 ? step_ : 1.0), asuint(level)));
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);

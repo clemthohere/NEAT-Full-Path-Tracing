@@ -538,7 +538,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     }
     if (had && m.many >= SUM_MOST) { show(index, m); return; }
     if (!had) { m = (Sum)0; m.z = z; m.n = s.n; m.layers = o.layers; }
-    gInner = innerBy(hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u))); // (for the log: what the light cache says to this place)
+    gInner = innerBy(hintNear(s.p, unpackNormal(g.y), length(s.p), hash32(index ^ gTick * 0x9e3779b9u))); // (for the log: what the light cache says to this place)
     float3 around = 0.0, mirrored = 0.0, over = 0.0, beyond_ = 0.0;
     float4 parts = 0.0;
     float outdoors = m.many ? smoothstep(0.15, 0.4, float(m.sky) / float(m.many)) : 0.0; // (what "openThere" says, by this pixel's own ways)

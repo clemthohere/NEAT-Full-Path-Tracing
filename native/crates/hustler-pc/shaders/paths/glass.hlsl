@@ -141,6 +141,12 @@ float3 under(Pixel s, uint index, out float part)
     if (!(away > 0.0) || away > 6.0) return 0.0;
     float3 left = exp(-(WATER_TAKES + WATER_MURK) * (away * (1.0 + max(-d.z, 0.0))));
     float fade = WATER_SEE * (1.0 - smoothstep(2.0, 4.0, deep_)) * (1.0 - smoothstep(30.0, 60.0, s.z)) * (1.0 - fresnel(s.nv)) * (1.0 - smoothstep(0.15, 0.35, s.rough)); // (foam is rough)
+    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // The rays' ground is coarser than the picture's: where it comes up through the water
+    // or ends, its straight edges were seen. It counts as far as it lies where the ground
+    // is drawn, and leaves the water's edge to the title, that shows the drawn one there.
+    float drawn_ = deep_ * max(s.back.z, 0.0), lies = away * max(-d.z, 0.0);
+    fade *= (1.0 - smoothstep(0.25, 0.75, abs(lies - drawn_) / max(drawn_, 0.05))) * smoothstep(0.02, 0.15, drawn_);
     // The waves gather the sun on the ground here and spread it there.
     float3 l = asfloat(facts.Load3(48));
     if (facts.Load(60) && l.z > 0.01) left *= clamp(1.0 + 0.6 * WATER_RIPPLE * (dot(s.n, l) / max(l.z, 0.25) - 1.0), 0.55, 1.35);
