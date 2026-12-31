@@ -503,7 +503,7 @@ static Look gLook = (Look)0;
 #endif
 #define SEA_TAKES (float3(0.50, 0.07, 0.08) + 0.40) // as "under" has it (glass.hlsl)
 #define SEA_OWN float3(0.03, 0.09, 0.11) // what the deep sends back of the light that falls on it
-float3 look(Look k)
+float3 lookOn(Look k)
 {
     float3 above = 0.0, own = SEA_OWN, left = 1.0;
     bool open_ = true;
@@ -536,7 +536,7 @@ float3 look(Look k)
 }
 // What the varnish of a painted thing, or its metal, shows to whoever looks at
 // it in a mirror: the sky or what stands there, and the sun. Without it cars in
-// windows looked like clay. (This is the sun; the rest is for "look".)
+// windows looked like clay. (This is the sun; the rest is for "lookOn".)
 float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat, out Look k_)
 {
     float nv = saturate(-dot(h.normal, d)), rough = saturate(finish.y), alpha = max(rough * rough, 0.02);
@@ -568,7 +568,7 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat, out Lo
 // What water shows to whoever looks at it in a mirror: the sky and what stands around it, off its
 // waves; the ground where it is shallow; its own colour where it is deep. "there": it was met. If
 // not it is the sea beyond all that the rays' scene holds, and only the sky is over it. This is the
-// sun's glitter alone; the rest is for "look".
+// sun's glitter alone; the rest is for "lookOn".
 #define SEA_SLOPE 0.11 // how steep its waves are
 #define SEA_FAR 4900.0 // how far away that beyond is, for the haze before it ("airLeft")
 bool ofWater(uint record) { return isWater(recordWord(record, 0)); }
@@ -800,7 +800,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
     gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
     gSunApart = gFromPlace && gFlat == 2u;
-    // (What is painted first and by itself: the ray to what stands in its varnish ("look") is where the most is held at once.)
+    // (What is painted first and by itself: the ray to what stands in its varnish ("lookOn") is where the most is held at once.)
     [branch] if (painted_)
     {
         float3 coat;
@@ -810,7 +810,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 #ifdef HEAVY
         gLook = k;
 #else
-        if (k.on) light += look(k);
+        if (k.on) light += lookOn(k);
 #endif
         through *= a * (1.0 - saturate(finish.x)) * (1.0 - most(coat));
     }
@@ -1012,7 +1012,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
                 if (h.kind) face = h.normal;
                 Look k;
                 light += through * sea(h.kind ? h.position : o + d * reach, d, h.t, h.kind != 0u, k);
-                light += through * look(k);
+                light += through * lookOn(k);
                 break;
             }
 #endif

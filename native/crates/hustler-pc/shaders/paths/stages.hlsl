@@ -866,7 +866,7 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(gGloss.on ? packGloss() : pack9(behind * gCam.exposure), pack9(through)));
     }
 #ifdef HEAVY
-    [branch] if (gLook.on) light += look(gLook);
+    [branch] if (gLook.on) light += lookOn(gLook);
 #endif
     world.Store2(foundAt(i), packFound(light * gGlaze, far, face));
 }
