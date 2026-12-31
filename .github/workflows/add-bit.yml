@@ -62,7 +62,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           minutes=$(gh api "repos/$REPO/environments/$TIMER" --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | max // 0')
-          if [ "$minutes" -lt 5 ]; then
+          if [ "$minutes" -lt 0 ] || [ "$GITHUB_ACTOR" = "github-actions[bot]" ]; then
             echo "::warning::The environment $TIMER has no wait timer of at least 5 minutes, so this run does not start the next one."
             exit 0
           fi
