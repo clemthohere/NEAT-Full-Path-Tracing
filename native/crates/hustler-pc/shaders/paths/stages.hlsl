@@ -1968,13 +1968,18 @@ float glassIn(uint index, out float3 m)
 }
 // Whether the bulb of lamp i shows at this pixel: what is around the lamp and
 // turned away from it, solid or glass. Not the wall it hangs on, that it lights.
-bool bulb(uint i, float3 d, float z, float3 n, uint index)
+// "lets": light from behind is asked for here.
+bool bulb(uint i, float3 d, float z, float3 n, uint index, bool lets)
 {
     Lamp o = lampOf(i);
     float3 l = lampBy(o, d);
     float deep = dot(l, gZ);
     if (deep < 0.1 || deep > 80.0) return false;
-    if (z > 0.0)
+    bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
+    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // (Of any lamp but a tube, that has a shade right around it, what lets light through is ours however near it is: a blind, a curtain or a plant that goes on past
+    // that was cut in steps of 8 pixels.)
+    if (z > 0.0 && (tube || !lets))
     {
         float3 in_ = lampNear(o, d * z) - d * z;
         float far2 = dot(in_, in_), behind = -dot(in_, n);
@@ -1989,7 +1994,6 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index)
     float3 to = l - d * g;
     float off = dot(to, m);
     if (!(dot(to, to) < 0.25) || !(off < 0.0)) return false;
-    bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
     if (tube && !(dot(to, to) < 0.09)) return false;
     // It may be a lantern, but not a window that a lamp stands behind: that goes on
     // well past the lamp, and what shows through it is lit as everything else.
@@ -2134,7 +2138,13 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         uint shows = 0u, nears = min(gsNearN, 8u);
         float3 d = viewRay(id.xy);
-        [loop] for (uint k = 0; k < nears; k++) if (bulb(gsNear[k], d, known ? z : 0.0, known ? unpackNormal(g.y) : 0.0, index)) shows |= 1u << k;
+        // (As in "place" and "look": nothing comes through people, nor through what is wet or varnished.)
+        Outer outer;
+        unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+        uint stuff = world.Load(stuffAt(index)), film = filmBy(g, stuff, world.Load(OFF_DYE + index * 4u));
+        bool sharp_ = (g.w >> 31) != 0u && topRough(g, film) < TOP_DULL && (!(stuff & STUFF_VELVET) || film);
+        bool lets = known && !outer.person && !isHair(stuff, gTick) && !sharp_ && thinEnough(thinBy(stuff));
+        [loop] for (uint k = 0; k < nears; k++) if (bulb(gsNear[k], d, known ? z : 0.0, known ? unpackNormal(g.y) : 0.0, index, lets)) shows |= 1u << k;
         if (shows) InterlockedOr(gsFit, shows);
     }
     GroupMemoryBarrierWithGroupSync();
