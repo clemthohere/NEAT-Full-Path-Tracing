@@ -817,6 +817,7 @@ void bare(uint4 head, Hit h, float3 colour)
     world.Store4(at + 48u, uint4(wears ? rawWord(cloths, cloth) : 0u, wears ? rawWord(cloths, cloth + 3600u) : 0u, kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8, its.x | its.y << 8 | its.z << 16));
 }
 #endif
+float3 hairColour(float3 p); // path.hlsl
 float3 albedo(Hit h, float footprint, out uint what)
 {
     what = 0; gVarnish = false; gFinished = false; gOwn = 0.3;
@@ -866,6 +867,7 @@ float3 albedo(Hit h, float footprint, out uint what)
         }
     }
     if (family == 2u) { what = 1; return 0.28; } // vehicles: a paint mask, not a colour
+    if (head.x >> 22 == 84u) { what = 1; return hairColour(h.position); }
     if (its_.its.x == 0u)                        // far trees: impostors
     {
         if (family == 3u) { what = 1; return float3(0.09, 0.12, 0.04); }

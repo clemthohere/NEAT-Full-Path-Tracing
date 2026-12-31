@@ -1255,6 +1255,27 @@ void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
 // such a way is left with all the rest, and that every other frame does for: in those in which the way for its light rests. In the others it has what the ones around found.
 bool turnsAt(uint2 id) { return ((id.x ^ id.y ^ gTick) & 1u) != 0u; }
 // The colour of the hair in a pixel, by its word at OFF_DYE.
+float3 dyeOf(uint word);
+// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Somebody's hair as rays meet it: none of its pictures says its colour. As it is on the picture there, or about as dark as most.
+float3 hairColour(float3 p)
+{
+    if (!any(gZ != 0.0)) axes();
+    float3 sum = 0.0;
+    float n = 0.0, c = dot(p, gZ);
+    [branch] if (c > 0.1)
+    {
+        [loop] for (uint i = 0; i < 6u; i++)
+        {
+            float2 uv = (float2(dot(p, gX), -dot(p, gY)) + (rnd2() - 0.5) * 0.3) / c * 0.5 + 0.5;
+            if (any(uv <= 0.0) || any(uv >= 1.0)) continue;
+            uint2 q = min(uint2(uv * float2(gFull)), gFull - 1u);
+            uint j = q.y * gFull.x + q.x;
+            if (isHair(world.Load(stuffAt(j)), gTick) && abs(asfloat(world.Load(OFF_FG + j * 16u)) - c) < 0.4) { sum += dyeOf(world.Load(OFF_DYE + j * 4u)); n += 1.0; }
+        }
+    }
+    return n > 0.0 ? clamp(sum / n, 0.01, 0.6) : float3(0.08, 0.055, 0.04);
+}
 float3 dyeOf(uint word) { float3 root = float3(word & 255u, (word >> 8) & 255u, (word >> 16) & 255u) / 255.0; return hairDye(root * root); }
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
