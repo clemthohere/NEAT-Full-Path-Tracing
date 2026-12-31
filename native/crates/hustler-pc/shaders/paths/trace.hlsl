@@ -412,6 +412,12 @@ bool cutOut(Thing t) { return (t.head.x & 256u) && ((t.head.x & 7u) == 0u || (t.
 // "panes" says what they all leave of its light (tint.hlsli).
 #define PANES 245760u
 bool isPane(uint head) { return TINTED && (head & PANES) && !(head & (SEE_THROUGH & ~PANES)); }
+// From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Water: sea, rivers, pools. All ways go through it but those of mirrors, that show it as the
+// title draws it ("sea", path.hlsl): what they had was the bottom of the bay, or nothing at all.
+#define OF_WATER 512u
+bool isWater(uint head) { return (head & SEE_THROUGH) == OF_WATER; }
+static bool gSea = false;
 static bool gPane = false;
 struct Way { float3 o, d; float tmin, tmax; uint sees; };
 static Way gWay;
@@ -440,6 +446,7 @@ bool holeless(Thing t, uint prim, float2 bary) { return viewOf(t.its.x) == 0u ||
 // The cut-out test of the title's own resolve: type 3, alpha at least 0.1.
 bool solidBy(Thing t, uint prim, float2 bary)
 {
+    if (gSea && isWater(t.head.x)) return true;
     if (t.head.x & SEE_THROUGH) { gPane = gPane || isPane(t.head.x); return false; }
     bool leaf = (t.head.x & 7u) == 3u, none = viewOf(t.its.x) == 0u;
     if (!leaf && (none || !cutOut(t))) return true;

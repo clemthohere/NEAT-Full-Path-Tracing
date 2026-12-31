@@ -264,11 +264,20 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, float3 fa
         gRays++;
         gSees = b == 0u && sharp ? MIRROR_SEES : LIGHT_SEES;
         uint lift;
+        bool mirrors = b == 0u && !(gFromPlace || behind);
+        gSea = mirrors; // (as "shoot" has it)
         Hit h = fromFloor(o, d, float3(face.xy, 0.0), start, reach, b == 0u && !behind ? SOLE : 0.0, lift);
-        gSees = LIGHT_SEES;
+        gSees = LIGHT_SEES; gSea = false;
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
         if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { away = 5000.0; return 0.0; }
         through *= panes();
+        if (mirrors && (h.kind ? ofWater(h.record) : d.z < 0.0))
+        {
+            Look k;
+            away = h.kind ? h.t : SEA_FAR;
+            float3 light = sea(h.kind ? h.position : o + d * reach, d, h.t, h.kind != 0u, k);
+            return through * (light + lookOn(k));
+        }
         // (As "shoot" has it. The haze on the first stretch is for who asks.)
         if (!h.kind)
         {

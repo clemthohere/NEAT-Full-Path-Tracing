@@ -771,8 +771,9 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     gSees = s.spread < 0.1 ? MIRROR_SEES : LIGHT_SEES;
     gLearns = true;
     uint lift;
+    gSea = (s.kind & 1u) != 0u && !(ray.x & OF_CELL); // (what a floor or a car mirrors)
     Hit h = fromFloor(s.from, s.way, float3(s.face.xy, 0.0), s.begin, reach, s.kind != 2u && !(ray.x & OF_CELL) ? SOLE : 0.0, lift);
-    gSees = LIGHT_SEES;
+    gSees = LIGHT_SEES; gSea = false;
     bool glazed = gPane;
     float3 left = panes();
     glazed = glazed && any(left < 1.0);
@@ -833,7 +834,16 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
     gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = false; gVehicle = false; gSheet = noSheet();
-#ifndef HEAVY
+#ifdef HEAVY
+    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    [branch] if (!h.kind || ((s.kind & 1u) && ofWater(h.record)))
+    {
+        light = sea(h.kind ? h.position : s.from + s.way * reach, s.way, h.t, h.kind != 0u, gLook);
+        far = SEA_FAR;
+        if (h.kind) { far = h.t; face = h.normal; }
+    }
+    else
+#else
     if (!h.kind && h.prim) far = 5000.0;
     else if (!h.kind)
     {
@@ -855,6 +865,9 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         far = h.t; face = h.normal;
         if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(gGloss.on ? packGloss() : pack9(behind * gCam.exposure), pack9(through)));
     }
+#ifdef HEAVY
+    [branch] if (gLook.on) light += lookOn(gLook);
+#endif
     world.Store2(foundAt(i), packFound(light * gGlaze, far, face));
 }
 void toDo(uint i, bool leaf, bool goes, bool missed)
@@ -883,6 +896,14 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     }
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
+// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Whether a ray is left to "shadeHeavy", by what it met: what is heavy, and the sea in a mirror, or where a mirror's way down met nothing at all. What water shows has
+// to be coloured too, whatever it is, behind rays of its own: here all that glows would be black in it, and each of the other rays would pay for them.
+bool forLater(uint2 ray, uint4 met, uint head)
+{
+    bool mirrors = !(ray.x & OF_CELL) && ((ray.x >> 23) & 1u);
+    return met.x ? heavy(head) || (mirrors && isWater(head)) : mirrors && !(met.w & 0xffffffu) && unpackNormal(ray.y).z < 0.0;
+}
 // What touches somebody is finer in the picture than in the rays' scene: lips, lids, the seam of a collar, a lock of hair on the brow. So the first CLOSE metres of a way
 // from people are looked for in the picture's own depth as well. Whichever of both finds something, it counts once: each way brings the light of one place. "at": the
 // pixel that shows it; "far": how far that is. ("axes" of this frame. What is seen has a front only: a way that goes in behind it, from beside, is the rays' to know.)
@@ -1091,9 +1112,11 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     if (!h.kind || (!mirror && !(SHOWS_LIGHT && (dice & (innerOf(ray) == 1u ? 1u : 3u))))) return false;
     seedFor(ray, 0x5ee70000u);
     float3 light;
+    uint head = headOf(world.Load(hitAt(i) + 8u));
+    if (isWater(head)) return false; // (what the picture has on it is what the camera's own way there mirrors: "sea")
     [branch] if (!mirror)
     {
-        if (glowing(headOf(world.Load(hitAt(i) + 8u)) >> 22) || !shownThen(h.position, h.normal, true, light) || !gMatte || spotBright(light) > SPOT_SHOWN) return false;
+        if (glowing(head >> 22) || !shownThen(h.position, h.normal, true, light) || !gMatte || spotBright(light) > SPOT_SHOWN) return false;
         world.Store2(foundAt(i), packFound(light * gGlaze, h.t, h.normal));
         return true;
     }
@@ -1102,14 +1125,14 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     if (SIGNS && spotBright(light) > SPOT_ALONE)
     {
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
-        uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22;
+        uint number = head >> 22;
         spotSeen(h.position, h.normal, light, !glowing(number) || roomy(number), hash32(i ^ gTick * 0x9e3779b9u));
     }
     light *= gGlaze;
     world.Store2(foundAt(i), packFound(light, h.t, h.normal) | uint2(0u, OF_PICTURE));
     if (lum(light) * gCam.exposure > 4.0)
     {
-        uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22, at = OFF_SHINES + ((number >> 5) & 15u) * 4u, bit = 1u << (number & 31u), old_;
+        uint number = head >> 22, at = OFF_SHINES + ((number >> 5) & 15u) * 4u, bit = 1u << (number & 31u), old_;
         if (!(world.Load(at) & bit)) world.InterlockedOr(at, bit, old_);
     }
     return true;
@@ -1144,7 +1167,7 @@ void shadeSorted()
     shownOf(asks, had);
     uint4 met = there ? world.Load4(hitAt(i)) : 0u;
     uint head = met.x ? headOf(met.z) : 0u;
-    bool later = met.x && heavy(head);
+    bool later = there && forLater(ray, met, head);
     uint c = listed(OFF_RAYS + 32u, later);
     if (later) world.Store(heavyAt(c), i);
     if (later || !there) return;
@@ -1193,7 +1216,11 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint first = (group.y * 256u + group.x) * PACK, i = first + lane, key = NOT_HERE;
     // By material; those that met nothing come after them all.
 #ifdef HEAVY
-    if (i < heavies()) key = (headOf(world.Load(hitAt(min(world.Load(heavyAt(i)), RAYS - 1u)) + 8u)) >> 22) % 62u;
+    if (i < heavies())
+    {
+        uint4 met = world.Load4(hitAt(min(world.Load(heavyAt(i)), RAYS - 1u)));
+        key = met.x ? (headOf(met.z) >> 22) % 62u : 62u;
+    }
 #else
     bool later = false, asks = false, had = false;
     uint2 ray = i < inRow() ? world.Load2(rayAt(i)) : KNOWN;
@@ -1203,7 +1230,7 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     {
         uint4 met = world.Load4(hitAt(i));
         uint head = met.x ? headOf(met.z) : 0u;
-        later = met.x && heavy(head);
+        later = forLater(ray, met, head);
         key = later ? NOT_HERE : met.x ? (head >> 22) % 62u : 62u;
     }
     uint c = listed(OFF_RAYS + 32u, later);

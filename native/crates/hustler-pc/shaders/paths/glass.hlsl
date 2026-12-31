@@ -11,6 +11,7 @@
 //  waterMix    that with the last few frames', for the title's picture.
 #ifndef WATER
 #define LENSES // what they mirror of a lamp is its glass ("lens"): they have no highlight of it, as the picture's own mirrors have
+#define SHOWS_SEA
 #endif
 #include "path.hlsl"
 #ifdef WATER
@@ -254,6 +255,7 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
             light = hazed(d, away, light, 1.0);
             light = watery(s, light * (1.0 - WATER_SHADE * hollow * (1.0 - foamy(s))));
 #else
+            gSea = true;
             float3 light = follow(s.p + s.n * (0.015 + 0.0015 * s.z), d, 0.02 + 0.001 * s.z, spread, away, face);
             // Clamp smooth-pane reflections (including lens() soffit/lamp glare) to CLAMP_MAX.
             light = bounded(hazed(d, away, light), CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20));

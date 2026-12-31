@@ -483,10 +483,62 @@ Pixel glossAt(float3 n, float alpha)
 }
 // Its highlights, for "direct" and "glint".
 void glossGlints(float alpha) { gShine = max(alpha, 0.03); gShineTo = gGloss.to; gShineF0 = gGloss.f0; gGlints = 0.0; }
+// The water in it is adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// What is still to look for at a place that a mirror shows and that mirrors by itself: paint under its varnish, or water. One ray finds it, and one more
+// the ground where water lies thin. "shadeHeavy" and the ways of glass do so last, for whichever of both their own ray met ("colour", "lead"): they
+// hold all of "beyond" and "albedo" once for it, not twice, and no more than this at the time.
+struct Look
+{
+    bool on, fine;         // "fine": of the sky it has what the eye would see
+    uint ways;             // none: only the sky is there
+    float3 from, way;
+    float begin, end, wide; // "wide": by how much the way widens
+    float3 down;           // water: the way through it
+    float t;               // and how far away it is
+    float3 share;          // how much of what is found it shows
+    float3 falls, sky;     // water: what its own colour sends on of the light there, and of the sky's if nothing is in the way
+};
+#if defined(HEAVY) || defined(SHOWS_SEA)
+#define LOOKS_LAST
+static Look gLook = (Look)0;
+#endif
+#define SEA_TAKES (float3(0.50, 0.07, 0.08) + 0.40) // as "under" has it (glass.hlsl)
+#define SEA_OWN float3(0.03, 0.09, 0.11) // what the deep sends back of the light that falls on it
+float3 lookOn(Look k)
+{
+    float3 above = 0.0, own = SEA_OWN, left = 1.0;
+    bool open_ = true;
+    uint oldSees = gSees, what, level;
+    gSees = MIRROR_SEES;
+    [loop] for (uint i = 0u; i < k.ways; i++)
+    {
+        bool down = i != 0u;
+        gRays++;
+        Hit q = beyond(k.from - float3(0.0, 0.0, down ? 0.02 : 0.0), down ? k.down : k.way, down ? 0.002 : k.begin, down ? 12.0 : k.end);
+        if (!down) left = panes();
+        if (!q.kind) continue;
+        float3 b = albedo(q, down ? 0.05 + 0.002 * k.t : 0.01 + k.wide * q.t, what);
+        if (down)
+        {
+            float3 takes = exp(-SEA_TAKES * (2.0 * q.t));
+            own = own * (1.0 - takes) + takes * b;
+            continue;
+        }
+        open_ = false;
+        above = glow(q, k.way);
+        float size = cellSize(length(q.position), level);
+        Lit c = lightOn(q.position, q.normal, size, level);
+        if (c.known) above += b * INV_PI * c.all;
+    }
+    gSees = oldSees;
+    if (open_ && k.way.z >= 0.0) above = k.fine ? skyFine(k.way) : aired(k.from, k.way, 10000.0, skyLight(k.way), 0.0);
+    float3 all_ = k.share * left * above + own * (k.falls + (open_ ? k.sky : 0.0));
+    return all(isfinite(all_)) ? max(all_, 0.0) : 0.0;
+}
 // What the varnish of a painted thing, or its metal, shows to whoever looks at
 // it in a mirror: the sky or what stands there, and the sun. Without it cars in
-// windows looked like clay.
-float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat)
+// windows looked like clay. (This is the sun; the rest is for "lookOn".)
+float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat, out Look k_)
 {
     float nv = saturate(-dot(h.normal, d)), rough = saturate(finish.y), alpha = max(rough * rough, 0.02);
     float3 f = lerp(0.04, a, saturate(finish.x));
@@ -508,21 +560,58 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat)
         if (g > 0.02 && sunny(o, inSun(l)))
             light += f * g * asfloat(facts.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * panes();
     }
-    if (dot(r, h.normal) <= 0.0) return light;
-    gRays++;
-    uint oldSees = gSees;
-    gSees = MIRROR_SEES;
-    Hit q = beyond(o, r, 0.0, reach);
-    gSees = oldSees;
-    f *= panes();
-    if (q.kind == 0u) return r.z < 0.0 ? light : light + f * (rough < 0.35 ? skyFine(r) : aired(o, r, 10000.0, skyLight(r), 0.0));
-    uint what, level;
-    float foot = 0.01 + (0.05 + 0.5 * alpha) * q.t, size = cellSize(length(q.position), level);
-    float3 b = albedo(q, foot, what);
-    light += f * glow(q, r);
-    Lit c = lightOn(q.position, q.normal, size, level);
-    if (c.known) light += f * b * INV_PI * c.all;
+    k_ = (Look)0;
+    k_.on = dot(r, h.normal) > 0.0; k_.fine = rough < 0.35;
+    k_.ways = 1u; k_.from = o; k_.way = r; k_.end = reach; k_.wide = 0.05 + 0.5 * alpha; k_.share = f;
     return light;
+}
+// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// What water shows to whoever looks at it in a mirror: the sky and what stands around it, off its
+// waves; the ground where it is shallow; its own colour where it is deep. "there": it was met. If
+// not it is the sea beyond all that the rays' scene holds, and only the sky is over it. This is the
+// sun's glitter alone; the rest is for "lookOn".
+#define SEA_SLOPE 0.11 // how steep its waves are
+#define SEA_FAR 4900.0 // how far away that beyond is, for the haze before it ("airLeft")
+bool ofWater(uint record) { return isWater(recordWord(record, 0)); }
+float3 sea(float3 p, float3 d, float t, bool there, out Look k_)
+{
+    uint4 sun = facts.Load4(48);
+    float3 up = float3(0.0, 0.0, 1.0), l = asfloat(sun.xyz), day = 0.0;
+    if (sun.w && l.z > 0.0) day = asfloat(facts.Load3(64)) * cloudAt(p + gCam.position - asfloat(facts.Load3(80)));
+    float2 u = rnd2();
+    float lean = SEA_SLOPE * sqrt(-log(max(1.0 - u.x, 1e-4)));
+    float3 n = normalize(float3(lean * cos(2.0 * PI * u.y), lean * sin(2.0 * PI * u.y), 1.0)), r = reflect(d, n);
+    r = normalize(float3(r.xy, max(abs(r.z), 0.01)));
+    float k = 1.0 - saturate(max(-dot(d, n), 0.0)), f = 0.02 + 0.98 * k * k * k * k * k;
+    uint level;
+    Lit c = (Lit)0;
+    if (there)
+    {
+        float size = cellSize(length(p), level);
+        c = lightOn(p, up, size, level);
+    }
+    // The sun's glitter, as wide as the waves are steep. One ray says whether the sun gets there, for
+    // that and for what the cell does not know yet: a pool under a roof flashed as it came in sight.
+    float g = 0.0;
+    if (any(day > 0.0))
+    {
+        float3 h = normalize(l - d);
+        float a2 = SEA_SLOPE * SEA_SLOPE, e = h.z * h.z * (a2 - 1.0) + 1.0, m = 1.0 - saturate(dot(l, h));
+        g = min(a2 * INV_PI / (e * e) * 0.25 / max(-d.z, 0.05) * (0.02 + 0.98 * m * m * m * m * m), 8.0);
+        [branch] if (there && (g > 0.01 || !c.known)) { if (sunny(p + up * 0.02, inSun(l))) day *= panes(); else day = 0.0; }
+    }
+    if (g > 0.01) g /= max(f, 0.02); else g = 0.0;
+    // What it mirrors, and (from the water itself: some lies thin) the ground below.
+    k_ = (Look)0;
+    k_.on = true; k_.fine = true;
+    k_.ways = there ? (t < 800.0 ? 2u : 1u) : 0u;
+    k_.from = p + up * 0.02; k_.way = r; k_.begin = 0.003; k_.end = min(reach, 600.0); k_.wide = 0.15;
+    k_.down = refract(d, up, 0.75); k_.t = t;
+    k_.share = f;
+    // All the light that falls on it.
+    k_.falls = (1.0 - f) * INV_PI * (c.known ? c.all : day * max(l.z, 0.0));
+    if (!c.known) k_.sky = (1.0 - f) * 0.5 * (skyLight(up) + skyLight(normalize(float3(-l.xy, 0.5))));
+    return f * g * day;
 }
 // How much light leaves, curtains, lampshades and frosted glass let through ("matter"), and how much less then comes back of what shines on the front: the title's own
 // formulas.
@@ -712,11 +801,18 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
     gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
     gSunApart = gFromPlace && gFlat == 2u;
-    // (What is painted first and by itself: the ray to what stands in its varnish is where the most is held at once.)
+    // (What is painted first and by itself: the ray to what stands in its varnish ("lookOn") is where the most is held at once.)
     [branch] if (painted_)
     {
         float3 coat;
-        light += came * varnish(h, d, a, finish, coat);
+        Look k;
+        light += came * varnish(h, d, a, finish, coat, k);
+        k.share *= came;
+#ifdef LOOKS_LAST
+        gLook = k;
+#else
+        if (k.on) light += lookOn(k);
+#endif
         through *= a * (1.0 - saturate(finish.x)) * (1.0 - most(coat));
     }
     else
@@ -907,40 +1003,57 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             uint lift;
             h = fromFloor(o, d, 0.0, start, reach, sole, lift);
             gSees = LIGHT_SEES;
-            // (Of the first stretch at the end: what shines at the place it leads to is not counted by "through", "onward".)
-            if (FIRST(b)) first = panes();
-            else through *= panes();
-            if (h.kind == 0u)
+#ifdef SHOWS_SEA
+            bool mirrors = gSea;
+            gSea = false; gLook.on = false; // (only what it shows itself ends at water)
+            [branch] if (FIRST(b) && mirrors && (h.kind ? ofWater(h.record) : d.z < 0.0))
             {
-                if (!FIRST(b)) light += through * (sharp ? skyFine(d) : aired(o, d, 10000.0, skyLight(d), 0.0));
-                else if (!gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
-                if (FIRST(b)) gMissed++;
-                break;
+                first = panes(); ends = true;
+                away = h.kind ? h.t : SEA_FAR;
+                if (h.kind) face = h.normal;
+                light += sea(h.kind ? h.position : o + d * reach, d, h.t, h.kind != 0u, gLook);
             }
-            if (FIRST(b)) { away = h.t; face = h.normal; }
-            else if (!sharp)
+            else
+#endif
             {
-                float3 left, own;
-                airOn(o, d, h.t, false, 0.0, left, own);
-                light += through * own; through *= left;
-            }
-            if (sharp)
-            {
-                float3 seen;
-                h.normal = rounded(h, d);
-                if (shownThen(h.position, h.normal, false, seen))
+                // (Of the first stretch at the end: what shines at the place it leads to is not counted by "through", "onward".)
+                if (FIRST(b)) first = panes();
+                else through *= panes();
+                if (h.kind == 0u)
                 {
-#ifdef LENSES
-                    if (FIRST(b)) gShown = seen;
-#endif
-                    light += through * seen; break;
+                    if (!FIRST(b)) light += through * (sharp ? skyFine(d) : aired(o, d, 10000.0, skyLight(d), 0.0));
+                    else if (!gDark) light += through * (sharp ? skyFine(d) : skyLight(d));
+                    if (FIRST(b)) gMissed++;
+                    break;
                 }
-            }
-#if defined(GOING) && defined(SORTED)
-            dx::MaybeReorderThread(recordWord(h.record, 0) >> 22, 10u);
+                if (FIRST(b)) { away = h.t; face = h.normal; }
+                else if (!sharp)
+                {
+                    float3 left, own;
+                    airOn(o, d, h.t, false, 0.0, left, own);
+                    light += through * own; through *= left;
+                }
+                if (sharp)
+                {
+                    float3 seen;
+                    h.normal = rounded(h, d);
+                    if (shownThen(h.position, h.normal, false, seen))
+                    {
+#ifdef LENSES
+                        if (FIRST(b)) gShown = seen;
 #endif
-            wanted(h, sharp, sharp);
-            ends = meet(h, d, b, spread, through, light, behind);
+                        light += through * seen; break;
+                    }
+                }
+#if defined(GOING) && defined(SORTED)
+                dx::MaybeReorderThread(recordWord(h.record, 0) >> 22, 10u);
+#endif
+                wanted(h, sharp, sharp);
+                ends = meet(h, d, b, spread, through, light, behind);
+            }
+#ifdef SHOWS_SEA
+            [branch] if (gLook.on) light += lookOn(gLook);
+#endif
         }
         if (any(behind > 0.0) && sunny(h.position - h.normal * 0.012, inSun(asfloat(facts.Load3(48))))) light += behind * panes();
         if (ends) break;
