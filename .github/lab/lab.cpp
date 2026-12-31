@@ -80,7 +80,7 @@ static u32 pack9(V c)
 }
 
 // ------------------------------------------------------------- the scene
-enum { SEEN = 1, MET = 2 }; // in the picture, in the rays' scene
+enum { SEEN = 1, MET = 2, WATER = 4 }; // in the picture, in the rays' scene; what lets rays through as water does
 struct Box { V lo, hi, colour; float rough, mirror; int where; V glow = {0, 0, 0}; };
 struct Light { V at, rgb; float size, radius; };
 struct Scene
@@ -214,6 +214,17 @@ static Scene sceneOf(const string& name)
         for (int i = 0; i < 6; i++) { float x = 70 + i * 28.f, y = -3.f - (i & 1) * 3.2f; lit({x, y, .62f}, {x + .05f, y + .16f, .74f}, {150, 145, 130}); lit({x, y + 1.3f, .62f}, {x + .05f, y + 1.46f, .74f}, {150, 145, 130}); }
         for (int i = 0; i < 24; i++) { float x = 12 + i * 12.5f, z = 3 + (i * 7 % 5) * .9f, side = i & 1 ? 15.97f : -15.99f; V c = i % 3 == 0 ? V{9, 5, 2} : i % 3 == 1 ? V{2, 6, 9} : V{8, 2, 5}; lit({x, side, z}, {x + 1.2f, side + .02f, z + .5f}, c); }
         s.eye = {6, -1.5f, 3.9f}; s.look = {80, -1.5f, -.4f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = .3f;
+    }
+    else if (name == "bay")
+    {
+        // A quay by day, and a wall that mirrors the water before it. (The picture sees the wall alone.)
+        s.boxes.push_back({{-20, -60, -12}, {3, 60, 0}, {.35f, .34f, .32f}, .85f, 0, 3});
+        s.boxes.push_back({{-4.3f, -5, 0}, {-4, 5, 4}, {.02f, .02f, .02f}, .03f, .9f, 3});
+        s.boxes.push_back({{3, -60, -12}, {260, 60, -9}, {.3f, .22f, .12f}, .8f, 0, 3});
+        s.boxes.push_back({{3, -400, -1.2f}, {900, 400, -1}, {.5f, .5f, .5f}, .8f, 0, MET | WATER});
+        s.boxes.push_back({{50, -14, -9}, {60, 4, 18}, {.55f, .3f, .2f}, .8f, 0, 3});
+        s.eye = {1.5f, .4f, 1.7f}; s.look = {-4, .1f, 1.3f}; s.fov = 70;
+        s.sun = norm({-.35f, .5f, .55f}); s.sunny = {9, 8.4f, 7.4f}; s.high = {.3f, .5f, .95f}; s.low = {.75f, .85f, 1.0f}; s.exposure = .3f;
     }
     else // "street": outside by day, or by night with wet ground
     {
@@ -357,7 +368,9 @@ int main(int argc, char** argv)
 
     doing = "scene";
     // The scene: a structure for each box, in the camera's place.
-    Scene s = sceneOf(which); if (keys.count("rough")) s.boxes[0].rough = float(atof(keys["rough"].c_str()));
+    Scene s = sceneOf(which); float lift = keys.count("lift") ? float(atof(keys["lift"].c_str())) : 0.f; // (so much higher the floor lies in the rays' scene, but for the reference)
+    if (keys.count("low")) for (Box& b : s.boxes) if (b.lo.x < -50) { b.lo.z -= num("low"); b.hi.z -= num("low"); } // (the ground outside so much lower)
+    if (keys.count("rough")) s.boxes[0].rough = float(atof(keys["rough"].c_str()));
     // (All black but what glows: the ground mirrors that alone then, which is what is worked out for it.)
     if (keys.count("dark")) for (Box& b : s.boxes) if (!(lum(b.glow) > 0)) b.colour = {0, 0, 0};
     V fwd = norm(s.look - s.eye), right = norm(cross(fwd, {0, 0, 1})), up = cross(right, fwd);
@@ -386,17 +399,17 @@ int main(int argc, char** argv)
         if (b.where & MET)
         {
             ID3D12Resource* corners = filled(at.data(), at.size() * 12);
-            D3D12_RAYTRACING_GEOMETRY_DESC g = {}; g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES; g.Flags = D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            D3D12_RAYTRACING_GEOMETRY_DESC g = {}; g.Type = D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES; g.Flags = b.where & WATER ? D3D12_RAYTRACING_GEOMETRY_FLAG_NONE : D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
             g.Triangles.VertexFormat = DXGI_FORMAT_R32G32B32_FLOAT; g.Triangles.VertexCount = UINT(at.size()); g.Triangles.VertexBuffer = {corners->GetGPUVirtualAddress(), 12};
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in = {}; in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL; in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE; in.NumDescs = 1; in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; in.pGeometryDescs = &g;
             ID3D12Resource* body = structure(in); kept.push_back(body);
-            D3D12_RAYTRACING_INSTANCE_DESC t = {}; t.Transform[0][0] = t.Transform[1][1] = t.Transform[2][2] = 1; t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z;
+            D3D12_RAYTRACING_INSTANCE_DESC t = {}; t.Transform[0][0] = t.Transform[1][1] = t.Transform[2][2] = 1; t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z + (i ? 0 : lift);
             t.InstanceID = UINT(i << 10); t.InstanceMask = 255; t.InstanceContributionToHitGroupIndex = UINT(i); t.AccelerationStructure = body->GetGPUVirtualAddress();
             things.push_back(t); offsets.push_back(u32(pool.size() * 4));
         }
         pool.push_back(1); pool.push_back(0); pool.push_back(u32(facing.size())); pool.insert(pool.end(), facing.begin(), facing.end());
         // Its record: a plain thing (family 0) of one colour, a picture of one pixel.
-        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : keys.count("cloth") && i == num("cloth") ? 157u : 5u) << 22; // ("cloth": the number of the thing that lets light through)
+        u32 r[29] = {}; r[0] = (lum(b.glow) > 0 ? 158u : keys.count("cloth") && i == num("cloth") ? 157u : 5u) << 22 | (b.where & WATER ? 512u : 0u); // ("cloth": the number of the thing that lets light through)
         r[7] = bits(b.glow.x); r[8] = bits(b.glow.y); r[9] = bits(b.glow.z); r[13] = 200 + u32(i); r[17] = bits(1); r[18] = bits(1); records.insert(records.end(), r, r + 29);
     }
     records.resize(records.size() + 29 * 32); // (some programs look at the first few whatever there is)
@@ -407,7 +420,7 @@ int main(int argc, char** argv)
     ID3D12Resource* again = nullptr;
     auto placed = [&]() {
         if (!again) { D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info = {}; dev->GetRaytracingAccelerationStructurePrebuildInfo(&tin, &info); again = own(std::max<u64>(info.ScratchDataSizeInBytes, 256)); }
-        for (auto& t : things) { t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z; }
+        for (auto& t : things) { t.Transform[0][3] = -s.eye.x; t.Transform[1][3] = -s.eye.y; t.Transform[2][3] = -s.eye.z + (t.InstanceID >> 10 ? 0 : lift); }
         void* m; MUST(named->Map(0, nullptr, &m)); memcpy(m, things.data(), things.size() * sizeof(D3D12_RAYTRACING_INSTANCE_DESC)); named->Unmap(0, nullptr);
         D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC d = {}; d.Inputs = tin; d.DestAccelerationStructureData = scene->GetGPUVirtualAddress(); d.ScratchAccelerationStructureData = again->GetGPUVirtualAddress();
         begin(); list->BuildRaytracingAccelerationStructure(&d, 0, nullptr); done(); run();
@@ -912,6 +925,7 @@ int main(int argc, char** argv)
 if (FILE* f = fopen(kept_.c_str(), "rb")) { fread(truth.data(), 12, N, f); fclose(f); f = fopen(keptG.c_str(), "rb"); fread(truthGleam.data(), 12, N, f); fclose(f); }
     else
     {
+        if (lift != 0) { lift = 0; placed(); }
         program("truth"); t0 = GetTickCount64(); u32 many = num("truth"); u32 w[8]; memcpy(w, mode, 32); w[0] = keys.count("tb") ? num("tb") : 12; w[1] = 1; w[6] = bits(3500); w[7] = tune & ~(8u | 1u << 15);
         jx = jy = 0; if (keys["jitter"] != "0") look();
         for (u32 k = 0; k < many; k++)
