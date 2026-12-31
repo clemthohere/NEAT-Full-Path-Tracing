@@ -1,8 +1,8 @@
 # NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
 # Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 
-# Adds one bit to dummy.bin every 10 minutes. GitHub starts most scheduled runs hours late or not at all, so the schedule alone cannot keep that pace.
-# Each run therefore starts the next one, which waits in the environment "dummy-bin-timer" (Settings > Environments, wait timer: 9 minutes) without
+# Adds one bit to dummy.bin every 10 minutes, and goes back to 1 bit after 240 bits.
+# GitHub starts most scheduled runs hours late or not at all, so the schedule alone cannot keep that pace. Each run therefore starts the next one, which waits in the environment "dummy-bin-timer" (Settings > Environments, wait timer: 9 minutes) without
 # occupying a runner. The schedule only starts the chain, and starts it again if it ever breaks. Without the wait timer no run starts another.
 # To stop it, disable this workflow on the Actions page.
 name: Add 1 bit to dummy.bin
@@ -37,7 +37,9 @@ jobs:
 
           current = json.load(sys.stdin)
           data = bytearray(base64.b64decode(current["content"]))
-          if not data or data[-1] == 0xFF:
+          if (len(data) - 1) * 8 + (data[-1].bit_count() if data else 0) >= 240:
+              data = bytearray([0x01])
+          elif not data or data[-1] == 0xFF:
               data.append(0x01)
           else:
               data[-1] = ((data[-1] << 1) | 1) & 0xFF
