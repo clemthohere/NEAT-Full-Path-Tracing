@@ -895,6 +895,7 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
     float3 light = 0.0, first = 1.0;
     away = 10000.0; face = -d;
     gCoarse = false; gFine = 1.0;
+    float sole = 0.0;
     [loop] for (uint b = 0; b < BOUNCES; b++)
     {
         bool ends = false;
@@ -903,7 +904,8 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
             gRays++;
             bool sharp = FIRST(b) ? spread < 0.1 : gFine < 0.1;
             gSees = sharp ? MIRROR_SEES : LIGHT_SEES;
-            h = beyond(o, d, start, reach);
+            uint lift;
+            h = fromFloor(o, d, 0.0, start, reach, sole, lift);
             gSees = LIGHT_SEES;
             // (Of the first stretch at the end: what shines at the place it leads to is not counted by "through", "onward".)
             if (FIRST(b)) first = panes();
@@ -947,6 +949,8 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
         if (!onward(h, b, spread, vehicle, through, light, o, d)) break;
         gCoarse = true;
         start = 0.0; // ("onward" has moved it out)
+        // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+        sole = -0.012 * h.normal.z; // (it is above the floor itself, but a face that looks down puts the start lower)
     }
     return light * first;
 }

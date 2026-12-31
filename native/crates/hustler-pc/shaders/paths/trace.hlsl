@@ -2042,6 +2042,44 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
     if (t > SHEET || (met && tmax - t < 0.03)) return true;
     return leaves_(o, d, t + 0.003, tmax) >= 0.0;
 }
+// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// How far up the floor is, for a way that starts under it (0: it does not). What stands on the
+// ground has its foot a little deep in that of the rays' scene, and a way down from there left
+// the world from below: the sky came into rooms, a bright rim around all that stands on a floor.
+// The first face on the way up has to be a back: under a plate it is its front.
+float underFloor(float3 o, float sole)
+{
+    RayDesc r = { o, 0.0, float3(0.0, 0.0, 1.0), sole };
+    QUERY(RAY_FLAG_CULL_NON_OPAQUE) q;
+    // (Not people and vehicles: 0x80.)
+    if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
+    else q.TraceRayInline(scene, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
+    q.Proceed();
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT || q.CommittedTriangleFrontFace()) return 0.0;
+    uint2 head = recordWord4(((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u, 0).xy;
+    return (head.x & 7u) != 3u && !(head.x & SEE_THROUGH) && !(head.y & 32u) ? max(q.CommittedRayT(), 1e-4) : 0.0;
+}
+// "beyond", for a way down that may start under a floor, no more than "sole" of it: if it met
+// nothing, or a room below, once more from above the floor. "face": which way the place faces.
+// The floor is looked for a little before it: there it lies free, and before a curtain, whose
+// folds are none, or what hangs from a ceiling, there is air. "lift": centimetres "o" went up.
+#define SOLE 0.145
+Hit fromFloor(inout float3 o, float3 d, float3 face, float tmin, float tmax, float sole, out uint lift)
+{
+    Hit h;
+    lift = 0u;
+    // (Two turns of one call: the program would hold all of "beyond" twice.)
+    [loop] for (uint k = 0u; k < 2u; k++)
+    {
+        h = beyond(o, d, tmin, tmax);
+        if (k || sole <= 0.0 || d.z >= 0.0 || (h.kind && h.t * d.z > -2.0)) break;
+        float up = underFloor(o + face * 0.05, sole);
+        if (up <= 0.0) break;
+        lift = min(uint(ceil((up + 0.004) * 100.0)), 15u); // (as much as "loadHit" has room for)
+        o.z += float(lift) * 0.01;
+    }
+    return h;
+}
 // Whether what shows at "p" hangs in the air: a sheet, or two not far from each other, and no wall behind.
 bool alone(float3 p, float3 n)
 {

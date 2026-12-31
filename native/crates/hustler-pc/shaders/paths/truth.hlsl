@@ -252,7 +252,7 @@ void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 fo
 }
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
-float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float away)
+float3 truly(float3 o, float3 d, float start, float wide, bool behind, float3 face, out float away)
 {
     float3 light = 0.0, through = 1.0, before = 0.0, straight_ = 0.0, saidRest = 0.0;
     uint number = 0u;
@@ -263,7 +263,8 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
     {
         gRays++;
         gSees = b == 0u && sharp ? MIRROR_SEES : LIGHT_SEES;
-        Hit h = beyond(o, d, start, reach);
+        uint lift;
+        Hit h = fromFloor(o, d, float3(face.xy, 0.0), start, reach, b == 0u && !behind ? SOLE : 0.0, lift);
         gSees = LIGHT_SEES;
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
         if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { away = 5000.0; return 0.0; }
@@ -602,7 +603,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             Sum grass;
             came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
         }
-        else came = truly(from, d, begin, wide, kind == 2u, away);
+        else came = truly(from, d, begin, wide, kind == 2u, s.g, away);
         if (!(kind & 1u)) came = (grown ? came : aired(from, d, away, came, outdoors)) * covered;
         if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }

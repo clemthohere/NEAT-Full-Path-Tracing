@@ -64,7 +64,7 @@ void seedFor(uint2 ray, uint stage)
     gSeed = hash32(own * 0x9e3779b1u + stage) ^ hash32(gTick >> 10u);
     gDimension = 0u;
 }
-struct Start { uint kind; float3 from, way; float begin, spread; };
+struct Start { uint kind; float3 from, way, face; float begin, spread; }; // ("face": which way its place faces)
 #define CELL_OUT 0.012 // how far before its place a cell's rays start
 // Where a ray starts, from its pixel: as "place" has it.
 Start startOfRay(uint2 ray)
@@ -75,7 +75,7 @@ Start startOfRay(uint2 ray)
     {
         uint4 at = world.Load4(OFF_FROM + index * 16u);
         o.kind = 0u; o.way = unpackNormal(ray.y); o.begin = 0.0; o.spread = 0.15;
-        o.from = asfloat(at.xyz) - gCam.position + unpackNormal(at.w) * CELL_OUT;
+        o.face = unpackNormal(at.w); o.from = asfloat(at.xyz) - gCam.position + o.face * CELL_OUT;
         return o;
     }
     uint2 id = uint2(index % gFull.x, index / gFull.x);
@@ -87,7 +87,7 @@ Start startOfRay(uint2 ray)
     Outer outer;
     unpackOuter(outside_, outer);
     o.kind = (ray.x >> 23) & 3u;
-    o.way = unpackNormal(ray.y);
+    o.way = unpackNormal(ray.y); o.face = n;
     bool close = o.kind == 0u && isClose(outer, stuff);
     o.begin = o.kind == 2u ? 0.01 : close ? CLOSE_FROM : outer.person ? 0.03 : 0.0;
     o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : close ? closeStart(outer, p, n, -normalize(p), z) : startOf(outer, p, n, -normalize(p), z);
@@ -770,7 +770,8 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     Start s = startOfRay(ray);
     gSees = s.spread < 0.1 ? MIRROR_SEES : LIGHT_SEES;
     gLearns = true;
-    Hit h = beyond(s.from, s.way, s.begin, reach);
+    uint lift;
+    Hit h = fromFloor(s.from, s.way, float3(s.face.xy, 0.0), s.begin, reach, s.kind != 2u && !(ray.x & OF_CELL) ? SOLE : 0.0, lift);
     gSees = LIGHT_SEES;
     bool glazed = gPane;
     float3 left = panes();
@@ -786,7 +787,7 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
     else if (h.kind && s.spread < 0.1) h.normal = rounded(h, s.way);
     uint area = f32tof16(clamp(h.stretch, 0.0, 65000.0));
-    uint2 there = h.kind ? uint2(asuint(max(h.t, 1e-6)), packNormal(h.normal)) : 0u;
+    uint2 there = h.kind ? uint2((asuint(max(h.t, 1e-6)) & ~15u) | lift, packNormal(h.normal)) : 0u;
     if (glazed && (h.kind || !h.prim)) there = uint2(h.kind ? there.x | 0x80000000u : 0u, (h.kind ? fewer(there.y) : 1u) | packGlaze(left, hash32(i ^ gTick * 0x9e3779b9u)));
     world.Store4(hitAt(i), uint4(there, ((h.record / 116u) & 0xffffffu) | (area << 24), (h.prim & 0xffffffu) | ((area >> 8) << 24)));
     world.Store2(foundAt(i), uint2(uint(h.bary.x * 65535.0 + 0.5) | uint(h.bary.y * 65535.0 + 0.5) << 16, (h.instance & 0xffffffu) | (h.shaped ? 1u << 24 : 0u)));
@@ -800,10 +801,11 @@ Hit loadHit(uint i, Start s, bool whole_)
     uint4 a = world.Load4(hitAt(i));
     bool glazed = a.x ? (a.x >> 31) != 0u : a.y != 0u;
     gGlaze = glazed ? unpackGlaze(a.y) : 1.0;
-    h.t = asfloat(a.x & 0x7fffffffu);
+    h.t = asfloat(a.x & 0x7ffffff0u);
     h.kind = a.x ? 1u : 0u;
     h.normal = unpackNormal(glazed ? wider(a.y) : a.y);
     h.position = s.from + s.way * h.t;
+    h.position.z += float(a.x & 15u) * 0.01; // ("fromFloor")
     if (!whole_) return h;
     uint2 b = world.Load2(foundAt(i));
     h.record = (a.z & 0xffffffu) * 116u; h.prim = a.w & 0xffffffu; h.instance = b.y & 0xffffffu;
