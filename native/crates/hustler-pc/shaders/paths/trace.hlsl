@@ -412,6 +412,12 @@ bool cutOut(Thing t) { return (t.head.x & 256u) && ((t.head.x & 7u) == 0u || (t.
 // "panes" says what they all leave of its light (tint.hlsli).
 #define PANES 245760u
 bool isPane(uint head) { return TINTED && (head & PANES) && !(head & (SEE_THROUGH & ~PANES)); }
+// From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Water: sea, rivers, pools. All ways go through it but those of mirrors, that show it as the
+// title draws it ("sea", path.hlsl): what they had was the bottom of the bay, or nothing at all.
+#define OF_WATER 512u
+bool isWater(uint head) { return (head & SEE_THROUGH) == OF_WATER; }
+static bool gSea = false;
 static bool gPane = false;
 struct Way { float3 o, d; float tmin, tmax; uint sees; };
 static Way gWay;
@@ -440,6 +446,7 @@ bool holeless(Thing t, uint prim, float2 bary) { return viewOf(t.its.x) == 0u ||
 // The cut-out test of the title's own resolve: type 3, alpha at least 0.1.
 bool solidBy(Thing t, uint prim, float2 bary)
 {
+    if (gSea && isWater(t.head.x)) return true;
     if (t.head.x & SEE_THROUGH) { gPane = gPane || isPane(t.head.x); return false; }
     bool leaf = (t.head.x & 7u) == 3u, none = viewOf(t.its.x) == 0u;
     if (!leaf && (none || !cutOut(t))) return true;
@@ -817,6 +824,7 @@ void bare(uint4 head, Hit h, float3 colour)
     world.Store4(at + 48u, uint4(wears ? rawWord(cloths, cloth) : 0u, wears ? rawWord(cloths, cloth + 3600u) : 0u, kindOf(viewOf(picture)) | kindOf(viewOf(palette)) << 8, its.x | its.y << 8 | its.z << 16));
 }
 #endif
+float3 hairColour(float3 p); // path.hlsl
 float3 albedo(Hit h, float footprint, out uint what)
 {
     what = 0; gVarnish = false; gFinished = false; gOwn = 0.3;
@@ -866,6 +874,7 @@ float3 albedo(Hit h, float footprint, out uint what)
         }
     }
     if (family == 2u) { what = 1; return 0.28; } // vehicles: a paint mask, not a colour
+    if (head.x >> 22 == 84u) { what = 1; return hairColour(h.position); }
     if (its_.its.x == 0u)                        // far trees: impostors
     {
         if (family == 3u) { what = 1; return float3(0.09, 0.12, 0.04); }
@@ -920,6 +929,7 @@ float3 glow(Hit h, float3 d)
     return 0.0; // left to "shadeHeavy"
 #else
     uint number = recordWord(h.record, 0) >> 22;
+    if (!gKnown && number == 158u) return asfloat(uint3(recordWord(h.record, 28), recordWord(h.record, 32), recordWord(h.record, 36)));
     int row = gKnown ? glowRow(number) : -1;
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);
@@ -1212,8 +1222,8 @@ void tellFacts(uint lane : SV_GroupIndex)
     if (lane != 0u) return;
     header(); loadLamps();
     // (Lists that the title may have thrown away since are none: "noted".)
-    static const uint lists[] = { OFF_WORN, OFF_WORN + 8u, OFF_WORN + 16u, OFF_WORN + 32u, OFF_WORN + 40u, OFF_PATH + 484u, OFF_PATH + 568u, OFF_STATES };
-    [unroll] for (uint l = 0u; l < 8u; l++) dump.Store2(lists[l], noted(lists[l]));
+    static const uint lists[] = { OFF_WORN, OFF_WORN + 8u, OFF_WORN + 16u, OFF_WORN + 32u, OFF_WORN + 40u, OFF_PATH + 484u, OFF_PATH + 568u, OFF_STATES, OFF_SHARED };
+    [unroll] for (uint l = 0u; l < 9u; l++) dump.Store2(lists[l], noted(lists[l]));
     factsOf(FACT_THEIRS, OFF_THEIRS, 6u); factsOf(FACT_SHOWN, OFF_SHOWN, 6u); factsOf(FACT_AIR, OFF_AIR, 1u); factsOf(FACT_SUNS, OFF_SUNS, 1u);
     factsOf(FACT_SPOTS, OFF_SPOTS, 1u); factsOf(FACT_MIST, OFF_MIST, 1u); factsOf(FACT_LEAVES, OFF_LEAVES, 1u); factsOf(FACT_PURE, OFF_PURE + 192u, 1u);
     dump.Store4(FACT_HEAD, uint4(asuint(gLevel), asuint(gReach), gKnown ? 1u : 0u, 0u));
@@ -1809,7 +1819,11 @@ void settings()
     uint2 sum = world.Load2(704);
     float level = sum.y > 16u ? exp2(float(sum.x) / (256.0 * float(sum.y)) - 24.0) : 0.05;
     world.Store(112, leftOut);
-    world.Store(124, asuint(level));
+    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // The hints count in steps of how bright the picture was ("gLevel"). By how much such a step is another
+    // now: else what they give back on a wall went up and down with whatever else came into the picture.
+    float step_ = gLevel * gCam.exposure / max(level * camera(gTick ^ 1u).exposure, 1e-20);
+    world.Store2(120, uint2(asuint(step_ > 0.01 && step_ < 100.0 ? step_ : 1.0), asuint(level)));
     world.Store2(720, sum);
     world.Store2(704, 0);
     [unroll] for (uint i = 0; i < 4; i++) world.Store4(OFF_CNT + 16u * i, 0);
@@ -2035,6 +2049,44 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
     // with air behind it. A slab that lies on something, or in it, stays dark.
     if (t > SHEET || (met && tmax - t < 0.03)) return true;
     return leaves_(o, d, t + 0.003, tmax) >= 0.0;
+}
+// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// How far up the floor is, for a way that starts under it (0: it does not). What stands on the
+// ground has its foot a little deep in that of the rays' scene, and a way down from there left
+// the world from below: the sky came into rooms, a bright rim around all that stands on a floor.
+// The first face on the way up has to be a back: under a plate it is its front.
+float underFloor(float3 o, float sole)
+{
+    RayDesc r = { o, 0.0, float3(0.0, 0.0, 1.0), sole };
+    QUERY(RAY_FLAG_CULL_NON_OPAQUE) q;
+    // (Not people and vehicles: 0x80.)
+    if (isNear(o)) q.TraceRayInline(scene1, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
+    else q.TraceRayInline(scene, RAY_FLAG_NONE, LIGHT_SEES & 0x7Fu, r);
+    q.Proceed();
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT || q.CommittedTriangleFrontFace()) return 0.0;
+    uint2 head = recordWord4(((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u, 0).xy;
+    return (head.x & 7u) != 3u && !(head.x & SEE_THROUGH) && !(head.y & 32u) ? max(q.CommittedRayT(), 1e-4) : 0.0;
+}
+// "beyond", for a way down that may start under a floor, no more than "sole" of it: if it met
+// nothing, or a room below, once more from above the floor. "face": which way the place faces.
+// The floor is looked for a little before it: there it lies free, and before a curtain, whose
+// folds are none, or what hangs from a ceiling, there is air. "lift": centimetres "o" went up.
+#define SOLE 0.145
+Hit fromFloor(inout float3 o, float3 d, float3 face, float tmin, float tmax, float sole, out uint lift)
+{
+    Hit h;
+    lift = 0u;
+    // (Two turns of one call: the program would hold all of "beyond" twice.)
+    [loop] for (uint k = 0u; k < 2u; k++)
+    {
+        h = beyond(o, d, tmin, tmax);
+        if (k || sole <= 0.0 || d.z >= 0.0 || (h.kind && h.t * d.z > -2.0)) break;
+        float up = underFloor(o + face * 0.05, sole);
+        if (up <= 0.0) break;
+        lift = min(uint(ceil((up + 0.004) * 100.0)), 15u); // (as much as "loadHit" has room for)
+        o.z += float(lift) * 0.01;
+    }
+    return h;
 }
 // Whether what shows at "p" hangs in the air: a sheet, or two not far from each other, and no wall behind.
 bool alone(float3 p, float3 n)
