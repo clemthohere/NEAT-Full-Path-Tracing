@@ -1371,6 +1371,21 @@ came from, and a cache of light by place.
 - **What is left out**: the light the engine makes of its probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum
   of 1, 2, 16 and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures. The rays of a
   quarter of the probes stay too, for the haze ("The haze's light from walls and streets"); what is behind them stays out, `noHits` tells it that they met nothing.
+- **Where the rays' world and the picture part** (0.4.1 of noasden's VIPT showed all of these). What stands on a floor has its foot a little deep in the floor of the rays'
+  scene, which lies some centimetres higher than the one that is seen. A way down from there left the world from below, met nothing and brought in the sky: a bright rim around walls,
+  mats and boxes. `fromFloor` (`trace.hlsl`) looks up from such a place if a way down met nothing, or a room more than 2 m below, and if the first face there is the back of a floor no more
+  than 14 cm up, it goes once more from above it. How far up lies in the low four bits of the way's length (`hitAt`, `loadHit`). Relief leans some ways of a mirror into the surface
+  itself: they go along it now (`aim`), without a ray they were black dots, others in each frame. A pixel that the row of rays had no room for has about what the cells there know in its
+  mirror too, and no way is kept that found it dark. How far away what is mirrored is, for Ray Reconstruction, is the mean of how near it is: of two ways one of which ends in the
+  sky half of ten kilometres was made. And the ground under shallow water fades where the rays' ground and the one that is drawn differ (`under`, `glass.hlsl`).
+- **Water in mirrors** (`sea`, `path.hlsl`): rays go through water, so floors, cars and windows by the bay mirrored its bottom, or nothing at all where the rays' scene ends. Ways
+  of mirrors, and no others, meet it now (`gSea`). It shows the sky and what stands around off its waves, the ground where it is shallow, its own colour where it is deep, and the sun's glitter
+  behind one ray; a mirror's way down that meets nothing has the sea beyond, with the haze of 4.9 km before it. That takes rays of its own, so `shade` leaves it to `shadeHeavy`
+  (`forLater`), which looks for what is mirrored in water and in varnish with one and the same ray, at its end (`lookOn`).
+- **The hints' measure moves along** (`settings`, `hints`): what they know of the light at a place counts in steps of how bright the picture was in the last frame, so what is given
+  back of the light that was cut went up and down with whatever else came into the picture. By how much such a step is another in this frame lies at 120, and all that is kept is
+  turned into the new ones. Their boxes double in size 10, 20 and 40 m away; there each pixel takes the one or the other by dice, over half a doubling (`hintFar`), and goes by how far a place is,
+  not how deep in the picture: a line went along facades with the camera.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
   engine's last pass over its haze `airKnown` (`instead.hlsl`) looks at how much light that lets through, by a way's rise and length, and keeps the
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,

@@ -2,6 +2,17 @@
 
 > [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md) for license and attribution terms.
 
+## Unreleased
+
+- **No bright rim at the foot of walls, mats and boxes:** light ways that start a few centimetres under the ray-traced floor are lifted above it, so neither the sky nor the room below shines in.
+- **Sea, rivers and pools in reflections:** wet floors, cars and windows show the water's surface, its colour and the sun's glitter on it, where they showed the bottom of the bay or a black hole.
+- **Steadier bounced light:** what is learned about the light of a place follows the picture's brightness, so walls no longer breathe when something bright comes into view, and the faint line that travelled across facades 10, 20 and 40 m away is gone.
+- **Cleaner mirrors:** no black dots where relief leans a mirror into its own surface, truer distances for DLSS Ray Reconstruction, and no black pixels in frames that ask for more rays than there is room for.
+- **Right colours in reflections:** signs, screens and tubes that stand in series each have their own light and colour, mass-placed props their own paint, and people their own hair colour.
+- **Horizon and shore:** no dark band just above the horizon in reflections and bounced light, and no hard edges of the simplified ground in shallow water.
+- **Curtains, blinds and plants right beside a lamp** are lit as a whole, no longer cut into squares of 8 pixels.
+- Path-tracing adaptations credited to [VIPT](https://github.com/noasden/VIPT) 0.4.1 by noasden (GPL-3.0-or-later).
+
 ## 0.18.3
 
 - **3D trees & smooth 100 m tree crossfades (`T6`):** keeps trees in full 3D farther out with paired imposter-handoff timing (`tree_quality`, `tree_change`), widens the flat-to-far tree crossfade to 50 m and the imposter-to-3D crossfade from 5 m to 10 m (`tree_fade`), and keeps real 3D trees up to 4× farther in reflections (`mirror_trees`).
