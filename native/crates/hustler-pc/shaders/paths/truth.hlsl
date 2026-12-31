@@ -573,10 +573,10 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         else if (kind == 1u)
         {
             d = trueWay(b, u); wide = MIRROR_PIXEL + 0.5 * mirrorSpread(b.rough);
-            goes = dot(d, b.n) > 0.0 && (o.apart || dot(d, s.g) > -0.02);
-            weight = shadowing(b, d);
+            goes = dot(d, b.n) > 0.0;
             float low = dot(d, s.g);
-            if (o.apart && low < 0.01) d = normalize(d + s.g * (0.01 - low));
+            if (low < 0.01) { d = normalize(d + s.g * (0.01 - low)); goes = goes && (o.apart || dot(d, b.n) > 0.0); }
+            weight = shadowing(b, d);
             if (outer.person && b.rough >= 0.15) begin = lerp(0.03, 0.005, smoothstep(0.15, 0.35, b.rough));
         }
         else if (kind == 2u)
