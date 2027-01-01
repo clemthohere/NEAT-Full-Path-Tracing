@@ -895,6 +895,9 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
 #define SOFT_MIRROR 0.02
 static float gSoft = 0.1;
+#ifdef WATER
+static float3 gLitThere = 0.0; // what the sun and the lamps add at a way's first place ("waterMix")
+#endif
 bool onward(Hit h, uint b, float spread, bool vehicle, inout float3 through, inout float3 light, out float3 o, out float3 d)
 {
     o = h.position + h.normal * 0.012; d = h.normal; gFine = 1.0;
@@ -923,6 +926,9 @@ bool onward(Hit h, uint b, float spread, bool vehicle, inout float3 through, ino
     light += straight;
     TOLD(straight, 3u, h, (Lit)0)
     if (glossy) light += gGlints * more;
+#ifdef WATER
+    if (b == 0u) gLitThere = straight + (glossy ? gGlints * more : 0.0);
+#endif
     gShine = 0.0;
     gWorth = 0.0; gMirrored = false;
     if (b + 1u >= BOUNCES) return false;

@@ -51,7 +51,10 @@ uint rawAt(uint i) { return G_RAW + i * 8u; }
 // How far away what it mirrors is; above it, for rr_decode.hlsl, how much of the
 // light in the water itself the sun's shadow leaves (8 bits), 1 if known, and the
 // root of its mirror's share (7 bits).
-float awayOf(uint v) { return f16tof32(v); }
+float awayOf(uint v) { return f16tof32(v & 0x7fffu); }
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Most of a pixel's light comes from a thing that the sun or a lamp lights, not from one that shines itself: those are dots on their own by right ("waterMix").
+#define LIT 0x8000u
 uint oldAt(uint i, uint side) { return G(256u) + (side * PIXELS + i) * 8u; }
 #endif
 static uint2 gOut;
@@ -252,6 +255,7 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #endif
 #ifdef WATER
             float3 light = follow(s.p + s.n * (0.004 + 0.0006 * s.z), d, 0.0, spread, away, face);
+            uint litThing = lum(gLitThere) > 0.5 * lum(light) ? LIT : 0u;
             light = hazed(d, away, light, 1.0);
             light = watery(s, light * (1.0 - WATER_SHADE * hollow * (1.0 - foamy(s))));
 #else
@@ -272,7 +276,7 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 tides(s, open_);
             }
             light += (more + crest(s) * open_) / fresnel(s.nv);
-            world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), f32tof16(min(away, 65000.0)) | dark << 16 | uint(round(sqrt(fresnel(s.nv)) * 127.0)) << 25));
+            world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), f32tof16(min(away, 65000.0)) | litThing | dark << 16 | uint(round(sqrt(fresnel(s.nv)) * 127.0)) << 25));
 #else
             world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), asuint(away)));
 #endif
@@ -300,7 +304,7 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float z, rough; float3 n;
     if (!pane(uint2(id), z, n, rough)) return;
     float3 now = even_(unpack9(raw.x)), sum = 0.0, squares = 0.0;
-    float many = 0.0;
+    float many = 0.0, most = 0.0;
     [loop] for (int y = -1; y <= 1; y++) [loop] for (int x = -1; x <= 1; x++)
     {
         int2 q = id + int2(x, y);
@@ -309,7 +313,11 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (v.x == NO_GLASS) continue;
         float3 c = even_(unpack9(v.x));
         sum += c; squares += c * c; many += 1.0;
+        if (x || y) most = max(most, lum(c));
     }
+    // No brighter than the brightest beside it: from the lit side of a bridge far off here and there one ray comes back, on its own, and Ray Reconstruction keeps each as a
+    // dot on dark water. (Windows and signs far off are met as seldom, but their streaks are made of nothing else.)
+    if (many > 1.0 && (raw.y & LIT)) now *= min(1.0, most / max(lum(now), 1e-20));
     float3 mean = sum / many, wide = sqrt(max(squares / many - mean * mean, 0.0)) * 1.5 + 0.01 * mean;
     // What water mirrors lies as far behind it as it is before it: there the
     // last frame saw it as well.
