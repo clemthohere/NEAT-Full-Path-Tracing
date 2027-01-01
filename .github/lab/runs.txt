@@ -1,9 +1,4 @@
-cars100 | name=new samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200; name=old samples=67108865 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200
-cars400 | name=new samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200; name=old samples=67108865 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200
-neon | name=dull5 rough=.5 film=1 grain=.3 samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200; name=dull65 rough=.65 film=1 grain=.3 samples=1 w=320 h=180 truth=0 warm=100 frames=40 jitter=1 limit=1200
-neon | name=back samples=1 grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0 limit=1200
-neon | name=backown samples=268435457 grain=.12 truth=0 flies=60 warm=60 frames=40 from=60,0,0 limit=1200
-neon | name=backfast samples=1 grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0 limit=1200
-neon | name=backfastown samples=268435457 grain=.12 truth=0 flies=40 warm=40 frames=40 from=120,0,0 limit=1200
-neon | name=fore samples=1 grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0 limit=1200
-neon | name=foreown samples=268435457 grain=.12 truth=0 flies=60 warm=60 frames=40 from=-60,0,0 limit=1200
+shelf | name=shelf samples=1 w=320 h=180 warm=60 frames=48 jitter=1 limit=800 truth=300
+night | name=night samples=1 w=320 h=180 warm=60 frames=48 jitter=1 limit=800 truth=200
+bathlamp | name=bathlamp samples=1 w=320 h=180 warm=60 frames=48 jitter=1 limit=800 truth=300
+avenue | name=avenue samples=1 w=320 h=180 warm=60 frames=48 jitter=1 limit=800 truth=200

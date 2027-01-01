@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Made by a script from the title's own resolve programs: how the material of
 // number (record >> 22) finds its colour. The low 3 bits say which way:
 // 1 a picture and a tint, 2 layers (the row of LAYERS above), 3 a wall of four
