@@ -82,7 +82,7 @@ static u32 pack9(V c)
 // ------------------------------------------------------------- the scene
 enum { SEEN = 1, MET = 2, WATER = 4 }; // in the picture, in the rays' scene; what lets rays through as water does
 struct Box { V lo, hi, colour; float rough, mirror; int where; V glow = {0, 0, 0}; };
-struct Light { V at, rgb; float size, radius; };
+struct Light { V at, rgb; float size, radius; float shadow = 0, len = 0; V axis = {0, 0, -1}; }; // "shadow": how large it is for that, 0: as it is; "len": of a tube
 struct Scene
 {
     vector<Box> boxes; vector<Light> lights;
@@ -214,6 +214,26 @@ static Scene sceneOf(const string& name)
         for (int i = 0; i < 6; i++) { float x = 70 + i * 28.f, y = -3.f - (i & 1) * 3.2f; lit({x, y, .62f}, {x + .05f, y + .16f, .74f}, {150, 145, 130}); lit({x, y + 1.3f, .62f}, {x + .05f, y + 1.46f, .74f}, {150, 145, 130}); }
         for (int i = 0; i < 24; i++) { float x = 12 + i * 12.5f, z = 3 + (i * 7 % 5) * .9f, side = i & 1 ? 15.97f : -15.99f; V c = i % 3 == 0 ? V{9, 5, 2} : i % 3 == 1 ? V{2, 6, 9} : V{8, 2, 5}; lit({x, side, z}, {x + 1.2f, side + .02f, z + .5f}, c); }
         s.eye = {6, -1.5f, 3.9f}; s.look = {80, -1.5f, -.4f}; s.fov = 62; s.high = {1e-5f, 1e-5f, 1e-5f}; s.low = {1e-5f, 1e-5f, 1e-5f}; s.exposure = .3f;
+    }
+    else if (name == "shelf")
+    {
+        // A kitchen by night: a tube under a shelf, steel behind it, small things on a table; and a lamp under the ceiling that is large for its brightness and small for its shadows.
+        const V wall = {.6f, .57f, .52f};
+        s.boxes.push_back({{-3, -3, -.1f}, {3, 3, 0}, {.4f, .3f, .2f}, .7f, 0, 3});
+        s.boxes.push_back({{-3, -3, 2.6f}, {3, 3, 2.7f}, wall, .9f, 0, 3});
+        s.boxes.push_back({{-3, 3, 0}, {3, 3.1f, 2.6f}, wall, .9f, 0, 3}); s.boxes.push_back({{-3, -3.1f, 0}, {3, -3, 2.6f}, wall, .9f, 0, 3});
+        s.boxes.push_back({{-3.1f, -3, 0}, {-3, 3, 2.6f}, wall, .9f, 0, 3}); s.boxes.push_back({{3, -3, 0}, {3.1f, 3, 2.6f}, wall, .9f, 0, 3});
+        s.boxes.push_back({{-1.2f, 1.6f, .72f}, {1.2f, 2.6f, .76f}, {.55f, .5f, .45f}, .6f, 0, 3});
+        for (float x : {-1.15f, 1.1f}) for (float y : {1.65f, 2.5f}) s.boxes.push_back({{x, y, 0}, {x + .05f, y + .05f, .72f}, {.2f, .2f, .2f}, .5f, 0, 3});
+        s.boxes.push_back({{-.62f, 1.95f, .76f}, {-.53f, 2.04f, .87f}, {.7f, .2f, .15f}, .4f, 0, 3}); // a cup, a tool, a tin
+        s.boxes.push_back({{-.15f, 1.9f, .76f}, {.25f, 1.935f, .782f}, {.15f, .25f, .5f}, .4f, 0, 3});
+        s.boxes.push_back({{.6f, 2.05f, .76f}, {.78f, 2.2f, .96f}, {.3f, .45f, .25f}, .5f, 0, 3});
+        s.boxes.push_back({{-1.2f, 2.97f, .95f}, {1.2f, 3, 1.5f}, {.7f, .7f, .72f}, .3f, 1, 3}); // steel
+        s.boxes.push_back({{-1, 2.6f, 1.78f}, {1, 3, 1.82f}, {.5f, .4f, .3f}, .7f, 0, 3});
+        s.eye = {.1f, .2f, 1.55f}; s.look = {0, 2.6f, 1.0f}; s.fov = 62;
+        s.sunny = {0, 0, 0}; s.high = {.002f, .003f, .006f}; s.low = {.006f, .005f, .006f}; s.exposure = 2;
+        s.lights.push_back({{0, 2.85f, 1.7f}, {3, 3.2f, 3.6f}, .02f, 10, .02f, 1.6f, {1, 0, 0}});
+        s.lights.push_back({{-.9f, .9f, 2.3f}, {60, 45, 30}, .4f, 15, .02f});
     }
     else if (name == "bay")
     {
@@ -519,9 +539,10 @@ int main(int argc, char** argv)
             const Light& l = lit_[i]; V at = l.at - s.eye; float r2 = l.size * l.size;
             // (Its light where it is is "rgb" times its size squared over the distance's: "rgb" here is what falls a metre away.)
             V rgb = l.rgb * (1 / r2 / 20);
-            words(OFF_LAMP + i * LAMP_SIZE, {bits(at.x), bits(at.y), bits(at.z), bits(1 / (l.radius * l.radius)), bits(rgb.x), bits(rgb.y), bits(rgb.z), 0, bits(0), bits(0), bits(-1), bits(r2), bits(1), 0, 0, 0, half(l.size), 0, i, (0x1234567u * u32(1 + int(l.at.x * 10) + int(l.at.y * 1000))) & ~3u, bits(1), 0, 0, bits(lum(rgb) * r2)});
+            words(OFF_LAMP + i * LAMP_SIZE, {bits(at.x), bits(at.y), bits(at.z), bits(1 / (l.radius * l.radius)), bits(rgb.x), bits(rgb.y), bits(rgb.z), l.len > 0 ? 2u : 0u, bits(l.axis.x), bits(l.axis.y), bits(l.axis.z), bits(r2), bits(1), 0, 0, 0, half(l.size) | (l.len > 0 ? half(l.len) << 16 : 0u), 0, i, (0x1234567u * u32(1 + int(l.at.x * 10) + int(l.at.y * 1000))) & ~3u, bits(1), 0, 0, bits(lum(rgb) * r2)});
             words(OFF_CLIP + i * 256u, {half(1) << 16, bits(1 / (lum(rgb) * r2)), half(l.size), 0});
             words(OFF_CLIP + i * 256u + 208u, {30u});
+            words(49152u + i * 32u + 24u, {half(l.shadow > 0 ? l.shadow : l.size) | (l.len > 0 ? half(l.len) << 16 : 0u), 255u});
         }
     };
     auto frame = [&](u32 tick, bool faces) {
