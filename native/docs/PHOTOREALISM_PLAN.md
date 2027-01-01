@@ -9,7 +9,7 @@ still has to be found out on a card, the step says so.
 
 ## Order of work
 
-The numbers are those of the list this plan was asked for. The order differs, because skin and hair need the sun's light to be ours first.
+The numbers are those of the list this plan was asked for; 9 was added later the same day. The order differs, because skin and hair need the sun's light to be ours first.
 
 | Turn | Point | Needs | Mostly | Size | Budget at `normal` | Memory |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -17,13 +17,15 @@ The numbers are those of the list this plan was asked for. The order differs, be
 | 2 | [3 Direct sun](#3-direct-sun) | 0 | cloud | medium | 0.3 ms | 0 |
 | 3 | [1 Skin](#1-skin) | 3 | cloud | large | 0.8 ms with a face near | 16 MiB |
 | 4 | [2 Hair](#2-hair) | 3 | half and half | large | 1.0 ms with a face near | 256 MiB |
-| 5 | [4 Reflected world](#4-reflected-world) | 0, 2 for hair | half and half | large | 0.6 ms | 200 MiB |
-| 6 | [5 Fog](#5-fog) | 0 | cloud | medium | 0.5 ms in fog | 30 MiB |
-| 7 | [6 Glass and water](#6-glass-and-water) | 3 | cloud | medium | 0.6 ms with either in view | 24 MiB |
+| 5 | [9 Reused paths](#9-reused-paths-restir-pt) | 0, 3, step 4 of 8 | cloud | large | 1.2 ms | 128 MiB, 96 if `glitter` goes |
+| 6 | [4 Reflected world](#4-reflected-world) | 0, 2 for hair | half and half | large | 0.6 ms | 200 MiB |
+| 7 | [5 Fog](#5-fog) | 0 | cloud | medium | 0.5 ms in fog | 30 MiB |
+| 8 | [6 Glass and water](#6-glass-and-water) | 3 | cloud | medium | 0.6 ms with either in view | 24 MiB |
 | beside | [7 Materials](#7-materials) | 0 | cloud | medium | 0.2 ms | 0 |
 | beside | [8 Light changes](#8-light-changes) | 0 | cloud | medium | 0.2 ms | 2 MiB |
 
-7 and 8 touch other files than the rest, so they can go on at the same time. Path tracing takes 9.1 ms of a 28.1 ms frame today (version 0.18.3, 1440p, DLSS Performance,
+7 and 8 touch other files than the rest, so they can go on at the same time. 9 comes before 4 and 6 because both put more light on shiny ways, which is the light that 9 cleans. It is mostly
+cloud work, so it also fills the time while 1 and 2 wait for a run on the card. Path tracing takes 9.1 ms of a 28.1 ms frame today (version 0.18.3, 1440p, DLSS Performance,
 RTX 5080 Laptop). Not all budgets fall due at once: a close face in fog beside water is rare. If all of `normal` grows by more than 3 ms in the usual drive, the dearer half
 of a step goes to `high` and `ultra`.
 
@@ -34,7 +36,7 @@ of a step goes to `high` and `ultra`.
 3. **Cloud first**: lab scene, all 200 programs compiled, `made.txt`, the path tests. Then one short run on the test PC with an F6 capture that somebody looks at.
 4. **One release for each point**, as soon as its "Done when" holds. Nothing waits for the next point.
 5. **Mind the software card.** Its compiler fails on large programs, so new work gets programs of its own, or shares a ray (`lookOn`), and does not go into `shade` or `truth` as one more block.
-6. **Licences.** NVIDIA's character, light cache and denoising kits are under NVIDIA's own licence: no code from them. Methods are written anew from papers. The headers of NVAPI are MIT and may be used.
+6. **Licences.** NVIDIA's kits for characters, light reuse (RTXDI), light caches and denoising are under NVIDIA's own licence: no code from them. Methods are written anew from papers. The headers of NVAPI are MIT and may be used.
 
 ## 0 Ground work
 
@@ -46,8 +48,10 @@ of a step goes to `high` and `ultra`.
 3. **Lab scenes** beside the kitchen: `face` (the made-up head), `strands` (the same with 28,800 hairs), `pool`, `bottle`, `fogroom`, and `switch`, a lamp that goes off at a given frame.
 4. **A fixed set of pictures** on the card, `docs/scenes/photo-set.txt`: noon street, late sun, overcast, face in the sun, face by a lamp, black and fair hair against light, room by day, bath, wet
    street at night, fog at dawn, pool, drive at 72 km/h. Same places, same hours, each with the reference's numbers. This is the baseline table that every point is held against.
+5. **The same dice twice.** A way's chance comes from its pixel and the frame's number (`seedFor`, `rnd`). Both get the frame as a parameter, so that 4 bytes (pixel and frame) are enough to send a way again. Points 8 and 9 need it.
+6. **Room for switches.** All 32 bits of the word that `PARTS` lives in (`tune`) are taken. The settings grow from 8 words to 9 (`WORDS`, and the root constants of each program).
 
-**Done when** the twelve baseline pictures and their numbers exist and `compare` has named the worst materials.
+**Done when** the twelve baseline pictures and their numbers exist, `compare` has named the worst materials, and a way sent again with its own dice meets the same triangles.
 
 ## 3 Direct sun
 
@@ -97,7 +101,7 @@ The known causes: half is light ways that find the lit skin beside them too seld
 4. **Single scattering** for ears, nostrils, lips and fingers against the light: one step inside by the medium's free path, one ray out. The main pass of NVIDIA's own version (2025) takes 2.4 ms on
    an RTX 5090 at 1080p, so ours is for faces nearer than 4 m, every other pixel a frame.
 5. **Highlights**: two lobes instead of one, a sharp oily one and a wide one, with the roughness widened by the pores that are smaller than a pixel. Eyes and wet lips keep their own film.
-6. Reuse between neighbours (the ReSTIR method for scattering of 2024) only if step 3 is too noisy. People keep nothing from frame to frame today, so that is a larger change.
+6. Reuse between neighbours only if step 3 is too noisy, and then after point 9, with its record and its pairs (the ReSTIR method for scattering of 2024). People keep nothing from frame to frame today.
 
 **Tests.** `face` in low sun, at noon, in a room, by one lamp and by two, against light followed step by step through the medium. Card: the two faces of the fixed set, from 0.5, 1, 3 and 10 m.
 **Done when** eye socket, nose and lip have 0.9 to 1.1 of each exact colour, the relief of pores is no weaker than now (0.83 in low sun), and noise stays below 0.20 a frame. **Risk**: the rays' body lies up to 1 cm beside the drawn
@@ -180,7 +184,7 @@ formula stands for the waves' gathering (`glassTrace`, 0.55 to 1.35). So there a
 
 1. **Thick glass bends the view**: bottles, tumblers, glass blocks, lamp globes, headlights. For a pixel with glass in front, the ray goes in, finds the back face within 30 cm, and comes out, with index 1.5 and the loss at both faces. What it meets is shaded
    as for mirrors. The result replaces what lies behind the glass before the engine draws the glass over it, so its colour and dirt stay. Flat panes need none of this.
-2. **Frosted glass**: the same with the ray spread by its roughness.
+2. **Frosted glass**: the same with the ray spread by its roughness. Point 9 takes the noise out of it: a way through glass is sent again up to the first matte place behind it.
 3. **Light thrown by waves**: a grid of 256 x 256 rays over 32 m of the water in view. Each takes the slope of the wave drawn there, bends or mirrors the sun and goes up to 15 m. Where it lands it adds its light, by how much the bundle has narrowed, to the
    picture's places, kept for four frames. It takes the place of the formula on shallow ground and of the engine's moving picture on walls, and of `ground_light` from point 3. Plain splatting of light as published in the 1990s and 2000s. Some newer variants are patented and stay out.
 4. **Pools and baths at night**: the same from the brightest lamp under water.
@@ -216,12 +220,57 @@ and one number for the whole picture says how much is changing. A single lamp th
 1. Measure: `switch` in the lab and on the card (light switch, opened door, headlights passing, flickering sign). The number is how many frames until nine tenths of the change are there, for cells, pixels, mirrors and fog each.
 2. **Lamps tell their cells.** `ready` knows which lamp is which from frame to frame. If one changes by more than a tenth, the cells in its reach (the lamp grid, `gridAt`) count as young: new light in the next frame, and little weight for what was.
 3. **Changing cells first.** `cellsFind` keeps a tenth of each frame's turns for cells whose `quick` has left their mean, and gives them one every frame.
-4. **Change by tile.** For each tile of 8 pixels one way of the last frame is sent again with the same dice. What differs is real change and no noise (Schied and others, 2018). This number for each tile takes the place of the one for
-   the whole picture: in `settle`, `settleGleam`, `mist`, the hints, and in what Ray Reconstruction is told.
+4. **Change by tile.** For each tile of 8 pixels one way of the last frame is sent again with the same dice (point 0, step 5). What differs is real change and no noise (Schied and others, 2018). This number for each tile takes the place of the one for
+   the whole picture: in `settle`, `settleGleam`, `mist`, the hints, and in what Ray Reconstruction is told. Point 9 forgets by it too.
 5. **Doors**: a thing that moves marks the cells within 2 m of where it was and is.
 
 **Tests.** `switch`, and the standing and driving pictures for noise. **Done when** nine tenths of a change are there within 0.25 s for straight light and 0.5 s for bounced light, with no more than 5 % more noise in a still picture and no new flashes (`tools/blink.py`).
 **Risk**: noise taken for change, which makes still rooms shimmer. Step 4 is there to prevent it and comes before the thresholds of 2 and 3 are made sharp. **Switch**: `path_quick`.
+
+## 9 Reused paths (ReSTIR PT)
+
+**Today.** At `normal` each pixel sends one way of light with up to six bounces. It keeps one way in 20 bytes (`OFF_PATHS`, `OFF_ENDS`): where the first ray went, how far, and what light came back. Two neighbours and the
+frame before share theirs (`chooseWay`, `settle`), for two frames at most. The way is joined to the other pixel at the first place it met, as though that place looked the same from everywhere. That is right for matte walls. Three
+kinds of light lose by it:
+
+- **Light by way of something shiny**: a lacquered floor, tiles, car paint. Joined to another pixel it has the wrong strength.
+- **What glossy things mirror** (`settleGleam`): it keeps from frame to frame only the light of bright spots (`glints`), and shares with four neighbours only ends at least four times as far away as the pixel (`glitter`). A varnished
+  floor that mirrors a dim room gets no help.
+- **Light over two shiny places, or through bent glass** (point 6).
+
+**How it works.** The stretch of a way that runs over shiny places is sent again from the other pixel, with the same dice. At the first two places in a row that are dull enough it is joined to the rest, which is known already.
+So whole ways can be shared, not only their first step.
+
+**Steps**
+
+1. **Measure what there is to gain.** New lab scene `gloss`: a room whose floor has stripes of roughness 0.05 to 0.5, a shaded lamp, a chrome bowl. With `night`, `bathlamp`, `foot` and `shelf` that makes five. The lab splits
+   the noise by kind of way: matte to matte, shiny pixel, shiny first place, glass. If the last three make less than a fifth of it in all five scenes, the point ends here.
+2. **The record** (`OFF_KEPT`), 32 bytes a pixel, for this frame and the last: the dice (4), at which bounce the way is joined and what light ended it (4), that place as thing, triangle and spot, so that it moves with the thing (12),
+   the light that arrives there and from where (8), its weight and the measure of the joint (4). That is 128 MiB for the usual size and 304 for the larger one. Matte pixels whose way met something matte stay with their 20 bytes,
+   because there both methods do the same.
+3. **Where ways may be joined**: by how wide the ray has become on its way (`spread`, `mirrorSpread`) against the pixel's own ray, looked at from both ends, and not by a fixed roughness. The limit is shaken a little by chance,
+   so that no edge shows. Ways that a hint led (`hints.hlsli`) are joined to the place the hint meant, because hints change with each frame and the same dice would lead elsewhere.
+4. **From the frame before.** Two new programs: `again` sends the shiny stretch in the rows that `shoot` and `shadeSorted` have now, and `joined` joins, asks with one ray whether the way is open, and weighs. Each way counts by how
+   likely each of the two pixels was to find it, as in `chooseWay`. Two frames at most, as now, and none where point 8 sees the light change.
+5. **Between neighbours, in pairs.** Two pixels trade with each other, so that one calculation serves both. NVIDIA's newer version does this and halves the cost of the step. The partner changes with each frame and lies on the same
+   surface with about the same gloss. One pair at `normal`, two from `high` on.
+6. **Fresh noise for Ray Reconstruction.** It takes light that repeats from frame to frame for a real pattern. NVIDIA's documentation has two cures, and both go in: where many pixels within 17 x 17 hold the same way, the past counts
+   for less; and a share of the pixels shows the way it found in this very frame. The lab sees this as slow noise, what strays in the mean over eight frames.
+7. **Clear out.** `glitter` does part of the same work on wet asphalt. Both run against each other in `night`, and the worse one goes, with its memory.
+
+**Tests.** The five lab scenes with the same number of rays, with and without: light, noise, slow noise. Card: a varnished floor by day and by lamplight, a wet street at night, chrome; standing, walking and at 72 km/h, with Ray
+Reconstruction. **Done when** the light is no farther from the reference than without it (0.01), what shiny things show has a third less noise in `gloss` and `night`, slow noise is at most 1.05 times today's, and there are no new
+flashes (`tools/blink.py`). **Risk**: blotches that crawl, the known weakness of reuse in front of Ray Reconstruction. If step 6 does not hold them, ways are shared between neighbours only and the frame before is left out.
+**Switch**: `path_kept`. Off, the 20 bytes work alone, as now.
+
+## On the side
+
+Two more parts of NVIDIA's kit were looked at. They have no turn in this plan, only a condition on which they come back.
+
+| Idea | Could bring | Why not now | Comes back when |
+| --- | --- | --- | --- |
+| Mega Geometry | Triangles built in small clusters that can be used again: cheaper grass, finer models in mirrors, hair on RTX 20 to 40 cards | Direct3D's own way to it is a preview that needs Windows' developer mode. NVAPI has one too, but NVIDIA's sample asks for driver 621.01 | grass (4) or hair (2) costs more than its budget on the card, and building is the reason |
+| Neural Radiance Cache | A small network that learns the light while the game runs: smoother light after many bounces, also over shiny places | NVIDIA's library is experimental, brings CUDA with it, and its licence does not fit. One of our own would have to train in every frame | 8 and 9 are done and the light cache is still the largest error against the reference |
 
 ## Runs on the card
 
@@ -232,7 +281,7 @@ Each is short, ends by itself and has one F6 capture. What can be combined is co
 | A | point 0 | proves `hustler-vipt-042`, baseline pictures, `compare`, counts of hair, the program that blurs skin, the passes that draw grass |
 | B | 3 and 7 | sun clear, late and overcast; new materials |
 | C | 1 and 8 | faces; switch, door, headlights |
-| D | 2 | hair against light and in wind, memory |
+| D | 2 and 9 | hair against light and in wind; varnished floor, wet street and chrome with reused paths; memory |
 | E | 4 | lawn, shop window, memory in the city drive |
 | F | 5 and 6 | fog at dawn, pool, bottles |
 
@@ -245,3 +294,5 @@ After each run its numbers go into this file beside "Done when", and what was wr
 - Fog: [Jendersie and d'Eon 2023](https://research.nvidia.com/labs/rtr/approximate-mie)
 - Light through water: [Ray Tracing Gems II, chapter 30](https://developer.download.nvidia.com/ray-tracing-gems/rtg2-chapter30-preprint.pdf), for comparison only
 - Light changes: [Schied and others 2018](https://momentsingraphics.de/HPG2018.html)
+- Reused paths: [Lin and others 2022](https://research.nvidia.com/labs/rtr/publication/lin2022generalized), [Lin and others 2026](https://research.nvidia.com/labs/rtr/publication/lin2026restirptenhanced/), [NVIDIA's documentation](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/RestirPT.md). Of the two papers only the summaries were read for this plan; their full text comes first in step 3
+- On the side: [Mega Geometry](https://github.com/NVIDIA-RTX/RTXMG), [Neural Radiance Cache](https://github.com/NVIDIA-RTX/RTXGI/blob/main/Docs/NrcGuide.md)
