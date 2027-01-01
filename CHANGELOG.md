@@ -10,8 +10,12 @@
 - **Cleaner mirrors:** no black dots where relief leans a mirror into its own surface, truer distances for DLSS Ray Reconstruction, and no black pixels in frames that ask for more rays than there is room for.
 - **Right colours in reflections:** signs, screens and tubes that stand in series each have their own light and colour, mass-placed props their own paint, and people their own hair colour.
 - **Horizon and shore:** no dark band just above the horizon in reflections and bounced light, and no hard edges of the simplified ground in shallow water.
-- **Curtains, blinds and plants right beside a lamp** are lit as a whole, no longer cut into squares of 8 pixels.
-- Path-tracing adaptations credited to [VIPT](https://github.com/noasden/VIPT) 0.4.1 by noasden (GPL-3.0-or-later).
+- **Curtains, blinds and plants right beside a lamp or a light tube** are lit as a whole, no longer cut into squares of 8 pixels, and let as much of each lamp through as the game means them to.
+- **Crisp shadows of lamps:** each lamp casts its shadows with the size the game gives it for that. Before, they were made with the size for its brightness, up to twenty times as large, and many shadows indoors were a blur or missing.
+- **Shadows begin right where things touch:** no thin line of light between an object and its shadow on a table or a floor.
+- **Metal beside a light tube** shines along the whole tube instead of showing one bright spot at its middle.
+- **Dark water** has no lone bright dots from lit places far away.
+- Partly from [VIPT](https://github.com/noasden/VIPT) by noasden (GPL-3.0-or-later).
 
 ## 0.18.3
 

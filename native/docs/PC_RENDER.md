@@ -1371,7 +1371,7 @@ came from, and a cache of light by place.
 - **What is left out**: the light the engine makes of its probes, its reflections, its gather of the light and the filter behind it (`LARP_PATH_CUT` takes the sum
   of 1, 2, 16 and 4 for these, to compare). The shadow maps stay: the haze reads them, and hair and folds are finer in them than in the structures. The rays of a
   quarter of the probes stay too, for the haze ("The haze's light from walls and streets"); what is behind them stays out, `noHits` tells it that they met nothing.
-- **Where the rays' world and the picture part** (0.4.1 of noasden's VIPT showed all of these). What stands on a floor has its foot a little deep in the floor of the rays'
+- **Where the rays' world and the picture part**. What stands on a floor has its foot a little deep in the floor of the rays'
   scene, which lies some centimetres higher than the one that is seen. A way down from there left the world from below, met nothing and brought in the sky: a bright rim around walls,
   mats and boxes. `fromFloor` (`trace.hlsl`) looks up from such a place if a way down met nothing, or a room more than 2 m below, and if the first face there is the back of a floor no more
   than 14 cm up, it goes once more from above it. How far up lies in the low four bits of the way's length (`hitAt`, `loadHit`). Relief leans some ways of a mirror into the surface
@@ -1386,6 +1386,16 @@ came from, and a cache of light by place.
   back of the light that was cut went up and down with whatever else came into the picture. By how much such a step is another in this frame lies at 120, and all that is kept is
   turned into the new ones. Their boxes double in size 10, 20 and 40 m away; there each pixel takes the one or the other by dice, over half a doubling (`hintFar`), and goes by how far a place is,
   not how deep in the picture: a line went along facades with the camera.
+- **The two sizes of a lamp**. Word 44 of a lamp's record is how large it is for its brightness close by, word 128 for its shadows: the engine's own
+  rays to its lamps (`002e93a6cc2aa355`) take the second, no less than a centimetre. Ours took the first, up to twenty times as large, and many shadows indoors were a blur or gone.
+  `lampKeep` keeps both and `shadowSize` (`stages.hlsl`) has the second. Byte 62 is how much of a lamp goes through what is thin, curtains and shades (`2561af9577c47289`): `sendsThrough`.
+- **Light tubes**: a ray goes to any place on a tube by what that place gives (`onThisLamp`), and ends before its fitting, which goes all along it; right around one that throws no shadow in the
+  engine none is sent (`builtIn`; the list of the lamps of a tile is sure to say which those are, `lampsKnown`). So nothing beside a tube is left to the engine any more but what turns away
+  from it (`bulb`), and the steps of 8 pixels there are gone. What a tube's highlight shows is the place on it nearest to the mirrored ray (`alongTube`), not its middle.
+- **Where a shadow begins**: rays start along the way to the eye, which the ray that found the surface knows to be free, and as low as the engine's (`startOf`). Straight out from a table they began
+  within the rounded foot of a can, and a bright line ran between it and its shade.
+- **Dots on dark water**: what a lamp lights on the far side of a bay is met by one ray in hundreds. It is no brighter than the brightest pixel beside it now (`waterMix`); windows and signs, whose
+  streaks are made of nothing else, stay as they are.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
   engine's last pass over its haze `airKnown` (`instead.hlsl`) looks at how much light that lets through, by a way's rise and length, and keeps the
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,
