@@ -636,6 +636,9 @@ float straightOn(float ahead, float eye)
 // Leaves that a ray meets take the light by the same rules as those that are seen: trees in a window or in paint were too bright on the side of the sun and too dark
 // against it. How thin they are is not known there: as thin as the plants in the picture are on the whole (OFF_LEAVES).
 float leafThin() { float v = asfloat(facts.Load(OFF_LEAVES + 8u)); return v > 0.0 && v <= 1.0 ? v : 0.5; }
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// How much of a lamp's light goes through what is thin at all: its maker says so for each (2561af9577c47289: bits 16 to 23 of the word at 60 of its record).
+float sendsThrough(uint i) { return float(world.Load(OFF_BEAM + i * 32u + 28u) & 255u) / 255.0; }
 // What lets light through: how much of a lamp's behind it, how much less then comes back of one before it, and how much keeps its way ("straightOn").
 struct Sheet { float3 through; float front, ahead; };
 Sheet noSheet() { Sheet s; s.through = 0.0; s.front = 1.0; s.ahead = 0.0; return s; }
@@ -1189,6 +1192,7 @@ struct Mirrors
 {
     Pixel m, c;
     float3 rm, rc;
+    bool behind;           // it is the other side of something thin
     bool two, apart, free; // whether "c" is there; whether "m" is another than what spreads the light; whether each has its lamps by its own normal
     float ahead;           // of the other side of something thin: how much a lamp's light keeps its way in it ("straightOn"), else 0
 };
@@ -1208,6 +1212,7 @@ float weigh(Lamp i, Pixel s, Mirrors v)
     // (Of a tube the highlight does not go by how much its nearest place is faced: it can shine on what looks away from that.)
     float leans, w = guessed(i, s.p, s.n, leans);
     if (w <= 0.0) return 0.0;
+    if (v.behind) w *= sendsThrough(i.i);
     if (v.ahead > 0.0) w *= straightOn(v.ahead, dot(normalize(lampNear(i, s.p) - s.p), s.back));
     return w * (leans * INV_PI + 0.3 * min(v.two ? max(shine(i, v.m, v.rm), shine(i, v.c, v.rc)) : shine(i, v.m, v.rm), 1000.0));
 }
@@ -1509,7 +1514,7 @@ Mirrors mirrorsOf(Place o, Pixel s, bool behind)
     v.m = s; v.c = o.c;
     v.two = o.coat && !behind; v.apart = o.apart && !behind; v.free = WET && (v.two || v.apart);
     if (v.apart) v.m = o.m;
-    v.ahead = behind ? o.ahead : 0.0;
+    v.ahead = behind ? o.ahead : 0.0; v.behind = behind;
     v.rm = 2.0 * v.m.nv * v.m.n - v.m.back; v.rc = 2.0 * v.c.nv * v.c.n - v.c.back;
     return v;
 }

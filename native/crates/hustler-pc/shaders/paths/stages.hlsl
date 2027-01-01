@@ -2819,7 +2819,7 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
     float3 bare = lampLight(i, s.p, s.n, LAMP_FACES, l, away, cosine) * much;
     if (!any(bare != 0.0) || !all(isfinite(bare))) return;
     bare /= max(cosine, LAMP_FACES);
-    if (ahead >= 0.0) { if (ahead > 0.0) bare *= straightOn(ahead, dot(l, s.back)); }
+    if (ahead >= 0.0) { bare *= sendsThrough(i.i); if (ahead > 0.0) bare *= straightOn(ahead, dot(l, s.back)); }
     float3 sharp = inside(i, s, 2.0 * s.nv * s.n - s.back, l, soft), fell = bare * soft * INV_PI;
     if (gTells && ahead < 0.0) o.from += l * lum(fell);
     fell *= cosine * spread(s, saturate(dot(s.n, l)), saturate(dot(normalize(l + s.back), s.back)));
