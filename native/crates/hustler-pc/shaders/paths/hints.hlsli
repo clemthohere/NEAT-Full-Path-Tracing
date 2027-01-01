@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Hints: from where light comes to a place, learned from what the rays of the
 // frames before found there. Most of the rays go by them, the others all around
 // as ever, and each counts by how likely both together were to send it: the
@@ -112,14 +112,20 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
     }
     bool same = hintKnows(knew.x) >= HINT_LEAST;
     world.Store3(at_ + 4u, uint3(gTick, knew.x, same ? knew.y & 0xff000000u : 0u));
-    // From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     world.Store2(OFF_HINT_UP + to * 8u, uint2(0u, same ? world.Load(OFF_HINT_UP + from * 8u + 4u) & (0xff000000u | HINT_UP_KNOWN) : 0u));
     world.Store(OFF_HINT_SKY + to * 4u, same ? world.Load(OFF_HINT_SKY + from * 4u) & HINT_OPENED : 0u);
     return to;
 }
+// The boxes double in size 10, 20, 40 m away. On both sides of that some pixels go by the one size and
+// some by the next, others in each frame: each size gives a wall a little more or less light, and a line
+// across it went along with the camera. ("away" is how far a place is, not how deep in the picture: it
+// stays what it is when the camera only turns, and the cells of the light cache ask by it too.)
+#define HINT_BAND 0.5 // how wide that is, in doublings
+float hintFar(float away, uint turn) { return away * exp2(HINT_BAND * (float(hash32(turn ^ 0x5bd1e995u) >> 8) / 16777216.0 - 0.5)); }
 // The hint of a place, or of one beside it, if it knows enough.
 uint hintNear(float3 p, float3 n, float away, uint turn)
 {
+    away = hintFar(away, turn);
     float3 t, k; frame(n, t, k);
     uint level, side = hintSide(n, turn);
     float size = 4.0 * cellSize(away, level);
@@ -191,7 +197,6 @@ void teach(uint hint, float3 d, float3 came, uint dice)
 }
 // How much of the sky is seen from there, 0 to 1: indoors next to nothing.
 float openThere(uint hint) { return float(world.Load(OFF_HINT + hint * 16u + 12u) >> 24) / 255.0; }
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // The ways of a table that go up: those within some 45 degrees of the zenith.
 bool goesUp(uint bin) { return hintWay(bin, 0.5).z > 0.7; }
 // How much of a place is outdoors, 0 to 1. A big window lets in as much sky as a
@@ -266,10 +271,13 @@ bool cutKnown(uint hint, out float3 back, out float face, out float left)
 // Once a frame: what was found goes into the tables.
 groupshared float2 gsTold[64], gsFine[64]; // of each way, and of each part of the four: the mean of the squares, and of how many
 groupshared uint gsCame[64], gsFineCame[64], gsFines;
+// What is kept and what the last frame found are in its steps of how bright a picture is. By how much such a step is another in this frame ("settings"): else what
+// the hints give back on a wall went up and down with whatever else came into the picture.
+static float gStep = 1.0;
 float2 hintTold(uint at, uint2 found, bool new_)
 {
     uint kept = new_ ? 0u : world.Load(at + 4u);
-    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? (sq(f16tof32(kept)) * had + float(found.x) * 8.0) / many : 0.0;
+    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? sq(gStep) * (sq(f16tof32(kept)) * had + float(found.x) * 8.0) / many : 0.0;
     return isfinite(mean) ? float2(mean, many) : 0.0;
 }
 uint packTold(float2 told) { return f32tof16(min(sqrt(max(told.x, 0.0)), 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
@@ -287,6 +295,8 @@ float fineWorth(uint fine, uint part, float mean, float usual)
 void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
     gTick = facts.Load(0);
+    gStep = asfloat(facts.Load(120));
+    if (!(gStep > 0.0)) gStep = 1.0;
     uint hint = group.y * 256u + group.x, at = OFF_HINT_WAY + hint * HINT_BYTES + lane * 8u, new_ = OFF_HINT_NEW + hint * HINT_BYTES + lane * 8u, i;
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
     bool now = head.x != 0u && gTick - head.y <= 1u, first = head.z >= HINT_NEW;
@@ -371,22 +381,23 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         float4 which = head.z >= HINT_NEW ? 0.0 : asfloat(world.Load4(cutAt + 48u));
         float least = head.z >= HINT_NEW ? 0.0 : asfloat(world.Load(cutAt + 68u));
         uint2 stayed = world.Load2(cutAt + 76u);
-        float left = head.z >= HINT_NEW || !isfinite(asfloat(stayed.x)) ? 0.0 : asfloat(stayed.x);
+        float left = head.z >= HINT_NEW || !isfinite(asfloat(stayed.x)) ? 0.0 : asfloat(stayed.x) * gStep;
         if (!all(isfinite(asfloat(kept.xyz))) || !all(isfinite(which)) || !isfinite(least)) { kept = 0u; which = 0.0; least = 0.0; }
-        float3 back = asfloat(kept.xyz), told = float3(cut.xyz) / CUT_UNIT;
+        float unit = gStep / CUT_UNIT;
+        float3 back = asfloat(kept.xyz) * gStep, told = float3(cut.xyz) * unit;
         float was_ = lum(back);
         which.xyz *= was_; least *= was_;
         float ways = float(cut.w), of_ = cutWays(kept.w);
-        float2 soon = cutSoon(kept.w);
+        float2 soon = cutSoon(kept.w) * float2(gStep, 1.0);
         // Lamps that go on or off (992: how much changed just now): it is found
         // anew then, what is known at once much less.
         float changed = asfloat(facts.Load(992));
         float anew = changed >= 0.0 ? saturate(2.0 * changed) : 0.0;
         of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;
-        which = of_ + ways > 0.0 ? (which * of_ + float4(float3(int3(by_.xyz)) / CUT_UNIT, float(by_.w) / 1024.0)) / (of_ + ways) : 0.0;
-        left = of_ + ways > 0.0 ? (left * of_ + float(stayed.y) / CUT_UNIT) / (of_ + ways) : 0.0;
-        least = of_ + ways > 0.0 ? (least * of_ + float(world.Load(cutAt + 64u)) / CUT_UNIT) / (of_ + ways) : 0.0;
+        which = of_ + ways > 0.0 ? (which * of_ + float4(float3(int3(by_.xyz)) * unit, float(by_.w) / 1024.0)) / (of_ + ways) : 0.0;
+        left = of_ + ways > 0.0 ? (left * of_ + float(stayed.y) * unit) / (of_ + ways) : 0.0;
+        least = of_ + ways > 0.0 ? (least * of_ + float(world.Load(cutAt + 64u)) * unit) / (of_ + ways) : 0.0;
         least = min(least / max(lum(back), 1e-20), 0.95);
         which.xyz /= max(max(lum(back), length(which.xyz)), 1e-20);
         float just = of_ > CUT_LEAST ? min(lum(told), CUT_ONE * max(was_, lum(back)) * ways) : lum(told);
@@ -399,7 +410,6 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // came since is none either: believed as one, the mean went up at once and was gone ten frames later.)
         float l = lum(back), held = clamp(l, soon.x / CUT_STRAY, soon.x * CUT_RARE);
         if (held != l) { back *= l > 0.0 ? held / l : 0.0; of_ = min(of_, 2.0 * soon.y); }
-        // From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
         // Over as many frames as it takes, the rays and those that got to the sky alike.
         uint sky = world.Load(OFF_HINT + hint * 16u + 12u), was = sky >> 24, ago = world.Load(OFF_HINT_SKY + hint * 4u);
         came += ago & ~HINT_OPENED;

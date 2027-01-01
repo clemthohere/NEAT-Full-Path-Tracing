@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: this file is new and stands on its rays and on how it reads the title's records.
 // What glass leaves of the light that goes through it. The rays go through panes as if they were not there ("solid"), but note that
 // one was on their way ("gPane"). Only then are they gone through once more, by themselves: each takes what its two faces send back,
