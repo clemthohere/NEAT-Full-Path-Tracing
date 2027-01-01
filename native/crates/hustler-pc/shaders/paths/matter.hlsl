@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signature of tiled_lighting:CS_GenerateMaterialMasks
 // (f0c91b4d2578f5bf), after it: which way the threads of satin and the grain of
 // brushed metal run, before the title forgets it. Its shading alone reads it

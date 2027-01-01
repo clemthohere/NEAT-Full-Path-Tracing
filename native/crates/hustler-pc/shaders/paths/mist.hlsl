@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: this file is new and stands on its path tracer, its lamps and its hints.
 // The light in the haze, finely: for a column of air behind each 8 x 8 pixels or so, in 64 steps that grow with the distance.
 // The title goes through its haze for every fourth pixel by itself. There it has the sun with the sun's own shadow maps, looked up at each step: finer than any
