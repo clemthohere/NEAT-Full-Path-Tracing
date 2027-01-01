@@ -11,6 +11,7 @@
 //  waterMix    that with the last few frames', for the title's picture.
 #ifndef WATER
 #define LENSES // what they mirror of a lamp is its glass ("lens"): they have no highlight of it, as the picture's own mirrors have
+#define SHOWS_SEA
 #endif
 #include "path.hlsl"
 #ifdef WATER
@@ -50,7 +51,10 @@ uint rawAt(uint i) { return G_RAW + i * 8u; }
 // How far away what it mirrors is; above it, for rr_decode.hlsl, how much of the
 // light in the water itself the sun's shadow leaves (8 bits), 1 if known, and the
 // root of its mirror's share (7 bits).
-float awayOf(uint v) { return f16tof32(v); }
+float awayOf(uint v) { return f16tof32(v & 0x7fffu); }
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Most of a pixel's light comes from a thing that the sun or a lamp lights, not from one that shines itself: those are dots on their own by right ("waterMix").
+#define LIT 0x8000u
 uint oldAt(uint i, uint side) { return G(256u) + (side * PIXELS + i) * 8u; }
 #endif
 static uint2 gOut;
@@ -141,6 +145,12 @@ float3 under(Pixel s, uint index, out float part)
     if (!(away > 0.0) || away > 6.0) return 0.0;
     float3 left = exp(-(WATER_TAKES + WATER_MURK) * (away * (1.0 + max(-d.z, 0.0))));
     float fade = WATER_SEE * (1.0 - smoothstep(2.0, 4.0, deep_)) * (1.0 - smoothstep(30.0, 60.0, s.z)) * (1.0 - fresnel(s.nv)) * (1.0 - smoothstep(0.15, 0.35, s.rough)); // (foam is rough)
+    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // The rays' ground is coarser than the picture's: where it comes up through the water
+    // or ends, its straight edges were seen. It counts as far as it lies where the ground
+    // is drawn, and leaves the water's edge to the title, that shows the drawn one there.
+    float drawn_ = deep_ * max(s.back.z, 0.0), lies = away * max(-d.z, 0.0);
+    fade *= (1.0 - smoothstep(0.25, 0.75, abs(lies - drawn_) / max(drawn_, 0.05))) * smoothstep(0.02, 0.15, drawn_);
     // The waves gather the sun on the ground here and spread it there.
     float3 l = asfloat(facts.Load3(48));
     if (facts.Load(60) && l.z > 0.01) left *= clamp(1.0 + 0.6 * WATER_RIPPLE * (dot(s.n, l) / max(l.z, 0.25) - 1.0), 0.55, 1.35);
@@ -245,9 +255,11 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 #endif
 #ifdef WATER
             float3 light = follow(s.p + s.n * (0.004 + 0.0006 * s.z), d, 0.0, spread, away, face);
+            uint litThing = lum(gLitThere) > 0.5 * lum(light) ? LIT : 0u;
             light = hazed(d, away, light, 1.0);
             light = watery(s, light * (1.0 - WATER_SHADE * hollow * (1.0 - foamy(s))));
 #else
+            gSea = true;
             float3 light = follow(s.p + s.n * (0.015 + 0.0015 * s.z), d, 0.02 + 0.001 * s.z, spread, away, face);
             // Clamp smooth-pane reflections (including lens() soffit/lamp glare) to CLAMP_MAX.
             light = bounded(hazed(d, away, light), CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20));
@@ -264,7 +276,7 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 tides(s, open_);
             }
             light += (more + crest(s) * open_) / fresnel(s.nv);
-            world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), f32tof16(min(away, 65000.0)) | dark << 16 | uint(round(sqrt(fresnel(s.nv)) * 127.0)) << 25));
+            world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), f32tof16(min(away, 65000.0)) | litThing | dark << 16 | uint(round(sqrt(fresnel(s.nv)) * 127.0)) << 25));
 #else
             world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), asuint(away)));
 #endif
@@ -292,7 +304,7 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     float z, rough; float3 n;
     if (!pane(uint2(id), z, n, rough)) return;
     float3 now = even_(unpack9(raw.x)), sum = 0.0, squares = 0.0;
-    float many = 0.0;
+    float many = 0.0, most = 0.0;
     [loop] for (int y = -1; y <= 1; y++) [loop] for (int x = -1; x <= 1; x++)
     {
         int2 q = id + int2(x, y);
@@ -301,7 +313,11 @@ void waterMix(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (v.x == NO_GLASS) continue;
         float3 c = even_(unpack9(v.x));
         sum += c; squares += c * c; many += 1.0;
+        if (x || y) most = max(most, lum(c));
     }
+    // No brighter than the brightest beside it: from the lit side of a bridge far off here and there one ray comes back, on its own, and Ray Reconstruction keeps each as a
+    // dot on dark water. (Windows and signs far off are met as seldom, but their streaks are made of nothing else.)
+    if (many > 1.0 && (raw.y & LIT)) now *= min(1.0, most / max(lum(now), 1e-20));
     float3 mean = sum / many, wide = sqrt(max(squares / many - mean * mean, 0.0)) * 1.5 + 0.01 * mean;
     // What water mirrors lies as far behind it as it is before it: there the
     // last frame saw it as well.

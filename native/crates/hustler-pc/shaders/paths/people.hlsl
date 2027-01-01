@@ -95,12 +95,13 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     // Too little to be seen: now and then a ray for all the times there was none.
     float often = min(lum(e) * gCam.exposure / max(0.01 * gLevel, 1e-20), 1.0);
     if (often < 1.0 && rnd() >= often) return 0.0;
-    float3 to = onThisLamp(pick, p, spot) - from;
+    float held;
+    float3 to = onThisLamp(pick, p, spot, held) - from;
     float span = max(length(to), 1e-4);
     to /= span;
     if (!s.hair && !(dot(to, n) > 0.0)) return 0.0;
     gSkip = 0.004;
-    bool gets = clearToLamp(from, to, max(span - gapOf(lamp, to), 0.01));
+    bool gets = clearToLamp(from, to, max(span - max(gapOf(lamp, to), held), 0.01));
     gSkip = 0.0;
     if (!gets) return 0.0;
     e *= panes();

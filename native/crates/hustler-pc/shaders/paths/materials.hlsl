@@ -36,6 +36,8 @@ void materials()
     world.Store4(OFF_WORN + 32u, uint4(bufferOf(43u), bufferOf(45u))); // the coats of paint of vehicles, and what is painted on them
     // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     world.Store2(OFF_STATES, bufferOf(72u)); // how dirty and worn each vehicle is
+    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    world.Store2(OFF_SHARED, bufferOf(61u)); // the colours that lights of a kind share
     // The map of where waves throw light, and what stretch of the world it is of ("putWaves").
     world.Store3(OFF_WORN + 48u, uint3(bufferOf(31u), lists.Load((ud[1].x >> 5u << 2u) + 372u)));
     // How the pictures of moving signs, and the cells of sheets of pictures, lie.
