@@ -31,7 +31,7 @@ void waterPut(uint3 id : SV_DispatchThreadID)
     // rr_decode.hlsl asks for the shadows: those move to the last frame's half,
     // which nothing reads any more.
     uint2 raw = world.Load2(OFF_GLASS + 256u + PIXELS * 12u + index * 8u);
-    world.Store(G(256) + ((side ^ 1u) * PIXELS + index) * 8u, raw.x == 0xffffffffu ? 0u : raw.y);
+    world.Store(G(256) + ((side ^ 1u) * PIXELS + index) * 8u, raw.x == 0xffffffffu ? 0u : raw.y & ~0x8000u); // (that bit is for "waterMix" alone)
     uint2 v = world.Load2(G(256) + (side * PIXELS + index) * 8u);
     if (v.y >> 26 == 0u) return;
     bool packed = cbMain_d[42].x != 0u;

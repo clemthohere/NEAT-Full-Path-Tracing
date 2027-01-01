@@ -64,18 +64,25 @@ void seedFor(uint2 ray, uint stage)
     gSeed = hash32(own * 0x9e3779b1u + stage) ^ hash32(gTick >> 10u);
     gDimension = 0u;
 }
-struct Start { uint kind; float3 from, way; float begin, spread; };
+struct Start { uint kind; float3 from, way, face; float begin, spread; }; // ("face": which way its place faces)
 #define CELL_OUT 0.012 // how far before its place a cell's rays start
 // Where a ray starts, from its pixel: as "place" has it.
-Start startOfRay(uint2 ray)
+// "origin": whether where it starts is asked for. (From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.)
+Start startOfRay(uint2 ray, bool origin = true)
 {
-    Start o;
+    Start o = (Start)0;
     uint index = ray.x & 0x7fffffu;
+    if (!origin && ((ray.x & OF_CELL) || !(ray.x & 0x800000u)))
+    {
+        // (Only what a mirror shows is as wide as its surface says.)
+        o.kind = (ray.x & OF_CELL) ? 0u : (ray.x >> 23) & 3u; o.way = unpackNormal(ray.y); o.spread = (ray.x & OF_CELL) ? 0.15 : 0.12;
+        return o;
+    }
     if (ray.x & OF_CELL)
     {
         uint4 at = world.Load4(OFF_FROM + index * 16u);
         o.kind = 0u; o.way = unpackNormal(ray.y); o.begin = 0.0; o.spread = 0.15;
-        o.from = asfloat(at.xyz) - gCam.position + unpackNormal(at.w) * CELL_OUT;
+        o.face = unpackNormal(at.w); o.from = asfloat(at.xyz) - gCam.position + o.face * CELL_OUT;
         return o;
     }
     uint2 id = uint2(index % gFull.x, index / gFull.x);
@@ -87,7 +94,7 @@ Start startOfRay(uint2 ray)
     Outer outer;
     unpackOuter(outside_, outer);
     o.kind = (ray.x >> 23) & 3u;
-    o.way = unpackNormal(ray.y);
+    o.way = unpackNormal(ray.y); o.face = n;
     bool close = o.kind == 0u && isClose(outer, stuff);
     o.begin = o.kind == 2u ? 0.01 : close ? CLOSE_FROM : outer.person ? 0.03 : 0.0;
     o.from = o.kind == 2u ? p - n * (0.02 + 0.0014 * z) : close ? closeStart(outer, p, n, -normalize(p), z) : startOf(outer, p, n, -normalize(p), z);
@@ -722,9 +729,11 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             else
             {
                 float low = dot(d, s.g);
-                go = top || o.apart ? dot(d, top ? c.n : o.m.n) > 0.0 : dot(d, s.n) > 0.0 && low > -0.02;
+                go = dot(d, top ? c.n : o.apart ? o.m.n : s.n) > 0.0;
                 // Never into the thing itself: that would be a black dot.
-                if ((top || o.apart) && low < 0.01) d = normalize(d + s.g * (0.01 - low));
+                // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+                // (Relief leans some of the mirrors into their own surface: along it then, as for what is on top. Without a ray they were black dots, others in each frame.)
+                if (low < 0.01) { d = normalize(d + s.g * (0.01 - low)); go = go && (top || o.apart || dot(d, s.n) > 0.0); }
             }
             if (go) mine[n++] = uint2(index | kind << 23 | (k >> 1) << 25 | seen, packNormal(d));
         }
@@ -768,8 +777,10 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     Start s = startOfRay(ray);
     gSees = s.spread < 0.1 ? MIRROR_SEES : LIGHT_SEES;
     gLearns = true;
-    Hit h = beyond(s.from, s.way, s.begin, reach);
-    gSees = LIGHT_SEES;
+    uint lift;
+    gSea = (s.kind & 1u) != 0u && !(ray.x & OF_CELL); // (what a floor or a car mirrors)
+    Hit h = fromFloor(s.from, s.way, float3(s.face.xy, 0.0), s.begin, reach, s.kind != 2u && !(ray.x & OF_CELL) ? SOLE : 0.0, lift);
+    gSees = LIGHT_SEES; gSea = false;
     bool glazed = gPane;
     float3 left = panes();
     glazed = glazed && any(left < 1.0);
@@ -784,7 +795,7 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
     else if (h.kind && s.spread < 0.1) h.normal = rounded(h, s.way);
     uint area = f32tof16(clamp(h.stretch, 0.0, 65000.0));
-    uint2 there = h.kind ? uint2(asuint(max(h.t, 1e-6)), packNormal(h.normal)) : 0u;
+    uint2 there = h.kind ? uint2((asuint(max(h.t, 1e-6)) & ~15u) | lift, packNormal(h.normal)) : 0u;
     if (glazed && (h.kind || !h.prim)) there = uint2(h.kind ? there.x | 0x80000000u : 0u, (h.kind ? fewer(there.y) : 1u) | packGlaze(left, hash32(i ^ gTick * 0x9e3779b9u)));
     world.Store4(hitAt(i), uint4(there, ((h.record / 116u) & 0xffffffu) | (area << 24), (h.prim & 0xffffffu) | ((area >> 8) << 24)));
     world.Store2(foundAt(i), uint2(uint(h.bary.x * 65535.0 + 0.5) | uint(h.bary.y * 65535.0 + 0.5) << 16, (h.instance & 0xffffffu) | (h.shaped ? 1u << 24 : 0u)));
@@ -798,10 +809,11 @@ Hit loadHit(uint i, Start s, bool whole_)
     uint4 a = world.Load4(hitAt(i));
     bool glazed = a.x ? (a.x >> 31) != 0u : a.y != 0u;
     gGlaze = glazed ? unpackGlaze(a.y) : 1.0;
-    h.t = asfloat(a.x & 0x7fffffffu);
+    h.t = asfloat(a.x & 0x7ffffff0u);
     h.kind = a.x ? 1u : 0u;
     h.normal = unpackNormal(glazed ? wider(a.y) : a.y);
     h.position = s.from + s.way * h.t;
+    h.position.z += float(a.x & 15u) * 0.01; // ("fromFloor")
     if (!whole_) return h;
     uint2 b = world.Load2(foundAt(i));
     h.record = (a.z & 0xffffffu) * 116u; h.prim = a.w & 0xffffffu; h.instance = b.y & 0xffffffu;
@@ -821,7 +833,11 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
 {
     leaf = false; goes = false; missed = false;
     uint2 ray = world.Load2(rayAt(i));
+#ifdef HEAVY
     Start s = startOfRay(ray);
+#else
+    Start s = startOfRay(ray, world.Load(hitAt(i)) != 0u); // (the sky looks the same from anywhere: a good part of all rays by day)
+#endif
     Hit h = loadHit(i, s, true);
     seedFor(ray, 0x5ade0000u);
     gInner = innerOf(ray);
@@ -829,7 +845,16 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     float far = 10000.0;
     gCoarse = (ray.x & OF_CELL) != 0u;
     gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = false; gVehicle = false; gSheet = noSheet();
-#ifndef HEAVY
+#ifdef HEAVY
+    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    [branch] if (!h.kind || ((s.kind & 1u) && ofWater(h.record)))
+    {
+        light = sea(h.kind ? h.position : s.from + s.way * reach, s.way, h.t, h.kind != 0u, gLook);
+        far = SEA_FAR;
+        if (h.kind) { far = h.t; face = h.normal; }
+    }
+    else
+#else
     if (!h.kind && h.prim) far = 5000.0;
     else if (!h.kind)
     {
@@ -851,6 +876,9 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
         far = h.t; face = h.normal;
         if (leaf || goes) world.Store2(hitAt(i) + 8u, uint2(gGloss.on ? packGloss() : pack9(behind * gCam.exposure), pack9(through)));
     }
+#ifdef HEAVY
+    [branch] if (gLook.on) light += lookOn(gLook);
+#endif
     world.Store2(foundAt(i), packFound(light * gGlaze, far, face));
 }
 void toDo(uint i, bool leaf, bool goes, bool missed)
@@ -879,6 +907,14 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     }
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
+// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Whether a ray is left to "shadeHeavy", by what it met: what is heavy, and the sea in a mirror, or where a mirror's way down met nothing at all. What water shows has
+// to be coloured too, whatever it is, behind rays of its own: here all that glows would be black in it, and each of the other rays would pay for them.
+bool forLater(uint2 ray, uint4 met, uint head)
+{
+    bool mirrors = !(ray.x & OF_CELL) && ((ray.x >> 23) & 1u);
+    return met.x ? heavy(head) || (mirrors && isWater(head)) : mirrors && !(met.w & 0xffffffu) && unpackNormal(ray.y).z < 0.0;
+}
 // What touches somebody is finer in the picture than in the rays' scene: lips, lids, the seam of a collar, a lock of hair on the brow. So the first CLOSE metres of a way
 // from people are looked for in the picture's own depth as well. Whichever of both finds something, it counts once: each way brings the light of one place. "at": the
 // pixel that shows it; "far": how far that is. ("axes" of this frame. What is seen has a front only: a way that goes in behind it, from beside, is the rays' to know.)
@@ -1087,9 +1123,11 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     if (!h.kind || (!mirror && !(SHOWS_LIGHT && (dice & (innerOf(ray) == 1u ? 1u : 3u))))) return false;
     seedFor(ray, 0x5ee70000u);
     float3 light;
+    uint head = headOf(world.Load(hitAt(i) + 8u));
+    if (isWater(head)) return false; // (what the picture has on it is what the camera's own way there mirrors: "sea")
     [branch] if (!mirror)
     {
-        if (glowing(headOf(world.Load(hitAt(i) + 8u)) >> 22) || !shownThen(h.position, h.normal, true, light) || !gMatte || spotBright(light) > SPOT_SHOWN) return false;
+        if (glowing(head >> 22) || !shownThen(h.position, h.normal, true, light) || !gMatte || spotBright(light) > SPOT_SHOWN) return false;
         world.Store2(foundAt(i), packFound(light * gGlaze, h.t, h.normal));
         return true;
     }
@@ -1098,14 +1136,14 @@ bool shownHere(uint i, uint2 ray, inout bool asks)
     if (SIGNS && spotBright(light) > SPOT_ALONE)
     {
         // Bright things that only the picture knows, lamps above all: dull mirrors send some of their ways there from now on.
-        uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22;
+        uint number = head >> 22;
         spotSeen(h.position, h.normal, light, !glowing(number) || roomy(number), hash32(i ^ gTick * 0x9e3779b9u));
     }
     light *= gGlaze;
     world.Store2(foundAt(i), packFound(light, h.t, h.normal) | uint2(0u, OF_PICTURE));
     if (lum(light) * gCam.exposure > 4.0)
     {
-        uint number = headOf(world.Load(hitAt(i) + 8u)) >> 22, at = OFF_SHINES + ((number >> 5) & 15u) * 4u, bit = 1u << (number & 31u), old_;
+        uint number = head >> 22, at = OFF_SHINES + ((number >> 5) & 15u) * 4u, bit = 1u << (number & 31u), old_;
         if (!(world.Load(at) & bit)) world.InterlockedOr(at, bit, old_);
     }
     return true;
@@ -1140,7 +1178,7 @@ void shadeSorted()
     shownOf(asks, had);
     uint4 met = there ? world.Load4(hitAt(i)) : 0u;
     uint head = met.x ? headOf(met.z) : 0u;
-    bool later = met.x && heavy(head);
+    bool later = there && forLater(ray, met, head);
     uint c = listed(OFF_RAYS + 32u, later);
     if (later) world.Store(heavyAt(c), i);
     if (later || !there) return;
@@ -1166,11 +1204,17 @@ void inOrder(uint lane, uint key)
     GroupMemoryBarrierWithGroupSync();
     InterlockedAdd(gsMany[key], 1u, unused);
     GroupMemoryBarrierWithGroupSync();
-    if (lane < 64u)
+    // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // One wave adds up for all, as many keys at a time as it has lanes, however many those are.
+    if (WaveActiveAnyTrue(lane == 0u))
     {
-        uint before = 0u;
-        [loop] for (uint k = 0u; k < lane; k++) before += gsMany[k];
-        gsStart[lane] = before;
+        uint lanes = WaveActiveCountBits(true), own = WavePrefixCountBits(true), before = 0u;
+        [loop] for (uint from = 0u; from < 64u; from += lanes)
+        {
+            uint k = from + own, many = k < 64u ? gsMany[k] : 0u, start = before + WavePrefixSum(many);
+            before += WaveActiveSum(many);
+            if (k < 64u) gsStart[k] = start;
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     InterlockedAdd(gsStart[key], 1u, to);
@@ -1189,7 +1233,11 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint first = (group.y * 256u + group.x) * PACK, i = first + lane, key = NOT_HERE;
     // By material; those that met nothing come after them all.
 #ifdef HEAVY
-    if (i < heavies()) key = (headOf(world.Load(hitAt(min(world.Load(heavyAt(i)), RAYS - 1u)) + 8u)) >> 22) % 62u;
+    if (i < heavies())
+    {
+        uint4 met = world.Load4(hitAt(min(world.Load(heavyAt(i)), RAYS - 1u)));
+        key = met.x ? (headOf(met.z) >> 22) % 62u : 62u;
+    }
 #else
     bool later = false, asks = false, had = false;
     uint2 ray = i < inRow() ? world.Load2(rayAt(i)) : KNOWN;
@@ -1199,7 +1247,7 @@ void shade(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     {
         uint4 met = world.Load4(hitAt(i));
         uint head = met.x ? headOf(met.z) : 0u;
-        later = met.x && heavy(head);
+        later = forLater(ray, met, head);
         key = later ? NOT_HERE : met.x ? (head >> 22) % 62u : 62u;
     }
     uint c = listed(OFF_RAYS + 32u, later);
@@ -1326,7 +1374,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
     // What is known of the place: each pixel asks for itself, here or right
     // beside. The hint its rays went by is that of all its tile, and would
     // show as a square ("mix" asks the same).
-    a.here = hintNear(a.o.s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u));
+    a.here = hintNear(a.o.s.p, unpackNormal(g.y), length(a.o.s.p), hash32(index ^ gTick * 0x9e3779b9u));
     a.sky = a.here != NO_HINT ? openThere(a.here) : 0.0;
     // A place that is known has a bound of its own on what one ray may bring:
     // a few times what usually comes. What that cuts is given back in "mix".
@@ -1350,7 +1398,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
 }
 // Whether the tile's ways teach a hint in this frame. (All of a tile or none of it, or those that do not would wait for the others all the same.)
 bool teaches(uint2 at) { return (hash32(((at.y >> 3) << 16 | (at.x >> 3)) ^ hash32(gTick * 0x9e3779b9u)) & 1u) != 0u; }
-uint taughtBy(Settled a) { float3 its = unpackNormal(world.Load(OFF_FG + a.index * 16u + 4u)); return hintAt(a.o.s.p + gCam.position, its, hintSide(its, a.index * 0x85ebca77u + gTick), a.z, true); }
+uint taughtBy(Settled a) { float3 its = unpackNormal(world.Load(OFF_FG + a.index * 16u + 4u)); return hintAt(a.o.s.p + gCam.position, its, hintSide(its, a.index * 0x85ebca77u + gTick), hintFar(length(a.o.s.p), a.index * 0x85ebca77u + gTick), true); }
 // How often a mirror's own rays meet this spot (matching lobeWeight's met) and how much it gives.
 float spotHitRate(uint which, float3 from, Lobe b, out float gives)
 {
@@ -1385,7 +1433,7 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (a.o.coatRay) by = a.o.c;
     axes();
     // What its mirror finds is for the pixels around too, and for them it counts as well that a way found nothing.
-    float shown = shownShare(), outdoors = smoothstep(0.15, 0.4, a.sky), top = a.top, away = 0.0, coatAway = 0.0;
+    float shown = shownShare(), outdoors = smoothstep(0.15, 0.4, a.sky), top = a.top, away = 0.0, ends = 0.0, alone = 0.0, coatAway = 0.0;
     uint4 shared_ = 0u;
     if (shown > 0.0 && !a.without && grainy(a.o))
         shared_ = uint4(uint(saturate(by.rough) * 255.0 + 0.5) << 24, 0u, 0u, packEnd(by.n) | (a.o.waits ? 0u : GLITTER_IS) | (a.o.turns ? GLITTER_TURN : 0u));
@@ -1397,7 +1445,7 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     {
         uint2 ray = world.Load2(rayAt(a.first + k)), found = world.Load2(foundAt(a.first + k));
         uint kind = (ray.x >> 23) & 3u, luck = hash32((a.index ^ gTick * 0x9e3779b9u) + k * 0x51ed270bu);
-        if (!(kind & 1u)) continue;
+        if (!(kind & 1u)) { if (kind == 0u) alone = f16tof32(found.y & 32767u); continue; }
         Pixel m = a.o.m;
         if (kind == 3u) m = a.o.c;
         float3 d = unpackNormal(ray.y), came = unpack9(found.x) / max(gCam.exposure, 1e-20); // (what is mirrored has its own haze: "hazed")
@@ -1513,7 +1561,7 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             }
         }
         float3 all1 = hazed(d, dist, came, outdoors) * (shadowing(m, d) * its_), shone = bounded(all1 - crowd * shadowing(m, d), 4.0 * (top + room + spare_));
-        if (kind == 1u) { gleam += shone; away += dist; }
+        if (kind == 1u) { gleam += shone; away += 1.0 / max(dist, 1e-3); ends += 1.0; }
         else { other = pack9(shone * gCam.exposure); coatAway = dist; }
         if (part_) brought += float2(toldOf(all1), toldOf(shone));
     }
@@ -1527,7 +1575,23 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         uint4 all4 = told32(float4(brought, 0.0, 0.0) / float(a.many));
         if (WaveIsFirstLane()) { world.InterlockedAdd(part_ + 20u, all4.x); world.InterlockedAdd(part_ + 24u, all4.y); }
     }
-    if (!a.o.one) world.Store2(OFF_GLOW + a.index * 8u, packHalf4(gleam * (gCam.exposure / float(a.many)), a.o.farOfTop ? coatAway : away / float(a.many)));
+    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // How near, not how far, is what may be averaged: of two ways one of which ends in the sky, half
+    // of ten kilometres was made, and what is mirrored two metres away was taken for the sky.
+    // (Where its mirror sent no ray, having gone into the surface, that of its light has to do.)
+    away = away > 0.0 ? ends / away : alone;
+    // Without a ray: about what comes to the place, as for its light, not black.
+    if (a.without)
+    {
+        uint level_; float size_ = cellSize(length(s.p), level_);
+        Lit q = cellLight(cellSeen(s.p + gCam.position, s.n, size_, level_));
+        if (q.known)
+        {
+            gleam = q.rest * (INV_PI * float(a.many) * whole(a.o.m.rough, a.o.m.nv));
+            if (a.o.coatRay) other = pack9(q.rest * (INV_PI * gCam.exposure * whole(a.o.c.rough, a.o.c.nv)));
+        }
+    }
+    if (!a.o.one) world.Store2(OFF_GLOW + a.index * 8u, packHalf4(gleam * (gCam.exposure / float(a.many)), a.o.farOfTop ? coatAway : away));
     if (a.o.coatRay) world.Store(otherAt(a.index), other);
 }
 // Its light's part, with what one way did for both, and what comes through from behind.
@@ -1551,7 +1615,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     if (!a.known) { world.Store(pathAt(index, side) + 12u, 0u); return; }
     Place o = a.o;
     Pixel s = o.s;
-    float z = a.z, top = a.top, away = 0.0, coatAway = 0.0;
+    float z = a.z, top = a.top, away = 0.0, ends = 0.0, coatAway = 0.0;
     float3 light = 0, gleam = 0, other = 0, leans = 0; // ("leans": which way people's light comes from, for "skin")
     axes();
     float outdoors = smoothstep(0.15, 0.4, a.sky);
@@ -1660,7 +1724,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
             float spare_ = here != NO_HINT ? 2.0 * hintFrom(here, d) : 0.0;
             float keepTop = max(CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), top);
             float3 shone = bounded(came * shiny * value, 4.0 * (keepTop * wider + room + spare_ * shiny));
-            gleam += shone; away += dist; // ("mix" gives back what is cut for both)
+            gleam += shone; away += 1.0 / max(dist, 1e-3); ends += 1.0; // ("mix" gives back what is cut for both)
             if (part_) brought += float2(toldOf(came * shiny), toldOf(shone));
         }
         if (o.keep && value > 0.0)
@@ -1693,7 +1757,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // and nothing was left of the window's bars in it. (A single one that found something stays a dot, and goes by that bound.)
     float its_ = behind ? lum(other) : 0.0, beside_ = WaveActiveSum(its_) - its_, others_ = float(WaveActiveCountBits(behind)) - 1.0;
     if (behind) other = bounded(other, max(CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), others_ > 0.0 ? BEHIND_BOUND * beside_ / others_ : 0.0));
-    light /= float(many); gleam /= float(many); away /= float(many);
+    light /= float(many); gleam /= float(many); away = away > 0.0 ? ends / away : 0.0; // (as in "settleGleam")
     // The way it had in the last frame, where that still counts.
     float3 way = s.n, had = 0.0, face = -s.n;
     float far = 0.0, stands = 0.0, age = 0.0;
@@ -1701,11 +1765,12 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     bool past = o.keep && recallPath(s, way, far, face, had, stands, age), rest = a.rest;
     // Without a ray nor a past: what the cells there know, not black.
     // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
-    if (a.without && !past)
+    bool lost = a.without && !past;
+    if (lost)
     {
         uint level; float size = cellSize(length(s.p), level);
         Lit q = cellLight(cellSeen(s.p + gCam.position, s.n, size, level));
-        if (q.known) light = q.rest * INV_PI * shaded;
+        if (q.known) { light = q.rest * INV_PI * shaded; if (o.one) gleam = q.rest * (INV_PI * whole(s.rough, s.nv)); }
     }
     if (rest && o.one) away = far;
     if (o.keep)
@@ -1733,7 +1798,10 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         world.Store4(pathAt(index, side), uint4(packNormal(sentWay), sentLight, f32tof16(sentFar) | (f32tof16(min(stand, 60000.0)) << 16),
             f32tof16(z) | (((n >> 11) & 31u) << 16) | (((n >> 27) & 31u) << 21) | (clamp(uint(parts + 0.5), 1u, 63u) << 26)));
         world.Store(endAt(index, side), sentFace | (fresh ? 0x10000u : 0u) | (here + 1u) << 17);
-        if (rest && o.one) gleam = 0.0;
+        // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+        // (Nothing was looked for: no way is kept, not one that found it dark.)
+        if (lost) world.Store(pathAt(index, side) + 12u, 0u);
+        if (rest && o.one && !lost) gleam = 0.0;
     }
     else
     {
@@ -1917,13 +1985,18 @@ float glassIn(uint index, out float3 m)
 }
 // Whether the bulb of lamp i shows at this pixel: what is around the lamp and
 // turned away from it, solid or glass. Not the wall it hangs on, that it lights.
-bool bulb(uint i, float3 d, float z, float3 n, uint index)
+// "lets": light from behind is asked for here.
+bool bulb(uint i, float3 d, float z, float3 n, uint index, bool lets)
 {
     Lamp o = lampOf(i);
     float3 l = lampBy(o, d);
     float deep = dot(l, gZ);
     if (deep < 0.1 || deep > 80.0) return false;
-    if (z > 0.0)
+    bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
+    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // (What lets light through is ours however near it is: a blind, a curtain or a plant that goes on past that was cut in steps of 8 pixels. With 0.4.2 of it beside a
+    // tube too: its rays find it there now, "onThisLamp" and "builtIn".)
+    if (z > 0.0 && !lets)
     {
         float3 in_ = lampNear(o, d * z) - d * z;
         float far2 = dot(in_, in_), behind = -dot(in_, n);
@@ -1938,7 +2011,6 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index)
     float3 to = l - d * g;
     float off = dot(to, m);
     if (!(dot(to, to) < 0.25) || !(off < 0.0)) return false;
-    bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
     if (tube && !(dot(to, to) < 0.09)) return false;
     // It may be a lantern, but not a window that a lamp stands behind: that goes on
     // well past the lamp, and what shows through it is lit as everything else.
@@ -2083,7 +2155,13 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         uint shows = 0u, nears = min(gsNearN, 8u);
         float3 d = viewRay(id.xy);
-        [loop] for (uint k = 0; k < nears; k++) if (bulb(gsNear[k], d, known ? z : 0.0, known ? unpackNormal(g.y) : 0.0, index)) shows |= 1u << k;
+        // (As in "place" and "look": nothing comes through people, nor through what is wet or varnished.)
+        Outer outer;
+        unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+        uint stuff = world.Load(stuffAt(index)), film = filmBy(g, stuff, world.Load(OFF_DYE + index * 4u));
+        bool sharp_ = (g.w >> 31) != 0u && topRough(g, film) < TOP_DULL && (!(stuff & STUFF_VELVET) || film);
+        bool lets = known && !outer.person && !isHair(stuff, gTick) && !sharp_ && thinEnough(thinBy(stuff));
+        [loop] for (uint k = 0; k < nears; k++) if (bulb(gsNear[k], d, known ? z : 0.0, known ? unpackNormal(g.y) : 0.0, index, lets)) shows |= 1u << k;
         if (shows) InterlockedOr(gsFit, shows);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -2163,18 +2241,44 @@ bool seenBeside(int2 q, float3 p, float3 way, float far)
     to /= span;
     return dot(to, n) > 0.0 && clear(o, to, far > 5000.0 ? reach : max(0.995 * span - 0.008, 0.002), LIGHT_SEES);
 }
-// Somewhere on a lamp, without all the others at hand.
-float3 onThisLamp(uint i, float3 p, float2 u)
+// How large a lamp is for its shadows: the title's own word for it ("lampKeep").
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+uint shadowSize(uint i)
 {
+    uint g = world.Load(OFF_BEAM + i * 32u + 24u), whole_ = world.Load(OFF_LAMP + i * LAMP_SIZE + 64u);
+    float2 size = float2(f16tof32(g & 65535u), f16tof32(g >> 16)), all_ = float2(f16tof32(whole_ & 65535u), f16tof32(whole_ >> 16));
+    // (None given: the other one. A tube without its length would lose its ends.)
+    size = max(select(and(isfinite(size), size > 0.0), size, all_), LAMP_LEAST);
+    return f32tof16(size.x) | f32tof16(size.y) << 16;
+}
+// Somewhere on a lamp, without all the others at hand. "own": how much of the way there, before its end, is the housing of a tube, that a ray is not to ask for.
+#define TUBE_WIDE min(0.15, LAMP_GAP) // from the middle of a tube to the edge of its fitting
+float3 onThisLamp(uint i, float3 p, float2 u, out float own)
+{
+    own = 0.0;
     uint a = OFF_LAMP + i * LAMP_SIZE;
     float3 c = asfloat(world.Load3(a)) + asfloat(facts.Load3(80)) - gCam.position, axis = asfloat(world.Load3(a + 32));
-    uint type = world.Load(a + 28), g = world.Load(a + 64);
+    uint type = world.Load(a + 28), g = shadowSize(i);
     if (type == 3u)
     {
         float3 side = asfloat(world.Load3(a + 80)), up = cross(axis, side);
         return c + side * ((2.0 * u.x - 1.0) * f16tof32(g & 65535u)) + up * ((2.0 * u.y - 1.0) * f16tof32(g >> 16));
     }
-    if (type == 2u) c += axis * ((u.x - 0.5) * f16tof32(g >> 16));
+    if (type == 2u)
+    {
+        // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+        // Each stretch of a tube by what it gives this place, which is as much for the same step of the sine of the angle from the tube's nearest point. Evenly
+        // along it, the wall beside the end of a tube was asked for the far end most of the time, that gives it next to nothing: whatever stood on that way, the
+        // shelf or the fitting, laid its shade where the light is brightest.
+        float3 to = c - p;
+        float half_ = 0.5 * f16tof32(g >> 16), dd = dot(to, to), mid = dot(to, axis), first = mid - half_, last = mid + half_;
+        float off2 = max(dd - mid * mid, 1e-4 * dd + 1e-6);
+        float s = lerp(first * rsqrt(first * first + off2), last * rsqrt(last * last + off2), u.x);
+        float x = clamp(s * sqrt(off2 / max(1.0 - s * s, 1e-6)), first, last), way = sqrt(off2 + x * x), past = max(max(first, -last), 0.0);
+        // Its fitting goes all along it, not only around the spot looked at. (From beyond one of its ends: as far as the tube goes, and as much again as that is wide.)
+        own = min(TUBE_WIDE * way * rsqrt(off2), way * (1.0 - past / max(abs(x), 1e-4)) + TUBE_WIDE);
+        c += axis * (x - mid);
+    }
     float3 v = c - p;
     float d = length(v);
     float3 t, k; frame(v / max(d, 1e-4), t, k);
@@ -2185,6 +2289,14 @@ float3 onThisLamp(uint i, float3 p, float2 u)
 // than its own housing then, but larger than LAMP_GAP, and on an awning lit from below there was no light but right at the lamp. The title asks no ray for it.
 // "u": from 0 to 1, by dice, for the edge of it.
 bool inShade(float3 to, float u) { return u >= smoothstep(0.6, 1.0, length(to)); }
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Whether p is right around a tube that throws no shadow in the title: it is made to shine through what it is built in, a shelf with bottles or the frame of a wall lamp,
+// where our rays stop. From 30 cm to 60 cm off, less and less of them do without a ray ("u", by dice).
+bool builtIn(uint i, float3 p, float u)
+{
+    Lamp o = lampOf(i);
+    return (o.clip & LAMP_PLAIN) && o.type == 2u && length(lampNear(o, p) - p) < 0.6 - 0.3 * u;
+}
 #define ROUND_FACE 0.12 // how large such a face is thought to be (adapted from VIPT 0.4.0 by noasden)
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -2217,18 +2329,21 @@ void look(uint3 id : SV_DispatchThreadID)
     {
         uint slot = firstbitlow(todo), v = a[slot], its = v;
         todo &= todo - 1u;
-        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot)), left = 1.0, way = to - p;
+        float held;
+        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot), held), left = 1.0, way = to - p;
+        float dice = float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24;
         bool behind = two && slot >= n, shade = false;
+        if (!behind && builtIn(v & 255u, p, dice)) continue;
         if (behind)
         {
             if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
             o = startBehind(p, facing_, under, deep, to); gn = -facing_;
-            shade = inShade(way, float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24);
+            shade = inShade(way, dice);
         }
         to -= o;
         float span = max(length(to), 1e-4);
         float3 d = to / span;
-        float far = max(span - gapOf(v & 255u, d), 0.01);
+        float far = max(span - max(gapOf(v & 255u, d), held), 0.01);
         // Round things are made of flat faces, and shaded as if they were round. One
         // that is just turned away from the lamp would be black among lit ones: from
         // a little above it, the ray tells whether something is in the way.
@@ -2243,7 +2358,7 @@ void look(uint3 id : SV_DispatchThreadID)
             [branch] if (person && z < HAIR_FAR) { float long_ = max(length(way), 1e-4); left = pastThem(index, p, way / long_, 0.5 * long_, hair, hair ? dyeOf(other) : 0.0); }
             bool open = any(left > 0.0);
             rays += open ? 1u : 0u;
-            gSkip = person ? 0.004 : (outer.found ? 0.001 : 0.003);
+            gSkip = person ? 0.004 : (outer.found ? 0.0 : 0.003); // (none, from where the start is known to lie free: "startOf")
             open = open && !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person);
             gSkip = 0.0;
             if (!open) its = v | LAMP_HIDDEN;
@@ -2548,12 +2663,14 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 // Its middle, then places all over it, as "look" takes them: often only a part of a lamp gets there.
                 [loop] for (uint k = 0u; k < 9u; k++)
                 {
-                    float3 there = k ? onThisLamp(m, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0) : lampNear(m, p);
+                    float held = 0.0;
+                    float3 there = lampNear(m, p);
+                    if (k) there = onThisLamp(m, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0, held);
                     if (other) begin = startBehind(p, around, back_, deep, there);
                     there -= begin;
                     float span = max(length(there), 1e-4);
                     if (!(dot(there, facing_) > 0.0) && other) continue;
-                    if ((outer.person || other || !intoSeen(p, there / span, around, span - gapOf(m, there / span))) && seesLamp(begin, there / span, facing_, max(span - gapOf(m, there / span), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
+                    if ((outer.person || other || !intoSeen(p, there / span, around, span - max(gapOf(m, there / span), held))) && seesLamp(begin, there / span, facing_, max(span - max(gapOf(m, there / span), held), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
                 }
             }
             shines = lamp != NO_LAMP;
@@ -2719,7 +2836,7 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
     float3 bare = lampLight(i, s.p, s.n, LAMP_FACES, l, away, cosine) * much;
     if (!any(bare != 0.0) || !all(isfinite(bare))) return;
     bare /= max(cosine, LAMP_FACES);
-    if (ahead >= 0.0) { if (ahead > 0.0) bare *= straightOn(ahead, dot(l, s.back)); }
+    if (ahead >= 0.0) { bare *= sendsThrough(i.i); if (ahead > 0.0) bare *= straightOn(ahead, dot(l, s.back)); }
     float3 sharp = inside(i, s, 2.0 * s.nv * s.n - s.back, l, soft), fell = bare * soft * INV_PI;
     if (gTells && ahead < 0.0) o.from += l * lum(fell);
     fell *= cosine * spread(s, saturate(dot(s.n, l)), saturate(dot(normalize(l + s.back), s.back)));
@@ -2736,14 +2853,15 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
         o.gleam += all_ * sharp * band;
     }
     // What each layer mirrors goes by how that layer faces the lamp: a drop stands in the light of one that the paint under it turns away from.
-    bool above = dot(s.g, l) > 0.0;
+    // (A tube's highlight has a place of its own on it, which "shine" goes by. So any of it may be above the surface.)
+    bool tube = i.type == 2u, above = dot(s.g, l) > 0.0 || (tube && dot(s.g, i.at - s.p) + abs(dot(s.g, i.axis)) * 0.5 * f16tof32(i.cone >> 16) > 0.0);
     [loop] while (layers)
     {
         uint k = firstbitlow(layers);
         layers &= layers - 1u;
-        if (k == LAYER_SELF && grain != LAYER_SELF ? !(cosine > 0.0) : !above) continue;
+        if (k == LAYER_SELF && grain != LAYER_SELF && !tube ? !(cosine > 0.0) : !above) continue;
         Pixel m = layerOf(k, lane, s);
-        float faces = saturate(dot(m.n, l));
+        float faces = tube ? 1.0 : saturate(dot(m.n, l));
         if (!(faces > 0.0)) continue;
         float3 r = 2.0 * m.nv * m.n - m.back, unused;
         if (k != LAYER_SELF) sharp = inside(i, m, r, l, unused);
@@ -3637,6 +3755,16 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 lit = bounded(had * part.x, 4.0 * reTop);
                 cameFrom(unpackNormal(c.x), s.n, lit);
                 gleam = bounded(had * part.y, 4.0 * reTop);
+                // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+                // (How far away it is goes with it: what "settle" kept is of the ray it sent itself.)
+                if (o.one && !o.farOfTop) away = f16tof32(c.y & 65535u);
+            }
+            else
+            {
+                // (Without any way too: "settle" had no room for its rays, and has put there about what comes.)
+                lit = unpackHalf4(held_).rgb / max(gCam.exposure, 1e-20);
+                gleam = mirror.rgb / max(gCam.exposure, 1e-20);
+                cameFrom(s.n, s.n, lit);
             }
         }
         else

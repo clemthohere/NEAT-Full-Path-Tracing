@@ -5,6 +5,7 @@
 //   48 sun dir, ok    64 sun rgb, lamp count
 //   80 lamp camera (absolute), lamp tick
 //   96 sky tick       112 what of the title's own is left out      124 how bright the picture is
+//  120 by how much what counts in steps of that is more in those of this frame
 //  128 two cameras of 96 bytes (parity of tick)
 //  384 counters (32 dwords)
 //  512 lamp mask (8 dwords)
@@ -30,6 +31,7 @@
 #define OFF_SKY 1024u
 #define OFF_LAMP 16384u
 #define LAMP_SIZE 96u
+#define LAMP_PLAIN 4096u // in the first word of its OFF_CLIP: it throws no shadow in the title
 // What each of the title's lamps was in the last frame, 248 x 32 bytes.
 #define OFF_OLD 40960u
 // The beam of each of our lamps, 256 x 32 bytes: the picture of it, how its
@@ -488,6 +490,9 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // The table of the title's that says how dirty and worn each vehicle is ("materials", 8).
 // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 #define OFF_STATES 13928u
+// From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// The colours that lights of a kind share, so that the title can change them all at once ("materials", 8).
+#define OFF_SHARED 13936u
 // For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes),
 // then the head and the triangle of a thing without a list of corners.
 #define OFF_WRONG 13952u
