@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: this file is new and stands on its hints and its light cache.
 // What glows, neon, screens, lit panels, sends light to all around it. A ray finds a small bright one once in thousands
 // and is then worth thousands: noise, or nothing. So the rays that do meet something that glows leave its place behind,

@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signature of CS_ScreenProbes_TraceRays..WithFar
 // (f22a76fcb967ee59): notes where this frame's material records are, and how far around
 // the camera its near structure holds all there is.

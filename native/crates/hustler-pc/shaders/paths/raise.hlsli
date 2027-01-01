@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // How much brighter a pixel is than the surface around it, for the way its own
 // normal leans in the light that is there: the sun, and ours from where it
 // comes ("mix" keeps that for each tile). Goes to Ray Reconstruction with the
