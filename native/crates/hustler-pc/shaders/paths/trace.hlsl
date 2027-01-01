@@ -1330,15 +1330,18 @@ float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v,
 float share(Lamp o) { return f16tof32(o.clip >> 16); }
 float share(uint i) { return f16tof32(lampClip(i) >> 16); }
 // Cheap bound used only to choose; the chosen light is evaluated in full.
-float guess(Lamp o, float3 p, float3 n)
+// "leans": how much the surface faces a tube, which is not in the value; 1 for the others.
+float guessed(Lamp o, float3 p, float3 n, out float leans)
 {
+    leans = 1.0;
     float3 v = o.at - p;
     if (o.type == 2u) { float len = 0.5 * f16tof32(o.cone >> 16); v += o.axis * clamp(-dot(v, o.axis), -len, len); }
     float d2 = dot(v, v), w = window(d2, o.reach);
     if (w <= 0.0) return 0.0;
     v = lifted(v, n); d2 = dot(v, v);
     float3 l = v * rsqrt(max(d2, 1e-8));
-    float side = saturate(dot(n, l) + (o.type == 2u ? 0.3 : 0.0));
+    float side = saturate(dot(n, l));
+    if (o.type == 2u) { leans = saturate(dot(n, l) + 0.3); side = 1.0; }
     float value = o.bright * w * side / (d2 + gClose);
     if (o.type == 1u)
     {
@@ -1348,15 +1351,16 @@ float guess(Lamp o, float3 p, float3 n)
     else if (o.type == 3u) { value *= saturate(-dot(l, o.axis)); if (value > 0.0) value *= doors(o.i, v, o.axis); }
     return value > 0.0 ? value * clipped(o, p) : 0.0;
 }
+float guess(Lamp o, float3 p, float3 n) { float leans, value = guessed(o, p, n, leans); return value * leans; }
 float guess(uint i, float3 p, float3 n) { return guess(lampOf(i), p, n); }
-// The same for three surfaces at one place that face different ways, each for itself.
+// The same for three surfaces at one place that face different ways, each for itself. (Of a tube the two that mirror have it whole: "shine" says how they face it.)
 float3 guesses(Lamp o, float3 p, float3 n, float3 m, float3 c)
 {
     float3 v = o.at - p;
     if (o.type == 2u) { float len = 0.5 * f16tof32(o.cone >> 16); v += o.axis * clamp(-dot(v, o.axis), -len, len); }
     float d2 = dot(v, v), w = window(d2, o.reach);
     if (w <= 0.0) return 0.0;
-    float3 l = v * rsqrt(max(d2, 1e-8)), side = saturate(float3(dot(n, l), dot(m, l), dot(c, l)) + (o.type == 2u ? 0.3 : 0.0));
+    float3 l = v * rsqrt(max(d2, 1e-8)), side = o.type == 2u ? float3(saturate(dot(n, l) + 0.3), 1.0, 1.0) : saturate(float3(dot(n, l), dot(m, l), dot(c, l)));
     if (!any(side > 0.0)) return 0.0;
     float value = o.bright * w / (d2 + gClose);
     if (o.type == 1u)

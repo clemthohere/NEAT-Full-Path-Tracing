@@ -2836,14 +2836,15 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
         o.gleam += all_ * sharp * band;
     }
     // What each layer mirrors goes by how that layer faces the lamp: a drop stands in the light of one that the paint under it turns away from.
-    bool above = dot(s.g, l) > 0.0;
+    // (A tube's highlight has a place of its own on it, which "shine" goes by. So any of it may be above the surface.)
+    bool tube = i.type == 2u, above = dot(s.g, l) > 0.0 || (tube && dot(s.g, i.at - s.p) + abs(dot(s.g, i.axis)) * 0.5 * f16tof32(i.cone >> 16) > 0.0);
     [loop] while (layers)
     {
         uint k = firstbitlow(layers);
         layers &= layers - 1u;
-        if (k == LAYER_SELF && grain != LAYER_SELF ? !(cosine > 0.0) : !above) continue;
+        if (k == LAYER_SELF && grain != LAYER_SELF && !tube ? !(cosine > 0.0) : !above) continue;
         Pixel m = layerOf(k, lane, s);
-        float faces = saturate(dot(m.n, l));
+        float faces = tube ? 1.0 : saturate(dot(m.n, l));
         if (!(faces > 0.0)) continue;
         float3 r = 2.0 * m.nv * m.n - m.back, unused;
         if (k != LAYER_SELF) sharp = inside(i, m, r, l, unused);

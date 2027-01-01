@@ -1103,13 +1103,31 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (at < TODO_MAX) world.Store(OFF_TODO + at * 4u, cell);
 }
 // --------------------------------------------------------------------- lamps
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// What of a tube a surface mirrors, as the title has it: the place along it that is nearest to the mirrored ray ("spot", from the surface), a rough surface's bent to
+// the nearest place of all; and which way the tube's own width goes from there. "near2": how far that nearest place is, squared.
+float3 alongTube(Lamp o, Pixel s, float3 r, float alpha, out float3 off, out float near2)
+{
+    float3 axis = o.axis, v = o.at - s.p;
+    float half_ = 0.5 * f16tof32(o.cone >> 16);
+    float3 near = v + axis * clamp(-dot(v, axis), -half_, half_);
+    near2 = dot(near, near);
+    r = lerp(r, near * rsqrt(max(near2, 1e-8)), alpha * alpha);
+    float b = dot(axis, r), at = (b * dot(r, v) - dot(axis, v)) / max(1.0 - b * b, 1e-4);
+    float3 spot = v + axis * clamp(at, -half_, half_);
+    off = dot(spot, r) * r - spot;
+    return spot;
+}
 // The lamp's highlight without its colour and the mirror's share. A lamp has a
 // size: its nearest place to the mirrored ray counts, spread as wide as it is.
+// (Of a tube with how far that place is and how much the surface faces it, in place of its nearest one's: metal beside a long tube showed one spot of light at its middle.)
 float shine(Lamp o, Pixel s, float3 r)
 {
-    float3 v = o.at - s.p;
-    float size = o.size;
-    float3 off = dot(v, r) * r - v;
+    float3 v = o.at - s.p, off;
+    float size = o.size, near2 = 0.0;
+    bool tube = o.type == 2u;
+    if (tube) v = alongTube(o, s, r, s.alpha, off, near2);
+    else off = dot(v, r) * r - v;
     v += off * saturate(size * rsqrt(max(dot(off, off), 1e-8)));
     float away = rsqrt(max(dot(v, v), 1e-6));
     float3 l = v * away, h = normalize(l + s.back);
@@ -1121,7 +1139,8 @@ float shine(Lamp o, Pixel s, float3 r)
     e /= max(0.25 * soft * (3.0 * alpha + soft) + e, 1e-12);
     float away_ = stretch(s, alpha, l), slant = s.slant;
     if (more > 0.0) slant = stretch(s, alpha, s.back);
-    return facets(s, alpha, h) * e * 0.5 / max(nl * slant + s.nv * away_, 1e-6) * o.gleam;
+    float all_ = facets(s, alpha, h) * e * 0.5 / max(nl * slant + s.nv * away_, 1e-6) * o.gleam;
+    return tube ? all_ * saturate(dot(s.n, l)) * (near2 + 1e-4) / (dot(v, v) + 1e-4) : all_;
 }
 // What the lamp's picture of itself makes of its highlight, and of its light. ("o": as "lampWhole" has it.)
 float3 inside(Lamp o, Pixel s, float3 r, float3 l, out float3 soft)
@@ -1140,6 +1159,17 @@ float3 inside(Lamp o, Pixel s, float3 r, float3 l, out float3 soft)
     {
         TextureCube<float4> round_ = ResourceDescriptorHeap[NonUniformResourceIndex(slot)];
         float3 k = -normalize(off - r * sqrt(max(size * size - dot(off, off), 1e-8)));
+        if (type == 2u)
+        {
+            // Of a tube, seen from its middle.
+            float near2, rough_ = lerp(s.rough, 1.0, more);
+            float3 aside, spot = alongTube(o, s, r, rough_ * rough_, aside, near2);
+            float3 to = spot + aside * saturate(size * rsqrt(max(dot(aside, aside), 1e-8))) * (1.0 - rough_);
+            to *= rsqrt(max(dot(to, to), 1e-8));
+            float m = dot(to, spot);
+            k = v - to * (m - sqrt(max(m * m + size * size - dot(spot, spot), 0.0)));
+            k *= rsqrt(max(dot(k, k), 1e-8));
+        }
         t = round_.SampleLevel(wrapLinear, float3(dot(across, k), -dot(side, k), dot(axis, k)), blur).rgb;
         u = round_.SampleLevel(wrapLinear, float3(dot(across, l), -dot(side, l), dot(axis, l)), max(sizes - 1.0, 0.0)).rgb;
     }
@@ -1175,10 +1205,11 @@ float weigh(Lamp i, Pixel s, Mirrors v)
         if (!any(of > 0.0)) return 0.0;
         return of.x * INV_PI + 0.3 * max(of.y * min(shine(i, v.m, v.rm), 1000.0), v.two ? of.z * min(shine(i, v.c, v.rc), 1000.0) : 0.0);
     }
-    float w = guess(i, s.p, s.n);
+    // (Of a tube the highlight does not go by how much its nearest place is faced: it can shine on what looks away from that.)
+    float leans, w = guessed(i, s.p, s.n, leans);
     if (w <= 0.0) return 0.0;
     if (v.ahead > 0.0) w *= straightOn(v.ahead, dot(normalize(lampNear(i, s.p) - s.p), s.back));
-    return w * (INV_PI + 0.3 * min(v.two ? max(shine(i, v.m, v.rm), shine(i, v.c, v.rc)) : shine(i, v.m, v.rm), 1000.0));
+    return w * (leans * INV_PI + 0.3 * min(v.two ? max(shine(i, v.m, v.rm), shine(i, v.c, v.rc)) : shine(i, v.m, v.rm), 1000.0));
 }
 // What the last frames know of the lamps around this tile (OFF_SEEN): the light of
 // those that are seen for sure is worked out as it is, without chance, and the rays
