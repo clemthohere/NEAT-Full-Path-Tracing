@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Puts the path traced light in the places the title's own final shading
 // reads. Each entry runs on the root signature of one of the title's passes,
 // right after it:
@@ -255,7 +255,7 @@ void putGleam(uint3 id : SV_DispatchThreadID)
     if (part >= 1.0) was = max(was, 0.0);
     uint idx = id.y * full.x + id.x;
     float3 ours = unpackHalf4(world.Load2(OFF_GLOW + idx * 8u)).rgb;
-    // Dull skin & matte cloth specular smoothed by "skin" (VIPT 0.4.0 by noasden) is staged in the idle half of OFF_HELD.
+    // Dull skin & matte cloth specular smoothed by "skin" is staged in the idle half of OFF_HELD.
     float personW = f16tof32(world.Load(OFF_LIGHT + idx * 8u + 4u) >> 16);
     if (personW > 0.5 && personW < 2.5 && world.Load(OFF_THRU + idx * 4u) != 0xffffffffu && (world.Load(OFF_PLANE + idx * 4u) >> 22) > 256u)
         ours = unpack9e5(world.Load(heldAt(idx, (world.Load(0) & 1u) ^ 1u)));
@@ -368,7 +368,8 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     if (slot >= 256u) return;
     // Its place in the world, for the next frame's light to shine with it. The
     // title stops only once ours did: neither both nor none, or it flickers.
-    world.Store4(OFF_GONE + slot * 16u, uint4(asuint(place + asfloat(world.Load3(80))), mark & ~3u));
+    // (The lowest bit: it throws no shadow in the title. This list is sure to say so.)
+    world.Store4(OFF_GONE + slot * 16u, uint4(asuint(place + asfloat(world.Load3(80))), (mark & ~3u) | (lampWord(at + 24u) & 0x10000000u ? 0u : 1u)));
     if ((mark & 2u) == 0u)
     {
         world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
@@ -436,14 +437,17 @@ void lampsSame(uint3 id : SV_DispatchThreadID)
     if (id.x >= min(world.Load(76), 256u)) return;
     uint a = OFF_LAMP + id.x * LAMP_SIZE, v = world.Load(a + 76u), count = min(world.Load(OFF_PATH + 396u), 256u);
     float3 p = asfloat(world.Load3(a)) + asfloat(world.Load3(80));
-    bool gone = false;
-    [loop] for (uint k = 0; k < count && !gone; k++)
+    bool gone = false, same = false, plain = false;
+    [loop] for (uint k = 0; k < count && !same; k++)
     {
         uint4 g = world.Load4(OFF_GONE + k * 16u);
         float away = distance(asfloat(g.xyz), p);
-        gone = away < 0.1 || (g.w == (v & ~3u) && away < SAME_LAMP);
+        same = (g.w & ~3u) == (v & ~3u) && away < SAME_LAMP;
+        if (same || (away < 0.1 && !gone)) plain = (g.w & 1u) != 0u;
+        gone = gone || same || away < 0.1;
     }
     world.Store(a + 76u, gone ? v & ~2u : v | 2u);
+    if (plain) world.Store(OFF_CLIP + id.x * 256u, world.Load(OFF_CLIP + id.x * 256u) | LAMP_PLAIN);
 }
 #endif
 
@@ -522,7 +526,6 @@ void tellWanted(uint3 id : SV_DispatchThreadID)
 #endif
 
 #ifdef FAR
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Each lamp of the title's lists of the picture that its rays do not know (OFF_FAR), on its last
 // pass over the lamps that shine in the haze (9c15f00bc28065f6), which has them all and their colours.
 ByteAddressBuffer pictured : register(t0, space2);

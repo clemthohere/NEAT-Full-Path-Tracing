@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signature of sr_denoising:CS_TemporalResolve1_Alpha
 // (34992f2b65a789a5): before it, takes over the glass in front of the picture and
 // from where it is seen; after it, puts what glass.hlsl found into the picture of
@@ -31,7 +31,7 @@ void waterPut(uint3 id : SV_DispatchThreadID)
     // rr_decode.hlsl asks for the shadows: those move to the last frame's half,
     // which nothing reads any more.
     uint2 raw = world.Load2(OFF_GLASS + 256u + PIXELS * 12u + index * 8u);
-    world.Store(G(256) + ((side ^ 1u) * PIXELS + index) * 8u, raw.x == 0xffffffffu ? 0u : raw.y);
+    world.Store(G(256) + ((side ^ 1u) * PIXELS + index) * 8u, raw.x == 0xffffffffu ? 0u : raw.y & ~0x8000u); // (that bit is for "waterMix" alone)
     uint2 v = world.Load2(G(256) + (side * PIXELS + index) * 8u);
     if (v.y >> 26 == 0u) return;
     bool packed = cbMain_d[42].x != 0u;

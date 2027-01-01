@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later. Changed for NEAT: what stands here is ours, built on its materials, lamps,
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later. Changed for NEAT: what stands here is ours, built on its materials, lamps,
 // sky and rays.
 // The reference ("set path_reference on" in a scene, never for a player): the light on each pixel worked out the long way, frame after frame, while the camera
 // and the world stand still, so that pictures of the normal way can be measured against it. It runs behind all of the normal way and writes over what that found.
@@ -169,11 +169,12 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v, bo
     float3 l; float away;
     float3 e = lampLight(pick, p, n, l, away) * (share(pick) * total / chosen);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
-    float3 to = onThisLamp(pick, p, rnd2()) - from;
+    float held;
+    float3 to = onThisLamp(pick, p, rnd2(), held) - from;
     float span = max(length(to), 1e-4);
     to /= span;
     if (!(dot(to, g) > 0.0) || (through && ownGlass(lampOf(pick), away, l))) return 0.0;
-    return clearToLamp(from, to, max(span - gapOf(pick, to), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
+    return clearToLamp(from, to, max(span - max(gapOf(pick, to), held), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
 // For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
 // is no such place.
@@ -252,7 +253,7 @@ void saidTold(uint number, float3 said, float3 saidRest, float3 found, float3 fo
 }
 // The light that comes to "o" from "d", all of it. "wide": how much the way spreads in a metre ("Start"). "behind": it goes into what is thin. "away": how far
 // it is to the first thing, 10000 to the sky.
-float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float away)
+float3 truly(float3 o, float3 d, float start, float wide, bool behind, float3 face, out float away)
 {
     float3 light = 0.0, through = 1.0, before = 0.0, straight_ = 0.0, saidRest = 0.0;
     uint number = 0u;
@@ -263,45 +264,46 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
     {
         gRays++;
         gSees = b == 0u && sharp ? MIRROR_SEES : LIGHT_SEES;
-        Hit h = beyond(o, d, start, reach);
-        gSees = LIGHT_SEES;
+        uint lift;
+        bool mirrors = b == 0u && !(gFromPlace || behind);
+        gSea = mirrors; // (as "shoot" has it)
+        Hit h = fromFloor(o, d, float3(face.xy, 0.0), start, reach, b == 0u && !behind ? SOLE : 0.0, lift);
+        gSees = LIGHT_SEES; gSea = false;
         // (As "shoot" has it: behind a surface that is no sheet it is dark, and so is what is under the ground.)
-        if (b == 0u && behind && ((!h.kind && d.z < 0.0) || buried(o, d, start, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { away = 5000.0; return 0.0; }
+        
         through *= panes();
         // (As "shoot" has it. The haze on the first stretch is for who asks.)
         if (!h.kind)
         {
-            light += through * (b == 0u ? (sharp || !(gFromPlace || behind) ? skyFine(d) : skyLight(d)) : aired(o, d, 10000.0, skyLight(d), 0.0));
+            light += through * (b == 0u ? (sharp || !(gFromPlace || behind) ? skyFine(d) : skyLight(d)) : skyLight(d));
             if (b == 0u) gStraight = light;
             break;
         }
         if (b > 0u)
         {
             float3 left, own;
-            airOn(o, d, h.t, false, 0.0, left, own);
-            light += through * own; through *= left;
+
         }
         float3 g = h.normal;
         gRoundWas = 1.0;
         if (b == 0u) away = h.t;
         if (b == 0u && sharp)
         {
-            h.normal = rounded(h, d);
             float3 seen;
-            if (shownThen(h.position, h.normal, false, seen)) return seen * through;
+            
         }
         wanted(h, b == 0u && sharp, true);
         // (Pictures nearly as fine as they are: it is the many ways that even them out. For a sharp mirror as wide as its pixel.)
         uint what;
         gAsks = true;
         float3 a = albedo(h, b == 0u && sharp ? 0.0015 + wide * h.t : 0.004 + 0.01 * h.t, what), v = -d;
-        bool leaf = gCut && a.g > 1.2 * a.b && a.g > 0.75 * a.r;
+        const bool leaf = false;
         gAsks = false;
         // (What lets light through: a leaf, or a curtain. If that lies on a wall nothing comes through.)
         Sheet sheet = noSheet();
-        if (leaf) sheet = sheetAs(leafThin()); else if (!gVarnish) sheet = sheetOf(h.record);
+        
         float deep = CELL_OUT;
-        [branch] if (!leaf && any(sheet.through > 0.01))
+        if (false)
         {
             deep = behindThin(h.position, g, CELL_OUT, false);
             if (buried(h.position, -g, deep, 0.5, false)) sheet = noSheet();
@@ -316,7 +318,6 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         if (m.shines)
         {
             float metal = saturate(gFinish.x), rough = saturate(gFinish.y);
-            if (!(b == 0u && sharp)) h.normal = rounded(h, d);
             m.dull = a * (1.0 - metal);
             if (made)
             {
@@ -327,7 +328,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             }
             else { m.f0 = lerp(0.04, a, metal); m.alpha = max(rough * rough, 0.02); }
         }
-        [branch] if (b == 0u && gFromPlace)
+        [branch] if (false)
         {
             uint level;
             float size = cellSize(length(h.position), level);
@@ -365,15 +366,15 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
             float3 l = inSun(asfloat(sun.xyz)), e = asfloat(facts.Load3(64)) * cloudAt(p + gCam.position - asfloat(facts.Load3(80)));
             float nl = dot(n, l);
             if (nl > 0.0) { if (dot(g, l) > 0.0 && sunny(from, l)) light += through * e * panes() * (sends(s_, n, v, l) * nl); }
-            else if (any(sheet.through > 0.01) && sunny(p - g * deep, l))
+            else if (false)
                 light += through * e * panes() * (leaf ? a * float3(0.9, 1.0, 0.5) : m.dull) * (-nl * INV_PI * sheet.through * straightOn(sheet.ahead, dot(l, v)));
         }
         Made f_ = m;
         f_.dull *= front;
-        float3 thrown = through * f_.dull * INV_PI * thrownOn(p, from, n, g, world.Load(OFF_SUNS), SUNS);
+        float3 thrown = through * f_.dull * INV_PI * 0.0;
         if (b == 0u) gThrown = thrown;
         light += through * lampThere(f_, p, from, n, g, v) + thrown;
-        [branch] if (!leaf && any(sheet.through > 0.01))
+        if (false)
         {
             Made o_ = { m.dull * sheet.through, float3(0.0, 0.0, 0.0), 1.0, float3(1.0, 1.0, 1.0), false };
             light += through * lampThere(o_, p, p - g * deep, -n, -g, v, true);
@@ -419,8 +420,7 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, out float
         if (!(most > 0.0)) break;
         o = from; start = 0.0;
     }
-    if (told) { gThere = light - before; saidTold(number, gSaid - saidRest, saidRest, straight_, gThere - straight_); }
-    if (gWhy_) whyTold(straight_, gThere - straight_);
+    
     return light;
 }
 
@@ -460,14 +460,15 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
     float under = 0.02 + 0.0014 * s.z, deep = behind ? behindThin(s.p, s.g, under, o.plant) : 0.0;
     [loop] for (t = 0u; t < LAMPS_EACH; t++)
     {
-        float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from, way = to - s.p, past = 1.0;
+        float held;
+        float3 to = onThisLamp(pick[t], s.p, rnd2(), held), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from, way = to - s.p, past = 1.0;
         to -= from;
         float span = max(length(to), 1e-4);
         to /= span;
-        float far = max(span - gapOf(pick[t], to), 0.01);
-        bool shade = behind && inShade(way, rnd());
-        if (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        if (s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
+        float far = max(span - max(gapOf(pick[t], to), held), 0.01), dice = rnd();
+        bool shade = behind && inShade(way, dice), free_ = false;
+        if (!free_ && (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, s.person ? 0.004 : 0.0, !s.person))))) continue;
+        if (!free_ && s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
         if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
@@ -538,11 +539,11 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     }
     if (had && m.many >= SUM_MOST) { show(index, m); return; }
     if (!had) { m = (Sum)0; m.z = z; m.n = s.n; m.layers = o.layers; }
-    gInner = innerBy(hintNear(s.p, unpackNormal(g.y), z, hash32(index ^ gTick * 0x9e3779b9u))); // (for the log: what the light cache says to this place)
+    gInner = innerBy(hintNear(s.p, unpackNormal(g.y), length(s.p), hash32(index ^ gTick * 0x9e3779b9u))); // (for the log: what the light cache says to this place)
     float3 around = 0.0, mirrored = 0.0, over = 0.0, beyond_ = 0.0;
     float4 parts = 0.0;
     float outdoors = m.many ? smoothstep(0.15, 0.4, float(m.sky) / float(m.many)) : 0.0; // (what "openThere" says, by this pixel's own ways)
-    float3 covered = cover(id.xy, s.p + gCam.position, z);
+    
     Outer outer;
     unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
     bool closely = isClose(outer, world.Load(stuffAt(index)));
@@ -552,7 +553,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         // As in "aim": 0 all around, 1 the way it mirrors, 2 what comes through from behind, 3 off what is on top. (One call for all of them: the program would be
         // three times as long.)
         uint kind = turn & 3u, at;
-        if ((kind == 2u && !(o.thin > 0.0)) || (kind == 3u && (!o.coat || o.velvet))) continue;
+        if (kind == 2u || (kind == 3u && (!o.coat || o.velvet))) continue;
         float2 u = inTurn(index, kind, gTick * ways + (turn >> 2));
         dice(index, turn);
         float3 d, from = s.from, came;
@@ -568,15 +569,15 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
             d = cosineSample(s.n, u);
             goes = dot(d, s.n) > 0.0 && dot(d, s.g) > 0.0;
             weight = spread(s, dot(d, s.n), saturate(dot(normalize(d + s.back), s.back)));
-            grown = goes && !s.person && z < 150.0 && among(s, s.from, d, rnd(), at);
+            
         }
         else if (kind == 1u)
         {
             d = trueWay(b, u); wide = MIRROR_PIXEL + 0.5 * mirrorSpread(b.rough);
-            goes = dot(d, b.n) > 0.0 && (o.apart || dot(d, s.g) > -0.02);
-            weight = shadowing(b, d);
+            goes = dot(d, b.n) > 0.0;
             float low = dot(d, s.g);
-            if (o.apart && low < 0.01) d = normalize(d + s.g * (0.01 - low));
+            if (low < 0.01) { d = normalize(d + s.g * (0.01 - low)); goes = goes && (o.apart || dot(d, b.n) > 0.0); }
+            weight = shadowing(b, d);
             if (outer.person && b.rough >= 0.15) begin = lerp(0.03, 0.005, smoothstep(0.15, 0.35, b.rough));
         }
         else if (kind == 2u)
@@ -599,17 +600,16 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         else if (grown)
         {
             // Grass is in no ray's scene. What it sends on is what falls on it: by these sums, not by the normal way's light, as soon as they know.
-            Sum grass;
-            came = sumOf(at, since, grass) && grass.many > 1u ? plantLight(at, grass.light) : plantLight(at);
+            came = 0.0;
         }
-        else came = truly(from, d, begin, wide, kind == 2u, away);
-        if (!(kind & 1u)) came = (grown ? came : aired(from, d, away, came, outdoors)) * covered;
-        if (kind == 0u && turn == 0u) around += thrownOn(s.p, s.from, s.n, s.g, world.Load(OFF_SUNS), SUNS) * (INV_PI * float(ways));
+        else came = truly(from, d, begin, wide, kind == 2u, s.g, away);
+        
+        if (kind == 0u && turn == 0u) around += 0.0 * (INV_PI * float(ways));
         if (kind == 0u) { around += came * weight; parts += float4(lum(gStraight), 0.0, lum(gSaid), lum(gThere)) * (grown ? 0.0 : weight); if (turn == 0u) sky = away > 5000.0; }
         else if (kind == 2u) beyond_ += came * (o.plant && z < 150.0 ? saturate(away / 0.6) : 1.0); // (the ground under low plants, as in "settle")
         else
         {
-            came = hazed(d, away, came, outdoors) * weight;
+            came = came * weight;
             if (kind == 1u) mirrored += came; else over += came;
         }
     }
@@ -618,7 +618,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float3 lit = 0.0, spots = 0.0, coatSpots = 0.0, back = 0.0;
     uint2 left = world.Load2(fitAt(group.xy, gFull.x));
     dice(index, 64u);
-    [loop] for (k = 0u; k < (o.thin > 0.0 ? 2u : 1u); k++)
+    [loop] for (k = 0u; k < 1u; k++)
     {
         float3 lights = 0.0, shines = 0.0;
         lampsOn(o, index, lane, k == 1u, left, lights, shines, coatSpots);

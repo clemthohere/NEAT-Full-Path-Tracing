@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: this file is new and stands on its rays, its records and its sun.
 // The sun that windows throw onto the street. A way that goes out from the road and meets a pane mirrors the sun one time in a hundred thousand: that
 // light was never found. But where a flat pane sends it is known: a place it reaches sees the sun once more, as far behind the pane as it is before it.

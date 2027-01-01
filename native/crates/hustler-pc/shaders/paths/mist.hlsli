@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: this file is new.
 // The finer grid of the haze's light ("mist", mist.hlsl), for who makes it and who reads it. Included behind "world" (bounds.hlsli).
 // Its cells are seen from a camera of their own: that of the picture, some frames ago. Only once the picture's has gone half a cell away from it are they laid
