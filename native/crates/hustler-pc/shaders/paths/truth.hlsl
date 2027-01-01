@@ -169,11 +169,12 @@ float3 lampThere(Made m, float3 p, float3 from, float3 n, float3 g, float3 v, bo
     float3 l; float away;
     float3 e = lampLight(pick, p, n, l, away) * (share(pick) * total / chosen);
     if (!any(e > 0.0) || !all(isfinite(e))) return 0.0;
-    float3 to = onThisLamp(pick, p, rnd2()) - from;
+    float held;
+    float3 to = onThisLamp(pick, p, rnd2(), held) - from;
     float span = max(length(to), 1e-4);
     to /= span;
     if (!(dot(to, g) > 0.0) || (through && ownGlass(lampOf(pick), away, l))) return 0.0;
-    return clearToLamp(from, to, max(span - gapOf(pick, to), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
+    return clearToLamp(from, to, max(span - max(gapOf(pick, to), held), 0.01)) ? e * panes() * sends(m, n, v, to) : 0.0;
 }
 // For the log: of a way all around, what the light cache says of the light that its first place sends on, and what the way finds there itself; the sky, if there
 // is no such place.
@@ -470,14 +471,15 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
     float under = 0.02 + 0.0014 * s.z, deep = behind ? behindThin(s.p, s.g, under, o.plant) : 0.0;
     [loop] for (t = 0u; t < LAMPS_EACH; t++)
     {
-        float3 to = onThisLamp(pick[t], s.p, rnd2()), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from, way = to - s.p, past = 1.0;
+        float held;
+        float3 to = onThisLamp(pick[t], s.p, rnd2(), held), from = behind ? startBehind(s.p, s.g, under, deep, to) : s.from, way = to - s.p, past = 1.0;
         to -= from;
         float span = max(length(to), 1e-4);
         to /= span;
-        float far = max(span - gapOf(pick[t], to), 0.01);
-        bool shade = behind && inShade(way, rnd());
-        if (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person)))) continue;
-        if (s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
+        float far = max(span - max(gapOf(pick[t], to), held), 0.01), dice = rnd();
+        bool shade = behind && inShade(way, dice), free_ = !behind && builtIn(pick[t], s.p, dice);
+        if (!free_ && (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person))))) continue;
+        if (!free_ && s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
         if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;

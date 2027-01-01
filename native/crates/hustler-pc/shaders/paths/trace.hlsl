@@ -60,7 +60,7 @@ cbuffer Settings : register(b0)
 #define DULL_LEAST 0.45       // from this roughness on one way does for light and mirror of what is varnished,
 #define ONE_FROM 0.5          // and of all else
 #define TWO_FROM 0.1          // but not where so many of its mirror's ways would go to what glows ("aim")
-#define LAMP_LEAST 0.004      // the least radius of a lamp's shadow edge
+#define LAMP_LEAST 0.01       // the least size of a lamp for its shadows, as the title's rays to it have it (002e93a6cc2aa355)
 #define LAMP_GAP 0.35         // how near a lamp things are its own housing,
 RWByteAddressBuffer worldBytes : register(u0);
 ByteAddressBuffer seenBytes : register(t4); // the same buffer, for what the program at work only reads

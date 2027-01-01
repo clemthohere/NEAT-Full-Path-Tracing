@@ -1977,9 +1977,9 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index, bool lets)
     if (deep < 0.1 || deep > 80.0) return false;
     bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
     // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
-    // (Of any lamp but a tube, that has a shade right around it, what lets light through is ours however near it is: a blind, a curtain or a plant that goes on past
-    // that was cut in steps of 8 pixels.)
-    if (z > 0.0 && (tube || !lets))
+    // (What lets light through is ours however near it is: a blind, a curtain or a plant that goes on past that was cut in steps of 8 pixels. With 0.4.2 of it beside a
+    // tube too: its rays find it there now, "onThisLamp" and "builtIn".)
+    if (z > 0.0 && !lets)
     {
         float3 in_ = lampNear(o, d * z) - d * z;
         float far2 = dot(in_, in_), behind = -dot(in_, n);
@@ -2224,18 +2224,44 @@ bool seenBeside(int2 q, float3 p, float3 way, float far)
     to /= span;
     return dot(to, n) > 0.0 && clear(o, to, far > 5000.0 ? reach : max(0.995 * span - 0.008, 0.002), LIGHT_SEES);
 }
-// Somewhere on a lamp, without all the others at hand.
-float3 onThisLamp(uint i, float3 p, float2 u)
+// How large a lamp is for its shadows: the title's own word for it ("lampKeep").
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+uint shadowSize(uint i)
 {
+    uint g = world.Load(OFF_BEAM + i * 32u + 24u), whole_ = world.Load(OFF_LAMP + i * LAMP_SIZE + 64u);
+    float2 size = float2(f16tof32(g & 65535u), f16tof32(g >> 16)), all_ = float2(f16tof32(whole_ & 65535u), f16tof32(whole_ >> 16));
+    // (None given: the other one. A tube without its length would lose its ends.)
+    size = max(select(and(isfinite(size), size > 0.0), size, all_), LAMP_LEAST);
+    return f32tof16(size.x) | f32tof16(size.y) << 16;
+}
+// Somewhere on a lamp, without all the others at hand. "own": how much of the way there, before its end, is the housing of a tube, that a ray is not to ask for.
+#define TUBE_WIDE min(0.15, LAMP_GAP) // from the middle of a tube to the edge of its fitting
+float3 onThisLamp(uint i, float3 p, float2 u, out float own)
+{
+    own = 0.0;
     uint a = OFF_LAMP + i * LAMP_SIZE;
     float3 c = asfloat(world.Load3(a)) + asfloat(facts.Load3(80)) - gCam.position, axis = asfloat(world.Load3(a + 32));
-    uint type = world.Load(a + 28), g = world.Load(a + 64);
+    uint type = world.Load(a + 28), g = shadowSize(i);
     if (type == 3u)
     {
         float3 side = asfloat(world.Load3(a + 80)), up = cross(axis, side);
         return c + side * ((2.0 * u.x - 1.0) * f16tof32(g & 65535u)) + up * ((2.0 * u.y - 1.0) * f16tof32(g >> 16));
     }
-    if (type == 2u) c += axis * ((u.x - 0.5) * f16tof32(g >> 16));
+    if (type == 2u)
+    {
+        // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+        // Each stretch of a tube by what it gives this place, which is as much for the same step of the sine of the angle from the tube's nearest point. Evenly
+        // along it, the wall beside the end of a tube was asked for the far end most of the time, that gives it next to nothing: whatever stood on that way, the
+        // shelf or the fitting, laid its shade where the light is brightest.
+        float3 to = c - p;
+        float half_ = 0.5 * f16tof32(g >> 16), dd = dot(to, to), mid = dot(to, axis), first = mid - half_, last = mid + half_;
+        float off2 = max(dd - mid * mid, 1e-4 * dd + 1e-6);
+        float s = lerp(first * rsqrt(first * first + off2), last * rsqrt(last * last + off2), u.x);
+        float x = clamp(s * sqrt(off2 / max(1.0 - s * s, 1e-6)), first, last), way = sqrt(off2 + x * x), past = max(max(first, -last), 0.0);
+        // Its fitting goes all along it, not only around the spot looked at. (From beyond one of its ends: as far as the tube goes, and as much again as that is wide.)
+        own = min(TUBE_WIDE * way * rsqrt(off2), way * (1.0 - past / max(abs(x), 1e-4)) + TUBE_WIDE);
+        c += axis * (x - mid);
+    }
     float3 v = c - p;
     float d = length(v);
     float3 t, k; frame(v / max(d, 1e-4), t, k);
@@ -2246,6 +2272,14 @@ float3 onThisLamp(uint i, float3 p, float2 u)
 // than its own housing then, but larger than LAMP_GAP, and on an awning lit from below there was no light but right at the lamp. The title asks no ray for it.
 // "u": from 0 to 1, by dice, for the edge of it.
 bool inShade(float3 to, float u) { return u >= smoothstep(0.6, 1.0, length(to)); }
+// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// Whether p is right around a tube that throws no shadow in the title: it is made to shine through what it is built in, a shelf with bottles or the frame of a wall lamp,
+// where our rays stop. From 30 cm to 60 cm off, less and less of them do without a ray ("u", by dice).
+bool builtIn(uint i, float3 p, float u)
+{
+    Lamp o = lampOf(i);
+    return (o.clip & LAMP_PLAIN) && o.type == 2u && length(lampNear(o, p) - p) < 0.6 - 0.3 * u;
+}
 #define ROUND_FACE 0.12 // how large such a face is thought to be (adapted from VIPT 0.4.0 by noasden)
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -2278,18 +2312,21 @@ void look(uint3 id : SV_DispatchThreadID)
     {
         uint slot = firstbitlow(todo), v = a[slot], its = v;
         todo &= todo - 1u;
-        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot)), left = 1.0, way = to - p;
+        float held;
+        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot), held), left = 1.0, way = to - p;
+        float dice = float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24;
         bool behind = two && slot >= n, shade = false;
+        if (!behind && builtIn(v & 255u, p, dice)) continue;
         if (behind)
         {
             if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
             o = startBehind(p, facing_, under, deep, to); gn = -facing_;
-            shade = inShade(way, float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24);
+            shade = inShade(way, dice);
         }
         to -= o;
         float span = max(length(to), 1e-4);
         float3 d = to / span;
-        float far = max(span - gapOf(v & 255u, d), 0.01);
+        float far = max(span - max(gapOf(v & 255u, d), held), 0.01);
         // Round things are made of flat faces, and shaded as if they were round. One
         // that is just turned away from the lamp would be black among lit ones: from
         // a little above it, the ray tells whether something is in the way.
@@ -2609,12 +2646,14 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 // Its middle, then places all over it, as "look" takes them: often only a part of a lamp gets there.
                 [loop] for (uint k = 0u; k < 9u; k++)
                 {
-                    float3 there = k ? onThisLamp(m, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0) : lampNear(m, p);
+                    float held = 0.0;
+                    float3 there = lampNear(m, p);
+                    if (k) there = onThisLamp(m, p, (float2(uint2(k - 1u, (k - 1u) * 3u) & 7u) + 0.5) / 8.0, held);
                     if (other) begin = startBehind(p, around, back_, deep, there);
                     there -= begin;
                     float span = max(length(there), 1e-4);
                     if (!(dot(there, facing_) > 0.0) && other) continue;
-                    if ((outer.person || other || !intoSeen(p, there / span, around, span - gapOf(m, there / span))) && seesLamp(begin, there / span, facing_, max(span - gapOf(m, there / span), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
+                    if ((outer.person || other || !intoSeen(p, there / span, around, span - max(gapOf(m, there / span), held))) && seesLamp(begin, there / span, facing_, max(span - max(gapOf(m, there / span), held), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
                 }
             }
             shines = lamp != NO_LAMP;

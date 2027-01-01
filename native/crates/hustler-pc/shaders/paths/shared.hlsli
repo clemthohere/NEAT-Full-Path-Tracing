@@ -31,6 +31,7 @@
 #define OFF_SKY 1024u
 #define OFF_LAMP 16384u
 #define LAMP_SIZE 96u
+#define LAMP_PLAIN 4096u // in the first word of its OFF_CLIP: it throws no shadow in the title
 // What each of the title's lamps was in the last frame, 248 x 32 bytes.
 #define OFF_OLD 40960u
 // The beam of each of our lamps, 256 x 32 bytes: the picture of it, how its
