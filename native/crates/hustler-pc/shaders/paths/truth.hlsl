@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later. Changed for NEAT: what stands here is ours, built on its materials, lamps,
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later. Changed for NEAT: what stands here is ours, built on its materials, lamps,
 // sky and rays.
 // The reference ("set path_reference on" in a scene, never for a player): the light on each pixel worked out the long way, frame after frame, while the camera
 // and the world stand still, so that pictures of the normal way can be measured against it. It runs behind all of the normal way and writes over what that found.

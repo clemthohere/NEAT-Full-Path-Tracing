@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // "paths" in small programs that follow each other. A graphics card keeps the
 // more rays going at once the less each has to remember: one long program that
 // aims, traces, colours and goes on took three times as long for the same rays.
@@ -67,7 +67,7 @@ void seedFor(uint2 ray, uint stage)
 struct Start { uint kind; float3 from, way, face; float begin, spread; }; // ("face": which way its place faces)
 #define CELL_OUT 0.012 // how far before its place a cell's rays start
 // Where a ray starts, from its pixel: as "place" has it.
-// "origin": whether where it starts is asked for. (From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.)
+// "origin": whether where it starts is asked for.
 Start startOfRay(uint2 ray, bool origin = true)
 {
     Start o = (Start)0;
@@ -731,7 +731,6 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 float low = dot(d, s.g);
                 go = dot(d, top ? c.n : o.apart ? o.m.n : s.n) > 0.0;
                 // Never into the thing itself: that would be a black dot.
-                // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
                 // (Relief leans some of the mirrors into their own surface: along it then, as for what is on top. Without a ray they were black dots, others in each frame.)
                 if (low < 0.01) { d = normalize(d + s.g * (0.01 - low)); go = go && (top || o.apart || dot(d, s.n) > 0.0); }
             }
@@ -789,7 +788,6 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     // A cell of the cache lies a centimetre off a wall, or in the next one where two meet:
     // sky seen from there came in as light in rooms. That it finds nothing below is no proof
     // for it, though, high over the sea: only with something just around it.
-    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
     bool cell = (ray.x & OF_CELL) != 0u, below = !h.kind && s.way.z < 0.0;
     if ((s.kind == 2u || cell) && ((below && (!cell || !clear(s.from + float3(0.0, 0.0, 0.125), s.way, 1.5)))
         || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
@@ -846,7 +844,6 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
     gCoarse = (ray.x & OF_CELL) != 0u;
     gFromPlace = !gCoarse && s.kind == 0u; gFlat = 0u; gSunApart = false; gLeaf = false; gVehicle = false; gSheet = noSheet();
 #ifdef HEAVY
-    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     [branch] if (!h.kind || ((s.kind & 1u) && ofWater(h.record)))
     {
         light = sea(h.kind ? h.position : s.from + s.way * reach, s.way, h.t, h.kind != 0u, gLook);
@@ -907,7 +904,6 @@ void toDo(uint i, bool leaf, bool goes, bool missed)
     }
 }
 uint headOf(uint record) { return recordWord((record & 0xffffffu) * 116u, 0); }
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Whether a ray is left to "shadeHeavy", by what it met: what is heavy, and the sea in a mirror, or where a mirror's way down met nothing at all. What water shows has
 // to be coloured too, whatever it is, behind rays of its own: here all that glows would be black in it, and each of the other rays would pay for them.
 bool forLater(uint2 ray, uint4 met, uint head)
@@ -1204,7 +1200,6 @@ void inOrder(uint lane, uint key)
     GroupMemoryBarrierWithGroupSync();
     InterlockedAdd(gsMany[key], 1u, unused);
     GroupMemoryBarrierWithGroupSync();
-    // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // One wave adds up for all, as many keys at a time as it has lanes, however many those are.
     if (WaveActiveAnyTrue(lane == 0u))
     {
@@ -1575,7 +1570,6 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         uint4 all4 = told32(float4(brought, 0.0, 0.0) / float(a.many));
         if (WaveIsFirstLane()) { world.InterlockedAdd(part_ + 20u, all4.x); world.InterlockedAdd(part_ + 24u, all4.y); }
     }
-    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // How near, not how far, is what may be averaged: of two ways one of which ends in the sky, half
     // of ten kilometres was made, and what is mirrored two metres away was taken for the sky.
     // (Where its mirror sent no ray, having gone into the surface, that of its light has to do.)
@@ -1764,7 +1758,6 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     gDimension = 0u; // (as "aim" had it)
     bool past = o.keep && recallPath(s, way, far, face, had, stands, age), rest = a.rest;
     // Without a ray nor a past: what the cells there know, not black.
-    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
     bool lost = a.without && !past;
     if (lost)
     {
@@ -1798,7 +1791,6 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         world.Store4(pathAt(index, side), uint4(packNormal(sentWay), sentLight, f32tof16(sentFar) | (f32tof16(min(stand, 60000.0)) << 16),
             f32tof16(z) | (((n >> 11) & 31u) << 16) | (((n >> 27) & 31u) << 21) | (clamp(uint(parts + 0.5), 1u, 63u) << 26)));
         world.Store(endAt(index, side), sentFace | (fresh ? 0x10000u : 0u) | (here + 1u) << 17);
-        // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
         // (Nothing was looked for: no way is kept, not one that found it dark.)
         if (lost) world.Store(pathAt(index, side) + 12u, 0u);
         if (rest && o.one && !lost) gleam = 0.0;
@@ -1974,7 +1966,6 @@ float3 lampBy(Lamp o, float3 d)
     return c + a * clamp((ad * dot(c, d) - dd * dot(c, a)) / max(x, 1e-4 * dd), -len, len);
 }
 // How deep the glass in front of this pixel is, 0 if there is none, and which way it faces.
-// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
 float glassIn(uint index, out float3 m)
 {
     uint2 t = world.Load2(OFF_GLASS + 256u + PIXELS * 4u + index * 8u);
@@ -1993,7 +1984,6 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index, bool lets)
     float deep = dot(l, gZ);
     if (deep < 0.1 || deep > 80.0) return false;
     bool tube = o.type == 2u && 0.5 * f16tof32(o.cone >> 16) > 0.3;
-    // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // (What lets light through is ours however near it is: a blind, a curtain or a plant that goes on past that was cut in steps of 8 pixels. With 0.4.2 of it beside a
     // tube too: its rays find it there now, "onThisLamp" and "builtIn".)
     if (z > 0.0 && !lets)
@@ -2014,7 +2004,6 @@ bool bulb(uint i, float3 d, float z, float3 n, uint index, bool lets)
     if (tube && !(dot(to, to) < 0.09)) return false;
     // It may be a lantern, but not a window that a lamp stands behind: that goes on
     // well past the lamp, and what shows through it is lit as everything else.
-    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
     float3 foot = l - m * off, a, b;
     frame(m, a, b);
     // (A tube's own glass goes on along it: asked is what lies aside.)
@@ -2242,7 +2231,6 @@ bool seenBeside(int2 q, float3 p, float3 way, float far)
     return dot(to, n) > 0.0 && clear(o, to, far > 5000.0 ? reach : max(0.995 * span - 0.008, 0.002), LIGHT_SEES);
 }
 // How large a lamp is for its shadows: the title's own word for it ("lampKeep").
-// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 uint shadowSize(uint i)
 {
     uint g = world.Load(OFF_BEAM + i * 32u + 24u), whole_ = world.Load(OFF_LAMP + i * LAMP_SIZE + 64u);
@@ -2266,7 +2254,6 @@ float3 onThisLamp(uint i, float3 p, float2 u, out float own)
     }
     if (type == 2u)
     {
-        // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
         // Each stretch of a tube by what it gives this place, which is as much for the same step of the sine of the angle from the tube's nearest point. Evenly
         // along it, the wall beside the end of a tube was asked for the far end most of the time, that gives it next to nothing: whatever stood on that way, the
         // shelf or the fitting, laid its shade where the light is brightest.
@@ -2289,7 +2276,6 @@ float3 onThisLamp(uint i, float3 p, float2 u, out float own)
 // than its own housing then, but larger than LAMP_GAP, and on an awning lit from below there was no light but right at the lamp. The title asks no ray for it.
 // "u": from 0 to 1, by dice, for the edge of it.
 bool inShade(float3 to, float u) { return u >= smoothstep(0.6, 1.0, length(to)); }
-// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Whether p is right around a tube that throws no shadow in the title: it is made to shine through what it is built in, a shelf with bottles or the frame of a wall lamp,
 // where our rays stop. From 30 cm to 60 cm off, less and less of them do without a ray ("u", by dice).
 bool builtIn(uint i, float3 p, float u)
@@ -2297,7 +2283,7 @@ bool builtIn(uint i, float3 p, float u)
     Lamp o = lampOf(i);
     return (o.clip & LAMP_PLAIN) && o.type == 2u && length(lampNear(o, p) - p) < 0.6 - 0.3 * u;
 }
-#define ROUND_FACE 0.12 // how large such a face is thought to be (adapted from VIPT 0.4.0 by noasden)
+#define ROUND_FACE 0.12 // how large such a face is thought to be
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void look(uint3 id : SV_DispatchThreadID)
@@ -2347,7 +2333,6 @@ void look(uint3 id : SV_DispatchThreadID)
         // Round things are made of flat faces, and shaded as if they were round. One
         // that is just turned away from the lamp would be black among lit ones: from
         // a little above it, the ray tells whether something is in the way.
-        // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
         float lean = dot(shade ? way : d, gn);
         bool round_ = !behind && lean <= 0.0 && lean > -0.3 && dot(d, unpackNormal(g.y)) > 0.0;
         if (round_) o += gn * (0.003 - ROUND_FACE * lean);
@@ -3755,7 +3740,6 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 lit = bounded(had * part.x, 4.0 * reTop);
                 cameFrom(unpackNormal(c.x), s.n, lit);
                 gleam = bounded(had * part.y, 4.0 * reTop);
-                // Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
                 // (How far away it is goes with it: what "settle" kept is of the ray it sent itself.)
                 if (o.one && !o.farOfTop) away = f16tof32(c.y & 65535u);
             }
@@ -3803,7 +3787,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             if (o.one) gleam += lerp(on * whole(s.rough, s.nv), back * (PI * min(falls / cutFaces(c, s.n), 1.0) / max(face, 0.1) * counts(s, from_, true, lobe).y), smoothstep(0.85, 0.97, one_));
         }
         float rawShade = opened(int2(id.xy), s.n, s.person ? 0.0 : z, wide, open);
-        // Zenith-aware outdoor openness (VIPT 0.4.0 by noasden): sunlit rooms beside big windows
+        // Zenith-aware outdoor openness: sunlit rooms beside big windows
         // see lateral sky without zenith sky and remain indoor (indoorFade -> 0).
         float indoorFade = here < HINTS ? outThere(here) : 1.0;
         float broadPow = NARROW * indoorFade;

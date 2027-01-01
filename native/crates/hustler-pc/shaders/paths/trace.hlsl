@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Diffuse path tracing over the title's live acceleration structure, with its
 // own material records, textures, tint palettes, lights, sun and sky.
 #include "shared.hlsli"
@@ -412,7 +412,6 @@ bool cutOut(Thing t) { return (t.head.x & 256u) && ((t.head.x & 7u) == 0u || (t.
 // "panes" says what they all leave of its light (tint.hlsli).
 #define PANES 245760u
 bool isPane(uint head) { return TINTED && (head & PANES) && !(head & (SEE_THROUGH & ~PANES)); }
-// From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Water: sea, rivers, pools. All ways go through it but those of mirrors, that show it as the
 // title draws it ("sea", path.hlsl): what they had was the bottom of the bay, or nothing at all.
 #define OF_WATER 512u
@@ -625,7 +624,6 @@ static float gSkip = 0.0;
 // does not count. (Not of people, vehicles nor leaves.) Nor does the ground from
 // below (4) within SHELL: where it is soft, mud or gravel, the picture has it some
 // centimetres under the rays' own, and it was black there in the sun.
-// Terrain exclusion adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
 #define SHELL 0.4
 bool fromBehind(bool front, float t, uint record)
 {
@@ -1125,7 +1123,6 @@ void ready(uint lane : SV_GroupIndex)
     if (lane == 0u) world.Store4(OFF_READY + 16384u, uint4(known, gsFarSoFar, copy, had ? 1u : 0u));
 }
 #ifndef FACTS
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Distant lamps captured from the title's tiled picture lists ("farLamps", instead.hlsl) are aged
 // and deduplicated here, then top-ranked ones appended into free slots behind live RT lamps before "ready".
 [RootSignature(RS)]
@@ -1822,7 +1819,6 @@ void settings()
     uint2 sum = world.Load2(704);
     float level = sum.y > 16u ? exp2(float(sum.x) / (256.0 * float(sum.y)) - 24.0) : 0.05;
     world.Store(112, leftOut);
-    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // The hints count in steps of how bright the picture was ("gLevel"). By how much such a step is another
     // now: else what they give back on a wall went up and down with whatever else came into the picture.
     float step_ = gLevel * gCam.exposure / max(level * camera(gTick ^ 1u).exposure, 1e-20);
@@ -2053,7 +2049,6 @@ bool buried(float3 o, float3 d, float tmin, float tmax, bool met)
     if (t > SHEET || (met && tmax - t < 0.03)) return true;
     return leaves_(o, d, t + 0.003, tmax) >= 0.0;
 }
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // How far up the floor is, for a way that starts under it (0: it does not). What stands on the
 // ground has its foot a little deep in that of the rays' scene, and a way down from there left
 // the world from below: the sky came into rooms, a bright rim around all that stands on a floor.
@@ -2105,7 +2100,6 @@ float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {
     // (Normal maps lean: a little more than the way straight out.)
     if (!o.found || o.person) return p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
-    // Adapted from VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // Straight out from a table, right under the rounded foot of a can, a start lay within the can: its rays met nothing but backs, which do not count, and a bright
     // line ran between it and its shade. Only the way to the eye is known to be free, by the ray that found the surface ("outside"): the start goes up along it, and
     // straight out for no more than that way lacks where it is flat. Close by it goes less high, as the title's own (a four hundredth of the distance), but by as much

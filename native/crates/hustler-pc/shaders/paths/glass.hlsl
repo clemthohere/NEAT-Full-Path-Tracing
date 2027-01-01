@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // What the glass in front of the picture mirrors: windows, windscreens, shop
 // fronts. The title keeps the nearest of it in a layer of its own and draws it
 // over the picture later, with a small filtered picture of its reflections. Ours
@@ -52,7 +52,6 @@ uint rawAt(uint i) { return G_RAW + i * 8u; }
 // light in the water itself the sun's shadow leaves (8 bits), 1 if known, and the
 // root of its mirror's share (7 bits).
 float awayOf(uint v) { return f16tof32(v & 0x7fffu); }
-// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Most of a pixel's light comes from a thing that the sun or a lamp lights, not from one that shines itself: those are dots on their own by right ("waterMix").
 #define LIT 0x8000u
 uint oldAt(uint i, uint side) { return G(256u) + (side * PIXELS + i) * 8u; }
@@ -145,7 +144,6 @@ float3 under(Pixel s, uint index, out float part)
     if (!(away > 0.0) || away > 6.0) return 0.0;
     float3 left = exp(-(WATER_TAKES + WATER_MURK) * (away * (1.0 + max(-d.z, 0.0))));
     float fade = WATER_SEE * (1.0 - smoothstep(2.0, 4.0, deep_)) * (1.0 - smoothstep(30.0, 60.0, s.z)) * (1.0 - fresnel(s.nv)) * (1.0 - smoothstep(0.15, 0.35, s.rough)); // (foam is rough)
-    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // The rays' ground is coarser than the picture's: where it comes up through the water
     // or ends, its straight edges were seen. It counts as far as it lies where the ground
     // is drawn, and leaves the water's edge to the title, that shows the drawn one there.

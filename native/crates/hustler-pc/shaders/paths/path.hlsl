@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // The whole of the light on every pixel of the picture, a few paths each and
 // nothing smoothed: DLSS Ray Reconstruction makes the picture of it.
 //  - cellsFind and the cells' own passes: the light cache (cache.hlsli) gets new
@@ -483,7 +483,6 @@ Pixel glossAt(float3 n, float alpha)
 }
 // Its highlights, for "direct" and "glint".
 void glossGlints(float alpha) { gShine = max(alpha, 0.03); gShineTo = gGloss.to; gShineF0 = gGloss.f0; gGlints = 0.0; }
-// The water in it is adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // What is still to look for at a place that a mirror shows and that mirrors by itself: paint under its varnish, or water. One ray finds it, and one more
 // the ground where water lies thin. "shadeHeavy" and the ways of glass do so last, for whichever of both their own ray met ("colour", "lead"): they
 // hold all of "beyond" and "albedo" once for it, not twice, and no more than this at the time.
@@ -545,7 +544,6 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat, out Lo
     f += (max(1.0 - rough, f) - f) * pow(1.0 - nv, 5.0);
     coat = saturate(f);
     // Polished paint is a mirror; what is dull sends each way its own share, as a facet of it lies.
-    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
     float3 t, k;
     frame(h.normal, t, k);
     float3 lean_ = facet(float3(-dot(d, t), -dot(d, k), max(nv, 0.02)), max(mirrorSpread(rough), 1e-5).xx, rnd2());
@@ -565,7 +563,6 @@ float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat, out Lo
     k_.ways = 1u; k_.from = o; k_.way = r; k_.end = reach; k_.wide = 0.05 + 0.5 * alpha; k_.share = f;
     return light;
 }
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // What water shows to whoever looks at it in a mirror: the sky and what stands around it, off its
 // waves; the ground where it is shallow; its own colour where it is deep. "there": it was met. If
 // not it is the sea beyond all that the rays' scene holds, and only the sky is over it. This is the
@@ -636,7 +633,6 @@ float straightOn(float ahead, float eye)
 // Leaves that a ray meets take the light by the same rules as those that are seen: trees in a window or in paint were too bright on the side of the sun and too dark
 // against it. How thin they are is not known there: as thin as the plants in the picture are on the whole (OFF_LEAVES).
 float leafThin() { float v = asfloat(facts.Load(OFF_LEAVES + 8u)); return v > 0.0 && v <= 1.0 ? v : 0.5; }
-// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // How much of a lamp's light goes through what is thin at all: its maker says so for each (2561af9577c47289: bits 16 to 23 of the word at 60 of its record).
 float sendsThrough(uint i) { return float(world.Load(OFF_BEAM + i * 32u + 28u) & 255u) / 255.0; }
 // What lets light through: how much of a lamp's behind it, how much less then comes back of one before it, and how much keeps its way ("straightOn").
@@ -892,7 +888,6 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
 // From how much on a mirror is soft: the noise of single ways is evened in it, but not that of
 // the cells, that go up and down each on its own. On a floor near a wall its foot came and went
 // in patches as large as they are. ("goOn" sets it lower; panes and water are as they were.)
-// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
 #define SOFT_MIRROR 0.02
 static float gSoft = 0.1;
 #ifdef WATER
@@ -1071,7 +1066,6 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
         if (!onward(h, b, spread, vehicle, through, light, o, d)) break;
         gCoarse = true;
         start = 0.0; // ("onward" has moved it out)
-        // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
         sole = -0.012 * h.normal.z; // (it is above the floor itself, but a face that looks down puts the start lower)
     }
     return light * first;
@@ -1112,7 +1106,6 @@ void cellsFind(uint cell : SV_DispatchThreadID)
     if (at < TODO_MAX) world.Store(OFF_TODO + at * 4u, cell);
 }
 // --------------------------------------------------------------------- lamps
-// From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // What of a tube a surface mirrors, as the title has it: the place along it that is nearest to the mirrored ray ("spot", from the surface), a rough surface's bent to
 // the nearest place of all; and which way the tube's own width goes from there. "near2": how far that nearest place is, squared.
 float3 alongTube(Lamp o, Pixel s, float3 r, float alpha, out float3 off, out float near2)
@@ -1415,7 +1408,6 @@ void sheetSeen(uint record, uint stuff, float thin, bool free, float by)
 bool turnsAt(uint2 id) { return ((id.x ^ id.y ^ gTick) & 1u) != 0u; }
 // The colour of the hair in a pixel, by its word at OFF_DYE.
 float3 dyeOf(uint word);
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Somebody's hair as rays meet it: none of its pictures says its colour. As it is on the picture there, or about as dark as most.
 float3 hairColour(float3 p)
 {
@@ -1707,7 +1699,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     v[0] = float4(own.rgb, 1.0); t[0] = leansAt(index); folds[0] = fold;
     float strands = t[0].w;
     float2 hairs = 0.0; // what lies in hair around skin, and how many looks that were: for the bound alone
-    // Dull-specular smoothing on skin & matte cloth (VIPT 0.4.0 by noasden, GPL-3.0-or-later):
+    // Dull-specular smoothing on skin & matte cloth:
     // glossy glasses/leather/wet eyes (rough <= 0.25) and hair stay sharp and untouched.
     bool dull = !hair && (world.Load(OFF_PLANE + index * 4u) >> 22) > 256u;
     float3 shine[17];

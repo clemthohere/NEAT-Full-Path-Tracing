@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signature of indirect_light_probes:CS_IrradianceCache_Shade
 // (a53a7977fe762268): copies the title's live lights, sun and sky, with the
 // title's own bindings and constants, into the private buffer.
@@ -101,7 +101,6 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
     // The same lamp in the last frame: was it as bright? (The same by its kind, size and reach too: the
     // title's list changes its order, and of two lamps a foot apart one stood where the other had been.
     // The bright one seemed to have gone out, and all the light known around was forgotten, over and over.)
-    // Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT).
     uint its = type ^ (w12 & 65535u) * 0x9e3779b1u ^ w44 * 0x85ebca77u;
     float3 whole = pos + asfloat(cbView[12].xyz) * -1.0;
     uint kept = OFF_OLD + (bit - 8u) * 32u;
@@ -150,7 +149,6 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
 // alone, or the light would jump as the camera goes from one stretch to the next.
 float3 skyFrom(float3 d)
 {
-    // From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // The title's picture goes black over the last two degrees above the horizon, where the sky it
     // draws is at its brightest: what lies just over that stands for it.
     d.z = max(d.z, 0.045 * max(abs(d.x), abs(d.y)));

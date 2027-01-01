@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: made of its paths, rays and lamps, for something it does not have.
 // What light comes through people from behind. Everything else of ours stops at the side of a surface that is seen: ears before a window were as dark as
 // wood, and hair before a lamp was a black hat.

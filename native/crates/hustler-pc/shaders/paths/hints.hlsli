@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Hints: from where light comes to a place, learned from what the rays of the
 // frames before found there. Most of the rays go by them, the others all around
 // as ever, and each counts by how likely both together were to send it: the
@@ -112,12 +112,10 @@ uint hintAt(float3 at, float3 n, uint side, float away, bool make)
     }
     bool same = hintKnows(knew.x) >= HINT_LEAST;
     world.Store3(at_ + 4u, uint3(gTick, knew.x, same ? knew.y & 0xff000000u : 0u));
-    // From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     world.Store2(OFF_HINT_UP + to * 8u, uint2(0u, same ? world.Load(OFF_HINT_UP + from * 8u + 4u) & (0xff000000u | HINT_UP_KNOWN) : 0u));
     world.Store(OFF_HINT_SKY + to * 4u, same ? world.Load(OFF_HINT_SKY + from * 4u) & HINT_OPENED : 0u);
     return to;
 }
-// From VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // The boxes double in size 10, 20, 40 m away. On both sides of that some pixels go by the one size and
 // some by the next, others in each frame: each size gives a wall a little more or less light, and a line
 // across it went along with the camera. ("away" is how far a place is, not how deep in the picture: it
@@ -199,7 +197,6 @@ void teach(uint hint, float3 d, float3 came, uint dice)
 }
 // How much of the sky is seen from there, 0 to 1: indoors next to nothing.
 float openThere(uint hint) { return float(world.Load(OFF_HINT + hint * 16u + 12u) >> 24) / 255.0; }
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // The ways of a table that go up: those within some 45 degrees of the zenith.
 bool goesUp(uint bin) { return hintWay(bin, 0.5).z > 0.7; }
 // How much of a place is outdoors, 0 to 1. A big window lets in as much sky as a
@@ -274,7 +271,6 @@ bool cutKnown(uint hint, out float3 back, out float face, out float left)
 // Once a frame: what was found goes into the tables.
 groupshared float2 gsTold[64], gsFine[64]; // of each way, and of each part of the four: the mean of the squares, and of how many
 groupshared uint gsCame[64], gsFineCame[64], gsFines;
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // What is kept and what the last frame found are in its steps of how bright a picture is. By how much such a step is another in this frame ("settings"): else what
 // the hints give back on a wall went up and down with whatever else came into the picture.
 static float gStep = 1.0;
@@ -414,7 +410,6 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // came since is none either: believed as one, the mean went up at once and was gone ten frames later.)
         float l = lum(back), held = clamp(l, soon.x / CUT_STRAY, soon.x * CUT_RARE);
         if (held != l) { back *= l > 0.0 ? held / l : 0.0; of_ = min(of_, 2.0 * soon.y); }
-        // From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
         // Over as many frames as it takes, the rays and those that got to the sky alike.
         uint sky = world.Load(OFF_HINT + hint * 16u + 12u), was = sky >> 24, ago = world.Load(OFF_HINT_SKY + hint * 4u);
         came += ago & ~HINT_OPENED;

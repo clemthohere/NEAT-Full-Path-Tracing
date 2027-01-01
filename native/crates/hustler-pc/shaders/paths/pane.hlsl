@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signature of sr_denoising:CS_TemporalResolve1_Alpha
 // (34992f2b65a789a5): before it, takes over the glass in front of the picture and
 // from where it is seen; after it, puts what glass.hlsl found into the picture of

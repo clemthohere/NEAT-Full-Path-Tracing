@@ -1,4 +1,4 @@
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Adapted for NEAT to preserve mist haze (clip + 12) and housing gap/shadow-why (clip + 208) words.
 // One of the title's lamps as ours are kept. "lightWord" reads its 512 bytes.
 float3 lampPlace(uint at) { return float3(asfloat(lightWord(at)), asfloat(lightWord(at + 4)), asfloat(lightWord(at + 8))); }
@@ -36,7 +36,6 @@ uint lampKeep(uint at, uint to, uint beam_, uint clip, float3 pos, float3 rgb, f
                                 lampMark(w12, w16, w24, w28, w44) | (keep ? 1u : 0u)));
     world.Store4(beam_, uint4(lightWord(at + 48) & 0xffffffu, lightWord(at + 52), lightWord(at + 100), lightWord(at + 64)));
     world.Store2(beam_ + 16u, uint2(lightWord(at + 40), lightWord(at + 112)));
-    // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
     // How large it is for its shadows (two halves, as the size at 44). The title keeps two sizes: that at 44 is for how its light grows close by, up to twenty times
     // as large, and shadows made with it were a blur. Then how much of it goes through what is thin, in parts of 255.
     world.Store2(beam_ + 24u, uint2(lightWord(at + 128), (lightWord(at + 60) >> 16) & 255u));

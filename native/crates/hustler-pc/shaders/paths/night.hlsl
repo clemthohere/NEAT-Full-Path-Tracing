@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signature of shadowmask:CS_TraceShadowRays_Checkerboard
 // (559d9f0184e15fe3): the size and the normals when no sun pass of this frame
 // has named them. Same words as "sunInputs".

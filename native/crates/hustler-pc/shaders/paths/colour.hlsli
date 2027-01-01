@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // The title's own base colours, read as its resolve programs read them: the
 // material's texture list and constants, the palette row of the instance, the
 // vertex colours and the paint layers.
@@ -147,7 +147,6 @@ bool ownWord(uint rows, uint at, out uint its)
     else its = matWord(rows + at);
     return true;
 }
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Materials of things that stand in series ("prop_batch" and its kin): the 64 bytes that each of them has
 // of its own say which row, not their kind. All figures in the bay were yellow in the water.
 static const uint SERIES[12] = { 0x08000000u, 0x00010200u, 0x00000000u, 0x20040102u, 0x00000800u, 0x00000040u, 0x00800040u, 0x00200000u, 0x90040002u, 0x02000060u, 0x00000080u, 0x00000002u };
@@ -403,7 +402,6 @@ float3 threeCoats(uint2 coats, uint coat, float along)
           + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
 }
 // Dust, mud, wear, rust, and 3-coat clearcoat roughness on vehicles.
-// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 float eased(float x) { x = saturate(x); return x * x * (3.0 - 2.0 * x); }
 float rise(float x, float from, float to) { x -= from; return x == 0.0 ? 0.0 : eased(x / (to - from)); }
 float grown(float x, float2 from, float power) { float k = rise(x, from.x, from.y); return power == 0.0 ? 1.0 : (k > 0.0 ? pow(k, power) : 0.0); }
@@ -587,7 +585,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     if (over != 255u && listed_) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
     // How much of a metal, and how rough: from, to, as a picture says; and how
     // much light gets into the folds. 3-coat finish, clearcoat roughness, wear/rust,
-    // and dirt/mud adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // and dirt/mud.
     float fold = 1.0;
     float3 wear = 0.5;
     float2 coated = 0.0; // how much varnish there is on it, and how rough that is
@@ -904,7 +902,6 @@ float3 stateOf(uint instance)
     }
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }
-// Adapted from VIPT 0.4.1 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Things that stand in series (tubes, signs, screens) each have a light of their own, not that of their
 // kind: its colour and how strong it is, or the colour that a group shares, or that of the lamp it belongs
 // to. Read as the others are they all had one state, and that of something else: screens were dark in
