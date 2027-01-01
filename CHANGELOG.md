@@ -14,6 +14,7 @@
 - **Crisp shadows of lamps:** each lamp casts its shadows with the size the game gives it for that. Before, they were made with the size for its brightness, up to twenty times as large, and many shadows indoors were a blur or missing.
 - **Shadows begin right where things touch:** no thin line of light between an object and its shadow on a table or a floor.
 - **Metal beside a light tube** shines along the whole tube instead of showing one bright spot at its middle.
+- **Walls right beside a lamp or a light tube** get all of its light. They had little more than half of it.
 - **Dark water** has no lone bright dots from lit places far away.
 - Partly from [VIPT](https://github.com/noasden/VIPT) by noasden (GPL-3.0-or-later).
 

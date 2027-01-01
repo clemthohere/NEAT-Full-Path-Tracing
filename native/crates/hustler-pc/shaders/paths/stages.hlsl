@@ -2857,7 +2857,7 @@ void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain,
 // What the lamps chosen give, those that are seen ("at"), and with "front" what is known of them too (OFF_SEEN).
 void lampsLit(Pixel s, uint at, uint count, bool front, uint lane, uint layers, uint grain, float ahead, inout Given o)
 {
-    gClose = 0.01;
+    gClose = 1e-4; // (1 cm: with 10 the wall beside a light tube had little more than half of its light)
     bool apart = apartFrom(s);
     if (apart && gsOwnShade) front = false;
     uint4 those = world.Load4(at);
