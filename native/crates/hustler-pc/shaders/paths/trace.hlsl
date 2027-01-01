@@ -2100,8 +2100,15 @@ bool alone(float3 p, float3 n)
 float3 startOf(Outer o, float3 p, float3 n, float3 back, float z)
 {
     // (Normal maps lean: a little more than the way straight out.)
-    return o.found && !o.person ? p + n * (o.off + 0.003 + 0.0006 * z) + back * (o.before + 0.002 + 0.0004 * z)
-                                : p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
+    if (!o.found || o.person) return p + n * (0.008 + 0.0014 * z) + back * (o.before + 0.006 + 0.0012 * z);
+    // Adapted from VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // Straight out from a table, right under the rounded foot of a can, a start lay within the can: its rays met nothing but backs, which do not count, and a bright
+    // line ran between it and its shade. Only the way to the eye is known to be free, by the ray that found the surface ("outside"): the start goes up along it, and
+    // straight out for no more than that way lacks where it is flat. Close by it goes less high, as the title's own (a four hundredth of the distance), but by as much
+    // more as the rays' surface lies off the one drawn: rough plaster needs that.
+    float leans = saturate(dot(n, back)), high = min(0.003 + 0.0006 * z + (0.002 + 0.0004 * z) * leans, max(0.0015, 0.0025 * z) + o.before);
+    float along = min(high / max(leans, 0.001), 3.0 * high);
+    return p + n * (o.off + high - along * leans) + back * (o.before + along);
 }
 // Light that bounces starts right off people, not a finger's breadth before them: what touches somebody, a collar the neck, a chin the throat, is in its way from there
 // on. The rays' body may lie up to a centimetre beside the picture's: "before" has the ways begin outside of it. (Not for lamps: their shadows have hard edges, and the

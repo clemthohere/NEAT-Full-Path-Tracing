@@ -478,7 +478,7 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
         to /= span;
         float far = max(span - max(gapOf(pick[t], to), held), 0.01), dice = rnd();
         bool shade = behind && inShade(way, dice), free_ = !behind && builtIn(pick[t], s.p, dice);
-        if (!free_ && (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, 0.004, !s.person))))) continue;
+        if (!free_ && (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, s.person ? 0.004 : 0.0, !s.person))))) continue;
         if (!free_ && s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
         if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }

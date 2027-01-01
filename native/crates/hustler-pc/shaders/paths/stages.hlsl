@@ -2341,7 +2341,7 @@ void look(uint3 id : SV_DispatchThreadID)
             [branch] if (person && z < HAIR_FAR) { float long_ = max(length(way), 1e-4); left = pastThem(index, p, way / long_, 0.5 * long_, hair, hair ? dyeOf(other) : 0.0); }
             bool open = any(left > 0.0);
             rays += open ? 1u : 0u;
-            gSkip = person ? 0.004 : (outer.found ? 0.001 : 0.003);
+            gSkip = person ? 0.004 : (outer.found ? 0.0 : 0.003); // (none, from where the start is known to lie free: "startOf")
             open = open && !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person);
             gSkip = 0.0;
             if (!open) its = v | LAMP_HIDDEN;
