@@ -67,10 +67,17 @@ void seedFor(uint2 ray, uint stage)
 struct Start { uint kind; float3 from, way, face; float begin, spread; }; // ("face": which way its place faces)
 #define CELL_OUT 0.012 // how far before its place a cell's rays start
 // Where a ray starts, from its pixel: as "place" has it.
-Start startOfRay(uint2 ray)
+// "origin": whether where it starts is asked for. (From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.)
+Start startOfRay(uint2 ray, bool origin = true)
 {
-    Start o;
+    Start o = (Start)0;
     uint index = ray.x & 0x7fffffu;
+    if (!origin && ((ray.x & OF_CELL) || !(ray.x & 0x800000u)))
+    {
+        // (Only what a mirror shows is as wide as its surface says.)
+        o.kind = (ray.x & OF_CELL) ? 0u : (ray.x >> 23) & 3u; o.way = unpackNormal(ray.y); o.spread = (ray.x & OF_CELL) ? 0.15 : 0.12;
+        return o;
+    }
     if (ray.x & OF_CELL)
     {
         uint4 at = world.Load4(OFF_FROM + index * 16u);
@@ -826,7 +833,11 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
 {
     leaf = false; goes = false; missed = false;
     uint2 ray = world.Load2(rayAt(i));
+#ifdef HEAVY
     Start s = startOfRay(ray);
+#else
+    Start s = startOfRay(ray, world.Load(hitAt(i)) != 0u); // (the sky looks the same from anywhere: a good part of all rays by day)
+#endif
     Hit h = loadHit(i, s, true);
     seedFor(ray, 0x5ade0000u);
     gInner = innerOf(ray);
@@ -1193,11 +1204,17 @@ void inOrder(uint lane, uint key)
     GroupMemoryBarrierWithGroupSync();
     InterlockedAdd(gsMany[key], 1u, unused);
     GroupMemoryBarrierWithGroupSync();
-    if (lane < 64u)
+    // From VIPT 0.4.2 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // One wave adds up for all, as many keys at a time as it has lanes, however many those are.
+    if (WaveActiveAnyTrue(lane == 0u))
     {
-        uint before = 0u;
-        [loop] for (uint k = 0u; k < lane; k++) before += gsMany[k];
-        gsStart[lane] = before;
+        uint lanes = WaveActiveCountBits(true), own = WavePrefixCountBits(true), before = 0u;
+        [loop] for (uint from = 0u; from < 64u; from += lanes)
+        {
+            uint k = from + own, many = k < 64u ? gsMany[k] : 0u, start = before + WavePrefixSum(many);
+            before += WaveActiveSum(many);
+            if (k < 64u) gsStart[k] = start;
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     InterlockedAdd(gsStart[key], 1u, to);
