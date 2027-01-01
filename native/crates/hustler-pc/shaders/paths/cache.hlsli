@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // The light cache: how much light falls on the surfaces of the world, kept in
 // cells of space that grow with their distance from the camera, by the way they
 // face. A path that lands on a known cell ends there with all the light of the

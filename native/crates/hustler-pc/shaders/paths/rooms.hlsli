@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Changed for NEAT: this file is new and stands on its rays and on how it reads the title's records.
 // Windows with a room behind them (the title's materials 64, 178, 220 and 288). There is none: its programs find out what a look through the pane would meet in a
 // box behind it, and take that from a picture of a room and one of the light in it. Here the same is done for whatever a ray sees through one, a mirror's above all.

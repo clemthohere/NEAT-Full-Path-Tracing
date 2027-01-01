@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // The title's own base colours, read as its resolve programs read them: the
 // material's texture list and constants, the palette row of the instance, the
 // vertex colours and the paint layers.
@@ -132,11 +132,40 @@ float3 paletteTint(uint handle, uint kind, uint row, uint3 index)
 float3 paletteTint(uint handle, uint row, uint3 index) { return paletteTint(handle, kindHere(handle), row, index); }
 // How this instance looks: the title's number for that.
 uint lookOf(uint instance) { return rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 20u); }
+// A word of what a thing brings along for each of its kind that stands somewhere ("rows": where that list is, among the materials' own or in a view of its own).
+bool ownWord(uint rows, uint at, out uint its)
+{
+    its = 0u;
+    if (rows == 0xffffffffu) return false;
+    [branch] if (rows >> 31)
+    {
+        uint2 view = bytesOf(rows, IS_LIST);
+        if (view.x == 0u || view.x == NO_BYTES) return false;
+        ByteAddressBuffer own = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
+        its = own.Load(at + view.y);
+    }
+    else its = matWord(rows + at);
+    return true;
+}
+// Materials of things that stand in series ("prop_batch" and its kin): the 64 bytes that each of them has
+// of its own say which row, not their kind. All figures in the bay were yellow in the water.
+static const uint SERIES[12] = { 0x08000000u, 0x00010200u, 0x00000000u, 0x20040102u, 0x00000800u, 0x00000040u, 0x00800040u, 0x00200000u, 0x90040002u, 0x02000060u, 0x00000080u, 0x00000002u };
+bool inSeries(uint number) { return number < 384u && ((SERIES[min(number >> 5, 11u)] >> (number & 31u)) & 1u) != 0u; }
+uint seriesRow(uint instance, uint else_)
+{
+    // (With no such list the title has it from the scene.)
+    uint its, rows = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 56u);
+    if (!ownWord(rows, (instance & 1023u) << 6 | 52u, its)) return else_;
+    its >>= 24;
+    return its & 128u ? 0u : its;
+}
 // Which row of its palettes this instance wears; the material's own if none.
-uint tintRow(uint instance, uint constants)
+uint tintRow(uint number, uint instance, uint constants)
 {
     float row = asfloat(rawWord(gLooks.zw, (rawWord(gLooks.xy, lookOf(instance) * 48u) & 65535u) << 3)), own = matReal(constants);
-    return uint(clamp(select(row >= 0.0, row, own), 0.0, 65535.0));
+    uint its = uint(clamp(select(row >= 0.0, row, own), 0.0, 65535.0));
+    [branch] if (inSeries(number)) its = seriesRow(instance, its);
+    return its;
 }
 // A picture as its surface wears it now: turned, shifted or scaled by a matrix of
 // this very thing (scrolling signs, or the one ad of a sheet that a screen shows).
@@ -361,6 +390,7 @@ bool roomy(uint number) { return number == 64u || number == 178u || number == 22
 bool heavy(uint head)
 {
     uint number = head >> 22;
+    if (!gKnown && number == 158u) return true;
     if (!gKnown || number >= 512u) return false;
     uint kind = ruleOf(number) & 7u;
     return carPart(number) || glowing(number) || kind == 2u || kind == 3u || kind == 6u || (kind == 0u && (head & 7u) == 2u);
@@ -373,7 +403,6 @@ float3 threeCoats(uint2 coats, uint coat, float along)
           + bytes4(rawWord(coats, coat + 156u)).rgb * saturate(2.0 * along - 1.0)) / 255.0;
 }
 // Dust, mud, wear, rust, and 3-coat clearcoat roughness on vehicles.
-// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 float eased(float x) { x = saturate(x); return x * x * (3.0 - 2.0 * x); }
 float rise(float x, float from, float to) { x -= from; return x == 0.0 ? 0.0 : eased(x / (to - from)); }
 float grown(float x, float2 from, float power) { float k = rise(x, from.x, from.y); return power == 0.0 ? 1.0 : (k > 0.0 ? pow(k, power) : 0.0); }
@@ -557,7 +586,7 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     if (over != 255u && listed_) colour = lerp(colour, own.rgb, saturate(matReal(constants + over)));
     // How much of a metal, and how rough: from, to, as a picture says; and how
     // much light gets into the folds. 3-coat finish, clearcoat roughness, wear/rust,
-    // and dirt/mud adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+    // and dirt/mud.
     float fold = 1.0;
     float3 wear = 0.5;
     float2 coated = 0.0; // how much varnish there is on it, and how rough that is
@@ -701,15 +730,8 @@ bool said(uint number, uint instance, uint at, out float4 its)
     its = 0.0;
     uint rows = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 56u);
     at += (instance & 1023u) * 64u;
-    if (rows == 0xffffffffu) { unruled(number); return false; }
-    if (rows >> 31)
-    {
-        uint2 view = bytesOf(rows, IS_LIST);
-        if (view.x == 0u || view.x == NO_BYTES) return false;
-        ByteAddressBuffer own = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
-        rows = own.Load(at + view.y);
-    }
-    else rows = matWord(rows + at);
+    if (rows == 0xffffffffu) unruled(number);
+    if (!ownWord(rows, at, rows)) return false;
     its = bytes4(rows) / 255.0;
     return true;
 }
@@ -756,6 +778,7 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
 {
     colour = 0;
     uint number = head.x >> 22;
+    if (!gKnown && number == 158u) return true;
     if (!gKnown || number >= 512u) return false;
 #ifndef LIGHT_ONES
     if (painted(number, head.x & 7u, record, instance, colour)) return true;
@@ -800,6 +823,7 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
         return true;
     }
     uint row = uint(clamp(select(row_ >= 0.0, row_, row1), 0.0, 65535.0));
+    [branch] if (inSeries(number)) row = seriesRow(instance, row);
 #ifndef LIGHT_ONES
     if (kind == 2u) { colour = layered(list, constants, uv0, row, rule >> 3); return true; }
 #endif
@@ -880,6 +904,41 @@ float3 stateOf(uint instance)
     }
     return all(isfinite(v)) ? max(v, 0.0) : 0.0;
 }
+// Things that stand in series (tubes, signs, screens) each have a light of their own, not that of their
+// kind: its colour and how strong it is, or the colour that a group shares, or that of the lamp it belongs
+// to. Read as the others are they all had one state, and that of something else: screens were dark in
+// mirrors, or far too bright. "paint": the colour alone, which some of them wear.
+// (One that blinks shines steadily here, and the flicker of its lamp is left out.)
+bool inRow(uint number) { return number == 34u || number == 167u || number == 322u; }
+float3 stateOfOne(uint instance, out float3 paint)
+{
+    paint = 0.0;
+    uint row = ((instance >> 10) & 8191u) * 68u, each = (instance & 1023u) << 7;
+    uint own = rawWord(gLists.zw, row + 56u), lamp = rawWord(gLists.zw, row + 60u), name, colour, power_;
+    if (!ownWord(own, each + 116u, name) || !ownWord(own, each + 112u, colour) || !ownWord(own, each + 124u, power_)) return 0.0;
+    uint way = (name >> 16) & 32767u;
+    float power = asfloat(power_);
+    paint = bytes4(colour).rgb / 255.0;
+    if (name == 0xffffffffu || !(name & 32768u))
+    {
+        uint2 from = way < 248u ? noted(OFF_SHARED) : gLists.xy;
+        // A build that does not say where the groups' colours are: as before, by its kind. Its own bytes are no colour here.
+        if (way < 248u && from.x == 0u) { paint = 1.0; return stateOf(instance); }
+        if (way < 248u || lamp != 0xffffffffu)
+        {
+            // (Neighbouring rays may ask the one and the other.)
+            ByteAddressBuffer told = ResourceDescriptorHeap[NonUniformResourceIndex(from.x)];
+            float4 v = asfloat(told.Load4(from.y + (way < 248u ? way * 16u : lamp + each + 32u)));
+            // The less of it the more its own first byte says: towards grey.
+            paint = lerp(v.rgb, dot(v.rgb, float3(0.2125, 0.7154, 0.0721)), paint.x);
+            power *= v.w;
+        }
+        else if (way < 384u) paint = 0.0;
+    }
+    float3 its = paint * power;
+    if (!all(isfinite(paint))) paint = 1.0;
+    return all(isfinite(its)) ? max(its, 0.0) : 0.0;
+}
 // What a screen shows. Its other picture is the grid of its diodes, many times over
 // the screen; this one has coordinates of its own, and a matrix that says which part
 // of a sheet of ads is on. Read as the grid is, the sheet came out as many times.
@@ -916,7 +975,8 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     float day = matReal(c + g.hour), night = matReal(c + g.hour + 4u);
     float amount = night < 0.0 ? day : lerp(day, night, asfloat(facts.Load(OFF_PATH + 492u)));
     if (!(amount > 0.0) || !isfinite(amount)) return 0.0;
-    float3 light = stateOf(instance) * amount;
+    float3 paint = 1.0, light = 0.0;
+    [branch] if (inRow(g.number)) light = stateOfOne(instance, paint) * amount; else light = stateOf(instance) * amount;
     if (!any(light > 0.0)) return 0.0;
     if (g.facing != 255u) { float k = matReal(c + g.facing); if (k > 0.0) light *= pow(facing, k); }
     Uv uv0 = placed(coordinates(12u), g.number, instance, c), uv = uv0;
@@ -942,7 +1002,8 @@ float3 titleGlow(uint row, uint record, uint instance, float facing)
     if (share != 0.0)
     {
         float3 its = base.rgb; // as its palette tints it
-        if ((ruleOf(g.number) & 7u) == 1u) its *= paletteTint(matWord(list + 8u), tintRow(instance, c), paletteIndex(16u));
+        if (inRow(g.number) && matReal(c + (g.number == 167u ? 92u : 100u)) > 0.0) its *= paint;
+        else if ((ruleOf(g.number) & 7u) == 1u) its *= paletteTint(matWord(list + 8u), tintRow(g.number, instance, c), paletteIndex(16u));
         light *= max((its - 1.0) * share + 1.0, 0.0);
     }
     return all(isfinite(light)) ? clamp(light, 0.0, 65000.0) : 0.0;
