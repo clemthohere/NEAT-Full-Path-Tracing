@@ -2230,5 +2230,6 @@ may make the same one at once; the first in stays), and each of the engine's sha
 
 ## Not done yet
 
+* What path traced light still lacks to look like a photo, and how to get there: [PHOTOREALISM_PLAN.md](PHOTOREALISM_PLAN.md).
 * DLSS, frame generation and ray reconstruction in our lists.
 * HDR on a screen that has it: only the shader is tested, and the engine is told that there is none.
