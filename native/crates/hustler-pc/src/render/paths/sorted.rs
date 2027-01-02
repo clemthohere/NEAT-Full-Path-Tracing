@@ -121,6 +121,9 @@ pub(super) fn library(size: Size, which: Which) -> &'static [u8] {
         (Size::Large, Which::Hits) => include_bytes!("../../../shaders/paths/large/shadeSorted.dxil"),
         (Size::Large, Which::Heavy) => include_bytes!("../../../shaders/paths/large/heavySorted.dxil"),
         (Size::Large, Which::On) => include_bytes!("../../../shaders/paths/large/goOnSorted.dxil"),
+        (Size::Uhd, Which::Hits) => include_bytes!("../../../shaders/paths/uhd/shadeSorted.dxil"),
+        (Size::Uhd, Which::Heavy) => include_bytes!("../../../shaders/paths/uhd/heavySorted.dxil"),
+        (Size::Uhd, Which::On) => include_bytes!("../../../shaders/paths/uhd/goOnSorted.dxil"),
     }
 }
 

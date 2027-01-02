@@ -451,6 +451,7 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
     float total = 0.0, u[LAMPS_EACH], chosen[LAMPS_EACH];
     uint pick[LAMPS_EACH], t;
     gClose = 1e-4;
+    gBall = FIX(FIX_BALL);
     [unroll] for (t = 0u; t < LAMPS_EACH; t++) { pick[t] = ~0u; chosen[t] = 0.0; u[t] = min((float(t) + rnd()) / float(LAMPS_EACH), 0.99999994); }
     [loop] for (uint i = 0u; i < min(gCount, 256u); i++)
     {
@@ -466,7 +467,7 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
             u[t] = min(u[t], 0.99999994);
         }
     }
-    if (!(total > 0.0)) return;
+    if (!(total > 0.0)) { gBall = false; return; }
     // (The rays are "look"'s.)
     float under = 0.02 + 0.0014 * s.z, deep = behind ? behindThin(s.p, s.g, under, o.plant) : 0.0;
     [loop] for (t = 0u; t < LAMPS_EACH; t++)
@@ -476,12 +477,14 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
         to -= from;
         float span = max(length(to), 1e-4);
         to /= span;
-        float far = max(span - max(gapOf(pick[t], to), held), 0.01), dice = rnd();
+        Lamp m = lampWhole(pick[t]);
+        float far = max(span - max(gapOf(m, to), held), 0.01), farOwn = max(span - max(gapOfOwn(m, to), held), 0.01), dice = rnd();
         bool shade = behind && inShade(way, dice), free_ = !behind && builtIn(pick[t], s.p, dice);
-        if (!free_ && (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, s.person ? 0.004 : 0.0, !s.person))))) continue;
+        if (!free_ && (!(dot(shade ? way : to, out_) > 0.0) || (!shade && ((!s.person && !behind && intoSeen(s.p, to, out_, far)) || !seesLamp(from, to, out_, far, s.person ? 0.004 : 0.0, !s.person, farOwn))))) continue;
         if (!free_ && s.person && !behind && s.z < HAIR_FAR) { float long_ = max(length(way), 1e-4); past = pastThem(index, s.p, way / long_, 0.5 * long_, s.hair, s.dye); }
-        if (any(past > 0.0)) lampGives(lampWhole(pick[t]), total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
+        if (any(past > 0.0)) lampGives(m, total / (chosen[t] * float(LAMPS_EACH)) * panes() * past, s, lane, layers, 4u, behind ? o.ahead : -1.0, given);
     }
+    gBall = false;
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
 }
 
@@ -531,6 +534,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
     Place o = place(id.xy, index, g, z);
+    gIndoor = FIX(FIX_INDOOR) && stencilled(id.xy);
     Pixel s = o.s, c = o.c, b = o.m;
     float3 way = viewRay(id.xy);
     Sum m;

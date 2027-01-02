@@ -30,7 +30,12 @@ pub(super) fn instead(name: &str, size: Size) -> Option<&'static [u8]> {
     static FOLDER: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     static READ: Mutex<BTreeMap<std::path::PathBuf, Option<&'static [u8]>>> = Mutex::new(BTreeMap::new());
     let folder = FOLDER.get_or_init(|| std::env::var_os("LARP_PATH_PROGRAMS").filter(|v| !v.is_empty()).map(Into::into)).as_ref()?;
-    let file = folder.join(if size == Size::Usual { "usual" } else { "large" }).join(name).with_extension("dxil");
+    let dir = match size {
+        Size::Usual => "usual",
+        Size::Large => "large",
+        Size::Uhd => "uhd",
+    };
+    let file = folder.join(dir).join(name).with_extension("dxil");
     // (It is asked for more than once, and has to be the same each time.)
     let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
     *read.entry(file).or_insert_with_key(|file| {
@@ -68,6 +73,7 @@ macro_rules! programs {
                 match size {
                     Size::Usual => match self { $(Program::$program => include_bytes!(concat!("../../../shaders/paths/usual/", $file, ".dxil")),)* },
                     Size::Large => match self { $(Program::$program => include_bytes!(concat!("../../../shaders/paths/large/", $file, ".dxil")),)* },
+                    Size::Uhd => match self { $(Program::$program => include_bytes!(concat!("../../../shaders/paths/uhd/", $file, ".dxil")),)* },
                 }
             }
         }
@@ -327,7 +333,7 @@ pub(crate) struct Own {
     truth: OnceLock<Option<ID3D12PipelineState>>,
 }
 
-static OWN: [OnceLock<Own>; 2] = [OnceLock::new(), OnceLock::new()];
+static OWN: [OnceLock<Own>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
 
 pub(super) fn own(size: Size) -> Option<&'static Own> {
     OWN[size as usize].get()
@@ -335,7 +341,7 @@ pub(super) fn own(size: Size) -> Option<&'static Own> {
 
 /// Begins to make them, once for each size.
 pub(super) fn prepare(device: &ID3D12Device, size: Size) {
-    static BEGUN: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+    static BEGUN: [OnceLock<()>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
     if BEGUN[size as usize].set(()).is_err() {
         return;
     }
@@ -421,7 +427,7 @@ impl Own {
 
     /// Begins to make the program of the reference, once: a driver that has never seen it needs some seconds.
     pub(super) fn prepare_reference(&'static self, device: &ID3D12Device, size: Size) {
-        static BEGUN: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+        static BEGUN: [OnceLock<()>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
         if self.truth.get().is_some() || BEGUN[size as usize].set(()).is_err() {
             return;
         }
@@ -895,7 +901,7 @@ mod tests {
 
     #[test]
     fn every_program_is_whole() {
-        for size in [Size::Usual, Size::Large] {
+        for size in [Size::Usual, Size::Large, Size::Uhd] {
             for &program in Program::ALL {
                 let code = program.code(size);
                 assert_eq!(code.get(..4), Some(&b"DXBC"[..]), "{} for {size:?}", program.name());
@@ -992,7 +998,7 @@ mod tests {
     fn what_the_driver_is_given_has_a_name_of_its_own() {
         let kits: Vec<Vec<u8>> = Kit::ALL.iter().map(|kit| rootsig::build(&[(crate::render::desc::Stage::Compute, &kit.bindings())], false).unwrap().bytes).collect();
         let mut of = std::collections::HashMap::<Name, Vec<(Piece, Size)>>::new();
-        for size in [Size::Usual, Size::Large] {
+        for size in [Size::Usual, Size::Large, Size::Uhd] {
             for piece in Piece::all(true, true, true, size) {
                 of.entry(piece.name(size, &kits, true)).or_default().push((piece, size));
                 let traces = matches!(piece, Piece::One(program) if program.kit().is_none());
@@ -1014,7 +1020,7 @@ mod tests {
     fn every_register_of_a_program_is_named_where_it_runs() {
         let signatures: Vec<_> = Kit::ALL.iter().map(|kit| rootsig::build(&[(crate::render::desc::Stage::Compute, &kit.bindings())], false).unwrap().bytes).collect();
         let mut missing = Vec::new();
-        for size in [Size::Usual, Size::Large] {
+        for size in [Size::Usual, Size::Large, Size::Uhd] {
             // (The rays' programs bring theirs.)
             for (&program, kit) in Program::ALL.iter().filter_map(|p| Some((p, p.kit()?))) {
                 let of = rootsig::tests::unserved(program.code(size), &signatures[kit as usize]);
@@ -1032,7 +1038,7 @@ mod tests {
     fn the_card_takes_them_all() {
         let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
         let mut refused = Vec::new();
-        for size in [Size::Usual, Size::Large] {
+        for size in [Size::Usual, Size::Large, Size::Uhd] {
             match Own::new(&gpu.device, size) {
                 Ok(own) => {
                     let sorts = sorted::sorts(&gpu.device);

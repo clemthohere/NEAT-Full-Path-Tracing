@@ -34,6 +34,17 @@ pub(crate) enum Size {
     Usual,
     /// 3440 x 1440 (`-DBIG`): DLAA at 1440p, DLSS Quality at 4K.
     Large,
+    /// 3840 x 2160 (`-DUHD`): native 4K / DLAA on 16 GB+ cards (Tequila v2.0.0 `942eeefb`).
+    Uhd,
+}
+
+/// Dedicated VRAM floor for native 4K (`Size::Uhd`): a 16 GB card reports slightly under 16 GiB.
+const UHD_MEMORY: u64 = 15 << 30;
+const TOO_LARGE: &str = "the picture is too large: lower the upscaler mode";
+const NEEDS_16GB: &str = "native 4K path tracing needs 16 GB of video memory: lower the upscaler mode";
+
+pub(super) fn supports_uhd() -> bool {
+    super::card::get().is_some_and(|c| c.memory >= UHD_MEMORY)
 }
 
 impl Size {
@@ -41,20 +52,34 @@ impl Size {
         match self {
             Size::Usual => 1 << 21,
             Size::Large => 19 << 18,
+            Size::Uhd => 3840 * 2160,
         }
     }
 
-    /// The least that has room for a picture of this size.
-    pub(crate) fn for_picture([w, h]: [u32; 2]) -> Option<Size> {
+    /// The least that has room for a picture of this size on a card with `memory` bytes of dedicated VRAM.
+    pub(crate) fn for_picture_on([w, h]: [u32; 2], memory: u64) -> Result<Size, &'static str> {
         let pixels = u64::from(w) * u64::from(h);
-        [Size::Usual, Size::Large].into_iter().find(|s| pixels <= s.pixels())
+        if pixels <= Size::Usual.pixels() {
+            Ok(Size::Usual)
+        } else if pixels <= Size::Large.pixels() {
+            Ok(Size::Large)
+        } else if pixels <= Size::Uhd.pixels() {
+            if memory >= UHD_MEMORY { Ok(Size::Uhd) } else { Err(NEEDS_16GB) }
+        } else {
+            Err(TOO_LARGE)
+        }
+    }
+
+    /// The least that has room for a picture of this size on this card.
+    pub(crate) fn for_picture(picture: [u32; 2]) -> Option<Size> {
+        Self::for_picture_on(picture, super::card::get().map_or(0, |c| c.memory)).ok()
     }
 
     /// The finer grid of the haze's light: columns, rows and slices (`MIST_X` and so on of `shaders/paths/shared.hlsli`).
     pub(crate) const fn mist(self) -> [u32; 3] {
         match self {
             Size::Usual => [160, 90, 64],
-            Size::Large => [240, 108, 64],
+            Size::Large | Size::Uhd => [240, 108, 64],
         }
     }
 
@@ -211,10 +236,23 @@ static WANTED: AtomicU32 = AtomicU32::new(0);
 static PICTURE: AtomicU64 = AtomicU64::new(0);
 static ENLARGED: AtomicBool = AtomicBool::new(true);
 static WORLD: Mutex<Option<Arc<World>>> = Mutex::new(None);
-/// Buffers nobody asks for any more, and since which frame: the card may still be at work with them.
-static LEAVING: Mutex<Vec<(u64, Arc<World>)>> = Mutex::new(Vec::new());
+/// Buffers nobody asks for any more, and since which frame nobody holds them: the card may still be at work with them (`55311952`).
+static LEAVING: Mutex<Vec<(Option<u64>, Arc<World>)>> = Mutex::new(Vec::new());
 /// No frame is under way this long.
 const GONE: u64 = 16;
+
+/// Retires old buffers only once every recorder and Ray Reconstruction pass has dropped its `Arc<T>`, then waits [`GONE`] frames for the GPU.
+fn retire_leaving<T>(leaving: &mut Vec<(Option<u64>, Arc<T>)>, now: u64) -> bool {
+    leaving.retain_mut(|(since, held)| {
+        if Arc::strong_count(held) > 1 {
+            *since = None;
+            return true;
+        }
+        let start = *since.get_or_insert(now);
+        now < start + GONE
+    });
+    !leaving.is_empty()
+}
 /// Why it cannot be on this card.
 static REFUSED: OnceLock<&'static str> = OnceLock::new();
 /// There was no memory for a buffer of this size, with the setting as it was then: tried again once either is another.
@@ -231,6 +269,40 @@ const PROBES: u32 = 1;
 const REFLECTIONS: u32 = 2;
 const FILTER: u32 = 4;
 const GATHERS: u32 = 16;
+
+/// All 18 VIPT 0.4.2 / Cobalt 1.0.5 graphical fix bits (`FIX_*` of `shaders/paths/shared.hlsli`, Tequila v2.0.0 `6fe7e00c`).
+const FIXES: u32 = 0x3_ffff;
+
+/// `LARP_VIPT_QUALITY=0` turns all 18 fixes off; `=0x...` or decimal keeps only the bits given; unset or `1` enables all.
+fn fixes_for(raw: Option<&str>) -> u32 {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else { return FIXES };
+    if s == "0" {
+        return 0;
+    }
+    if s == "1" {
+        return FIXES;
+    }
+    let parsed = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .map_or_else(|| s.parse::<u32>(), |hex| u32::from_str_radix(hex, 16));
+    parsed.map_or(FIXES, |mask| mask & FIXES)
+}
+
+fn fixes() -> u32 {
+    static GIVEN: OnceLock<u32> = OnceLock::new();
+    *GIVEN.get_or_init(|| fixes_for(std::env::var("LARP_VIPT_QUALITY").ok().as_deref()))
+}
+
+/// Minimal barrier schedule (`4f18400f`): `LARP_VIPT_FAST_BARRIERS=0` restores per-step barriers for comparison.
+fn fast_barriers_for(raw: Option<&str>) -> bool {
+    raw.map_or(true, |v| v.trim() != "0")
+}
+
+pub(super) fn fast_barriers() -> bool {
+    static GIVEN: OnceLock<bool> = OnceLock::new();
+    *GIVEN.get_or_init(|| fast_barriers_for(std::env::var("LARP_VIPT_FAST_BARRIERS").ok().as_deref()))
+}
 
 /// All of it, or what `LARP_PATH_CUT` says, to compare.
 fn leaves_out() -> u32 {
@@ -623,8 +695,8 @@ fn unready() -> Option<&'static str> {
         Some("needs DLSS")
     } else if super::dlss::rr_broken() {
         Some("needs Ray Reconstruction, which is not running")
-    } else if picture().is_some_and(|p| Size::for_picture(p).is_none()) {
-        Some("the picture is too large: lower the upscaler mode")
+    } else if let Some(Err(why)) = picture().map(|p| Size::for_picture_on(p, super::card::get().map_or(0, |c| c.memory))) {
+        Some(why)
     } else if !there().is_some_and(|(world, _)| super::rrdecode::paths_ready(world.size)) {
         Some(BEING_MADE)
     } else {
@@ -636,11 +708,7 @@ fn unready() -> Option<&'static str> {
 pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     let now = super::frames::now();
     told::frame(now);
-    let leaving = {
-        let mut leaving = LEAVING.lock().unwrap_or_else(PoisonError::into_inner);
-        leaving.retain(|(since, _)| now < since + GONE);
-        !leaving.is_empty()
-    };
+    let leaving = retire_leaving(&mut LEAVING.lock().unwrap_or_else(PoisonError::into_inner), now);
     let wanted = crate::settings::wanted(Target::PathTracing).map_or(0, |v| v as u32).min(PROFILES.len() as u32);
     if WANTED.swap(wanted, Relaxed) != wanted {
         tracing::info!(wanted, "path tracing: the player's choice");
@@ -656,7 +724,9 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     }
     if let Some(old) = world.take() {
         rests();
-        LEAVING.lock().unwrap_or_else(PoisonError::into_inner).push((now, old));
+        // Start counting GONE frames only after every recorder and RR pass drops its Arc (`55311952`).
+        let since = (Arc::strong_count(&old) == 1).then_some(now);
+        LEAVING.lock().unwrap_or_else(PoisonError::into_inner).push((since, old));
         return;
     }
     // (The memory of the one before is free again in a few frames: both together need twice as much for nothing.)
@@ -1014,7 +1084,9 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
     let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
-    [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
+    // Bits 0..7 carry `cut`; bits 8..25 carry disabled FIX_* bits (0 = all 18 enabled, matching `FIX(bit)` in `trace.hlsl`).
+    let left_out = (cut & 0xff) | ((FIXES & !fixes()) << 8);
+    [p.bounces, samples, p.picks, p.cells * 1024, left_out, u32::from(near) | night << 1, p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.
@@ -1036,7 +1108,7 @@ mod tests {
     #[test]
     fn the_areas_are_where_the_programs_have_them() {
         // The header's own sums, one after the other (`shaders/paths/shared.hlsli`).
-        for size in [Size::Usual, Size::Large] {
+        for size in [Size::Usual, Size::Large, Size::Uhd] {
             let n = size.pixels();
             let light = 65536 + n * 16;
             let glow = light + n * 8;
@@ -1080,6 +1152,7 @@ mod tests {
         let numbers: Vec<u32> = mine.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).take(5).collect();
         let ([a, b, c], [d, e, f]) = (Size::Large.mist(), Size::Usual.mist());
         assert_eq!((numbers, c), (vec![a, b, d, e, f], f));
+        assert_eq!(Size::Uhd.mist(), Size::Large.mist());
     }
 
     #[test]
@@ -1101,6 +1174,8 @@ mod tests {
         }
         // Eight bytes for each tile of 8 x 8, and some rows more, as the light's own buffer has them.
         assert!(4096 + Size::Large.pixels() / 8 + 8192 <= u64::from(TOLD_BYTES));
+        // Native 4K (480 x 270 tiles = 129,600 tiles) fits in TOLD_BYTES once lampsTold guards id.y < high.
+        assert!(4096 + (3840 / 8) * (2160 / 8) * 8 <= u64::from(TOLD_BYTES));
     }
 
     #[test]
@@ -1117,6 +1192,51 @@ mod tests {
         assert_eq!(Size::for_picture([2560, 1440]), Some(Size::Large));
         assert_eq!(Size::for_picture([3440, 1440]), Some(Size::Large));
         assert_eq!(Size::for_picture([3840, 2160]), None);
+    }
+
+    #[test]
+    fn native_4k_has_its_own_memory_limit() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(Size::for_picture_on([3440, 1440], 12 * GB), Ok(Size::Large));
+        assert_eq!(Size::for_picture_on([3840, 2160], 12 * GB), Err(NEEDS_16GB));
+        assert_eq!(Size::for_picture_on([3840, 2160], 15 * GB), Ok(Size::Uhd));
+        assert_eq!(Size::for_picture_on([3840, 2160], 16 * GB), Ok(Size::Uhd));
+        assert_eq!(Size::for_picture_on([3840, 2160], 24 * GB), Ok(Size::Uhd));
+        assert_eq!(Size::for_picture_on([5120, 2160], 24 * GB), Err(TOO_LARGE));
+        assert_eq!(passes::groups([3840, 2160], 8), [480, 270]);
+        assert!(Size::Uhd.pixels() <= 1 << 23, "pixel indices fit in 23 bits");
+    }
+
+    #[test]
+    fn quality_fixes_and_fast_barriers_respect_rollback() {
+        assert_eq!(fixes_for(None), FIXES);
+        assert_eq!(fixes_for(Some("")), FIXES);
+        assert_eq!(fixes_for(Some("1")), FIXES);
+        assert_eq!(fixes_for(Some("0")), 0);
+        assert_eq!(fixes_for(Some("0x3")), 3);
+        assert_eq!(fixes_for(Some("0X3ffff")), FIXES);
+        assert_eq!(fixes_for(Some("0xfffff")), FIXES);
+        assert_eq!(fixes_for(Some("7")), 7);
+        assert!(fast_barriers_for(None));
+        assert!(fast_barriers_for(Some("1")));
+        assert!(!fast_barriers_for(Some("0")));
+        assert!(!fast_barriers_for(Some(" 0 ")));
+    }
+
+    #[test]
+    fn retired_worlds_wait_until_the_last_holder_drops() {
+        let holder = Arc::new(42u32);
+        let mut leaving = vec![(None, Arc::clone(&holder))];
+        // While another thread or RR pass still holds a clone, the GONE timer must not start.
+        assert!(retire_leaving(&mut leaving, 100));
+        assert!(retire_leaving(&mut leaving, 100 + GONE * 2));
+        assert_eq!(leaving[0].0, None);
+        drop(holder);
+        // Once only `leaving` holds the Arc, the timer starts at `now` and stays alive for GONE frames.
+        assert!(retire_leaving(&mut leaving, 200));
+        assert_eq!(leaving[0].0, Some(200));
+        assert!(retire_leaving(&mut leaving, 200 + GONE - 1));
+        assert!(!retire_leaving(&mut leaving, 200 + GONE));
     }
 
     #[test]
@@ -1153,7 +1273,7 @@ mod tests {
         let text = include_str!("../../shaders/paths/truth.hlsl");
         assert!(text.contains(&format!("#define SUMS {SUMS}u")) && text.contains(&format!("#define SUM_SIZE {SUM_SIZE}u")));
         // (It counts bytes in 32 bits.)
-        assert!(SUMS + Size::Large.pixels() * SUM_SIZE < 1 << 32);
+        assert!(SUMS + Size::Uhd.pixels() * SUM_SIZE < 1 << 32);
         // Only how many, how long and how far its ways are differs from the frame's own words.
         let usual = set(&PROFILES[3], 0, true, true);
         let words = reference_words(usual);

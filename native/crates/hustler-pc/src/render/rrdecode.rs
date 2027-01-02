@@ -253,6 +253,16 @@ fn calm_now() -> u32 {
     if wanted { CALM.load(Relaxed) } else { 0 }
 }
 
+/// Keep characters' decoded G-buffer guides intact instead of overwriting them with second-layer film/velvet (`LARP_VIPT_CHARACTER_GUIDES=0` rollback, Tequila v2.0.0 `c74cb348`).
+fn character_guides_for(raw: Option<&str>) -> bool {
+    raw.map_or(true, |v| v.trim() != "0")
+}
+
+fn character_guides() -> bool {
+    static WANTED: OnceLock<bool> = OnceLock::new();
+    *WANTED.get_or_init(|| character_guides_for(std::env::var("LARP_VIPT_CHARACTER_GUIDES").ok().as_deref()))
+}
+
 /// How quickly Ray Reconstruction is to follow the picture where the light is not path traced ([`Outputs::quick`]), from -1 to 1, in bits. No number: it is
 /// not told.
 const NOT_SAID: u32 = u32::MAX;
@@ -348,13 +358,13 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// The pass as it is while the light is path traced ([`super::paths`]), for both sizes of its buffer: that
 /// says how far away each pixel's own mirrored rays ended, what mirrors there and how the relief lies.
-static OF_PATHS: [OnceLock<Option<Pass>>; 2] = [OnceLock::new(), OnceLock::new()];
+static OF_PATHS: [OnceLock<Option<Pass>>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
 /// Their entry points: what is compiled is kept by them.
-const PATHS_ENTRIES: [&str; 2] = ["larp_rr_decode_paths", "larp_rr_decode_paths_large"];
+const PATHS_ENTRIES: [&str; 3] = ["larp_rr_decode_paths", "larp_rr_decode_paths_large", "larp_rr_decode_paths_uhd"];
 
 /// Starts making the pass for path traced light.
 pub(crate) fn prepare_paths(size: Size) {
-    static BEGUN: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static BEGUN: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
     let n = size as usize;
     if BEGUN[n].swap(true, Relaxed) {
         return;
@@ -367,9 +377,10 @@ pub(crate) fn prepare_paths(size: Size) {
     }
 }
 
-/// The passes for the step before play, that for path traced light in both sizes.
+/// The passes for the step before play, that for path traced light in the sizes this card can run.
 pub(super) fn ahead() -> Vec<Ours> {
-    let of_paths = [Size::Usual, Size::Large].map(|size| (paths_source(size), PATHS_ENTRIES[size as usize], true));
+    let sizes: &[_] = if super::paths::supports_uhd() { &[Size::Usual, Size::Large, Size::Uhd] } else { &[Size::Usual, Size::Large] };
+    let of_paths = sizes.iter().map(|&size| (paths_source(size), PATHS_ENTRIES[size as usize], true));
     let all = [(SOURCE.to_owned(), ENTRY, false)].into_iter().chain(of_paths);
     all.filter_map(|(source, entry, paths)| {
         let root = root_bytes(paths).inspect_err(|why| tracing::warn!(why, "DLSS Ray Reconstruction: the guide decode pass is not made before play")).ok()?;
@@ -919,7 +930,7 @@ pub(crate) fn record(
     say_what_it_has(Has { flags, layers, planes, near_mirrors: f32::from_bits(words[43]), hit: extra.hit.map(|h| (h.format, hit_size)), light: extra.light.map(|l| l.format) });
     if let Some((guides, ..)) = &paths {
         let part = |v: f32| (v * 255.0).round() as u32 & 255;
-        words[7] = part(guides.relief) << 8 | part(guides.quick) << 16 | u32::from(super::paths::sparks_below()) << 24;
+        words[7] = part(guides.relief) << 8 | part(guides.quick) << 16 | u32::from(super::paths::sparks_below()) << 24 | u32::from(character_guides()) << 25;
     }
     let srv = |i: usize, format: u32| {
         let (dimension, whole) = if i == HAZE {
@@ -1318,10 +1329,18 @@ mod tests {
     }
 
     #[test]
+    fn character_guides_flag_respects_rollback() {
+        assert!(character_guides_for(None));
+        assert!(character_guides_for(Some("1")));
+        assert!(!character_guides_for(Some("0")));
+        assert!(!character_guides_for(Some(" 0 ")));
+    }
+
+    #[test]
     fn the_decode_shader_compiles_when_the_platform_compiler_is_there() {
         #[cfg(windows)]
         {
-            let of_paths = [Size::Usual, Size::Large].map(|s| (paths_source(s), PATHS_ENTRIES[s as usize]));
+            let of_paths = [Size::Usual, Size::Large, Size::Uhd].map(|s| (paths_source(s), PATHS_ENTRIES[s as usize]));
             for (source, entry) in [(SOURCE, ENTRY), (SOURCE, BLOCKS_ENTRY)].into_iter().chain(of_paths.iter().map(|(s, e)| (&**s, *e))) {
                 if let Err(why) = hlsl::compile(source, entry, TARGET) {
                     assert!(why.contains("d3dcompiler_47"), "{entry} failed for another reason: {why}");

@@ -45,10 +45,11 @@ void view(out float4 c8, out float4 c24, out float3 c40, out float4 c68)
 // Linear depth of output pixel "pix", as the title computes it.
 float linearDepth(uint2 pix, float4 c8, float4 c68)
 {
-    if (depthTex.Load(int3(pix, 0)).x == 0.0) return 0.0;
+    float own = depthTex.Load(int3(pix, 0)).x;
+    if (own == 0.0) return 0.0;
     float2 uv = saturate((float2(pix) + 0.5) * asfloat(cbMain_d[1].zw));
     uint2 full = uint2(c68.xy * uv);
-    float d = (cbMain_d[20].y & 1u) ? abs(altDepthTex.Load(int3(full, 0)).x) : depthTex.Load(int3(full, 0)).x;
+    float d = (cbMain_d[20].y & 1u) ? abs(altDepthTex.Load(int3(full, 0)).x) : all(full == pix) ? own : depthTex.Load(int3(full, 0)).x;
     return c8.x / ((c8.y + 1.0) - d);
 }
 
@@ -111,23 +112,28 @@ void noteCover()
 }
 
 // Every pixel of the picture, with what the fourth channel holds.
+// (Read-before-write micro-opts from Tequila v2.0.0 f6b5aa27.)
 [numthreads(8, 8, 1)]
 void gbufferFull(uint3 id : SV_DispatchThreadID)
 {
     if (all(id.xy == 0u)) noteCover();
     uint2 f = world.Load2(16);
     if (any(id.xy >= f.xy) || f.x * f.y > PIXELS) return;
-    float4 c8, c24, c68; float3 c40;
-    view(c8, c24, c40, c68);
+    float4 c8 = asfloat(camBuf.Load4(srvBias(0) + 8)), c68 = asfloat(camBuf.Load4(srvBias(0) + 68));
     float z = linearDepth(id.xy, c8, c68);
     float4 t = normalTex.Load(int3(id.xy, 0));
     uint at = OFF_FG + (id.y * f.x + id.x) * 16u;
-    world.Store3(at, uint3(asuint(z), z > 0.0 ? packNormal(decodeOct24(t.xyz)) : 0u, uint(saturate(t.w) * 255.0 + 0.5)));
-    // How open the place is: "wideCone" kept it before it changed it.
+    uint w2 = uint(saturate(t.w) * 255.0 + 0.5);
+    uint n = z > 0.0 ? packNormal(decodeOct24(t.xyz)) : 0u;
+    // How open the place is: "wideCone" kept it before it changed it (read before writing OFF_FG).
     if ((world.Load(OFF_PATH + 392u) & 4u) == 0u)
     {
         uint3 c = uint3(saturate(bentTex.Load(int3(id.xy, 0)).xyz) * 255.0 + 0.5);
-        world.Store(at + 12u, c.x | c.y << 8 | c.z << 16);
+        world.Store4(at, uint4(asuint(z), n, w2, c.x | c.y << 8 | c.z << 16));
+    }
+    else
+    {
+        world.Store3(at, uint3(asuint(z), n, w2));
     }
 }
 

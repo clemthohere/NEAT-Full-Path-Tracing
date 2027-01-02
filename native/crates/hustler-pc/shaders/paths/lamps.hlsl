@@ -47,16 +47,21 @@ void lampsMask(uint3 id : SV_DispatchThreadID)
     uint n = min(FRAME(1772), 64u);
     uint cells = 6u * n * n * n;
     uint used[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-    for (uint c = id.x; c < cells; c += 4096u)
+    // (Few threads run here, and each only waits for memory: ask for four cells at once, Tequila v2.0.0 f6b5aa27.)
+    for (uint c = id.x; c < cells; c += 4u * 4096u)
     {
-        uint first = asuint(gridBuf[c * 8u].x);
-        used[0] |= first & 0xffffff00u;
-        uint more = first & 127u;
-        while (more)
+        uint4 first;
+        uint i;
+        [unroll] for (i = 0u; i < 4u; i++) first[i] = c + i * 4096u < cells ? asuint(gridBuf[(c + i * 4096u) * 8u].x) : 0u;
+        [unroll] for (i = 0u; i < 4u; i++)
         {
-            uint j = firstbitlow(more);
-            more &= more - 1u;
-            used[j + 1u] |= asuint(gridBuf[c * 8u + j + 1u].x);
+            used[0] |= first[i] & 0xffffff00u;
+            if (first[i] & 127u)
+                [unroll] for (uint j = 0u; j < 7u; j++)
+                {
+                    uint more = asuint(gridBuf[(c + i * 4096u) * 8u + j + 1u].x);
+                    used[j + 1u] |= (first[i] >> j) & 1u ? more : 0u;
+                }
         }
     }
     [unroll] for (uint k = 0; k < 8; k++)

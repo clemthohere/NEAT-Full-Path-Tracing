@@ -1155,7 +1155,7 @@ float3 inside(Lamp o, Pixel s, float3 r, float3 l, out float3 soft)
     soft = 1.0;
     if (w.x == 0u) return 1.0;
     uint type = o.type, slot = min(w.x, NOTHING);
-    if (!(type == 0u || type == 2u ? isRound(slot, IS_LAMP) : isFlat(slot, IS_LAMP))) return 1.0;
+    if (NO_VIEW(slot) || !(type == 0u || type == 2u ? isRound(slot, IS_LAMP) : isFlat(slot, IS_LAMP))) return 1.0;
     float3 axis = o.axis, side = o.side, across = cross(axis, side);
     float size = max(o.size, 1e-3), sizes = float((w.y >> 8) & 15u), more = float((o.more >> 16) & 255u) / 255.0;
     float3 v = o.at - s.p, off = dot(v, r) * r - v, t, u;
@@ -1204,7 +1204,7 @@ groupshared uint gsList[256], gsListed, gsZlo, gsZhi;
 // chosen by it.
 float weigh(Lamp i, Pixel s, Mirrors v)
 {
-    if (i.clip & notFor(s.person)) return 0.0;
+    if ((i.clip & notFor(s.person)) || lampBarred(i)) return 0.0;
     [branch] if (v.free)
     {
         // Each layer by its own normal: a ripple faces lamps that what is under it turns away from.
@@ -1433,6 +1433,15 @@ float3 hairColour(float3 p)
     return n > 0.0 ? clamp(sum / n, 0.01, 0.6) : float3(0.08, 0.055, 0.04);
 }
 float3 dyeOf(uint word) { float3 root = float3(word & 255u, (word >> 8) & 255u, (word >> 16) & 255u) / 255.0; return hairDye(root * root); }
+// Whether this pixel is indoors by the title's stencil (bit 8 of texture 58, noted in OFF_COVER, FIX_INDOOR).
+bool stencilled(uint2 id)
+{
+    uint4 its = facts.Load4(OFF_COVER);
+    uint marks = viewOf(its.w);
+    if (gTick - its.x > 2u || NO_VIEW(marks) || !flatBy(marks, kindOf(marks), IS_ROW)) return false;
+    Texture2D<uint2> marked = ResourceDescriptorHeap[marks];
+    return (marked.Load(int3(id, 0)).y & 8u) != 0u;
+}
 // (How far before the surface its rays start is known: "starts" asked.)
 Place place(uint2 id, uint index, uint4 g, float z)
 {
