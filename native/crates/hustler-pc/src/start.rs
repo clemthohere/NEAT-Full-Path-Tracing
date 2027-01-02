@@ -210,6 +210,8 @@ fn set_up() -> Result<Option<usize>, String> {
         trophies::install(base, &at.data);
         // (Only with `LARP_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);
+        // (Before the engine opens its files.)
+        mods::overlays::start(&at.game);
         system::install(title::BUILD, base, game)?;
         mods::truekeys_mod::start(&image, &at.game, &at.program);
         hustler_input::install(base, host)?;

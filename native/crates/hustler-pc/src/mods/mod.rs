@@ -20,6 +20,8 @@ mod folder;
 mod homestead;
 mod host_name;
 pub(crate) mod late_plugins;
+pub(crate) mod lcp1;
+pub(crate) mod overlays;
 mod title_size;
 pub(crate) mod title_watch;
 pub(crate) mod truekeys;
@@ -203,6 +205,15 @@ fn expose_import_directory(base: usize, rva: u32, size: u32) -> Result<(), Strin
     }
 }
 
+#[cfg(windows)]
+fn prepare_gameinput_once() {
+    static GAMEINPUT: std::sync::Once = std::sync::Once::new();
+    GAMEINPUT.call_once(prepare_gameinput);
+}
+
+#[cfg(not(windows))]
+fn prepare_gameinput_once() {}
+
 /// A mod can chain GameInputCreate in its DLL initializer, before system::install.
 /// Resolve and bind it once, without touching the IAT when no library is loaded.
 #[cfg(windows)]
@@ -253,8 +264,7 @@ fn load_library_ex(path: &Path, compat: bool) -> Result<(), u32> {
 #[cfg(windows)]
 fn load_library_handle(path: &Path, compat: bool) -> Result<*mut std::ffi::c_void, u32> {
     use std::os::windows::ffi::OsStrExt;
-    static GAMEINPUT: std::sync::Once = std::sync::Once::new();
-    GAMEINPUT.call_once(prepare_gameinput);
+    prepare_gameinput_once();
     const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
     const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
     const LOAD_LIBRARY_SEARCH_USER_DIRS: u32 = 0x0000_0400;
@@ -942,6 +952,8 @@ pub(crate) fn load_mods(original_size_of_image: u32, original_entry_rva: u32) ->
     let dirs = dirs_of(env_dir("LARP_MODS_DIR"), program.as_deref());
     if let Some(dir) = dirs.iter().find(|dir| folder::is_all_off(dir)) {
         report(ModEvent::Off(dir.join(folder::OFF_MARKER)));
+        // (VISE and its own plugins are there all the same.)
+        title_size::hold(process_base(), original_size_of_image, title_size::wanted());
         return Default::default();
     }
 
@@ -963,7 +975,6 @@ pub(crate) fn load_mods(original_size_of_image: u32, original_entry_rva: u32) ->
     let compat = compat_enabled();
     let compat_path = compat && compat_path_enabled() && host_name::configured().is_none();
     let base = process_base();
-    let title_size = (base != 0).then(|| mapped_image_size(base)).flatten().map_or(0, |size| size as u32);
     let title_watch = compat && title_watch::enabled();
 
     let pair_dir = env_dir("TEQUILA_FMP_PAIR").filter(|p| {
@@ -980,9 +991,13 @@ pub(crate) fn load_mods(original_size_of_image: u32, original_entry_rva: u32) ->
         .map_or_else(Vec::new, |dir| start_fmp(dir, compat, base, original_size_of_image, original_entry_rva));
     let early_pair = pair_dir.as_ref().map(|_| initial.len());
 
+    // After the pair: a Native-aware host checks the mapped size first.
     if title_size::hold(base, original_size_of_image, title_size::wanted()) {
-        // OptionalHeader.SizeOfImage now stays at original_size_of_image (0x0B06D000).
+        // The mapped import directory lies above the title's size. Mods find the original's inside it.
+        prepare_gameinput_once();
     }
+    // The size the header says now, before the compatibility header changes it for a while.
+    let mapped_size = (base != 0).then(|| mapped_image_size(base)).flatten().map_or(0, |size| size as u32);
 
     let _name = host_name::apply();
     let mut homestead = homestead::layout(program.as_deref(), &dirs).filter(|_| compat);
@@ -1048,7 +1063,7 @@ pub(crate) fn load_mods(original_size_of_image: u32, original_entry_rva: u32) ->
         });
         if let Some(watch) = watch {
             // SAFETY: title mapping and loaded mod lifetime.
-            unsafe { watch.after(path, result.is_ok(), base, title_size) };
+            unsafe { watch.after(path, result.is_ok(), base, mapped_size) };
         }
         if homestead::is(path)
             && let Some(start) = start.take()

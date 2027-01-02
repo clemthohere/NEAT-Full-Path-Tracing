@@ -1,9 +1,14 @@
 //! Installs mods from files, folders and .zip archives into the mods folder, and takes a mod's own files away with it.
+//! Supports `.dll`/`.asi` mods, `LCP1` `.patch` virtual overlays, raw `RPF9` archive members (`hash_<16hex>` converted to
+//! `LCP1` virtual overlays without touching game files), `.lua`/`.luau` scripts with companion sound folders, and VISE
+//! `packages/<id>/` layouts.
 //!
 //! Everything is checked before anything is written. Files are only read and copied: nothing of a mod is loaded or run.
 //!
-//! From Tequila 0.7.2 (`launcher/src-tauri/src/mods/install.rs`, recompdev and contributors), whose limits, rules for paths, skipped installers and
-//! undoing are adapted from larp-more-better v0.8.1. Both GPL-3.0-or-later.
+//! Ported from Tequila 0.7.2 & v1.1.0 (`recompdev/tequila` `156812b6`, `launcher/src-tauri/src/mods/{install.rs,library/extras.rs}`,
+//! recompdev, albiiced, and contributors), whose limits, rules for paths, skipped installers and undoing are adapted from
+//! larp-more-better v0.8.1. Both GPL-3.0-or-later.
+
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -16,8 +21,8 @@ use tempfile::TempDir;
 use zip::ZipArchive;
 
 use super::{
-    folder::{self, DISABLED, ORDER, REMOVED, is_plain, kind, name_of, same, set_aside},
-    pe,
+    folder::{self, COMPAT, DISABLED, ORDER, REMOVED, game_folder_of, is_plain, kind, name_of, same, set_aside},
+    overlays, pe,
 };
 
 #[derive(Clone, Copy)]
@@ -26,12 +31,26 @@ struct Limits {
     bytes: u64,
 }
 
-const LIMITS: Limits = Limits { files: 4000, bytes: 2 << 30 };
+const LIMITS: Limits = Limits { files: 20_000, bytes: 16 * 1024 * 1024 * 1024 };
 
 const SETTINGS: &[&str] = &["ini", "json", "toml", "cfg", "txt"];
 const PROGRAMS: &[&str] = &["exe", "bat", "cmd", "com", "scr", "msi", "ps1", "vbs", "js", "reg", "lnk"];
-const DOCUMENTS: &[&str] = &["md", "pdf", "url", "html", "htm", "rtf"];
-const DOCUMENT_NAMES: &[&str] = &["readme", "read me", "license", "licence", "changelog", "credits"];
+const DOCUMENTS: &[&str] = &["md", "markdown", "mdx", "rst", "pdf", "url", "html", "htm", "rtf"];
+const DOCUMENT_NAMES: &[&str] = &[
+    "readme",
+    "read me",
+    "read_me",
+    "read-me",
+    "license",
+    "licence",
+    "changelog",
+    "change log",
+    "change-log",
+    "change_log",
+    "credits",
+];
+/// Lists of checksums that releases ship to verify a download.
+const CHECKSUM_LISTS: &[&str] = &["sha1sums", "sha256sums", "sha512sums", "md5sums", "checksums"];
 
 /// What an install did, or with `conflicts` what it would replace.
 #[derive(Debug, Default)]
@@ -42,51 +61,103 @@ pub struct Outcome {
     pub notes: Vec<String>,
 }
 
-/// A file to copy; `rel` is its place in the mods folder, with `/` between folders.
+/// A file to copy; `rel` is its place in the destination folder, with `/` between folders.
 #[derive(Clone, Debug)]
-struct Item {
-    from: PathBuf,
-    rel: String,
+pub(super) struct Item {
+    pub(super) from: PathBuf,
+    pub(super) rel: String,
 }
 
 #[derive(Default)]
 struct Plan {
+    /// `.dll`/`.asi` mods at the root of `mods_dir`.
     mods: Vec<Item>,
+    /// Companion files relative to `mods_dir`.
     files: Vec<Item>,
+    /// Verified `LCP1` patch files relative to `mods_dir` (`compat/<id>/patches/<name>.patch`).
+    overlay_files: Vec<Item>,
+    /// VISE scripts / packages relative to `native_dir` (`scripts/...`, `packages/<id>/...`).
+    native_files: Vec<Item>,
     notes: Vec<String>,
 }
 
 pub fn install(dir: &Path, sources: &[PathBuf], overwrite: bool) -> Result<Outcome> {
-    install_within(dir, sources, overwrite, LIMITS)
+    install_within_for(dir, sources, overwrite, LIMITS, None)
 }
 
+pub fn install_for(dir: &Path, sources: &[PathBuf], overwrite: bool, game_dir: Option<&Path>) -> Result<Outcome> {
+    install_within_for(dir, sources, overwrite, LIMITS, game_dir)
+}
+
+#[cfg(test)]
 fn install_within(dir: &Path, sources: &[PathBuf], overwrite: bool, limits: Limits) -> Result<Outcome> {
+    install_within_for(dir, sources, overwrite, limits, None)
+}
+
+fn check_writable(dir: &Path) -> Result<()> {
+    for folder in [dir.to_owned(), dir.join(DISABLED), dir.join(REMOVED), dir.join(COMPAT)] {
+        let real = folder.ancestors().find_map(|part| fs::canonicalize(part).ok());
+        let inside = game_folder_of(&folder).or_else(|| real.as_deref().and_then(game_folder_of));
+        ensure!(inside.is_none(), "The mods folder is inside the game folder, where NEAT never writes");
+    }
+    Ok(())
+}
+
+fn install_within_for(
+    dir: &Path,
+    sources: &[PathBuf],
+    overwrite: bool,
+    limits: Limits,
+    game_dir: Option<&Path>,
+) -> Result<Outcome> {
+    check_writable(dir)?;
     ensure!(!sources.is_empty(), "Nothing was selected");
-    // (What was unpacked stays until it is copied.)
+    // (What was unpacked or converted stays until it is copied.)
     let mut unpacked = Vec::new();
-    let plan = plan(dir, sources, limits, &mut unpacked)?;
+    let plan = plan(dir, sources, limits, game_dir, &mut unpacked)?;
 
     let mut outcome = Outcome { notes: plan.notes, ..Outcome::default() };
     let there = folder::list(dir)?;
-    outcome.conflicts.extend(plan.mods.iter().filter_map(|item| there.iter().find(|old| same(&old.name, &item.rel))).map(|old| old.name.clone()));
+    outcome.conflicts.extend(
+        plan.mods
+            .iter()
+            .filter_map(|item| there.iter().find(|old| same(&old.name, &item.rel)))
+            .map(|old| old.name.clone()),
+    );
     // (A mod's settings stay as the player has them. Settings chosen by themselves are meant to replace the old ones.)
-    let keeps_settings = !plan.mods.is_empty();
-    let mut copies = Vec::new();
-    for item in plan.files {
-        let target = target(dir, &item.rel)?;
-        if target.symlink_metadata().is_err() {
-            copies.push((item, target, false));
-        } else if !target.is_file() {
-            bail!("{} is a folder in the mods folder already", item.rel);
-        } else if same_content(&item.from, &target)? {
-            continue;
-        } else if keeps_settings && ends(&item.rel, SETTINGS) {
-            outcome.notes.push(format!("Kept your existing {}.", item.rel));
-        } else {
-            outcome.conflicts.push(item.rel.clone());
-            copies.push((item, target, true));
+    let keeps_settings = !plan.mods.is_empty() || !plan.overlay_files.is_empty() || !plan.native_files.is_empty();
+    let mut copies: Vec<(Item, PathBuf, bool)> = Vec::new();
+    let mut plan_copies = |base: &Path, items: Vec<Item>, keep_settings: bool| -> Result<()> {
+        for item in items {
+            let dest = target(base, &item.rel)?;
+            if dest.symlink_metadata().is_err() {
+                copies.push((item, dest, false));
+            } else if !dest.is_file() {
+                bail!("{} is a folder in the mods folder already", item.rel);
+            } else if same_content(&item.from, &dest)? {
+                continue;
+            } else if keep_settings && has_extension(&item.rel, SETTINGS) {
+                outcome.notes.push(format!("Kept your existing {}.", item.rel));
+            } else {
+                if !outcome.conflicts.iter().any(|existing| same(existing, &item.rel)) {
+                    outcome.conflicts.push(item.rel.clone());
+                }
+                copies.push((item, dest, true));
+            }
         }
+        Ok(())
+    };
+    plan_copies(dir, plan.files, keeps_settings)?;
+    plan_copies(dir, plan.overlay_files.clone(), false)?;
+    let native_dir = dir.parent().unwrap_or(dir);
+    let mirror_root = native_dir
+        .parent()
+        .filter(|root| root.join("vise_core.dll").is_file() && game_folder_of(root).is_none());
+    plan_copies(native_dir, plan.native_files.clone(), keeps_settings)?;
+    if let Some(root) = mirror_root {
+        plan_copies(root, plan.native_files.clone(), keeps_settings)?;
     }
+
     if !outcome.conflicts.is_empty() && !overwrite {
         outcome.notes.clear();
         return Ok(outcome);
@@ -95,8 +166,8 @@ fn install_within(dir: &Path, sources: &[PathBuf], overwrite: bool, limits: Limi
 
     fs::create_dir_all(dir).context("Creating the mods folder")?;
     let mut undo = Undo::default();
-    for (item, target, replaces) in &copies {
-        copy(dir, item, target, *replaces, &mut undo).with_context(|| format!("Copying {}", item.rel))?;
+    for (item, dest, replaces) in &copies {
+        copy(dir, item, dest, *replaces, &mut undo).with_context(|| format!("Copying {}", item.rel))?;
     }
     for item in &plan.mods {
         if let Err(error) = folder::add(dir, &item.from) {
@@ -111,7 +182,21 @@ fn install_within(dir: &Path, sources: &[PathBuf], overwrite: bool, limits: Limi
     }
     undo.keep();
     if plan.mods.is_empty() {
-        outcome.installed = copies.into_iter().map(|(item, ..)| item.rel).collect();
+        let mut seen_out = HashSet::new();
+        for item in &plan.overlay_files {
+            if let Some(id) = item.rel.strip_prefix(&format!("{COMPAT}/")).and_then(|rest| rest.split('/').next())
+                && seen_out.insert(id.to_ascii_lowercase())
+            {
+                outcome.installed.push(format!("{id} (virtual overlay)"));
+            }
+        }
+        if outcome.installed.is_empty() {
+            outcome.installed = copies
+                .into_iter()
+                .map(|(item, ..)| item.rel)
+                .filter(|rel| seen_out.insert(rel.to_ascii_lowercase()))
+                .collect();
+        }
     }
     Ok(outcome)
 }
@@ -124,7 +209,11 @@ pub fn remove(dir: &Path, name: &str) -> Result<()> {
     }
     for entry in fs::read_dir(dir)?.flatten() {
         let (own, is) = (name_of(&entry.path()), entry.file_type()?);
-        let belongs = if is.is_dir() { same(&own, stem(name)) } else { is.is_file() && same(stem(&own), stem(name)) && ends(&own, SETTINGS) };
+        let belongs = if is.is_dir() {
+            same(&own, stem(name))
+        } else {
+            is.is_file() && same(stem(&own), stem(name)) && has_extension(&own, SETTINGS)
+        };
         if belongs && !is_ours(&own) {
             set_aside(dir, &entry.path()).with_context(|| format!("{name} was removed, but {own} could not be moved"))?;
         }
@@ -132,45 +221,75 @@ pub fn remove(dir: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn plan(dir: &Path, sources: &[PathBuf], limits: Limits, unpacked: &mut Vec<TempDir>) -> Result<Plan> {
+fn plan(
+    dir: &Path,
+    sources: &[PathBuf],
+    limits: Limits,
+    game_dir: Option<&Path>,
+    unpacked: &mut Vec<TempDir>,
+) -> Result<Plan> {
     let mut plan = Plan::default();
     let mut left = limits;
     let mut loose = Vec::new();
+    let mut loose_patches = Vec::new();
     let mut without_mods = Vec::new();
     for source in sources {
         let name = name_of(source);
         let is = source.symlink_metadata().with_context(|| format!("{name} could not be read"))?;
         ensure!(!is.file_type().is_symlink(), "{name} is a link; choose the file it leads to");
-        check_source(dir, source, &name)?;
+        let is_zip = is.is_file() && has_extension(&name, &["zip"]);
+        if !is_zip {
+            check_source(dir, source, &name)?;
+        }
         if is.is_dir() {
             let files = walk(source, &name, &mut left)?;
-            if files.iter().any(|item| kind(&item.from).is_some()) {
-                package(&name, files, &mut plan)?;
+            if is_package_content(&files) {
+                package(dir, &name, files, game_dir, unpacked, &mut plan)?;
             } else {
                 without_mods.push((name, files));
             }
-        } else if ends(&name, &["zip"]) {
+        } else if is_zip {
             let folder = unzip(source, &name, &mut left)?;
             let files = walk(folder.path(), &name, &mut limits.clone())?;
             unpacked.push(folder);
-            package(&name, files, &mut plan)?;
+            package(dir, &name, files, game_dir, unpacked, &mut plan)?;
+        } else if has_extension(&name, &["patch"]) {
+            spend(&mut left, is.len(), &name)?;
+            safe_path(&name).with_context(|| format!("{name} cannot be installed"))?;
+            overlays::validate_standalone_patch(source)?;
+            loose_patches.push(Item { from: source.clone(), rel: name });
         } else {
-            ensure!(!ends(&name, &["7z", "rar", "tar", "gz"]), "{name}: only .zip archives can be opened. Extract it first, then add the folder");
-            ensure!(kind(source).is_some() || ends(&name, SETTINGS), "{name} is not a mod. Choose a .dll, .asi or .zip file, or a folder");
+            ensure!(!has_extension(&name, &["7z", "rar", "tar", "gz"]), "{name}: only .zip archives can be opened. Extract it first, then add the folder");
+            ensure!(
+                kind(source).is_some() || has_extension(&name, SETTINGS) || overlays::is_script(&name),
+                "{name} is not a mod. Choose a .dll, .asi, .patch or .zip file, or a folder"
+            );
             spend(&mut left, is.len(), &name)?;
             safe_path(&name).with_context(|| format!("{name} cannot be installed"))?;
             loose.push(Item { from: source.clone(), rel: name });
         }
     }
 
+    // Standalone LCP1 patch files picked or dropped directly.
+    for item in loose_patches {
+        let mut patches = overlays::Patches::default();
+        patches.take(&item)?;
+        for (rel, from) in patches.destinations(&item.rel) {
+            plan.overlay_files.push(Item { from, rel });
+        }
+        if let Some(note) = patches.note(&[]) {
+            plan.notes.push(note);
+        }
+    }
+
     // Files and folders chosen together are one mod: VIrage.asi, VIrage.ini and the folder VIrage.
-    if loose.iter().any(|item| kind(&item.from).is_some()) {
+    if loose.iter().any(|item| kind(&item.from).is_some() || overlays::is_script(&item.rel)) {
         plan.notes.extend(loose.iter().filter(|item| kind(&item.from).is_some()).filter_map(|item| left_behind(item, &loose)));
         for (folder, files) in without_mods {
             safe_path(&folder).with_context(|| format!("{folder} cannot be installed"))?;
             loose.extend(files.into_iter().map(|item| Item { rel: format!("{folder}/{}", item.rel), ..item }));
         }
-        package("The selection", loose, &mut plan)?;
+        package(dir, "The selection", loose, game_dir, unpacked, &mut plan)?;
     } else {
         if let Some((folder, _)) = without_mods.first() {
             bail!("{folder} holds no mod (.dll or .asi file)");
@@ -185,17 +304,132 @@ fn plan(dir: &Path, sources: &[PathBuf], limits: Limits, unpacked: &mut Vec<Temp
     }
 
     let mut seen = HashSet::new();
-    for item in plan.mods.iter().chain(&plan.files) {
+    for item in plan.mods.iter().chain(&plan.files).chain(&plan.overlay_files) {
         ensure!(seen.insert(item.rel.to_lowercase()), "{} is in the selection twice", item.rel);
+    }
+    let mut seen_native = HashSet::new();
+    for item in &plan.native_files {
+        ensure!(seen_native.insert(item.rel.to_lowercase()), "{} is in the selection twice", item.rel);
     }
     Ok(plan)
 }
 
-/// Sorts the files of one archive, folder or selection into mods and what they need, from the folder on that holds the mods.
-fn package(name: &str, files: Vec<Item>, plan: &mut Plan) -> Result<()> {
+fn is_package_content(files: &[Item]) -> bool {
+    files.iter().any(|item| {
+        kind(&item.from).is_some()
+            || has_extension(&item.rel, &["patch"])
+            || super::rpf9::is_member(&item.rel)
+            || overlays::is_script(&item.rel)
+            || same(file_part(&item.rel), "vise.mod.json")
+    })
+}
+
+/// Sorts the files of one archive, folder or selection into mods, virtual overlays, scripts/VISE packages, and what they need.
+fn package(
+    dir: &Path,
+    name: &str,
+    files: Vec<Item>,
+    game_dir: Option<&Path>,
+    unpacked: &mut Vec<TempDir>,
+    plan: &mut Plan,
+) -> Result<()> {
+    // 1. Collect LCP1 patches and raw RPF9 archive members first (never installed as loose files).
+    let mut patches = overlays::Patches::default();
+    let mut remaining = Vec::with_capacity(files.len());
+    for item in &files {
+        if patches.take(item)? {
+            continue;
+        }
+        remaining.push(item.clone());
+    }
+    patches.convert(game_dir, unpacked)?;
+
+    // 2. Skip bundled VISE Runner files when VISE Runner is already installed and the package has other content.
+    if overlays::vise_installed(dir) {
+        let has_non_vise = remaining.iter().any(|item| {
+            let file = file_part(&item.rel);
+            !overlays::is_bundled_vise_file(&item.rel)
+                && !has_extension(file, PROGRAMS)
+                && !is_document(file)
+                && !is_clutter(&item.rel)
+                && !has_extension(file, SETTINGS)
+        });
+        if has_non_vise {
+            let before = remaining.len();
+            remaining.retain(|item| !overlays::is_bundled_vise_file(&item.rel));
+            let skipped = before - remaining.len();
+            if skipped > 0 {
+                let word = if skipped == 1 { "file" } else { "files" };
+                plan.notes.push(format!(
+                    "Skipped {skipped} bundled VISE Runner {word} because VISE Runner is already installed."
+                ));
+            }
+        }
+    }
+
+    // 3. Preserve VISE `packages/<id>/vise.mod.json` layouts intact under `native/packages/<id>/`.
+    let vise_roots = overlays::vise_package_roots(&remaining);
+    let mut after_vise = Vec::with_capacity(remaining.len());
+    let mut added_native = false;
+    for item in remaining {
+        if let Some((prefix, dest_prefix)) = vise_roots.iter().find(|(p, _)| item.rel.starts_with(p)) {
+            let rest = &item.rel[prefix.len()..];
+            let file = file_part(rest);
+            if has_extension(file, PROGRAMS) || is_document(file) || is_clutter(&item.rel) {
+                continue;
+            }
+            plan.native_files.push(Item { from: item.from, rel: format!("{dest_prefix}{rest}") });
+            added_native = true;
+        } else {
+            after_vise.push(item);
+        }
+    }
+
+    // 4. Route `.lua`/`.luau` scripts and companion `.wav`/`.ogg` sound folders to `native/scripts/`.
+    let only_optional = {
+        let mut dirs_opt = after_vise.iter().filter(|i| overlays::is_script(&i.rel)).map(|i| {
+            i.rel
+                .split('/')
+                .any(|d| d.eq_ignore_ascii_case("optional") || d.eq_ignore_ascii_case("examples"))
+        });
+        dirs_opt.next() == Some(true) && dirs_opt.all(|v| v)
+    };
+    let companions = overlays::Companions::find(&after_vise, only_optional)?;
+    let mut for_dlls = Vec::with_capacity(after_vise.len());
+    for item in after_vise {
+        if let Some(dest) = companions.destination(&item.rel) {
+            plan.native_files.push(Item { from: item.from, rel: dest });
+            added_native = true;
+            continue;
+        }
+        if overlays::is_script(&item.rel) {
+            let rel = if let Some((_, tail)) = split_after_dir(&item.rel, "scripts") {
+                format!("scripts/{tail}")
+            } else {
+                format!("scripts/{}", file_part(&item.rel))
+            };
+            plan.native_files.push(Item { from: item.from, rel });
+            added_native = true;
+            continue;
+        }
+        for_dlls.push(item);
+    }
+
+    // 5. Stage verified LCP1 / converted RPF9 patches under `compat/<id>/patches/`.
+    let has_overlays = !patches.is_empty();
+    if has_overlays {
+        for (rel, from) in patches.destinations(name) {
+            plan.overlay_files.push(Item { from, rel });
+        }
+    }
+    if let Some(note) = patches.note(&files) {
+        plan.notes.push(note);
+    }
+
+    // 6. Standard `.dll`/`.asi` package installation on remaining files.
     let mut good = Vec::new();
     let mut refused = Vec::new();
-    for (index, item) in files.iter().enumerate().filter(|(_, item)| kind(&item.from).is_some()) {
+    for (index, item) in for_dlls.iter().enumerate().filter(|(_, item)| kind(&item.from).is_some()) {
         let file = file_part(&item.rel);
         let why = if is_programs_own(file) {
             "belongs to the game's program and is no mod"
@@ -213,18 +447,27 @@ fn package(name: &str, files: Vec<Item>, plan: &mut Plan) -> Result<()> {
         refused.push((index, format!("{file} {why}")));
     }
     let depth = |rel: &str| rel.matches('/').count();
-    let Some(top) = good.iter().map(|&index| depth(&files[index].rel)).min() else {
-        let why = refused.into_iter().next().map_or_else(|| format!("{name} holds no mod (.dll or .asi file)"), |(_, why)| why);
+    let Some(top) = good.iter().map(|&index| depth(&for_dlls[index].rel)).min() else {
+        if has_overlays || added_native {
+            for (_, why) in refused {
+                plan.notes.push(format!("Skipped: {why}."));
+            }
+            return Ok(());
+        }
+        let why = refused
+            .into_iter()
+            .next()
+            .map_or_else(|| format!("{name} holds no mod (.dll or .asi file){}", patches.why_not()), |(_, why)| why);
         bail!("{why}");
     };
-    let mut roots: Vec<&str> = good.iter().map(|&index| &*files[index].rel).filter(|rel| depth(rel) == top).map(folder_part).collect();
+    let mut roots: Vec<&str> = good.iter().map(|&index| &*for_dlls[index].rel).filter(|rel| depth(rel) == top).map(folder_part).collect();
     roots.sort_unstable_by_key(|root| root.to_lowercase());
     roots.dedup_by(|a, b| same(a, b));
     ensure!(roots.len() == 1, "{name} holds mods in several folders ({}). Extract it and add the one you want", roots.join(", "));
     let root = roots[0];
 
     let (mut programs, mut nested) = (0, 0);
-    for (index, item) in files.iter().enumerate() {
+    for (index, item) in for_dlls.iter().enumerate() {
         let Some(rel) = below(&item.rel, root) else { continue };
         if let Some((_, why)) = refused.iter().find(|(at, _)| *at == index) {
             plan.notes.push(format!("Skipped: {why}."));
@@ -234,7 +477,7 @@ fn package(name: &str, files: Vec<Item>, plan: &mut Plan) -> Result<()> {
         let item = Item { from: item.from.clone(), rel: rel.to_owned() };
         if is_mod && !rel.contains('/') {
             plan.mods.push(item);
-        } else if ends(file, PROGRAMS) {
+        } else if has_extension(file, PROGRAMS) {
             programs += 1;
         } else if is_document(file) || is_clutter(rel) {
             // (The mod does without.)
@@ -254,6 +497,17 @@ fn package(name: &str, files: Vec<Item>, plan: &mut Plan) -> Result<()> {
     Ok(())
 }
 
+fn split_after_dir<'a>(rel: &'a str, dir: &str) -> Option<(&'a str, &'a str)> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    for (i, part) in parts.iter().enumerate() {
+        if same(part, dir) && i + 1 < parts.len() {
+            let head_len: usize = parts[..=i].iter().map(|p| p.len()).sum::<usize>() + i;
+            return Some((&rel[..head_len], &rel[head_len + 1..]));
+        }
+    }
+    None
+}
+
 /// That `Name.ini` lies beside a chosen `Name.asi` and was not chosen.
 fn left_behind(item: &Item, chosen: &[Item]) -> Option<String> {
     let settings = item.from.with_extension("ini");
@@ -262,9 +516,10 @@ fn left_behind(item: &Item, chosen: &[Item]) -> Option<String> {
     forgotten.then(|| format!("{name} is beside {} but was not selected. Add it too if the mod needs it.", item.rel))
 }
 
-/// Nothing is installed from the mods folder into itself.
+/// Nothing is installed from the mods folder into itself or from inside the game folder.
 fn check_source(dir: &Path, source: &Path, name: &str) -> Result<()> {
     let source = fs::canonicalize(source).with_context(|| format!("{name} could not be read"))?;
+    ensure!(game_folder_of(&source).is_none(), "{name} is inside the game folder. Only add files that belong to a mod");
     if let Ok(dir) = fs::canonicalize(dir) {
         ensure!(!source.starts_with(&dir), "{name} is in the mods folder already");
         ensure!(!dir.starts_with(&source), "{name} contains the mods folder");
@@ -320,6 +575,10 @@ fn unzip(source: &Path, name: &str, left: &mut Limits) -> Result<TempDir> {
         let is_dir = entry.is_dir() || raw.ends_with(['/', '\\']);
         let rel = safe_path(raw.strip_suffix(['/', '\\']).unwrap_or(&raw)).with_context(|| format!("{name} is not safe to install"))?;
         spend(left, if is_dir { 0 } else { entry.size() }, name)?;
+        // Validate and count every entry, but never unpack documentation or OS metadata so case aliases cannot block a real payload.
+        if !is_dir && (is_document(file_part(&rel)) || is_clutter(&rel)) {
+            continue;
+        }
         ensure!(seen.insert(rel.to_lowercase()), "{name} is not safe to install: {rel} is in it twice");
         if !is_dir {
             entries.push((index, rel, entry.size()));
@@ -347,7 +606,7 @@ fn safe_path(raw: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-/// The place of `rel` in the mods folder, unless a link is on the way there.
+/// The place of `rel` in `dir`, unless a link is on the way there.
 fn target(dir: &Path, rel: &str) -> Result<PathBuf> {
     let mut path = dir.to_owned();
     for part in rel.split('/') {
@@ -431,7 +690,7 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-fn file_part(rel: &str) -> &str {
+pub(super) fn file_part(rel: &str) -> &str {
     rel.rsplit('/').next().unwrap_or(rel)
 }
 
@@ -448,18 +707,19 @@ fn below<'a>(rel: &'a str, root: &str) -> Option<&'a str> {
     same(head, root).then(|| rest.strip_prefix('/')).flatten()
 }
 
-fn ends(name: &str, with: &[&str]) -> bool {
+pub(super) fn has_extension(name: &str, with: &[&str]) -> bool {
     name.rsplit_once('.').is_some_and(|(_, own)| with.iter().any(|other| same(own, other)))
 }
 
 /// What has a meaning of its own in the mods folder.
 fn is_ours(name: &str) -> bool {
-    [ORDER, DISABLED, REMOVED].iter().any(|own| same(name, own))
+    [ORDER, DISABLED, REMOVED, COMPAT].iter().any(|own| same(name, own))
 }
 
 fn is_document(file: &str) -> bool {
-    let named = || DOCUMENT_NAMES.iter().any(|name| stem(file).to_ascii_lowercase().starts_with(name));
-    ends(file, DOCUMENTS) || (!file.contains('.') || ends(file, &["txt"])) && named()
+    let lower = stem(file).to_ascii_lowercase();
+    let named = || DOCUMENT_NAMES.iter().any(|name| lower.starts_with(name)) || CHECKSUM_LISTS.contains(&lower.as_str());
+    has_extension(file, DOCUMENTS) || (!file.contains('.') || has_extension(file, &["txt"])) && named()
 }
 
 /// What Windows and macOS leave in folders and archives.

@@ -879,6 +879,8 @@ fn main() {
             mods::install_mods,
             mods::remove_mod,
             mods::move_mod,
+            mods::set_overlay_enabled,
+            mods::remove_overlay,
             mods::make_mods_folder,
             trophies::list_trophies,
         ])

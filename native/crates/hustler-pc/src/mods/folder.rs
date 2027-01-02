@@ -22,7 +22,7 @@ pub(crate) fn env_off() -> bool {
 }
 
 /// Whether `dir` contains the `all-off.txt` disable marker.
-pub(super) fn is_all_off(dir: &Path) -> bool {
+pub(crate) fn is_all_off(dir: &Path) -> bool {
     dir.join(OFF_MARKER).is_file()
 }
 
