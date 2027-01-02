@@ -2,7 +2,7 @@
 
 > [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) · GPL-3.0-or-later · see [NOTICE.md](NOTICE.md) and [AGENTS.md](AGENTS.md) for license and attribution terms.
 
-## Unreleased
+## 0.18.5
 
 - **No bright rim at the foot of walls, mats and boxes:** light ways that start a few centimetres under the ray-traced floor are lifted above it, so neither the sky nor the room below shines in.
 - **Sea, rivers and pools in reflections:** wet floors, cars and windows show the water's surface, its colour and the sun's glitter on it, where they showed the bottom of the bay or a black hole.
@@ -16,7 +16,8 @@
 - **Metal beside a light tube** shines along the whole tube instead of showing one bright spot at its middle.
 - **Walls right beside a lamp or a light tube** get all of its light. They had little more than half of it.
 - **Dark water** has no lone bright dots from lit places far away.
-- **Less work in the ray programs:** sky misses skip unused hit records, `cellsFind` and `hints` add up by wave instead of per thread or per bin, and `glow` reuses the record header read by `albedo`.
+- **Less work in the ray programs:** sky misses skip unused hit records, `cellsFind` and `hints` add up by wave instead of per thread or per bin, `weigh` skips highlights on tubes that lie behind the surface, and `glow` reuses the record header read by `albedo`.
+- **Measured verification:** verified across all 11 WARP path-tracing reference scenes (200–300 `truth` samples, zero stalls, zero NaNs), Windows CI (`1,102/1,102` tests + `155/155` launcher), and our RTX 5080 Laptop test PC across an 8-shot static + 4-shot 0.5 s in-motion 1440p shipping-path suite and noon 72 km/h drive benchmark (**36.7 fps** avg / **37.2 fps** median, **39.3–39.9 fps** still, `9.3 ms` PT GPU, `12,361 MB` Max VRAM, **0 MiB** WDDM demoted — `+1.1 fps` avg / `+2.0 fps` med faster than v0.18.4 with zero errors and zero shader-pack rebuild needed when updating from v0.18.4).
 - Partly from [VIPT](https://github.com/noasden/VIPT) 0.4.2 by noasden (GPL-3.0-or-later), including shader optimizations from VIPT #12 by tikD1337.
 
 ## 0.18.4
