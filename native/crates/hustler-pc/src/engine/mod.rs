@@ -36,6 +36,7 @@ pub(crate) mod job_trace;
 pub(crate) mod jobs;
 mod kind_lookup;
 pub(crate) mod lamp_shadows;
+mod masked_stores;
 pub(crate) mod mirror_trees;
 mod model_check;
 mod model_detail;
@@ -68,6 +69,13 @@ mod tables;
 mod texture_distance;
 mod textures;
 pub mod threads;
+mod tick_2628;
+mod tick_4da0;
+mod tick_4dcd;
+mod tick_63cd0;
+mod tick_96f50;
+mod tick_cscene_b;
+mod tick_world;
 pub(crate) mod timecycle;
 mod title_code;
 pub(crate) mod title_pools;
@@ -88,6 +96,7 @@ pub(crate) mod watchdog;
 mod water_order;
 pub(crate) mod weather;
 pub(crate) mod wet_ground;
+mod wide_clear;
 
 pub use small::leave_out_levels;
 
@@ -266,6 +275,19 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     rain::install(base, weather::installed());
     // (Stops blocky dynamic half-res CSM fallback by default; `LARP_SHADOW_FIX=1` enables full sun + night shadow tuning.)
     csm_tuning::install(crate::title::BUILD, base);
+    // (Tequila v1.1.0 N5 CPU/GPU micro-wins; zero RVA overlap with NEAT hooks.)
+    // SAFETY: the program of this build is mapped at `base` and nothing runs yet.
+    unsafe {
+        tick_cscene_b::install(base)?;
+        tick_96f50::install(crate::title::BUILD, base);
+        tick_2628::install(crate::title::BUILD, base)?;
+        tick_63cd0::install(base);
+        tick_world::install(base);
+        masked_stores::install(base);
+    }
+    wide_clear::install(base);
+    tick_4dcd::install(base);
+    tick_4da0::install(base);
     tracing::info!("the engine: every change is in place");
     Ok(())
 }
