@@ -1,54 +1,85 @@
 # NEAT by clemthohere - https://github.com/clemthohere/NEAT-Xbox-compatibility-layer
 # Copyright (C) 2026 clemthohere. GPL-3.0-or-later, with the attribution term in NOTICE.md (GPLv3 section 7b). Keep this notice.
 
+# Adds one bit to dummy.bin every 10 minutes, and goes back to 1 bit after 240 bits.
+# GitHub starts most scheduled runs hours late or not at all, so the schedule alone cannot keep that pace. Each run therefore starts the next one, which waits in the environment "dummy-bin-timer" (Settings > Environments, wait timer: 9 minutes) without
+# occupying a runner. The schedule only starts the chain, and starts it again if it ever breaks. Without the wait timer no run starts another.
+# To stop it, disable this workflow on the Actions page.
 name: Add 1 bit to dummy.bin
 
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '3-59/10 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+  actions: write
 
-concurrency:
-  group: add-bit-dummy
-  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  BRANCH: ${{ github.ref_name }}
+  TIMER: dummy-bin-timer
 
 jobs:
   add-bit:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment:
+      name: dummy-bin-timer
+      deployment: false
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
       - name: Add 1 bit to dummy.bin
         run: |
-          python3 - <<'EOF'
-          from pathlib import Path
+          cat > "$RUNNER_TEMP/add_bit.py" <<'EOF'
+          import base64, json, os, sys
 
-          p = Path("dummy.bin")
-          data = bytearray(p.read_bytes()) if p.exists() else bytearray()
-
-          if not data or data[-1] == 0xFF:
+          current = json.load(sys.stdin)
+          data = bytearray(base64.b64decode(current["content"]))
+          if len(data) != current["size"]:
+              sys.exit(f"GitHub returned {len(data)} byte(s) of {current['size']}")
+          if (len(data) - 1) * 8 + (data[-1].bit_count() if data else 0) >= 240:
+              data = bytearray([0x01])
+          elif not data or data[-1] == 0xFF:
               data.append(0x01)
           else:
               data[-1] = ((data[-1] << 1) | 1) & 0xFF
-
-          p.write_bytes(data)
-          total_bits = (len(data) - 1) * 8 + data[-1].bit_count()
-          print(f"dummy.bin now has {total_bits} bit(s) ({len(data)} byte(s))")
+          bits = (len(data) - 1) * 8 + data[-1].bit_count()
+          print(f"dummy.bin gets {bits} bit(s) ({len(data)} byte(s))", file=sys.stderr)
+          bot = {"name": "github-actions[bot]", "email": "41898282+github-actions[bot]@users.noreply.github.com"}
+          json.dump({"message": "chore: add 1 bit to dummy.bin", "branch": os.environ["BRANCH"], "sha": current["sha"],
+                     "content": base64.b64encode(data).decode(), "author": bot, "committer": bot}, sys.stdout)
           EOF
+          # The bytes come from the blob, because the contents API returns bytes that are not valid UTF-8 (0xFF 0x01) altered.
+          # The commit is refused if the branch moved in between, so read the file again and retry.
+          for attempt in 1 2 3 4 5; do
+            if blob=$(gh api "repos/$REPO/contents/dummy.bin?ref=$BRANCH" --jq .sha) &&
+               gh api "repos/$REPO/git/blobs/$blob" > "$RUNNER_TEMP/current.json" &&
+               python3 "$RUNNER_TEMP/add_bit.py" < "$RUNNER_TEMP/current.json" > "$RUNNER_TEMP/new.json" &&
+               gh api -X PUT "repos/$REPO/contents/dummy.bin" --input "$RUNNER_TEMP/new.json" --jq .commit.sha; then
+              exit 0
+            fi
+            sleep $((attempt * 3))
+          done
+          exit 1
 
-      - name: Commit and push
+      - name: Start the next run
+        if: ${{ !cancelled() }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add dummy.bin
-          if git diff --cached --quiet; then
-            echo "No changes to commit."
+          minutes=$(gh api "repos/$REPO/environments/$TIMER" --jq '[.protection_rules[]? | select(.type == "wait_timer") | .wait_timer] | max // 0')
+          if [ "$minutes" -lt 5 ]; then
+            echo "::warning::The environment $TIMER has no wait timer of at least 5 minutes, so this run does not start the next one."
             exit 0
           fi
-          git commit -m "chore: add 1 bit to dummy.bin"
-          git push
+          waiting=$(gh api "repos/$REPO/actions/workflows/add-bit.yml/runs?branch=$BRANCH&per_page=30" \
+            --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and (.status | IN(\"waiting\", \"queued\", \"pending\", \"requested\")))] | length")
+          if [ "$waiting" -gt 0 ]; then
+            echo "The next run is already waiting."
+            exit 0
+          fi
+          for attempt in 1 2 3 4 5; do
+            gh api -X POST "repos/$REPO/actions/workflows/add-bit.yml/dispatches" -f ref="$BRANCH" && exit 0
+            sleep $((attempt * 3))
+          done
+          exit 1
