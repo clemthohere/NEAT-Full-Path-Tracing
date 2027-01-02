@@ -196,6 +196,15 @@ pub fn installed() -> bool {
 /// As [`install`].
 pub(super) unsafe fn install_asked(base: usize) {
     BASE.store(base, Ordering::Release);
+    if crate::external_input_mod() || crate::gameinput_shim::external_gameinput_hooked() {
+        tracing::info!("mouse aiming: external input mod loaded; skipping LOOK_PULL hook and raw-input thread");
+        return;
+    }
+    // SAFETY: `LOOK_PULL` is inside the mapped title image.
+    if unsafe { *((base + LOOK_PULL) as *const u8) } == 0xE9 {
+        tracing::info!("mouse aiming: LOOK_PULL already hooked (0xE9); skipping look hook and raw-input thread");
+        return;
+    }
     let Some(aim) = crate::mnk::aim_settings() else { return };
     if !aim.native {
         tracing::info!("mouse aiming: through the right stick (NativeAim = 0)");

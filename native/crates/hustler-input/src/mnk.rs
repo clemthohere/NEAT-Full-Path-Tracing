@@ -1238,9 +1238,15 @@ fn controller_prompts(b: &Bindings) -> PromptMode {
 }
 
 fn store() -> Option<&'static LiveStore> {
+    if crate::truekeys() {
+        return None;
+    }
     static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
     STORE
         .get_or_init(|| {
+            if crate::truekeys() {
+                return None;
+            }
             if std::env::var("LARP_MNK")
                 .ok()
                 .and_then(|v| flag(&v))
@@ -2871,7 +2877,13 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
     if message == wm::WM_KILLFOCUS {
         crate::menumouse::cancel();
     }
-    if !enabled() {
+    if crate::truekeys() || !enabled() {
+        return None;
+    }
+    if message == wm::WM_SETCURSOR
+        && (lparam & 0xFFFF) as u32 == wm::HTCLIENT
+        && crate::gameinput_shim::external_gameinput_hooked()
+    {
         return None;
     }
     if focus_click(message, wparam, lparam) {

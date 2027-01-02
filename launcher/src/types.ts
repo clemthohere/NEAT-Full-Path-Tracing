@@ -23,6 +23,7 @@ export type ShownPath = Exclude<keyof Paths, 'shaderReplace'>
 
 export interface LaunchOptions {
   resolution: string
+  display: string
   skipIntro: boolean
   closeOnLaunch: boolean
   streamBudget: number | null
@@ -170,11 +171,46 @@ export interface UpdateProgress {
   total: number | null
 }
 
+export interface ReleaseEntry {
+  tag: string
+  version: string
+  name: string
+  publishedAt: string
+  prerelease: boolean
+  assetUrl: string
+  assetSize: number
+  checksumsUrl: string
+  isCurrent: boolean
+}
+
+export interface MonitorInfo {
+  index: number
+  name: string
+  width: number
+  height: number
+  primary: boolean
+}
+
+export interface ProblemReportEntry {
+  name: string
+  size: number
+}
+
+export interface ProblemReport {
+  name: string
+  path: string
+  size: number
+  files: ProblemReportEntry[]
+  summary: string
+}
+
 export interface Hardware {
   gpu: string | null
   vramBytes: number | null
   logicalCores: number
   os: string
+  monitors: MonitorInfo[]
+  rebar: boolean | null
 }
 
 export interface ProcessStatus {

@@ -511,3 +511,85 @@ fn claim_virtual_pad_binds_once_without_a_button_press() {
     unsafe { pressed_free_pad(book, &mut out, 1, &mut entry) };
     assert_eq!(out.name, [0; 32]);
 }
+
+/// The calls TrueKeys turns to itself, and the function each has in the program.
+/// Ported from Tequila v1.0.0 (`tequila-input/src/engine_tests.rs`, GPL-3.0-or-later).
+const TRUEKEYS_CALLS: [(usize, usize); 5] = [
+    (pad_calls::BUTTON, PAD_SET_BUTTON.rva),
+    (pad_calls::TRIGGERS[0], PAD_SET_TRIGGER.rva),
+    (pad_calls::TRIGGERS[1], PAD_SET_TRIGGER.rva),
+    (pad_calls::LEFT_STICK, PAD_SET_LEFT_STICK.rva),
+    (pad_calls::RIGHT_STICK, PAD_SET_RIGHT_STICK.rva),
+];
+
+fn call_to(site: usize, function: usize) -> [u8; 5] {
+    let mut code = [0xE8; 5];
+    code[1..].copy_from_slice(&(function as i32 - (site as i32 + 5)).to_le_bytes());
+    code
+}
+
+#[test]
+fn a_call_goes_where_it_says() {
+    assert_eq!(called(0x1000, call_to(0x1000, 0x5000)), Some(0x5000));
+    assert_eq!(called(0x5000, call_to(0x5000, 0x1000)), Some(0x1000));
+    assert_eq!(called(0x1000, [0x90; 5]), None);
+}
+
+/// What TrueKeys puts in the place of the engine's functions gets the pad; before that, and without a call there, the engine's own do.
+#[test]
+fn truekeys_gets_the_pad_the_engine_would_have_got() {
+    if !crate::alone(concat!(module_path!(), "::truekeys_gets_the_pad_the_engine_would_have_got"), &[]) {
+        return;
+    }
+    let program = program();
+    program.give_pad();
+    let parts: [(usize, f32); 8] = [(0x270, 0.0), (0x480, -1.0), (0x398, 1.0), (0x488, -1.0), (0x304, 0.0), (0x484, -1.0), (0x42C, 1.0), (0x48C, -1.0)];
+    for (rva, part) in parts {
+        program.put(PAD + rva, &part.to_le_bytes());
+    }
+    frame::show(PadState { buttons: pad::A, left_trigger: 0.25, right_trigger: 1.0, left_x: 0.5, left_y: 0.75, right_x: -0.25, right_y: -1.0 });
+    let own = program.update();
+    assert_eq!(own.len(), 19);
+
+    // Its functions: the button it presses itself, and nothing of the rest.
+    const ITS: usize = 0x110_0000;
+    extern "system" fn button(pad: Object, number: u32, _: u32) {
+        // SAFETY: the engine's function, as it is called.
+        unsafe { PAD_SET_BUTTON.get()(pad, number, u32::from(number == 2)) }
+    }
+    extern "system" fn trigger(_: Object, number: u32, _: f32, _: f32, end: f32) {
+        note(Trigger(number, -1.0, 0.0, end));
+    }
+    extern "system" fn left(_: Object, _: f32, _: f32) {
+        note(Left(0.0, 0.0));
+    }
+    extern "system" fn right(_: Object, _: f32, _: f32) {
+        note(Right(0.0, 0.0));
+    }
+    let its = [button as *const () as usize, trigger as *const () as usize, trigger as *const () as usize, left as *const () as usize, right as *const () as usize];
+    let turned = || {
+        for (i, ((site, _), its)) in TRUEKEYS_CALLS.into_iter().zip(its).enumerate() {
+            program.function(ITS + i * 0x20, its);
+            program.put(site, &call_to(site, ITS + i * 0x20));
+        }
+    };
+
+    // Without the word that it is there nobody looks at those calls.
+    turned();
+    assert_eq!(program.update(), own);
+    crate::yield_to_truekeys("a test");
+    let told = program.update();
+    assert_eq!(told[1..15].to_vec(), BUTTONS.map(|(number, _)| Button(number, number == 2)));
+    assert_eq!(told[15..], [Trigger(0, -1.0, 0.0, 1.0), Trigger(1, -1.0, 0.0, 1.0), Left(0.0, 0.0), Right(0.0, 0.0)]);
+    // It has not begun yet, or could not.
+    for (site, function) in TRUEKEYS_CALLS {
+        program.put(site, &call_to(site, function));
+    }
+    refresh_truekeys_pad_calls();
+    assert_eq!(program.update(), own);
+    for (site, _) in TRUEKEYS_CALLS {
+        program.put(site, &[0x90; 5]);
+    }
+    refresh_truekeys_pad_calls();
+    assert_eq!(program.update(), own);
+}

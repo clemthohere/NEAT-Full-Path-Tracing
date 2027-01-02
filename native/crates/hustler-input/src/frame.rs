@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::create_tap::CreateTap;
 use crate::joined::{AutoHid, InHand, MotorTarget, any_pressed, joined_input, select_host_pads};
 use crate::keys::{self, Kept, Keys};
-use crate::pad::{LastInput, OURS, PADS, PadState, fallback, note_input, with_keys};
+use crate::pad::{LastInput, OURS, PADS, PadState, fallback, merged, note_input, stand_in, with_keys};
 use crate::script::{Scripted, played_over};
 use crate::{flight, menumouse, mnk, pads, playstation, rumble, strength};
 
@@ -274,12 +274,51 @@ pub(crate) fn next() -> Keys {
     menumouse::on_keys(held, previous, crate::mouselook::ui_mode, mnk::only_button);
     let typed = mnk::sample(window.filter(|_| !out), keys::was_unfocused(), held, passed.buttons());
     reader.every_press = typed.as_ref().is_some_and(|typed| typed.retain_taps);
-    let keyboard = held.without(keys::MOUSE);
-    let typed = match typed {
-        Some(typed) => typed.pad,
-        None if reader.pad_used => PadState::REST,
-        None => fallback(keyboard),
+    let mut keyboard = held.without(keys::MOUSE);
+    let mut pad = pad;
+    let mut typed = if crate::truekeys() {
+        if world || reader.pad_used { PadState::REST } else { stand_in(keyboard) }
+    } else {
+        match typed {
+            Some(typed) => typed.pad,
+            None if reader.pad_used => PadState::REST,
+            None => fallback(keyboard),
+        }
     };
+    let games = focused && !out;
+    // External GameInput hooks and in-place vtable wrappers read this frame's state
+    // once per frame (ported from Tequila v1.0.0, commit 2560917, GPL-3.0-or-later).
+    let hooked = games && crate::gameinput_shim::external_gameinput_hooked();
+    if hooked {
+        let (mod_keys, controller) = through_mod(pad, keyboard);
+        if let Some(mod_keys) = mod_keys {
+            keyboard = mod_keys.without(keys::MOUSE);
+        }
+        if let Some(controller) = controller {
+            pad = controller;
+            typed = PadState::REST;
+        }
+    }
+    let wrapped = games && !hooked && crate::gameinput_shim::shim_wrapped();
+    if wrapped {
+        let published = with_keys(pad, &typed);
+        let (mod_keys, mod_pad) = through_wrapper(published, keyboard);
+        let ours = published.buttons & OURS;
+        if let Some(mod_pad) = mod_pad
+            && mod_pad != (PadState { buttons: published.buttons & !OURS, ..published })
+        {
+            pad = PadState { buttons: mod_pad.buttons | ours, ..mod_pad };
+            typed = PadState::REST;
+        }
+        if let Some(mod_keys) = mod_keys
+            && mod_keys != keyboard
+        {
+            keyboard = mod_keys.without(keys::MOUSE);
+        }
+    }
+    if !(hooked || wrapped) {
+        crate::gameinput_shim::publish(pad, keyboard);
+    }
     if !pad.pressed() && (!keyboard.is_empty() || typed.pressed()) {
         note_input(LastInput::KeyboardMouse);
     }
@@ -287,9 +326,25 @@ pub(crate) fn next() -> Keys {
     keyboard
 }
 
+/// The keys and the pad that an external GameInput hook makes of this frame's; `None` where it has nothing to say. A mod that never reads our pad has
+/// one of its own beside the player's controller, which goes on playing then.
+pub(crate) fn through_mod(pad: PadState, keyboard: Keys) -> (Option<Keys>, Option<PadState>) {
+    crate::gameinput_shim::publish(pad, keyboard);
+    let (keys, its) = crate::engine::external_readings().unwrap_or_default();
+    let chained = crate::gameinput_shim::pad_is_chained();
+    (keys, its.map(|its| if chained { its } else { merged(&[Some(pad), Some(its)]) }))
+}
+
+/// What a wrapper in the shim's own tables makes of `pad` and `keyboard`; `None` where it gives no reading.
+pub(crate) fn through_wrapper(pad: PadState, keyboard: Keys) -> (Option<Keys>, Option<PadState>) {
+    crate::gameinput_shim::publish(pad, keyboard);
+    crate::engine::external_readings().unwrap_or_default()
+}
+
 /// The frame could not be read: nothing is pressed in it.
 pub(crate) fn nothing() -> Keys {
     THE_GAMES.store(false, Relaxed);
+    crate::gameinput_shim::publish(PadState::REST, Keys::default());
     lock(&SHOWN).next(PadState::REST);
     Keys::default()
 }

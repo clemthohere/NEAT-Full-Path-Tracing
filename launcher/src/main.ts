@@ -67,9 +67,11 @@ import type {
   Package,
   PathCheckState,
   PresetId,
+  ProblemReport,
   ProcessKind,
   ProcessStatus,
   PromptStyle,
+  ReleaseEntry,
   RuntimeProgress,
   SaveSource,
   Session,
@@ -92,6 +94,7 @@ import { ModsPage } from './mods'
 import { TrophiesPage } from './trophies'
 import { drawPreview } from './preview'
 import { fromCode, OWN, toCode } from './setups'
+import { rankSettingsMatch } from './settings-search'
 import { mountScene, readScene, SCENES, setScene, setSceneStill, type SceneId } from './scene'
 import './theme.css'
 import './style.css'
@@ -229,6 +232,13 @@ let cacheStatsDir = ''
 let cacheStatsLoading = false
 let cacheStatsError: string | null = null
 let cacheClearingScope: CacheScope | null = null
+let rebarBannerDismissed = false
+let reportCreating = false
+let lastReport: ProblemReport | null = null
+let releasesList: ReleaseEntry[] | null = null
+let releasesLoading = false
+let releasesError: string | null = null
+let switchingReleaseTag: string | null = null
 
 let telemetry: LiveTelemetry = { startedAt: null, fps: null, frameMs: null }
 let shaderStats: ShaderStats = {
@@ -1535,6 +1545,21 @@ function updateFactsBar(): void {
   if (bar) bar.innerHTML = renderFactsBarInner()
 }
 
+function renderRebarBanner(): string {
+  if (rebarBannerDismissed || hardware?.rebar !== false) return ''
+  return `
+    <div class="rebar-banner glass" id="rebar-banner" role="note">
+      <div class="rebar-banner-copy">
+        ${icons.alert}
+        <span><strong>Resizable BAR is off.</strong> Enable <em>Resizable BAR</em> and <em>Above 4G Decoding</em> in your BIOS (with CSM off) for optimal Native GPU performance. You can still launch normally.</span>
+      </div>
+      <div class="rebar-banner-actions">
+        <button type="button" class="btn sm" data-tab="Setup">PC Setup</button>
+        <button type="button" class="btn sm ghost" data-action="dismiss-rebar-banner" aria-label="Dismiss Resizable BAR tip">Dismiss</button>
+      </div>
+    </div>`
+}
+
 function renderPlay(): string {
   const facts = `<div class="facts-bar" id="play-facts">${renderFactsBarInner()}</div>`
   if (!ready) {
@@ -1577,6 +1602,7 @@ function renderPlay(): string {
         </div>
       </section>
       <p class="slow-start" id="slow-start" role="note" hidden></p>
+      <div id="rebar-banner-host">${renderRebarBanner()}</div>
       <section class="live-panel glass" id="hero-telemetry" aria-label="Live game stats" hidden>
         <div class="live-stat">
           <span class="live-stat-label">Frame rate</span>
@@ -1747,8 +1773,21 @@ function renderLaunchFieldRow(field: LaunchFieldMeta): string {
   } else if (field.control === 'select' && field.choices) {
     cellClass += ' wide'
     const strVal = String(val ?? '')
-    const hasChoice = field.choices.some(([v]) => v === strVal)
-    const options = hasChoice || !strVal ? field.choices : [[strVal, `Custom (${strVal})`] as [string, string], ...field.choices]
+    let baseChoices: [string, string][] = field.choices
+    if (field.key === 'display') {
+      baseChoices = [
+        ['default', 'Primary display'],
+        ...(hardware?.monitors ?? []).map(
+          (m): [string, string] => [
+            String(m.index),
+            `Display ${m.index}: ${m.name} (${m.width}×${m.height})${m.primary ? ' · Primary' : ''}`,
+          ],
+        ),
+      ]
+    }
+    const hasChoice = baseChoices.some(([v]) => v === strVal)
+    const missingLabel = field.key === 'display' ? `Display ${strVal} (disconnected)` : `Custom (${strVal})`
+    const options = hasChoice || !strVal ? baseChoices : [[strVal, missingLabel] as [string, string], ...baseChoices]
     controlHtml = `
       <div class="select-wrap">
         <select id="${id}" class="select-native" data-option="${esc(field.key)}"${dim.disabled ? ' disabled' : ''}>
@@ -2626,40 +2665,52 @@ function updateSettingsHeaderMeta(): void {
 }
 
 function renderFilteredSettingsView(): string {
-  const words = search.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const matches = (key: string, ...parts: string[]): boolean => {
-    if (onlyModified && !isFieldModified(key)) return false
-    if (!words.length) return true
-    const hay = parts.join(' ').toLowerCase()
-    return words.every(w => hay.includes(w))
+  const query = search.trim()
+  const score = (key: string, name: string, about: string, ...rest: string[]): number => {
+    if (onlyModified && !isFieldModified(key)) return 0
+    if (!query) return 1
+    return rankSettingsMatch(query, name, about, rest.join(' '))
   }
 
-  const filterKeys = (keys: string[], groupLabel: string): string =>
-    keys
-      .map(key => {
-        const def = definitions.get(key)
-        if (def && matches(key, groupLabel, key, def.label, friendlyDescriptions[key] ?? def.description, ...def.choices)) {
-          return renderTitleSettingRow(def)
-        }
-        const lf = launchFields.find(f => f.key === key)
-        if (lf && matches(key, groupLabel, key, lf.label, lf.description, ...(lf.choices?.map(c => c[1]) ?? []))) {
-          return renderLaunchFieldRow(lf)
-        }
-        if (key === onlyConsole.key && matches(key, groupLabel, key, onlyConsole.label, onlyConsole.description, 'Series S')) {
-          return renderOnlyConsoleRow()
-        }
-        return ''
-      })
-      .join('')
+  const filterKeys = (keys: string[], groupLabel: string): { html: string; best: number } => {
+    const scored: { html: string; rank: number }[] = []
+    for (const key of keys) {
+      const def = definitions.get(key)
+      if (def) {
+        const about = friendlyDescriptions[key] ?? def.description
+        const r = score(key, def.label, about, groupLabel, key, ...def.choices)
+        if (r > 0) scored.push({ html: renderTitleSettingRow(def), rank: r })
+        continue
+      }
+      const lf = launchFields.find(f => f.key === key)
+      if (lf) {
+        const r = score(key, lf.label, lf.description, groupLabel, key, ...(lf.choices?.map(c => c[1]) ?? []))
+        if (r > 0) scored.push({ html: renderLaunchFieldRow(lf), rank: r })
+        continue
+      }
+      if (key === onlyConsole.key) {
+        const r = score(key, onlyConsole.label, onlyConsole.description, groupLabel, key, 'Series S')
+        if (r > 0) scored.push({ html: renderOnlyConsoleRow(), rank: r })
+      }
+    }
+    scored.sort((a, b) => b.rank - a.rank)
+    return { html: scored.map(s => s.html).join(''), best: scored[0]?.rank ?? 0 }
+  }
 
-  const groups = sections.map(section => ({
-    title: section.title ?? 'Graphics',
-    tab: section.tab,
-    html: filterKeys(section.keys, section.words),
-  }))
+  const groups = sections
+    .map(section => {
+      const res = filterKeys(section.keys, section.words)
+      return {
+        title: section.title ?? 'Graphics',
+        tab: section.tab,
+        html: res.html,
+        best: res.best,
+      }
+    })
+    .filter(g => g.html)
+    .sort((a, b) => b.best - a.best)
 
   let found = groups
-    .filter(g => g.html)
     .map(
       g => `
         <div class="adv-section">
@@ -2674,11 +2725,17 @@ function renderFilteredSettingsView(): string {
 
   const qualityDefs = [...definitions.values()].filter(def => def.advanced)
   for (const group of advancedGroups) {
-    const defs = qualityDefs.filter(
-      def =>
-        advancedGroup(def) === group &&
-        matches(def.key, 'quality engine graphics', group, def.key, def.label, def.description, ...def.choices),
-    )
+    const defs = qualityDefs
+      .map(def => ({
+        def,
+        rank:
+          advancedGroup(def) === group
+            ? score(def.key, def.label, def.description, 'quality engine graphics', group, def.key, ...def.choices)
+            : 0,
+      }))
+      .filter(entry => entry.rank > 0)
+      .sort((a, b) => b.rank - a.rank)
+      .map(entry => entry.def)
     if (!defs.length) continue
     found += `
       <div class="adv-section">
@@ -2691,10 +2748,10 @@ function renderFilteredSettingsView(): string {
   }
 
   if (!found) {
-    if (onlyModified && !words.length) {
+    if (onlyModified && !query) {
       return `<div class="empty-state">All settings match NEAT defaults.</div>`
     }
-    return `<div class="empty-state">No${onlyModified ? ' modified' : ''} settings match “${esc(search.trim())}”.</div>`
+    return `<div class="empty-state">No${onlyModified ? ' modified' : ''} settings match “${esc(query)}”.</div>`
   }
   return found
 }
@@ -3081,15 +3138,72 @@ function drawSettingsTabContent(): void {
               <button type="button" class="btn sm" data-process="profile">${icons.spark}<span>Apply NV Profile</span></button>
             </div>
           </div>
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-label-row">
+                <span class="setting-label">Direct Play Desktop Shortcut</span>
+              </div>
+              <p class="setting-desc">Creates a Desktop shortcut (<code>NEAT (Direct Play).lnk</code>) that starts the game directly using <code>--play</code> with your saved settings.</p>
+            </div>
+            <div class="setting-control-cell">
+              <button type="button" class="btn sm" data-action="create-direct-shortcut">${icons.play}<span>Create Shortcut</span></button>
+            </div>
+          </div>
         </div>
       </div>
       ${renderCacheStorageSection()}
+      ${renderVersionRollbackSection()}
       ${renderAbout()}`
     updateChrome()
     return
   }
 
   host.innerHTML = sectionsOf('advanced').map(renderSection).join('')
+}
+
+function renderVersionRollbackSection(): string {
+  if (!boot.updatesEnabled) return ''
+  const busy = !!process?.active || updateInstalling || switchingReleaseTag !== null
+  let body = `<p class="setting-desc">Install any previous verified NEAT release from GitHub. Your saves, settings, and mods are preserved, and NEAT's rollback journal restores the previous build automatically if an install is interrupted.</p>`
+  if (releasesError) {
+    body += `<p class="setting-desc" style="color:var(--danger)">${esc(releasesError)}</p>`
+  } else if (releasesList) {
+    if (!releasesList.length) {
+      body += `<p class="setting-desc">No downloadable NEAT releases found on GitHub yet.</p>`
+    } else {
+      body += `<div class="rollback-list">${releasesList
+        .slice(0, 10)
+        .map(rel => {
+          const date = rel.publishedAt ? rel.publishedAt.slice(0, 10) : ''
+          const size = rel.assetSize ? formatBytes(rel.assetSize) : ''
+          const meta = [date, size, rel.prerelease ? 'Pre-release' : ''].filter(Boolean).join(' · ')
+          const switching = switchingReleaseTag === rel.tag
+          return `
+            <div class="rollback-row${rel.isCurrent ? ' is-current' : ''}">
+              <div class="rollback-info">
+                <span class="rollback-tag"><strong>${esc(rel.name)}</strong>${rel.isCurrent ? ' <span class="rollback-badge">Installed</span>' : ''}</span>
+                <span class="setting-desc">${esc(meta || rel.tag)}</span>
+              </div>
+              <button type="button" class="btn sm${rel.isCurrent ? ' ghost' : ''}" data-action="install-release" data-release-tag="${esc(rel.tag)}"${busy ? ' disabled' : ''}>
+                ${switching ? 'Switching…' : rel.isCurrent ? 'Reinstall' : 'Switch to ' + esc(rel.tag)}
+              </button>
+            </div>`
+        })
+        .join('')}</div>`
+    }
+  }
+  return `
+    <div class="adv-section" id="version-rollback-section">
+      <div class="cache-head-row">
+        <h3 class="adv-section-title">Version &amp; Rollback</h3>
+        <button type="button" class="btn sm ghost" data-action="load-releases"${releasesLoading || busy ? ' disabled' : ''}>
+          ${icons.refresh}<span>${releasesLoading ? 'Loading…' : releasesList ? 'Refresh Releases' : 'Browse Versions'}</span>
+        </button>
+      </div>
+      <div class="cache-storage-card">
+        ${body}
+      </div>
+    </div>`
 }
 
 function renderCacheStorageSection(): string {
@@ -3167,8 +3281,9 @@ function renderAbout(): string {
           <span class="about-version">Version ${esc(boot.appVersion)}</span>
           <button type="button" class="btn sm" data-action="open-license">Open license</button>
           <button type="button" class="btn sm" data-action="open-notices">${icons.folder}<span>Open notices</span></button>
+          <button type="button" class="btn sm" data-action="create-problem-report"${reportCreating ? ' disabled' : ''}>${icons.download}<span>${reportCreating ? 'Building report…' : 'Report a problem (.zip)'}</span></button>
           <button type="button" class="btn sm" data-link="releases">What's new ↗</button>
-          <button type="button" class="btn sm" data-link="report">Report a problem ↗</button>
+          <button type="button" class="btn sm" data-link="report">GitHub Issues ↗</button>
         </div>
       </div>
     </div>`
@@ -3273,7 +3388,8 @@ function renderSettings(): string {
         <div class="search-wrap">
           <span class="search-icon">${icons.search}</span>
           <input type="text" class="input" id="setting-search" value="${esc(search)}"
-            placeholder="Search all settings… (Ctrl+K)" autocomplete="off" spellcheck="false" aria-label="Search all settings">
+            placeholder="Search all settings…" autocomplete="off" spellcheck="false" aria-label="Search all settings" aria-keyshortcuts="Control+K">
+          <kbd class="search-key" aria-hidden="true"${search ? ' hidden' : ''}>Ctrl K</kbd>
           <button type="button" class="search-clear" id="search-clear" data-action="clear-search" aria-label="Clear search"${search ? '' : ' hidden'}>${icons.close}</button>
         </div>
         <button type="button" class="filter-pill" id="filter-modified-btn" data-action="toggle-modified-filter" aria-pressed="${onlyModified}" title="Show only settings changed from NEAT defaults">
@@ -3602,6 +3718,7 @@ function renderConsole(): string {
           <button type="button" class="btn sm" id="copy-logs-btn" data-action="copy-logs">${icons.copy}<span>Copy</span></button>
           <button type="button" class="btn sm" data-action="clear-logs">Clear</button>
           <button type="button" class="btn sm" data-action="open-logs">${icons.folder}<span>Open Logs Folder</span></button>
+          <button type="button" class="btn sm" id="report-problem-btn" data-action="create-problem-report"${reportCreating ? ' disabled' : ''}>${icons.download}<span>${reportCreating ? 'Building report…' : 'Report a problem (.zip)'}</span></button>
         </div>
       </div>
       <div class="console-surface">
@@ -4786,6 +4903,99 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'open-logs':
       await invoke<void>('open_logs')
       break
+    case 'create-problem-report': {
+      if (reportCreating) break
+      reportCreating = true
+      if (tab === 'Console' || (tab === 'Settings' && settingsTab === 'game')) renderPane()
+      try {
+        const rep = await invoke<ProblemReport>('create_problem_report', {
+          config,
+          texture: settingValue('texture_detail'),
+        })
+        lastReport = rep
+        setNotice(
+          `Anonymized problem report created: ${rep.name} (${formatBytes(rep.size)}, ${rep.files.length} files — no saves, dumps, or private paths included).`,
+          false,
+          [
+            { label: 'Open Reports Folder', action: 'open-reports-folder' },
+            { label: 'Copy Summary', action: 'copy-report-summary' },
+          ],
+        )
+      } catch (err) {
+        setNotice(`Could not create problem report: ${String(err)}`, true)
+      } finally {
+        reportCreating = false
+        if (tab === 'Console' || (tab === 'Settings' && settingsTab === 'game')) renderPane()
+      }
+      break
+    }
+    case 'open-reports-folder':
+      await invoke<void>('open_reports_folder')
+      break
+    case 'copy-report-summary':
+      if (lastReport?.summary) {
+        await navigator.clipboard.writeText(lastReport.summary)
+        setNotice('Anonymized report summary copied to clipboard.')
+      }
+      break
+    case 'create-direct-shortcut': {
+      const path = await invoke<string>('create_direct_shortcut')
+      setNotice(`Desktop shortcut created: ${path}`)
+      break
+    }
+    case 'dismiss-rebar-banner': {
+      rebarBannerDismissed = true
+      const host = el('rebar-banner-host')
+      if (host) host.innerHTML = ''
+      break
+    }
+    case 'load-releases': {
+      if (releasesLoading) break
+      releasesLoading = true
+      releasesError = null
+      if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
+      try {
+        releasesList = await invoke<ReleaseEntry[]>('list_releases')
+      } catch (err) {
+        releasesError = String(err)
+      } finally {
+        releasesLoading = false
+        if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
+      }
+      break
+    }
+    case 'install-release': {
+      const tag = triggerBtn?.dataset.releaseTag ?? ''
+      const entry = releasesList?.find(r => r.tag === tag)
+      if (!entry || switchingReleaseTag || updateInstalling) break
+      if (
+        !window.confirm(
+          `Switch NEAT to ${entry.tag} (${entry.name})?\n\nYour saves, settings, and mods will be preserved, and NEAT will restart automatically once verified.`,
+        )
+      ) {
+        break
+      }
+      switchingReleaseTag = entry.tag
+      updateInstalling = true
+      drawUpdateUi()
+      if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
+      try {
+        await invoke<UpdateInfo>('install_release', {
+          larpExe: config.paths.larpExe,
+          tag: entry.tag,
+          assetUrl: entry.assetUrl,
+          checksumsUrl: entry.checksumsUrl,
+        })
+      } catch (err) {
+        setNotice(`Could not switch to ${entry.tag}: ${String(err)}`, true)
+      } finally {
+        switchingReleaseTag = null
+        updateInstalling = false
+        drawUpdateUi()
+        if (tab === 'Settings' && settingsTab === 'game') drawSettingsTabContent()
+      }
+      break
+    }
     case 'setup-recheck':
       setupResults = {}
       await refreshSetup()
@@ -5225,6 +5435,8 @@ function wireEvents(): void {
       void readPastedCode(target.value)
     } else if (target.id === 'setting-search') {
       search = target.value
+      const kbd = target.parentElement?.querySelector<HTMLElement>('.search-key')
+      if (kbd) kbd.hidden = Boolean(search)
       drawSettingsTabContent()
     } else if (target.id === 'console-search') {
       logSearch = target.value
@@ -5772,7 +5984,9 @@ async function main(): Promise<void> {
       if (tab === 'Play') {
         updateFactsBar()
         updateQuickGraphics()
-      } else if (tab === 'Settings' && settingsTab === 'upscaling') {
+        const rebarHost = el('rebar-banner-host')
+        if (rebarHost) rebarHost.innerHTML = renderRebarBanner()
+      } else if (tab === 'Settings' && (settingsTab === 'upscaling' || settingsTab === 'graphics')) {
         drawSettingsTabContent()
       }
       const meta = el('topbar-meta')

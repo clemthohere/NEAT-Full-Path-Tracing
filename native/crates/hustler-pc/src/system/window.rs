@@ -12,7 +12,9 @@ use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+    BLACK_BRUSH, EnumDisplayMonitors, GetMonitorInfoW, GetStockObject, HDC, HMONITOR,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
+    MonitorFromRect, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_F10};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -163,16 +165,75 @@ fn screen(of: HWND, otherwise: u32) -> (HMONITOR, RECT, RECT) {
     }
 }
 
+/// A screen there is, as they are counted off (primary first, then left-to-right, top-to-bottom).
+/// Ported from Tequila v1.0.0 (`tequila-pc/src/system/window.rs`, GPL-3.0-or-later).
+#[derive(Clone, Copy)]
+struct Listed {
+    monitor: HMONITOR,
+    rc_monitor: RECT,
+    rc_work: RECT,
+    primary: bool,
+}
+
+fn screen_number(value: &str) -> Option<usize> {
+    value.trim().parse().ok().filter(|&number| number > 0)
+}
+
+fn count_off(screens: &mut [Listed]) {
+    screens.sort_by_key(|s| (!s.primary, s.rc_monitor.left, s.rc_monitor.top));
+}
+
+fn numbered(screens: &[Listed], number: usize) -> Option<&Listed> {
+    screens.get(number.checked_sub(1)?)
+}
+
+unsafe extern "system" fn list_one(monitor: HMONITOR, _: HDC, _: *mut RECT, into: LPARAM) -> i32 {
+    unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(monitor, &mut info) != 0 {
+            let primary = info.dwFlags & MONITORINFOF_PRIMARY != 0;
+            (*(into as *mut Vec<Listed>)).push(Listed { monitor, rc_monitor: info.rcMonitor, rc_work: info.rcWork, primary });
+        }
+    }
+    1
+}
+
+fn screens() -> Vec<Listed> {
+    let mut screens: Vec<Listed> = Vec::new();
+    // SAFETY: the list outlives the call, and only it writes there meanwhile.
+    unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(list_one), (&raw mut screens) as LPARAM) };
+    count_off(&mut screens);
+    screens
+}
+
+/// The screen the window comes on: the one `LARP_DISPLAY` numbers, or else the primary one.
+fn first_screen() -> (HMONITOR, RECT, RECT) {
+    if let Some(number) = std::env::var("LARP_DISPLAY").ok().and_then(|value| screen_number(&value)) {
+        let screens = screens();
+        if let Some(s) = numbered(&screens, number) {
+            tracing::info!("window: on screen {number} of {}", screens.len());
+            return (s.monitor, s.rc_monitor, s.rc_work);
+        }
+        tracing::warn!("window: screen {number} was asked for and there are {}: the primary one instead", screens.len());
+    }
+    screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY)
+}
+
 fn picture() -> [i32; 2] {
     let packed = PICTURE.load(Acquire);
     [(packed >> 32) as i32, packed as u32 as i32]
 }
 
 fn ordinary_place(of: HWND) -> RECT {
+    ordinary_on(&screen(of, MONITOR_DEFAULTTOPRIMARY).2)
+}
+
+fn ordinary_on(work: &RECT) -> RECT {
     let mut frame = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     // SAFETY: a plain question.
     unsafe { AdjustWindowRectEx(&mut frame, ORDINARY, 0, 0) };
-    place(picture(), &screen(of, MONITOR_DEFAULTTOPRIMARY).2, size(&frame))
+    place(picture(), work, size(&frame))
 }
 
 fn move_to(window: HWND, r: &RECT, more: SET_WINDOW_POS_FLAGS) {
@@ -320,15 +381,16 @@ extern "system" fn create(
     instance: *mut c_void,
     _own: *const c_void,
 ) -> HWND {
+    crate::mods::title_watch::lookup::rejoin();
     PICTURE.store(u64::from(width as u32) << 32 | u64::from(height as u32), Release);
     let whole = BEGINS_WHOLE.load(Acquire);
+    let (_, all, work) = first_screen();
     let at = if whole {
-        let all = screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY).1;
         let at = fitted([width, height], &all);
         BARS.store(size(&at) != size(&all), Release);
         at
     } else {
-        ordinary_place(std::ptr::null_mut())
+        ordinary_on(&work)
     };
     let [w, h] = size(&at);
     let style = if whole { BARE } else { ORDINARY };
@@ -558,6 +620,31 @@ mod tests {
         let all = screen(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY).1;
         assert!(on_a_screen(&rect(all.left + 10, all.top + 10, all.left + 700, all.top + 500)));
         assert!(!on_a_screen(&rect(-30_000, -30_000, -29_000, -29_500)));
+    }
+
+    #[test]
+    fn a_screen_is_asked_for_by_its_number() {
+        assert_eq!(screen_number("1"), Some(1));
+        assert_eq!(screen_number(" 2 "), Some(2));
+        for none in ["default", "", "0", "-1", "1.5", "two"] {
+            assert_eq!(screen_number(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn screens_count_from_the_primary_one_then_from_the_left_and_the_top() {
+        let listed = |id: usize, left, top, primary| {
+            let at = rect(left, top, left + 1920, top + 1080);
+            Listed { monitor: id as HMONITOR, rc_monitor: at, rc_work: at, primary }
+        };
+        let mut screens = [listed(1, 1920, 0, false), listed(2, -1920, 1080, false), listed(3, 0, 0, true), listed(4, -1920, 0, false)];
+        count_off(&mut screens);
+        assert_eq!(screens.map(|s| s.monitor as usize), [3, 4, 2, 1]);
+        assert_eq!(numbered(&screens, 1).map(|s| s.monitor as usize), Some(3));
+        assert_eq!(numbered(&screens, 4).map(|s| s.monitor as usize), Some(1));
+        assert!(numbered(&screens, 5).is_none());
+        assert!(numbered(&screens, 0).is_none());
+        assert!(numbered(&[], 1).is_none());
     }
 
     #[test]

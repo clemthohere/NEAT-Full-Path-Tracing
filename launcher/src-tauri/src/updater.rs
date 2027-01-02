@@ -23,6 +23,23 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const MAX_RELEASE_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_RELEASE_MEMBER: u64 = 128 * 1024 * 1024;
+const MAX_CHECKSUMS_BYTES: u64 = 64 * 1024;
+const MAX_RELEASES_API_BYTES: u64 = 2 * 1024 * 1024;
+
+/// A versioned release available for update or rollback (adapted from Tequila v1.0.0, GPL-3.0-or-later).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReleaseEntry {
+    pub tag: String,
+    pub version: String,
+    pub name: String,
+    pub published_at: String,
+    pub prerelease: bool,
+    pub asset_url: String,
+    pub asset_size: u64,
+    pub checksums_url: String,
+    pub is_current: bool,
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +78,12 @@ struct GitHubRelease {
     body: Option<String>,
     #[serde(default)]
     html_url: String,
+    #[serde(default)]
+    published_at: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     #[serde(default)]
     assets: Vec<GitHubAsset>,
 }
@@ -185,19 +208,52 @@ fn verified_digest(text: &str, repo: &str, version: &str) -> Result<String> {
 
 fn signed_checksum(client: &Client, url: &str, version: &str) -> Result<String> {
     let response = client.get(url).send()?.error_for_status()?;
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_CHECKSUMS_BYTES)
+    {
+        bail!("Release manifest exceeds size limit");
+    }
     let mut body = String::new();
-    response.take(16385).read_to_string(&mut body)?;
-    ensure!(body.len() <= 16384, "Release manifest too large");
+    response
+        .take(MAX_CHECKSUMS_BYTES + 1)
+        .read_to_string(&mut body)?;
+    ensure!(
+        body.len() as u64 <= MAX_CHECKSUMS_BYTES,
+        "Release manifest too large"
+    );
     verified_digest(&body, REPO, version)
 }
 
+fn valid_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 64
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-+_".contains(&b))
+        && !tag.contains("..")
+}
+
+/// Verifies `url` is a canonical HTTPS GitHub release download URL for the pinned `repo`, `tag`, and `name`.
 fn release_asset(repo: &str, tag: &str, name: &str, url: &str) -> bool {
-    !repo.is_empty()
-        && !tag.is_empty()
-        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-        && url.strip_prefix("https://github.com/")
-            .and_then(|path| path.strip_suffix(&format!("/releases/download/{tag}/{name}")))
-            .is_some_and(|owner_project| owner_project.eq_ignore_ascii_case(repo))
+    if repo.is_empty() || !valid_tag(tag) {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if parsed.scheme() != "https"
+        || parsed.host_str() != Some("github.com")
+        || parsed.port().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return false;
+    }
+    let expected = format!("/{repo}/releases/download/{tag}/{name}");
+    parsed.path().eq_ignore_ascii_case(&expected)
 }
 
 fn http_client(timeout: Duration) -> Result<Client> {
@@ -823,20 +879,143 @@ fn collect_retired_shaders(
     Ok(())
 }
 
-/// Download, SHA-256 verify, extract, self-replace, and relaunch NEAT from the latest GitHub Release.
-pub fn install_and_restart(app: &AppHandle, core_exe: &Path) -> Result<UpdateInfo> {
-    let info = check()?;
-    if !info.update_available {
-        bail!("NEAT v{} is already up to date", info.current_version);
-    }
+fn filter_releases(repo: &str, releases: Vec<GitHubRelease>, current: &str) -> Vec<ReleaseEntry> {
+    let mut entries: Vec<ReleaseEntry> = releases
+        .into_iter()
+        .filter(|r| !r.draft)
+        .filter_map(|r| {
+            let asset = r
+                .assets
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(ASSET_NAME))?;
+            let checksums = r
+                .assets
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(CHECKSUMS_NAME))?;
+            if !release_asset(repo, &r.tag_name, ASSET_NAME, &asset.browser_download_url)
+                || !release_asset(
+                    repo,
+                    &r.tag_name,
+                    CHECKSUMS_NAME,
+                    &checksums.browser_download_url,
+                )
+            {
+                return None;
+            }
+            let version = r
+                .tag_name
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .to_owned();
+            let is_current = match (parse_semver(current), parse_semver(&version)) {
+                (Some(a), Some(b)) => a == b,
+                _ => current.eq_ignore_ascii_case(&version),
+            };
+            Some(ReleaseEntry {
+                name: r
+                    .name
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| r.tag_name.clone()),
+                tag: r.tag_name,
+                version,
+                published_at: r.published_at,
+                prerelease: r.prerelease,
+                asset_url: asset.browser_download_url.clone(),
+                asset_size: asset.size,
+                checksums_url: checksums.browser_download_url.clone(),
+                is_current,
+            })
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        parse_semver(&b.version)
+            .cmp(&parse_semver(&a.version))
+            .then_with(|| b.published_at.cmp(&a.published_at))
+    });
+    entries
+}
 
+/// Lists recent GitHub Releases of NEAT's pinned `REPO` that include both `neat-win64.zip` and `SHA256SUMS.txt`.
+pub fn list_releases() -> Result<Vec<ReleaseEntry>> {
+    ensure!(
+        !REPO.is_empty(),
+        "This build has no NEAT update repository configured."
+    );
+    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=20");
+    let client = http_client(Duration::from_secs(20))?;
+    let response = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send()
+        .context("Fetching NEAT releases from GitHub")?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if !status.is_success() {
+        if matches!(
+            status,
+            reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS
+        ) || response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .is_some_and(|v| v == "0")
+        {
+            bail!("GitHub API rate limit reached (HTTP {status}) — try again in a few minutes");
+        }
+        bail!("GitHub returned HTTP {status}");
+    }
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_RELEASES_API_BYTES)
+    {
+        bail!("GitHub release list exceeded size limit");
+    }
+    let mut body = Vec::new();
+    response
+        .take(MAX_RELEASES_API_BYTES + 1)
+        .read_to_end(&mut body)
+        .context("Reading GitHub release list")?;
+    ensure!(
+        body.len() as u64 <= MAX_RELEASES_API_BYTES,
+        "GitHub release list exceeded size limit"
+    );
+    let releases: Vec<GitHubRelease> =
+        serde_json::from_slice(&body).context("Parsing GitHub release list")?;
+    Ok(filter_releases(REPO, releases, CURRENT_VERSION))
+}
+
+fn validate_release_request(
+    repo: &str,
+    tag: &str,
+    asset_url: &str,
+    checksums_url: &str,
+) -> Result<String> {
+    let tag = tag.trim();
+    ensure!(!repo.is_empty(), "No NEAT update repository configured");
+    ensure!(valid_tag(tag), "Invalid release tag");
+    ensure!(
+        release_asset(repo, tag, ASSET_NAME, asset_url)
+            && release_asset(repo, tag, CHECKSUMS_NAME, checksums_url),
+        "Refusing release download outside the pinned NEAT repository or with mismatched tag/checksums URLs"
+    );
+    Ok(tag.trim_start_matches(['v', 'V']).to_owned())
+}
+
+fn apply_and_restart(app: &AppHandle, core_exe: &Path, info: UpdateInfo) -> Result<UpdateInfo> {
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
     let install_dir = current_exe.parent().context("Missing NEAT install directory")?;
     let local_core = install_dir.join("neat.exe");
-    ensure!(current_exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("neat-launcher.exe"))
-        && local_core.is_file()
-        && (core_exe.as_os_str().is_empty() || core_exe.canonicalize()? == local_core.canonicalize()?),
-        "Keep neat-launcher.exe beside neat.exe and select that copy before updating.");
+    ensure!(
+        current_exe
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("neat-launcher.exe"))
+            && local_core.is_file()
+            && (core_exe.as_os_str().is_empty()
+                || core_exe.canonicalize()? == local_core.canonicalize()?),
+        "Keep neat-launcher.exe beside neat.exe and select that copy before updating."
+    );
 
     let client = http_client(Duration::from_secs(300))?;
     let temp = download_verified_zip(app, &client, &info, install_dir)?;
@@ -850,7 +1029,10 @@ pub fn install_and_restart(app: &AppHandle, core_exe: &Path) -> Result<UpdateInf
     );
     let archive_file = temp.reopen().context("Reopening downloaded update archive")?;
     let lock = install_lock(install_dir)?;
-    ensure!(!install_dir.join(JOURNAL).try_exists()?, "Restart to finish the previous update");
+    ensure!(
+        !install_dir.join(JOURNAL).try_exists()?,
+        "Restart to finish the previous update"
+    );
     let apply = apply_archive(archive_file, install_dir)
         .and_then(|launcher| self_replace_executable(&current_exe, &launcher));
     if let Err(error) = apply {
@@ -863,7 +1045,7 @@ pub fn install_and_restart(app: &AppHandle, core_exe: &Path) -> Result<UpdateInf
     emit_progress(
         app,
         "restarting",
-        format!("Updated to v{} — restarting NEAT...", info.latest_version),
+        format!("Switched to v{} — restarting NEAT...", info.latest_version),
         0,
         None,
     );
@@ -873,6 +1055,43 @@ pub fn install_and_restart(app: &AppHandle, core_exe: &Path) -> Result<UpdateInf
         .with_context(|| format!("Relaunching {}", current_exe.display()))?;
     app.exit(0);
     Ok(info)
+}
+
+/// Download, SHA-256 verify, extract, self-replace, and relaunch NEAT from the latest GitHub Release.
+pub fn install_and_restart(app: &AppHandle, core_exe: &Path) -> Result<UpdateInfo> {
+    let info = check()?;
+    if !info.update_available {
+        bail!("NEAT v{} is already up to date", info.current_version);
+    }
+    apply_and_restart(app, core_exe, info)
+}
+
+/// Download, SHA-256 verify, extract, and switch NEAT to a specific pinned GitHub Release tag (upgrade, repair, or rollback).
+pub fn install_release(
+    app: &AppHandle,
+    core_exe: &Path,
+    tag: String,
+    asset_url: String,
+    checksums_url: String,
+) -> Result<UpdateInfo> {
+    let version = validate_release_request(REPO, &tag, &asset_url, &checksums_url)?;
+    let client = http_client(Duration::from_secs(30))?;
+    let digest = signed_checksum(&client, &checksums_url, &version)?;
+    let info = UpdateInfo {
+        current_version: CURRENT_VERSION.to_owned(),
+        latest_version: version,
+        update_available: true,
+        repair: false,
+        release_name: tag.clone(),
+        release_url: format!("https://github.com/{REPO}/releases/tag/{tag}"),
+        notes: String::new(),
+        asset_url: Some(asset_url),
+        asset_size: None,
+        checksums_url: Some(checksums_url),
+        source: "GitHub".to_owned(),
+        signed_digest: Some(digest),
+    };
+    apply_and_restart(app, core_exe, info)
 }
 
 #[cfg(test)]
@@ -1122,5 +1341,72 @@ mod tests {
         assert!(allowed_release_entry("whiskey.exe").is_none());
         assert!(allowed_release_entry("scripts/.. /settings.ini").is_none());
         assert!(allowed_release_entry("scripts/asset:stream").is_none());
+    }
+
+    #[test]
+    fn rollback_filtering_and_url_hardening() {
+        let repo = "clemthohere/NEAT-Xbox-compatibility-layer";
+        let mk = |tag: &str, draft: bool, with_sums: bool| GitHubRelease {
+            tag_name: tag.into(),
+            name: Some(format!("NEAT {tag}")),
+            body: None,
+            html_url: format!("https://github.com/{repo}/releases/tag/{tag}"),
+            published_at: "2026-12-30T00:00:00Z".into(),
+            draft,
+            prerelease: false,
+            assets: {
+                let mut a = vec![GitHubAsset {
+                    name: ASSET_NAME.into(),
+                    browser_download_url: format!("https://github.com/{repo}/releases/download/{tag}/{ASSET_NAME}"),
+                    size: 12345,
+                }];
+                if with_sums {
+                    a.push(GitHubAsset {
+                        name: CHECKSUMS_NAME.into(),
+                        browser_download_url: format!("https://github.com/{repo}/releases/download/{tag}/{CHECKSUMS_NAME}"),
+                        size: 128,
+                    });
+                }
+                a
+            },
+        };
+        let list = filter_releases(
+            repo,
+            vec![
+                mk("v0.18.2", false, true),
+                mk("v0.18.4", false, true),
+                mk("v0.18.5-draft", true, true),
+                mk("v0.18.1", false, false),
+            ],
+            "0.18.4",
+        );
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].tag, "v0.18.4");
+        assert!(list[0].is_current);
+        assert_eq!(list[1].tag, "v0.18.2");
+        assert!(!list[1].is_current);
+
+        // Hardened URL checks
+        let good_zip = format!("https://github.com/{repo}/releases/download/v0.18.2/{ASSET_NAME}");
+        let good_sums = format!("https://github.com/{repo}/releases/download/v0.18.2/{CHECKSUMS_NAME}");
+        assert_eq!(
+            validate_release_request(repo, "v0.18.2", &good_zip, &good_sums).unwrap(),
+            "0.18.2"
+        );
+        for bad in [
+            format!("http://github.com/{repo}/releases/download/v0.18.2/{ASSET_NAME}"),
+            format!("https://github.com:443/{repo}/releases/download/v0.18.2/{ASSET_NAME}"),
+            format!("https://user@github.com/{repo}/releases/download/v0.18.2/{ASSET_NAME}"),
+            format!("https://github.com/{repo}/releases/download/v0.18.2/{ASSET_NAME}?evil=1"),
+            format!("https://github.com/{repo}/releases/download/v0.18.2/{ASSET_NAME}#frag"),
+            format!("https://github.com/evil/fork/releases/download/v0.18.2/{ASSET_NAME}"),
+            format!("https://github.com/{repo}/releases/download/v0.18.3/{ASSET_NAME}"),
+        ] {
+            assert!(
+                validate_release_request(repo, "v0.18.2", &bad, &good_sums).is_err(),
+                "must reject {bad}"
+            );
+        }
+        assert!(validate_release_request(repo, "../evil", &good_zip, &good_sums).is_err());
     }
 }

@@ -17,6 +17,16 @@ use crate::counts::{add, time};
 use crate::crew::{Haste, Job};
 use crate::{Sound, guard, lock, memory, program, sound};
 
+/// Ported from Tequila v1.0.0 (`tequila-sound/src/opus.rs`, by albiiced, GPL-3.0-or-later).
+type OpusObserver = fn(u32, Option<&[u8]>);
+static OBSERVER: std::sync::OnceLock<OpusObserver> = std::sync::OnceLock::new();
+
+/// Observe compressed audio in stream order. None marks a stream boundary.
+/// The observer borrows bytes only until it returns. Decoding is unaffected.
+pub fn observe_opus(observer: OpusObserver) {
+    let _ = OBSERVER.set(observer);
+}
+
 const STREAMS: usize = 256;
 const SLOTS: usize = 128;
 /// The bytes a slot has for a packet, and for its samples: 20 ms in stereo.
@@ -166,6 +176,10 @@ impl Sound {
             // (One that is longer than its room, which none is, comes out as a bad one.)
             let bytes = (request.bytes as usize).saturating_sub(HEAD).min(PACKET);
             data.copy_from_nonoverlapping(request.packet.add(HEAD), bytes);
+            if let Some(observer) = OBSERVER.get().filter(|_| bytes > 0) {
+                // The slot has its own copy and is not yet visible to the decoder.
+                observer(at as u32, Some(std::slice::from_raw_parts(data, bytes)));
+            }
             let samples = block.add(SLOTS * PACKET + slot * SAMPLES).cast();
             let (drop, channels) = ((request.drop as usize).min(FRAMES), request.channels.clamp(1, 2) as usize);
             lock(&stream.decoding).packet = Some(Packet { data, bytes, samples, drop, channels });
@@ -243,6 +257,11 @@ impl Sound {
                 continue;
             }
             stream.way.store(NONE, Relaxed);
+            if matches!(state, STARTING | RESETTING | ENDING)
+                && let Some(observer) = OBSERVER.get()
+            {
+                observer(at as u32, None);
+            }
             let at = at as i32;
             // SAFETY: the engine's own functions, with a stream of its table.
             unsafe {

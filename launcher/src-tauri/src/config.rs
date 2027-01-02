@@ -47,6 +47,8 @@ pub struct Paths {
 #[serde(remote = "Self", default, rename_all = "camelCase")]
 pub struct LaunchOptions {
     pub resolution: String,
+    /// Target monitor for `LARP_DISPLAY`: `"default"` (primary) or a 1-based monitor index (`"1"`..`"32"`).
+    pub display: String,
     pub skip_intro: bool,
     pub close_on_launch: bool,
     pub stream_budget: Option<u64>,
@@ -201,6 +203,7 @@ impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             resolution: DEFAULT.into(),
+            display: DEFAULT.into(),
             skip_intro: true,
             close_on_launch: true,
             stream_budget: None,
@@ -507,6 +510,14 @@ impl Config {
         ensure!(
             options.game_language == "auto" || GAME_LANGUAGES.contains(&options.game_language.as_str()),
             "Choose a language of the game"
+        );
+        ensure!(
+            options.display == DEFAULT
+                || options
+                    .display
+                    .parse::<usize>()
+                    .is_ok_and(|n| (1..=32).contains(&n)),
+            "Choose the primary display or a display number from 1 to 32"
         );
         ensure!(
             matches!(options.prepare_mode.as_str(), "fast" | "balanced" | "full"),
