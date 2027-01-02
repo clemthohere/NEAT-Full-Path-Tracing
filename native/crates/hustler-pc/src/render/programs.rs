@@ -611,6 +611,6 @@ mod tests {
         let budget = WaitBudget::new(None);
         assert!(!budget.keeps_once && budget.is_for(&Pipeline::compute(1)));
         let default = WaitBudget::new(Some(Duration::from_millis(DEFAULT_PIPELINE_WAIT_MS)));
-        assert_eq!(default.keeps_once, super::no_drop_once::on());
+        assert_eq!(default.keeps_once, super::super::no_drop_once::on());
     }
 }

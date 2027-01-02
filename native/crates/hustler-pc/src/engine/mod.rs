@@ -68,7 +68,7 @@ mod small;
 mod steady_reflections;
 mod street_lamps;
 mod tables;
-mod texture_distance;
+pub(crate) mod texture_distance;
 mod textures;
 pub mod threads;
 pub(crate) mod timecycle;

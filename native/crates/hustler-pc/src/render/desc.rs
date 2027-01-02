@@ -57,3 +57,10 @@ pub struct Pipeline {
     /// `None` for a compute pipeline.
     pub graphics: Option<Graphics>,
 }
+
+impl Pipeline {
+    /// That of compute program `hash`.
+    pub fn compute(hash: u64) -> Pipeline {
+        Pipeline { compute: Some(hash), mesh: None, vertex: None, pixel: None, graphics: None }
+    }
+}
