@@ -115,20 +115,55 @@ pub(super) fn layer_constants() -> [u32; 36] {
     layer_words(active, display_peak, white(), ui_white())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiBlend {
+    Encoded,
+    Legacy,
+    Linear,
+}
+
+impl UiBlend {
+    fn select(light: Option<&str>, linear: Option<&str>) -> Self {
+        if light.and_then(yes_or_no) == Some(false) {
+            Self::Encoded
+        } else if linear.and_then(yes_or_no) == Some(false) {
+            Self::Legacy
+        } else {
+            Self::Linear
+        }
+    }
+}
+
+fn yes_or_no(text: &str) -> Option<bool> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" | "yes" => Some(true),
+        "0" | "off" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn ui_blend() -> UiBlend {
+    static BLEND: OnceLock<UiBlend> = OnceLock::new();
+    *BLEND.get_or_init(|| {
+        UiBlend::select(
+            std::env::var("LARP_HDR_UI_LIGHT").ok().as_deref(),
+            std::env::var("LARP_PC_HDR_LINEAR_UI").ok().as_deref(),
+        )
+    })
+}
+
+/// Whether `screen.hlsl` blends translucent SDR HUD/text over an HDR10 scene in linear BT.2020 nits
+/// (Gamerviciado / SavageCore/EngineHook `857db75`, via Tequila v2.0.0 `f00ce51d`).
+/// On by default; `LARP_PC_HDR_LINEAR_UI=0` or `LARP_HDR_UI_LIGHT=0` restores legacy PQ-encoded blending.
+pub(super) fn laid_linear_ui() -> bool {
+    ui_blend() == UiBlend::Linear
+}
+
 /// `LARP_HDR_UI_LIGHT` (on by default across all resolutions; `0`/`off`/`false`: off, Tequila #487):
 /// the interface is laid over the picture as light, using the HDR UI white level.
 #[allow(dead_code)]
 pub(super) fn laid_as_light(shows: bool) -> Option<f32> {
-    static ASKED: OnceLock<Option<bool>> = OnceLock::new();
-    let asked = *ASKED.get_or_init(|| {
-        let v = std::env::var("LARP_HDR_UI_LIGHT").ok()?;
-        match v.trim().to_ascii_lowercase().as_str() {
-            "1" | "on" | "true" | "yes" => Some(true),
-            "0" | "off" | "false" | "no" => Some(false),
-            _ => None,
-        }
-    });
-    if !shows || !asked.unwrap_or(true) {
+    if !shows || ui_blend() == UiBlend::Encoded {
         return None;
     }
     Some(ui_white())
@@ -286,25 +321,49 @@ fn screens_range(d: &ScreenDesc) -> Option<[f32; 3]> {
         .then(|| [or(d.darkest, 0.0, 0.001), max, or(d.all_over, 100.0, max)])
 }
 
-/// The screen the game comes up on: the first one, which begins at nought.
+/// Index of the screen with the largest overlap with `window` (`[left, top, right, bottom]`), falling back to the first if none overlap.
+fn pick_screen(window: [i32; 4], screens: &[[i32; 4]]) -> Option<usize> {
+    if screens.is_empty() {
+        return None;
+    }
+    let overlap = |s: &[i32; 4]| {
+        let w = (window[2].min(s[2]) - window[0].max(s[0])).max(0) as i64;
+        let h = (window[3].min(s[3]) - window[1].max(s[1])).max(0) as i64;
+        w * h
+    };
+    screens.iter().enumerate().max_by_key(|(_, s)| overlap(s)).map(|(i, _)| i)
+}
+
+/// The screen with most of the window; before there is one, the screen it will come on (`LARP_DISPLAY`, or else the primary one)
+/// (Tequila v2.0.0 `270d07b7`, Giorgio Iacoboni). The engine asks for HDR before it makes its window.
 fn screen() -> Option<ScreenDesc> {
     /// Its place among the functions of an `IDXGIOutput6`.
     const GET_DESC1: usize = 27;
+    let its = crate::system::window::handle().and_then(|window| {
+        let mut r = windows_sys::Win32::Foundation::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: a plain question; Windows takes any number for a window.
+        (unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowRect(window as _, &mut r) } != 0).then_some(r)
+    });
+    let at = its.unwrap_or_else(crate::system::window::coming_on);
+    let target = [at.left, at.top, at.right, at.bottom];
+    let mut all = Vec::new();
     // SAFETY: plain questions.
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         let cards = (0..).map_while(|i| factory.EnumAdapters1(i).ok());
-        let mut outputs = cards.flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok()));
-        outputs.find_map(|o| {
-            let o = o.cast::<IDXGIOutput6>().ok()?;
+        for o in cards.flat_map(|card| (0..).map_while(move |i| card.EnumOutputs(i).ok())) {
+            let Ok(o) = o.cast::<IDXGIOutput6>() else { continue };
             let ask: unsafe extern "system" fn(*mut c_void, *mut ScreenDesc) -> HRESULT =
                 std::mem::transmute(*(*o.as_raw().cast::<*const usize>()).add(GET_DESC1));
             let mut d = ScreenDesc::default();
-            ask(o.as_raw(), &mut d).ok().ok()?;
-            let [left, top, right, bottom] = d.place;
-            (left <= 0 && top <= 0 && right > 0 && bottom > 0).then_some(d)
-        })
+            if ask(o.as_raw(), &mut d).is_ok() {
+                all.push(d);
+            }
+        }
     }
+    let places: Vec<[i32; 4]> = all.iter().map(|d| d.place).collect();
+    let best = pick_screen(target, &places)?;
+    all.into_iter().nth(best)
 }
 
 /// Tells Windows how the colours of a window's buffers are meant.
@@ -720,5 +779,221 @@ mod tests {
         assert!(!pack_ready(&plain_pack));
         assert!(!ON.load(Relaxed), "a pack without HDR join turns HDR off for the run");
         ask(None);
+    }
+
+    #[test]
+    fn pick_screen_matches_window_and_larp_display() {
+        const A: [i32; 4] = [0, 0, 1920, 1080];
+        const B: [i32; 4] = [1920, 0, 3840, 1080];
+        let on = |w| pick_screen(w, &[A, B]);
+        assert_eq!([[100, 100, 1000, 900], [1500, 100, 2900, 900], [1500, 100, 2300, 900]].map(on), [Some(0), Some(1), Some(0)]);
+        assert_eq!((pick_screen(A, &[B, A]), pick_screen(B, &[A, B]), pick_screen(A, &[])), (Some(1), Some(1), None));
+    }
+
+    #[test]
+    fn linear_ui_defaults_on_and_respects_both_rollbacks() {
+        for value in [None, Some("1"), Some("auto")] {
+            assert_eq!(UiBlend::select(None, value), UiBlend::Linear);
+        }
+        for value in ["0", " off ", "false", "no"] {
+            assert_eq!(UiBlend::select(Some("1"), Some(value)), UiBlend::Legacy);
+            assert_eq!(UiBlend::select(Some(value), Some("1")), UiBlend::Encoded);
+            assert_eq!(UiBlend::select(Some(value), Some("0")), UiBlend::Encoded);
+        }
+    }
+
+    /// Run the shipped `screen_texel.dxil` pixel shader on WARP, verifying linear BT.2020 HUD blending vs legacy PQ blending.
+    #[test]
+    fn hdr10_glyph_coverage_matches_linear_bt2020() {
+        use std::mem::ManuallyDrop;
+
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+        use windows::Win32::Graphics::Direct3D12::*;
+        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_SAMPLE_DESC};
+
+        use crate::d3d::tests::transition;
+        use crate::render::testgpu::{Gpu, committed};
+
+        let Some(gpu) = Gpu::get() else {
+            eprintln!("skipped: no D3D12 WARP device");
+            return;
+        };
+        const HDR: DXGI_FORMAT = DXGI_FORMAT_R10G10B10A2_UNORM;
+        let compose = |scene: [u32; 3], ui: [u32; 8], white: f32, linear: bool| -> [[u32; 3]; 8] {
+            let device = &gpu.device;
+            let constants = D3D12_ROOT_PARAMETER1 {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { Constants: D3D12_ROOT_CONSTANTS { Num32BitValues: 6, ..Default::default() } },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+            };
+            let sampler = D3D12_STATIC_SAMPLER_DESC {
+                Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+                AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+                MaxLOD: D3D12_FLOAT32_MAX,
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL,
+                ..Default::default()
+            };
+            let desc = D3D12_VERSIONED_ROOT_SIGNATURE_DESC {
+                Version: D3D_ROOT_SIGNATURE_VERSION_1_1,
+                Anonymous: D3D12_VERSIONED_ROOT_SIGNATURE_DESC_0 {
+                    Desc_1_1: D3D12_ROOT_SIGNATURE_DESC1 {
+                        NumParameters: 1,
+                        pParameters: &constants,
+                        NumStaticSamplers: 1,
+                        pStaticSamplers: &sampler,
+                        Flags: D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED,
+                    },
+                },
+            };
+            // SAFETY: all views, textures and pipeline state outlive the synchronous draw and copies.
+            unsafe {
+                let mut blob = None;
+                D3D12SerializeVersionedRootSignature(&desc, &mut blob, None).unwrap();
+                let blob = blob.unwrap();
+                let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize());
+                let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).unwrap();
+                let code = |b: &[u8]| D3D12_SHADER_BYTECODE { pShaderBytecode: b.as_ptr().cast(), BytecodeLength: b.len() };
+                let mut pipeline = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
+                    pRootSignature: ManuallyDrop::new(Some(root.clone())),
+                    VS: code(include_bytes!("../../shaders/screen_corner.dxil")),
+                    PS: code(include_bytes!("../../shaders/screen_texel.dxil")),
+                    SampleMask: u32::MAX,
+                    RasterizerState: D3D12_RASTERIZER_DESC { FillMode: D3D12_FILL_MODE_SOLID, CullMode: D3D12_CULL_MODE_NONE, ..Default::default() },
+                    PrimitiveTopologyType: D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
+                    NumRenderTargets: 1,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    ..Default::default()
+                };
+                pipeline.RTVFormats[0] = HDR;
+                pipeline.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
+                let state = device.CreateGraphicsPipelineState::<ID3D12PipelineState>(&pipeline);
+                ManuallyDrop::drop(&mut pipeline.pRootSignature);
+                let state = state.unwrap();
+                let heap = |kind, count, flags| -> ID3D12DescriptorHeap {
+                    device
+                        .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC { Type: kind, NumDescriptors: count, Flags: flags, NodeMask: 0 })
+                        .unwrap()
+                };
+                let views = heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE);
+                let targets = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE);
+                let target = targets.GetCPUDescriptorHandleForHeapStart();
+                let texture = |format, initial| {
+                    let desc = D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                        Width: 8,
+                        Height: 1,
+                        DepthOrArraySize: 1,
+                        MipLevels: 1,
+                        Format: format,
+                        SampleDesc: pipeline.SampleDesc,
+                        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+                        ..Default::default()
+                    };
+                    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+                    let mut resource: Option<ID3D12Resource> = None;
+                    device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, initial, None, &mut resource).unwrap();
+                    resource.unwrap()
+                };
+                let copy_rows = |tex: &ID3D12Resource, buf: &ID3D12Resource, format: DXGI_FORMAT, to_tex: bool| {
+                    let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                        Offset: 0,
+                        Footprint: D3D12_SUBRESOURCE_FOOTPRINT { Format: format, Width: 8, Height: 1, Depth: 1, RowPitch: 256 },
+                    };
+                    let tex_loc = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::transmute_copy(tex),
+                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    };
+                    let buf_loc = D3D12_TEXTURE_COPY_LOCATION {
+                        pResource: std::mem::transmute_copy(buf),
+                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: footprint },
+                    };
+                    gpu.run(|list| {
+                        if to_tex {
+                            list.CopyTextureRegion(&tex_loc, 0, 0, 0, &buf_loc, None);
+                        } else {
+                            list.CopyTextureRegion(&buf_loc, 0, 0, 0, &tex_loc, None);
+                        }
+                    });
+                };
+                let out = texture(HDR, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                device.CreateRenderTargetView(&out, None, target);
+                let buffer = committed(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+                let mut view = views.GetCPUDescriptorHandleForHeapStart();
+                let mut plane = |format, pixels: [u32; 8]| {
+                    let t = texture(format, D3D12_RESOURCE_STATE_COPY_DEST);
+                    gpu.write_buffer(&buffer, 0, &pixels.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+                    copy_rows(&t, &buffer, format, true);
+                    device.CreateShaderResourceView(&t, None, view);
+                    view.ptr += device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) as usize;
+                    t
+                };
+                let base = plane(HDR, [scene[0] | scene[1] << 10 | scene[2] << 20 | 3 << 30; 8]);
+                let over = plane(DXGI_FORMAT_R8G8B8A8_UNORM, ui);
+                gpu.run(|list| {
+                    list.ResourceBarrier(
+                        &[&base, &over].map(|t| transition(t, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)),
+                    );
+                    list.SetDescriptorHeaps(&[Some(views.clone())]);
+                    list.SetGraphicsRootSignature(&root);
+                    list.SetPipelineState(&state);
+                    let what = 1u32 | 4u32 | if linear { 8u32 } else { 0u32 };
+                    let words = [0u32, 1u32, what, white.to_bits(), 8.0f32.to_bits(), 1.0f32.to_bits()];
+                    list.SetGraphicsRoot32BitConstants(0, words.len() as u32, words.as_ptr().cast(), 0);
+                    list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                    list.RSSetViewports(&[D3D12_VIEWPORT { Width: 8.0, Height: 1.0, MaxDepth: 1.0, ..Default::default() }]);
+                    list.RSSetScissorRects(&[RECT { left: 0, top: 0, right: 8, bottom: 1 }]);
+                    list.OMSetRenderTargets(1, Some(&target), false, None);
+                    list.DrawInstanced(3, 1, 0, 0);
+                    list.ResourceBarrier(&[transition(&out, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                });
+                copy_rows(&out, &buffer, HDR, false);
+                let bytes = gpu.read_buffer(&buffer, 0, 32);
+                std::array::from_fn(|x| {
+                    let pixel = u32::from_le_bytes(bytes[4 * x..4 * x + 4].try_into().unwrap());
+                    [0, 10, 20].map(|shift| (pixel >> shift) & 1023u32)
+                })
+            }
+        };
+        let scene = [520, 0, 769];
+        let ui = [0, 0x0000_00ff, 0x0101_0101, 0x4040_4040, 0x8040_4040, 0x8000_8000, 0x8000_0000, 0xffff_ffff];
+        let decode = |code| {
+            let p = (f64::from(code) / 1023.0).powf(1.0 / 78.84375);
+            10000.0 * ((p - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * p)).powf(1.0 / 0.1593017578125)
+        };
+        let encode = |nits: f64| {
+            let p = (nits / 10000.0).powf(0.1593017578125);
+            (1023.0 * ((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p)).powf(78.84375)).round() as u32
+        };
+        let matrix = [[0.6274039, 0.3292830, 0.0433131], [0.0690973, 0.9195404, 0.0113623], [0.0163914, 0.0880133, 0.8955953]];
+        for white in [80.0, 203.0, 240.0] {
+            let pixels = compose(scene, ui, white, true);
+            for (x, pixel) in ui.into_iter().enumerate() {
+                let coverage = f64::from(pixel >> 24);
+                if coverage == 0.0 {
+                    assert_eq!(pixels[x], scene);
+                    continue;
+                }
+                let a = coverage / 255.0;
+                let rgb = [0, 8, 16].map(|shift| (f64::from((pixel >> shift) & 255u32) / coverage).powf(2.2));
+                for (i, row) in matrix.iter().enumerate() {
+                    let light = row.iter().zip(rgb).map(|(m, c)| m * c).sum::<f64>() * f64::from(white);
+                    let want = encode(decode(scene[i]) * (1.0 - a) + light * a);
+                    assert!(pixels[x][i].abs_diff(want) <= 1, "{white} nits, pixel {x}, channel {i}: {} vs {want}", pixels[x][i]);
+                }
+            }
+        }
+        // Legacy PQ-encoded blend stays distinct on partial coverage while matching clear and opaque pixels.
+        let legacy = compose(scene, ui, 203.0, false);
+        let linear = compose(scene, ui, 203.0, true);
+        assert_eq!(linear[0], legacy[0]);
+        assert_eq!(linear[7], legacy[7]);
+        assert_ne!(linear[3], legacy[3]);
+        let errors = gpu.complaints();
+        assert!(errors.is_empty(), "{}", errors.join(" | "));
     }
 }

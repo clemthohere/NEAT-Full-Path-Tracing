@@ -362,6 +362,20 @@ impl Made {
         self.state()
     }
 
+    /// [`Self::wait`] for a draw that may be made only once: while the driver is at it, it is not left out because `most` is over.
+    /// Ends when the driver is done, refuses it, or is [`Self::is_stuck`] (Tequila v2.0.0 `2476f375`, thefrizzynero).
+    pub(super) fn wait_once(&self, most: Duration) -> bool {
+        self.wait(most).is_some() || {
+            while self.is_begun() && !self.is_stuck() && self.failed().is_none() && self.wait(Duration::from_secs(1)).is_none() {}
+            self.state().is_some()
+        }
+    }
+
+    /// The driver is at it now.
+    fn is_begun(&self) -> bool {
+        self.since.load(Ordering::Acquire) != 0
+    }
+
     /// Waits, however long it takes, until it is made or it is known that it never will be: whoever makes it comes to an end, or is [`STUCK`].
     pub(super) fn wait_until_over(&self) {
         self.wait_for(None);
@@ -1271,14 +1285,20 @@ impl Shared {
         let micros = began.elapsed().as_micros() as u64;
         if now && began.elapsed() >= LONG && self.long.fetch_add(1, Ordering::AcqRel) < TOLD {
             let from = match &result {
-                Ok((_, true)) => "from disk",
+                Ok((_, Some(_))) => "from disk",
                 Ok(_) => "compiled",
                 Err(_) => "refused",
             };
             tracing::info!("PC renderer: {}: a draw waited {:.0} ms for it ({from}); its thread was at work for {:.0} % of that", recipe.programs, micros as f64 / 1000.0, at_work.share());
         }
+        // Only what a draw waited for: many threads at the driver at once are slower for other reasons.
+        let work = if now && let Ok((_, Some(name))) = &result {
+            Some((*name, worked(micros, at_work.share())))
+        } else {
+            None
+        };
         let result = result.map(|(state, from_disk)| {
-            if from_disk {
+            if from_disk.is_some() {
                 self.from_disk.fetch_add(1, Ordering::AcqRel);
                 self.from_disk_micros.fetch_add(micros, Ordering::AcqRel);
             }
@@ -1300,8 +1320,16 @@ impl Shared {
             lock(&self.there).push(made.clone());
         }
         made.finish(result.map_err(|refusal| refusal.why));
+        // (Behind the draw's back: this may write a file.)
+        if let Some((name, work)) = work {
+            super::finished::loaded(name, work);
+        }
         true
     }
+}
+
+fn worked(micros: u64, share: f64) -> Duration {
+    Duration::from_micros(((micros as f64) * (share.clamp(0.0, 100.0) / 100.0)).round() as u64)
 }
 
 /// How much of a time a thread has been running, by the processor's own count.
@@ -1542,22 +1570,22 @@ struct Recipe {
 
 impl Recipe {
     /// The pipeline, and whether the driver had made it before and only had to be given that back.
-    fn make(&self, device: &ID3D12Device2, pack: &Pack, compiled: Option<&Compiled>, broken: Option<&Broken>) -> Result<(ID3D12PipelineState, bool), Refusal> {
+    fn make(&self, device: &ID3D12Device2, pack: &Pack, compiled: Option<&Compiled>, broken: Option<&Broken>) -> Result<(ID3D12PipelineState, Option<Name>), Refusal> {
         let make = || {
             let (first, pixel) = self.programs.code(pack)?;
             let name = self.name_with(&first, pixel.as_deref());
             if broken.is_some_and(|broken| broken.has(name)) {
                 return Err(format!("this driver's compiler crashes on it, so it is left out ({name:032x})").into());
             }
-            let Some(compiled) = compiled.filter(|_| self.lasting) else { return Ok((self.make_of(device, &first, pixel.as_deref(), None)?, false)) };
+            let Some(compiled) = compiled.filter(|_| self.lasting) else { return Ok((self.make_of(device, &first, pixel.as_deref(), None)?, None)) };
             if let Some(blob) = compiled.get(name) {
                 match self.make_of(device, &first, pixel.as_deref(), Some(&blob)) {
-                    Ok(state) => return Ok((state, true)),
+                    Ok(state) => return Ok((state, Some(name))),
                     Err(r) if r.not_blob() => return Err(r),
                     Err(_) => compiled.refused(),
                 }
             }
-            self.compile(device, &first, pixel.as_deref(), compiled, name).map(|state| (state, false))
+            self.compile(device, &first, pixel.as_deref(), compiled, name).map(|state| (state, None))
         };
         make().map_err(|r| Refusal { why: format!("{}: {}", self.programs, r.why), ..r })
     }
@@ -3231,5 +3259,49 @@ pub(crate) mod tests {
             make(&device, &pack, some, &mut went);
         }
         went.print(began);
+    }
+
+    #[test]
+    fn what_is_made_once_outwaits_a_slow_driver_and_no_dead_one() {
+        let ms = Duration::from_millis;
+        let plan = || {
+            Arc::new(Plan {
+                slot_entries: Vec::new(),
+                slot_index: Default::default(),
+                writes_any: false,
+                named: true,
+                system: None,
+                reno4: None,
+                stages: Vec::new(),
+                dwords: 0,
+            })
+        };
+        let made = || Made::new(plan(), None, Rectangles::No, None, 0);
+        let took = |of: &Made| {
+            let began = Instant::now();
+            assert!(!of.wait_once(ms(20)));
+            began.elapsed()
+        };
+        assert!(took(&made()) < ms(900), "nobody has begun it");
+        let begun = || {
+            let of = made();
+            of.asked.store(NOW, Ordering::Release);
+            assert!(of.begin());
+            of
+        };
+        let slow = begun();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(ms(400));
+                slow.finish(Err("refused".into()));
+            });
+            assert!(slow.wait(ms(20)).is_none() && slow.failed().is_none(), "any other draw is left out by now");
+            assert!(took(&slow) >= ms(200), "it waits for the driver's answer");
+        });
+        assert_eq!(slow.failed(), Some("refused"));
+        let long = STUCK.as_millis() as u64 + 1000;
+        let stuck = begun();
+        stuck.since.store(clock().saturating_sub(long), Ordering::Release);
+        assert!(took(&stuck) < ms(900));
     }
 }

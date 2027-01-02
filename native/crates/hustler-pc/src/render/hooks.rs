@@ -1299,7 +1299,11 @@ extern "system" fn created(object: usize, init: *const Init) -> u64 {
     let result = original!(O_CREATE, fn(usize, *const Init) -> u64, object, init);
     if result & 0xff != 0 {
         // SAFETY: the buffer the engine has just made.
-        listening("a buffer's creation", |s| unsafe { s.buffers.created(object) });
+        listening("a buffer's creation", |s| unsafe {
+            if !ray_scratch::left_bare(s, object) && !hair_pieces::taken(object) {
+                s.buffers.created(object);
+            }
+        });
     }
     result
 }
@@ -1523,7 +1527,7 @@ impl State {
             18 => return Self::tell([crate::system::line(), crate::system::others()].into_iter().flatten()),
             19 => return Self::tell([crate::engine::order::line(), crate::engine::beside_shared::line()].into_iter().flatten()),
             20 => return Self::tell([crate::engine::ray_scene::line(), crate::engine::ray_pool::line(), crate::engine::title_pools::line(), crate::engine::mirror_trees::line()].into_iter().flatten()),
-            21 => return Self::tell(crate::engine::jobs::lines().into_iter()),
+            21 => return Self::tell(crate::engine::jobs::lines().into_iter().chain(super::tex_frame_budget::line())),
             22 => return Self::tell(crate::engine::turns::lines().into_iter().chain(crate::engine::driver_threads::line())),
             23 => return Self::tell(crate::system::own_heap::lines().into_iter()),
             24 => {
@@ -1562,8 +1566,12 @@ macro_rules! table {
     (@) => { None };
 }
 
+#[path = "hair_pieces.rs"]
+mod hair_pieces;
 #[path = "hooks_rays.rs"]
 pub(super) mod rays;
+#[path = "ray_scratch.rs"]
+mod ray_scratch;
 
 // ---------------------------------------------------------------------------
 // The table.
@@ -1755,6 +1763,7 @@ pub(super) unsafe fn install(base: usize, r: Arc<Renderer>, lists: Arc<Submissio
         super::rings::install(base)?;
         on256::install(base)?;
         super::asked::install(base);
+        hair_pieces::install(base);
     }
     tracing::info!("PC renderer: {} functions of the engine's are replaced or watched", table.len());
     Ok(())

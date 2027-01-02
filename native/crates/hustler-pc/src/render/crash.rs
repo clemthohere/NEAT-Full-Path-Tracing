@@ -36,14 +36,27 @@ pub(crate) fn watched() -> bool {
 
 fn kept() -> [bool; 2] {
     static KEPT: OnceLock<[bool; 2]> = OnceLock::new();
-    *KEPT.get_or_init(|| kept_for(std::env::var("LARP_D3D12_DRED").ok().as_deref()))
+    *KEPT.get_or_init(|| {
+        let Some(what) = std::env::var_os("LARP_D3D12_DRED") else { return [false, false] };
+        let kept = asked(&what.to_string_lossy());
+        match kept {
+            Some([true, true]) => tracing::warn!(?what, "PC renderer: the full crash record is on (LARP_D3D12_DRED): it costs many frames a second"),
+            Some([true, false]) => tracing::info!(?what, "PC renderer: crash record (LARP_D3D12_DRED)"),
+            Some([false, false]) => {}
+            Some([false, true]) => {}
+            None => tracing::warn!(?what, "PC renderer: LARP_D3D12_DRED is 1, faults or 0: the crash record stays off"),
+        }
+        kept.unwrap_or_default()
+    })
 }
 
-fn kept_for(what: Option<&str>) -> [bool; 2] {
-    match what.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("" | "0" | "off" | "false" | "no") => [false, false],
-        Some("faults") => [true, false],
-        Some(_) => [true, true],
+/// What a value of `LARP_D3D12_DRED` asks for, `None` for one that is not known (Tequila v2.0.0 `597fa1aa`, napfkuchen1).
+fn asked(what: &str) -> Option<[bool; 2]> {
+    match what.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" => Some([true, true]),
+        "faults" | "hw" => Some([true, false]),
+        "" | "0" | "off" | "false" | "no" => Some([false, false]),
+        _ => None,
     }
 }
 
@@ -269,14 +282,17 @@ mod tests {
 
     #[test]
     fn dred_env_handles_disabled_faults_and_enabled_values() {
-        for off in [None, Some(""), Some("   "), Some("0"), Some("off"), Some("OFF"), Some(" false "), Some("No")] {
-            assert_eq!(kept_for(off), [false, false], "{off:?}");
+        for off in ["", "   ", "0", "off", "OFF", " false ", "No"] {
+            assert_eq!(asked(off), Some([false, false]), "{off:?}");
         }
-        for faults in [Some("faults"), Some(" FAULTS ")] {
-            assert_eq!(kept_for(faults), [true, false], "{faults:?}");
+        for faults in ["faults", " FAULTS ", "faults\r", "hw"] {
+            assert_eq!(asked(faults), Some([true, false]), "{faults:?}");
         }
-        for on in [Some("1"), Some("on"), Some("true"), Some("yes"), Some("all")] {
-            assert_eq!(kept_for(on), [true, true], "{on:?}");
+        for on in ["1", "on", "TRUE", " 1\r"] {
+            assert_eq!(asked(on), Some([true, true]), "{on:?}");
+        }
+        for unknown in ["fault", "all", "yes"] {
+            assert_eq!(asked(unknown), None, "{unknown:?}");
         }
     }
 }

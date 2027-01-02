@@ -1136,6 +1136,7 @@ impl Pass {
         const COVERED: u32 = 1;
         const UNDER_IS_PLAIN: u32 = 2;
         const OVER_IS_PLAIN: u32 = 4;
+        const OVER_LINEAR: u32 = 8;
         let pipeline = self.pipeline(device, format, false)?;
         let slot = 2 * (n % IN_THE_AIR as u32);
         // SAFETY: the caller's; the slots are this list's alone.
@@ -1159,7 +1160,13 @@ impl Pass {
                 what |= UNDER_IS_PLAIN;
             }
             if let Some(over) = &laid.over {
-                what |= COVERED | if bright && !over.bright { OVER_IS_PLAIN } else { 0 };
+                what |= COVERED;
+                if bright && !over.bright {
+                    what |= OVER_IS_PLAIN;
+                    if hdr::laid_linear_ui() {
+                        what |= OVER_LINEAR;
+                    }
+                }
             }
             let constants = [slot, slot + 1, what, laid.white.to_bits(), (size[0] as f32).to_bits(), (size[1] as f32).to_bits()];
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);

@@ -131,10 +131,14 @@ fn windows_cache_healthy(place_bytes: u64, code_bytes: u64) -> bool {
     code_bytes < MIN_CODE_FOR_CACHE_RATIO || place_bytes >= code_bytes / WHOLE_CACHE_PART
 }
 
+/// `0`: a preparation counts as whole without checking whether Windows' file grew with it (`Ready::conclude`, Tequila v2.0.0 `2476f375`, thefrizzynero).
+const GROWTH: &str = "LARP_PC_PREPARE_GROWTH";
+
 impl Ready {
     // (3: the places of a pipeline's samplers are part of what it is kept under, [`super::sampler_places::places`]; what is kept is made anew. 4: what
-    // was compiled is finished in another process, [`Came::halves`]. 5: what the driver keeps of ours stays.)
-    const TAG: &[u8; 8] = b"HPCDONE5";
+    // was compiled is finished in another process, [`Came::halves`]. 5: what the driver keeps of ours stays. 6: Windows' file is verified to have grown
+    // without a second probe device wiping it.)
+    const TAG: &[u8; 8] = b"HPCDONE6";
 
     /// `head`: names the card and what belongs to it ([`compiled::card`]). `files`: a file that is another one has another length or time.
     fn new(folder: &Path, program: &Path, head: &[u8], files: &[PathBuf]) -> Ready {
@@ -159,23 +163,31 @@ impl Ready {
         std::fs::metadata(self.folder.join(compiled::CODE)).map_or(0, |m| m.len())
     }
 
+    fn read_place(&self) -> Option<(u64, Place)> {
+        let have = std::fs::read(&self.file).ok()?;
+        let have = have.strip_prefix(Self::TAG).and_then(|have| have.strip_prefix(&self.of.to_le_bytes()))?;
+        let (numbers, name) = have.split_first_chunk::<24>()?;
+        let [len, made, bytes] = [0, 8, 16].map(|at| u64::from_le_bytes(numbers[at..at + 8].try_into().expect("eight bytes")));
+        Some((len, Place { name: String::from_utf8_lossy(name).into_owned(), made, bytes }))
+    }
+
+    /// The Windows shader-cache `Place` recorded by this ready marker, if any.
+    fn place(&self) -> Option<Place> {
+        self.read_place().map(|(_, p)| p).filter(|p| !p.name.is_empty())
+    }
+
     /// (Somebody may have deleted what is kept: then the list is shorter than it was, or Windows' file is another one.)
     fn state(&self) -> ReadyState {
-        let have = std::fs::read(&self.file).unwrap_or_default();
-        let have = have.strip_prefix(Self::TAG).and_then(|have| have.strip_prefix(&self.of.to_le_bytes()));
-        let Some(([len, made, bytes], name)) = have.and_then(|have| have.split_first_chunk::<24>()).map(|(numbers, name)| {
-            let [len, made, bytes] = [0, 8, 16].map(|at| u64::from_le_bytes(numbers[at..at + 8].try_into().expect("eight bytes")));
-            ([len, made, bytes], String::from_utf8_lossy(name).into_owned())
-        }) else {
+        let Some((len, place)) = self.read_place() else {
             return ReadyState::Missing;
         };
         if len == 0 || self.kept() < len {
             return ReadyState::Missing;
         }
-        if name.is_empty() {
+        if place.name.is_empty() {
             return ReadyState::WithoutWindowsCache;
         }
-        match (Place { name, made, bytes }).current_bytes() {
+        match place.current_bytes() {
             None => ReadyState::Missing,
             Some(live_bytes) if !windows_cache_healthy(live_bytes, self.code_bytes()) => {
                 tracing::warn!(
@@ -187,6 +199,50 @@ impl Ready {
             }
             Some(_) => ReadyState::WithWindowsCache,
         }
+    }
+
+    /// Whether Windows' file can have what was compiled.
+    fn bears_out(&self, mark: &finished::Mark, place: &Place, whole: bool) -> bool {
+        mark.bears_out(place.bytes).is_none_or(|has| has && (!whole || windows_cache_healthy(place.bytes, self.code_bytes())))
+    }
+
+    /// Behind a preparation: marks ready if `whole`, unless Windows' file did not grow with it.
+    /// Returns whether Windows' file is to be relied on.
+    fn conclude(&self, head: &[u8; compiled::HEAD], place: Option<&Place>, whole: bool) -> bool {
+        let say = |place| {
+            if whole && let Err(why) = self.say(place) {
+                tracing::warn!("PC renderer: {}: {why}; the next start looks again", self.folder.display());
+            }
+        };
+        let Some(place) = place else {
+            say(None);
+            return false;
+        };
+        let mark = finished::Mark::new(&self.folder, head, place);
+        if self.bears_out(&mark, place, whole) {
+            if whole {
+                mark.grown();
+            }
+            say(Some(place));
+            return true;
+        }
+        let kib = place.bytes >> 10;
+        match mark.ungrown() {
+            Ok(true) => tracing::warn!(
+                "PC renderer: Windows' shader cache has only {kib} KiB after the pipelines were compiled: that does not count as finished, and the next start makes it once more ({GROWTH}=0: not looked at)"
+            ),
+            Ok(false) => {
+                tracing::warn!(
+                    "PC renderer: Windows' shader cache has only {kib} KiB, as after the last time the pipelines were compiled: Windows keeps nothing here, and the driver's own shader cache is used"
+                );
+                say(None);
+            }
+            Err(why) => tracing::warn!(
+                %why,
+                "PC renderer: Windows' shader cache has only {kib} KiB after the pipelines were compiled, and that could not be written down; the next start looks again"
+            ),
+        }
+        false
     }
 
     #[cfg(test)]
@@ -413,7 +469,14 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> bool {
         };
     }
     match ready.state() {
-        ReadyState::WithWindowsCache => return true,
+        ReadyState::WithWindowsCache => {
+            let mark = ready.place().map(|place| finished::Mark::new(&folder, &head, &place));
+            if mark.as_ref().is_none_or(|m| !m.is_stale()) {
+                mark.into_iter().for_each(finished::watch);
+                return true;
+            }
+            tracing::info!("PC renderer: the last run found that the driver shader cache had dropped precompiled entries: what is missing is rebuilt before play");
+        }
         ReadyState::WithoutWindowsCache => return false,
         ReadyState::Missing => {}
     }
@@ -450,6 +513,8 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> bool {
         }
         wish == Wish::Wait
     };
+    let gated = super::card::says(GROWTH);
+    let relies = |place: &Place, whole: bool| !gated || ready.bears_out(&finished::Mark::new(&folder, &head, place), place, whole);
     let came = one_after_another(&mut |ours| {
         if last.get() != Far::default() {
             let minutes = began.elapsed().as_secs_f64() / 60.0;
@@ -458,23 +523,43 @@ pub(super) fn before_play(device: &ID3D12Device, places: &Places) -> bool {
         }
         let mut other = Command::new(&program);
         other.env(COMPILES, "1");
-        by_another(other, ours, &mut look)
+        by_another_with(other, ours, &mut look, &relies)
     });
     let (Far { looked, missing, made, work, done }, minutes) = (last.get(), began.elapsed().as_secs_f64() / 60.0);
     let windows_cache = match came {
         Ok(Came { whole: true, names, .. }) => {
             tracing::info!("PC renderer: everything is compiled before play: {missing} pipelines, {minutes:.1} minutes");
             let place = Place::among(&names);
-            if let Err(why) = ready.say(place.as_ref()) {
-                tracing::warn!("PC renderer: {}: {why}; the next start looks again", folder.display());
+            let relied_on = if gated {
+                ready.conclude(&head, place.as_ref(), true)
+            } else {
+                if let Err(why) = ready.say(place.as_ref()) {
+                    tracing::warn!("PC renderer: {}: {why}; the next start looks again", folder.display());
+                }
+                place.is_some()
+            };
+            if relied_on && let Some(place) = &place {
+                finished::watch(finished::Mark::new(&folder, &head, place));
             }
-            place.is_some()
+            relied_on
         }
-        Ok(_) if missing == 0 => {
+        Ok(Came { names, .. }) if missing == 0 => {
+            if gated {
+                let place = Place::among(&names);
+                if place.is_some() {
+                    ready.conclude(&head, place.as_ref(), false);
+                }
+            }
             tracing::info!("PC renderer: {looked} pipelines were looked at in {minutes:.1} minutes, and it stopped before the rest; the next start looks again");
             driver::probe_cache(device)
         }
-        Ok(_) => {
+        Ok(Came { names, .. }) => {
+            if gated {
+                let place = Place::among(&names);
+                if place.is_some() {
+                    ready.conclude(&head, place.as_ref(), false);
+                }
+            }
             let part = f64::from(done) / f64::from(work.max(1)) * 100.0;
             tracing::info!(
                 "PC renderer: {made} of {missing} pipelines ({part:.0} % of the work) are compiled before play, {minutes:.1} minutes; the next start goes \
@@ -596,7 +681,11 @@ fn one_after_another(run: &mut dyn FnMut(bool) -> Result<Came, String>) -> Resul
 
 /// Has another process compile ([`compile_everything`]), and one more when that crashes ([`Runs`]). `ours`: programs of ours are made however much of the
 /// engine's is missing. `look` gets how far it is, again and again, and says whether to go on.
-fn by_another(mut other: Command, ours: bool, look: &mut dyn FnMut(Far) -> bool) -> Result<Came, String> {
+fn by_another(other: Command, ours: bool, look: &mut dyn FnMut(Far) -> bool) -> Result<Came, String> {
+    by_another_with(other, ours, look, &|_, _| true)
+}
+
+fn by_another_with(mut other: Command, ours: bool, look: &mut dyn FnMut(Far) -> bool, relies: &dyn Fn(&Place, bool) -> bool) -> Result<Came, String> {
     let sheet = Shared::new()?;
     if ours {
         sheet.ours.store(HERE, Release);
@@ -659,7 +748,8 @@ fn by_another(mut other: Command, ours: bool, look: &mut dyn FnMut(Far) -> bool)
     let far = if gave_up { runs.shown } else { runs.far(sheet.far(), stopped.is_none()) };
     look(far);
     let (names, ours) = (sheet.names(), sheet.ours.load(Acquire));
-    let has_place = Place::among(&names).is_some();
+    let whole = sheet.whole.load(Acquire) != 0;
+    let has_place = Place::among(&names).is_some_and(|place| relies(&place, whole));
     let freed = if [NONE, LATER].contains(&ours) && driver::should_forget(driver::cache_policy(), has_place) { driver::forget(&names) } else { 0 };
     if freed > 0 {
         tracing::info!("PC renderer: {} MiB that the driver had kept of the same are deleted", freed >> 20);
@@ -809,6 +899,7 @@ fn finished(device: &ID3D12Device, folder: Option<&Path>) -> Option<[Finished; 2
         return None;
     };
     let opened = compiled::card(device).and_then(|head| {
+        finished::Mark::new(folder, &head, &place).settle();
         let open = |kind| Finished::open(folder, kind, &head, &place).map_err(|e| e.to_string());
         Ok([open(finished::ENGINES)?, open(finished::OURS)?])
     });

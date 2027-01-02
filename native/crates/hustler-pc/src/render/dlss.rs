@@ -2223,9 +2223,21 @@ fn evaluated<'a>(at: usize, all: impl Iterator<Item = &'a mut bool>) {
     all.enumerate().for_each(|(i, it)| *it = i == at);
 }
 
+/// What the exposure Super Resolution finds itself is multiplied with (Tequila v2.0.0 `3f04ac8a`, napfkuchen1).
+/// What it finds is too bright for this game: thin leaves before the sky melt together in motion, and of the
+/// lamps on a thin rope at night some flare up and others all but go out. The engine's own exposure is taken as it is.
+fn exposure_scale(auto_exposure: bool, asked: Option<&str>) -> f32 {
+    if !auto_exposure {
+        return 1.0;
+    }
+    asked.and_then(|v| v.trim().parse().ok()).filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.25)
+}
+
 /// The parameters every evaluation of either feature takes of this dispatch. `colour` is the dispatch's
 /// own colour for Super Resolution, the decode's sanitised colour for Ray Reconstruction.
-fn bind_common(map: &Map, input: &Inputs, colour: *mut c_void, exposure: *mut c_void, reset: bool) {
+fn bind_common(map: &Map, input: &Inputs, colour: *mut c_void, exposure: *mut c_void, reset: bool, auto_exposure: bool) {
+    static SCALE: OnceLock<Option<String>> = OnceLock::new();
+    let asked = SCALE.get_or_init(|| std::env::var("LARP_DLSS_EXPOSURE_SCALE").ok());
     map.set_resource(c"Color", colour);
     map.set_resource(c"Output", input.output);
     map.set_resource(c"Depth", input.depth);
@@ -2240,7 +2252,7 @@ fn bind_common(map: &Map, input: &Inputs, colour: *mut c_void, exposure: *mut c_
     map.set_u32(c"DLSS.Render.Subrect.Dimensions.Width", input.render[0]);
     map.set_u32(c"DLSS.Render.Subrect.Dimensions.Height", input.render[1]);
     map.set_f32(c"DLSS.Pre.Exposure", input.pre_exposure);
-    map.set_f32(c"DLSS.Exposure.Scale", 1.0);
+    map.set_f32(c"DLSS.Exposure.Scale", exposure_scale(auto_exposure, asked.as_deref()));
     map.set_f32(c"FrameTimeDeltaInMsec", input.frame_ms);
 }
 
@@ -2256,7 +2268,14 @@ fn evaluate_sr(list: &ID3D12GraphicsCommandList7, ngx: &ngx::Ngx, input: &Inputs
     let feature = &mut made[at];
     let reset = input.reset || !feature.evaluated;
     let map = Map { params: feature.params as *mut ngx::Params, layout: ngx.layout };
-    bind_common(&map, input, input.color, if input.bind_exposure { input.exposure } else { std::ptr::null_mut() }, reset);
+    bind_common(
+        &map,
+        input,
+        input.color,
+        if input.bind_exposure { input.exposure } else { std::ptr::null_mut() },
+        reset,
+        feature.flags & DLSS_AUTO_EXPOSURE != 0,
+    );
     map.set_resource(c"DLSS.Input.Bias.Current.Color.Mask", std::ptr::null_mut());
     // SAFETY: an open list of ours, a live feature and its map, under NGX's lock.
     let result = unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) };
@@ -2319,7 +2338,7 @@ fn evaluate_rr(
     *feature.camera = *camera;
     let reset = input.reset || !feature.evaluated;
     let map = Map { params: feature.params as *mut ngx::Params, layout: ngx.layout };
-    bind_common(&map, input, stuff.decoded.colour.as_raw(), input.exposure, reset);
+    bind_common(&map, input, stuff.decoded.colour.as_raw(), input.exposure, reset, false);
     let mask_ptr = if bound.mask {
         stuff.mask.as_ref().map_or(std::ptr::null_mut(), |m| m.resource.as_raw())
     } else {
@@ -2766,5 +2785,17 @@ mod tests {
         assert_eq!(i32::from_le_bytes(patched[4..8].try_into().unwrap()), 0x100);
         assert!(aimed_patch(&expect, 5, 0x1_4000_1000, 0x1_4000_1108).is_none());
         assert!(aimed_patch(&expect, 4, 0x1_4000_1000, 0x2_5000_0000).is_none());
+    }
+
+    #[test]
+    fn only_an_exposure_that_dlss_finds_itself_is_scaled() {
+        assert_eq!([exposure_scale(true, None), exposure_scale(false, None)], [0.25, 1.0]);
+        assert_eq!(
+            [exposure_scale(true, Some(" 1 ")), exposure_scale(true, Some("0.5")), exposure_scale(false, Some("0.5"))],
+            [1.0, 0.5, 1.0]
+        );
+        for wrong in ["", "0", "-1", "nan", "inf", "much"] {
+            assert_eq!(exposure_scale(true, Some(wrong)), 0.25, "{wrong}");
+        }
     }
 }

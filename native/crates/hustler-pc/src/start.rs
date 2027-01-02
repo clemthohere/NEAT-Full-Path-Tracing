@@ -206,6 +206,7 @@ fn set_up() -> Result<Option<usize>, String> {
         // (NGX, where DLSS is wanted, on the device just made and before the title runs.)
         load_ngx_if_dlss_wanted();
         scale::install(base)?;
+        render::true_native::install(base);
         hustler_sound::install(base, hustler_sound::Host::from_env())?;
         engine::install(base)?;
         settings::install(base)?;

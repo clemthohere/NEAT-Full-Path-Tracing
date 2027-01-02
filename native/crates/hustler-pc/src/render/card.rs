@@ -482,6 +482,69 @@ pub(super) fn make() -> Result<(), String> {
     Err(if refused.is_empty() { "this PC has no graphics card".into() } else { refused.join("; ") })
 }
 
+/// Cards sold with 8 GB and less show less than this, and those with 12 GB less than the other
+/// (adapted from Xiaohu v4.2.3–v4.3.0 via Tequila v2.0.0 `db0f9e19`, GPL-3.0-or-later).
+const EIGHT_BELOW: u64 = 9 << 30;
+const TWELVE_BELOW: u64 = 25 << 29;
+
+fn explicit_switch(name: &str) -> Option<bool> {
+    let value = std::env::var(name).ok()?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(unless_off(Some(trimmed)))
+}
+
+fn pack_enabled(explicit: Option<bool>, pack: Option<bool>, vendor: u32, memory: u64, limit: u64) -> bool {
+    if let Some(v) = explicit {
+        return v;
+    }
+    match pack {
+        Some(v) => v,
+        None => vendor == driver_profile::NVIDIA && memory != 0 && memory < limit,
+    }
+}
+
+/// How much of a card's memory Windows is asked to keep for us on 6–12 GB cards: what it offers, capped at budget. Nothing on 16+ GB cards.
+fn to_reserve(budget: u64, offered: u64) -> u64 {
+    if (2 << 30..TWELVE_BELOW).contains(&budget) { offered.min(budget) } else { 0 }
+}
+
+/// `LARP_PC_FIXED_ROOM_SMALL`: 40 MiB for the draws' tables in place of 64 MiB on NVIDIA cards below 9 GiB (saving 24 MiB VRAM).
+pub(super) fn small_tables() -> bool {
+    let Some(card) = get() else { return false };
+    pack_enabled(explicit_switch("LARP_PC_FIXED_ROOM_SMALL"), explicit_switch("LARP_PC_VRAM_PACK"), card.vendor, card.memory, EIGHT_BELOW)
+}
+
+/// `LARP_PC_VRAM_RESERVE`: tells Windows once how much local VRAM the game needs on 6–12 GB NVIDIA cards so other apps are trimmed first.
+/// Leaves 16+ GB cards untouched (`LARP_PC_VRAM_RESERVE=0` disables; `=1` enables on any card within budget bounds).
+pub(super) fn reserve_vram() {
+    let Some(card) = get() else { return };
+    if !pack_enabled(explicit_switch("LARP_PC_VRAM_RESERVE"), explicit_switch("LARP_PC_VRAM_PACK"), card.vendor, card.memory, TWELVE_BELOW) {
+        return;
+    }
+    // SAFETY: plain creations and queries on a live device; output goes into our own struct.
+    let done = unsafe {
+        CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
+            .and_then(|all| all.EnumAdapterByLuid::<IDXGIAdapter3>(card.device.GetAdapterLuid()))
+            .and_then(|adapter| {
+                let mut said = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+                adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut said)?;
+                let bytes = to_reserve(said.Budget, said.AvailableForReservation);
+                if bytes != 0 {
+                    adapter.SetVideoMemoryReservation(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, bytes)?;
+                }
+                Ok(bytes)
+            })
+    };
+    match done {
+        Ok(0) => {}
+        Ok(bytes) => tracing::info!("PC renderer: Windows keeps {} MiB of the card for the game first (LARP_PC_VRAM_RESERVE=0: not asked)", bytes >> 20),
+        Err(why) => tracing::info!(%why, "PC renderer: Windows keeps nothing of the card for the game"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -553,5 +616,21 @@ mod tests {
         };
         assert_eq!(run(true), (Some(10), 3)); // at 0, 10 and 60 ms
         assert_eq!(run(false), (Some(50), 2)); // at 0 and 50 ms
+    }
+
+    #[test]
+    fn vram_reserve_and_small_tables_apply_to_6_to_12_gb_nvidia_only() {
+        const NV: u32 = driver_profile::NVIDIA;
+        const MIB: u64 = 1 << 20;
+        assert!(pack_enabled(None, None, NV, 8_192 * MIB, EIGHT_BELOW));
+        assert!(!pack_enabled(None, None, NV, 12_288 * MIB, EIGHT_BELOW));
+        assert!(pack_enabled(None, None, NV, 12_288 * MIB, TWELVE_BELOW));
+        assert!(!pack_enabled(None, None, NV, 16_048 * MIB, TWELVE_BELOW));
+        assert!(!pack_enabled(None, None, 0x1002, 8_192 * MIB, TWELVE_BELOW));
+        assert!(pack_enabled(Some(true), Some(false), 0x1002, 16_048 * MIB, TWELVE_BELOW));
+        assert!(!pack_enabled(Some(false), Some(true), NV, 8_192 * MIB, EIGHT_BELOW));
+        assert_eq!(to_reserve(7_073 * MIB, 3_900 * MIB) / MIB, 3_900);
+        assert_eq!(to_reserve(15_200 * MIB, 7_900 * MIB), 0);
+        assert_eq!(to_reserve(1_500 * MIB, 900 * MIB), 0);
     }
 }

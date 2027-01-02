@@ -216,8 +216,23 @@ extern "system" fn pool() -> u32 {
     table.iter_mut().zip(1..).for_each(|(page, number)| *page = number);
     POOL_PAGES as u32
 }
+static POOL_RANGES: std::sync::RwLock<Vec<[usize; 2]>> = std::sync::RwLock::new(Vec::new());
+
+/// Whether `at` lies in a range the engine asked for its render targets' pool.
+pub(crate) fn in_pool(at: u64) -> bool {
+    POOL_RANGES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|[from, to]| (*from as u64..*to as u64).contains(&at))
+}
+
 extern "system" fn pool_range(bytes: usize) -> usize {
-    range(bytes, 0, false).unwrap_or(0)
+    let at = range(bytes, 0, false).unwrap_or(0);
+    if at != 0 && bytes != 0 {
+        POOL_RANGES.write().unwrap_or_else(std::sync::PoisonError::into_inner).push([at, at + bytes]);
+    }
+    at
 }
 extern "system" fn pool_page(_at: usize, _number: u64) {}
 

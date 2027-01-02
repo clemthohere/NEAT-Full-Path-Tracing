@@ -170,8 +170,10 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         .without(broken(&device, folder.as_deref()))
         .helped(helpers());
     let space = Arc::new(Space::new(&device)?);
+    card::reserve_vram();
     let textures = Arc::new(Textures::new(&device)?);
-    let tables = Arc::new(space.near(TABLES)?);
+    const SMALL_TABLES: u64 = 40 << 20;
+    let tables = Arc::new(space.near(if card::small_tables() { SMALL_TABLES } else { TABLES })?);
     let files = Files::new(&device)?;
     let views = Views::new(&device, space.clone(), textures.clone(), tables, files.clone())?;
     // A draw waits for its pipeline. What is left out may never come again: the engine fills tables its lighting divides by once, while it

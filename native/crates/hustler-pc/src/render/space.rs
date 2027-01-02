@@ -992,6 +992,11 @@ impl Space {
         address < SPAN && self.shown(address).is_some()
     }
 
+    /// Whether any granule in `[address, address + len)` is showing the title's own memory in place.
+    pub(crate) fn any_shown(&self, address: u64, len: u64) -> bool {
+        Self::holds(address, len) && Self::touched(address, len).any(|(g, _)| self.shown_at(g) != 0)
+    }
+
     /// `asks`: who, for the log.
     fn show_locked(&self, address: u64, len: u64, asks: &dyn std::fmt::Debug) -> Result<(), String> {
         let end = address + len.max(1);
@@ -1326,7 +1331,7 @@ impl Space {
         let mut made = Vec::new();
         while b.free.len() < tiles {
             let hurry = std::time::Instant::now();
-            match self.heap_of(HEAP, UPLOAD, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) {
+            match self.heap_of_in(Some(b), HEAP, UPLOAD, D3D12_HEAP_FLAG_CREATE_NOT_ZEROED) {
                 Ok(heap) => made.push(Self::deal(b, heap)),
                 Err(why) => {
                     b.empty.extend(made.into_iter().map(|n| (self.frame.load(Relaxed), n, Instant::now())));
@@ -1447,14 +1452,34 @@ impl Space {
     }
 
     /// Memory of its own behind the block of the engine's frames, for good; it returns where the processor finds it, in one piece. (Once.) The
+    /// Whether the window these bytes begin in shows nothing there, not even a tile of a buffer that is gone: it reads as noughts
+    /// (Tequila v2.0.0 `122fa469`, aa-stdioh).
+    pub(super) fn shows_nothing(&self, address: u64, len: u64) -> bool {
+        let b = self.lock();
+        Self::holds(address, len) && !Self::touched(address, len).any(|(g, _)| b.shown.contains_key(&((g / PER) as u32, 0, (g % PER) as u32)))
+    }
+
+    /// As [`Self::hold`], for memory that shaders write in every frame (Tequila v2.0.0 `122fa469`, aa-stdioh).
+    pub(super) fn hold_on_card(&self, address: u64, len: u64) -> Result<bool, String> {
+        self.hold(address, len)
+    }
+
+    /// How many of these bytes have memory that is not the card's (NEAT buffer tiles are always on-card).
+    pub(super) fn beside_card(&self, _address: u64, _len: u64) -> u64 {
+        0
+    }
+
     /// first `named` bytes are the arena's pages, with constants in them. What lies before `read` the processor only writes: that is memory
     /// of the card. The rest it reads too (lists of things placed in the world, for one, some thousands a frame): that is ordinary memory for
     /// the processor and other memory for the card, which gets there what the engine is done with ([`Self::written_back`]).
     pub(crate) fn arena(&self, address: u64, len: u64, named: u64, read: u64) -> Result<usize, String> {
-        if address % GRANULE != 0 || !Self::holds(address, len) || address / STEP != (address + len - 1) / STEP {
-            return Err(format!("an arena of {len} bytes at {address:#x} does not begin on a granule of one window"));
+        if address % GRANULE != 0 || !Self::holds(address, len) || len > STEP {
+            return Err(format!("an arena of {len} bytes at {address:#x} does not begin on a granule"));
         }
         let tiles = len.div_ceil(GRANULE);
+        for step in address / STEP..=(address + len.max(1) - 1) / STEP {
+            self.window_from(step, 0)?;
+        }
         let mut b = self.lock();
         let (from, to) = (address / GRANULE, address / GRANULE + tiles);
         if (from..to).any(|g| b.places.contains_key(&g)) || self.arena.get().is_some() {
@@ -1475,21 +1500,38 @@ impl Space {
         b.heaps.extend(copy.map(Tiles::whole));
         let mut runs = Vec::new();
         for (heap, tile, count) in [(first, 0, card), (second, card, own)].into_iter().filter(|(.., count)| *count != 0) {
-            runs.push(Run { window: address / STEP, earlier: 0, to: (address % STEP / GRANULE + tile) as u32, heap, from: 0, tiles: count as u32 });
+            runs.extend(split_window_runs(address, tile, count, heap));
             for t in 0..count {
                 b.places.insert(from + tile + t, (heap, t as u32));
                 runs.extend(self.seen_earlier(from + tile + t).map(|(window, earlier, to)| Run { window, earlier, to, heap, from: t as u32, tiles: 1 }));
             }
         }
+        // What lies past a window's end is shown in the second half of that window too, as `back_locked` does it:
+        // a view that begins before the border reads on there (Tequila v2.0.0 `ec9eb288`, napfkuchen1).
+        let window = address / STEP;
+        let mut before = Runs::default();
+        for g in (from..to).filter(|g| g / PER != window) {
+            before.add(window, 0, (g - window * PER) as u32, b.places[&g]);
+        }
+        runs.extend(before.0);
         self.map(&mut b, runs)?;
         for (tile, g) in (from..to).enumerate() {
+            if g / PER != window {
+                self.set_also_before(g, true);
+            }
             Self::one_more(&mut b, g);
             self.set_granule(g, cpu + tile * GRANULE as usize);
         }
         drop(b);
         let short = self.short(address, named).unwrap_or(0);
         let _ = self.arena.set(Arena { cpu: cpu as u64, address, len, named, short, on_card, cached });
-        super::overlap::frames_data(self.va(address), len, named, read);
+        let first_len = ((window + 1) * STEP - address).min(len);
+        let second_len = len - first_len;
+        if second_len == 0 {
+            super::overlap::frames_data(self.va(address), len, named, read);
+        } else {
+            super::overlap::frames_data_span(self.va(address), first_len, self.va(address + first_len), second_len, named, read);
+        }
         Ok(cpu)
     }
 
@@ -1629,6 +1671,39 @@ impl Space {
     }
 
     fn heap_of(&self, bytes: u64, properties: D3D12_HEAP_PROPERTIES, flags: D3D12_HEAP_FLAGS) -> Result<Heap, String> {
+        self.heap_of_in(None, bytes, properties, flags)
+    }
+
+    /// `held`: the books, where the caller has them locked (Tequila v2.0.0 `4c974df5`, albiiced).
+    fn heap_of_in(&self, mut held: Option<&mut Backing>, bytes: u64, properties: D3D12_HEAP_PROPERTIES, flags: D3D12_HEAP_FLAGS) -> Result<Heap, String> {
+        retry_out_of_memory(|| self.make_heap(bytes, properties, flags), || self.removed(), || self.reclaim_heaps(held.as_deref_mut()))
+    }
+
+    fn removed(&self) -> Result<(), String> {
+        // SAFETY: a plain query on a live device.
+        unsafe { self.device.GetDeviceRemovedReason() }.map_err(err("the device is gone"))
+    }
+
+    /// Releases at once the heaps that are out of the books and that the mapper is through with.
+    /// It never waits for the books' lock, which the caller may have. Whether another try is worth it.
+    fn reclaim_heaps(&self, held: Option<&mut Backing>) -> bool {
+        let gone = match held {
+            Some(b) => self.past(b),
+            None => match self.backing.try_lock() {
+                Ok(mut b) => self.past(&mut b),
+                Err(std::sync::TryLockError::Poisoned(b)) => self.past(&mut b.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => Vec::new(),
+            },
+        };
+        let count = gone.len() as u64;
+        if count != 0 {
+            self.let_heaps_go(gone);
+            tracing::info!(bytes = HEAP * count, heaps = count, "PC renderer: reclaimed buffer heaps");
+        }
+        count != 0
+    }
+
+    fn make_heap(&self, bytes: u64, properties: D3D12_HEAP_PROPERTIES, flags: D3D12_HEAP_FLAGS) -> Result<Heap, String> {
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: bytes,
             Properties: properties,
@@ -1778,6 +1853,53 @@ impl Space {
     }
 }
 
+/// Further tries for a buffer heap that was refused for want of memory (Tequila v2.0.0 `4c974df5`, albiiced).
+const HEAP_RETRIES: u32 = 2;
+
+/// Whether an error made by [`err`] ends in `E_OUTOFMEMORY`.
+fn out_of_memory(why: &str) -> bool {
+    why.trim_end_matches(')').ends_with("0x8007000E")
+}
+
+/// Makes something, and while there is no memory for it has `reclaim` free some and tries again, [`HEAP_RETRIES`] times at most.
+fn retry_out_of_memory<T>(
+    mut make: impl FnMut() -> Result<T, String>,
+    mut removed: impl FnMut() -> Result<(), String>,
+    mut reclaim: impl FnMut() -> bool,
+) -> Result<T, String> {
+    let mut made = make();
+    for attempt in 1..=HEAP_RETRIES {
+        let Err(why) = &made else { break };
+        if !out_of_memory(why) {
+            break;
+        }
+        removed()?;
+        if !reclaim() {
+            break;
+        }
+        tracing::warn!(why = %why, attempt, "PC renderer: no memory for a buffer heap, trying again");
+        made = make();
+    }
+    made
+}
+
+/// Splits a contiguous tile run across 2 GiB [`STEP`] window boundaries.
+fn split_window_runs(address: u64, tile: u64, mut count: u64, heap: u32) -> Vec<Run> {
+    let mut runs = Vec::new();
+    let mut cur = address + tile * GRANULE;
+    let mut from = 0u64;
+    while count != 0 {
+        let to = cur % STEP / GRANULE;
+        let room = PER - to;
+        let take = count.min(room);
+        runs.push(Run { window: cur / STEP, earlier: 0, to: to as u32, heap, from: from as u32, tiles: take as u32 });
+        cur += take * GRANULE;
+        from += take;
+        count -= take;
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testpaper::{Kind, Paper};
@@ -1785,6 +1907,53 @@ mod tests {
 
     use super::*;
     use crate::render::testgpu::Gpu;
+
+    #[test]
+    fn only_a_want_of_memory_is_tried_again_and_not_for_ever() {
+        use windows::Win32::Foundation::{E_INVALIDARG, E_OUTOFMEMORY};
+        use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
+        let said = |code: windows::core::HRESULT| err("a heap")(code.into());
+        let tries = |errors: &[windows::core::HRESULT], lost: bool, freed: bool| {
+            let (mut n, mut reclaims) = (0, 0);
+            let made = retry_out_of_memory(
+                || {
+                    n += 1;
+                    errors.get(n - 1).map_or(Ok(n), |&e| Err(said(e)))
+                },
+                || if lost { Err(said(DXGI_ERROR_DEVICE_REMOVED)) } else { Ok(()) },
+                || {
+                    reclaims += 1;
+                    freed
+                },
+            );
+            (made, n, reclaims)
+        };
+        assert_eq!(tries(&[], false, true), (Ok(1), 1, 0));
+        assert_eq!(tries(&[E_OUTOFMEMORY], false, true), (Ok(2), 2, 1));
+        assert_eq!(tries(&[E_OUTOFMEMORY, E_OUTOFMEMORY], false, true), (Ok(3), 3, 2));
+        let (made, n, reclaims) = tries(&[E_OUTOFMEMORY; 4], false, true);
+        assert!(made.is_err() && n == 3 && reclaims == 2);
+        let (made, n, reclaims) = tries(&[E_OUTOFMEMORY], false, false);
+        assert!(made.is_err() && n == 1 && reclaims == 1);
+        let (made, n, reclaims) = tries(&[E_INVALIDARG], false, true);
+        assert!(made.is_err() && n == 1 && reclaims == 0);
+        let (made, n, reclaims) = tries(&[E_OUTOFMEMORY], true, true);
+        assert!(made.is_err() && n == 1 && reclaims == 0);
+    }
+
+    #[test]
+    fn split_window_runs_splits_at_step_boundary() {
+        let base = 0x20f0_0000_00u64;
+        let boundary = (base / STEP + 1) * STEP;
+        let start = boundary - 2 * GRANULE;
+        let single = split_window_runs(start, 0, 2, 7);
+        assert_eq!(single.len(), 1);
+        assert_eq!((single[0].window, single[0].to, single[0].from, single[0].tiles, single[0].heap), (start / STEP, (PER - 2) as u32, 0, 2, 7));
+        let split = split_window_runs(start, 0, 5, 9);
+        assert_eq!(split.len(), 2);
+        assert_eq!((split[0].window, split[0].to, split[0].from, split[0].tiles, split[0].heap), (start / STEP, (PER - 2) as u32, 0, 2, 9));
+        assert_eq!((split[1].window, split[1].to, split[1].from, split[1].tiles, split[1].heap), (boundary / STEP, 0, 2, 3, 9));
+    }
 
     /// Different bytes for every place: a command that takes a wrong one must not find the same.
     fn bytes_of(n: usize, len: u32) -> Vec<u8> {
@@ -2110,8 +2279,35 @@ mod tests {
     }
 
     #[test]
+    fn a_view_reads_on_past_the_border_of_a_window_in_the_arena() {
+        let Some(gpu) = Gpu::get() else { return };
+        let _alone = crate::render::overlap::frames_data_alone();
+        let (len, read) = (216u64 << 17, 100u64 << 17);
+        for border in [30u64 << 17, 150 << 17] {
+            let space = Space::new(&gpu.device).expect("the space");
+            let address = 5 * STEP - border;
+            let cpu = space.arena(address, len, 40 << 17, read).expect("the arena");
+            assert!(space.backed(address, len), "a view of all of it shows nothing");
+            let bytes = bytes_of(78, 400_000);
+            let at = border - 200_000;
+            let own = cpu + at as usize;
+            // SAFETY: inside the arena's mapping, and nobody else writes there.
+            unsafe {
+                std::ptr::copy_nonoverlapping(bytes.as_ptr(), own as *mut u8, bytes.len());
+                space.written_back(own, bytes.len());
+            }
+            let (window, place) = space.place(address).expect("a window");
+            assert!(gpu.read_buffer(window, place + at, bytes.len() as u64) == bytes, "a view from the beginning read something else");
+            let (window, place) = space.place(5 * STEP).expect("a window");
+            assert!(gpu.read_buffer(window, place, 200_000) == bytes[200_000..], "the card read something else past the border");
+        }
+        assert_eq!(gpu.complaints(), Vec::<String>::new());
+    }
+
+    #[test]
     fn the_arena_is_the_cards_memory_in_one_piece() {
         let Some(gpu) = Gpu::get() else { return };
+        let _alone = crate::render::overlap::frames_data_alone();
         let space = Space::new(&gpu.device).expect("the space");
         // The engine's own: 216 pages of 128 KiB.
         let (address, len) = (0x2ff3_0000u64, 216u64 << 17);
