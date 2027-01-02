@@ -1124,7 +1124,7 @@ mod tests {
         }
         // Verify lazy fog_extra allocation (<= 30 MiB) and eviction on pressure without touching rays.ib_cache.
         let bytes = Size::Usual.fog_extra_bytes();
-        assert!(bytes <= super::FOG_EXTRA_BUDGET);
+        assert!(bytes <= super::super::FOG_EXTRA_BUDGET);
         let fog_buf = crate::render::rays::own_buffer(&gpu.device, bytes).expect("lazy fog_extra buffer on WARP");
         // SAFETY: live D3D12 buffer owned by this test.
         assert_ne!(unsafe { fog_buf.GetGPUVirtualAddress() }, 0);
