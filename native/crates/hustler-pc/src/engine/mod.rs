@@ -53,6 +53,8 @@ mod page_transitions;
 mod patch_pair;
 mod people;
 mod phone;
+#[cfg(test)]
+mod program_tests;
 mod pt_plants;
 pub mod rain;
 mod rain_range;
@@ -63,6 +65,7 @@ mod record_room;
 mod record_sets;
 pub(crate) mod reflections;
 mod release_lists;
+mod rt_gather;
 mod save_wait;
 pub mod shapes;
 mod shared_pages;
@@ -248,6 +251,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         tree_fade::install(crate::title::BUILD, base);
         lamp_shadows::install(base);
         mirror_trees::install(base);
+        rt_gather::install(base);
         beside::install(base);
         occlusion::install(base);
         water_order::install(base, bytes);
