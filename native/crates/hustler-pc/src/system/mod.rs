@@ -3,6 +3,7 @@ mod absent;
 mod alone;
 pub mod census;
 mod ending;
+pub(crate) mod event_log;
 mod files;
 mod heap_check;
 mod heap_watch;

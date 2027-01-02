@@ -363,6 +363,11 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_DS_TRIGGERS",
     "LARP_DS_HAPTICS",
     "LARP_DS_TRIGGER_STRENGTH",
+    "LARP_DS_TRIGGER_STYLE",
+    "LARP_DS_ROAD_FEEL",
+    "LARP_DS_KNOCKS",
+    "LARP_DS_CAR_FEEL",
+    "LARP_TRIGGER_FULL_AT",
     "LARP_DS_LIGHTBAR",
     "LARP_DS_TOUCHPAD",
     "LARP_HAPTICS_GAIN_DB",
@@ -454,6 +459,15 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
         ("LARP_HDR_AUTO", off(launch.hdr_auto)),
         ("LARP_SHADER_TOAST", off(launch.shader_toast)),
         ("LARP_HAPTICS_GAIN_DB", launch.haptics_gain_db().map(|db| db.to_string())),
+        ("LARP_DS_TRIGGER_STYLE", (launch.ds_trigger_style == "ps5").then(|| "ps5".to_owned())),
+        ("LARP_DS_ROAD_FEEL", matches!(launch.ds_road_feel.as_str(), "off" | "strong").then(|| launch.ds_road_feel.clone())),
+        ("LARP_DS_KNOCKS", off(launch.ds_knocks)),
+        ("LARP_DS_CAR_FEEL", on(launch.ds_car_feel && launch.ds_triggers)),
+        ("LARP_TRIGGER_FULL_AT", {
+            let full_at = [&launch.trigger_full_left, &launch.trigger_full_right]
+                .map(|at| at.parse::<u8>().map_or(100, |at| at.clamp(20, 100)));
+            (full_at != [100; 2]).then(|| format!("{},{}", full_at[0], full_at[1]))
+        }),
         ("LARP_DS_TOUCHPAD", other(&launch.ds_touchpad, "on")),
         ("LARP_IMPULSE_TRIGGERS", off(launch.xbox_impulse_triggers)),
         ("LARP_MNK", off(launch.mouse_keyboard)),
@@ -2326,7 +2340,7 @@ mod tests {
                 .collect()
         }
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/crates");
-        let native: String = ["hustler-pc", "hustler-input", "hustler-sound"].iter().map(|name| sources(&crates.join(name).join("src"))).collect();
+        let native: String = ["hustler-pc", "hustler-input", "hustler-sound", "larp-triggers"].iter().map(|name| sources(&crates.join(name).join("src"))).collect();
 
         assert_eq!(told(&config::LaunchOptions::default()), []);
         let all = told(&config::LaunchOptions {
@@ -2346,6 +2360,11 @@ mod tests {
             hdr_auto: false,
             shader_toast: false,
             ds_haptics_strength: "strong".into(),
+            ds_trigger_style: "ps5".into(),
+            ds_road_feel: "strong".into(),
+            ds_knocks: false,
+            ds_car_feel: true,
+            trigger_full_right: "70".into(),
             ds_touchpad: "split".into(),
             xbox_impulse_triggers: false,
             mouse_keyboard: false,
@@ -2358,7 +2377,7 @@ mod tests {
             fine_hair: false,
             ..Default::default()
         });
-        assert_eq!(all.len(), 26);
+        assert_eq!(all.len(), 31);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");

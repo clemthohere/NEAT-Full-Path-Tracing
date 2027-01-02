@@ -860,6 +860,16 @@ static DEFERRED: AtomicBool = AtomicBool::new(false);
 /// plays the haptics, the pad speaker and the PS5 feel itself.
 pub const DUALSENSE_MOD: [&str; 2] = ["dualsense-ps5.dll", "dualsense_ps5.dll"];
 
+/// Whether haptics stream to a DualSense now.
+pub(super) fn streams() -> bool {
+    streaming(false) || streaming(true)
+}
+
+/// Whether the DualSense's stream runs: for the haptics, and with the in-game strength at 0 (`feedback` off) still for its speaker.
+fn runs(feedback: bool, speaker: bool) -> bool {
+    feedback || speaker
+}
+
 /// Whether haptics stream to a DualSense on this link now: its output
 /// reports must then leave the rumble-emulation bits clear.
 pub(super) fn streaming(bluetooth: bool) -> bool {
@@ -1863,7 +1873,8 @@ mod player {
             let size = client.GetBufferSize()?;
             let render: IAudioRenderClient = client.GetService()?;
             let mut applied = crate::Feedback::current();
-            if applied.enabled() {
+            let mut running = super::runs(applied.enabled(), SPEAKER.load(Ordering::Relaxed));
+            if running {
                 client.Start()?;
                 set_playing(true);
             }
@@ -1880,6 +1891,8 @@ mod player {
             let mut speaker_frames = vec![[0f32; 2]; size as usize];
             let mut mixed = vec![0f32; size as usize * channels];
             let mut hum = Hum::default();
+            let mut road = larp_triggers::road::Road::default();
+            let mut knocks = larp_triggers::knocks::Knocks::default();
             let mut band = Band::new();
             // GIN TONIC AMERICA / VODKA 0.9.2's chain (`crate::gin_feel`), unless LARP_DS_GIN_FEEL=0.
             let gin = crate::gin_feel::enabled();
@@ -1908,19 +1921,20 @@ mod player {
                     break;
                 }
                 let now = crate::Feedback::current();
-                if now != applied {
-                    if applied.enabled() {
-                        set_playing(false);
+                let run = super::runs(now.enabled(), SPEAKER.load(Ordering::Relaxed));
+                if now != applied || run != running {
+                    // What waits at the endpoint goes. The speaker's route stays while the stream does.
+                    if running {
                         let _ = client.Stop();
                         let _ = client.Reset();
                     }
-                    if now.enabled() {
+                    if run {
                         client.Start()?;
-                        set_playing(true);
                     }
-                    applied = now;
+                    set_playing(run);
+                    (applied, running) = (now, run);
                 }
-                if !applied.enabled() {
+                if !running {
                     continue;
                 }
                 let padding = client.GetCurrentPadding()?;
@@ -1965,11 +1979,12 @@ mod player {
                     }
                     (0, 0.0)
                 };
-                let motors = motors();
+                let feels = applied.enabled();
+                let motors = if feels { motors() } else { (0.0, 0.0) };
                 let humming = motors != (0.0, 0.0);
                 // GIN: the filter and the limit play out after the last sound.
                 let draining = gin && gin_band.busy([motors.0, motors.1]);
-                let got = got_haptics.max(got_speaker).max(if humming || draining { want } else { 0 });
+                let got = got_haptics.max(got_speaker).max(if humming || draining || feels && (road.plays() || knocks.plays()) { want } else { 0 });
                 // Nothing to play: let the endpoint run dry (it plays silence)
                 // rather than add latency ahead of the next haptic sound.
                 if got > 0 {
@@ -1982,6 +1997,10 @@ mod player {
                     };
                     frames[got_haptics..got].fill([0.0; 2]);
                     at_strength(&mut frames[..got_haptics], crate::vibration::haptics_scale());
+                    if feels {
+                        knocks.add(&mut frames[..got], 1.0 / gain);
+                        road.add(&mut frames[..got], 1.0 / gain);
+                    }
                     if gin {
                         let boost = crate::gin_feel::boost();
                         let asked = [motors.0, motors.1];
@@ -2069,6 +2088,8 @@ mod player {
 
         let mut band = Band::new();
         let mut hum = Hum::default();
+        let mut road = larp_triggers::road::Road::default();
+        let mut knocks = larp_triggers::knocks::Knocks::default();
         let gin = crate::gin_feel::enabled();
         let mut gin_band = crate::gin_feel::Band::new();
         let (mut rise, mut settle) = (crate::gin_feel::Rise::default(), crate::gin_feel::Rise::default());
@@ -2124,6 +2145,8 @@ mod player {
             frames[got..].fill([0.0; 2]);
             at_strength(&mut frames[..got], crate::vibration::haptics_scale());
             let gain = f32::from_bits(GAIN.load(Ordering::Relaxed));
+            knocks.add(&mut frames, 1.0 / gain);
+            road.add(&mut frames, 1.0 / gain);
             let samples = if gin {
                 let boost = crate::gin_feel::boost();
                 let asked = motors();
@@ -2585,6 +2608,13 @@ mod tests {
         assert_eq!(resumed.motors(10, 20).speeds(), (10, 20));
         playstation::keep(resumed, active);
         assert_eq!(playstation::triggers(), active);
+    }
+
+    #[test]
+    fn the_speaker_plays_on_when_the_strength_is_0() {
+        assert!(runs(true, false) && runs(true, true));
+        assert!(runs(false, true), "the speaker is no vibration");
+        assert!(!runs(false, false), "nothing to play");
     }
 
     #[test]

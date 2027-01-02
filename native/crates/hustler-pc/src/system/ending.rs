@@ -20,6 +20,8 @@ const ASIDE: Duration = Duration::from_secs(1);
 const SAVES: Duration = Duration::from_secs(8);
 /// How long both may take when Windows itself ends: it gives a window some five seconds for its answer.
 const WITH_WINDOWS: Duration = Duration::from_millis(3500);
+/// How long an extra end-of-run task (such as querying Windows' display-driver Event Log) may take.
+const REST: Duration = Duration::from_secs(3);
 
 pub(super) fn imports() -> Vec<Ours> {
     const NOTICES: [&str; 2] = ["api-ms-win-core-psm-appnotify-l1-1-0.dll", "api-ms-win-core-psm-appnotify-l1-1-1.dll"];
@@ -62,6 +64,7 @@ fn crashed(at: usize) {
         tracing::error!("the game has stood still for half a minute and ends itself; this is where its threads are:");
         larp_loader::dump_stacks();
     }
+    within(REST, log_display_resets);
     within(Duration::from_secs(4), last_things);
 }
 
@@ -156,6 +159,13 @@ fn end_then(why: &str, then: impl FnOnce() + Send + 'static) {
     }
 }
 
+fn log_display_resets() {
+    for line in super::event_log::recent_display_resets() {
+        tracing::error!("display driver: {line}");
+        larp_loader::log_crash(&format!("larp: display driver: {line}"));
+    }
+}
+
 fn last_things() {
     crate::render::hdr::switch_back();
     if !saves::settle(SAVES) {
@@ -211,6 +221,7 @@ pub(crate) fn lost(what: &str) -> ! {
     const REMOVED: u32 = 0x887A_0005;
     tracing::error!("{}: {what}", crate::session::LOST);
     larp_loader::log_crash(&format!("larp: host GPU failure: {what}"));
+    within(REST, log_display_resets);
     last_things();
     gone(REMOVED)
 }

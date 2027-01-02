@@ -81,11 +81,22 @@ pub struct LaunchOptions {
     pub rain_fix: bool,
     pub district_logos: bool,
     pub ds_triggers: bool,
+    /// `ps5` or `enhanced` (`LARP_DS_TRIGGER_STYLE`, default `enhanced`).
+    pub ds_trigger_style: String,
     pub ds_trigger_strength: String,
+    /// "Better car feeling": what the car does, in the DualSense's triggers (`LARP_DS_CAR_FEEL=1`). Opt-in.
+    pub ds_car_feel: bool,
     pub ds_lightbar: String,
     pub ds_haptics: bool,
     /// How strong the haptics are: `light`, `normal` or `strong` ([`LaunchOptions::haptics_gain_db`]).
     pub ds_haptics_strength: String,
+    /// `off`, `normal` or `strong` (`LARP_DS_ROAD_FEEL`, default `normal`).
+    pub ds_road_feel: String,
+    /// Hits taken and the car's door in the grips; off is `LARP_DS_KNOCKS=0`.
+    pub ds_knocks: bool,
+    /// At how many percent of its way a trigger of any pad counts as pulled whole (`LARP_TRIGGER_FULL_AT=left,right`).
+    pub trigger_full_left: String,
+    pub trigger_full_right: String,
     /// What the touchpad does besides its click: `off`, `map`, `swipes`, `on`, or `split`.
     pub ds_touchpad: String,
     /// Xbox impulse trigger motors (Windows.Gaming.Input + vehicle telemetry).
@@ -235,10 +246,16 @@ impl Default for LaunchOptions {
             rain_fix: true,
             district_logos: true,
             ds_triggers: true,
+            ds_trigger_style: "enhanced".into(),
             ds_trigger_strength: "strong".into(),
+            ds_car_feel: false,
             ds_lightbar: "dynamic".into(),
             ds_haptics: true,
             ds_haptics_strength: "normal".into(),
+            ds_road_feel: "normal".into(),
+            ds_knocks: true,
+            trigger_full_left: "100".into(),
+            trigger_full_right: "100".into(),
             ds_touchpad: "on".into(),
             xbox_impulse_triggers: true,
             mouse_keyboard: true,
@@ -504,6 +521,20 @@ impl Config {
         ensure!(
             matches!(options.ds_haptics_strength.as_str(), "light" | "normal" | "strong"),
             "Choose how strong the haptics are"
+        );
+        ensure!(
+            matches!(options.ds_trigger_style.as_str(), "ps5" | "enhanced"),
+            "Choose a DualSense trigger style"
+        );
+        ensure!(
+            matches!(options.ds_road_feel.as_str(), "off" | "normal" | "strong"),
+            "Choose a DualSense road feel level"
+        );
+        ensure!(
+            [&options.trigger_full_left, &options.trigger_full_right]
+                .iter()
+                .all(|at| at.parse::<u8>().is_ok_and(|pct| (20..=100).contains(&pct))),
+            "Trigger full press percent must be between 20 and 100"
         );
         ensure!(
             matches!(options.ds_touchpad.as_str(), "off" | "map" | "swipes" | "on" | "split"),

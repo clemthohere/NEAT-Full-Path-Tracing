@@ -453,13 +453,25 @@ const DRAW_SCALE: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
 ];
-/// Whole-percent strengths in 5% steps from 0% to 100% (vibration & trigger rumble).
+/// Whole-percent strengths in 5% steps from 0% to 100% (trigger rumble).
 const STRENGTH_0_100: &[Choice] = &[
     c("0%", 0.0), c("5%", 5.0), c("10%", 10.0), c("15%", 15.0), c("20%", 20.0),
     c("25%", 25.0), c("30%", 30.0), c("35%", 35.0), c("40%", 40.0), c("45%", 45.0),
     c("50%", 50.0), c("55%", 55.0), c("60%", 60.0), c("65%", 65.0), c("70%", 70.0),
     c("75%", 75.0), c("80%", 80.0), c("85%", 85.0), c("90%", 90.0), c("95%", 95.0),
     c("100%", 100.0),
+];
+/// Whole-percent grip vibration strengths in 5% steps from 0% to 200% (Tequila v2.0.0 `4fe1fe42`).
+const STRENGTH_0_200: &[Choice] = &[
+    c("0%", 0.0), c("5%", 5.0), c("10%", 10.0), c("15%", 15.0), c("20%", 20.0),
+    c("25%", 25.0), c("30%", 30.0), c("35%", 35.0), c("40%", 40.0), c("45%", 45.0),
+    c("50%", 50.0), c("55%", 55.0), c("60%", 60.0), c("65%", 65.0), c("70%", 70.0),
+    c("75%", 75.0), c("80%", 80.0), c("85%", 85.0), c("90%", 90.0), c("95%", 95.0),
+    c("100%", 100.0), c("105%", 105.0), c("110%", 110.0), c("115%", 115.0), c("120%", 120.0),
+    c("125%", 125.0), c("130%", 130.0), c("135%", 135.0), c("140%", 140.0), c("145%", 145.0),
+    c("150%", 150.0), c("155%", 155.0), c("160%", 160.0), c("165%", 165.0), c("170%", 170.0),
+    c("175%", 175.0), c("180%", 180.0), c("185%", 185.0), c("190%", 190.0), c("195%", 195.0),
+    c("200%", 200.0),
 ];
 /// Keyboard/mouse trigger strengths in 5% steps from 5% to 100% (0% would unbind).
 const STRENGTH_5_100: &[Choice] = &[
@@ -1164,9 +1176,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "vibration_strength",
         page: Page::Controls,
         label: "Vibration strength",
-        about: "How strongly controller grips vibrate, including DualSense haptics. 100% is full strength; 0% turns it off.",
+        about: "Grip vibration (0% off, 100% game default, up to 200% boosts weak rumble; DualSense haptics cap at 100%).",
         target: Target::VibrationStrength,
-        choices: STRENGTH_0_100,
+        choices: STRENGTH_0_200,
         when: When::Now,
         env: Some("LARP_VIBRATION_STRENGTH"),
     },
@@ -1604,11 +1616,11 @@ mod tests {
 
     #[test]
     fn vibration_and_trigger_strength_settings_are_live_controls() {
-        for (key, target, env, min_text) in [
-            ("vibration_strength", Target::VibrationStrength, "LARP_VIBRATION_STRENGTH", "0%"),
-            ("trigger_vibration_strength", Target::TriggerVibrationStrength, "LARP_TRIGGER_VIBRATION_STRENGTH", "0%"),
-            ("lt_strength", Target::LtStrength, "LARP_LT_STRENGTH", "5%"),
-            ("rt_strength", Target::RtStrength, "LARP_RT_STRENGTH", "5%"),
+        for (key, target, env, min_text, max_text) in [
+            ("vibration_strength", Target::VibrationStrength, "LARP_VIBRATION_STRENGTH", "0%", "200%"),
+            ("trigger_vibration_strength", Target::TriggerVibrationStrength, "LARP_TRIGGER_VIBRATION_STRENGTH", "0%", "100%"),
+            ("lt_strength", Target::LtStrength, "LARP_LT_STRENGTH", "5%", "100%"),
+            ("rt_strength", Target::RtStrength, "LARP_RT_STRENGTH", "5%", "100%"),
         ] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("{key}"));
             assert_eq!(def.page, Page::Controls, "{key}");
@@ -1617,7 +1629,7 @@ mod tests {
             assert_eq!(def.env, Some(env), "{key}");
             assert_eq!(def.target.layer_default(), Some("100%"), "{key}");
             assert_eq!(def.choices.first().unwrap().text, min_text, "{key}");
-            assert_eq!(def.choices.last().unwrap().text, "100%", "{key}");
+            assert_eq!(def.choices.last().unwrap().text, max_text, "{key}");
             assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only(), "{key}");
             assert!(lines(def.about, 74) <= 2, "{key}: {}", def.about);
         }

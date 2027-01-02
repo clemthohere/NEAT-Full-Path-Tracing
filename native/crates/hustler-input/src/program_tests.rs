@@ -205,12 +205,26 @@ fn changed(program: &Program, base: usize) -> Vec<(usize, usize)> {
     places
 }
 
+/// The program mapped for a test of one place of it: where it is, and how large.
+pub(crate) fn mapped() -> (usize, usize) {
+    map(&Program::read())
+}
+
 #[test]
 #[ignore = "needs the game's program"]
 fn everything_finds_its_place_in_the_program() {
     let ini = std::env::temp_dir().join(format!("hustler-program-{}.ini", std::process::id()));
     let this = concat!(module_path!(), "::everything_finds_its_place_in_the_program");
-    if !alone(this, &[("LARP_MNK", &"1"), ("LARP_MNK_BINDINGS", &ini), ("LARP_DS_TRIGGERS", &"1")]) {
+    let ours = |style: &str| {
+        let asked: [(&str, &dyn AsRef<std::ffi::OsStr>); 4] = [
+            ("LARP_MNK", &"1"),
+            ("LARP_MNK_BINDINGS", &ini),
+            ("LARP_DS_TRIGGERS", &"1"),
+            ("LARP_DS_TRIGGER_STYLE", &style),
+        ];
+        alone(this, &asked)
+    };
+    if !["ps5", "enhanced"].into_iter().any(ours) {
         std::fs::remove_file(ini).unwrap();
         return;
     }
@@ -236,6 +250,9 @@ fn everything_finds_its_place_in_the_program() {
     assert!(vehicle::auto_center_hook_active() && native_actions::installed());
     let replaced = engine::replaced().into_iter().map(|function| (function.rva, function.entry.len(), "the engine's own function"));
     let mut wanted: Vec<_> = replaced.chain([(engine::UNUSED_CALL.0, 5, "the unused call")]).chain(CHANGED_TOO).collect();
+    if larp_triggers::enhanced() {
+        wanted.push((larp_triggers::WEAPON_CALL, 5, "the weapon in hand, for the triggers"));
+    }
     wanted.sort_unstable();
     let changed = changed(&program, base);
     assert_eq!(changed.len(), wanted.len(), "{changed:x?}");
