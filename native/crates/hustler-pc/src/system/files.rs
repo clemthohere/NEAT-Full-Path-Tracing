@@ -523,7 +523,10 @@ fn opened(path: *const c_char) -> *const GameFile {
     // SAFETY: the engine's text.
     let Some(path) = (unsafe { path_of(path) }) else { return std::ptr::null() };
     let there: Vec<u16> = real(drives(), &path).into_iter().chain([0]).collect();
-    let file = match File::open(&there, &path).map(|file| File { overlay: crate::mods::overlays::of(&path), ..file }) {
+    let file = match File::open(&there, &path).map(|mut file| {
+        file.overlay = crate::mods::overlays::of(&path);
+        file
+    }) {
         Ok(file) => file,
         // (It asks for many that are not there, by names a part of the game may have.)
         Err(why) => {
