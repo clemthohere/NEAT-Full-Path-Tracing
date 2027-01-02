@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signatures of indirect_diffuse_lighting:CS_FinalGather.
 // They hand its view and its surfaces to the tracer.
 // GATHER_B: 940c2635dc1312f4, else 2dc364df5d3278b8.
