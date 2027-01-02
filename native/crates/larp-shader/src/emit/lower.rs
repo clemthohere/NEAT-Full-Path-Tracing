@@ -3975,12 +3975,21 @@ pub(super) fn with_idle_lds_reads<R>(on: bool, f: impl FnOnce() -> R) -> R {
 
 /// Runs `f` with (`on`) the lowest set bit of a scalar that has none given as 0, where it is -1
 /// otherwise, as on the console: for a program that goes that many rounds without a look at the
-/// number first. For the programs [`super::by_hash::first_bits_of_nothing`] names (Darner
-/// 210767a8 by trustno1-coder, GPL-3.0-or-later), so that every other program is lowered as before.
+/// number first. For the programs [`super::by_hash::first_bits_of_nothing`] names (Tequila v1.1.0
+/// `fb02cd7b`, #465 / Darner `210767a8` by trustno1-coder, GPL-3.0-or-later), so that every other
+/// program is lowered as before.
 pub(super) fn with_first_bits_of_nothing<R>(on: bool, f: impl FnOnce() -> R) -> R {
     crate::with_translation_setting(&FIRST_BITS_OF_NOTHING, on, f)
 }
 
+/// `r`, the place of a first set bit, with 0 for "none" (-1).
+fn nought_for_no_bit(s: &mut Shader, c: usize, r: V) -> V {
+    // (Of the answers, -1 and 0 to 31, the first alone has a sign: r & ~(r >> 31).)
+    let (sign, ones) = (s.m.i32(31), s.m.i32(u32::MAX));
+    let none = s.m.bin(c, Bin::AShr, r, sign);
+    let some = s.m.bin(c, Bin::Xor, none, ones);
+    s.m.bin(c, Bin::And, r, some)
+}
 /// Runs `f` with console wave64 programs on 32-lane hosts lowered with each
 /// host wave as a wave of its own ("local"): no exchange between the two
 /// halves of a console wave, so no barriers and no need for every lane to
@@ -11123,11 +11132,7 @@ impl<'a> Lower<'a> {
                     .s
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, op, &[a]);
                 if first && FIRST_BITS_OF_NOTHING.get() {
-                    // (Of the answers, -1 and 0 to 31, the first alone has a sign: r & ~(r >> 31).)
-                    let (sign, ones) = (self.s.m.i32(31), self.s.m.i32(u32::MAX));
-                    let none = self.s.m.bin(c, Bin::AShr, r, sign);
-                    let some = self.s.m.bin(c, Bin::Xor, none, ones);
-                    r = self.s.m.bin(c, Bin::And, r, some);
+                    r = nought_for_no_bit(&mut self.s, c, r);
                 }
                 (r, None)
             }

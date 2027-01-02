@@ -41,7 +41,10 @@ pub(crate) enum On {
     Driver,
 }
 
-const NAMES: [&str; 14] = [
+/// How many kinds there are.
+pub(super) const KINDS: usize = 14;
+
+pub(super) const NAMES: [&str; KINDS] = [
     "waiting for graphics programs",
     "lists played waiting for theirs",
     "waiting for textures",
@@ -63,13 +66,22 @@ const TOLD: usize = 4;
 const LITTLE: Duration = Duration::from_micros(300);
 
 /// How long (nanoseconds), and how often, of each kind since the start.
-static SPENT: [[AtomicU64; 2]; NAMES.len()] = [const { [const { AtomicU64::new(0) }; 2] }; NAMES.len()];
+static SPENT: [[AtomicU64; 2]; KINDS] = [const { [const { AtomicU64::new(0) }; 2] }; KINDS];
+
+/// Nanoseconds spent in each kind since the start.
+pub(super) fn sums() -> [u64; KINDS] {
+    SPENT.each_ref().map(|[all, _]| all.load(Relaxed))
+}
 
 /// A frame may have been held up for so long.
 pub(crate) fn spent(on: On, time: Duration) {
     let [all, times] = &SPENT[on as usize];
     all.fetch_add(time.as_nanos() as u64, Relaxed);
     times.fetch_add(1, Relaxed);
+    // (Whether a frame waited for it: [`super::hitch_chain`], if somebody asked. The many short ones do not even look.)
+    if time >= HELD || matches!(on, On::Card | On::Lists) {
+        super::hitch_chain::did(on, time);
+    }
 }
 
 /// Whether the calls into the driver are timed.
@@ -141,7 +153,9 @@ impl Slow {
             *new -= old;
         }
         self.before = now;
-        if !is_long(took, usual) {
+        let long = is_long(took, usual);
+        super::hitch_chain::shown(number, usual, long);
+        if !long {
             return;
         }
         let at = self.longest.partition_point(|l| l.took >= took);

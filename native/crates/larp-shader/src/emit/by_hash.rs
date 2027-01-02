@@ -729,8 +729,9 @@ fn idle_lds_reads_of(h: u64) -> bool {
 /// heap together. It goes as many rounds as the number of its lists has bits, with a wait of the
 /// whole group in each, and takes that number from the frame's constants without a look: of 0 the
 /// lowest set bit is -1, and it goes 4,294,967,295 rounds, which no driver lets a card finish. With
-/// `lower::with_first_bits_of_nothing` it is 0 there, and there is nothing to do. From Darner
-/// 210767a8 by trustno1-coder (GPL-3.0-or-later), via Tequila v1.1.0 (#465).
+/// `lower::with_first_bits_of_nothing` it is 0 there, and there is nothing to do.
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6` / `fb02cd7b`, #465) and Darner `210767a8`
+/// by trustno1-coder (GPL-3.0-or-later).
 const FIRST_BITS_OF_NOTHING: &[u64] = &[0x8bb2_72e7_63f7_6148, 0x91ca_f91c_fd11_d512];
 
 /// Whether the program in `c` is one of [`FIRST_BITS_OF_NOTHING`].
@@ -1352,6 +1353,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.u64(5);
         any = true;
     }
+    if first_bits_of_nothing_of(h) {
+        f.u64(u64::from_le_bytes(*b"no_bits0"));
+        any = true;
+    }
     if stripped_gone_of(h) {
         f.u64(6);
         any = true;
@@ -1740,7 +1745,6 @@ mod loops_open_tests {
         let word = |at: usize| u32::from_le_bytes(code[at..at + 4].try_into().unwrap());
         assert_eq!([word(0x8c), word(0x90), word(0x94), word(0x98)], [0xd507_0000, 0x7e00_0280, S_NOP, 0xd507_0000]);
     }
-
     /// The decoration blur's two programs, and no other, read their table's SRV with bounds.
     #[test]
     fn bounded_scalar_reads_name_the_decoration_blur_only() {

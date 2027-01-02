@@ -2553,7 +2553,9 @@ fn emit_program(
     };
     let idle_lds = by_hash::idle_lds_reads(c);
     let first_bits = by_hash::first_bits_of_nothing(c);
-    let mut l = lower::with_idle_lds_reads(idle_lds, || lower::with_first_bits_of_nothing(first_bits, || lower::lower(&parts)))?;
+    let mut l = lower::with_idle_lds_reads(idle_lds, || {
+        lower::with_first_bits_of_nothing(first_bits, || lower::lower(&parts))
+    })?;
     let decode_samplers = |samplers: &[[u32; 4]], cmp: u64| -> Vec<StaticSampler> {
         samplers
             .iter()
@@ -2580,7 +2582,9 @@ fn emit_program(
         lower::take_needs();
         lower::take_live_quads();
         l = shader::with_sampler_regs(&regs, || {
-            lower::with_idle_lds_reads(idle_lds, || lower::with_first_bits_of_nothing(first_bits, || lower::lower(&parts)))
+            lower::with_idle_lds_reads(idle_lds, || {
+                lower::with_first_bits_of_nothing(first_bits, || lower::lower(&parts))
+            })
         })?;
         static_samplers = decode_samplers(&l.samplers, l.cmp_samplers);
     }
