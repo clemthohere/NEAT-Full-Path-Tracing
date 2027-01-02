@@ -583,6 +583,19 @@ struct Cell {
 
 const EMPTY: Cell = Cell { record: 0, slot: NULL, short: 0, va: 0, len: 0, known: true };
 
+/// `LARP_PC_RAW_UAV_TWIN=0`: a raw unordered view of a table keeps the typed `R32_UINT` view its record describes
+/// (Tequila v2.0.0 `b1cdcd88`, albiiced).
+fn raw_uav_twin() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::card::says("LARP_PC_RAW_UAV_TWIN"))
+}
+
+/// The program takes the view for raw bytes and writes them: its record may still describe texels ([`Views::raw_twin`]).
+#[inline]
+fn wants_raw(v: &super::plan::TableView, unordered: bool) -> bool {
+    unordered && v.shape & 0x7f == 11 && raw_uav_twin()
+}
+
 /// One of the engine's tables as it is bound now.
 #[derive(Default)]
 struct Table {
@@ -3111,6 +3124,19 @@ impl Recorder {
         (first, shifts)
     }
 
+    /// A slot of the ring with the raw twin of an entry's view ([`Views::raw_twin`]), else `slot`
+    /// (Tequila v2.0.0 `b1cdcd88`, albiiced).
+    unsafe fn raw_slot(&mut self, n: usize, i: usize, entry: u32, slot: u32) -> u32 {
+        // SAFETY: the caller's: a record the engine wrote.
+        let record = unsafe { self.cell(n, i, entry).record };
+        if record == 0 {
+            return slot;
+        }
+        let to = self.ring_slots(1);
+        // SAFETY: the caller's: a record the engine wrote.
+        if unsafe { self.r.views.raw_twin(to, record) } { to } else { slot }
+    }
+
     unsafe fn run_of(&mut self, n: usize, roots: &Roots, run: &Run, halves: &[(u8, u32)], unordered: bool, given: &mut Vec<(u32, overlap::Instead)>) -> (u32, u32) {
         let r = self.shared();
         let shift = |v: &super::plan::TableView, slot: u32| if v.shift_index < 16 { r.views.shift(slot) << (2 * v.shift_index) } else { 0 };
@@ -3127,6 +3153,9 @@ impl Recorder {
                         if self.touch().is_some() {
                             let record = self.cell(n, i, v.entry).record;
                             slot = self.sees(slot, record, unordered, 0, given);
+                        }
+                        if wants_raw(v, unordered) {
+                            slot = self.raw_slot(n, i, v.entry, slot);
                         }
                         (slot, shift(v, slot))
                     }
@@ -3171,6 +3200,9 @@ impl Recorder {
                 if self.touch().is_some() {
                     let record = self.cell(n, i, v.entry).record;
                     slot = self.sees(slot, record, unordered, *place as u32, given);
+                }
+                if wants_raw(v, unordered) {
+                    slot = self.raw_slot(n, i, v.entry, slot);
                 }
                 if let Some(f) = from.get_mut(*place as usize) {
                     *f = slot;

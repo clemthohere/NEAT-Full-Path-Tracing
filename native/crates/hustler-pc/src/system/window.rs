@@ -542,6 +542,11 @@ fn looked_at(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Opti
 
 // ---- What the renderer asks --------------------------------------------------------------------------------------------------------------
 
+/// Where the screen lies that the window will come on, for who asks before there is one (`LARP_DISPLAY`, or else the primary one).
+pub(crate) fn coming_on() -> RECT {
+    first_screen().1
+}
+
 /// The game's window, if there is one yet.
 pub(crate) fn handle() -> Option<usize> {
     ours().map(|window| window as usize)

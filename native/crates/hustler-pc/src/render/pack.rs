@@ -242,6 +242,16 @@ struct Builtins {
     road_normals: bool,
 }
 
+/// Says once for each program that an embedded one stays out because the pack binds that program otherwise (Tequila v2.0.0 `fc852abd`, napfkuchen1).
+fn refused(hash: u64, stage: Stage, expected: &str, found: &str) {
+    static SAID: std::sync::Mutex<Vec<(u64, Stage)>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !said.contains(&(hash, stage)) {
+        said.push((hash, stage));
+        tracing::warn!("PC renderer: the embedded {} program {hash:016x} is made for bindings {expected}, the pack has {found}: the pack's own runs", name(stage));
+    }
+}
+
 impl Builtins {
     fn new(shaders: &'static [BuiltinNative], setting: Option<&str>, nvidia: bool, road_normals: bool) -> Self {
         let off = setting.is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
@@ -260,7 +270,11 @@ impl Builtins {
         }
         let shader = self.shaders.iter().find(|s| s.hash == hash && s.stage == stage && (!s.nvidia_only || self.nvidia))?;
         let digest = blake3::hash(bindings_bytes).to_hex();
-        (shader.expected_binds == &digest[..16]).then_some(Code(Held::Here(shader.dxil)))
+        if shader.expected_binds != &digest[..16] {
+            refused(hash, stage, shader.expected_binds, &digest[..16]);
+            return None;
+        }
+        Some(Code(Held::Here(shader.dxil)))
     }
 }
 

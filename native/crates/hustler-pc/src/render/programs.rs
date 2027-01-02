@@ -186,6 +186,8 @@ pub(crate) struct Counts {
     pub(crate) deferred: AtomicU64,
     /// Draws that waited for longer than that budget because they may be made only once.
     kept: AtomicU64,
+    /// Those of them that were left out all the same: the driver did not come back.
+    lost: AtomicU64,
     pub(crate) without: AtomicU64,
     /// Draws without their quad mask, because the pipeline for that was not there yet.
     whole: AtomicU64,
@@ -411,6 +413,8 @@ impl Programs {
             false
         } else if budgeted {
             self.wait_budget.take(frame, |left| made.wait(left.min(self.wait)).is_some()).unwrap_or(false)
+        } else if self.wait_budget.keeps_once {
+            made.wait_once(self.wait)
         } else {
             made.wait(self.wait).is_some()
         };
@@ -454,6 +458,14 @@ impl Programs {
                 there,
                 programs = %p.names(),
                 "PC renderer: a draw that may be made only once waited for its pipeline"
+            );
+        }
+        if !there && self.wait_budget.keeps_once && self.counts.lost.fetch_add(1, Relaxed) < 16 {
+            tracing::warn!(
+                frame,
+                waited_ms = waited.as_millis() as u64,
+                programs = %p.names(),
+                "PC renderer: a draw that may be made only once is left out: its pipeline did not come"
             );
         }
     }
@@ -517,7 +529,7 @@ impl Programs {
             "pipelines: {} objects of the engine's ({} not understood), {} made in {:.0} ms of threads (longest {:.0} ms), {} of them from disk in {:.0} ms, {} gone again ({} \
              may stay), {} waiting, {} failed; \
              {} by helpers while the picture stood still (up to {} at a time, and {} times without memory for another, with {} MiB free the last time); \
-             {} draws left out until theirs is there ({} deferred by wait budget), {} for good, {} whole meanwhile; waited {} ms; {} waited past the budget (may be drawn only once), lists went on {} times and their players waited {} ms, \
+             {} draws left out until theirs is there ({} deferred by wait budget), {} for good, {} whole meanwhile; waited {} ms; {} waited past the budget (may be drawn only once), {} of them in vain, lists went on {} times and their players waited {} ms, \
              and {} were made with one that was missed; {} guessed from what is beside them; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}; {}",
             n(&c.objects),
             n(&c.unknown),
@@ -540,6 +552,7 @@ impl Programs {
             n(&c.whole),
             n(&c.waited_us) / 1000,
             n(&c.kept),
+            n(&c.lost),
             n(&c.behind),
             n(&c.behind_us) / 1000,
             n(&c.beside),

@@ -13,7 +13,7 @@ cbuffer C : register(b0) {
 };
 SamplerState stretch : register(s0);
 
-static const uint COVERED = 1, UNDER_IS_PLAIN = 2, OVER_IS_PLAIN = 4;
+static const uint COVERED = 1, UNDER_IS_PLAIN = 2, OVER_IS_PLAIN = 4, OVER_LINEAR = 8;
 
 float4 corner(uint i : SV_VertexID) : SV_Position {
     return float4(float2(i & 1, i >> 1) * 4.0 - 1.0, 0.0, 1.0);
@@ -24,14 +24,33 @@ float3 pq(float3 nits) {
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), 78.84375);
 }
 
-float4 brought(float4 c, float white) {
-    float covers = saturate(c.a);
-    float3 l = pow(saturate(c.rgb / max(covers, 1e-4)), 2.2);
-    float3 wide = float3(
+float3 nits_of(float3 c) {
+    float3 p = pow(saturate(c), 1.0 / 78.84375);
+    return 10000.0 * pow(max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p), 1.0 / 0.1593017578125);
+}
+
+float3 widened(float3 l) {
+    return float3(
         dot(l, float3(0.6274039, 0.3292830, 0.0433131)),
         dot(l, float3(0.0690973, 0.9195404, 0.0113623)),
         dot(l, float3(0.0163914, 0.0880133, 0.8955953)));
-    return float4(pq(wide * white) * covers, covers);
+}
+
+float4 brought(float4 c, float white) {
+    float covers = saturate(c.a);
+    float3 l = pow(saturate(c.rgb / max(covers, 1e-4)), 2.2);
+    return float4(pq(widened(l) * white) * covers, covers);
+}
+
+// Gamerviciado, SavageCore/EngineHook 857db75 (GPL-3.0-or-later), via Tequila v2.0.0 (f00ce51d).
+// The SDR plane is premultiplied before gamma decoding. Recover its colour first,
+// then apply coverage once, in BT.2020 nits, to the already graded scene.
+float3 linear_ui(float3 scene, float4 ui, float ui_white) {
+    float a = saturate(ui.a);
+    [branch] if (a == 0.0) return scene;
+    [branch] if (a == 1.0) return brought(ui, ui_white).rgb;
+    float3 light = widened(pow(saturate(ui.rgb / a), 2.2)) * ui_white;
+    return pq(lerp(nits_of(scene), light, a));
 }
 
 float4 texel(float4 at : SV_Position) : SV_Target {
@@ -42,9 +61,13 @@ float4 texel(float4 at : SV_Position) : SV_Target {
     if (what & COVERED) {
         Texture2D<float4> laid = ResourceDescriptorHeap[over];
         float4 i = laid.SampleLevel(stretch, at.xy / size, 0.0);
-        if (what & OVER_IS_PLAIN)
-            i = brought(i, white);
-        c.rgb = c.rgb * (1.0 - i.a) + i.rgb;
+        if ((what & (OVER_IS_PLAIN | OVER_LINEAR)) == (OVER_IS_PLAIN | OVER_LINEAR)) {
+            c.rgb = linear_ui(c.rgb, i, white);
+        } else {
+            if (what & OVER_IS_PLAIN)
+                i = brought(i, white);
+            c.rgb = c.rgb * (1.0 - i.a) + i.rgb;
+        }
     }
     return float4(c.rgb, 1.0);
 }

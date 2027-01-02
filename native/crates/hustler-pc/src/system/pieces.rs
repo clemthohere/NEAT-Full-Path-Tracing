@@ -45,6 +45,19 @@ pub(crate) fn around(address: usize) -> Option<Piece> {
     pieces.range(..=address).next_back().map(|(_, piece)| piece).filter(|piece| address < piece.to).cloned()
 }
 
+/// Whether `[from, from + len)` is entirely covered by committed pieces that stay for the process.
+pub(crate) fn committed(mut from: usize, len: usize) -> bool {
+    let Some(to) = from.checked_add(len) else { return false };
+    let pieces = PIECES.read().unwrap_or_else(PoisonError::into_inner);
+    while from < to {
+        let Some(next) = pieces.range(..=from).next_back().map(|(_, p)| p.to).filter(|&end| from < end) else {
+            return false;
+        };
+        from = next;
+    }
+    true
+}
+
 /// New memory in one piece, whole pages of 64 KiB. Its addresses begin on `align` (0: on such a page).
 pub(crate) fn new(bytes: usize, align: usize) -> Option<usize> {
     let bytes = bytes.next_multiple_of(PAGE);
@@ -112,5 +125,21 @@ mod tests {
         assert!(around(at + 9 * PAGE).is_none() && around(at + 14 * PAGE).is_none());
         // SAFETY: as above.
         assert!([0, 1, 3, 6, 8, 15].iter().all(|&first| unsafe { ((at + first * PAGE) as *const usize).read() } == first));
+    }
+
+    #[test]
+    fn committed_checks_single_adjacent_and_gaps() {
+        let at = range(6 * PAGE, 0, false).unwrap();
+        assert!(committed(at, 0));
+        assert!(!committed(at, PAGE));
+        assert!(fill(at, 2 * PAGE));
+        assert!(fill(at + 2 * PAGE, 2 * PAGE));
+        assert!(fill(at + 5 * PAGE, PAGE));
+        assert!(committed(at, 2 * PAGE));
+        assert!(committed(at + PAGE, 3 * PAGE));
+        assert!(committed(at + 5 * PAGE, PAGE));
+        assert!(!committed(at, 5 * PAGE));
+        assert!(!committed(at + 3 * PAGE, 3 * PAGE));
+        assert!(!committed(usize::MAX - 8, 16));
     }
 }

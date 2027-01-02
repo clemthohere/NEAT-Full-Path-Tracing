@@ -73,8 +73,8 @@ pub(super) fn should_forget(policy: CachePolicy, has_place: bool) -> bool {
     should_disable(policy, has_place)
 }
 
-fn env_on_by_default(name: &str) -> bool {
-    !std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+fn env_on(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
 /// `D3D12CreateDevice` returns the process singleton for this LUID. Waking that
@@ -102,10 +102,11 @@ fn probe_device(compiler: &ID3D12Device) -> Result<ID3D12Device, String> {
     }
 }
 
-/// Only auto needs evidence before the first sampler PSO. Without a separate
-/// device (including rollback), keep the driver's cache to protect systems without Windows `D3DSCache`.
+/// Whether Windows is known to keep finished code, before the compiler's device makes its first pipeline
+/// (Tequila v2.0.0 `2476f375`, thefrizzynero). Opt-in (`LARP_PC_PREPARE_PROBE_DEV=1`) because waking a second
+/// device ahead of the compiler can leave Windows' `D3DSCache` nearly empty after a full preparation.
 pub(super) fn probe_cache(compiler: &ID3D12Device) -> bool {
-    probe_if(cache_policy(), env_on_by_default("LARP_PC_PREPARE_PROBE_DEV"), || {
+    probe_if(cache_policy(), env_on("LARP_PC_PREPARE_PROBE_DEV"), || {
         let probe = probe_device(compiler)?;
         let own = |on: bool| {
             its_own(&probe, on);

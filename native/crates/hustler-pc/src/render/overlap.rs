@@ -308,7 +308,15 @@ pub(crate) struct Touch {
 /// another frame when the card is through with the first.
 /// (In front, up to the third of these, are its pages. Up to the fourth come frame heaps with one or two turns.)
 static FRAMES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static FRAMES_SECOND: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static THREE_TURNS: AtomicBool = AtomicBool::new(false);
+
+/// Tests that say where the frames' data lies, or make an arena, which says it too, take turns.
+#[cfg(test)]
+pub(super) fn frames_data_alone() -> std::sync::MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// The frame heaps the processor reads too have three turns each ([`super::engine::three_turns`]). It is said before the block is there.
 pub(super) fn has_three_turns() {
@@ -317,17 +325,45 @@ pub(super) fn has_three_turns() {
 
 /// `pages`: the bytes of its pages. `read`: how much lies before the heaps the processor reads too.
 pub(super) fn frames_data(va: u64, len: u64, pages: u64, read: u64) {
-    let few = if THREE_TURNS.load(Relaxed) { read } else { len };
-    for (one, now) in FRAMES.iter().zip([va, len, pages, few]) {
-        one.store(now, Relaxed);
+    frames_data_span(va, len, 0, 0, pages, read);
+}
+
+/// Records the frame-data arena across one or two contiguous GPU VA spans (when it crosses a 2 GiB window boundary).
+pub(super) fn frames_data_span(va: u64, first_len: u64, second_va: u64, second_len: u64, pages: u64, read: u64) {
+    let total = first_len.checked_add(second_len).unwrap_or(u64::MAX);
+    let few = if THREE_TURNS.load(Relaxed) { read } else { total };
+    FRAMES_SECOND[0].store(second_va, Relaxed);
+    FRAMES_SECOND[1].store(second_len, Relaxed);
+    FRAMES[0].store(va, Relaxed);
+    FRAMES[2].store(pages, Relaxed);
+    FRAMES[3].store(few, Relaxed);
+    FRAMES[1].store(first_len, std::sync::atomic::Ordering::Release);
+}
+
+/// Offset into the frame-data arena if `va` lies in either recorded GPU VA span.
+fn frame_place(va: u64) -> Option<u64> {
+    let first_len = FRAMES[1].load(std::sync::atomic::Ordering::Acquire);
+    let first = va.wrapping_sub(FRAMES[0].load(Relaxed));
+    if first < first_len {
+        return Some(first);
     }
+    let second_len = FRAMES_SECOND[1].load(Relaxed);
+    if second_len != 0 {
+        let second = va.wrapping_sub(FRAMES_SECOND[0].load(Relaxed));
+        if second < second_len {
+            return Some(first_len.saturating_add(second));
+        }
+    }
+    None
 }
 
 impl Touch {
     pub(super) fn bytes(&mut self, va: u64, len: u64, written: bool) {
-        let place = va.wrapping_sub(FRAMES[0].load(Relaxed));
-        let own = place < FRAMES[1].load(Relaxed);
-        if own && (FRAMES[2].load(Relaxed)..FRAMES[3].load(Relaxed)).contains(&place) {
+        let place = frame_place(va);
+        let own = place.is_some();
+        if let Some(place) = place
+            && (FRAMES[2].load(Relaxed)..FRAMES[3].load(Relaxed)).contains(&place)
+        {
             self.heaps = true;
             self.heaps_by = (self.program, place, len);
         }
@@ -1163,6 +1199,7 @@ mod tests {
 
     #[test]
     fn an_end_is_apart_from_who_begins_a_frame_unless_he_could_get_in_its_way() {
+        let _alone = frames_data_alone();
         // (Pages, and the frame heaps behind them.)
         frames_data(0x10_0000, 0x3000, 0x1000, 0x2000);
         let of = |bytes: &[(u64, bool, u64)], asks: bool| {
@@ -1192,6 +1229,20 @@ mod tests {
         let mut end = End::default();
         end.add(None);
         assert!(!end.is_apart());
+        frames_data(0, 0, 0, 0);
+    }
+
+    #[test]
+    fn frames_data_span_tracks_arena_across_window_boundary() {
+        let _alone = frames_data_alone();
+        has_three_turns();
+        frames_data_span(0x10_0000, 0x2000, 0x90_0000, 0x2000, 0x1000, 0x3000);
+        assert_eq!(frame_place(0x10_0000), Some(0));
+        assert_eq!(frame_place(0x10_1fff), Some(0x1fff));
+        assert_eq!(frame_place(0x90_0000), Some(0x2000));
+        assert_eq!(frame_place(0x90_1000), Some(0x3000));
+        assert_eq!(frame_place(0x50_0000), None);
+        THREE_TURNS.store(false, Relaxed);
         frames_data(0, 0, 0, 0);
     }
 

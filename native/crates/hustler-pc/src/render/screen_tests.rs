@@ -299,18 +299,29 @@ fn an_interface_for_an_ordinary_screen_is_brought_to_a_bright_one() {
         assert_eq!(at(&shot, 5, y) & 0x3fff_ffff, scene(5, y) & 0x3fff_ffff);
         assert_eq!(at(&shot, 15, y) & 0x3fff_ffff, scene(15, y) & 0x3fff_ffff);
     }
-    // Half a colour over half of what is under it: what it would be alone, as much of it as covers.
-    let nits = |c: f64| {
+    // Half a colour over half of what is under it: blended in linear BT.2020 nits when linear UI blending is active,
+    // or in PQ-encoded space when disabled.
+    let pq = |c: f64| {
         let p = (c / 10000.0).powf(0.1593017578125);
         ((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p)).powf(78.84375)
+    };
+    let nits_of = |e: f64| {
+        let p = e.max(0.0).powf(1.0 / 78.84375);
+        ((p - 0.8359375).max(0.0) / (18.8515625 - 18.6875 * p).max(1e-6)).powf(1.0 / 0.1593017578125) * 10000.0
     };
     let covers = 128.0 / 255.0;
     let l = [0x10, 0x20, 0x40].map(|c| (f64::from(c) / 128.0).powf(2.2));
     let wide = [[0.6274039, 0.3292830, 0.0433131], [0.0690973, 0.9195404, 0.0113623], [0.0163914, 0.0880133, 0.8955953]]
         .map(|m| m.iter().zip(l).map(|(m, l)| m * l).sum::<f64>());
     let under_it = ten(scene(4, 2));
-    let want: [i32; 3] =
-        std::array::from_fn(|i| (nits(wide[i] * 100.0) * covers * 1023.0 + f64::from(under_it[i]) * (1.0 - covers)).round() as i32);
+    let want: [i32; 3] = std::array::from_fn(|i| {
+        if hdr::laid_linear_ui() {
+            let under_nits = nits_of(f64::from(under_it[i]) / 1023.0);
+            (pq(wide[i] * 100.0 * covers + under_nits * (1.0 - covers)) * 1023.0).round() as i32
+        } else {
+            (pq(wide[i] * 100.0) * covers * 1023.0 + f64::from(under_it[i]) * (1.0 - covers)).round() as i32
+        }
+    });
     assert!(near(ten(at(&shot, 4, 2)), want, 2), "{:?} for {want:?}", ten(at(&shot, 4, 2)));
     // A picture that is not made for such a screen (its menus while it starts) is brought there as well.
     let shot = drawn(100.0, &over, false, None);

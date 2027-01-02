@@ -281,6 +281,12 @@ pub fn photo_mode() -> bool {
     HOST.get().is_some_and(|host| unsafe { mouselook::photo_mode(host.image.base()) })
 }
 
+/// The title is loading or showing its front end, outside the pause menu (Tequila v2.0.0 `90f006fa`).
+pub fn on_loading_screen() -> bool {
+    // SAFETY: the host owns the verified retail image until the program exits.
+    HOST.get().is_some_and(|host| unsafe { mouselook::loading(host.image.base()) })
+}
+
 /// Whether somebody presses something this very moment, whatever the frames do. (While they go on, [`untouched_for`] says it.)
 pub fn stirs() -> bool {
     frame::stirs()

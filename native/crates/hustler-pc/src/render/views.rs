@@ -249,14 +249,10 @@ struct Copies {
     of: HashMap<u32, (usize, u64)>,
     /// Copies no slot shows any more, and since when.
     old: VecDeque<(u64, usize, u64)>,
-    /// Some of the frame's: where they are from and a sum of what was there, to see whether the engine still writes there.
-    look: Vec<(u64, u32, u64)>,
 }
 
 /// Bytes for all of them.
 const COPIES: u64 = 32 << 20;
-/// Copies of a frame that are looked at again.
-const LOOKS: usize = 64;
 
 impl Copies {
     /// A place for `size` bytes that `slot` shows from now on.
@@ -289,20 +285,6 @@ impl Copies {
             self.free[class].push(at);
         }
     }
-}
-
-/// A sum over the title's bytes.
-///
-/// # Safety
-/// They are readable.
-unsafe fn sum(address: u64, size: u32) -> u64 {
-    // SAFETY: the caller's.
-    let bytes = unsafe { std::slice::from_raw_parts(address as *const u8, size as usize) };
-    bytes.chunks(8).fold(0xcbf2_9ce4_8422_2325, |sum, c| {
-        let mut w = [0; 8];
-        w[..c.len()].copy_from_slice(c);
-        (sum ^ u64::from_le_bytes(w)).wrapping_mul(0x100_0000_01b3).rotate_left(23)
-    })
 }
 
 /// What a slot's view shows, alive as long as the slot says so.
@@ -435,10 +417,9 @@ pub(crate) struct Counts {
     ended_bytes: AtomicU64,
     /// Records the emulation wrote because ours have no room for what the title said.
     no_room: AtomicU64,
-    /// Constants copied to where programs can name them, their bytes, and of those looked at again the ones that had changed.
+    /// Constants copied to where programs can name them, and their bytes.
     copied: AtomicU64,
     copied_bytes: AtomicU64,
-    changed: AtomicU64,
     /// How often a place began to show a structure for rays.
     structures: AtomicU64,
     /// Transient buffer SRV draws reused from the recorder's per-list 4-way cache (`DrawViews`).
@@ -711,7 +692,7 @@ pub(crate) struct Views {
     shapes: Shapes,
     described: Samplers,
     /// The slots that show textures of the files' kind. Such a texture is ours as soon as something is copied into it.
-    shows: Box<[Mutex<HashMap<u32, Shown>>]>,
+    shows: Box<[Pad<Mutex<Map<u32, Shown>>>]>,
     /// Views of textures of ours nothing was done with so far, by the object: their slots show nothing.
     unborn: Mutex<Map<usize, Vec<Unborn>>>,
     /// Views for shaders' writes of depth textures, by the object, whether their twins are allocated or not (`Views::twins_turned`).
@@ -726,7 +707,7 @@ pub(crate) struct Views {
     whose: Box<[AtomicU64]>,
     /// Smooth 250 ms streamed texture mip-fade state (`LARP_PC_TEXTURE_FADE`).
     fades: Option<fade::Fades>,
-    keeps: Box<[Mutex<HashMap<u32, Keep>>]>,
+    keeps: Box<[Pad<Mutex<Map<u32, Keep>>>]>,
     /// What was written over, until no list reads it.
     old: Mutex<VecDeque<(u64, Keep)>>,
     /// Textures nobody keeps any more, and since which frame, until no slot of the ring shows them ([`Views::forget`]).
@@ -756,6 +737,10 @@ pub(crate) struct Views {
     /// [`TOLD`].
     told_lamps: ID3D12Resource,
 }
+
+/// Keeps adjacent shard locks on separate cache lines (Tequila v2.0.0 `ffe4bf69`, Sebastiannnnnnnnnnnnnnnn).
+#[repr(align(64))]
+struct Pad<T>(pub(super) T);
 
 const SHARDS: usize = 64;
 
@@ -792,7 +777,7 @@ impl Views {
             places: Places::new(TITLE),
             shapes: Shapes::new(SHAPES),
             described: Samplers::new(),
-            shows: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            shows: (0..SHARDS).map(|_| Pad(Mutex::new(Map::default()))).collect(),
             unborn: Mutex::default(),
             beside: Mutex::default(),
             turns: (0..TITLE).map(|_| AtomicU32::new(0)).collect(),
@@ -800,7 +785,7 @@ impl Views {
             waits: (0..TITLE).map(|_| AtomicU8::new(0)).collect(),
             whose: (0..TITLE).map(|_| AtomicU64::new(0)).collect(),
             fades: fade::Fades::new(),
-            keeps: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            keeps: (0..SHARDS).map(|_| Pad(Mutex::new(Map::default()))).collect(),
             old: Mutex::new(VecDeque::new()),
             left: Mutex::new(textures::left(|_| true).into_iter().map(|l| (0, l)).collect()),
             frame: AtomicU64::new(0),
@@ -813,7 +798,6 @@ impl Views {
                 next: 0,
                 of: HashMap::new(),
                 old: VecDeque::new(),
-                look: Vec::new(),
             }),
             has_copy: (0..(SLOTS as usize).div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
             space,
@@ -1312,9 +1296,6 @@ impl Views {
                 self.set_has_copy(slot, false);
                 return None;
             }
-            if c.look.len() < LOOKS && self.space.pointer(address) == Some(address as *mut u8) {
-                c.look.push((address, size, sum(address, size)));
-            }
         }
         self.set_has_copy(slot, true);
         self.counts.copied.fetch_add(1, Relaxed);
@@ -1413,7 +1394,7 @@ impl Views {
         if let Some(texture) = self.texture_of.get(slot as usize) {
             texture.store(of, Relaxed);
         }
-        let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+        let mut shard = self.keeps[slot as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
         let turn = self.turns.get(slot as usize).map_or(0, |t| t.fetch_add(1, Relaxed) + 1);
         if let Some(w) = self.waits.get(slot as usize) {
             w.store(0, Release);
@@ -1482,7 +1463,7 @@ impl Views {
                     let _making = self.places.making(place);
                     // (Its lender may have been written meanwhile, and the place have a view of its own again: that stays, and what it shows.)
                     if self.of(place) != place {
-                        if self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).contains_key(&place) {
+                        if self.keeps[place as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&place) {
                             // Programs find the slot by its number too. So it keeps its texture until it is emptied, when no list reads it ([`Self::vacate`]).
                             // (It may stand there from an earlier time it borrowed: lists have read it since.)
                             let mut vacant = self.vacant.lock().unwrap_or_else(|e| e.into_inner());
@@ -1550,7 +1531,7 @@ impl Views {
         if !unsure(stands.load(Acquire)) {
             return false;
         }
-        let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+        let shard = self.keeps[slot as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
         !self.found_kept(shard.get(&slot), stands, opt)
     }
 
@@ -1650,7 +1631,7 @@ impl Views {
                 if from == to {
                     continue;
                 }
-                let shard = self.keeps[s].lock().unwrap_or_else(|e| e.into_inner());
+                let shard = self.keeps[s].0.lock().unwrap_or_else(|e| e.into_inner());
                 for &slot in &grouped[from..to] {
                     if !self.found_kept(shard.get(&slot), &self.stands_in[slot as usize], opt) {
                         stale.push(slot);
@@ -1708,7 +1689,7 @@ impl Views {
     pub(crate) unsafe fn given_back(&self, place: u32, record: u64) {
         // (Most show buffers, or a file's texture that is gone already.)
         let has_keep = {
-            let shard = self.keeps[place as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+            let shard = self.keeps[place as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
             match shard.get(&place) {
                 None => false,
                 Some(Keep::Ours(t)) if Arc::strong_count(t) == 1 => {
@@ -1740,7 +1721,7 @@ impl Views {
         // Copies of views that were made for a draw may show them too.
         self.went.fetch_add(1, Relaxed);
         let is = |k: &Keep| matches!(k, Keep::Ours(t) if these.contains(&t.id));
-        let shard = |slot: u32| self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+        let shard = |slot: u32| self.keeps[slot as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
         let slots: Vec<u32> = (0..SHARDS as u32).flat_map(|n| shard(n).iter().filter(|(_, k)| is(k)).map(|(&slot, _)| slot).collect::<Vec<_>>()).collect();
         for slot in slots {
             let _making = self.places.making(slot);
@@ -1863,7 +1844,7 @@ impl Views {
         if !Self::of_ring(slot) {
             let turn = self.turns[slot as usize].load(Relaxed) + 1;
             let shown = Shown { what, says: says.clone(), turn };
-            self.shows[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner()).insert(slot, shown);
+            self.shows[slot as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner()).insert(slot, shown);
         }
     }
 
@@ -1872,7 +1853,7 @@ impl Views {
         let mut n = 0;
         for shard in &self.shows {
             let slots: Vec<(u32, u32, Says)> = {
-                let mut shard = shard.lock().unwrap_or_else(|e| e.into_inner());
+                let mut shard = shard.0.lock().unwrap_or_else(|e| e.into_inner());
                 // (Slots that show something else by now are forgotten on the way.)
                 shard.retain(|&slot, s| s.turn.wrapping_sub(self.turns[slot as usize].load(Relaxed)) < 1 << 31);
                 let of = shard.iter().filter(|(_, s)| s.what != 0 && (s.what == object as u64 || s.what == address));
@@ -2007,16 +1988,34 @@ impl Views {
 
     fn draw_buffer(&self, says: &Says) -> Option<BufferView> {
         let (words, memory, unordered) = match says {
-            Says::Shader { resource, desc } => match resource.what()? {
-                What::Buffer { address, bytes } => (desc.unwrap_or_else(|| whole_buffer(bytes, false)), address, false),
+            Says::Shader { resource, desc } | Says::Unordered { resource, desc } => match resource.what()? {
+                What::Buffer { address, bytes } => {
+                    let unordered = matches!(says, Says::Unordered { .. });
+                    (desc.unwrap_or_else(|| whole_buffer(bytes, unordered)), address, unordered)
+                }
                 What::Texture { .. } => return None,
             },
-            Says::Placed { unordered: false, resource, desc } if resource[0] == D3D12_RESOURCE_DIMENSION_BUFFER.0 as u32 => {
-                (desc[..10].try_into().expect("ten"), u64::from(desc[10]) | u64::from(desc[11]) << 32, false)
+            Says::Placed { unordered, resource, desc } if resource[0] == D3D12_RESOURCE_DIMENSION_BUFFER.0 as u32 => {
+                (desc[..10].try_into().expect("ten"), u64::from(desc[10]) | u64::from(desc[11]) << 32, *unordered)
             }
             _ => return None,
         };
         decode::buffer(&words, unordered, self.space.title_address(memory)).ok()
+    }
+
+    /// The view at `record` as a program that takes it for raw bytes is shown it: an unordered view of `R32_UINT` texels as one of raw
+    /// dwords, in `slot` of the ring. It begins on 16 bytes; the program gets the rest from [`Self::shift`]. `false`: it is no such view
+    /// or the card has no raw one of it, and its own slot serves (Tequila v2.0.0 `b1cdcd88`, albiiced).
+    ///
+    /// # Safety
+    /// As [`Self::record`].
+    pub(super) unsafe fn raw_twin(&self, slot: u32, record: u64) -> bool {
+        // SAFETY: the caller's.
+        let Some(says) = (unsafe { self.read(record) }) else { return false };
+        let Some(raw) = self.draw_buffer(&says).as_ref().and_then(raw_twin_view) else { return false };
+        self.turn(slot, None);
+        self.stands(slot, raw.address, raw.own_bytes(), &says, false);
+        self.buffer(slot, &raw)
     }
 
     /// Confirms the cached slot still points at the live GPU address and capped byte length of `v`.
@@ -2100,7 +2099,7 @@ impl Views {
         if Self::of_ring(slot) {
             return None;
         }
-        let shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+        let shard = self.keeps[slot as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
         shard.get(&slot).map(|k| match k {
             Keep::Ours(t) => format!("tex{}", t.id),
             Keep::File(t, _) => super::listing::file(t),
@@ -2364,7 +2363,7 @@ impl Views {
         // (One of ours it showed until now is let go: no list that copies this slot holds that any more.)
         self.texture_of[slot as usize].store(0, Relaxed);
         let before = {
-            let mut shard = self.keeps[slot as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner());
+            let mut shard = self.keeps[slot as usize % SHARDS].0.lock().unwrap_or_else(|e| e.into_inner());
             match what {
                 Some(t) => shard.insert(slot, Keep::File(t, levels)),
                 None => shard.remove(&slot),
@@ -2495,9 +2494,6 @@ impl Views {
         {
             let mut c = self.copies.lock().unwrap_or_else(|e| e.into_inner());
             c.frame(now);
-            // SAFETY: bytes that were there when they were copied in this frame; the title keeps its frames' heaps for good.
-            let changed = c.look.drain(..).filter(|&(address, size, was)| unsafe { sum(address, size) } != was).count();
-            self.counts.changed.fetch_add(changed as u64, Relaxed);
         }
         let mut done = Vec::new();
         {
@@ -2539,7 +2535,7 @@ impl Views {
         n.truncate(12);
         let (unborn, its, written) = self.unborn().values().fold((0, 0, 0), |(n, all, uav), v| (n + 1, all + v.len(), uav + usize::from(v.iter().any(|v| v.unordered))));
         format!(
-            "views: {} own slots of borrowers emptied, {} slots found with a texture they did not keep; {} textures ({} MiB) ended with a place that was given back; {unborn} textures nothing was done with yet have {its} ({written} have some for shaders to write); {} records written (highest number {}, {} past the title's slots; {} by the emulation, for want of room; {} kinds of placed textures), {} places of ready tables ({} of them another record's, {} given views of their own when that one changed): {} of buffers, {} of constants ({} off 256 bytes; {} copied, {} KiB, {} of some looked at again had changed), {} of our textures, {} of file textures without memory, {} of others ({} shown; {} waited for by the work that reads them, {} of them in vain, {:.1} ms in all, the longest {:.1}), {} samplers, {} for one draw, {} of memory without a buffer, {} constants without a short address; {rays}; ring: at most {} of {} blocks in a frame, {} too many; showing nothing: {n:?}",
+            "views: {} own slots of borrowers emptied, {} slots found with a texture they did not keep; {} textures ({} MiB) ended with a place that was given back; {unborn} textures nothing was done with yet have {its} ({written} have some for shaders to write); {} records written (highest number {}, {} past the title's slots; {} by the emulation, for want of room; {} kinds of placed textures), {} places of ready tables ({} of them another record's, {} given views of their own when that one changed): {} of buffers, {} of constants ({} off 256 bytes; {} copied, {} KiB), {} of our textures, {} of file textures without memory, {} of others ({} shown; {} waited for by the work that reads them, {} of them in vain, {:.1} ms in all, the longest {:.1}), {} samplers, {} for one draw, {} of memory without a buffer, {} constants without a short address; {rays}; ring: at most {} of {} blocks in a frame, {} too many; showing nothing: {n:?}",
             c.vacated.load(Relaxed),
             c.stale.load(Relaxed),
             c.ended.load(Relaxed),
@@ -2557,7 +2553,6 @@ impl Views {
             c.off.load(Relaxed),
             c.copied.load(Relaxed),
             c.copied_bytes.load(Relaxed) >> 10,
-            c.changed.load(Relaxed),
             c.ours.load(Relaxed),
             c.empty.load(Relaxed),
             c.files.load(Relaxed),
@@ -2759,6 +2754,16 @@ fn whole_buffer(bytes: u64, unordered: bool) -> [u32; 10] {
 
 pub(crate) mod structures;
 mod whole;
+
+/// The raw view of the same bytes as an unordered view of `R32_UINT` texels on four bytes: from the multiple of 16 at or before it,
+/// as `decode::buffer` lays out the title's own raw views (Tequila v2.0.0 `b1cdcd88`, albiiced).
+fn raw_twin_view(v: &BufferView) -> Option<BufferView> {
+    if !v.unordered || v.form != (Form::Typed { format: DXGI_FORMAT_R32_UINT.0 as u32, texel: 4 }) || v.address % 4 != 0 {
+        return None;
+    }
+    let shift = (v.address % 16) as u32;
+    Some(BufferView { unordered: true, form: Form::Raw, address: v.address - u64::from(shift), count: v.count + shift / 4, shift, stride: 1 })
+}
 
 #[cfg(test)]
 mod tests {
@@ -3796,6 +3801,30 @@ mod tests {
 
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
+    #[test]
+    fn a_typed_uint_view_has_a_raw_twin_from_16_bytes() {
+        let typed_uint = |address| BufferView { unordered: true, form: Form::Typed { format: 42, texel: 4 }, address, count: 8, shift: 0, stride: 4 | 1 << 31 };
+        for shift in [0, 4, 8, 12] {
+            let v = typed_uint(0x1000 + u64::from(shift));
+            let raw = raw_twin_view(&v).expect("a raw twin");
+            assert_eq!(raw, BufferView { unordered: true, form: Form::Raw, address: 0x1000, count: 8 + shift / 4, shift, stride: 1 });
+            assert_eq!(raw.address + raw.own_bytes(), v.address + v.own_bytes());
+        }
+        let v = typed_uint(0x1000);
+        for other in [
+            BufferView { form: Form::Typed { format: 41, texel: 4 }, ..v },
+            BufferView { form: Form::Typed { format: 43, texel: 4 }, ..v },
+            BufferView { form: Form::Raw, ..v },
+            BufferView { unordered: false, ..v },
+            typed_uint(0x1001),
+            typed_uint(0x1002),
+        ] {
+            assert_eq!(raw_twin_view(&other), None, "{other:?}");
+        }
+        assert!(align_of::<Pad<Mutex<Map<u32, Keep>>>>() >= 64);
+        assert!(align_of::<Pad<Mutex<Map<u32, Shown>>>>() >= 64);
     }
 }
 
