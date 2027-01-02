@@ -1774,6 +1774,39 @@ mod tests {
             (sig, pso)
         };
 
+        // Dispatching SM 6.6 RayQuery compute shaders (`sunGives.dxil`) hangs inbox Windows Server 2025 WARP when
+        // Agility SDK + WARP 1.0.23 (`HUSTLER_D3D12`) is not loaded. Always verify signed DXIL + root signature + PSO
+        // above; run the full GPU dispatch on hardware GPUs or when `HUSTLER_D3D12` provides Agility + WARP 1.0.23.
+        let has_agility = std::env::var("HUSTLER_D3D12").is_ok_and(|v| !v.trim().is_empty());
+        // SAFETY: plain DXGI adapter query for the device's own LUID.
+        let is_hardware = unsafe {
+            let luid = device.GetAdapterLuid();
+            windows::Win32::Graphics::Dxgi::CreateDXGIFactory1::<windows::Win32::Graphics::Dxgi::IDXGIFactory4>()
+                .and_then(|f| f.EnumAdapterByLuid::<windows::Win32::Graphics::Dxgi::IDXGIAdapter1>(luid))
+                .and_then(|a| a.GetDesc1())
+                .is_ok_and(|d| {
+                    d.VendorId != 0x1414
+                        && (d.Flags & windows::Win32::Graphics::Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) == 0
+                        && d.DedicatedVideoMemory > 0
+                })
+        };
+        if !is_hardware && !has_agility {
+            let said = gpu.complaints();
+            assert!(said.is_empty(), "{said:?}");
+            return;
+        }
+
+        // SAFETY: 1-slot shader-visible heap required by `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED`.
+        let heap: ID3D12DescriptorHeap = unsafe {
+            device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                NumDescriptors: 1,
+                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                NodeMask: 0,
+            })
+        }
+        .expect("shader-visible CBV_SRV_UAV heap");
+
         let world = World::new(device, Size::Usual).expect("World::new(Usual) on WARP");
         let areas = Size::Usual.areas();
         let dummy = committed(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
@@ -1874,6 +1907,7 @@ mod tests {
             let words: [u32; WORDS] = [6, 1, 1, 48 << 10, 0, 0, 2000f32.to_bits(), 0, tune2];
             // SAFETY: valid D3D12 buffers and compiled sunGives PSO.
             gpu.run(|l| unsafe {
+                l.SetDescriptorHeaps(&[Some(heap.clone())]);
                 l.SetComputeRootSignature(&signature);
                 l.SetPipelineState(&pso);
                 l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
@@ -1932,6 +1966,7 @@ mod tests {
         let rise_z = f16_to_f32((rise_u32[1] & 0xffff) as u16);
         assert!(rise_z > 0.1 && rise_z.is_finite(), "OFF_RISE tileFrom(0) must record sun direction, got z={rise_z}");
 
-        assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{said:?}");
     }
 }
