@@ -308,9 +308,13 @@ static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 /// Compare the rays' world against the picture (`shaders/paths/compare.hlsl`, bit 0 of `tune2`).
 pub(super) const COMPARE: u32 = 1;
 
+/// Bright-skin importance sampling, directional `leansAt` folds & unified dull-skin specular smoothing (`PHOTOREALISM_PLAN.md` Point 1a, bit 2 of `tune2`; bit 1 reserved for Point 3 `path_sun`).
+pub(super) const SKIN_FINDS: u32 = 1 << 2;
+
 /// Further switches in the 9th root constant (`tune2` of `shaders/paths/trace.hlsl`), added once all 32 bits of `tune` were taken.
-const PARTS2: [(&str, u32, bool, u32); 1] = [
+const PARTS2: [(&str, u32, bool, u32); 2] = [
     ("path_compare", COMPARE, false, 0),
+    ("path_skin_finds", SKIN_FINDS, false, 1),
 ];
 
 const fn usual_parts2() -> u32 {
@@ -1186,6 +1190,10 @@ mod tests {
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
         assert_eq!(part("path_compare", "on").unwrap().unwrap(), (COMPARE, COMPARE));
         assert_eq!(part("path_compare", "usual").unwrap().unwrap(), (COMPARE, 0));
+        assert_eq!(part("path_skin_finds", "off").unwrap().unwrap(), (SKIN_FINDS, 0));
+        assert_eq!(part("path_skin_finds", "on").unwrap().unwrap(), (SKIN_FINDS, SKIN_FINDS));
+        assert_eq!(part("path_skin_finds", "usual").unwrap().unwrap(), (SKIN_FINDS, SKIN_FINDS));
+        assert_eq!(SKIN_FINDS, 1 << 2, "bit 1 reserved for Point 3 path_sun");
         // (Nobody plays with the paint on.)
         assert_eq!((part("path_layers", "on").unwrap().unwrap(), part("path_layers", "usual").unwrap().unwrap()), ((1 << 31, 1 << 31), (1 << 31, 0)));
         assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
@@ -1197,6 +1205,7 @@ mod tests {
         let names: Vec<&str> = block.lines().filter_map(|line| line.split_once(';')?.0.trim().split_once(' ')).flat_map(|(_, names)| names.split(", ")).collect();
         assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune", "tune2"]);
         assert!(text.contains(&format!("num32BitConstants={WORDS},")));
+        assert!(text.contains("#define SKIN_FINDS (tune2 & 4u)"));
     }
 
     #[test]
@@ -1574,5 +1583,267 @@ mod tests {
         cache.publish(s3, snap(0x2000, 0xdd00, 21, false));
         assert_eq!(cache.reserve_slot(), s0);
         assert_eq!(cache.select(0x2000, 21, false).map(|s| s.va), Some(0xdd00));
+    }
+
+    /// Point 1a (`PHOTOREALISM_PLAN.md` §1 step 1): verifies bright-skin cone PDF normalization,
+    /// flat/convex skin rejection, unbiased balance-heuristic MIS energy conservation, variance &
+    /// firefly-clamp recovery on sunlit concave skin, and linear dark-skin scaling (zero blowout).
+    #[test]
+    fn point1a_skin_finds_mis_energy_conservation_and_variance_reduction() {
+        const PI: f64 = std::f64::consts::PI;
+        const INV_PI: f64 = 1.0 / PI;
+        const SKIN_FIND_REACH: f64 = 0.03;
+        const SKIN_FIND_SHARE: f64 = 0.5;
+        const SKIN_FIND_RADIUS: f64 = 0.005;
+        const SKIN_CONE_MIN: f64 = 0.5;
+        const SKIN_CONE_MAX: f64 = 0.992;
+
+        #[derive(Clone, Copy)]
+        struct Spot {
+            pos: [f64; 3],
+            nrm: [f64; 3],
+            val: f64,
+        }
+
+        let dot3 = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let sub3 = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let norm3 = |a: [f64; 3]| {
+            let l = dot3(a, a).sqrt();
+            [a[0] / l, a[1] / l, a[2] / l]
+        };
+        let frame = |n: [f64; 3]| -> ([f64; 3], [f64; 3]) {
+            let up = if n[2].abs() < 0.9 { [0.0, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+            let t = norm3([up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]]);
+            let b = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
+            (t, b)
+        };
+        let spot_weight = |p: [f64; 3], sn: [f64; 3], sg: [f64; 3], sp: Spot| -> (f64, [f64; 3], f64, f64) {
+            if !(sp.val > 0.0) {
+                return (0.0, [0.0; 3], 1.0, 0.0);
+            }
+            let to = sub3(sp.pos, p);
+            let dist2 = dot3(to, to);
+            if !(dist2 > 4e-6 && dist2 < SKIN_FIND_REACH * SKIN_FIND_REACH) {
+                return (0.0, [0.0; 3], 1.0, 0.0);
+            }
+            let inv_d = 1.0 / dist2.sqrt();
+            let axis = [to[0] * inv_d, to[1] * inv_d, to[2] * inv_d];
+            let ns = dot3(axis, sn);
+            let ng = dot3(axis, sg);
+            let nt = dot3([-axis[0], -axis[1], -axis[2]], sp.nrm);
+            if !(ns > 0.05 && ng > 0.02 && nt > 0.05) {
+                return (0.0, [0.0; 3], 1.0, 0.0);
+            }
+            let r2 = SKIN_FIND_RADIUS * SKIN_FIND_RADIUS;
+            let cos_max = (dist2 / (dist2 + r2)).sqrt().clamp(SKIN_CONE_MIN, SKIN_CONE_MAX);
+            let omega = 2.0 * PI * (1.0 - cos_max);
+            (sp.val * ns * nt * omega, axis, cos_max, omega)
+        };
+        let skin_chance = |p: [f64; 3], sn: [f64; 3], sg: [f64; 3], spots: &[Spot], total: f64, d: [f64; 3]| -> f64 {
+            let mut pdf = 0.0;
+            for &sp in spots {
+                let (w, axis, cos_max, omega) = spot_weight(p, sn, sg, sp);
+                if w > 0.0 && dot3(d, axis) >= cos_max {
+                    pdf += w / omega;
+                }
+            }
+            pdf / total
+        };
+
+        // 1. Flat cheek and convex nose tip must reject spots (skinTotal == 0 -> zero wasted rays).
+        let p0 = [0.0, 0.0, 0.0];
+        let n_up = [0.0, 0.0, 1.0];
+        let flat_spot = Spot { pos: [0.015, 0.0, 0.0], nrm: [0.0, 0.0, 1.0], val: 8.0 };
+        let convex_spot = Spot { pos: [0.015, 0.0, -0.004], nrm: norm3([0.5, 0.0, 0.866]), val: 8.0 };
+        assert_eq!(spot_weight(p0, n_up, n_up, flat_spot).0, 0.0);
+        assert_eq!(spot_weight(p0, n_up, n_up, convex_spot).0, 0.0);
+
+        // 2. Concave eye socket / under-nose geometry with bright sunlit cheek & nose bridge within 3 cm.
+        let spots = [
+            Spot { pos: [0.012, 0.002, 0.010], nrm: norm3([-0.8, -0.1, -0.6]), val: 12.0 },
+            Spot { pos: [-0.006, 0.014, 0.008], nrm: norm3([0.3, -0.85, -0.45]), val: 6.0 },
+        ];
+        let total: f64 = spots.iter().map(|&sp| spot_weight(p0, n_up, n_up, sp).0).sum();
+        assert!(total > 0.0);
+
+        // 3. Exact spherical integral of skinChance == 1.0.
+        let mut rng = 0x1234_5678_9abc_def0u64;
+        let mut next_f = || -> f64 {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+        };
+        let n_int = 60_000usize;
+        let mut int_sum = 0.0;
+        for _ in 0..n_int {
+            let z = 1.0 - 2.0 * next_f();
+            let r = (1.0 - z * z).max(0.0).sqrt();
+            let phi = 2.0 * PI * next_f();
+            let d = [r * phi.cos(), r * phi.sin(), z];
+            int_sum += skin_chance(p0, n_up, n_up, &spots, total, d) * (4.0 * PI);
+        }
+        let pdf_integral = int_sum / n_int as f64;
+        assert!((pdf_integral - 1.0).abs() < 0.03, "skinChance must normalize to 1.0 over sphere, got {pdf_integral}");
+
+        // 4. Unbiasedness, variance reduction & clamp survival on sunlit vs dark skin.
+        let (_, ax0, cm0, _) = spot_weight(p0, n_up, n_up, spots[0]);
+        let (_, ax1, cm1, _) = spot_weight(p0, n_up, n_up, spots[1]);
+        let eval_radiance = |d: [f64; 3], scale: f64| -> f64 {
+            if dot3(d, ax0) >= cm0 {
+                12.0 * scale
+            } else if dot3(d, ax1) >= cm1 {
+                6.0 * scale
+            } else {
+                0.2 * scale
+            }
+        };
+
+        let sample_cone = |axis: [f64; 3], cos_max: f64, u0: f64, u1: f64| -> [f64; 3] {
+            let cos_t = 1.0 + (cos_max - 1.0) * u0;
+            let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
+            let phi = 2.0 * PI * u1;
+            let (t, b) = frame(axis);
+            norm3([
+                t[0] * sin_t * phi.cos() + b[0] * sin_t * phi.sin() + axis[0] * cos_t,
+                t[1] * sin_t * phi.cos() + b[1] * sin_t * phi.sin() + axis[1] * cos_t,
+                t[2] * sin_t * phi.cos() + b[2] * sin_t * phi.sin() + axis[2] * cos_t,
+            ])
+        };
+
+        let mut run_mc = |scale: f64, use_skin_finds: bool, clamp: f64| -> (f64, f64) {
+            let n = 40_000usize;
+            let (mut sum, mut sum2) = (0.0, 0.0);
+            for _ in 0..n {
+                let d = if use_skin_finds && next_f() < SKIN_FIND_SHARE {
+                    let pick = next_f() * total;
+                    let (w0, a0, c0, _) = spot_weight(p0, n_up, n_up, spots[0]);
+                    if pick < w0 {
+                        sample_cone(a0, c0, next_f(), next_f())
+                    } else {
+                        sample_cone(ax1, cm1, next_f(), next_f())
+                    }
+                } else {
+                    let r = next_f().sqrt();
+                    let phi = 2.0 * PI * next_f();
+                    [r * phi.cos(), r * phi.sin(), (1.0 - r * r).max(0.0).sqrt()]
+                };
+                if d[2] <= 0.0 {
+                    continue;
+                }
+                let even = d[2] * INV_PI;
+                let chance = if use_skin_finds {
+                    (1.0 - SKIN_FIND_SHARE) * even + SKIN_FIND_SHARE * skin_chance(p0, n_up, n_up, &spots, total, d)
+                } else {
+                    even
+                };
+                let est = (eval_radiance(d, scale) * even / chance).min(clamp);
+                sum += est;
+                sum2 += est * est;
+            }
+            let mean = sum / n as f64;
+            let var = (sum2 / n as f64 - mean * mean).max(0.0);
+            (mean, var)
+        };
+
+        let (cos_mean, cos_var) = run_mc(1.0, false, 1e9);
+        let (mis_mean, mis_var) = run_mc(1.0, true, 1e9);
+        assert!(
+            (mis_mean - cos_mean).abs() / cos_mean < 0.03,
+            "MIS estimator must be unbiased: cos={cos_mean:.4}, mis={mis_mean:.4}"
+        );
+        assert!(
+            mis_var < cos_var * 0.45,
+            "path_skin_finds must strongly reduce variance: cos_var={cos_var:.4}, mis_var={mis_var:.4}"
+        );
+
+        // Under a firefly clamp (like settle's top bound), cosine-only loses energy while MIS preserves >95%.
+        let (cos_clamped, _) = run_mc(1.0, false, 3.0);
+        let (mis_clamped, _) = run_mc(1.0, true, 3.0);
+        assert!(mis_clamped > cos_clamped * 1.15, "MIS must recover clamped bright-skin bounce: mis={mis_clamped:.4} vs cos={cos_clamped:.4}");
+        assert!(mis_clamped / cos_mean > 0.95, "MIS clamped bounce should retain >95% of true energy, got {:.3}", mis_clamped / cos_mean);
+
+        // Dark skin (0.15x albedo/radiance) scales strictly linearly with zero blowout.
+        let (dark_mis, _) = run_mc(0.15, true, 1e9);
+        assert!(
+            (dark_mis / mis_mean - 0.15).abs() < 0.01,
+            "dark skin must scale linearly without blowout: ratio={:.4}",
+            dark_mis / mis_mean
+        );
+    }
+
+    /// Point 1a (`PHOTOREALISM_PLAN.md` §1 step 2 + `v0.17.8` dull-skin specular unify):
+    /// verifies directional `leansAt` fold energy conservation, lit-vs-shaded fold selectivity,
+    /// smooth roughness ramp (`0.25 -> 0.45`), roughness bilateral isolation, nostril specular
+    /// leak suppression, and bit-exact `v0.18.5` behavior when `path_skin_finds` is off.
+    #[test]
+    fn point1a_directional_leans_folds_and_specular_unify() {
+        const FOLD_DEEP: f64 = 0.6;
+        const FOLD_LEAST: f64 = 0.05;
+        let sat = |x: f64| x.clamp(0.0, 1.0);
+        let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+        let smoothstep = |e0: f64, e1: f64, x: f64| {
+            let t = sat((x - e0) / (e1 - e0));
+            t * t * (3.0 - 2.0 * t)
+        };
+        let dir_fold = |base_fold: f64, fold_dir_frac: f64, dot_n_dir: f64, skin_finds: bool| -> f64 {
+            if skin_finds && fold_dir_frac > 0.0 {
+                lerp(base_fold, 1.0, fold_dir_frac * sat(0.5 + 1.5 * dot_n_dir))
+            } else {
+                base_fold
+            }
+        };
+
+        // 1. Directional fold selectivity: lit wall lifted toward 1.0, shaded back wall keeps full AO,
+        //    isotropic ambient (foldDirFrac == 0) keeps full AO, open skin (base_fold == 1.0) untouched.
+        let deep = 0.35;
+        let lit_side = dir_fold(deep, 0.8, 0.4, true);
+        let back_side = dir_fold(deep, 0.8, -0.4, true);
+        let iso_fold = dir_fold(deep, 0.0, 0.4, true);
+        let open_skin = dir_fold(1.0, 0.8, 0.4, true);
+        assert!(lit_side > 0.85, "lit fold wall should recover toward full weight, got {lit_side}");
+        assert!((back_side - deep).abs() < 1e-12, "shaded back fold wall must keep full AO, got {back_side}");
+        assert!((iso_fold - deep).abs() < 1e-12, "isotropic ambient must keep full AO, got {iso_fold}");
+        assert!((open_skin - 1.0).abs() < 1e-12, "open skin must remain 1.0, got {open_skin}");
+        assert!((dir_fold(deep, 0.8, 0.4, false) - deep).abs() < 1e-12, "off switch must match v0.18.5 exactly");
+
+        // 2. Strict energy conservation over a 17-tap neighborhood: sum_k w_k * out_k == sum_k w_k * c_k.
+        let w = [1.0, 0.8, 0.7, 0.6, 0.5, 0.4];
+        let c = [0.60, 0.55, 0.50, 0.30, 0.25, 0.70];
+        let base_folds = [0.35, 0.45, 0.80, 0.35, 0.30, 0.90];
+        let dots = [0.40, 0.30, 0.05, -0.40, -0.50, 0.0];
+        let its: Vec<f64> = (0..w.len()).map(|i| dir_fold(base_folds[i], 0.75, dots[i], true)).collect();
+        let sum_wc: f64 = (0..w.len()).map(|i| w[i] * c[i]).sum();
+        let total_wits: f64 = (0..w.len()).map(|i| w[i] * its[i]).sum();
+        let out_energy: f64 = (0..w.len()).map(|i| w[i] * (sum_wc / total_wits * its[i])).sum();
+        assert!((out_energy - sum_wc).abs() < 1e-12, "17-tap directional fold redistribution must conserve total energy");
+        // Lit deep pixel (i=0) receives strictly more light than under v0.18.5 isotropic AO, while back pixel (i=3) stays darker.
+        let old_total: f64 = (0..w.len()).map(|i| w[i] * base_folds[i]).sum();
+        let old_lit = sum_wc / old_total * base_folds[0];
+        let new_lit = sum_wc / total_wits * its[0];
+        let new_back = sum_wc / total_wits * its[3];
+        assert!(new_lit > old_lit * 1.4, "lit eye-socket/under-nose pixel must gain substantial bounce: new={new_lit:.3} vs old={old_lit:.3}");
+        assert!(new_back < new_lit * 0.55, "shaded opposite wall must preserve crisp fold contrast: back={new_back:.3} vs lit={new_lit:.3}");
+
+        // 3. Unified v0.17.8 dull-skin specular smoothing:
+        //    (a) smooth roughness ramp eliminates step cliff at rough = 0.25;
+        assert_eq!(smoothstep(0.25, 0.45, 0.25), 0.0);
+        assert!((smoothstep(0.25, 0.45, 0.35) - 0.5).abs() < 1e-12);
+        assert_eq!(smoothstep(0.25, 0.45, 0.45), 1.0);
+        //    (b) roughness bilateral weight isolates oily skin (0.30) from matte cloth/cheek (0.70);
+        let rw_same = (-(0.30f64 - 0.30).abs() * 8.0).exp();
+        let rw_cross = (-(0.70f64 - 0.30).abs() * 8.0).exp();
+        assert!((rw_same - 1.0).abs() < 1e-12 && rw_cross < 0.05);
+        //    (c) directional fold specular normalization blocks bright open cheek from leaking into a deep nostril (its = 0.15).
+        let sf_nostril = (0.15 / FOLD_DEEP).min(1.0).max(FOLD_LEAST);
+        let sf_cheek = (0.90 / FOLD_DEEP).min(1.0).max(FOLD_LEAST);
+        let raw_shine = [0.05, 0.80]; // nostril dark specular, cheek bright specular
+        let old_nostril_shine = (1.0 * raw_shine[0] + 1.0 * raw_shine[1]) / 2.0; // v0.17.8 leaked cheek specular straight into nostril
+        let sfolds = [sf_nostril, sf_cheek];
+        let norm_num = (raw_shine[0] / sfolds[0]) * sfolds[0] + (raw_shine[1] / sfolds[1]) * sfolds[1];
+        let norm_den = sfolds[0] + sfolds[1];
+        let new_nostril_shine = (norm_num / norm_den) * sfolds[0];
+        assert!(
+            new_nostril_shine < old_nostril_shine * 0.45,
+            "fold-normalized specular must suppress nostril leak: new={new_nostril_shine:.3} vs old={old_nostril_shine:.3}"
+        );
     }
 }

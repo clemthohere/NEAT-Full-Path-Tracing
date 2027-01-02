@@ -21,6 +21,8 @@ cbuffer Settings : register(b0)
     uint tune2;   // further switches ("PARTS2" of render/paths.rs)
 };
 #define COMPARE (tune2 & 1u) // compare the rays' world with the picture (compare.hlsl)
+// Bit 1 (2u) reserved for Point 3 (path_sun).
+#define SKIN_FINDS (tune2 & 4u) // bright-skin importance sampling, directional leansAt folds & dull-skin specular unify (PHOTOREALISM_PLAN.md Point 1a)
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":

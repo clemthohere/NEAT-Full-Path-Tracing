@@ -541,6 +541,180 @@ bool grainy(Place o)
     if (!GLITTER || !(o.coatRay || (!o.one && !o.s.person))) return false;
     return mirrorSpread(select(o.coatRay, o.c.rough, o.m.rough)) > GLITTER_LEAST && select(o.coatRay, o.c.much, o.m.much) == 0.0;
 }
+#define CLOSE 0.05
+// And the light from there, as the last picture has it. Who goes along with the camera, on foot or in a vehicle, is where they were in the picture and not in the world: the
+// same pixel is asked then. (If that did not see it either the way is left to the rays: no other light of last frame's is to be had here, for that lies where rays keep what
+// they met, "hitAt". Nor is a lamp's work or a glint taken from there: "shownHere". But what the sun lights is no lamp's work, as bright as it may make something white: in a
+// dark street sunlit skin is far brighter than all around, and is what lights the shade beside it.)
+bool fromThem(uint at, out float3 light)
+{
+    float own, z = asfloat(world.Load(OFF_FG + at * 16u));
+    float3 face = planeAt(at, own);
+    [branch] if (!shownThen(viewRay(uint2(at % gFull.x, at / gFull.x)) * z, face, true, light))
+    {
+        uint3 of = facts.Load3(OFF_SHOWN + 80u);
+        uint2 had = world.Load2(OFF_SHOWN + 96u + at * 8u);
+        if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u || !(abs(asfloat(had.y) - z) < 0.03 + 0.01 * z)) return false;
+        light = unpack9(had.x) / max(factCamera(OFF_SHOWN).exposure, 1e-20);
+    }
+    float3 light_ = light;
+    float had_ = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0; // (the root of how much sun is there)
+    if (facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * had_ * had_ * saturate(dot(face, asfloat(facts.Load3(48)))));
+    return !(spotBright(max(light_, 0.0)) > SPOT_SHOWN);
+}
+// Point 1a (PHOTOREALISM_PLAN.md §1 step 1): deterministic per-tile bright-skin importance sampling
+// (Veach & Guibas 1995 balance-heuristic MIS; Shirley & Chiu 1997 uniform solid-angle cone sampling).
+// Built identically in groupshared memory by both "aim" and "settle" (0 extra VRAM; early-outs on non-skin tiles).
+#define SKIN_SPOTS 8u
+#define SKIN_FIND_REACH 0.03   // 3 cm bright-skin neighborhood
+#define SKIN_FIND_FAR 8.0      // active on faces nearer than 8 m
+#define SKIN_FIND_SHARE 0.5    // one diffuse way in two targets bright nearby skin
+#define SKIN_FIND_RADIUS 0.005 // 5 mm effective patch radius for solid-angle cone PDF
+#define SKIN_CONE_MIN 0.5
+#define SKIN_CONE_MAX 0.992
+groupshared uint gsSkinCount, gsSkinMinZ;
+groupshared uint gsSkinPick[SKIN_SPOTS];
+groupshared float3 gsSkinPos[SKIN_SPOTS];
+groupshared float3 gsSkinNrm[SKIN_SPOTS];
+groupshared float gsSkinVal[SKIN_SPOTS];
+void tileSkin(uint2 tile, uint lane)
+{
+    if (!SKIN_FINDS || !SHOWN) return;
+    if (lane == 0u) { gsSkinCount = 0u; gsSkinMinZ = 0x7f7fffffu; }
+    if (lane < SKIN_SPOTS) { gsSkinPick[lane] = 0u; gsSkinVal[lane] = 0.0; }
+    GroupMemoryBarrierWithGroupSync();
+    uint2 myPx = tile * 8u + uint2(lane & 7u, lane >> 3);
+    if (all(myPx < gFull))
+    {
+        uint myIdx = myPx.y * gFull.x + myPx.x;
+        float mz = asfloat(world.Load(OFF_FG + myIdx * 16u));
+        if (mz > 0.0 && mz < SKIN_FIND_FAR)
+        {
+            Outer mo;
+            unpackOuter(world.Load(OFF_SUN + myIdx * 4u), mo);
+            if (isClose(mo, world.Load(stuffAt(myIdx)))) InterlockedMin(gsSkinMinZ, asuint(mz));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (gsSkinMinZ == 0x7f7fffffu) return;
+    float tileZ = asfloat(gsSkinMinZ);
+    float pxSize = 2.0 * length(gCam.y) / float(gFull.y) * tileZ;
+    if (3.0 * pxSize > CLOSE) return;
+    float reachPx = clamp(SKIN_FIND_REACH / max(pxSize, 1e-5), 3.0, 40.0) + 4.0;
+    uint skinTurn = hash32((tile.y * 4099u + tile.x) ^ hash32(gTick * 0x9e3779b9u));
+    float a0 = 6.28318530718 * float(skinTurn >> 8) / 16777216.0;
+    float rad = reachPx * sqrt((float(lane) + 0.5) / 64.0);
+    float ang = a0 + 2.39996323 * float(lane);
+    int2 q = int2(tile * 8u + 4u) + int2(round(float2(cos(ang), sin(ang)) * rad));
+    uint slot = lane & (SKIN_SPOTS - 1u), qKey = 0u;
+    float3 qPos = 0.0, qNrm = 0.0;
+    float qLum = 0.0;
+    if (all(q >= 0) && all(q < int2(gFull)))
+    {
+        uint qIdx = uint(q.y) * gFull.x + uint(q.x);
+        float qz = asfloat(world.Load(OFF_FG + qIdx * 16u));
+        if (qz > 0.0 && qz < SKIN_FIND_FAR && abs(qz - tileZ) < 0.12)
+        {
+            Outer qo;
+            unpackOuter(world.Load(OFF_SUN + qIdx * 4u), qo);
+            if (isClose(qo, world.Load(stuffAt(qIdx))))
+            {
+                gSeed = hash32(skinTurn ^ (lane * 0x51ed270bu));
+                gDimension = 0u;
+                float3 qLight;
+                if (fromThem(qIdx, qLight) && all(isfinite(qLight)))
+                {
+                    qLum = lum(max(qLight, 0.0));
+                    if (qLum * gCam.exposure > 0.02 * gLevel)
+                    {
+                        float qRough;
+                        qPos = viewRay(uint2(q)) * qz;
+                        qNrm = planeAt(qIdx, qRough);
+                        qKey = (asuint(qLum) & 0x7fffffc0u) | lane;
+                        InterlockedMax(gsSkinPick[slot], qKey);
+                    }
+                }
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (qKey != 0u && gsSkinPick[slot] == qKey)
+    {
+        gsSkinPos[slot] = qPos;
+        gsSkinNrm[slot] = qNrm;
+        gsSkinVal[slot] = qLum;
+        uint old_;
+        InterlockedAdd(gsSkinCount, 1u, old_);
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+bool skinCanFind(Pixel s, uint index)
+{
+    if (!SKIN_FINDS || !SHOWN || !s.person || s.hair || !(s.z > 0.0 && s.z < SKIN_FIND_FAR) || gsSkinCount == 0u) return false;
+    Outer outer;
+    unpackOuter(world.Load(OFF_SUN + index * 4u), outer);
+    return isClose(outer, world.Load(stuffAt(index)));
+}
+float skinSpotWeight(Pixel s, uint j, out float3 axis, out float cosMax, out float omega)
+{
+    axis = 0.0; cosMax = 1.0; omega = 0.0;
+    float val = gsSkinVal[j];
+    if (!(val > 0.0)) return 0.0;
+    float3 to = gsSkinPos[j] - s.p;
+    float dist2 = dot(to, to);
+    if (!(dist2 > 4e-6 && dist2 < SKIN_FIND_REACH * SKIN_FIND_REACH)) return 0.0;
+    axis = to * rsqrt(dist2);
+    float ns = dot(axis, s.n), ng = dot(axis, s.g), nt = dot(-axis, gsSkinNrm[j]);
+    if (!(ns > 0.05 && ng > 0.02 && nt > 0.05)) return 0.0;
+    float r2 = SKIN_FIND_RADIUS * SKIN_FIND_RADIUS;
+    cosMax = clamp(sqrt(dist2 / (dist2 + r2)), SKIN_CONE_MIN, SKIN_CONE_MAX);
+    omega = 6.28318530718 * (1.0 - cosMax);
+    return val * ns * nt * omega;
+}
+float skinTotalFor(Pixel s, uint index)
+{
+    if (!skinCanFind(s, index)) return 0.0;
+    float total = 0.0;
+    [unroll] for (uint j = 0u; j < SKIN_SPOTS; j++)
+    {
+        float3 axis; float cosMax, omega;
+        total += skinSpotWeight(s, j, axis, cosMax, omega);
+    }
+    return isfinite(total) && total > 1e-20 ? total : 0.0;
+}
+float3 skinTaken(Pixel s, float total, float pick, float2 u)
+{
+    float left = pick * total;
+    float3 axis = s.n;
+    float cosMax = SKIN_CONE_MIN;
+    [unroll] for (uint j = 0u; j < SKIN_SPOTS; j++)
+    {
+        float3 a; float cm, om;
+        float w = skinSpotWeight(s, j, a, cm, om);
+        if (!(w > 0.0)) continue;
+        axis = a; cosMax = cm;
+        if (left < w) break;
+        left -= w;
+    }
+    float cosT = lerp(1.0, cosMax, u.x);
+    float sinT = sqrt(max(1.0 - cosT * cosT, 0.0));
+    float phi = 6.28318530718 * u.y;
+    float3 t, b;
+    frame(axis, t, b);
+    return normalize(t * (sinT * cos(phi)) + b * (sinT * sin(phi)) + axis * cosT);
+}
+float skinChance(Pixel s, float total, float3 d)
+{
+    if (!(total > 0.0)) return 0.0;
+    float pdf = 0.0;
+    [unroll] for (uint j = 0u; j < SKIN_SPOTS; j++)
+    {
+        float3 axis; float cosMax, omega;
+        float w = skinSpotWeight(s, j, axis, cosMax, omega);
+        if (w > 0.0 && dot(d, axis) >= cosMax) pdf += w / omega;
+    }
+    return pdf / total;
+}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -605,6 +779,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     if (TRIES(16u) && ((group.x + group.y + gTick) & 1u)) tileKept(lane, group.xy);
     else tileShown(lane, group.xy, uint2(gsHintPick[0], min(gsHintPick[1], gsLeansPick)) != 0xffffffffu, gsHintAt[0], gsHintAt[1], gsHintMirror[0], gsHintMirror[1], turn);
     if (lane < 2u) world.Store4(nearbyAt(group.xy) + lane * 16u, uint4(gsSpotTile[lane * 4u], gsSpotTile[lane * 4u + 1u], gsSpotTile[lane * 4u + 2u], gsSpotTile[lane * 4u + 3u]));
+    tileSkin(group.xy, lane);
     // Those that send a way for their light come first, those whose light rests behind them, and the sky last.
     // (Every other pixel may rest while it still knows a way, and more of them where that is not most of the light.)
     bool rest = known && restsNow(id.xy, max(HALF_OF_THEM ? 2u : 1u, RESTS ? turnsOf(id.xy, index, itsNormal) : 1u));
@@ -665,6 +840,7 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
             world.Store(OFF_SUN + index * 4u, world.Load(OFF_SUN + index * 4u) | OUT_TWO);
         }
         bool plants = !s.person && z < 150.0;
+        float skinTotal = SKIN_FINDS && SHOWN ? skinTotalFor(s, index) : 0.0;
         [loop] for (uint k = 0; k < count + (o.thin > 0.0 || o.coatRay ? 1u : 0u); k++)
         {
             uint kind = k == count ? (o.coatRay ? 3u : 2u) : k & 1u;
@@ -723,6 +899,13 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     float pick = rnd();
                     u = rnd2();
                     if (pick < spots.share) spotTaken(true, hinted >> 18, spots, o.around, pick / spots.share, u, d);
+                }
+                // Or to bright nearby skin within 3 cm (PHOTOREALISM_PLAN.md Point 1 step 1).
+                if (SKIN_FINDS && SHOWN && skinTotal > 0.0)
+                {
+                    float pickS = rnd();
+                    float2 uS = rnd2();
+                    if (pickS < SKIN_FIND_SHARE) d = skinTaken(s, skinTotal, pickS / SKIN_FIND_SHARE, uS);
                 }
                 uint met_;
                 float hitT;
@@ -929,7 +1112,6 @@ bool forLater(uint2 ray, uint4 met, uint head)
 // there are twelve, and each says as well whether the way goes through the face that the picture has there between this look and the ones beside, though neither lies below it.
 // "shade": it is only asked whether something keeps a lamp's light off them, "most" metres far. Then it is all the same from which side the way goes in, and hair is no wall:
 // "far" is how much of it there is on the way.
-#define CLOSE 0.05
 #define CLOSE_LOOKS 12u // six at a time
 #define CLOSE_THICK 0.02
 #define LOCK_THICK 0.01 // a lock of hair: by what a throat beside one gets, with six looks for it
@@ -1063,26 +1245,6 @@ float3 pastThem(uint own, float3 p, float3 d, float most, bool hair, float3 dye)
     return any(left > SHADE_LEAST) ? left : 0.0;
 }
 #ifndef HEAVY
-// And the light from there, as the last picture has it. Who goes along with the camera, on foot or in a vehicle, is where they were in the picture and not in the world: the
-// same pixel is asked then. (If that did not see it either the way is left to the rays: no other light of last frame's is to be had here, for that lies where rays keep what
-// they met, "hitAt". Nor is a lamp's work or a glint taken from there: "shownHere". But what the sun lights is no lamp's work, as bright as it may make something white: in a
-// dark street sunlit skin is far brighter than all around, and is what lights the shade beside it.)
-bool fromThem(uint at, out float3 light)
-{
-    float own, z = asfloat(world.Load(OFF_FG + at * 16u));
-    float3 face = planeAt(at, own);
-    [branch] if (!shownThen(viewRay(uint2(at % gFull.x, at / gFull.x)) * z, face, true, light))
-    {
-        uint3 of = facts.Load3(OFF_SHOWN + 80u);
-        uint2 had = world.Load2(OFF_SHOWN + 96u + at * 8u);
-        if (!SHOWN || any(of.xy != gFull) || gTick - of.z > 2u || !(abs(asfloat(had.y) - z) < 0.03 + 0.01 * z)) return false;
-        light = unpack9(had.x) / max(factCamera(OFF_SHOWN).exposure, 1e-20);
-    }
-    float3 light_ = light;
-    float had_ = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0; // (the root of how much sun is there)
-    if (facts.Load(60)) light_ -= asfloat(facts.Load3(64)) * (INV_PI * had_ * had_ * saturate(dot(face, asfloat(facts.Load3(48)))));
-    return !(spotBright(max(light_, 0.0)) > SPOT_SHOWN);
-}
 bool closeHere(uint i, uint2 ray)
 {
     uint kind = (ray.x >> 23) & 3u;
@@ -1365,6 +1527,7 @@ Settled settled(inout uint3 id, uint lane, bool mirrors)
     bool known = z > 0.0 && z < FAR_FADE;
     // What the rays of these 64 went by: the spots "aim" chose of their two hints.
     tileSpots(id.xy >> 3, lane);
+    if (!mirrors) tileSkin(id.xy >> 3, lane);
     uint row = known ? world.Load(OFF_THRU + index * 4u) : 0u, sent = row == NO_ROOM ? 0u : (row >> 24) & 15u;
     bool light = row != NO_ROOM && !(row & ROW_RESTS);
     uint who = inTurn(lane, !known ? 3u : mirrors ? (sent > (light ? 1u : 0u) ? 0u : 1u) : light ? 0u : sent ? 1u : 2u);
@@ -1647,6 +1810,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     // (On people a dot shows most, where no other frames help: less is let through. With THROUGH no longer: it left their faces darker than what is
     // around them, and "skin" takes the dots off.)
     float least = s.person && !THROUGH ? 0.4 : 1.0, spare = 0.0, wider = 1.0;
+    float skinTotal = SKIN_FINDS && SHOWN ? skinTotalFor(s, index) : 0.0;
     uint toSpots = 0u, part_ = partOf(id.xy);
     bool behind = false; // whether "other" is what comes through from behind
     float2 brought = 0.0; float4 steps = 0.0; // for the log: what one way for both brings its mirror, and what the bound leaves of it; what comes for the light ("OFF_PARTS", 8 to 10)
@@ -1694,6 +1858,14 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 if (float(luck >> 16) >= left * 65536.0) left = -1.0;
             }
         }
+        float skinP = 0.0, skinWider = wider, skinRoom = room;
+        if (SKIN_FINDS && SHOWN && skinTotal > 0.0)
+        {
+            skinP = skinChance(s, skinTotal, d);
+            chance = (1.0 - SKIN_FIND_SHARE) * chance + SKIN_FIND_SHARE * skinP;
+            skinWider /= (1.0 - SKIN_FIND_SHARE);
+            if (skinP > 0.0) skinRoom += (SKIN_FIND_SHARE * skinP / max(chance, 1e-20)) * (skinTotal * INV_PI);
+        }
         if (taught != NO_HINT)
         {
             if (SIGNS && hinted && !(found.y & OF_PICTURE) && met.chance == 0.0 && dist < 5000.0)
@@ -1702,7 +1874,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                 spotMissed(hinted >> 18, false, its);
                 if (o.one && !o.coat && !s.person) spotMissed(hinted >> 18, true, its); // (half of them are its mirror's: see "TWO_FROM")
             }
-            if (left >= 0.0 && !(found.y & OF_PICTURE)) teach(taught, d, came * min(left, 1.0), luck);
+            if (left >= 0.0 && !(found.y & OF_PICTURE) && !(skinP > 0.0)) teach(taught, d, came * min(left, 1.0), luck);
             if (left >= 0.0 && dist > 5000.0)
             {
                 uint old_;
@@ -1714,10 +1886,10 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         came *= shaded;
         float weight = part.x / max(chance, 1e-20), shiny = part.y / max(chance, 1e-20);
         if (!(part.x > 0.0)) continue;
-        float3 seen = bounded(came * weight, least * top * wider + room);
+        float3 seen = bounded(came * weight, least * top * skinWider + skinRoom);
         if (all(isfinite(came * weight)))
         {
-            float3 off = max(came * weight - bounded(came * weight, least * a.limit * wider + room), 0.0);
+            float3 off = max(came * weight - bounded(came * weight, least * a.limit * skinWider + skinRoom), 0.0);
             cut += off; lean += d * lum(off); stays += lum(off) * saturate(1.0 - lum(off) / max(lum(came * weight), 1e-20));
         }
         float value = lum(came) > 0.0 && weight > 0.0 ? lum(seen) / lum(came * weight) : 0.0; // what the bound left of it
@@ -1728,7 +1900,7 @@ void settle(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         {
             float spare_ = here != NO_HINT ? 2.0 * hintFrom(here, d) : 0.0;
             float keepTop = max(CLAMP_MAX * gLevel / max(gCam.exposure, 1e-20), top);
-            float3 shone = bounded(came * shiny * value, 4.0 * (keepTop * wider + room + spare_ * shiny));
+            float3 shone = bounded(came * shiny * value, 4.0 * (keepTop * skinWider + skinRoom + spare_ * shiny));
             gleam += shone; away += 1.0 / max(dist, 1e-3); ends += 1.0; // ("mix" gives back what is cut for both)
             if (part_) brought += float2(toldOf(came * shiny), toldOf(shone));
         }

@@ -1700,13 +1700,18 @@ void skin(uint3 id : SV_DispatchThreadID)
     float fold = foldOf(own), near = 1.0, looks = 1.0; // "near": the neighbours by their distance alone, "looks": and those that met hair
     float4 v[17], t[17]; // what they found; their slopes, and the hair near them
     float folds[17];
+    float3 norms[17];
     float3 middle = n; // how all of them face
-    v[0] = float4(own.rgb, 1.0); t[0] = leansAt(index); folds[0] = fold;
+    v[0] = float4(own.rgb, 1.0); t[0] = leansAt(index); folds[0] = fold; norms[0] = n;
+    float3 rawSlope = hair ? 0.0 : t[0].rgb;
+    float rawLum = hair ? 0.0 : lum(v[0].rgb);
     float strands = t[0].w;
     float2 hairs = 0.0; // what lies in hair around skin, and how many looks that were: for the bound alone
-    // Dull-specular smoothing on skin & matte cloth:
+    // Dull-specular smoothing on skin & matte cloth (unified with Point 1a directional folds & roughness ramp):
     // glossy glasses/leather/wet eyes (rough <= 0.25) and hair stay sharp and untouched.
-    bool dull = !hair && (world.Load(OFF_PLANE + index * 4u) >> 22) > 256u;
+    uint ownPlane = world.Load(OFF_PLANE + index * 4u);
+    float ownRough = float(ownPlane >> 22) / 1023.0;
+    bool dull = !hair && (ownPlane >> 22) > 256u;
     float3 shine[17];
     float shineW[17];
     float glow = 0.0, glowTotal = 1.0;
@@ -1721,7 +1726,7 @@ void skin(uint3 id : SV_DispatchThreadID)
     {
         float a = turn + 2.39996323 * float(i), r = wide * sqrt((float(i) - 0.5) / 16.0);
         int2 off = int2(round(float2(cos(a), sin(a)) * r)), q = int2(id.xy) + off;
-        v[i] = 0.0; t[i] = 0.0; folds[i] = 1.0; shine[i] = 0.0; shineW[i] = 0.0;
+        v[i] = 0.0; t[i] = 0.0; folds[i] = 1.0; norms[i] = n; shine[i] = 0.0; shineW[i] = 0.0;
         if (any(q < 0) || any(q >= int2(gFull))) continue;
         uint j = uint(q.y) * gFull.x + uint(q.x);
         float4 c = unpackHalf4(world.Load2(OFF_LIGHT + j * 8u));
@@ -1743,21 +1748,51 @@ void skin(uint3 id : SV_DispatchThreadID)
         float sameW = farNpc > 0.0 ? (same > 0.0 ? pow(same, lerp(4.0, 1.5, farNpc)) : 0.0) : (same * same) * (same * same);
         float w = sameW * exp(-abs(dot(viewRay(uint2(q)) * asfloat(f.x) - p, n)) / (0.008 + 0.002 * z));
         near += w; looks += w;
-        [branch] if (!hair) { t[i] = leansAt(j); middle += w * faces; strands += w * t[i].w; }
+        [branch] if (!hair) { t[i] = leansAt(j); middle += w * faces; strands += w * t[i].w; norms[i] = faces; rawSlope += w * t[i].rgb; rawLum += w * lum(c.rgb); }
         v[i] = float4(c.rgb, w);
         folds[i] = ofHair(c) == hair ? foldOf(c) : fold;
-        if (dull && !ofHair(c) && (world.Load(OFF_PLANE + j * 4u) >> 22) > 256u)
+        if (dull && !ofHair(c))
         {
-            float3 m = unpackHalf4(world.Load2(OFF_GLOW + j * 8u)).rgb;
-            if (all(isfinite(m))) { shine[i] = m; shineW[i] = w; glow += w * lum(m); glowTotal += w; }
+            uint nPlane = world.Load(OFF_PLANE + j * 4u);
+            if ((nPlane >> 22) > 256u)
+            {
+                float3 m = unpackHalf4(world.Load2(OFF_GLOW + j * 8u)).rgb;
+                if (all(isfinite(m)))
+                {
+                    float sw = w;
+                    if (SKIN_FINDS) sw *= exp(-abs(float(nPlane >> 22) / 1023.0 - ownRough) * 8.0);
+                    shine[i] = m; shineW[i] = sw; glow += sw * lum(m); glowTotal += sw;
+                }
+            }
+        }
+    }
+    // Point 1a (PHOTOREALISM_PLAN.md §1 step 2): directional fold weighting from leansAt
+    // (Ramamoorthi & Hanrahan 2001 first-order directional irradiance): the side of a fold
+    // facing the incoming directional light keeps full weight while the shaded opposite side keeps AO.
+    float3 foldDir = 0.0;
+    float foldDirFrac = 0.0;
+    if (SKIN_FINDS && !hair)
+    {
+        float3 mid = normalize(middle);
+        float3 dir = rawSlope - mid * dot(mid, rawSlope);
+        float mag = length(dir);
+        if (mag > 1e-20 && isfinite(mag))
+        {
+            foldDir = dir / mag;
+            foldDirFrac = lerp(saturate(mag / max(rawLum, 1e-20)), 0.0, farNpc);
         }
     }
     // Each look counts by its fold, and what it found is as much more in the open: all of them together have what they found.
     float says = hair ? 1.0 : saturate(1.0 - 4.0 * strands / looks), mean = 0.0, total = 0.0, even = 0.0;
+    float sFold[17];
     uint k;
     [loop] for (k = 0u; k < 17u; k++)
     {
-        float its = pow(folds[k], says);
+        float baseFold = pow(folds[k], says);
+        float its = (SKIN_FINDS && !hair && foldDirFrac > 0.0)
+            ? lerp(baseFold, 1.0, foldDirFrac * saturate(0.5 + 1.5 * dot(norms[k], foldDir)))
+            : baseFold;
+        sFold[k] = min(its / FOLD_DEEP, 1.0);
         v[k].rgb /= its; t[k].rgb /= its; v[k].w *= its;
         mean += v[k].w * lum(v[k].rgb); total += v[k].w;
     }
@@ -1772,17 +1807,55 @@ void skin(uint3 id : SV_DispatchThreadID)
     }
     if (dull)
     {
-        glow /= glowTotal;
-        float evenGlow = 0.0;
-        [loop] for (k = 0u; k < 17u; k++) evenGlow += shineW[k] * min(lum(shine[k]), 4.0 * glow);
-        evenGlow /= glowTotal;
-        float3 mirrored = 0.0;
-        [loop] for (k = 0u; k < 17u; k++) mirrored += shineW[k] * bounded(shine[k], 4.0 * evenGlow);
-        // Stage in the unused half of OFF_HELD to avoid OFF_GLOW read/write races and EvenFind on the active half.
-        world.Store(heldAt(index, (gTick & 1u) ^ 1u), pack9(mirrored / glowTotal));
+        if (SKIN_FINDS)
+        {
+            float3 rawShine0 = shine[0];
+            glow = 0.0; glowTotal = 0.0;
+            [loop] for (k = 0u; k < 17u; k++)
+            {
+                if (shineW[k] > 0.0)
+                {
+                    float sf = max(sFold[k], FOLD_LEAST);
+                    shine[k] /= sf;
+                    shineW[k] *= sf;
+                    glow += shineW[k] * lum(shine[k]);
+                    glowTotal += shineW[k];
+                }
+            }
+            glow /= max(glowTotal, 1e-20);
+            float evenGlow = 0.0;
+            [loop] for (k = 0u; k < 17u; k++) evenGlow += shineW[k] * min(lum(shine[k]), 4.0 * glow);
+            evenGlow /= max(glowTotal, 1e-20);
+            float3 mirrored = 0.0;
+            [loop] for (k = 0u; k < 17u; k++) mirrored += shineW[k] * bounded(shine[k], 4.0 * evenGlow);
+            float sf0 = max(sFold[0], FOLD_LEAST);
+            float3 smoothed = (mirrored / max(glowTotal, 1e-20)) * sf0;
+            float smoothShare = smoothstep(0.25, 0.45, ownRough);
+            float3 outShine = lerp(bounded(rawShine0, 4.0 * evenGlow * sf0), smoothed, smoothShare);
+            // Stage in the unused half of OFF_HELD to avoid OFF_GLOW read/write races and preserve OFF_GLOW.w for DLSS-RR.
+            world.Store(heldAt(index, (gTick & 1u) ^ 1u), pack9(outShine));
+        }
+        else
+        {
+            glow /= glowTotal;
+            float evenGlow = 0.0;
+            [loop] for (k = 0u; k < 17u; k++) evenGlow += shineW[k] * min(lum(shine[k]), 4.0 * glow);
+            evenGlow /= glowTotal;
+            float3 mirrored = 0.0;
+            [loop] for (k = 0u; k < 17u; k++) mirrored += shineW[k] * bounded(shine[k], 4.0 * evenGlow);
+            // Stage in the unused half of OFF_HELD to avoid OFF_GLOW read/write races and EvenFind on the active half.
+            world.Store(heldAt(index, (gTick & 1u) ^ 1u), pack9(mirrored / glowTotal));
+        }
     }
     if (hair) fold *= min(total / (FOLD_DEEP * near), 1.0); // (deeper than that on the mean it lies under other hair, which no ray meets: it keeps that shade)
-    else fold = max(pow(fold, says), FOLD_BOUND * total / near);
+    else
+    {
+        float baseFold0 = pow(fold, says);
+        float its0 = (SKIN_FINDS && foldDirFrac > 0.0)
+            ? lerp(baseFold0, 1.0, foldDirFrac * saturate(0.5 + 1.5 * dot(n, foldDir)))
+            : baseFold0;
+        fold = max(its0, FOLD_BOUND * total / near);
+    }
     // What is evened is the light of a face that lies as all of these do on the mean: along that there is no slope. (From a quarter to four times, as "raised" tells it: nothing is black by a
     // few ways that all came from one side.)
     middle = normalize(middle);
