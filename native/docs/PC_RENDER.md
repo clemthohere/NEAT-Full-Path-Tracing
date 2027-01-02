@@ -1164,7 +1164,7 @@ places name structures and how many show them. `docs/scenes/steps-rays.txt` has 
 > *Part of [NEAT](https://github.com/clemthohere/NEAT-Full-Path-Tracing) by [clemthohere](https://github.com/clemthohere) — [GitHub](https://github.com/clemthohere/NEAT-Full-Path-Tracing) · [GTA Hub](https://git.gtahub.st/clemthohere/NEAT-Full-Path-Tracing) (GPL-3.0-or-later). Reusing techniques, shaders, or measured values? Add NEAT to your Credits / Attribution section with clickable links to both repositories, plus any applicable upstream projects listed under [License and credits](../../README.md#license-and-credits) (see [NOTICE.md](../../NOTICE.md) and [AGENTS.md](../../AGENTS.md)).*
 
 `path_tracing` in the menu (`LARP_PATH_TRACING`; off, light, normal, high, max, and normal where nothing is said and DLSS is on; `render/paths.rs`) puts our own light in the place of the engine's:
-what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.3.4 by
+what bounces, what mirrors, the lamps, the sun's shadows, glass, water and the light of the surfaces in the haze. The programs come from VIPT 0.4.2 by
 noasden (`shaders/paths`, `compile.ps1` compiles them; 92 for each of two sizes of picture, up to 2.1 and up to 5 million pixels. It leaves a mark for each
 in `made.txt`, and `no_program_is_older_than_its_sources` tells which have to be compiled again, after a merge as well). They ask for rays in
 compute programs, one bounce of all of them after the other, and reuse what they found: light reservoirs over frames and neighbours (ReSTIR), hints of where light

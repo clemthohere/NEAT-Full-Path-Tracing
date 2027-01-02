@@ -1,7 +1,7 @@
 //! Path traced light in the place of the title's own (`path_tracing`): its light probes, its reflections, its lamps and the sun's shadows, with
 //! what glass and water mirror and the light in the haze. For NVIDIA RTX cards: DLSS Ray Reconstruction makes the picture of what the rays find.
 //!
-//! The renderer is noasden's: VIPT 0.3.4 (<https://github.com/noasden/VIPT>, GPL-3.0-or-later). Its programs are in `shaders/paths`, what follows
+//! The renderer is noasden's: VIPT 0.4.2 (<https://github.com/noasden/VIPT>, GPL-3.0-or-later). Its programs are in `shaders/paths`, what follows
 //! here is what its `full_pt.rs` does, written anew for this renderer. The rays walk the engine's own structures and read its own records of
 //! materials, textures, lamps, sun and sky. The engine's passes are known by the hash of their programs:
 //!
