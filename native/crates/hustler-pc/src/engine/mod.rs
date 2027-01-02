@@ -41,6 +41,7 @@ pub(crate) mod jobs;
 mod junctionguard;
 mod kind_lookup;
 pub(crate) mod lamp_shadows;
+mod masked_stores;
 pub(crate) mod mirror_trees;
 mod model_check;
 mod model_detail;
@@ -76,6 +77,13 @@ mod tables;
 pub(crate) mod texture_distance;
 mod textures;
 pub mod threads;
+mod tick_2628;
+mod tick_4da0;
+mod tick_4dcd;
+mod tick_63cd0;
+mod tick_96f50;
+mod tick_cscene_b;
+mod tick_world;
 pub(crate) mod timecycle;
 mod title_cap_eh;
 mod title_code;
@@ -103,6 +111,7 @@ pub(crate) mod weather;
 pub(crate) mod wet_ground;
 mod wheelguard;
 pub mod wide;
+mod wide_clear;
 pub mod wide_interface;
 
 pub use small::leave_out_levels;
@@ -303,6 +312,19 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // (Only with `LARP_UPDATE_PROFILE`. It changes nothing of the program's.)
     // SAFETY: by contract.
     unsafe { update_profile::start(base, bytes) };
+    // (Tequila v1.1.0 N5 CPU/GPU micro-wins; zero RVA overlap with NEAT hooks.)
+    // SAFETY: the program of this build is mapped at `base` and nothing runs yet.
+    unsafe {
+        tick_cscene_b::install(base)?;
+        tick_96f50::install(crate::title::BUILD, base);
+        tick_2628::install(crate::title::BUILD, base)?;
+        tick_63cd0::install(base);
+        tick_world::install(base);
+        masked_stores::install(base);
+    }
+    wide_clear::install(base);
+    tick_4dcd::install(base);
+    tick_4da0::install(base);
     tracing::info!("the engine: every change is in place");
     Ok(())
 }
