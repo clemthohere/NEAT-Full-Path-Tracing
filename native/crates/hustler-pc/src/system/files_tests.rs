@@ -231,3 +231,37 @@ fn the_games_own_files_can_be_read() {
     println!("{files} files, blocks by kind {blocks:?}, {} MiB", bytes >> 20);
     assert!(files > 100 && blocks[8] > 1000 && blocks[1] > 100 && blocks[7] > 10);
 }
+
+/// Reading a file gives what an LCP1 overlay lays over it, and cached entries are told apart from stock ones.
+#[test]
+fn a_patched_file_is_read_patched() {
+    let folder = Folder::new("overlay");
+    let stock = bytes(20_000, 7);
+    let path = folder.0.join("levels.rpf");
+    std::fs::write(&path, &stock).unwrap();
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let plain = File::open(&wide, "g:\\levels.rpf").unwrap();
+    let mut file = File::open(&wide, "g:\\levels.rpf").unwrap();
+    let range = |offset: u64, n: usize| crate::mods::lcp1::Range {
+        file: "levels.rpf".into(),
+        offset,
+        old: [0; 32],
+        new: [1; 32],
+        bytes: vec![0xAB; n].into(),
+    };
+    file.overlay = Some(vec![range(4090, 10), range(9000, 3)].into());
+    let mut patched = stock.clone();
+    patched[4090..4100].fill(0xAB);
+    patched[9000..9003].fill(0xAB);
+    for (at, n) in [(0, 20_000), (4095, 2), (4000, 100), (4096, 5000), (10_000, 100)] {
+        let mut out = vec![0; n];
+        file.read(at, &mut out).unwrap();
+        assert_eq!(out, patched[at as usize..][..n], "{at} {n}");
+        plain.read(at, &mut out).unwrap();
+        assert_eq!(out, stock[at as usize..][..n]);
+    }
+    let key = |file: &File, at| crate::system::store::Key::new(file, at, 16, 32, 1);
+    assert!(key(&file, 4096) != key(&plain, 4096));
+    assert!(key(&file, 0) == key(&plain, 0));
+    assert_eq!(std::fs::read(&path).unwrap(), stock);
+}

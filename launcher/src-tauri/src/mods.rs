@@ -1,9 +1,12 @@
 //! The Mods page: what is in the native program's mods folder and whether it can load, and what the page's buttons do to it.
 //!
-//! From Tequila 0.7.2 (`launcher/src-tauri/src/mods.rs`, recompdev and contributors, GPL-3.0-or-later).
+//! From Tequila 0.7.2 & v1.1.0 (`recompdev/tequila` `156812b6`, `launcher/src-tauri/src/mods.rs`, recompdev, albiiced, and contributors, GPL-3.0-or-later).
 mod folder;
 mod install;
+mod lcp1;
+mod overlays;
 mod pe;
+mod rpf9;
 
 use std::{
     collections::HashSet,
@@ -22,6 +25,7 @@ use crate::{Reply, config::Config, native, process, reply};
 pub struct ModList {
     dir: PathBuf,
     mods: Vec<ModRow>,
+    overlays: Vec<overlays::OverlayRow>,
 }
 
 #[derive(Debug, Serialize)]
@@ -93,7 +97,8 @@ fn snapshot(dir: PathBuf) -> Result<ModList> {
         position: entry.position,
     };
     let mods = entries.iter().map(row).collect();
-    Ok(ModList { dir, mods })
+    let overlays = overlays::list(&dir)?;
+    Ok(ModList { dir, mods, overlays })
 }
 
 /// Where the libraries are that a mod may need: the mods that are on, and the folders that Windows searches for the game's program.
@@ -168,10 +173,21 @@ pub fn move_mod(config: Config, name: String, position: usize) -> Reply<ModList>
     changed(&config, |dir| folder::set_position(dir, &name, position))
 }
 
-/// Installs what was chosen or dropped: files, folders and .zip archives.
+#[tauri::command(async)]
+pub fn set_overlay_enabled(config: Config, id: String, enabled: bool) -> Reply<ModList> {
+    changed(&config, |dir| overlays::set_enabled(dir, &id, enabled))
+}
+
+#[tauri::command(async)]
+pub fn remove_overlay(config: Config, id: String) -> Reply<ModList> {
+    changed(&config, |dir| overlays::remove(dir, &id))
+}
+
+/// Installs what was chosen or dropped: files (`.dll`, `.asi`, `.patch`), folders and `.zip` archives.
 #[tauri::command(async)]
 pub fn install_mods(config: Config, sources: Vec<PathBuf>, overwrite: bool) -> Reply<InstallReport> {
-    let done = change(&config, |dir| install::install(dir, &sources, overwrite));
+    let game_dir = (!config.paths.game_dir.as_os_str().is_empty()).then_some(config.paths.game_dir.as_path());
+    let done = change(&config, |dir| install::install_for(dir, &sources, overwrite, game_dir));
     reply(done.map(|(install::Outcome { installed, conflicts, notes }, list)| InstallReport { list, installed, conflicts, notes }))
 }
 
@@ -213,7 +229,7 @@ mod tests {
         let (root, config) = release();
         let dir = root.path().join("native").join("mods");
         let list = list_mods(config.clone()).unwrap();
-        assert!(list.dir == dir && list.mods.is_empty() && !dir.exists(), "looking does not make it");
+        assert!(list.dir == dir && list.mods.is_empty() && list.overlays.is_empty() && !dir.exists(), "looking does not make it");
         let files = ["One.dll", "two.asi"].map(|name| root.path().join(name));
         files.iter().for_each(|file| fs::write(file, sample::dll(&[])).unwrap());
         let add = |file: &PathBuf, over| install_mods(config.clone(), vec![file.clone()], over).unwrap();
@@ -227,6 +243,34 @@ mod tests {
         assert_eq!(names(&remove_mod(config.clone(), "One.dll".into()).unwrap()), [("two.asi", None)]);
         assert!(dir.join("removed").join("One.dll").is_file());
         assert_eq!(make_mods_folder(config), Ok(dir));
+    }
+
+    #[test]
+    fn overlay_commands_install_toggle_and_remove() {
+        use sha2::{Digest, Sha256};
+
+        let (root, config) = release();
+        let patch_path = root.path().join("roads.patch");
+        let payload = b"patched-bytes";
+        let patch = lcp1::encode(&[lcp1::Range {
+            file: "levels.rpf".into(),
+            offset: 128,
+            old: [0; 32],
+            new: Sha256::digest(payload).into(),
+            bytes: payload.as_slice().into(),
+        }]);
+        fs::write(&patch_path, &patch).unwrap();
+        let report = install_mods(config.clone(), vec![patch_path], false).unwrap();
+        assert_eq!(report.list.overlays.len(), 1);
+        assert_eq!(report.list.overlays[0].id, "roads");
+        assert!(report.list.overlays[0].enabled);
+
+        let off = set_overlay_enabled(config.clone(), "roads".into(), false).unwrap();
+        assert!(!off.overlays[0].enabled);
+        let on = set_overlay_enabled(config.clone(), "roads".into(), true).unwrap();
+        assert!(on.overlays[0].enabled);
+        let gone = remove_overlay(config, "roads".into()).unwrap();
+        assert!(gone.overlays.is_empty());
     }
 
     #[test]
@@ -270,7 +314,7 @@ mod tests {
         fs::write(dir.join("One.asi"), sample::dll(&["none.dll"])).unwrap();
         let json = serde_json::to_value(list_mods(config).unwrap()).unwrap();
         let keys = |value: &serde_json::Value| value.as_object().unwrap().keys().cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" ");
-        assert_eq!(keys(&json), "dir mods");
+        assert_eq!(keys(&json), "dir mods overlays");
         assert_eq!(keys(&json["mods"][0]), "host isHost kind name path position problem size");
         assert_eq!(json["mods"][0]["kind"], "asi");
         assert_eq!(json["mods"][0]["problem"], serde_json::json!({ "code": "missingDlls", "names": ["none.dll"] }));

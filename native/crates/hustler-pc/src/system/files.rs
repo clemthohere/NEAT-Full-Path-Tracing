@@ -82,6 +82,8 @@ pub(super) fn is_now(folder: &Path, name: &str) -> Option<[u64; 2]> {
 pub(super) struct File {
     /// (Another one after [`Self::anew`].)
     handle: AtomicPtr<c_void>,
+    /// What mods lay over its bytes ([`crate::mods::overlays`]).
+    pub(super) overlay: Option<crate::mods::overlays::Patches>,
     /// Where it is, for Windows; it ends with a nought.
     path: Box<[u16]>,
     /// As the engine spells it, in small letters.
@@ -122,7 +124,7 @@ impl File {
     /// `path` ends with a nought.
     pub(super) fn open(path: &[u16], name: &str) -> io::Result<File> {
         let handle = Self::opened(path)?;
-        let mut file = File { handle: AtomicPtr::new(handle), path: path.into(), name: name.to_lowercase().into(), bytes: 0, time: 0 };
+        let mut file = File { handle: AtomicPtr::new(handle), overlay: None, path: path.into(), name: name.to_lowercase().into(), bytes: 0, time: 0 };
         // SAFETY: a structure of numbers.
         let mut about: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
         // SAFETY: the file's handle, and room for the answer.
@@ -159,7 +161,19 @@ impl File {
     }
 
     /// All of `out`, from the file's byte `at` on. What cannot be read now is tried again for some seconds ([`PAUSES`]).
-    pub(super) fn read(&self, mut at: u64, mut out: &mut [u8]) -> io::Result<()> {
+    pub(super) fn read(&self, at: u64, out: &mut [u8]) -> io::Result<()> {
+        self.read_stock(at, out)?;
+        self.lay_over(at, out);
+        Ok(())
+    }
+
+    fn lay_over(&self, at: u64, out: &mut [u8]) {
+        if let Some(ranges) = &self.overlay {
+            crate::mods::overlays::apply(ranges, at, out);
+        }
+    }
+
+    fn read_stock(&self, mut at: u64, mut out: &mut [u8]) -> io::Result<()> {
         let mut pauses = PAUSES.into_iter();
         while !out.is_empty() {
             match self.some(at, out) {
@@ -509,7 +523,7 @@ fn opened(path: *const c_char) -> *const GameFile {
     // SAFETY: the engine's text.
     let Some(path) = (unsafe { path_of(path) }) else { return std::ptr::null() };
     let there: Vec<u16> = real(drives(), &path).into_iter().chain([0]).collect();
-    let file = match File::open(&there, &path) {
+    let file = match File::open(&there, &path).map(|file| File { overlay: crate::mods::overlays::of(&path), ..file }) {
         Ok(file) => file,
         // (It asks for many that are not there, by names a part of the game may have.)
         Err(why) => {

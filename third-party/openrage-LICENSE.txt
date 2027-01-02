@@ -1,0 +1,22 @@
+OpenRage (`or-io`)
+https://github.com/ragetools/openrage (revision 5f5c0d5dd4e38c6938434a289377b9694ededafc)
+
+Used without bundled key snapshots (`no default-features`, features `gta5`, `gta6`, `crypto`):
+all RPF9 keys are read from the player's own game executable.
+`launcher/src-tauri/src/mods/rpf9.rs` follows `crates/io/or-io/src/container/rpf/rpf9/gta6_patch.rs`,
+ported via Tequila v1.1.0 (`recompdev/tequila`, `156812b6`).
+
+MIT License
+
+Copyright (c) 2026 OpenRage contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
