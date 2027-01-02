@@ -21,6 +21,8 @@ cbuffer Settings : register(b0)
 };
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
+// Fixes on top of VIPT 0.4.2, ported from Tequila v2.0.0: bits 25..26 of `second` (FIX_ROUND and on of shared.hlsli).
+#define FIX(bit) (((second >> 25) & (bit)) != 0u)
 // "tune":
 #define MISTY (tune & 1u)        // what is mirrored lies in the haze too
 #define HALF_OF_THEM (tune & 2u) // every other pixel rests while it still knows a way
@@ -557,6 +559,12 @@ Hit intersect(float3 o, float3 d, float tmin, float tmax)
 float3 cornerNormal(uint w, uint rule)
 {
     if (rule == 0u) return float3(w & 1023u, (w >> 10) & 1023u, (w >> 20) & 1023u) * (2.0 / 1023.0) - 1.0;
+    // (Tequila v2.0.0 FIX_ROUND: octDecode takes 0 to 1 and spreads it itself: spread twice, every such normal was wrong. Found by Cobalt 1.0.5.)
+    if (FIX(FIX_ROUND))
+    {
+        if (rule == 1u || int(w) < 0) return octDecode(float2(w & 1023u, (w >> 10) & 1023u) / 1023.0);
+        return octDecode(float2(w & 255u, (w >> 8) & 255u) / 255.0);
+    }
     if (rule == 1u || int(w) < 0) return octDecode(float2(w & 1023u, (w >> 10) & 1023u) * (2.0 / 1023.0) - 1.0);
     return octDecode(float2(w & 255u, (w >> 8) & 255u) * (2.0 / 255.0) - 1.0);
 }

@@ -18,6 +18,13 @@
 // 16384 lamps, 256 x 96 bytes
 // 65536 pixels
 #define MAGIC 0x50543237u
+// Fixes on top of VIPT 0.4.2, ported from Tequila v2.0.0 (thefrizzynero, dev#410, GPL-3.0-or-later).
+// Runtime-checked via FIX(bit) in trace.hlsl, which reads bits 25..26 of the `second` cbuffer word.
+// LARP_VIPT_QUALITY=0 disables all; =0xN keeps only those bits (shifted << 25 by render/paths.rs).
+// Tequila's FIX_NEAR and FIX_SENDS are not ported: NEAT's gapOf() already reads per-lamp gaps from
+// o.held, and sendsThrough() already reads per-lamp transmission from OFF_BEAM (Tequila's lampSends).
+#define FIX_ROUND 0x1u // bit 25: corner normals use 0..1 octDecode range (not -1..1 spread twice)
+#define FIX_SEED  0x2u // bit 26: a grew cache cell seeds from the mean of 5 smaller cells (not one alone)
 // How many pixels the picture may have; the larger card's build keeps more
 // (-DBIG; render/paths.rs, Size).
 #ifdef BIG

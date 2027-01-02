@@ -6,7 +6,7 @@
 //! The title keeps what its haze lets through in a volume as wide and high as the picture, with slices that lie closer together near the eye. The last
 //! pass over its haze reads it, together with the rule that says in which slice a distance lies: both are noted there ([`noted`]) for the decode.
 //!
-//! (Where the volume and its rule lie and how they are read is from VIPT 0.3.4 by noasden, <https://github.com/noasden/VIPT>, GPL-3.0-or-later:
+//! (Where the volume and its rule lie and how they are read is from VIPT 0.4.2 by noasden, <https://github.com/noasden/VIPT>, GPL-3.0-or-later:
 //! `fogLight` in `shaders/paths/instead.hlsl`.)
 //!
 //! `LARP_RR_HAZE=0`: the guides say nothing of the haze. `set haze_guides off` in a scene does the same, to compare.
