@@ -484,6 +484,66 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
     }
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
 }
+// Direct sun on the pixel itself when OWN_SUN is active (reuses sunSpecLayer from stages.hlsl so truth matches sunGives without bloating WARP step count).
+void sunOn(Place o, inout float3 light, inout float3 gleam, inout float3 over, inout float3 back)
+{
+    float3 eDirect = directSunRgb();
+    if (!any(eDirect > 0.0) || !all(isfinite(eDirect))) return;
+    Pixel s = o.s;
+    float3 sunDir = asfloat(facts.Load3(48));
+    float through = cloudAt(s.p + gCam.position - asfloat(facts.Load3(80)));
+    float discR = sunDisc(through);
+    float r2 = discR * discR;
+    float oneMinusCos = r2 / (1.0 + r2 + sqrt(1.0 + r2));
+    float3 vis = 0.0;
+    if (dot(s.g, sunDir) > 0.0 || s.hair)
+    {
+        if (!(!s.person && intoSeen(s.p, sunDir, s.g, 0.5)) && sunny(s.from, inSun(sunDir, through)))
+            vis = through * panes();
+    }
+    else if (o.thin > 0.0)
+    {
+        float3 fromBack = s.p - s.g * (0.02 + 0.0014 * s.z);
+        if (sunny(fromBack, inSun(sunDir, through))) vis = through * panes();
+    }
+    float3 e = eDirect * vis;
+    if (!any(e > 0.0) || !all(isfinite(e))) return;
+    float nl = dot(s.n, sunDir);
+    if (nl > 0.0)
+    {
+        float3 hv = sunDir + s.back;
+        float vh = saturate(dot(dot(hv, hv) > 1e-8 ? normalize(hv) : s.n, s.back));
+        light += e * (nl * INV_PI * spread(s, nl, vh));
+    }
+    if (o.thin > 0.0 && nl < 0.0)
+    {
+        float nlB = saturate(-nl);
+        float3 hbv = sunDir + s.back;
+        float vhb = saturate(dot(dot(hbv, hbv) > 1e-8 ? normalize(hbv) : -s.n, s.back));
+        float3 backE = e * (nlB * INV_PI * spread(s, nlB, vhb));
+        if (o.ahead > 0.0) backE *= straightOn(o.ahead, dot(sunDir, s.back));
+        back += backE;
+    }
+    [branch] if (s.hair && nl > 0.0)
+    {
+        float band;
+        float3 allH = e * min(nl * 50.0, 1.0);
+        float3 ownH = hairFront(strand(sunDir, s.back, s.runs), s.sure, s.rough, s.dye, saturate(discR), band);
+        light += allH * ownH / s.dye;
+        gleam += allH * band;
+    }
+    if (dot(s.g, sunDir) > -discR)
+    {
+        if ((o.apart || !s.hair) && !(o.velvet && !o.coat))
+        {
+            Pixel prim = s;
+            if (o.apart) prim = o.m;
+            gleam += sunSpecLayer(prim, sunDir, oneMinusCos, e);
+        }
+        if (o.coat && !o.velvet)
+            over += sunSpecLayer(o.c, sunDir, oneMinusCos, e);
+    }
+}
 
 // ------------------------------------------------------------------- pixels
 // What the title's shading takes, as "together" leaves it: people's light all in one place, for nothing smooths it here.
@@ -636,6 +696,7 @@ void truth(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 grou
         lampsOn(o, index, lane, k == 1u, left, lights, shines, coatSpots);
         if (k == 0u) { lit = lights; spots = shines; } else back = lights;
     }
+    [branch] if (OWN_SUN && facts.Load(60) != 0u) sunOn(o, lit, spots, coatSpots, back);
     if (s.hair && !o.apart) mirrored *= hairWhite(s.dye);
     // All of it as "together" has it, but for what only that needs: bounds, and the title's own measure of narrow places.
     float3 light = around + lit * o.front + (o.thin > 0.0 ? (beyond_ * AROUND_THROUGH + back) * o.through : 0.0), gleam = (mirrored + spots) / whole(b.rough, b.nv), under = 0.0;

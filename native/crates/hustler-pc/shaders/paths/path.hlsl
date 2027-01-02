@@ -395,7 +395,7 @@ float3 plantLight(uint at, float3 e)
     uint stuff = world.Load(stuffAt(at));
     bool green = ((stuff >> 23) & 7u) == (gTick & 7u) && isPlant(stuff);
     uint4 sun = facts.Load4(48);
-    if (sun.w)
+    if (sun.w && !OWN_SUN)
     {
         float had = float(world.Load(OFF_SUN + at * 4u) & 255u) / 255.0;
         float nl = green ? 0.5 : max(dot(unpackNormal(world.Load(OFF_FG + at * 16u + 4u)), asfloat(sun.xyz)), 0.0);

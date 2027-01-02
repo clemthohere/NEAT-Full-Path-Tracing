@@ -122,8 +122,9 @@ float3 throughSkin(Pixel s, float before, uint stuff, uint2 fit, float top)
     uint4 sun = facts.Load4(48);
     float3 way = asfloat(sun.xyz);
     float faces = dot(n, way);
-    // (Its light through what the title calls thin is in the title's own already.)
-    if (sun.w && !theirs && faces > 0.0 && sunny(from, inSun(way))) e = asfloat(facts.Load3(64)) * (faces * cloudAt(p + gCam.position - asfloat(facts.Load3(80)))) * panes();
+    // (Its light through what the title calls thin is in the title's own already, unless OWN_SUN owns direct sun.)
+    if (sun.w && (OWN_SUN || !theirs) && faces > 0.0 && sunny(from, inSun(way)))
+        e = (OWN_SUN ? directSunRgb() : asfloat(facts.Load3(64))) * (faces * cloudAt(p + gCam.position - asfloat(facts.Load3(80)))) * panes();
     e += oneLamp(0u, s, p, n, from, fit);
     float away;
     gClose = 0.01;
@@ -138,6 +139,17 @@ float3 throughHair(uint own, Pixel s, uint2 fit, float top)
 {
     float3 left = hairGoes(s.dye), colour = hairOwn(s.dye);
     float3 light = oneLamp(own, s, s.p, s.n, s.from, fit), d = 0.0, lets = 0.0;
+    [branch] if (OWN_SUN && facts.Load(60) != 0u)
+    {
+        float3 l = asfloat(facts.Load3(48));
+        float through = cloudAt(s.p + gCam.position - asfloat(facts.Load3(80)));
+        float3 eSun = directSunRgb() * through;
+        float3 backSun = eSun * hairBehind(s, l, colour, saturate(sunDisc(through)));
+        float tillSun = 0.0;
+        [branch] if (!SHELLS_ALONE) backSun *= hairLeaves(colour, hairSeen(own, s.p, l, HEAD_WIDE, tillSun));
+        if (any(backSun > 0.0) && block(1u, OF_PEOPLE, s.from, l, 0.0, HEAD_WIDE) < 0.0 && sunny(s.from, inSun(l, through)))
+            light += backSun * panes() * hairLeaves(colour, hairOn(s.p, l, tillSun, HEAD_WIDE));
+    }
     float till = 0.0, all_ = 0.0, its = 0.0;
     uint ways = SHELLS_ALONE ? 1u : HAIR_WAYS;
     [loop] for (uint i = 0u; i < ways; i++)

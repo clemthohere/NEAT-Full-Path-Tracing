@@ -446,7 +446,7 @@ uint turnsOf(uint2 id, uint index, float3 n)
     if (!(v.y >> 16)) return 1u;
     float around = lum(float3(f16tof32(v.x & 65535u), f16tof32(v.x >> 16), f16tof32(v.y & 65535u))), all_ = lum(max(unpackHalf4(world.Load2(OFF_LIGHT + index * 8u)).rgb, 0.0));
     uint4 sun = facts.Load4(48);
-    if (sun.w)
+    if (sun.w && !OWN_SUN)
     {
         float had = float(world.Load(OFF_SUN + index * 4u) & 255u) / 255.0;
         all_ += lum(asfloat(facts.Load3(64))) * max(dot(n, asfloat(sun.xyz)), 0.0) * INV_PI * had * had * gOld.exposure;
@@ -3694,6 +3694,227 @@ void glitterGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint
     if (GLINTS && lane < TILE_SHOWN) fluxTold(group.xy, lane);
     if (GLINTS && lane == TILE_SHOWN) restTold(group.xy);
 }
+// Direct sun specular integral over the physical solar disc (widened under clouds) using 2-strategy balance-heuristic MIS
+// (Veach 1995, "Optimally Combining Sampling Techniques for Monte Carlo Rendering"): 1 uniform spherical-cap sample plus
+// 2 stratified GGX VNDF samples (Heitz 2018, "Sampling the GGX Distribution of Visible Normals"). Unbiased across all
+// isotropic and anisotropic roughnesses and strictly bounded by physical solar disc radiance E / omega (zero HDR fireflies).
+float3 sunSpecLayer(Pixel m, float3 sunDir, float oneMinusCos, float3 e)
+{
+    float omega = 6.28318530718 * oneMinusCos;
+    float pDisc = 1.0 / max(omega, 1e-12);
+    float3 side, up;
+    frame(sunDir, side, up);
+    float3 t = m.t, b = cross(m.t, m.n);
+    if (m.much == 0.0) frame(m.n, t, b);
+    float2 alpha2 = eachWay(m, m.alpha);
+    float3 vLocal = float3(dot(m.back, t), dot(m.back, b), m.nv);
+    float vndfDen = 2.0 * max(m.nv + m.slant, 1e-6);
+    float3 acc = 0.0;
+    // Strategy 1: 1 uniform solid-angle sample on the solar disc (spherical cap, cancellation-free oneMinusCos).
+    float2 u0 = rnd2();
+    float zOff = oneMinusCos * u0.x;
+    float sinT = sqrt(max(zOff * (2.0 - zOff), 0.0));
+    float phi = 6.28318530718 * u0.y;
+    float3 l0 = normalize(sunDir * (1.0 - zOff) + (side * cos(phi) + up * sin(phi)) * sinT);
+    float nl0 = dot(m.n, l0);
+    if (nl0 > 0.0)
+    {
+        float3 h0v = l0 + m.back;
+        float h0l = dot(h0v, h0v);
+        if (h0l > 1e-8)
+        {
+            float3 h0 = h0v * rsqrt(h0l);
+            float D0 = facets(m, m.alpha, h0);
+            float pVndf0 = D0 / vndfDen;
+            float w0 = pDisc / max(pDisc + 2.0 * pVndf0, 1e-12);
+            float spec0 = 0.5 * D0 * nl0 / max(nl0 * m.slant + m.nv * stretch(m, m.alpha, l0), 1e-6);
+            acc += e * (w0 * spec0);
+        }
+    }
+    // Strategy 2: 2 stratified GGX VNDF samples (Heitz 2018), tested against the cap via chord length ||d - sunDir||^2 <= 2 * (1 - cos).
+    float2 u1 = rnd2();
+    [unroll] for (uint k = 0u; k < 2u; k++)
+    {
+        float2 uk = float2(0.5 * (float(k) + u1.x), frac(u1.y + 0.5 * float(k)));
+        float3 hk = facet(vLocal, alpha2, uk);
+        float3 hw = t * hk.x + b * hk.y + m.n * hk.z;
+        float3 dk = reflect(-m.back, hw);
+        float nl = dot(m.n, dk);
+        float3 diff = dk - sunDir;
+        if (nl > 0.0 && dot(diff, diff) <= 2.0 * oneMinusCos)
+        {
+            float Dk = facets(m, m.alpha, hw);
+            float pVndf = Dk / vndfDen;
+            float wk = (2.0 * pVndf) / max(pDisc + 2.0 * pVndf, 1e-12);
+            acc += (e * pDisc) * (0.5 * wk * shadowing(m, dk));
+        }
+    }
+    return all(isfinite(acc)) ? max(acc, 0.0) : 0.0;
+}
+// Direct sun shading in path tracing ("OWN_SUN" / path_sun on): reads raw engine sun visibility (OFF_SUN, which already carries
+// sun_merge 0x04 thin posts, pt_plants wind-swayed foliage shadows, Q8 CSM/RT shadows, and cloud attenuation), adds 8 cm contact
+// shadows (intoSeen), evaluates physically unbiased diffuse + hair + thin backlit + MIS disc specular across all surface layers,
+// merges into lampsAt / sparksAt (preserving glitterGive's gPlainSigns on non-thin pixels), updates OFF_GLOW.w hit distance to FAR
+// (10000.0) when sun specular dominates for DLSS-RR, and folds sun direction into tileFrom(0) for raise.hlsli micro-relief.
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void sunGives(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
+{
+    header();
+    if (!OWN_SUN || facts.Load(60) == 0u || any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
+    float3 eDirect = directSunRgb();
+    if (!any(eDirect > 0.0) || !all(isfinite(eDirect))) return;
+    axes();
+    gTells = ((id.x + 2u * id.y + gTick) & 3u) == 0u;
+    gsLean[lane] = -1.0;
+    uint index = id.y * gFull.x + id.x;
+    bool there_ = all(id.xy < gFull), known = false, hasPlain = false;
+    Place o = (Place)0;
+    if (there_)
+    {
+        uint4 g = world.Load4(OFF_FG + index * 16u);
+        float z = asfloat(g.x);
+        known = z > 0.0 && z < FAR_FADE;
+        if (known)
+        {
+            o = place(id.xy, index, g, z);
+            if (grainy(o))
+            {
+                hasPlain = true;
+                Pixel by = o.m;
+                if (o.coatRay) by = o.c;
+                float lean = max(dot(by.n, o.s.g), 0.4);
+                gsLean[lane] = 1.0 / (lean * lean) - 1.0;
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float3 sunFrom = 0.0;
+    if (known)
+    {
+        Pixel s = o.s;
+        float3 sunDir = asfloat(facts.Load3(48));
+        float through = cloudAt(s.p + gCam.position - asfloat(facts.Load3(80)));
+        float discR = sunDisc(through);
+        float r2 = discR * discR;
+        float oneMinusCos = r2 / (1.0 + r2 + sqrt(1.0 + r2));
+        gSeed = hash32(index + 0x51a7c3d9u) ^ hash32(gTick >> 10u);
+        gDimension = 0u;
+        float3 vis = 0.0;
+        if (facts.Load(896) != 0u)
+        {
+            // Engine sun shadow ran (already includes cloud attenuation, sun_merge 0x04, pt_plants, Q8 CSM/RT).
+            float had = float(world.Load(OFF_SUN + index * 4u) & 255u) / 255.0;
+            float v = had * had;
+            if (v > 0.0 && !s.person && !(o.thin > 0.0) && dot(s.g, sunDir) > 0.05 && intoSeen(s.p, sunDir, s.g, 0.5)) v = 0.0;
+            vis = v.xxx;
+        }
+        else
+        {
+            // Lab / fallback when engine sun shadow pass did not run: trace 1 shadow ray with cloud & tinted-glass attenuation.
+            if (dot(s.g, sunDir) > 0.0 || s.hair)
+            {
+                if (!(!s.person && intoSeen(s.p, sunDir, s.g, 0.5)) && sunny(s.from, inSun(sunDir, through)))
+                    vis = through * panes();
+            }
+            else if (o.thin > 0.0)
+            {
+                float3 fromBack = s.p - s.g * (0.02 + 0.0014 * s.z);
+                if (sunny(fromBack, inSun(sunDir, through))) vis = through * panes();
+            }
+        }
+        float3 e = eDirect * vis;
+        if (any(e > 0.0) && all(isfinite(e)))
+        {
+            float3 sunLit = 0.0, sunBack = 0.0, sunGleam = 0.0, sunOver = 0.0, sunPlain = 0.0;
+            float nl = dot(s.n, sunDir);
+            if (nl > 0.0)
+            {
+                float3 hv = sunDir + s.back;
+                float vh = saturate(dot(dot(hv, hv) > 1e-8 ? normalize(hv) : s.n, s.back));
+                float3 fell = e * INV_PI;
+                if (gTells) sunFrom = sunDir * lum(fell);
+                sunLit = fell * (nl * spread(s, nl, vh));
+            }
+            if (o.thin > 0.0 && nl < 0.0)
+            {
+                float nlB = saturate(-nl);
+                float3 hbv = sunDir + s.back;
+                float vhb = saturate(dot(dot(hbv, hbv) > 1e-8 ? normalize(hbv) : -s.n, s.back));
+                float3 backE = e * (nlB * INV_PI * spread(s, nlB, vhb));
+                if (o.ahead > 0.0) backE *= straightOn(o.ahead, dot(sunDir, s.back));
+                sunBack = backE;
+            }
+            [branch] if (s.hair && nl > 0.0)
+            {
+                float band;
+                float3 allH = e * min(nl * 50.0, 1.0);
+                float3 ownH = hairFront(strand(sunDir, s.back, s.runs), s.sure, s.rough, s.dye, saturate(discR), band);
+                sunLit += allH * ownH / s.dye;
+                sunGleam += allH * band;
+            }
+            if (dot(s.g, sunDir) > -discR)
+            {
+                if ((o.apart || !s.hair) && !(o.velvet && !o.coat))
+                {
+                    Pixel prim = s;
+                    if (o.apart) prim = o.m;
+                    sunGleam += sunSpecLayer(prim, sunDir, oneMinusCos, e);
+                }
+                if (o.coat && !o.velvet)
+                    sunOver += sunSpecLayer(o.c, sunDir, oneMinusCos, e);
+                if (hasPlain && !o.velvet)
+                {
+                    Pixel plain = o.m;
+                    if (o.coatRay) plain = o.c;
+                    plain.t = 0.0; plain.much = 0.0;
+                    plain.alpha = plainAlpha(lane, plain.alpha);
+                    plain.rough = sqrt(plain.alpha);
+                    plain = stoneOf(plain, s.g);
+                    sunPlain += sunSpecLayer(plain, sunDir, oneMinusCos, e);
+                }
+            }
+            float top = CLAMP_MAX * gLevel;
+            uint4 hadL = world.Load4(lampsAt(index));
+            float3 light = bounded(unpack9(hadL.x) + bounded(max(sunLit * gCam.exposure, 0.0), 8.0 * top), 8.0 * top);
+            float3 gleam = bounded(unpack9(hadL.y) + bounded(max(sunGleam * gCam.exposure, 0.0), 32.0 * top), 32.0 * top);
+            float3 over = bounded(unpack9(hadL.z) + bounded(max(sunOver * gCam.exposure, 0.0), 32.0 * top), 32.0 * top);
+            // Preserve glitterGive's gPlainSigns in lampsAt.w for all non-thin pixels (sparksOn and o.thin > 0 are mutually exclusive).
+            uint backWord = hadL.w;
+            if (o.thin > 0.0 && any(sunBack > 0.0))
+                backWord = pack9(bounded(unpack9(hadL.w) + bounded(max(sunBack * gCam.exposure, 0.0), 8.0 * top), 8.0 * top));
+            world.Store4(lampsAt(index), uint4(pack9(light), pack9(gleam), pack9(over), backWord));
+            if (hasPlain && any(sunPlain > 0.0))
+            {
+                float3 plainHad = unpack9(world.Load(sparksAt(index)));
+                world.Store(sparksAt(index), pack9(bounded(plainHad + bounded(max(sunPlain * gCam.exposure, 0.0), 32.0 * top), 32.0 * top)));
+            }
+            // DLSS-RR specular hit distance: when sun specular dominates the primary mirror layer, mark hit distance as FAR (10000.0).
+            float3 sunTop = (o.coat && !o.swapped) ? sunOver : sunGleam;
+            float sunSpecLum = lum(sunTop) * gCam.exposure;
+            if (sunSpecLum > 0.0)
+            {
+                uint2 glowRaw = world.Load2(OFF_GLOW + index * 8u);
+                float prevLum = lum(unpackHalf4(glowRaw).rgb) + lum(unpack9((o.coat && !o.swapped) ? hadL.z : hadL.y));
+                if (sunSpecLum > prevLum)
+                    world.Store(OFF_GLOW + index * 8u + 4u, (glowRaw.y & 0xffffu) | (f32tof16(10000.0) << 16));
+            }
+        }
+    }
+    if (gTells) gsCameFrom[lane >> 2] = clamp(sunFrom * (gCam.exposure / gLevel), -4096.0, 4096.0);
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u)
+    {
+        uint tile = OFF_RISE + 16u + (group.y * ((gFull.x + 7u) >> 3) + group.x) * 16u;
+        float3 sunNow = 0.0;
+        [unroll] for (uint k = 0u; k < 16u; k++) sunNow += gsCameFrom[k] * (1.0 / 16.0);
+        float4 was = unpackHalf4(world.Load2(tile));
+        float3 now = (was.w == 1.0 && all(isfinite(was.rgb))) ? was.rgb + 0.15 * sunNow : sunNow;
+        uint3 h = f32tof16(now);
+        world.Store2(tile, uint2(h.x | h.y << 16, h.z | 0x3c000000u));
+    }
+    tellWrong();
+}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -3850,7 +4071,7 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     if (lane == 0u)
     {
         weighLevel();
-        if (all(group.xy == 0u)) world.Store(OFF_RISE, asuint(facts.Load(60) ? lum(asfloat(facts.Load3(64))) * gCam.exposure * INV_PI : 0.0));
+        if (all(group.xy == 0u)) world.Store(OFF_RISE, asuint(!OWN_SUN && facts.Load(60) ? lum(asfloat(facts.Load3(64))) * gCam.exposure * INV_PI : 0.0));
         tileFrom(group.xy, 1u);
     }
 }

@@ -80,10 +80,14 @@ void lampsCopy(uint3 id : SV_DispatchThreadID)
         float3 col = asfloat(sunBuf.Load3(316 + sb));
         float factor = asfloat(envBuf.Load(180 + bias(2)));
         float3 air = airLut.SampleLevel(linearClamp, exp2(0.25 * log2(0.000125 * max(cam.z, 1.0))), 0.0).xyz;
-        float3 e = col * factor * air * FRAMEF(1808);
+        float3 direct = col * factor * air;
+        float3 e = direct * FRAMEF(1808);
         bool ok = all(isfinite(dir)) && abs(dot(dir, dir) - 1.0) < 0.05 && all(isfinite(e)) && any(e > 0.0);
+        bool okDirect = ok && all(isfinite(direct)) && any(direct > 0.0);
         world.Store4(48, uint4(asuint(ok ? normalize(dir) : float3(0, 0, 1)), ok ? 1u : 0u));
         world.Store3(64, asuint(ok ? max(e, 0.0) : float3(0, 0, 0)));
+        // Direct sun irradiance (matching tiled_lighting.hlsli sun_power_of() * in_air without GI bounce scale FRAMEF(1808)).
+        world.Store4(912, uint4(asuint(okDirect ? max(direct, 0.0) : float3(0, 0, 0)), okDirect ? 1u : 0u));
         world.Store4(320, cbCloud[33]); world.Store4(336, cbCloud[34]); world.Store4(352, cbCloud[35]);
         float2 thick = asfloat(frameBuf.Load2(580u + bias(24)));
         bool known = all(isfinite(asfloat(cbCloud[33]))) && all(isfinite(asfloat(cbCloud[34]))) && all(isfinite(asfloat(cbCloud[35])))

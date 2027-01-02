@@ -113,6 +113,7 @@ programs! {
     Ways "ways" None,
     Ask "ask" None,
     GlitterGive "glitterGive" None,
+    SunGives "sunGives" None,
     Mix "mix" None,
     Flesh "flesh" None,
     EvenFind "evenFind" None,
@@ -808,6 +809,9 @@ impl<'a> Run<'a> {
             if signs {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
             }
+            if self.words[8] & super::SUN != 0 {
+                self.picture(Program::SunGives);
+            }
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
                 let [_, _, picks, _, _, near, reach, tune, tune2] = self.words;
@@ -1066,18 +1070,20 @@ mod tests {
         assert!(missing.is_empty(), "kind, space, first and last register: {}", missing.join("\n"));
     }
 
-    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and `Settings`/`Compare`/`Matter` DXILs create valid PSOs.
+    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and changed DXILs (`Settings`, `Compare`, `SunGives`, `Mix`, `Flesh`, `Truth`, `LampsCopy`, `Matter`) create valid PSOs.
     #[test]
     fn compare_and_settings_create_9word_pso_on_warp() {
         let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
         for size in [Size::Usual, Size::Large] {
             let sigs = Signatures::new(&gpu.device, size).expect("9-word root signatures");
-            for program in [Program::Settings, Program::Compare] {
+            for program in [Program::Settings, Program::Compare, Program::SunGives, Program::Mix, Program::Flesh, Program::Truth] {
                 state(&gpu.device, &sigs.root, program, size).unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
             }
-            let matter_kit = Program::Matter.kit().expect("Matter kit");
-            state(&gpu.device, &sigs.kits[matter_kit as usize].signature, Program::Matter, size)
-                .unwrap_or_else(|why| panic!("{size:?} matter: {why}"));
+            for program in [Program::Matter, Program::LampsCopy] {
+                let kit = program.kit().expect("kit");
+                state(&gpu.device, &sigs.kits[kit as usize].signature, program, size)
+                    .unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
+            }
         }
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));

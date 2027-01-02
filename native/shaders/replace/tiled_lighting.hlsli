@@ -1125,8 +1125,8 @@ PixelOut main(noperspective float4 pos : SV_Position)
         const uint wet = tex2u(word61).Load(int3(min(tiles + 0xffffffffu, uint2(px.x, px.y >> 4u)), 0)).x;
         const uint words = light_grid.Load(int4(px >> 3u, 0, 0)).x;
 #ifndef WITHOUT_SUN
-        // While the sun is off these two read nothing.
-        const bool sunny = asuint(pass[3].x) != 0u;
+        // While the sun is off (or taken over by path tracing via t8 -> NO_BYTES) these two read nothing.
+        const bool sunny = asuint(pass[3].x) != 0u && sun_power.Load(84u + begins(8u)) != 0u;
         const uint across = ((uint)size.x + 15u) >> 4u;
         const uint sun_tile = min((across * (px.y >> 4u) + (px.x >> 4u)) + ((((uint)size.y + 15u) >> 4u) * across << 1u), 0x7ffffffu);
         Buffer<float4> sun_tiles = ResourceDescriptorHeap[select(sunny, slot_of(word4), NULL_SLOT)];
@@ -1172,7 +1172,7 @@ PixelOut main(noperspective float4 pos : SV_Position)
         const uint kind = materials.Load(kind_at + 4u), rooms = materials.Load(kind_at + 24u);
 
 #ifndef WITHOUT_SUN
-        const float shadow = sun_shadow(px, shadow_here, tile, uint2(words94.y, word110), raw_depth);
+        const float shadow = sunny ? sun_shadow(px, shadow_here, tile, uint2(words94.y, word110), raw_depth) : 0.0f;
         [branch] if (0.0f < shadow) add_sun(p, shadow, stencil, material, byte_of(kept), options, kind, rooms, sums);
         else
 #endif

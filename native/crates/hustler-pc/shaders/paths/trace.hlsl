@@ -21,6 +21,7 @@ cbuffer Settings : register(b0)
     uint tune2;   // further switches ("PARTS2" of render/paths.rs)
 };
 #define COMPARE (tune2 & 1u) // compare the rays' world with the picture (compare.hlsl)
+#define OWN_SUN (tune2 & 2u) // direct sun shaded by path tracing (sunGives, stages.hlsl)
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":
@@ -765,6 +766,13 @@ float3 inSun(float3 s, float through)
     return normalize(s + side * (r * cos(a)) + up * (r * sin(a)));
 }
 float3 inSun(float3 s) { return inSun(s, asfloat(facts.Load(380))); }
+// Direct sun irradiance without the GI bounce multiplier FRAMEF(1808) (stored by lampsCopy at 912..927).
+// Falls back to facts[64] when lampsCopy did not populate 924 (e.g., synthetic WARP scenes).
+float3 directSunRgb()
+{
+    uint4 d = facts.Load4(912);
+    return d.w != 0u ? asfloat(d.xyz) : asfloat(facts.Load3(64));
+}
 static bool gMirrored = false; // whether the place is seen in a mirror
 #include "colour.hlsli"
 #ifndef LIGHT_ONES

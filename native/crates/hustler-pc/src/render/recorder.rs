@@ -724,8 +724,8 @@ pub(crate) struct Recorder {
     done: recorded::Done,
     world: u64,
     program: Option<(usize, Arc<Program>)>,
-    /// The draw being recorded lights people without the title's bright edges ([`edges`]).
-    plain: bool,
+    /// Bitmask of tiled-lighting buffers left out for this graphics draw ([`edges`]).
+    plain: u8,
     /// Runs of views put together in this list, with their raw views' shifts: by run and the tables' stamps.
     runs: Map<(usize, [u64; 4]), (u32, u32)>,
     /// The runs of views copied in a frame, by the slots they were copied from: most draws with other tables show the same ones.
@@ -855,7 +855,7 @@ impl Recorder {
             done: Default::default(),
             world: 0,
             program: None,
-            plain: false,
+            plain: 0,
             runs: Map::default(),
             copies: Map::default(),
             went: 0,
@@ -1521,7 +1521,8 @@ impl Recorder {
                 return;
             }
             let (made, quad) = made;
-            self.plain = edges::left_out(self.hashes()[1]);
+            let [_, vertex, pixel] = self.hashes();
+            self.plain = edges::left_out(vertex, pixel);
             self.mark_draw();
             let Some(work) = self.fixed_state(&list, made, work) else {
                 r.counts.left_out.fetch_add(1, Relaxed);
@@ -2828,13 +2829,13 @@ impl Recorder {
             unsafe { self.looks_up(n, i, std::ptr::from_ref(plan) as usize, every.then_some(plan.writes_any), [numbers, halves], &copies) };
         }
         // (Unless it is something else that is shown there.)
-        if n == 0
-            && self.plain
-            && let Some(e) = edges::numbered(title_slot, numbers)
-            // SAFETY: the caller's.
-            && unsafe { self.cell(n, i, e) }.va != 0
-        {
-            copies.push((e, NO_BYTES));
+        if n == 0 && self.plain != 0 {
+            for e in edges::numbered(self.plain, title_slot, numbers).into_iter().flatten() {
+                // SAFETY: the caller's.
+                if unsafe { self.cell(n, i, e) }.va != 0 {
+                    copies.push((e, NO_BYTES));
+                }
+            }
         }
         if self.rain.is_some() && title_slot == drops::WRITES.0 {
             if numbers.binary_search(&drops::WRITES).is_ok() {
@@ -2922,7 +2923,7 @@ impl Recorder {
             let mut shifts = 0u32;
             for v in &stage.raw_srvs {
                 let va = match roots.table_at(v.slot) {
-                    Some(_) if n == 0 && self.plain && edges::at(v.slot, v.entry) => 0,
+                    Some(_) if n == 0 && self.plain != 0 && edges::at(self.plain, v.slot, v.entry) => 0,
                     Some(i) => self.bytes_of(n, i, v.entry),
                     None => 0,
                 };
@@ -3096,7 +3097,7 @@ impl Recorder {
                 && halves.binary_search(&(v.slot, v.entry)).is_err()
             {
                 return match roots.table_at(v.slot) {
-                    Some(_) if n == 0 && self.plain && edges::shown_by(v) => (NO_BYTES, 0),
+                    Some(_) if n == 0 && self.plain != 0 && edges::shown_by(self.plain, v) => (NO_BYTES, 0),
                     Some(i) => {
                         let mut slot = self.slot_of(n, i, v.entry);
                         self.bring(slot);
@@ -3110,8 +3111,9 @@ impl Recorder {
                 };
             }
             let stamps = [0, 1, 2, 3].map(|i| self.tables[n][i].stamp);
-            // (An address is even: the bit is free.)
-            let plain = n == 0 && self.plain && run.views.iter().any(|(_, v)| edges::shown_by(v));
+            // (Run is 8-byte aligned: the low two bits are free for LEAVE_RIM | LEAVE_SUN.)
+            const { assert!(std::mem::align_of::<Run>() >= 4) };
+            let plain = if n == 0 && self.plain != 0 { edges::mask_for(self.plain, run) } else { 0 };
             let key = (std::ptr::from_ref(run) as usize | usize::from(plain), stamps);
             if let Some(&known) = self.runs.get(&key) {
                 self.tally.runs_kept += 1;
@@ -3130,7 +3132,7 @@ impl Recorder {
             let mut shifts = 0;
             for (place, v) in &run.views {
                 let Some(i) = roots.table_at(v.slot) else { continue };
-                if plain && edges::shown_by(v) {
+                if plain != 0 && edges::shown_by(plain, v) {
                     if let Some(f) = from.get_mut(*place as usize) {
                         *f = NO_BYTES;
                     }

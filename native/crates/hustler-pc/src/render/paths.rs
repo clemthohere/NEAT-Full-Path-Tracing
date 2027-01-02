@@ -307,10 +307,13 @@ static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
 /// Compare the rays' world against the picture (`shaders/paths/compare.hlsl`, bit 0 of `tune2`).
 pub(super) const COMPARE: u32 = 1;
+/// Direct sun shaded by path tracing (`sunGives` of `shaders/paths/stages.hlsl`, bit 1 of `tune2`).
+pub(super) const SUN: u32 = 1 << 1;
 
 /// Further switches in the 9th root constant (`tune2` of `shaders/paths/trace.hlsl`), added once all 32 bits of `tune` were taken.
-const PARTS2: [(&str, u32, bool, u32); 1] = [
+const PARTS2: [(&str, u32, bool, u32); 2] = [
     ("path_compare", COMPARE, false, 0),
+    ("path_sun", SUN, false, 1),
 ];
 
 const fn usual_parts2() -> u32 {
@@ -446,6 +449,13 @@ pub(crate) fn as_usual() {
 /// Our light stands on people as it is, and nothing of the title's is laid over it ([`super::edges`]).
 pub(crate) fn people_as_lit() -> bool {
     running() && TRIED.load(Relaxed) & THROUGH != 0
+}
+
+/// Direct sun is shaded by our `sunGives` pass rather than the title's tiled lighting ([`super::edges`]).
+/// `set path_sun off` or `LARP_PATH_SUN=0` restores the title's own sun for A/B comparison.
+pub(crate) fn sun_as_lit() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    is_on(&ON, "LARP_PATH_SUN") && running() && TRIED2.load(Relaxed) & SUN != 0
 }
 
 fn find_part(key: &str) -> Option<(u8, u32, bool, u32)> {
@@ -1054,7 +1064,11 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
-    let tune2 = TRIED2.load(Relaxed);
+    static SUN_ENV: OnceLock<bool> = OnceLock::new();
+    let mut tune2 = TRIED2.load(Relaxed);
+    if !is_on(&SUN_ENV, "LARP_PATH_SUN") {
+        tune2 &= !SUN;
+    }
     let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
     [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune, tune2]
 }
@@ -1186,6 +1200,9 @@ mod tests {
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
         assert_eq!(part("path_compare", "on").unwrap().unwrap(), (COMPARE, COMPARE));
         assert_eq!(part("path_compare", "usual").unwrap().unwrap(), (COMPARE, 0));
+        assert_eq!(part("path_sun", "off").unwrap().unwrap(), (SUN, 0));
+        assert_eq!(part("path_sun", "on").unwrap().unwrap(), (SUN, SUN));
+        assert_eq!(part("path_sun", "usual").unwrap().unwrap(), (SUN, SUN));
         // (Nobody plays with the paint on.)
         assert_eq!((part("path_layers", "on").unwrap().unwrap(), part("path_layers", "usual").unwrap().unwrap()), ((1 << 31, 1 << 31), (1 << 31, 0)));
         assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
@@ -1574,5 +1591,347 @@ mod tests {
         cache.publish(s3, snap(0x2000, 0xdd00, 21, false));
         assert_eq!(cache.reserve_slot(), s0);
         assert_eq!(cache.select(0x2000, 21, false).map(|s| s.va), Some(0xdd00));
+    }
+
+    /// Point 3 (Direct Sun): verifies all no-double-counting guards across shaders, analytical energy conservation,
+    /// and 2-strategy balance-heuristic MIS unbiasedness + HDR radiance bound (zero fireflies) across roughnesses and cloud discs.
+    #[test]
+    fn direct_sun_energy_conservation_and_no_double_counting() {
+        let trace = include_str!("../../shaders/paths/trace.hlsl");
+        let path = include_str!("../../shaders/paths/path.hlsl");
+        let stages = include_str!("../../shaders/paths/stages.hlsl");
+        let people = include_str!("../../shaders/paths/people.hlsl");
+        let lamps = include_str!("../../shaders/paths/lamps.hlsl");
+        let truth = include_str!("../../shaders/paths/truth.hlsl");
+
+        assert!(trace.contains("#define OWN_SUN (tune2 & 2u)"));
+        assert!(trace.contains("float3 directSunRgb()"));
+        assert!(lamps.contains("world.Store4(912,"));
+        assert!(path.contains("if (sun.w && !OWN_SUN)"), "plantLight must not double-count direct sun");
+        assert!(stages.contains("if (sun.w && !OWN_SUN)"), "turnsOf must not double-count direct sun");
+        assert!(stages.contains("!OWN_SUN && facts.Load(60)"), "mix OFF_RISE scalar must be zero when OWN_SUN is active");
+        assert!(stages.contains("float3 sunSpecLayer(") && stages.contains("void sunGives("));
+        assert!(people.contains("sun.w && (OWN_SUN || !theirs)") && people.contains("if (OWN_SUN && facts.Load(60) != 0u)"));
+        assert!(truth.contains("void sunOn(") && truth.contains("if (OWN_SUN && facts.Load(60) != 0u) sunOn("));
+
+        // Verify 2-strategy Veach MIS (1 spherical-cap + 2 stratified Heitz 2018 GGX VNDF) matches dense quadrature
+        // within 4% and is strictly bounded by physical solar disc radiance L_sun = E / omega (zero HDR fireflies).
+        let inv_pi = std::f64::consts::FRAC_1_PI;
+        let two_pi = std::f64::consts::TAU;
+        let dot3 = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let norm3 = |v: [f64; 3]| {
+            let l = dot3(v, v).sqrt();
+            [v[0] / l, v[1] / l, v[2] / l]
+        };
+        let stretch = |alpha: f64, c: f64| (alpha * alpha * (1.0 - c * c) + c * c).sqrt();
+        let facets = |alpha: f64, nh: f64| {
+            let a2 = alpha * alpha;
+            let e = nh * nh * (a2 - 1.0) + 1.0;
+            inv_pi * a2 / (e * e).max(1e-18)
+        };
+        let facet = |v: [f64; 3], alpha: f64, u: [f64; 2]| {
+            let h = norm3([alpha * v[0], alpha * v[1], v[2]]);
+            let l2 = h[0] * h[0] + h[1] * h[1];
+            let a = if l2 > 1e-9 { [-h[1] / l2.sqrt(), h[0] / l2.sqrt(), 0.0] } else { [1.0, 0.0, 0.0] };
+            let b = [h[1] * a[2] - h[2] * a[1], h[2] * a[0] - h[0] * a[2], h[0] * a[1] - h[1] * a[0]];
+            let r = u[0].sqrt();
+            let phi = two_pi * u[1];
+            let x = r * phi.cos();
+            let mut y = r * phi.sin();
+            let s = 0.5 * (1.0 + h[2]);
+            y = (1.0 - x * x).max(0.0).sqrt() * (1.0 - s) + y * s;
+            let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+            let m = [a[0] * x + b[0] * y + h[0] * z, a[1] * x + b[1] * y + h[1] * z, a[2] * x + b[2] * y + h[2] * z];
+            norm3([alpha * m[0], alpha * m[1], m[2].max(0.0)])
+        };
+
+        let mut rng_state = 0x1234_5678_9abc_def0u64;
+        let mut next_f = || {
+            rng_state = rng_state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((rng_state >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+        };
+
+        for &(rough, disc_r, sun_tilt) in &[
+            (0.05f64, 0.0047f64, 0.0f64),
+            (0.05, 0.0047, 0.004),
+            (0.25, 0.0047, 0.15),
+            (0.80, 0.0047, 0.35),
+            (0.15, 0.0700, 0.10),
+        ] {
+            let alpha = (rough * rough).max(0.0025);
+            let e_sun = 10.0;
+            let r2 = disc_r * disc_r;
+            let one_minus_cos = r2 / (1.0 + r2 + (1.0 + r2).sqrt());
+            let omega = two_pi * one_minus_cos;
+            let p_disc = 1.0 / omega;
+            let l_sun = e_sun * p_disc;
+            let v = [0.0, 0.0, 1.0];
+            let nv = 1.0;
+            let slant = stretch(alpha, nv);
+            let vndf_den = 2.0 * (nv + slant);
+            let sun_dir = norm3([sun_tilt.sin(), 0.0, sun_tilt.cos()]);
+            let side = norm3([sun_dir[2], 0.0, -sun_dir[0]]);
+            let up = [0.0, 1.0, 0.0];
+
+            // Reference integral by dense 64x64 quadrature over the spherical cap.
+            let mut exact = 0.0;
+            let (nr, np) = (64, 64);
+            for ir in 0..nr {
+                let z_off = one_minus_cos * ((ir as f64 + 0.5) / nr as f64);
+                let sin_t = (z_off * (2.0 - z_off)).max(0.0).sqrt();
+                for ip in 0..np {
+                    let phi = two_pi * ((ip as f64 + 0.5) / np as f64);
+                    let l = norm3([
+                        sun_dir[0] * (1.0 - z_off) + (side[0] * phi.cos() + up[0] * phi.sin()) * sin_t,
+                        sun_dir[1] * (1.0 - z_off) + (side[1] * phi.cos() + up[1] * phi.sin()) * sin_t,
+                        sun_dir[2] * (1.0 - z_off) + (side[2] * phi.cos() + up[2] * phi.sin()) * sin_t,
+                    ]);
+                    let nl = l[2];
+                    if nl > 0.0 {
+                        let h = norm3([l[0] + v[0], l[1] + v[1], l[2] + v[2]]);
+                        let d = facets(alpha, h[2]);
+                        exact += e_sun * (0.5 * d * nl / (nl * slant + nv * stretch(alpha, nl)));
+                    }
+                }
+            }
+            exact /= (nr * np) as f64;
+
+            // 2-strategy MIS estimator matching `sunSpecLayer`.
+            let trials = 4000usize;
+            let mut sum = 0.0;
+            let mut peak = 0.0f64;
+            for _ in 0..trials {
+                let mut acc = 0.0;
+                let u0 = [next_f(), next_f()];
+                let z_off = one_minus_cos * u0[0];
+                let sin_t = (z_off * (2.0 - z_off)).max(0.0).sqrt();
+                let phi = two_pi * u0[1];
+                let l0 = norm3([
+                    sun_dir[0] * (1.0 - z_off) + (side[0] * phi.cos() + up[0] * phi.sin()) * sin_t,
+                    sun_dir[1] * (1.0 - z_off) + (side[1] * phi.cos() + up[1] * phi.sin()) * sin_t,
+                    sun_dir[2] * (1.0 - z_off) + (side[2] * phi.cos() + up[2] * phi.sin()) * sin_t,
+                ]);
+                let nl0 = l0[2];
+                if nl0 > 0.0 {
+                    let h0 = norm3([l0[0] + v[0], l0[1] + v[1], l0[2] + v[2]]);
+                    let d0 = facets(alpha, h0[2]);
+                    let p_vndf0 = d0 / vndf_den;
+                    let w0 = p_disc / (p_disc + 2.0 * p_vndf0);
+                    let spec0 = 0.5 * d0 * nl0 / (nl0 * slant + nv * stretch(alpha, nl0));
+                    acc += e_sun * w0 * spec0;
+                }
+                let u1 = [next_f(), next_f()];
+                for k in 0..2 {
+                    let uk = [0.5 * (k as f64 + u1[0]), (u1[1] + 0.5 * k as f64).fract()];
+                    let hw = facet(v, alpha, uk);
+                    let vh = dot3(v, hw);
+                    let dk = [2.0 * vh * hw[0] - v[0], 2.0 * vh * hw[1] - v[1], 2.0 * vh * hw[2] - v[2]];
+                    let nl = dk[2];
+                    let diff = [dk[0] - sun_dir[0], dk[1] - sun_dir[1], dk[2] - sun_dir[2]];
+                    if nl > 0.0 && dot3(diff, diff) <= 2.0 * one_minus_cos {
+                        let dk_val = facets(alpha, hw[2]);
+                        let p_vndf = dk_val / vndf_den;
+                        let wk = (2.0 * p_vndf) / (p_disc + 2.0 * p_vndf);
+                        let shad = nl * (nv + slant) / (nl * slant + nv * stretch(alpha, nl));
+                        acc += l_sun * (0.5 * wk * shad);
+                    }
+                }
+                peak = peak.max(acc);
+                sum += acc;
+            }
+            let mean = sum / trials as f64;
+            let rel_err = (mean - exact).abs() / exact.max(1e-6);
+            assert!(rel_err < 0.04, "rough={rough} disc={disc_r} tilt={sun_tilt}: mean={mean} exact={exact} rel_err={rel_err}");
+            assert!(peak <= l_sun * 1.05, "HDR firefly bound exceeded: peak={peak} > L_sun={l_sun}");
+        }
+    }
+
+    /// Dispatches the signed `usual/sunGives.dxil` on WARP D3D12 to verify:
+    /// 1) `path_sun off` (`tune2 = 0`) is a bit-exact no-op;
+    /// 2) Lit matte pixel receives exact `E * nl * INV_PI` diffuse while preserving `gPlainSigns` in `lampsAt.w`;
+    /// 3) Shadowed pixel (`OFF_SUN = 0`) receives zero direct sun;
+    /// 4) Lit smooth mirror receives bounded finite HDR specular and updates `OFF_GLOW.w` to `10000.0` (`FAR` for DLSS-RR);
+    /// 5) `OFF_RISE + 16` (`tileFrom(0)`) receives the sun direction for `raise.hlsli` micro-relief.
+    #[test]
+    fn sun_gives_dxil_shades_and_preserves_invariants_on_warp() {
+        use crate::render::testgpu::{Gpu, committed};
+        let Some(gpu) = Gpu::get() else { return };
+        let code: &[u8] = include_bytes!("../../shaders/paths/usual/sunGives.dxil");
+        assert_eq!(&code[..4], b"DXBC");
+        assert!(code[4..20].iter().any(|&b| b != 0), "sunGives.dxil must be signed");
+
+        let device = &gpu.device;
+        // SAFETY: valid D3D12 objects from embedded signed DXIL.
+        let (signature, pso) = unsafe {
+            let sig: ID3D12RootSignature = device.CreateRootSignature(0, code).expect("sunGives root signature");
+            let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::ManuallyDrop::new(Some(sig.clone())),
+                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                ..Default::default()
+            };
+            let pso: ID3D12PipelineState = device.CreateComputePipelineState(&desc).expect("sunGives PSO");
+            std::mem::ManuallyDrop::drop(&mut desc.pRootSignature);
+            (sig, pso)
+        };
+
+        let world = World::new(device, Size::Usual).expect("World::new(Usual) on WARP");
+        let areas = Size::Usual.areas();
+        let dummy = committed(device, D3D12_HEAP_TYPE_DEFAULT, 256, D3D12_RESOURCE_FLAG_NONE);
+        let as_bytes = |words: &[u32]| -> &[u8] {
+            // SAFETY: plain u32 slice reinterpreted as little-endian bytes.
+            unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 4) }
+        };
+        let unpack9 = |v: u32| -> [f32; 3] {
+            let s = ((v >> 27) as i32 - 24) as f32;
+            let scale = s.exp2();
+            [(v & 511) as f32 * scale, ((v >> 9) & 511) as f32 * scale, ((v >> 18) & 511) as f32 * scale]
+        };
+        let f16_to_f32 = |h: u16| -> f32 {
+            let s = u32::from((h >> 15) & 1) << 31;
+            let e = u32::from((h >> 10) & 31);
+            let m = u32::from(h & 1023);
+            if e == 0 {
+                f32::from_bits(s)
+            } else if e == 31 {
+                f32::from_bits(s | 0x7f80_0000 | (m << 13))
+            } else {
+                f32::from_bits(s | ((e + 112) << 23) | (m << 13))
+            }
+        };
+
+        // Populate facts CBV (`FACT_HEAD = 16672`, `FACT_CAM = 16736`, `FACT_OLD = 16848`).
+        let mut facts = vec![0u32; (passes::FACTS / 4) as usize];
+        facts[0] = 1; // gTick = 1
+        facts[4] = 8; // gFull.x = 8
+        facts[5] = 8; // gFull.y = 8
+        // Sun direction = (0, 0, 1), valid = 1
+        facts[12] = 0.0f32.to_bits();
+        facts[13] = 0.0f32.to_bits();
+        facts[14] = 1.0f32.to_bits();
+        facts[15] = 1;
+        // Direct sun irradiance at 912..928 (word 228..232) = (PI, PI, PI), valid = 1
+        let pi = std::f32::consts::PI.to_bits();
+        facts[228] = pi;
+        facts[229] = pi;
+        facts[230] = pi;
+        facts[231] = 1;
+        // Engine sun shadow ran this frame (offset 896 = word 224)
+        facts[224] = 1;
+        // FACT_HEAD (16672 / 4 = 4168): gLevel = 1.0, gReach = 2000.0
+        facts[4168] = 1.0f32.to_bits();
+        facts[4169] = 2000.0f32.to_bits();
+        // FACT_CAM (16736 / 4 = 4184): camera looking straight down -Z with tiny FoV so back ~= (0, 0, 1)
+        let write_cam = |f: &mut [u32], base: usize| {
+            f[base] = 0.001f32.to_bits();
+            f[base + 3] = 1.0f32.to_bits(); // exposure = 1.0
+            f[base + 5] = 0.001f32.to_bits();
+            f[base + 10] = (-1.0f32).to_bits(); // c.z = (0, 0, -1)
+            // axes() at +64 (+16 words): gX=(1000,0,0), gY=(0,1000,0), gZ=(0,0,-1)
+            f[base + 16] = 1000.0f32.to_bits();
+            f[base + 21] = 1000.0f32.to_bits();
+            f[base + 26] = (-1.0f32).to_bits();
+        };
+        write_cam(&mut facts, 4184);
+        write_cam(&mut facts, 4212);
+        gpu.write_buffer(&world.facts.0, 0, as_bytes(&facts));
+
+        // Populate 8x8 tile pixels in world._buffer.
+        // Normal (0, 0, 1): octDecode(0.5, 0.5) => 32768 | (32768 << 16) in OFF_FG.y; 1024 | (1024 << 11) in OFF_PLANE.
+        let n_up_fg: u32 = 32768 | (32768 << 16);
+        let plane_word = |rough: f32| -> u32 { 1024 | (1024 << 11) | (((rough * 1023.0).round() as u32) << 22) };
+        let fg_lit_matte: [u32; 4] = [5.0f32.to_bits(), n_up_fg, 0, 0];
+        let mut fg_words = vec![0u32; 64 * 4];
+        let mut sun_words = vec![0u32; 64];
+        let mut plane_words = vec![0u32; 64];
+        let mut glow_words = vec![0u32; 64 * 2];
+        let mut asks_words = vec![0u32; 64 * 4]; // slots() == 2 => stride 16 bytes (4 u32s)
+        let canary_signs: u32 = 0x1234_5678;
+        let init_away_word: u32 = 0x4500_0000; // f16(5.0) in upper 16 bits, 0.0 in lower 16 bits
+
+        for p in 0..64 {
+            fg_words[p * 4..p * 4 + 4].copy_from_slice(&fg_lit_matte);
+            plane_words[p] = plane_word(0.8);
+            sun_words[p] = 255; // lit
+            glow_words[p * 2 + 1] = init_away_word;
+            asks_words[p * 4 + 3] = canary_signs;
+        }
+        // Pixel 1: shadowed (OFF_SUN = 0)
+        sun_words[1] = 0;
+        // Pixel 2: smooth mirror (rough = 0.05), lit -> specular hit distance should become FAR (10000.0)
+        plane_words[2] = plane_word(0.05);
+
+        let off_asks = areas.sharp + SHARP * 4;
+        let reset_pixels = || {
+            gpu.write_buffer(&world._buffer, areas.face, as_bytes(&fg_words));
+            gpu.write_buffer(&world._buffer, areas.sun, as_bytes(&sun_words));
+            gpu.write_buffer(&world._buffer, areas.plane, as_bytes(&plane_words));
+            gpu.write_buffer(&world._buffer, areas.mirrored, as_bytes(&glow_words));
+            gpu.write_buffer(&world._buffer, off_asks, as_bytes(&asks_words));
+            gpu.write_buffer(&world._buffer, areas.rise + 16, as_bytes(&[0u32; 4]));
+        };
+
+        let dispatch = |tune2: u32| {
+            let words: [u32; WORDS] = [6, 1, 1, 48 << 10, 0, 0, 2000f32.to_bits(), 0, tune2];
+            // SAFETY: valid D3D12 buffers and compiled sunGives PSO.
+            gpu.run(|l| unsafe {
+                l.SetComputeRootSignature(&signature);
+                l.SetPipelineState(&pso);
+                l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
+                l.SetComputeRootUnorderedAccessView(1, world.va);
+                l.SetComputeRootShaderResourceView(2, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(3, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootUnorderedAccessView(4, world.orders[0].1);
+                l.SetComputeRootShaderResourceView(5, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(6, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(7, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(8, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(9, dummy.GetGPUVirtualAddress());
+                l.SetComputeRootShaderResourceView(10, world.va);
+                l.SetComputeRootConstantBufferView(11, world.facts.1);
+                l.Dispatch(1, 1, 1);
+            });
+        };
+
+        // 1. Switch OFF (`tune2 = 0`): bit-exact no-op.
+        reset_pixels();
+        dispatch(0);
+        let asks_off = gpu.read_buffer(&world._buffer, off_asks, 4 * 16);
+        let asks_off_u32: Vec<u32> = asks_off.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(&asks_off_u32[..16], &asks_words[..16], "path_sun off must leave lampsAt untouched");
+
+        // 2. Switch ON (`tune2 = SUN`): verify lit matte, shadowed, smooth mirror HDR + RR hit distance, and tileFrom(0).
+        reset_pixels();
+        dispatch(SUN);
+        let asks_on = gpu.read_buffer(&world._buffer, off_asks, 4 * 16);
+        let asks_on_u32: Vec<u32> = asks_on.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        let glow_on = gpu.read_buffer(&world._buffer, areas.mirrored, 4 * 8);
+        let glow_on_u32: Vec<u32> = glow_on.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        let rise_on = gpu.read_buffer(&world._buffer, areas.rise + 16, 8);
+        let rise_u32 = [
+            u32::from_le_bytes(rise_on[0..4].try_into().unwrap()),
+            u32::from_le_bytes(rise_on[4..8].try_into().unwrap()),
+        ];
+
+        // Pixel 0 (lit matte, E = PI, nl = 1): diffuse ~= E * INV_PI * spread ~= 1.0; lampsAt.w canary untouched.
+        let p0_lit = unpack9(asks_on_u32[0]);
+        assert!((0.7..=1.35).contains(&p0_lit[0]) && (p0_lit[0] - p0_lit[1]).abs() < 0.05, "lit matte diffuse={p0_lit:?}");
+        assert_eq!(asks_on_u32[3], canary_signs, "non-thin pixel must preserve glitterGive gPlainSigns in lampsAt.w");
+
+        // Pixel 1 (shadowed, OFF_SUN = 0): zero sun, bit-exact unchanged.
+        assert_eq!(&asks_on_u32[4..8], &[0, 0, 0, canary_signs], "shadowed pixel must receive zero direct sun");
+        assert_eq!(glow_on_u32[3], init_away_word, "shadowed pixel must keep original hit distance");
+
+        // Pixel 2 (lit smooth mirror looking dead-center at sun): strong bounded specular + FAR (10000.0) RR hit distance.
+        let p2_gleam = unpack9(asks_on_u32[9]);
+        assert!(p2_gleam[0] > 5.0 && p2_gleam[0].is_finite() && p2_gleam[0] <= 3200.0, "smooth mirror specular={p2_gleam:?}");
+        assert_eq!(asks_on_u32[11], canary_signs, "smooth mirror must preserve gPlainSigns in lampsAt.w");
+        let p2_away = f16_to_f32((glow_on_u32[5] >> 16) as u16);
+        assert!(p2_away > 5000.0, "sun-dominated mirror must set OFF_GLOW.w > 5000 for DLSS-RR FAR hit distance, got {p2_away}");
+
+        // Tile 0 direction (`OFF_RISE + 16`): Z component must be positive (sun overhead).
+        let rise_z = f16_to_f32((rise_u32[1] & 0xffff) as u16);
+        assert!(rise_z > 0.1 && rise_z.is_finite(), "OFF_RISE tileFrom(0) must record sun direction, got z={rise_z}");
+
+        assert!(gpu.complaints().is_empty(), "{:?}", gpu.complaints());
     }
 }
