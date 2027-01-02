@@ -115,7 +115,7 @@ mod partial_wave_tests;
 #[cfg(test)]
 mod buffer_tests;
 pub(crate) mod by_hash;
-pub use by_hash::{classifier_uint, code_key, rules_for};
+pub use by_hash::{classifier_uint, code_key, rules_for, switched_off, without_rules};
 pub mod sites;
 mod container;
 mod counted;
@@ -171,6 +171,7 @@ mod own_bits;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
 mod rect;
+mod repairs;
 mod sampler;
 mod shader;
 mod threading;
@@ -185,6 +186,8 @@ pub use sampler::StaticSampler;
 pub use lower::{host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia, set_host_nvidia, root_budget_guard, with_promote_cbvs_disabled, promote_bindings_enabled, shader_specialize, flag_gates_lowered};
 pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
 pub use lower::{host_is_rdna2, set_host_rdna2};
+// Adapted from Tequila v2.0.0 (`abe89642`/`d5e8de2d`/`873332c7`, BadmanMassive, recompdev#658) & VODKA / larp-more-better, GPL-3.0-or-later.
+pub use lower::{host_on_wine, set_host_wine, set_lane_picks_checked};
 pub use lower::{direct_tables_asked, direct_tables_enabled, with_direct_tables};
 // 12-20 N5 begin
 /// 12-20. Each native table has one root word. The slot names the title
@@ -1169,6 +1172,8 @@ fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: translate");
     let c = Container::parse(container)?;
     let mut native = translated_program(&c)?;
+    // Console-bytecode repairs before anything reads it (TR-340 simulated water texel step).
+    repairs::apply(container, &mut native.code);
     // The PostFX effects [`with_postfx_strips`] leaves out, in the console code before anything
     // reads it: every form and retry below starts from this program (as Darner's
     // `translate_plain`).

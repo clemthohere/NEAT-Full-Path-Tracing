@@ -855,6 +855,77 @@ fn submerged_volume_columns_on() -> bool {
     *ON.get_or_init(|| std::env::var("LARP_SUBMERGED_VOLUME_COLUMNS").ok().as_deref().map(str::trim) != Some("0"))
 }
 
+/// The three programs that work out the light in water (all of the picture; tiles with lamps; tiles without): each group of pixels fills every cell of
+/// the volume it covers ([`super::bitcode::Module::fill_water_cells`]). `LARP_WATER_CELLS=0` turns it off, for these programs' keys alone.
+/// Ported from Tequila v2.0.0 (`bb5d6b4b`, freshdyn0 after LarpSandwich Native / MochaMishu).
+const WATER_CELLS: [u64; 3] = [0x6871_d6e4_b3ac_9a10, 0x6f22_5b64_1c5b_0708, 0x5dc3_b259_8662_2949];
+
+/// The programs that draw a window with a room behind it: the curve of what hides the room is asked at four places of the pixel
+/// ([`super::bitcode::Module::steady_windows`]). `LARP_TOWER_WINDOWS=0` turns it off, for these programs' keys alone.
+/// Ported from Tequila v2.0.0 (`d9757d4d`, freshdyn0 after LarpSandwich Native / MochaMishu).
+const TOWER_WINDOWS: &[u64] = &[
+    0x2dee_c721_a63f_e8a5,
+    0x402c_7ef8_b5ef_309a,
+    0x4116_10ea_ed5d_b9a9,
+    0xbac5_fcd4_cf31_b8fc,
+    0x53ad_cc4d_1006_6fd6,
+    0x7bde_fdfd_e461_f6e3,
+    0x9bbe_c8ce_692d_7468,
+    0xeac6_a137_2bec_525f,
+    0xee41_ebc3_eb3f_bbdc,
+    0xfc64_bd14_c0b2_2e63,
+    0x7d26_6dd9_78c6_7bda,
+    0xb557_51a5_9e1d_f7b2,
+    0xd0fc_f057_d7f0_52b6,
+];
+
+/// The two programs that place the corners of a raindrop: none is thinner than a pixel and a half
+/// ([`super::bitcode::Module::rain_width_rule`]). `LARP_RAIN_WIDTH=0` turns it off, for these programs' keys and [`RAIN_PICTURES`]' alone.
+/// Ported from Tequila v2.0.0 (`82123afe`, freshdyn0).
+const RAIN_CARDS: [u64; 2] = [0x97cd_f70a_c9cf_5525, 0xc184_0293_b985_a2a6];
+
+/// The three that draw a raindrop's picture: it fades by what it was made wider. They belong to [`RAIN_CARDS`], whose high bits they take out
+/// of the drop's number: never one without the other.
+const RAIN_PICTURES: [u64; 3] = [0x175b_7bea_0cfc_9a9c, 0x6497_4027_a11d_aa59, 0x89e9_ab13_95b5_d1c9];
+
+/// Whether [`RAIN_CARDS`] and [`RAIN_PICTURES`] are on.
+fn rain_width() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::lower::env_switch_on("LARP_RAIN_WIDTH"))
+}
+
+/// Whether [`WATER_CELLS`] is on. (Our own programs for two of the three do it as well: they are left out with it.)
+fn water_cells() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::lower::env_switch_on("LARP_WATER_CELLS"))
+}
+
+/// Whether [`TOWER_WINDOWS`] is on.
+fn tower_windows() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::lower::env_switch_on("LARP_TOWER_WINDOWS"))
+}
+
+/// The programs whose rule a switch has turned off. Ours for them have the same in them, so they stay out as well.
+pub fn switched_off() -> Vec<u64> {
+    let mut off = without_rules(!water_cells(), !tower_windows());
+    if !rain_width() {
+        off.extend(rain_programs());
+    }
+    off
+}
+
+/// [`RAIN_CARDS`] and [`RAIN_PICTURES`]: always all of them.
+fn rain_programs() -> impl Iterator<Item = u64> {
+    RAIN_CARDS.into_iter().chain(RAIN_PICTURES)
+}
+
+/// [`switched_off`], with the switches given.
+pub fn without_rules(water: bool, windows: bool) -> Vec<u64> {
+    let water = if water { &WATER_CELLS[..] } else { &[] };
+    [water, if windows { TOWER_WINDOWS } else { &[] }].concat()
+}
+
 /// The lowering details switched on for one program. The default switches nothing on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Lowering {
@@ -870,6 +941,14 @@ pub(super) struct Lowering {
     pub chosen_samplers: bool,
     pub rounded_points: bool,
     pub submerged_volume_columns: bool,
+    /// [`WATER_CELLS`].
+    pub water_cells: bool,
+    /// [`TOWER_WINDOWS`].
+    pub steady_windows: bool,
+    /// [`RAIN_CARDS`].
+    pub rain_width: bool,
+    /// [`RAIN_PICTURES`].
+    pub rain_fade: bool,
     /// [`OWN_BARRIERS`]: the dwords of LDS the program's own arrays take.
     pub own_barriers: Option<u32>,
     /// [`ORDERED_VIEWS`].
@@ -900,6 +979,10 @@ fn lowering_of(h: u64) -> Lowering {
         chosen_samplers: CHOSEN_SAMPLERS.contains(&h),
         rounded_points: ROUNDED_POINT_SAMPLES.contains(&h) && rounded_point_samples_on(),
         submerged_volume_columns: h == SUBMERGED_VOLUME_COLUMNS && submerged_volume_columns_on(),
+        water_cells: WATER_CELLS.contains(&h) && water_cells(),
+        steady_windows: TOWER_WINDOWS.contains(&h) && tower_windows(),
+        rain_width: RAIN_CARDS.contains(&h) && rain_width(),
+        rain_fade: RAIN_PICTURES.contains(&h) && rain_width(),
         own_barriers: OWN_BARRIERS.iter().find(|e| e.0 == h).map(|e| e.1),
         ordered_views: ORDERED_VIEWS.contains(&h),
         exchanged_adds: EXCHANGED_ADDS.contains(&h),
@@ -962,6 +1045,10 @@ thread_local! {
             chosen_samplers: false,
             rounded_points: false,
             submerged_volume_columns: false,
+            water_cells: false,
+            steady_windows: false,
+            rain_width: false,
+            rain_fade: false,
             own_barriers: None,
             ordered_views: false,
             exchanged_adds: false,
@@ -1309,7 +1396,7 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         let Lowering {
             alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
             bounded_scalar_reads, cube_array_sample, local_wave_body, rounded_points,
-            submerged_volume_columns, uint_buffer,
+            submerged_volume_columns, water_cells, steady_windows, rain_width, rain_fade, uint_buffer,
         } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -1347,6 +1434,22 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         if submerged_volume_columns {
             f.u64(16);
         }
+        if water_cells {
+            f.u64(u64::from_le_bytes(*b"wat_cell"));
+        }
+        if steady_windows {
+            f.u64(u64::from_le_bytes(*b"tow_wind"));
+        }
+        if rain_width {
+            f.u64(u64::from_le_bytes(*b"rain_wid"));
+        }
+        if rain_fade {
+            f.u64(u64::from_le_bytes(*b"rain_fad"));
+        }
+        any = true;
+    }
+    if super::repairs::active_for(h) {
+        f.u64(u64::from_le_bytes(*b"wat_texl"));
         any = true;
     }
     if idle_lds_reads_of(h) {
@@ -1636,6 +1739,39 @@ mod loops_open_tests {
         // It is stripped like the shadows, so only this table keeps the guard on for it.
         assert!(stripped_gone_of(WATER));
         assert!(!LOOPS_OPEN.contains(&WATER));
+    }
+
+    /// The water's volumes and the lit windows ([`WATER_CELLS`], [`TOWER_WINDOWS`]): these programs, in both versions, and no others.
+    #[test]
+    fn water_cells_and_tower_windows_are_hash_specific() {
+        for hash in [0x6871_d6e4_b3ac_9a10, 0x6f22_5b64_1c5b_0708, WATER] {
+            assert!(lowering_of(hash).water_cells && !lowering_of(hash).steady_windows, "{hash:016x}");
+            assert!(!lowering_of(hash ^ 1).water_cells);
+        }
+        assert_eq!(TOWER_WINDOWS.len(), 13);
+        for &hash in TOWER_WINDOWS {
+            assert!(lowering_of(hash).steady_windows && !lowering_of(hash).water_cells, "{hash:016x}");
+            assert!(!lowering_of(hash ^ 1).steady_windows);
+        }
+        assert!(!lowering_of(SUBMERGED_VOLUME_COLUMNS).water_cells);
+        assert_eq!(without_rules(true, false), WATER_CELLS);
+        assert_eq!(without_rules(false, true), TOWER_WINDOWS);
+        assert_eq!(without_rules(true, true).len(), 16);
+        assert!(without_rules(false, false).is_empty());
+    }
+
+    #[test]
+    fn a_raindrops_card_and_its_picture_are_changed_together() {
+        for hash in RAIN_CARDS {
+            assert!(lowering_of(hash).rain_width && !lowering_of(hash).rain_fade, "{hash:016x}");
+        }
+        for hash in RAIN_PICTURES {
+            assert!(lowering_of(hash).rain_fade && !lowering_of(hash).rain_width, "{hash:016x}");
+        }
+        assert_eq!(rain_programs().count(), 5);
+        for hash in rain_programs() {
+            assert_eq!(lowering_of(hash ^ 1), Lowering::default(), "{hash:016x}");
+        }
     }
 
     #[test]

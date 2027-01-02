@@ -10,6 +10,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 pub mod loops;
 pub mod opt;
+pub(crate) mod edits;
 pub(crate) mod heap_root;
 mod non_finite;
 mod pairs;

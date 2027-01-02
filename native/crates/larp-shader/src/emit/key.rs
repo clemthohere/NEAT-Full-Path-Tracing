@@ -42,6 +42,11 @@ pub const LATER_SWITCHES: &[&str] = &[
     "LARP_SUBMERGED_VOLUME_COLUMNS",
     "LARP_SUN_TILE_PACK",
     "LARP_WATER_TAPS",
+    "LARP_WATER_CELLS",
+    "LARP_TOWER_WINDOWS",
+    "LARP_RAIN_WIDTH",
+    "LARP_WATER_TEXEL",
+    "LARP_PACK_CORRECTIONS",
 ];
 pub const EMULATION: &[&str] = &[
     "LARP_VIEW_LIMIT",
@@ -92,6 +97,8 @@ pub struct EffectiveSettings {
     pub rdna2: bool,
     pub rx9000: bool,
     pub nvidia: bool,
+    pub wine: bool,
+    pub lane_picks_checked: bool,
     pub float_bits: u32,
     pub view_heap: u32,
     pub view_title: u32,
@@ -125,6 +132,8 @@ pub fn effective_settings() -> EffectiveSettings {
             rdna2: host_is_rdna2(),
             rx9000: host_rx_9000(),
             nvidia: host_nvidia(),
+            wine: host_on_wine(),
+            lane_picks_checked: lower::lane_picks_checked(),
             float_bits: host_float_bits(),
             view_heap: view_heap_limit(),
             view_title: view_title_limit(),
@@ -177,6 +186,8 @@ impl EffectiveSettings {
             rdna2,
             rx9000,
             nvidia,
+            wine: host_wine,
+            lane_picks_checked,
             float_bits,
             view_heap,
             view_title,
@@ -208,7 +219,7 @@ impl EffectiveSettings {
         let mut out = 1u32.to_le_bytes().to_vec();
         out.push(u8::from(*diagnostics));
         out.extend(max_wave.to_le_bytes());
-        out.extend([wave32, amd, rdna2, rx9000, nvidia].map(|v| u8::from(*v)));
+        out.extend([wave32, amd, rdna2, rx9000, nvidia, host_wine, lane_picks_checked].map(|v| u8::from(*v)));
         for n in [float_bits, view_heap, view_title] {
             out.extend(n.to_le_bytes())
         }
