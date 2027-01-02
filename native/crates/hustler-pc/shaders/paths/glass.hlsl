@@ -273,7 +273,9 @@ void glassTrace(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
                 dark = 256u | uint(round(saturate(drowned(s, open_) * (1.0 - part)) * 255.0));
                 tides(s, open_);
             }
-            light += (more + crest(s) * open_) / fresnel(s.nv);
+            float3 wave = (more + crest(s) * open_) / fresnel(s.nv);
+            if (lum(wave) > lum(light)) litThing = 0u;
+            light += wave;
             world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), f32tof16(min(away, 65000.0)) | litThing | dark << 16 | uint(round(sqrt(fresnel(s.nv)) * 127.0)) << 25));
 #else
             world.Store2(rawAt(index), uint2(pack9(light * gCam.exposure), asuint(away)));

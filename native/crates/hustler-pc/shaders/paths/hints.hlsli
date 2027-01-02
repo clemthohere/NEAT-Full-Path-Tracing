@@ -271,6 +271,11 @@ bool cutKnown(uint hint, out float3 back, out float face, out float left)
 // Once a frame: what was found goes into the tables.
 groupshared float2 gsTold[64], gsFine[64]; // of each way, and of each part of the four: the mean of the squares, and of how many
 groupshared uint gsCame[64], gsFineCame[64], gsFines;
+// What takes all 64 ways is added up in each wave, then from wave to wave, however many lanes those have.
+groupshared float4 gsWaveTold[64]; // what came by how well it is known; that, 1 a way at most; how often; how much of its ways lies before the hint's side
+groupshared uint2 gsWaveCame[64];  // rays, those of them that went up
+groupshared float gsWaveWorth[64];
+groupshared uint gsWaves[2];
 // What is kept and what the last frame found are in its steps of how bright a picture is. By how much such a step is another in this frame ("settings"): else what
 // the hints give back on a wall went up and down with whatever else came into the picture.
 static float gStep = 1.0;
@@ -300,17 +305,17 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint hint = group.y * 256u + group.x, at = OFF_HINT_WAY + hint * HINT_BYTES + lane * 8u, new_ = OFF_HINT_NEW + hint * HINT_BYTES + lane * 8u, i;
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
     bool now = head.x != 0u && gTick - head.y <= 1u, first = head.z >= HINT_NEW;
+    if (!now) return; // (all of a group alike: none waits for the others then)
     uint fines = first ? 0u : finesOf(hint), slot = lane >> 4, mine = (fines >> (slot * 8u)) & 255u;
-    gsTold[lane] = gsFine[lane] = 0.0; gsCame[lane] = gsFineCame[lane] = 0u;
-    if (now)
-    {
-        uint2 found = world.Load2(new_), finer = world.Load2(new_ + 512u);
-        gsTold[lane] = hintTold(at, found, first); gsCame[lane] = found.y;
-        if (mine) { gsFine[lane] = hintTold(at + 512u, finer, first); gsFineCame[lane] = finer.y; }
-        world.Store2(new_, 0u); world.Store2(new_ + 512u, 0u);
-    }
+    uint2 found = world.Load2(new_), finer = world.Load2(new_ + 512u);
+    float2 ownTold = hintTold(at, found, first);
+    uint ownCame = found.y;
+    gsTold[lane] = ownTold; gsCame[lane] = ownCame;
+    gsFine[lane] = mine ? hintTold(at + 512u, finer, first) : 0.0;
+    gsFineCame[lane] = mine ? finer.y : 0u;
+    if (lane == 0u) gsWaves[0] = gsWaves[1] = 0u;
+    world.Store2(new_, 0u); world.Store2(new_ + 512u, 0u);
     GroupMemoryBarrierWithGroupSync();
-    if (!now) return;
     // Of one known in its parts, all of them together.
     uint fine = fineOf(fines, lane);
     if (fine < FINER)
@@ -318,16 +323,25 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         float2 told = 0.0;
         uint came_ = 0u;
         [unroll] for (i = 0u; i < 16u; i++) { told += gsFine[fine * 16u + i]; came_ += gsFineCame[fine * 16u + i]; }
-        gsTold[lane] = float2(told.x / 16.0, told.y); gsCame[lane] = came_;
+        ownTold = float2(told.x / 16.0, told.y); ownCame = came_;
+        gsTold[lane] = ownTold; gsCame[lane] = ownCame;
     }
+    uint side = first ? head.z & 7u : head.z >> 29, wave;
+    float faces = hintFaces(hintWay(lane, 0.5), sideWay(side));
+    float4 told_ = WaveActiveSum(float4(ownTold.x * min(ownTold.y, 1.0), min(ownTold.y, 1.0), ownTold.y, faces));
+    uint2 came_ = WaveActiveSum(uint2(ownCame, goesUp(lane) ? ownCame : 0u));
+    if (WaveIsFirstLane()) { InterlockedAdd(gsWaves[0], 1u, wave); gsWaveTold[wave] = told_; gsWaveCame[wave] = came_; }
     GroupMemoryBarrierWithGroupSync();
     float2 all_ = 0.0;
-    [loop] for (i = 0u; i < 64u; i++) all_ += float2(gsTold[i].x * min(gsTold[i].y, 1.0), min(gsTold[i].y, 1.0));
+    [loop] for (i = 0u; i < gsWaves[0]; i++) all_ += gsWaveTold[i].xy;
     float usual = all_.x / max(all_.y, 1e-3);
+    float baseWorth = sqrt(max((ownTold.x * ownTold.y + usual) / (ownTold.y + 1.0), 0.0004 * usual));
+    float worth_ = WaveActiveSum(faces * baseWorth);
+    if (WaveIsFirstLane()) { InterlockedAdd(gsWaves[1], 1u, wave); gsWaveWorth[wave] = worth_; }
     if (lane == 0u)
     {
         // Which four those are: one way a frame takes the place of one that has less than half as much.
-        float3 up = sideWay(first ? head.z & 7u : head.z >> 29);
+        float3 up = sideWay(side);
         float most_ = 0.0, least = 1e30;
         uint best = 64u, worst = 0u;
         [loop] for (i = 0u; i < 64u; i++)
@@ -345,13 +359,13 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     }
     GroupMemoryBarrierWithGroupSync();
     // Of ways that nothing is known of: what is usual here.
-    float mean_ = hintWorth(gsTold[lane], usual, 0.0004 * usual);
+    float mean_ = baseWorth + 1e-9;
     if (fine < FINER && fineOf(gsFines, lane) == fine)
     {
         mean_ = 0.0;
-        [unroll] for (i = 0u; i < 16u; i++) mean_ += fineWorth(fine, i, gsTold[lane].x, usual) / 16.0;
+        [unroll] for (i = 0u; i < 16u; i++) mean_ += fineWorth(fine, i, ownTold.x, usual) / 16.0;
     }
-    world.Store2(at, uint2(asuint(mean_), packTold(gsTold[lane])));
+    world.Store2(at, uint2(asuint(mean_), packTold(ownTold)));
     uint its = (gsFines >> (slot * 8u)) & 255u;
     if (its)
     {
@@ -365,17 +379,11 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     {
         // All that comes to a surface of its side, by what the ways before it are
         // worth: the bound on a ray there ("settle") goes by it.
-        float many = 0.0, worth_ = 0.0, faces_ = 0.0;
-        uint side = head.z >= HINT_NEW ? head.z & 7u : head.z >> 29, came = 0u, rose = 0u;
-        float3 up = sideWay(side);
-        [loop] for (uint j = 0; j < 64u; j++)
-        {
-            float f = hintFaces(hintWay(j, 0.5), up);
-            many += gsTold[j].y; came += gsCame[j]; faces_ += f;
-            if (goesUp(j)) rose += gsCame[j];
-            worth_ += f * sqrt(max((gsTold[j].x * gsTold[j].y + usual) / (gsTold[j].y + 1.0), 0.0004 * usual));
-        }
-        world.Store(OFF_HINT + hint * 16u + 8u, packKnows(many, worth_ / max(faces_, 1e-3), side));
+        told_ = 0.0; came_ = 0u; worth_ = 0.0;
+        [loop] for (uint j = 0u; j < gsWaves[0]; j++) { told_ += gsWaveTold[j]; came_ += gsWaveCame[j]; }
+        [loop] for (uint j = 0u; j < gsWaves[1]; j++) worth_ += gsWaveWorth[j];
+        uint came = came_.x, rose = came_.y;
+        world.Store(OFF_HINT + hint * 16u + 8u, packKnows(told_.z, worth_ / max(told_.w, 1e-3), side));
         uint cutAt = OFF_HINT_CUT + hint * CUT_BYTES;
         uint4 cut = world.Load4(cutAt), by_ = world.Load4(cutAt + 16u), kept = head.z >= HINT_NEW ? 0u : world.Load4(cutAt + 32u);
         float4 which = head.z >= HINT_NEW ? 0.0 : asfloat(world.Load4(cutAt + 48u));

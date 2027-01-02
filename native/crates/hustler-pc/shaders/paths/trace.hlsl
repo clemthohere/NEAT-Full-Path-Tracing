@@ -823,11 +823,13 @@ void bare(uint4 head, Hit h, float3 colour)
 }
 #endif
 float3 hairColour(float3 p); // path.hlsl
+static uint gHead; // its record's first word, for "glow" right after "albedo"
 float3 albedo(Hit h, float footprint, out uint what)
 {
     what = 0; gVarnish = false; gFinished = false; gOwn = 0.3;
     Thing its_ = thingOf(h.record);
     uint4 head = its_.head;
+    gHead = head.x;
     gCut = cutOut(its_) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
     uint family = head.x & 7u;
@@ -926,7 +928,7 @@ float3 glow(Hit h, float3 d)
 #ifdef LIGHT_ONES
     return 0.0; // left to "shadeHeavy"
 #else
-    uint number = recordWord(h.record, 0) >> 22;
+    uint number = gHead >> 22;
     int row = gKnown ? glowRow(number) : -1;
     gRoom = gKnown && roomy(number);
     [branch] if (gRoom) return lookIn(number, row, h.record, h.instance, h.position, h.normal, d, gOwn);

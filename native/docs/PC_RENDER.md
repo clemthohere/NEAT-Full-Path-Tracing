@@ -1396,6 +1396,9 @@ came from, and a cache of light by place.
   within the rounded foot of a can, and a bright line ran between it and its shade.
 - **Dots on dark water**: what a lamp lights on the far side of a bay is met by one ray in hundreds. It is no brighter than the brightest pixel beside it now (`waterMix`); windows and signs, whose
   streaks are made of nothing else, stay as they are.
+- **Less work in the ray programs**: `colour` reads `hitAt` once and `loadHit` skips `foundAt` on misses; `glow` reuses the record header saved by `albedo` (`gHead`); `cellsFind` compacts active
+  cells per wave; `hints` returns early on inactive hints and reduces across waves (`WaveActiveSum`); `weigh` skips highlights on tubes that lie entirely behind the surface; and `inOrder` builds its
+  prefix sum in one wave.
 - **Haze behind a mirror**: the engine lays its haze between the eye and the surface, so a skyline stood pale over water and dark in it. After the
   engine's last pass over its haze `airKnown` (`instead.hlsl`) looks at how much light that lets through, by a way's rise and length, and keeps the
   mean over the frames; `hazed` (`path.hlsl`) takes as much from what mirrors, varnish, glass and water show and adds the sky low over there,

@@ -1083,27 +1083,31 @@ float3 follow(float3 o, float3 d, float start, float spread, out float away, out
 void cellsFind(uint cell : SV_DispatchThreadID)
 {
     gTick = facts.Load(0);
-    if (cell >= CELLS || world.Load(OFF_KEY + cell * 4u) == 0u) return;
+    bool exists = cell < CELLS && world.Load(OFF_KEY + cell * 4u) != 0u;
     // Who sleeps wakes to another light: noon has two thousand times that of dusk. Of what a cell knew a seventh went with each turn it had, and twelve seconds on there was
     // more of noon in it than of the evening: walls stood white under a pink sky, and puddles mirrored a promenade in the sun. So all of it goes at once.
-    if (JUMPED) world.Store(OFF_LIT + cell * 32u + 12u, 0u);
-    if (gTick - world.Load(OFF_ASKED + cell * 4u) > 2u) return;
-    uint unused, at;
-    world.InterlockedAdd(OFF_CACHE + 4u, 1u, unused);
-    // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
-    // and what that leaves is time.)
-    float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(min(float(budget), max(asked_ / 6.0, float(budget) / 3.0)) / asked_, 1.0);
-    // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
-    uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
-    if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
-    // (And so does one that remembers all it can: its light did not change of late, or it would know less, "cellsSettle". What it finds is as much as before and takes
-    // twice as long; as soon as it is other than it was, or lamps around come and go, it has its turn as often as all.)
-    float sure = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u));
-    if (sure >= CELL_OLD && !(asfloat(facts.Load(992)) > 0.05)) often *= 0.5;
-    bool young = sure < CELL_SURE;
-    if (!young && frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) >= often) return;
-    world.InterlockedAdd(OFF_CACHE, 1u, at);
-    if (at < TODO_MAX) world.Store(OFF_TODO + at * 4u, cell);
+    if (exists && JUMPED) world.Store(OFF_LIT + cell * 32u + 12u, 0u);
+    bool used = exists && gTick - world.Load(OFF_ASKED + cell * 4u) <= 2u, lit = false;
+    if (used)
+    {
+        // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
+        // and what that leaves is time.)
+        float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(min(float(budget), max(asked_ / 6.0, float(budget) / 3.0)) / asked_, 1.0);
+        // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
+        uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
+        if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
+        // (And so does one that remembers all it can: its light did not change of late, or it would know less, "cellsSettle". What it finds is as much as before and takes
+        // twice as long; as soon as it is other than it was, or lamps around come and go, it has its turn as often as all.)
+        float sure = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u));
+        if (sure >= CELL_OLD && !(asfloat(facts.Load(992)) > 0.05)) often *= 0.5;
+        bool young = sure < CELL_SURE;
+        lit = young || frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) < often;
+    }
+    // A wave counts its own and takes room in the list for all of them at once.
+    uint many = WaveActiveCountBits(used), n = WaveActiveCountBits(lit), at = WavePrefixCountBits(lit), first = 0u, unused;
+    if (many && WaveIsFirstLane()) { world.InterlockedAdd(OFF_CACHE + 4u, many, unused); if (n) world.InterlockedAdd(OFF_CACHE, n, first); }
+    at += WaveReadLaneFirst(first);
+    if (lit && at < TODO_MAX) world.Store(OFF_TODO + at * 4u, cell);
 }
 // --------------------------------------------------------------------- lamps
 // What of a tube a surface mirrors, as the title has it: the place along it that is nearest to the mirrored ray ("spot", from the surface), a rough surface's bent to
@@ -1208,9 +1212,10 @@ float weigh(Lamp i, Pixel s, Mirrors v)
         if (!any(of > 0.0)) return 0.0;
         return of.x * INV_PI + 0.3 * max(of.y * min(shine(i, v.m, v.rm), 1000.0), v.two ? of.z * min(shine(i, v.c, v.rc), 1000.0) : 0.0);
     }
-    // (Of a tube the highlight does not go by how much its nearest place is faced: it can shine on what looks away from that.)
+    // (Of a tube the highlight does not go by how much its nearest place is faced: it can shine on what looks away from that. Not one that lies all behind the surface.)
     float leans, w = guessed(i, s.p, s.n, leans);
     if (w <= 0.0) return 0.0;
+    if (leans <= 0.0 && !v.two && !v.apart && dot(i.at - s.p, s.n) + abs(dot(i.axis, s.n)) * 0.5 * f16tof32(i.cone >> 16) <= 0.0) return 0.0;
     if (v.behind) w *= sendsThrough(i.i);
     if (v.ahead > 0.0) w *= straightOn(v.ahead, dot(normalize(lampNear(i, s.p) - s.p), s.back));
     return w * (leans * INV_PI + 0.3 * min(v.two ? max(shine(i, v.m, v.rm), shine(i, v.c, v.rc)) : shine(i, v.m, v.rm), 1000.0));

@@ -801,10 +801,9 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (many && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 32u, many, unused);
     tellWrong();
 }
-Hit loadHit(uint i, Start s, bool whole_)
+Hit loadHit(uint i, Start s, bool whole_, uint4 a)
 {
     Hit h = (Hit)0;
-    uint4 a = world.Load4(hitAt(i));
     bool glazed = a.x ? (a.x >> 31) != 0u : a.y != 0u;
     gGlaze = glazed ? unpackGlaze(a.y) : 1.0;
     h.t = asfloat(a.x & 0x7ffffff0u);
@@ -813,13 +812,16 @@ Hit loadHit(uint i, Start s, bool whole_)
     h.position = s.from + s.way * h.t;
     h.position.z += float(a.x & 15u) * 0.01; // ("fromFloor")
     if (!whole_) return h;
+    h.prim = a.w & 0xffffffu;
+    if (!a.x) return h;
     uint2 b = world.Load2(foundAt(i));
-    h.record = (a.z & 0xffffffu) * 116u; h.prim = a.w & 0xffffffu; h.instance = b.y & 0xffffffu;
+    h.record = (a.z & 0xffffffu) * 116u; h.instance = b.y & 0xffffffu;
     h.stretch = f16tof32((a.z >> 24) | ((a.w >> 24) << 8));
     h.shaped = (b.y >> 24) != 0u;
     h.bary = float2(b.x & 65535u, b.x >> 16) / 65535.0;
     return h;
 }
+Hit loadHit(uint i, Start s, bool whole_) { return loadHit(i, s, whole_, world.Load4(hitAt(i))); }
 uint listed(uint counter, bool mine)
 {
     uint n = WaveActiveCountBits(mine), at = 0u, before = WavePrefixCountBits(mine);
@@ -831,12 +833,13 @@ void colour(uint i, out bool leaf, out bool goes, out bool missed)
 {
     leaf = false; goes = false; missed = false;
     uint2 ray = world.Load2(rayAt(i));
+    uint4 a = world.Load4(hitAt(i));
 #ifdef HEAVY
     Start s = startOfRay(ray);
 #else
-    Start s = startOfRay(ray, world.Load(hitAt(i)) != 0u); // (the sky looks the same from anywhere: a good part of all rays by day)
+    Start s = startOfRay(ray, a.x != 0u); // (the sky looks the same from anywhere: a good part of all rays by day)
 #endif
-    Hit h = loadHit(i, s, true);
+    Hit h = loadHit(i, s, true, a);
     seedFor(ray, 0x5ade0000u);
     gInner = innerOf(ray);
     float3 light = 0.0, through = 1.0, behind = 0.0, face = -s.way;
@@ -2655,7 +2658,8 @@ void ask(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                     there -= begin;
                     float span = max(length(there), 1e-4);
                     if (!(dot(there, facing_) > 0.0) && other) continue;
-                    if ((outer.person || other || !intoSeen(p, there / span, around, span - max(gapOf(m, there / span), held))) && seesLamp(begin, there / span, facing_, max(span - max(gapOf(m, there / span), held), 0.01), 0.004, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
+                    float askSkip = outer.person ? 0.004 : (outer.found ? 0.0 : 0.003);
+                    if ((outer.person || other || !intoSeen(p, there / span, around, span - max(gapOf(m, there / span), held))) && seesLamp(begin, there / span, facing_, max(span - max(gapOf(m, there / span), held), 0.01), askSkip, !outer.person)) { most = much; lamp = m; spot = there; under = other; o = begin; break; }
                 }
             }
             shines = lamp != NO_LAMP;

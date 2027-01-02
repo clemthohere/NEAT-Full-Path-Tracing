@@ -16,7 +16,8 @@
 - **Metal beside a light tube** shines along the whole tube instead of showing one bright spot at its middle.
 - **Walls right beside a lamp or a light tube** get all of its light. They had little more than half of it.
 - **Dark water** has no lone bright dots from lit places far away.
-- Partly from [VIPT](https://github.com/noasden/VIPT) by noasden (GPL-3.0-or-later).
+- **Less work in the ray programs:** sky misses skip unused hit records, `cellsFind` and `hints` add up by wave instead of per thread or per bin, and `glow` reuses the record header read by `albedo`.
+- Partly from [VIPT](https://github.com/noasden/VIPT) 0.4.2 by noasden (GPL-3.0-or-later), including shader optimizations from VIPT #12 by tikD1337.
 
 ## 0.18.3
 
