@@ -243,17 +243,21 @@ struct Frame {
 }
 
 /// Flip waits considered for cap-clock pacing and the spare margin kept before
-/// the cap clock, in microseconds (Tequila `14cf6de`, GPL-3.0-or-later).
+/// the cap clock, in microseconds (Tequila `14cf6de` / `b7fffe3`, GPL-3.0-or-later).
 const CLOCKED: usize = 8;
+const CLOCKED_GRADUAL: usize = 5;
+const CLOCK_PART: i64 = 2;
 const SPARE_US: i64 = 2_000;
-/// Shortest title frame interval whose half is taken for a 2x FG lock (30 FPS)
-/// and the held-tick count before handing pacing to the driver (Tequila `c11b3cf`).
+/// Shortest title frame interval whose half is taken for an FG lock (30 FPS)
+/// and the held-tick count before handing pacing to the driver (Tequila `c11b3cf` / `842ed4ba`).
 const PERIODS: usize = 16;
 const SLOW_US: i64 = 30_000;
+const THIRTIETH: i64 = 33_333;
 const HALVES: u32 = 120;
 
-/// Detects when held ticks under DLSS 2x FG leave a 30 FPS title at half its
-/// frame rate for long (~10 s), adapted from Tequila `c11b3cf` (GPL-3.0-or-later).
+/// Detects when held ticks under DLSS FG leave a 30 FPS (or higher-capped)
+/// title at half its rate (~15 FPS) for long (~10 s), adapted from Tequila
+/// `c11b3cf` / `842ed4ba` (GPL-3.0-or-later).
 #[derive(Default)]
 struct Halved {
     periods: VecDeque<i64>,
@@ -288,10 +292,13 @@ impl Halved {
     }
 
     /// A tick was held `held` microseconds at frame interval `interval` us.
+    /// Intervals faster than 30 FPS (`1..SLOW_US`) still check against half of
+    /// 30 FPS (`THIRTIETH`) so capped 3x/4x runs locked to 15 FPS recover.
     /// Returns `true` once `HALVES` locked ticks accumulate, resetting the counter.
     fn record(&mut self, held: i64, interval: u32) -> bool {
         let interval = i64::from(interval);
-        let locked = interval >= SLOW_US && self.pace().is_some_and(|pace| pace * 10 >= interval * 19 && held * 3 >= pace);
+        let interval = if (1..SLOW_US).contains(&interval) { THIRTIETH } else { interval };
+        let locked = interval != 0 && self.pace().is_some_and(|pace| pace * 10 >= interval * 19 && held * 3 >= pace);
         self.half = if locked { self.half + 1 } else { self.half.saturating_sub(2) };
         let halved = self.half >= HALVES;
         if halved {
@@ -301,9 +308,10 @@ impl Halved {
     }
 }
 
-/// Cap-clock flip wait tracker (Tequila `14cf6de`, GPL-3.0-or-later): when a
-/// binding frame-rate limit holds presents, lets ticks begin later by the least
-/// recent flip wait minus [`SPARE_US`] so frames do not line up before the cap.
+/// Cap-clock flip wait tracker (Tequila `14cf6de` / `b7fffe3`, GPL-3.0-or-later):
+/// when a binding frame-rate limit holds presents, lets ticks begin later by
+/// the least recent flip wait minus [`SPARE_US`] so frames do not line up before
+/// the cap (gradually in 3x/4x DLSS).
 struct CapClock {
     waits: VecDeque<i64>,
     last_began: Option<i64>,
@@ -321,14 +329,19 @@ impl CapClock {
         self.waits.push_back(wait_us);
     }
 
-    fn target(&self, enabled: bool, interval_us: u32) -> Option<i64> {
+    fn target(&self, enabled: bool, interval_us: u32, gradual: bool, paced: bool) -> Option<i64> {
         let was = self.last_began.filter(|_| enabled && interval_us != 0)?;
-        let held = self.waits.iter().filter(|&&w| w > 0).count();
-        if self.waits.len() < CLOCKED || held <= CLOCKED / 2 {
+        let last = if gradual { CLOCKED_GRADUAL } else { CLOCKED };
+        let waits = || self.waits.iter().rev().take(last);
+        let held = waits().filter(|&&w| w > 0).count();
+        if self.waits.len() < last || held <= last / 2 {
             return None;
         }
-        let least = *self.waits.iter().min()?;
-        Some(was + i64::from(interval_us) + least - SPARE_US)
+        let over = waits().min()? - SPARE_US;
+        if gradual && !paced {
+            return None;
+        }
+        Some(was + i64::from(interval_us) + if gradual { over / CLOCK_PART } else { over })
     }
 }
 
@@ -408,7 +421,8 @@ impl State {
         // It is the next frame's, if it has one. (The render thread may not have begun the one before yet.)
         let number = self.number + 1 + u64::from(self.under.over.is_some());
         let (threads, card) = (self.threads.next(number), self.card.next(number));
-        let clocked = self.cap.target(by_clock(), super::pace::interval_us());
+        let gradual = super::reflex::streamline_generates() && super::skodar::wanted_count() > 1;
+        let clocked = self.cap.target(by_clock(), super::pace::interval_us(), gradual, self.halved.pace().is_some());
         self.under.forecasts = [threads.0, card.0];
         // (Before enough is known, as in the engine's first frames, a tick begins at once.)
         threads.1.max(card.1).max(clocked).map_or(0, |begins| (begins - now).clamp(0, MOST_US))
@@ -678,8 +692,8 @@ pub(super) fn wait() {
     let halved = {
         let mut s = state();
         s.tick(held, now);
-        let fg_2x = super::reflex::streamline_generates() && super::skodar::wanted_count() == 1;
-        fg_2x && crate::system::window::in_front() && super::frames::world_drawn() && s.halved.record(held, super::pace::interval_us())
+        let fg_held = super::reflex::streamline_generates() && super::reflex::held_like_2x(super::skodar::wanted_count());
+        fg_held && crate::system::window::in_front() && super::frames::world_drawn() && s.halved.record(held, super::pace::interval_us())
     };
     if halved {
         super::reflex::halved();
@@ -1150,12 +1164,15 @@ mod tests {
             h.periods.extend([period; PERIODS]);
             h
         };
-        // 2x in the report: 15 frames a second of 30, most ticks held some 45 ms, a few not at all.
-        let mut h = of(66_700);
-        let told = (1..=4 * HALVES).find(|i| h.record(if i % 16 == 0 { 0 } else { 45_000 }, 33_333));
-        assert!(told.is_some_and(|n| (HALVES..2 * HALVES).contains(&n)), "{told:?}");
-        assert_eq!(h.half, 0);
-        // At the title's rate, above half of it, with nothing held, and half of 60: never.
+        // 2x/3x/4x in the report: 15 frames a second of 30 (and even under a higher cap like 38/60 fps),
+        // most ticks held some 45 ms, a few not at all.
+        for interval in [33_333, 26_316, 16_667] {
+            let mut h = of(66_700);
+            let told = (1..=4 * HALVES).find(|i| h.record(if i % 16 == 0 { 0 } else { 45_000 }, interval));
+            assert!(told.is_some_and(|n| (HALVES..2 * HALVES).contains(&n)), "{interval}: {told:?}");
+            assert_eq!(h.half, 0);
+        }
+        // At the title's rate, above half of 30, with nothing held, and 30 fps under a 60 fps cap: never.
         for (interval, period, held) in [(33_333, 33_333, 11_000), (33_333, 50_000, 30_000), (33_333, 66_700, 0), (16_667, 33_333, 20_000)] {
             let mut h = of(period);
             assert!((0..20 * HALVES).all(|_| !h.record(held, interval)), "{interval} {period} {held}");
@@ -1169,19 +1186,22 @@ mod tests {
     fn cap_clock_holds_ticks_to_cap_with_spare_margin() {
         let mut cap = CapClock::new();
         cap.last_began = Some(100_000);
-        // Needs CLOCKED samples and more than half held.
+        // Needs CLOCKED samples and more than half held in non-gradual mode.
         for _ in 0..CLOCKED - 1 {
             cap.flipped(5_000);
         }
-        assert_eq!(cap.target(true, 26_316), None);
+        assert_eq!(cap.target(true, 26_316, false, true), None);
+        // Gradual mode (3x/4x DLSS) needs CLOCKED_GRADUAL samples and a known pace, stepping half at a time.
+        assert_eq!(cap.target(true, 26_316, true, false), None);
+        assert_eq!(cap.target(true, 26_316, true, true), Some(100_000 + 26_316 + (5_000 - SPARE_US) / CLOCK_PART));
         cap.flipped(4_000);
-        assert_eq!(cap.target(false, 26_316), None);
-        assert_eq!(cap.target(true, 0), None);
-        assert_eq!(cap.target(true, 26_316), Some(100_000 + 26_316 + 4_000 - SPARE_US));
+        assert_eq!(cap.target(false, 26_316, false, true), None);
+        assert_eq!(cap.target(true, 0, false, true), None);
+        assert_eq!(cap.target(true, 26_316, false, true), Some(100_000 + 26_316 + 4_000 - SPARE_US));
         // When half or more waits are zero (cap not binding), returns None.
         for _ in 0..CLOCKED / 2 {
             cap.flipped(0);
         }
-        assert_eq!(cap.target(true, 26_316), None);
+        assert_eq!(cap.target(true, 26_316, false, true), None);
     }
 }

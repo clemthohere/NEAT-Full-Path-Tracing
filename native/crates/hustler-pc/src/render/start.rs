@@ -80,8 +80,19 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
     // The sampler check can already load a cached compute pipeline.
     let off = driver::configure_cache(device, windows_cache);
     let compiled = compiled::card(device).and_then(|head| {
-        let mut all = Some(Compiled::open(folder, head)?);
+        let mut all = Some(Compiled::open(folder, head).or_else(|why| {
+            let read = Compiled::open_to_read(folder, head).map_err(|_| why.clone())?;
+            tracing::warn!(
+                why,
+                "PC renderer: another program is at the compiled pipelines: the {} there are used, and new ones are not kept in this run",
+                read.len()
+            );
+            Ok::<_, String>(read)
+        })?);
         let mut anew = || {
+            if !all.as_ref().is_some_and(Compiled::keeps) {
+                return Err("the compiled pipelines are read-only because another program holds them".to_owned());
+            }
             drop(all.take());
             all = Some(begun_anew(folder, head)?);
             Ok(())
@@ -92,8 +103,9 @@ pub(super) fn kept(device: &ID3D12Device, queue: &ID3D12CommandQueue, folder: Op
         all.ok_or_else(|| "they are open no more".to_owned())
     });
     let compiled = compiled.map_err(say).ok();
-    if compiled.is_some() {
-        tracing::info!(off, "PC renderer: compiled pipelines are kept in {}; the driver's own cache", folder.display());
+    if let Some(all) = &compiled {
+        let are = if all.keeps() { "kept" } else { "read" };
+        tracing::info!(off, "PC renderer: compiled pipelines are {are} in {}; the driver's own cache", folder.display());
     }
     match Drawn::open(folder) {
         Ok((drawn, before)) => (compiled, Some(drawn), before),
@@ -266,6 +278,8 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         thread("pc-ahead".into(), Box::new(ahead))?;
     }
     super::looks::start().map_err(|e| format!("PC renderer: a thread: {e}"))?;
+    // SAFETY: as above, and no code of the title runs yet.
+    unsafe { super::dlss::install_glass_rays(base) };
     // SAFETY: as above, and no code of the title runs yet.
     unsafe { hooks::install(base, r, lists, screen, made) }.map_err(|e| format!("PC renderer: {e}"))?;
     tracing::info!("PC renderer: it is in the engine's place");

@@ -28,6 +28,7 @@ pub mod mnk;
 mod mouselook;
 mod native_actions;
 pub mod pad;
+pub mod pad_camera;
 mod pads;
 mod playstation;
 #[cfg(test)]
@@ -35,6 +36,7 @@ mod program_tests;
 mod prompts;
 mod ps5_trigger;
 mod rumble;
+mod scopelook;
 mod script;
 mod sdl;
 pub mod strength;
@@ -133,12 +135,20 @@ pub struct Host {
     /// Pads, keys and mouse are kept from the game: a panel of ours has them. Nothing else may ever do that, no test either: whoever sits there can
     /// always take over. Asked once a frame and for every message.
     pub held_out: fn() -> bool,
+    /// Toggles first-person camera for the current session when a controller camera chord fires.
+    pub toggle_first_person: fn(),
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
 
 fn held_out() -> bool {
     HOST.get().is_some_and(|host| (host.held_out)())
+}
+
+fn toggle_first_person() {
+    if let Some(host) = HOST.get() {
+        (host.toggle_first_person)();
+    }
 }
 
 /// The number of the frame being made, and whether the world has been drawn.
@@ -167,6 +177,13 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
     vibration::sync(get);
     strength::sync(get);
     strength::bind(get);
+    if let Some(bind) = std::env::var("LARP_PAD_FIRST_PERSON")
+        .ok()
+        .or_else(|| controls.get("pad_first_person").cloned())
+        .and_then(|v| pad_camera::Bind::parse(&v))
+    {
+        pad_camera::set_binding(bind.choice());
+    }
     pads::start();
     impulse::start();
     rumble::start();
@@ -181,6 +198,7 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
         mapmark::install(base);
         if !truekeys() {
             mouselook::install_asked(base);
+            scopelook::install(base, size);
             vehicle::install(base);
             native_actions::install(base);
         }

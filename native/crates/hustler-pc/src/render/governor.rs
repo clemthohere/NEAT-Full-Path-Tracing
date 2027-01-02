@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use super::residency::{self, Local};
 
 const MIB: u64 = 1 << 20;
+const TIGHT_CARD: u64 = 10 << 30;
+/// Residual demotion below 64 MiB (e.g. after alt-tab) does not hold pressure on (Tequila `b00bc90`).
+const DEMOTED_HOLD: u64 = 64 * MIB;
+const DEMOTED_URGENT: u64 = 256 * MIB;
 const EVERY: Duration = Duration::from_millis(50);
 const RETRY: Duration = Duration::from_secs(30);
 const CALM: Duration = Duration::from_millis(750);
@@ -29,6 +33,7 @@ fn leaves(dedicated: u64) -> u64 {
 #[derive(Clone, Copy, Debug)]
 struct Look {
     local: Local,
+    dedicated: u64,
     /// How much the process can occupy once its demoted heaps are back.
     ceiling: u64,
     reserve: u64,
@@ -48,6 +53,7 @@ impl Look {
         let free = ceiling.saturating_sub(local.requested.max(used));
         Some(Self {
             local,
+            dedicated,
             ceiling,
             reserve: leaves(dedicated),
             free,
@@ -68,7 +74,11 @@ struct Rule {
 
 impl Rule {
     fn step(&mut self, now: Instant, look: Look) {
-        if look.free < look.reserve || look.local.demoted >= 8 * MIB {
+        // Roomy >= 10 GiB cards with ample free VRAM ignore residual demotion bytes (e.g. post-alt-tab)
+        // so caches do not thrash; tight < 10 GiB cards hold pressure only at >= 64 MiB demoted (Tequila `b00bc90`).
+        let tight_card = look.dedicated < TIGHT_CARD;
+        let demotion_counts = tight_card || look.free < look.reserve;
+        if look.free < look.reserve || (demotion_counts && look.local.demoted >= DEMOTED_HOLD) {
             self.tight = true;
             self.calm = None;
         } else if look.free < look.reserve + 256 * MIB {
@@ -80,7 +90,7 @@ impl Rule {
         }
         // Only the second stage also gives up idle buffer and ray heaps early.
         let least = if self.urgent { 750 } else { 400 };
-        self.urgent = look.local.demoted >= 32 * MIB || look.free < least * MIB;
+        self.urgent = (demotion_counts && look.local.demoted >= DEMOTED_URGENT) || look.free < least * MIB;
     }
 }
 
@@ -273,9 +283,22 @@ mod tests {
         assert_eq!(step(1000, 1216, 0), (true, false));
         assert_eq!(step(1749, 1216, 0), (true, false));
         assert_eq!(step(1750, 1216, 0), (false, false));
-        // Even after DXGI recovers, heaps left in system RAM still matter.
-        assert_eq!(step(1800, 2000, 8), (true, false));
-        assert_eq!(step(1850, 2000, 353), (true, true));
+        // Roomy >= 10 GiB card with ample free VRAM ignores residual post-alt-tab demotion bytes.
+        assert_eq!(step(1800, 2000, 8), (false, false));
+        assert_eq!(step(1850, 2000, 353), (false, false));
+        // Tight < 10 GiB card holds pressure at >= 64 MiB demoted, urgent at >= 256 MiB, and recovers below 64 MiB.
+        let mut tight_rule = Rule::default();
+        let mut tight_step = |ms, free, demoted| {
+            let s = local(5_000, demoted, 5_500 - demoted);
+            let look = Look::of(8_018 * MIB, [s.requested, (5_000 + free) * MIB], s).unwrap();
+            tight_rule.step(now + Duration::from_millis(ms), look);
+            (tight_rule.tight, tight_rule.urgent)
+        };
+        assert_eq!(tight_step(0, 1800u64, 63), (false, false));
+        assert_eq!(tight_step(50, 1800, 64), (true, false));
+        assert_eq!(tight_step(100, 1800, 256), (true, true));
+        assert_eq!(tight_step(150, 1800, 63), (true, false));
+        assert_eq!(tight_step(900, 1800, 63), (false, false));
     }
 
     #[test]

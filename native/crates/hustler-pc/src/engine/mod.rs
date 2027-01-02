@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicUsize;
 use larp_game::hooks::{Function, Hooks};
 
 mod addon_records;
+mod aim_selection;
 mod at_speed;
 mod batch_contexts;
 mod beside;
@@ -17,6 +18,7 @@ pub mod color_filter;
 mod crashguard;
 pub mod crowds;
 mod csm_tuning;
+mod drawn_steps;
 pub(crate) mod driver_threads;
 mod early;
 pub mod effects;
@@ -33,8 +35,10 @@ mod hand_over;
 pub mod hud_width;
 mod image;
 mod interior_bounds;
+pub(crate) mod job_room;
 pub(crate) mod job_trace;
 pub(crate) mod jobs;
+mod junctionguard;
 mod kind_lookup;
 pub(crate) mod lamp_shadows;
 pub(crate) mod mirror_trees;
@@ -58,17 +62,21 @@ pub(crate) mod ray_scene;
 mod record_room;
 mod record_sets;
 pub(crate) mod reflections;
+mod release_lists;
 mod save_wait;
 pub mod shapes;
 mod shared_pages;
 mod small;
 mod steady_reflections;
+mod street_lamps;
 mod tables;
-mod texture_distance;
+pub(crate) mod texture_distance;
 mod textures;
 pub mod threads;
 pub(crate) mod timecycle;
+mod title_cap_eh;
 mod title_code;
+mod title_perf_eh;
 pub(crate) mod title_pools;
 mod tree_change;
 mod tree_fade;
@@ -76,6 +84,7 @@ mod tree_keys;
 mod tree_quality;
 pub(crate) mod turns;
 mod uploads;
+mod vehcontacts;
 mod vehicle_lod_distances;
 mod vehicleguard;
 mod vehfree;
@@ -85,8 +94,10 @@ mod view_guard;
 mod visible;
 pub(crate) mod watchdog;
 mod water_order;
+mod water_step;
 pub(crate) mod weather;
 pub(crate) mod wet_ground;
+mod wheelguard;
 pub mod wide;
 pub mod wide_interface;
 
@@ -196,6 +207,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         reflections::install(base, hooks)?;
         turns::install();
         jobs::install(base)?;
+        job_room::install(base)?;
         job_trace::install(base)?;
         hand_over::install(base);
         order::install(base, hooks)?;
@@ -204,6 +216,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         ray_pool::install(base, crate::render::card_memory());
         far_objects::install(base);
         steady_reflections::install(base);
+        drawn_steps::install(base);
         phone::install(base)?;
         save_wait::install(base)?;
         model_waits::install(base)?;
@@ -223,6 +236,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         // (From the layer's own side of NEAT: mistakes of the engine's that crash it or show in the picture, and its test of what is hidden in wider
         // instructions. Each has a switch, and none stops the start: where the code is not as expected the engine's own stays, and the log says so.)
         record_room::install(base);
+        title_cap_eh::install(crate::title::BUILD, base);
         record_sets::install(base);
         batch_contexts::install(base);
         title_pools::install(base);
@@ -236,16 +250,23 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         beside::install(base);
         occlusion::install(base);
         water_order::install(base, bytes);
+        water_step::install(base);
         watchdog::install(base);
-        // (Engine crash and 30 s watchdog deadlock guards from Tequila v1.0.0, larp-more-better, Darner, LarpSandwich Native, and Suspect Native.)
+        // (Engine crash and 30 s watchdog deadlock guards from Tequila v1.0.0–v1.1.0, larp-more-better, Darner, LarpSandwich Native, EngineHook, and Suspect Native.)
         crashguard::install(crate::title::BUILD, base);
         vehicleguard::install(crate::title::BUILD, base);
+        junctionguard::install(crate::title::BUILD, base);
+        title_perf_eh::slow_frames(base);
         view_guard::install(crate::title::BUILD, base);
     }
     vehfree::install(crate::title::BUILD, base, bytes);
     vehlock::install();
+    // SAFETY: by contract.
+    unsafe { vehcontacts::install(crate::title::BUILD, base) };
     node_lock::install(crate::title::BUILD, base);
     node_wait::install(crate::title::BUILD, base);
+    // SAFETY: by contract.
+    unsafe { wheelguard::install(crate::title::BUILD, base) };
     event_pool::install(base);
     vehicle_lod_distances::install(base);
     interior_bounds::install(base);
@@ -255,6 +276,14 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     kind_lookup::install(base);
     addon_records::install(base);
     uploads::install(base);
+    // SAFETY: by contract.
+    unsafe {
+        aim_selection::install(base, bytes);
+        release_lists::install(base);
+    }
+    let clock = hooks.weather.map_or(0, |w| base + w.globals.clock);
+    // SAFETY: by contract.
+    unsafe { street_lamps::install(base, clock) };
     // SAFETY: still idle. tree_quality checks the original selector before gradient wraps it.
     unsafe {
         gradient::install(crate::title::BUILD, base)?;

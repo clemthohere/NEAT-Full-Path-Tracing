@@ -125,6 +125,11 @@ fn asked(value: Option<&str>) -> Option<usize> {
     }
 }
 
+/// How many records `LARP_RECORD_POOL` asks for, capped at [`RecordRoom::most`], for [`super::title_cap_eh`].
+pub(super) fn wanted_for_layout(value: Option<&str>) -> Option<u32> {
+    asked(value).map(|records| records.min(ROOM_HERE.most) as u32)
+}
+
 /// The pool's size in bytes for `records`, from its extent as the title laid it out (address, bytes) and the region
 /// it lies in (address, bytes): as much of the region's rest as that takes, and none where the extent is not what
 /// the title's code makes of it. Never under what the title gave it.

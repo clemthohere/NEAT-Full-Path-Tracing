@@ -265,12 +265,40 @@ fn cap_holds() -> bool {
     enabled && super::pace::capped()
 }
 
-/// How the ticks are held with `each` pictures to a frame on a card that makes
-/// `itself` of them natively. An RTX 40 (`itself == 1`) with 3x/4x enabled is
-/// held like 2x; RTX 50 (`itself > 1`) and proxy generators stay driver-paced.
-/// Adapted from Tequila `14cf6de` (GPL-3.0-or-later).
-const fn paced_as(each: u32, itself: u32, proxy: bool) -> u32 {
-    if itself == 1 && each > 1 && !proxy { 1 } else { each }
+/// The ticks are held as in 2x where an RTX 50 makes more pictures by itself too.
+/// `LARP_PC_REFLEX_MFG_HOLD=0` leaves RTX 50 3x/4x to the driver's sleep (Tequila `#504`).
+fn mfg_hold() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| super::card::says("LARP_PC_REFLEX_MFG_HOLD"))
+}
+
+/// `each` pictures to a frame are more than one and the card's own work.
+fn by_the_card(each: u32) -> bool {
+    let itself = super::skodar::by_itself();
+    own_mfg(each, itself, itself, false)
+}
+
+const fn own_mfg(each: u32, itself: u32, most: u32, proxy: bool) -> bool {
+    each > 1 && itself > 1 && each <= most && !proxy
+}
+
+/// How the ticks are held with `each` pictures to a frame. An RTX 40 (`ada`)
+/// with its gate opened is held in 3x and 4x like in its own 2x, and so is an
+/// RTX 50 in those it makes by itself (`own`: [`own_mfg`], unless
+/// `LARP_PC_REFLEX_MFG_HOLD=0`). Proxy generators stay driver-paced.
+/// Adapted from Tequila `14cf6de` / `b7fffe3` / `#504` (GPL-3.0-or-later).
+const fn paced_as(each: u32, ada: bool, proxy: bool, own: bool) -> u32 {
+    if own || ada && each > 1 && !proxy { 1 } else { each }
+}
+
+const fn like_2x(each: u32, ada: bool, proxy: bool, own: bool) -> bool {
+    paced_as(each, ada, proxy, own) == 1
+}
+
+/// Whether ticks with `each` pictures to a frame are held as in 2x, so that
+/// they too can be left at half the title's rate ([`halved`]).
+pub(super) fn held_like_2x(each: u32) -> bool {
+    like_2x(each, super::dlss::on_ada(), false, mfg_hold() && by_the_card(each))
 }
 
 /// Whether Streamline FG ticks stay with `slReflexSleep` rather than our hold.
@@ -278,18 +306,19 @@ fn driver_paces(each: u32, fix: bool, refused: bool, capped: bool, proxy: bool) 
     each != 1 || !fix || refused || capped || proxy
 }
 
-/// Called by [`super::tickpace`] when held ticks under DLSS 2x halve a 30 FPS
-/// title's frame rate for long (Tequila `c11b3cf`, GPL-3.0-or-later).
+/// Called by [`super::tickpace`] when held ticks under DLSS FG halve a 30 FPS
+/// (or capped) title's frame rate for long (Tequila `c11b3cf` / `2aff7a53`, GPL-3.0-or-later).
 pub(super) fn halved() {
     if !HALVED.swap(true, Relaxed) {
-        tracing::info!("Reflex: held ticks halved the frame rate with DLSS 2x; handing pacing to the driver");
+        tracing::info!("Reflex: held ticks halved the frame rate with DLSS frame generation; handing pacing to the driver");
         arm();
     }
 }
 
 /// Whether the wait before a tick is [`super::tickpace`]'s and not the driver's:
-/// while Reflex is asked for, including DLSS 2x (and RTX 40 3x/4x) unless opted
-/// out (`LARP_PC_REFLEX_FG_FIX=0`), refused behind Streamline, halved at 30 FPS,
+/// while Reflex is asked for, including DLSS 2x, RTX 40 3x/4x, and RTX 50 native
+/// 3x/4x (`LARP_PC_REFLEX_MFG_HOLD`, default on) unless opted out
+/// (`LARP_PC_REFLEX_FG_FIX=0`), refused behind Streamline, halved at 30 FPS,
 /// or held by a binding cap without cap-clock pacing.
 pub(super) fn title_paces() -> bool {
     if !asked_for() || !super::tickpace::by_title() {
@@ -299,7 +328,7 @@ pub(super) fn title_paces() -> bool {
         return true;
     }
     let each = super::skodar::wanted_count();
-    let alike = paced_as(each, super::skodar::by_itself(), false);
+    let alike = paced_as(each, super::dlss::on_ada(), false, mfg_hold() && by_the_card(each));
     let left = FG_REFUSED.load(Relaxed) || HALVED.load(Relaxed);
     !driver_paces(alike, fg_fix(), left, cap_holds(), false)
 }
@@ -738,21 +767,70 @@ mod tests {
 
     #[test]
     fn an_unlocked_rtx_40_is_held_in_3x_and_4x_like_in_its_own_2x() {
-        let own = |each, itself, proxy, fix, refused, capped| {
-            let alike = paced_as(each, itself, proxy);
+        let own = |each, ada, proxy, fix, refused, capped| {
+            let alike = paced_as(each, ada, proxy, false);
             !driver_paces(alike, fix, refused, capped, proxy)
         };
-        assert!((1..=3).all(|each| own(each, 1, false, true, false, false)));
+        assert!((1..=3).all(|each| own(each, true, false, true, false, false)));
         // Opt-out switch, driver refusal/halved fallback, binding cap, and proxy leave them to the driver.
         assert!((1..=3).all(|each| {
-            !own(each, 1, false, false, false, false)
-                && !own(each, 1, false, true, true, false)
-                && !own(each, 1, false, true, false, true)
-                && !own(each, 1, true, true, false, false)
+            !own(each, true, false, false, false, false)
+                && !own(each, true, false, true, true, false)
+                && !own(each, true, false, true, false, true)
+                && !own(each, true, true, true, false, false)
         }));
-        // An RTX 50 makes 3x and 4x natively (driver-paced); a card before RTX 40 makes none.
-        assert!((2..=3).all(|each| !own(each, 5, false, true, false, false) && !own(each, 0, false, true, false, false)));
-        assert_eq!([paced_as(0, 1, false), paced_as(2, 1, false), paced_as(2, 5, false), paced_as(2, 1, true)], [0, 1, 2, 2]);
+        // Non-Ada without native MFG stays driver-paced in 3x/4x.
+        assert!((2..=3).all(|each| !own(each, false, false, true, false, false)));
+        assert_eq!([paced_as(0, true, false, false), paced_as(2, true, false, false), paced_as(2, false, false, false), paced_as(2, true, true, false)], [0, 1, 2, 2]);
+    }
+
+    #[test]
+    fn an_rtx_50_is_held_in_its_own_3x_and_4x_too() {
+        let own = |each, itself, proxy, mfg, fix, refused, capped| {
+            let alike = paced_as(each, false, proxy, mfg && own_mfg(each, itself, itself, proxy));
+            !driver_paces(alike, fix, refused, capped, proxy)
+        };
+        for each in 1..=5 {
+            assert!(own(each, 5, false, true, true, false, false), "{each}");
+            // LARP_PC_REFLEX_MFG_HOLD=0 takes back 3x and more only.
+            assert_eq!(own(each, 5, false, false, true, false, false), each == 1);
+            // Other gates still leave them to the driver.
+            assert!(!own(each, 5, false, true, false, false, false));
+            assert!(!own(each, 5, false, true, true, true, false));
+            assert!(!own(each, 5, false, true, true, false, true));
+            assert!(!own(each, 5, true, true, true, false, false));
+        }
+        // Past what the card is offered is not own_mfg.
+        assert!(own_mfg(3, 3, 3, false) && !own_mfg(4, 3, 3, false));
+        assert!(!own_mfg(0, 5, 5, false) && !own_mfg(1, 5, 5, false));
+        assert!((1..=5).all(|each| !own_mfg(each, 1, 5, false) && !own_mfg(each, 0, 5, false)));
+    }
+
+    #[test]
+    fn what_is_held_like_2x_goes_to_the_driver_too_once_it_is_halved() {
+        let ours = |each, ada, proxy, own, left| {
+            let alike = paced_as(each, ada, proxy, own);
+            !driver_paces(alike, true, left, false, proxy)
+        };
+        for ada in [false, true] {
+            for proxy in [false, true] {
+                for own in [false, true] {
+                    if own && proxy {
+                        continue;
+                    }
+                    for each in 0..=3 {
+                        let own = own && each > 1;
+                        let looks = like_2x(each, ada, proxy, own);
+                        assert!(looks || each == 0 || !ours(each, ada, proxy, own, false), "{each} {ada} {proxy} {own}");
+                        assert!(!looks || !ours(each, ada, proxy, own, true), "{each} {ada} {proxy} {own}");
+                    }
+                }
+            }
+        }
+        assert_eq!([1, 2, 3].map(|each| like_2x(each, true, false, false)), [true; 3]);
+        assert_eq!([1, 2, 3].map(|each| like_2x(each, false, false, each > 1)), [true; 3]);
+        assert_eq!([1, 2, 3].map(|each| like_2x(each, false, false, false)), [true, false, false]);
+        assert!(!like_2x(0, true, false, false));
     }
 
     #[test]
