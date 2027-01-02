@@ -1500,7 +1500,8 @@ pub(crate) fn resizing() {
     }
     // 4. Only after Streamline is off, its input fence has completed, and its
     // tags are cleared is it safe to drop the old copy textures.
-    *COPIES.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let _ = COPIES.lock().unwrap_or_else(PoisonError::into_inner).drain();
+    LEFT.lock().unwrap_or_else(PoisonError::into_inner).clear();
     KEPT.lock().unwrap_or_else(PoisonError::into_inner).clear();
 }
 
@@ -1523,25 +1524,60 @@ pub(crate) fn generating() -> u32 {
 // textures are written again by the next frame, so what is tagged is a copy
 // of each, made at the present on the screen's list ([`record_copies_begin`]
 // / [`record_copies_end`]), and the colour without the interface is drawn
-// into a copy of the back buffer by the screen. Copies are taken in turn
-// ([`COPY_SETS`]): a set is written again only that many presents after it
-// was last given, so Streamline's read of it is not raced across queues.
-// And a set given to Streamline is kept for [`KEPT_PRESENT_COUNT`] presents
-// ([`keep`]), on top of the screen's own flight retention of the title's
-// textures ([`super::screen`]'s `Air`, eight lists in the air), so its work
-// never reads a copy that has been freed. The ring is as deep as that
-// keeping ([`COPY_SETS`] is [`KEPT_PRESENT_COUNT`]), so a set is not written
-// again until its keeping has run out — nothing but the depth gates its
-// reuse. Each set is depth and motion vectors at the render size plus the
-// HUD-less colour at the back buffer's size, so the depth is paid for in
-// VRAM, per set.
+// into a copy of the back buffer by the screen. Copies rotate across a
+// 4-slot ring ([`COPIES_RING`], adapted from Rum via Tequila `c925f15`,
+// GPL-3.0-or-later) matching [`KEPT_PRESENT_COUNT`] = 4: slots fill lazily
+// on cold start, in-flight frames never overwrite depth or motion vectors
+// while frame generation reads an earlier frame's tagged resources, and a
+// shape/format/mip-count change retires populated slots into [`LEFT`]
+// without holding both locks at once.
 
-/// Copies taken in turn, one a present ([`next_set`]): as many as a set is
-/// kept for ([`KEPT_PRESENT_COUNT`]), so none is written again inside that
-/// keeping.
-const COPY_SETS: usize = KEPT_PRESENT_COUNT;
+/// Rotating `(depth, vectors, hudless)` copy slots, matching Streamline's `KEPT = 4`.
+const COPIES_RING: usize = 4;
 /// Presents a copy set is kept for after it was given to Streamline ([`keep`]).
-const KEPT_PRESENT_COUNT: usize = 8;
+const KEPT_PRESENT_COUNT: usize = COPIES_RING;
+/// Retired copy sets stay alive at least this long so queued GPU work finishes.
+const LEFT_GRACE: Duration = Duration::from_secs(2);
+
+struct Ring<const N: usize, T> {
+    slots: [Option<T>; N],
+    next: usize,
+}
+
+impl<const N: usize, T: Clone> Ring<N, T> {
+    const fn new() -> Self {
+        Self { slots: [const { None }; N], next: 0 }
+    }
+
+    fn take_slot<K: PartialEq>(&mut self, of: &K, key: impl Fn(&T) -> &K) -> (usize, Option<T>, Vec<T>) {
+        let idx = self.next % N;
+        self.next = self.next.wrapping_add(1);
+        let prev = self.slots[idx].take();
+        if let Some(item) = prev.as_ref().filter(|item| key(item) == of) {
+            return (idx, Some(item.clone()), Vec::new());
+        }
+        // Only retire already-filled slots when the shape/format changes, never during cold fill.
+        let mut retired = Vec::new();
+        if prev.as_ref().is_some_and(|item| key(item) != of)
+            || self.slots.iter().any(|s| s.as_ref().is_some_and(|item| key(item) != of))
+        {
+            retired.extend(prev);
+            for s in &mut self.slots {
+                retired.extend(s.take());
+            }
+        }
+        (idx, None, retired)
+    }
+
+    fn drain(&mut self) -> Vec<T> {
+        self.next = 0;
+        self.slots.iter_mut().filter_map(Option::take).collect()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.slots.iter().all(Option::is_none)
+    }
+}
 
 /// One present's copies: depth and motion vectors as the sources are, and
 /// the HUD-less colour at the back buffer's size and format, with its
@@ -1556,15 +1592,17 @@ pub(crate) struct CopySet {
     pub(crate) hudless_view: D3D12_CPU_DESCRIPTOR_HANDLE,
 }
 
-/// The copy sets made for one (depth, motion vectors, HUD-less) shape, and
-/// the next to write.
-struct Copies {
-    sets: Vec<CopySet>,
-    next: usize,
-    key: ((u64, u32, i32), (u64, u32, i32), ([u32; 2], i32)),
+type CopyKey = ((u64, u32, u16, i32), (u64, u32, u16, i32), ([u32; 2], i32));
+
+#[derive(Clone)]
+struct CopySlot {
+    key: CopyKey,
+    set: CopySet,
 }
 
-static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
+static COPIES: Mutex<Ring<COPIES_RING, CopySlot>> = Mutex::new(Ring::new());
+/// Copies retired by a shape/format/mip change, which in-flight lists may still use.
+static LEFT: Mutex<Vec<(Instant, CopySet)>> = Mutex::new(Vec::new());
 
 /// The copy sets given to Streamline by the last [`KEPT_PRESENT_COUNT`]
 /// presents, newest last (none where a present gave none).
@@ -1578,8 +1616,13 @@ pub(crate) fn keep(set: Option<&CopySet>) {
     while kept.len() > KEPT_PRESENT_COUNT {
         kept.pop_front();
     }
-    if kept.iter().all(Option::is_none) {
-        drop(kept);
+    let all_none = kept.iter().all(Option::is_none);
+    drop(kept);
+    {
+        let mut left = LEFT.lock().unwrap_or_else(PoisonError::into_inner);
+        left.retain(|(at, _)| at.elapsed() < LEFT_GRACE);
+    }
+    if all_none {
         free_unwanted();
     }
 }
@@ -1587,11 +1630,15 @@ pub(crate) fn keep(set: Option<&CopySet>) {
 /// Nothing Streamline was given is on its way any more. If the player switched frame generation off, what it took goes: the copies, and DLSS-G's own
 /// pictures, which it keeps while it is off ([`present`] asks for that: in a menu it is only off for a while).
 fn free_unwanted() {
-    let mut copies = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
-    if copies.is_none() || wanted_count() > 0 {
-        return;
-    }
-    *copies = None;
+    let drained = {
+        let mut copies = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
+        if copies.is_empty() || wanted_count() > 0 {
+            return;
+        }
+        copies.drain()
+    };
+    drop(drained);
+    LEFT.lock().unwrap_or_else(PoisonError::into_inner).clear();
     if let Some(sl) = SL.get().filter(|_| ready() && *given() == OFF) {
         // SAFETY: a viewport of ours, on the presenting thread, which has no work of Streamline's left.
         let code = unsafe { (sl.free_resources)(abi::FEATURE_DLSS_G, &abi::ViewportHandle::new(VIEWPORT)) };
@@ -1617,9 +1664,10 @@ fn made_texture(device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC, state: D3D12_
 }
 
 /// The next copy set for a present of `size` in `format`, from the depth
-/// and motion-vector textures `depth` and `vectors`: made again when any
-/// of their shapes changes (the ones before stay held where they were
-/// given, [`keep`]). `None`: a copy could not be made.
+/// and motion-vector textures `depth` and `vectors`: made lazily per slot in
+/// the 4-slot ring and replaced when any of their shapes, formats or mip
+/// counts changes (retired slots stay held in [`LEFT`] and [`KEPT`]). `None`:
+/// a copy could not be made.
 pub(crate) fn next_set(
     device: &ID3D12Device,
     depth: &ID3D12Resource,
@@ -1629,49 +1677,56 @@ pub(crate) fn next_set(
 ) -> Option<CopySet> {
     // SAFETY: the descriptions of live textures.
     let (depth_desc, vectors_desc) = unsafe { (depth.GetDesc(), vectors.GetDesc()) };
-    let key_of = |d: &D3D12_RESOURCE_DESC| (d.Width, d.Height, d.Format.0);
+    let key_of = |d: &D3D12_RESOURCE_DESC| (d.Width, d.Height, d.MipLevels, d.Format.0);
     let key = (key_of(&depth_desc), key_of(&vectors_desc), (size, format.0));
-    let mut slot = COPIES.lock().unwrap_or_else(PoisonError::into_inner);
-    if slot.as_ref().is_none_or(|c| c.key != key) {
-        // As the sources are, less what only their own use needs: a copy is
-        // written by copies and read by Streamline.
-        let like = |mut desc: D3D12_RESOURCE_DESC| {
-            desc.Alignment = 0;
-            desc.Flags &= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-            desc
-        };
-        let hudless_desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(size[0]),
-            Height: size[1],
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: format,
-            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-            ..Default::default()
-        };
-        let mut sets = Vec::with_capacity(COPY_SETS);
-        for _ in 0..COPY_SETS {
-            let depth_copy = made_texture(device, &like(depth_desc), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
-            let vectors_copy = made_texture(device, &like(vectors_desc), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
-            let hudless = made_texture(device, &hudless_desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
-            // SAFETY: plain creation of one view, in a heap of one.
-            let (heap, hudless_view) = unsafe {
-                let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: 1, ..Default::default() };
-                let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&heap_desc).map_err(err("a view of Skodar's HUD-less colour")).ok()?;
-                let view = heap.GetCPUDescriptorHandleForHeapStart();
-                device.CreateRenderTargetView(&hudless, None, view);
-                (heap, view)
-            };
-            sets.push(CopySet { depth: depth_copy, vectors: vectors_copy, hudless, hudless_heap: heap, hudless_view });
-        }
-        *slot = Some(Copies { sets, next: 0, key });
+    let (idx, existing, retired) = COPIES.lock().unwrap_or_else(PoisonError::into_inner).take_slot(&key, |s| &s.key);
+    if !retired.is_empty() {
+        let now = Instant::now();
+        LEFT.lock().unwrap_or_else(PoisonError::into_inner).extend(retired.into_iter().map(|old| (now, old.set)));
     }
-    let copies = slot.as_mut()?;
-    let at = copies.next % copies.sets.len();
-    copies.next = at + 1;
-    Some(copies.sets[at].clone())
+    if let Some(slot) = existing {
+        let set = slot.set.clone();
+        COPIES.lock().unwrap_or_else(PoisonError::into_inner).slots[idx] = Some(slot);
+        return Some(set);
+    }
+    // As the sources are, less what only their own use needs: a copy is
+    // written by copies and read by Streamline.
+    let like = |mut desc: D3D12_RESOURCE_DESC| {
+        desc.Alignment = 0;
+        desc.Flags &= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
+        desc
+    };
+    let hudless_desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: u64::from(size[0]),
+        Height: size[1],
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        ..Default::default()
+    };
+    let depth_copy = made_texture(device, &like(depth_desc), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
+    let vectors_copy = made_texture(device, &like(vectors_desc), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
+    let hudless = made_texture(device, &hudless_desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
+    // SAFETY: plain creation of one view, in a heap of one.
+    let (heap, hudless_view) = unsafe {
+        let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC { Type: D3D12_DESCRIPTOR_HEAP_TYPE_RTV, NumDescriptors: 1, ..Default::default() };
+        let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&heap_desc).map_err(err("a view of Skodar's HUD-less colour")).ok()?;
+        let view = heap.GetCPUDescriptorHandleForHeapStart();
+        device.CreateRenderTargetView(&hudless, None, view);
+        (heap, view)
+    };
+    if idx == 0 {
+        tracing::info!("Skodar: copies of a frame's depth, movement and HUD-less colour ({COPIES_RING}-slot ring): {key:?}");
+    }
+    let set = CopySet { depth: depth_copy, vectors: vectors_copy, hudless, hudless_heap: heap, hudless_view };
+    let replaced = COPIES.lock().unwrap_or_else(PoisonError::into_inner).slots[idx].replace(CopySlot { key, set: set.clone() });
+    if let Some(old) = replaced {
+        LEFT.lock().unwrap_or_else(PoisonError::into_inner).push((Instant::now(), old.set));
+    }
+    Some(set)
 }
 
 /// One texture's change of layout, for [`turn`].
@@ -1987,5 +2042,33 @@ mod tests {
         let normal_cam = Camera::of(&next, Some(&after), true);
         assert_ne!(normal_cam.clip_to_prev_clip, IDENTITY);
         let _ = before;
+    }
+
+    #[test]
+    fn ring_fills_four_slots_before_reusing_and_retires_on_shape_change() {
+        let mut ring: Ring<4, (u32, u32)> = Ring::new();
+        let shape_a = 10u32;
+        let shape_b = 20u32;
+        // Cold fill allocates 4 distinct slots without retiring earlier matching entries.
+        for id in 0..4u32 {
+            let (idx, existing, retired) = ring.take_slot(&shape_a, |item| &item.0);
+            assert_eq!((idx, existing, retired.is_empty()), (id as usize, None, true));
+            ring.slots[idx] = Some((shape_a, id));
+        }
+        // Next rotation reuses slot 0, then 1, with no retirements.
+        for expected in [0u32, 1] {
+            let (idx, existing, retired) = ring.take_slot(&shape_a, |item| &item.0);
+            assert_eq!((idx, existing, retired.is_empty()), (expected as usize, Some((shape_a, expected)), true));
+            ring.slots[idx] = Some((shape_a, expected));
+        }
+        // Shape change retires all 4 populated slots at once.
+        let (idx, existing, retired) = ring.take_slot(&shape_b, |item| &item.0);
+        assert_eq!((idx, existing, retired.len()), (2, None, 4));
+        ring.slots[idx] = Some((shape_b, 99));
+        // Drain returns remaining entries and resets the cursor.
+        let drained = ring.drain();
+        assert_eq!(drained, vec![(shape_b, 99)]);
+        assert_eq!(ring.next, 0);
+        assert!(ring.is_empty());
     }
 }

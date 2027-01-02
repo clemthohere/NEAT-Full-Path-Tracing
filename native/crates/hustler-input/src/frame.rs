@@ -137,6 +137,9 @@ struct Reader {
     every_press: bool,
     /// The keyboard in the frame before.
     held: Keys,
+    /// Optional controller first-person camera chord (`Triangle/Y + D-Pad Down`, etc.).
+    camera: Option<(crate::pad_camera::Bind, crate::pad_camera::Camera)>,
+    in_play: bool,
 }
 
 /// What all pads together read, and which kind of them the player is using.
@@ -164,6 +167,17 @@ impl Reader {
             out: false,
             every_press: false,
             held: Keys::default(),
+            camera: None,
+            in_play: false,
+        }
+    }
+
+    fn camera(&mut self, bind: crate::pad_camera::Bind, in_play: bool) {
+        self.in_play = in_play;
+        if bind == crate::pad_camera::Bind::Off {
+            self.camera = None;
+        } else if self.camera.as_ref().is_none_or(|(old, _)| *old != bind) {
+            self.camera = Some((bind, crate::pad_camera::Camera::default()));
         }
     }
 
@@ -183,6 +197,12 @@ impl Reader {
             self.motors.clear();
         }
         let active = any_pressed(&pads);
+        let mut hid = self.reports.first().copied();
+        let used = select_host_pads(mode, &mut pads, active, hid.map(|(_, pad)| pad));
+        if let Some((bind, camera)) = &mut self.camera {
+            let connections = [crate::pad_camera::PadConnection::XInput; PADS];
+            camera.poll(*bind, &connections, &mut pads, &mut hid, focused && self.in_play);
+        }
         // The script plays on the first pad, for runs nobody plays: without the focus too, and it is no player's hand.
         if let Some(script) = &self.script {
             pads[0] = Some(script.over(pads[0].unwrap_or_default()));
@@ -197,9 +217,7 @@ impl Reader {
         let moment = Instant::now();
         played.buttons.retain(|&(until, _)| until > moment);
         drop(played);
-        let hid = self.reports.first().map(|&(_, pad)| pad);
-        let used = select_host_pads(mode, &mut pads, active, hid);
-        Pads { all: joined_input(mode, &pads, hid), used }
+        Pads { all: joined_input(mode, &pads, hid.map(|(_, pad)| pad)), used }
     }
 
     /// The game's part of what the pads read, nothing while something of ours has the input (`out`).
@@ -224,14 +242,18 @@ pub(crate) fn next() -> Keys {
     FOCUSED.store(focused, Relaxed);
     THE_GAMES.store(focused && !out, Relaxed);
 
-    let mut reader = lock(&READER);
-    let reader = reader.get_or_insert_with(|| Reader::new(None));
+    let mut reader_guard = lock(&READER);
+    let reader = reader_guard.get_or_insert_with(|| Reader::new(None));
     if let Some(script) = &mut reader.script {
         script.advance(Instant::now(), made, world);
     }
+    let bind = crate::pad_camera::binding();
+    let playing = bind != crate::pad_camera::Bind::Off && focused && !out && world && crate::vehicle::in_world();
+    reader.camera(bind, playing);
     reader.pads = pads::read(&mut reader.xbox);
     let now = reader.began.elapsed().as_micros() as u64;
     let Pads { mut all, used } = reader.pads(playstation::mode(), focused, now, playstation::pads_into);
+    let toggle_fp = !out && reader.camera.as_mut().is_some_and(|(_, camera)| camera.take());
     rumble::route(&reader.motors);
     if !focused {
         // (The pad reads as let go then, which is no press of Create.)
@@ -284,6 +306,10 @@ pub(crate) fn next() -> Keys {
         note_input(LastInput::KeyboardMouse);
     }
     lock(&SHOWN).next(with_keys(pad, &typed));
+    drop(reader_guard);
+    if toggle_fp {
+        crate::toggle_first_person();
+    }
     keyboard
 }
 

@@ -969,6 +969,11 @@ impl Pipelines {
         of.into_iter().map(|(_, name)| name).collect()
     }
 
+    /// Whether the driver made a pipeline to keep, and did not only take back what was kept.
+    pub(super) fn has_new(&self) -> bool {
+        self.shared.compiled.as_ref().is_some_and(|compiled| compiled.new_ones() > 0)
+    }
+
     /// What is kept on disk, in words.
     pub(crate) fn kept(&self) -> String {
         self.shared.compiled.as_ref().map_or("nothing is kept on disk".into(), Compiled::line)
@@ -1065,6 +1070,9 @@ impl Shared {
 
     /// What a pipeline reads, and what it is made of.
     fn recipe(&self, of: &Pipeline, quad: bool) -> Result<(Arc<Plan>, Recipe), String> {
+        if let Some(why) = super::guard::leaves_out([of.compute, of.mesh, of.vertex, of.pixel].into_iter().flatten()) {
+            return Err(why.into());
+        }
         let programs = Programs::of(&self.pack, of, quad)?;
         let inputs = programs.first.stage == Stage::Vertex && of.graphics.as_ref().is_some_and(|g| !g.inputs.is_empty());
         let mut stages = vec![(programs.first.stage, &*programs.first.bindings)];

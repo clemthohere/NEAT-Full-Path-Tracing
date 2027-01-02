@@ -16,7 +16,7 @@ use super::super::files;
 use super::super::layouts::{Layout, Range};
 use super::super::resources::{self, What};
 use super::super::rings;
-use super::super::textures::{Rows, Shape, Tex};
+use super::super::textures::{GRAPHICS, Rows, Shape, Tex};
 use super::*;
 
 /// Memory the processor puts the bytes of its own copies into: pieces that go round.
@@ -558,7 +558,7 @@ impl Recorder {
             self.r.why_of(why.split(':').next().unwrap_or(&why), || format!("{why}: {:?} at {:#x}", t.title, p.rows.address));
             return false;
         }
-        self.r.textures.brought(t);
+        self.r.textures.brought(t, if self.compute_queue { COMPUTE } else { GRAPHICS });
         true
     }
 

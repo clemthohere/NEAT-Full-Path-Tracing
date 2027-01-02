@@ -96,6 +96,12 @@ const HANDS_ON: u32 = 20;
 const MANY: usize = 2000;
 /// When so many could not be written, there is no room on the disk, and the rest would be compiled for nothing.
 const LOST: u64 = 64;
+/// When the driver has refused so many for want of memory, and made none, it makes none of the others either. (Where all is well it refuses ten at the
+/// most, for whatever reason.)
+const REFUSED: u32 = 128;
+/// With this the process that compiles ends itself then: the driver's own answer (`E_OUTOFMEMORY`). It is not taken for a crash, for the next process
+/// would hear the same.
+const REFUSES: u32 = 0x8007_000e;
 
 // ---- Whether there is anything to do -----------------------------------------------------------------------------------------------------
 
@@ -660,6 +666,9 @@ fn by_another(mut other: Command, ours: bool, look: &mut dyn FnMut(Far) -> bool)
     }
     match (sheet.whole.load(Acquire) != 0, ended.success() || stopped.is_some()) {
         (whole, true) => Ok(Came { far, whole, halves: sheet.halves.load(Acquire) != 0, later: ours == LATER, names }),
+        (_, false) if ended.code() == Some(REFUSES as i32) => {
+            Err("the driver refuses every new pipeline for want of memory, and Windows has enough of it: a clean installation of the driver and an empty shader cache have helped".into())
+        }
         (_, false) => Err(format!("the process that compiles ended with {ended}")),
     }
 }
@@ -996,8 +1005,19 @@ fn all(
         )
     };
     let (mut last, mut at, full) = (Instant::now(), 0, Cell::new(false));
+    let own = only_compiles().is_some();
+    let refused = AtomicU32::new(0);
     let mut looks = |made: usize| {
         at = made;
+        if own && refuses(refused.load(Relaxed), pipelines.has_new(), || Memory::now().is_some_and(|now| now.is_there())) {
+            tracing::warn!(
+                "PC renderer: compiling before play: the driver has refused {} pipelines for want of memory and made none, and Windows has enough of it: this process ends. \
+                 A clean installation of the driver and an empty shader cache have helped: {}",
+                refused.load(Relaxed),
+                said(made)
+            );
+            gone(REFUSES);
+        }
         // (Somebody has to be there to start the next one, which would come no further than this one if nothing is made yet.)
         if hand.is_some() && made > 0 && !full.get() {
             full.set(Memory::now().is_some_and(|now| now.is_filling()));
@@ -1041,6 +1061,7 @@ fn all(
             (pack::with_hdr(i >= base, || pipelines.keep_told(of, *quad, &mut |name, of| begins(suspect, &mut place, name, of))).map(drop), work)
         };
         if let Err(why) = came {
+            refused.fetch_add(for_memory(&why).into(), Relaxed);
             lock(&failed).push(why);
         }
         took.fetch_add(began.elapsed().as_millis() as u32, Relaxed);
@@ -1077,6 +1098,18 @@ fn all(
     let anew = pipelines.recompiled_rest().saturating_sub(recompiled_before);
     let halves = halves || fresh.into_inner() > 0 || left > 0 || anew > 0;
     Ok(Ended { said: said(at), whole, halves, full })
+}
+
+/// Whether the driver found no memory for this one.
+fn for_memory(why: &str) -> bool {
+    why.contains("(0x8007000E)")
+}
+
+/// Whether the driver refuses whatever it is given: `refused` for want of memory, not one made anew (`new`), and `there` is memory. Seen with NVIDIA's
+/// 621.47 on two PCs; on one a clean installation of the driver and an empty shader cache ended it. Each that is refused leaves some 10 MiB behind for
+/// good, so the process would fill the PC and end for that ([`filling`]), and one more after it, thirty times.
+fn refuses(refused: u32, new: bool, there: impl FnOnce() -> bool) -> bool {
+    refused >= REFUSED && !new && there()
 }
 
 /// Whether one of ours that takes the driver `work` ms to compile was there already, when it came after `ms`.

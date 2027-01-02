@@ -58,11 +58,18 @@ impl Default for FrameBudget {
 struct WaitBudget {
     limit: Option<Duration>,
     state: Mutex<FrameBudget>,
+    /// Draws the engine may make only once do not go by it ([`super::no_drop_once`]).
+    keeps_once: bool,
 }
 
 impl WaitBudget {
     fn new(limit: Option<Duration>) -> Self {
-        Self { limit, state: Mutex::new(FrameBudget::default()) }
+        Self { limit, state: Mutex::new(FrameBudget::default()), keeps_once: limit.is_some() && super::no_drop_once::on() }
+    }
+
+    /// Whether a draw with this pipeline may be left out when the budget is spent.
+    fn is_for(&self, of: &Pipeline) -> bool {
+        !self.keeps_once || super::no_drop_once::comes_again(of)
     }
 
     fn limit(&self) -> Option<Duration> {
@@ -171,6 +178,8 @@ pub(crate) struct Counts {
     pub(crate) late: AtomicU64,
     /// In-world graphics draws deferred because the frame's pipeline wait budget expired.
     pub(crate) deferred: AtomicU64,
+    /// Draws that waited for longer than that budget because they may be made only once.
+    kept: AtomicU64,
     pub(crate) without: AtomicU64,
     /// Draws without their quad mask, because the pipeline for that was not there yet.
     whole: AtomicU64,
@@ -347,7 +356,8 @@ impl Programs {
             self.counts.beside.fetch_add(beside.ask(made, &self.pipelines), Relaxed);
         }
         let protected = p.window_protected();
-        let budgeted = should_budget_wait(made.is_compute() || protected, world_drawn, self.wait_budget.limit().is_some());
+        let in_world = should_budget_wait(made.is_compute() || protected, world_drawn, self.wait_budget.limit().is_some());
+        let budgeted = in_world && self.wait_budget.is_for(&p.of);
         if !budgeted && !self.wait.is_zero() && self.goes_on && goes_on() {
             return Some(made);
         }
@@ -364,6 +374,9 @@ impl Programs {
         };
         self.counts.waited_us.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
         slow::spent(On::Programs, began.elapsed());
+        if in_world && !budgeted {
+            self.kept_waiting(p, frame, began.elapsed(), there);
+        }
         if !there {
             if let Some(why) = made.failed() {
                 self.say(why);
@@ -382,6 +395,25 @@ impl Programs {
             self.counts.late.fetch_add(1, Relaxed);
         }
         there.then_some(made)
+    }
+
+    /// A draw that may be made only once waited for so long, which one that comes again would not have.
+    #[cold]
+    fn kept_waiting(&self, p: &Program, frame: u64, waited: Duration, there: bool) {
+        if self.wait_budget.limit().is_none_or(|limit| waited <= limit) {
+            return;
+        }
+        let n = self.counts.kept.fetch_add(1, Relaxed);
+        if n < 16 {
+            tracing::info!(
+                frame,
+                kept = n + 1,
+                waited_ms = waited.as_millis() as u64,
+                there,
+                programs = %p.names(),
+                "PC renderer: a draw that may be made only once waited for its pipeline"
+            );
+        }
     }
 
     /// Sets what [`Self::ready`] returned. `false`: there is no state of it, and the list cannot go on without.
@@ -443,7 +475,7 @@ impl Programs {
             "pipelines: {} objects of the engine's ({} not understood), {} made in {:.0} ms of threads (longest {:.0} ms), {} of them from disk in {:.0} ms, {} gone again ({} \
              may stay), {} waiting, {} failed; \
              {} by helpers while the picture stood still (up to {} at a time, and {} times without memory for another, with {} MiB free the last time); \
-             {} draws left out until theirs is there ({} deferred by wait budget), {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
+             {} draws left out until theirs is there ({} deferred by wait budget), {} for good, {} whole meanwhile; waited {} ms; {} waited past the budget (may be drawn only once), lists went on {} times and their players waited {} ms, \
              and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}; {}",
             n(&c.objects),
             n(&c.unknown),
@@ -465,6 +497,7 @@ impl Programs {
             n(&c.without),
             n(&c.whole),
             n(&c.waited_us) / 1000,
+            n(&c.kept),
             n(&c.behind),
             n(&c.behind_us) / 1000,
             n(&c.beside),
@@ -545,7 +578,7 @@ mod tests {
     #[test]
     fn ready_at_defers_in_world_graphics_when_budget_is_spent() {
         use super::super::bindings::tests::{Data, VERTEX};
-        use super::super::created::plain as state;
+        use super::super::no_drop_once::tests::{MATERIAL, words as described};
         use super::super::pack::tests::pack;
         use super::super::pipelines::tests::compiled;
 
@@ -554,7 +587,7 @@ mod tests {
         let pack = pack("wait-budget-defer", &[(99, 1, 0, Data::of(VERTEX).written(), code)]);
         // Zero worker threads: pipeline stays uncompiled.
         let pipelines = Pipelines::new(&gpu.device, Arc::new(pack), 0).unwrap();
-        let of = Pipeline { compute: None, mesh: None, vertex: Some(99), pixel: None, graphics: Some(state()) };
+        let of = Pipeline { pixel: None, ..created::pipeline(&described([99, 0], MATERIAL, 20, true, true)).unwrap() };
         let words: Arc<[u8]> = vec![0u8; 4].into();
         let whole = pipelines.get(&of, false);
         assert_eq!(whole.failed(), None);
@@ -571,5 +604,13 @@ mod tests {
         assert_eq!(programs.counts.deferred.load(Relaxed), 2);
         assert_eq!(programs.counts.late.load(Relaxed), 2);
         let _ = whole;
+    }
+
+    #[test]
+    fn without_a_budget_nothing_is_told_apart() {
+        let budget = WaitBudget::new(None);
+        assert!(!budget.keeps_once && budget.is_for(&Pipeline::compute(1)));
+        let default = WaitBudget::new(Some(Duration::from_millis(DEFAULT_PIPELINE_WAIT_MS)));
+        assert_eq!(default.keeps_once, super::no_drop_once::on());
     }
 }

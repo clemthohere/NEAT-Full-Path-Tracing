@@ -4,7 +4,7 @@
 //! before anything is made: a card that is not enough is named together with all it lacks.
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -116,7 +116,31 @@ pub(super) struct Card {
 }
 
 static CARD: OnceLock<Card> = OnceLock::new();
+static NAME: OnceLock<String> = OnceLock::new();
+static BLACKWELL: OnceLock<bool> = OnceLock::new();
 static DRIVER: OnceLock<u64> = OnceLock::new();
+
+/// The adapter's name as reported by DXGI, once [`make`] has chosen a card.
+pub(super) fn name() -> Option<&'static str> {
+    NAME.get().map(String::as_str)
+}
+
+pub(super) fn is_blackwell_name(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    let mut words = name.split_ascii_whitespace();
+    words.clone().any(|word| word == "BLACKWELL")
+        || !words.clone().any(|word| matches!(word, "ADA" | "QUADRO"))
+            && words.any(|word| word == "RTX")
+            && words.next().is_some_and(|model| {
+                let digits = model.strip_suffix("TI").or_else(|| model.strip_suffix('D')).unwrap_or(model);
+                matches!(digits.as_bytes(), [b'5', b'0', b'1'..=b'9', b'0'..=b'9'])
+            })
+}
+
+/// Whether the renderer's card is one of NVIDIA's RTX 50 / Blackwell series.
+pub(super) fn is_blackwell() -> bool {
+    BLACKWELL.get().copied().unwrap_or(false)
+}
 
 /// The driver's number as NVIDIA writes it, without the point (62147 for 621.47); 0: not known.
 pub(super) fn nvidia_driver() -> u32 {
@@ -145,17 +169,25 @@ pub(super) fn memory_used() -> Option<[u64; 2]> {
 pub(super) const SHORT: u64 = 768 << 20;
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
 static WAS_SHORT: AtomicBool = AtomicBool::new(false);
+static HEADROOM: AtomicU64 = AtomicU64::new(u64::MAX);
 
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
     let now = Instant::now();
     let memory = memory_used();
     governor::frame(now, memory);
+    HEADROOM.store(memory.map_or(u64::MAX, |[used, room]| room.saturating_sub(used)), Relaxed);
     let short = memory.is_some_and(|[used, room]| used + SHORT > room);
     if short || governor::tight() {
         WAS_SHORT.store(true, Relaxed);
     }
     IS_SHORT.store(short, Relaxed);
+}
+
+/// Bytes remaining below the DXGI local VRAM budget from the last frame's [`look`], if known.
+pub(super) fn memory_headroom() -> Option<u64> {
+    let bytes = HEADROOM.load(Relaxed);
+    (bytes != u64::MAX).then_some(bytes)
 }
 
 /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.
@@ -392,6 +424,10 @@ pub(super) fn make() -> Result<(), String> {
         let _ = DRIVER.set(driver);
         let version: Vec<_> = (0..4).rev().map(|i| (driver >> (16 * i) & 0xffff).to_string()).collect();
         tracing::info!("PC renderer: the card: {name}, {} MiB, driver {}; {can:x?}", said.DedicatedVideoMemory >> 20, version.join("."));
+        if *BLACKWELL.get_or_init(|| said.VendorId == driver_profile::NVIDIA && is_blackwell_name(&name)) {
+            tracing::info!("PC renderer: RTX 50 detected; breaking-glass pass skipped: {} (LARP_BROKEN_GLASS)", super::guard::glass_stays_whole());
+        }
+        let _ = NAME.set(name);
         let _ = CARD.set(Card { device, graphics, memory: said.DedicatedVideoMemory as u64, vendor: said.VendorId, _samplers: samplers });
         // (NVIDIA Reflex, once the device it is given to is there: where the player wants it
         // and the driver has it, and quietly where it has not. With Skodar's Streamline in
@@ -405,6 +441,16 @@ pub(super) fn make() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blackwell_names_match_rtx_50_and_blackwell_only() {
+        for name in ["NVIDIA GeForce RTX 5090", "NVIDIA GeForce RTX 5070TI", "NVIDIA GeForce RTX 5060 Ti", "NVIDIA RTX PRO 6000 Blackwell"] {
+            assert!(is_blackwell_name(name), "{name}");
+        }
+        for name in ["NVIDIA GeForce RTX 4090", "NVIDIA GeForce RTX 3080", "NVIDIA RTX 5000 Ada Generation", "Quadro RTX 5000", "AMD Radeon RX 9070 XT"] {
+            assert!(!is_blackwell_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn a_card_that_is_not_enough_is_told_all_it_lacks() {

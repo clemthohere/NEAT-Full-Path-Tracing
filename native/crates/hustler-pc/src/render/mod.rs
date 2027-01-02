@@ -66,6 +66,7 @@ mod field;
 mod filling;
 mod finished;
 mod given_back;
+mod guard;
 pub(crate) mod files;
 mod files_card;
 mod files_tiles;
@@ -78,6 +79,7 @@ pub(crate) mod kept;
 pub(crate) mod labels;
 mod layouts;
 pub(crate) mod libraries;
+mod long_noise;
 pub(crate) mod mapper;
 pub mod meshtrim;
 mod met;
@@ -86,6 +88,7 @@ mod micromaps_bake;
 mod micromaps_work;
 pub(crate) mod mirror_leaves;
 pub(crate) mod ngx;
+mod no_drop_once;
 mod objects;
 mod ours;
 mod outgrown;
@@ -203,6 +206,11 @@ pub(crate) fn card_memory_used() -> Option<[u64; 2]> {
 /// Whether the card's memory is constrained (`(small, tight)`), safe to call from streaming workers.
 pub(crate) fn card_memory_pressure() -> (bool, bool) {
     card::memory_pressure()
+}
+
+/// Free VRAM headroom before Windows' budget is hit, safe to call from streaming workers.
+pub(crate) fn card_memory_headroom() -> Option<u64> {
+    card::memory_headroom()
 }
 
 /// How many bytes of the card's memory Windows has moved out of it, if they are worth a word.
