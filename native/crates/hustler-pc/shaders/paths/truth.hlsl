@@ -484,7 +484,8 @@ void lampsOn(Place o, uint index, uint lane, bool behind, uint2 left, inout floa
     }
     light += behind ? given.back : given.light; gleam += given.gleam; over += given.over;
 }
-// Direct sun on the pixel itself when OWN_SUN is active (reuses sunSpecLayer from stages.hlsl so truth matches sunGives without bloating WARP step count).
+// Direct sun on the pixel itself when OWN_SUN is active: 1 shadow ray + diffuse / thin-back / GGX disc specular.
+// Kept minimal (single sunny() call, no intoSeen/facet inlining) so truth.dxil stays near baseline size for WARP JIT.
 void sunOn(Place o, inout float3 light, inout float3 gleam, inout float3 over, inout float3 back)
 {
     float3 eDirect = directSunRgb();
@@ -492,56 +493,41 @@ void sunOn(Place o, inout float3 light, inout float3 gleam, inout float3 over, i
     Pixel s = o.s;
     float3 sunDir = asfloat(facts.Load3(48));
     float through = cloudAt(s.p + gCam.position - asfloat(facts.Load3(80)));
-    float discR = sunDisc(through);
-    float r2 = discR * discR;
-    float oneMinusCos = r2 / (1.0 + r2 + sqrt(1.0 + r2));
-    float3 vis = 0.0;
-    if (dot(s.g, sunDir) > 0.0 || s.hair)
-    {
-        if (!(!s.person && intoSeen(s.p, sunDir, s.g, 0.5)) && sunny(s.from, inSun(sunDir, through)))
-            vis = through * panes();
-    }
-    else if (o.thin > 0.0)
-    {
-        float3 fromBack = s.p - s.g * (0.02 + 0.0014 * s.z);
-        if (sunny(fromBack, inSun(sunDir, through))) vis = through * panes();
-    }
-    float3 e = eDirect * vis;
+    float3 l = inSun(sunDir, through);
+    bool front = dot(s.g, sunDir) > 0.0 || s.hair;
+    if (!front && !(o.thin > 0.0)) return;
+    float3 rayFrom = front ? s.from : (s.p - s.g * (0.02 + 0.0014 * s.z));
+    if (!sunny(rayFrom, l)) return;
+    float3 e = eDirect * (through * panes());
     if (!any(e > 0.0) || !all(isfinite(e))) return;
-    float nl = dot(s.n, sunDir);
+    float nl = dot(s.n, l);
     if (nl > 0.0)
     {
-        float3 hv = sunDir + s.back;
+        float3 hv = l + s.back;
         float vh = saturate(dot(dot(hv, hv) > 1e-8 ? normalize(hv) : s.n, s.back));
         light += e * (nl * INV_PI * spread(s, nl, vh));
     }
-    if (o.thin > 0.0 && nl < 0.0)
+    else if (o.thin > 0.0)
     {
         float nlB = saturate(-nl);
-        float3 hbv = sunDir + s.back;
-        float vhb = saturate(dot(dot(hbv, hbv) > 1e-8 ? normalize(hbv) : -s.n, s.back));
-        float3 backE = e * (nlB * INV_PI * spread(s, nlB, vhb));
-        if (o.ahead > 0.0) backE *= straightOn(o.ahead, dot(sunDir, s.back));
+        float3 backE = e * (nlB * INV_PI);
+        if (o.ahead > 0.0) backE *= straightOn(o.ahead, dot(l, s.back));
         back += backE;
     }
-    [branch] if (s.hair && nl > 0.0)
+    [loop] for (uint k = 0u; k < 2u; k++)
     {
-        float band;
-        float3 allH = e * min(nl * 50.0, 1.0);
-        float3 ownH = hairFront(strand(sunDir, s.back, s.runs), s.sure, s.rough, s.dye, saturate(discR), band);
-        light += allH * ownH / s.dye;
-        gleam += allH * band;
-    }
-    if (dot(s.g, sunDir) > -discR)
-    {
-        if ((o.apart || !s.hair) && !(o.velvet && !o.coat))
-        {
-            Pixel prim = s;
-            if (o.apart) prim = o.m;
-            gleam += sunSpecLayer(prim, sunDir, oneMinusCos, e);
-        }
-        if (o.coat && !o.velvet)
-            over += sunSpecLayer(o.c, sunDir, oneMinusCos, e);
+        if (k == 0u ? (s.hair && !o.apart) || (o.velvet && !o.coat) : (!o.coat || o.velvet)) continue;
+        Pixel m = s;
+        if (k == 0u && o.apart) m = o.m;
+        else if (k == 1u) m = o.c;
+        float mnl = dot(m.n, l);
+        if (!(mnl > 0.0)) continue;
+        float3 hv = l + m.back;
+        float hl = dot(hv, hv);
+        if (!(hl > 1e-8)) continue;
+        float3 h = hv * rsqrt(hl);
+        float spec = 0.5 * facets(m, m.alpha, h) * mnl / max(mnl * m.slant + m.nv * stretch(m, m.alpha, l), 1e-6);
+        if (k == 0u) gleam += e * spec; else over += e * spec;
     }
 }
 

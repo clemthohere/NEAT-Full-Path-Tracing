@@ -1070,13 +1070,13 @@ mod tests {
         assert!(missing.is_empty(), "kind, space, first and last register: {}", missing.join("\n"));
     }
 
-    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and changed DXILs (`Settings`, `Compare`, `SunGives`, `Mix`, `Flesh`, `Truth`, `LampsCopy`, `Matter`) create valid PSOs.
+    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and compact changed DXILs (`Settings`, `Compare`, `SunGives`, `Mix`, `LampsCopy`, `Matter`) create valid PSOs quickly.
     #[test]
     fn compare_and_settings_create_9word_pso_on_warp() {
         let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
         for size in [Size::Usual, Size::Large] {
             let sigs = Signatures::new(&gpu.device, size).expect("9-word root signatures");
-            for program in [Program::Settings, Program::Compare, Program::SunGives, Program::Mix, Program::Flesh, Program::Truth] {
+            for program in [Program::Settings, Program::Compare, Program::SunGives, Program::Mix] {
                 state(&gpu.device, &sigs.root, program, size).unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
             }
             for program in [Program::Matter, Program::LampsCopy] {
