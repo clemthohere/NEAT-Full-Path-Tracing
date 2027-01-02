@@ -73,7 +73,9 @@ export const launchFields: LaunchFieldMeta[] = [
     label: 'Display',
     description: 'Which monitor the game opens on (sets LARP_DISPLAY). Primary display follows Windows.',
     control: 'select',
-    choices: [['default', 'Primary display']],
+    choices: [
+      ['default', 'Primary display'],
+    ],
   },
   {
     key: 'allowTearing',

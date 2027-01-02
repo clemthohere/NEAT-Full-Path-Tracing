@@ -67,18 +67,18 @@ pub(super) mod truekeys {
     use std::path::{Path, PathBuf};
 
     /// The game's FidelityFX loader, whose name TrueKeys takes.
-    pub(super) const LOADER: &str = "amd_fidelityfx_loader_xbox.dll";
+    pub(in super::super) const LOADER: &str = "amd_fidelityfx_loader_xbox.dll";
     /// What it calls the original.
-    pub(super) const ORIGINAL: &str = "amd_fidelityfx_loader_xbox_original.dll";
+    pub(in super::super) const ORIGINAL: &str = "amd_fidelityfx_loader_xbox_original.dll";
     /// `1`: TrueKeys owns keyboard/mouse. `0`: NEAT keeps them. Unset/`auto`: detect.
-    pub(super) const ENV: &str = "LARP_TRUEKEYS";
+    pub(in super::super) const ENV: &str = "LARP_TRUEKEYS";
     const TOO_LARGE: u64 = 64 << 20;
 
-    pub(super) fn asked() -> Option<bool> {
+    pub(in super::super) fn asked() -> Option<bool> {
         meant(&std::env::var(ENV).ok()?)
     }
 
-    pub(super) fn meant(value: &str) -> Option<bool> {
+    pub(in super::super) fn meant(value: &str) -> Option<bool> {
         match value.trim().to_ascii_lowercase().as_str() {
             "1" | "on" | "true" | "yes" => Some(true),
             "0" | "off" | "false" | "no" => Some(false),
@@ -87,7 +87,7 @@ pub(super) mod truekeys {
     }
 
     /// TrueKeys in the game's folder: the DLL that stands in for the FidelityFX loader.
-    pub(super) fn stand_in(game_dir: &Path) -> Option<PathBuf> {
+    pub(in super::super) fn stand_in(game_dir: &Path) -> Option<PathBuf> {
         if game_dir.as_os_str().is_empty() {
             return None;
         }

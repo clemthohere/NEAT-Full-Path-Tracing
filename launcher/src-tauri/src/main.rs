@@ -735,6 +735,7 @@ mod play_tests {
             use std::os::windows::ffi::OsStrExt;
             use windows::{
                 Win32::{
+                    Storage::FileSystem::WIN32_FIND_DATAW,
                     System::Com::{
                         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
                         CoInitializeEx, CoUninitialize, IPersistFile, STGM_READ,
@@ -749,9 +750,10 @@ mod play_tests {
                 let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
                 let persist: IPersistFile = sl.cast().unwrap();
                 persist.Load(PCWSTR(lnk_w.as_ptr()), STGM_READ).unwrap();
-                let mut path_buf = [0u16; 512];
+                let mut path_buf = [0u16; 1024];
+                let mut find_data = WIN32_FIND_DATAW::default();
                 let mut args_buf = [0u16; 256];
-                sl.GetPath(&mut path_buf, std::ptr::null_mut(), 0).unwrap();
+                sl.GetPath(&mut path_buf, &mut find_data, 0).unwrap();
                 sl.GetArguments(&mut args_buf).unwrap();
                 CoUninitialize();
                 let to_str = |buf: &[u16]| {
