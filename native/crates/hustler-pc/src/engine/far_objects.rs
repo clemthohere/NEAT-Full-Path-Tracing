@@ -1,22 +1,21 @@
-//! Cars and people come into the ray-traced reflections from farther away. From Tequila 0.8, by Ememas07 (GPL-3.0-or-later).
+//! Cars and people come into the ray-traced reflections from farther away. From Tequila 0.8 (Ememas07) and Tequila v2.0.0 (`01178b9d` by thefrizzynero, GPL-3.0-or-later).
 //!
-//! The engine takes a moving object into the scene that rays can hit once its radius fills an angle from the camera, and all of it at once: its
-//! reflection was not there, and in the next frame it is. The angle goes by the quality of the ray tracing structures: 2 degrees at Low, 1.5 from
-//! Medium to Ultra. For a car that is about 75 and 100 m, where one sees it happen on a wet road. (A large truck fills the angle much farther away.)
-//! The engine has a fifth level with 1 degree, which is about 150 m for a car; none of its settings leads there.
+//! Two size tests can leave a moving object out. The visibility scan uses its entity kind (person or vehicle), then scene insertion has its own
+//! two thresholds. Extending insertion alone leaves the scan at 1.5 degrees from Low through Ultra, a gap visible on wet roads.
 //!
-//! Here every quality has that fifth level's angle for moving objects, and nothing else of it: the angles for all that stands still, the distances,
-//! the counts and the size of the pool stay as the quality says. More objects are in the scene for it, at most as many as the pool has places
-//! ([`super::ray_pool`]).
+//! Here every quality has the fifth level's angle (1.0 degree) for moving objects, and nothing else of it: the angles for all that stands still,
+//! the distances, the counts and the size of the pool stay as the quality says. More objects are in the scene for it, at most as many as the pool
+//! has places ([`super::ray_pool`]).
 //!
-//! The table is one of 15 angles, one for each kind of object, in the scene at [`TABLE`]; two of them are the moving objects' ([`MOVING`]). The
-//! function that fills it ([`FILL`]) is reached by one jump, at the start and whenever the player changes the quality. Scenes with numbers of their
-//! own (cutscenes, the photo mode) are filled elsewhere and stay as they are.
+//! The table is one of 15 angles, one for each kind of object, in the scene at [`TABLE`]; two of them are insertion ([`INSERTION`]) and two are
+//! the visibility scan ([`super::steady_reflections::MOVING`]). The function that fills it ([`FILL`]) is reached by one jump, at the start and
+//! whenever the player changes the quality. Scenes with numbers of their own (cutscenes, the photo mode) are filled elsewhere and stay as they are.
 //!
-//! `LARP_RT_FAR_OBJECTS=0` leaves it to the engine.
+//! `LARP_RT_FAR_OBJECTS=0` leaves it to the engine. `LARP_RT_FAR_SCAN=0` restores insertion-only capping.
 use std::sync::atomic::{AtomicUsize, Ordering::*};
 
-use crate::title::{get, put};
+use super::steady_reflections;
+use crate::title::get;
 
 /// The jump to what fills the table, and that function: `(quality)`.
 const JUMP: (usize, [u8; 5]) = (0x5C1_364D, [0xE9, 0x5E, 0x01, 0x00, 0x00]);
@@ -24,8 +23,8 @@ const FILL: usize = 0x5C1_37B0;
 /// Where the engine keeps the address of its scene, and the table in it.
 const SCENE: usize = 0x852_7DC8;
 const TABLE: usize = 0x140;
-/// The moving objects' two in the table: those the engine marks as near and the others.
-const MOVING: [usize; 2] = [9, 10];
+/// The two slots read at insertion, separate from the entity kinds used by the scan.
+const INSERTION: [usize; 2] = [9, 10];
 /// The fifth level's, in degrees.
 const ANGLE: f32 = 1.0;
 
@@ -37,6 +36,16 @@ const SEEN: [(usize, &[u8]); 4] = [
     (0x326_2126, &[0xC5, 0xFA, 0x10, 0x86, 0xD8, 0x02, 0x00, 0x00]),
 ];
 
+// The phase builder gets the requested or inserted table, then scales entries 1 and 4
+// into the visibility scan's angles at phase + 0x7a4 and + 0x7b0. Keep its scales.
+const SCAN_SEEN: [(usize, &[u8]); 5] = [
+    (0x4DB_802D, &[0x48, 0x8D, 0x90, 0xB0, 0x02, 0x00, 0x00, 0x48, 0x05, 0x40, 0x01, 0x00, 0x00]),
+    (0x0A1_EEDD, &[0xC5, 0xFA, 0x10, 0x57, 0x04]),
+    (0x0A1_EEF7, &[0xC5, 0xFA, 0x11, 0x96, 0xA4, 0x07, 0x00, 0x00]),
+    (0x0A1_EF43, &[0xC5, 0xFA, 0x10, 0x57, 0x10]),
+    (0x0A1_EF5D, &[0xC5, 0xFA, 0x11, 0x96, 0xB0, 0x07, 0x00, 0x00]),
+];
+
 static BASE: AtomicUsize = AtomicUsize::new(0);
 
 /// The angle in the place of the engine's: never a larger one, and nothing that is no angle is touched.
@@ -44,27 +53,26 @@ fn farther(own: f32) -> f32 {
     if own > ANGLE { ANGLE } else { own }
 }
 
-/// The two of the table of the scene at `scene`.
-///
-/// # Safety
-/// A scene of the engine's, which nobody else writes now.
-unsafe fn of_scene(scene: usize) {
-    for kind in MOVING {
-        let at = scene + TABLE + kind * 4;
-        // SAFETY: by contract.
-        unsafe { put(at, farther(get(at))) };
+pub(super) fn adjust(angles: &mut [f32; 15], scan: bool) {
+    for kind in INSERTION {
+        angles[kind] = farther(angles[kind]);
+    }
+    if scan {
+        for kind in steady_reflections::MOVING {
+            angles[kind] = farther(angles[kind]);
+        }
     }
 }
 
-extern "system" fn fill(quality: u32) {
-    let base = BASE.load(Relaxed);
-    // SAFETY: the function the jump went to, with its argument; then two numbers of the table it has just filled, on its own thread. Without a scene
+extern "system" fn fill<const SCAN: bool>(quality: u32) {
+    let base = BASE.load(Acquire);
+    // SAFETY: the function the jump went to, with its argument; then the 15 angles of the table it has just filled, on its own thread. Without a scene
     // it fills nothing.
     unsafe {
         std::mem::transmute::<usize, extern "system" fn(u32)>(base + FILL)(quality);
         let scene: usize = get(base + SCENE);
         if scene != 0 {
-            of_scene(scene);
+            adjust(&mut *((scene + TABLE) as *mut [f32; 15]), SCAN);
         }
     }
 }
@@ -76,14 +84,16 @@ pub(super) unsafe fn install(base: usize) {
         return;
     }
     // SAFETY: by contract; a tail jump, and `fill` takes what the function it named takes.
+    let scan = super::on_unless_off("LARP_RT_FAR_SCAN") && unsafe { super::seen(base, &SCAN_SEEN) }.is_ok();
+    let target = if scan { fill::<true> as *const () } else { fill::<false> as *const () };
     let done = unsafe {
         super::seen(base, &SEEN).and_then(|()| {
-            BASE.store(base, Relaxed);
-            larp_loader::jmp_site(base + JUMP.0, &JUMP.1, fill as *const () as usize).map_err(|e| e.to_string())
+            BASE.store(base, Release);
+            larp_loader::jmp_site(base + JUMP.0, &JUMP.1, target as usize).map_err(|e| e.to_string())
         })
     };
     match done {
-        Ok(()) => tracing::info!("the engine: rays can hit what moves from {ANGLE} degree on, at every quality"),
+        Ok(()) => tracing::info!("the engine: rays can hit what moves from {ANGLE} degree on, at every quality (visibility scan: {scan})"),
         Err(why) => tracing::warn!("the engine: its own distances for moving objects among what rays can hit stay: {why}"),
     }
 }
@@ -101,13 +111,21 @@ mod tests {
     }
 
     #[test]
-    fn only_the_moving_objects_angles_change() {
-        let mut scene = [1.5f32; (TABLE + 64) / 4];
-        // SAFETY: the array above, which is as long as what is written.
-        unsafe { of_scene(scene.as_mut_ptr() as usize) };
-        for (word, angle) in scene.into_iter().enumerate() {
-            let moves = word.checked_sub(TABLE / 4).is_some_and(|kind| MOVING.contains(&kind));
-            assert_eq!(angle, if moves { ANGLE } else { 1.5 }, "word {word:#x}");
+    fn far_reflections_cover_both_tests_and_leave_static_kinds_alone() {
+        for scan in [false, true] {
+            let mut angles = [1.5; 15];
+            angles[9] = 2.0;
+            angles[10] = 0.75;
+            adjust(&mut angles, scan);
+            for (kind, angle) in angles.into_iter().enumerate() {
+                let expected = match kind {
+                    1 | 4 if scan => 1.0,
+                    9 => 1.0,
+                    10 => 0.75,
+                    _ => 1.5,
+                };
+                assert_eq!(angle, expected, "kind {kind}, scan {scan}");
+            }
         }
     }
 }

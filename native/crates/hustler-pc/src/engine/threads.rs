@@ -297,7 +297,10 @@ mod tests {
         assert_eq!(resolve_workers(Some("4"), 8, 16), None);
         assert_eq!(resolve_workers(Some("12"), 8, 12), Some(8));
         assert_eq!(resolve_workers(Some("bad"), 8, 12), Some(6));
-        assert_eq!(resolve_workers(None, 8, 12), Some(6));
+        for auto in [None, Some(""), Some("auto"), Some("0")] {
+            assert_eq!(resolve_workers(auto, 8, 12), Some(6), "{auto:?}");
+            assert_eq!(resolve_workers(auto, 8, 16), Some(8), "{auto:?}");
+        }
     }
 }
 
@@ -820,9 +823,15 @@ fn default_workers(most: usize, logical_frame_threads: usize) -> Option<usize> {
     Some((logical_frame_threads / 2).clamp(BUILT + 1, most))
 }
 
-/// Parses `LARP_SUBRENDER_WORKERS` if set, otherwise returns [`default_workers`].
+fn is_auto_text(text: &str) -> bool {
+    let t = text.trim();
+    t.is_empty() || t.eq_ignore_ascii_case("auto") || t == "0"
+}
+
+/// Parses `LARP_SUBRENDER_WORKERS` if set; unset, empty, `0`, and `auto` use [`default_workers`].
+/// Ported from Tequila v2.0.0 (`bf246d20` by thefrizzynero, GPL-3.0-or-later).
 fn resolve_workers(asked: Option<&str>, most: usize, logical_frame_threads: usize) -> Option<usize> {
-    let Some(text) = asked else {
+    let Some(text) = asked.filter(|text| !is_auto_text(text)) else {
         return default_workers(most, logical_frame_threads);
     };
     match text.trim().parse::<usize>() {

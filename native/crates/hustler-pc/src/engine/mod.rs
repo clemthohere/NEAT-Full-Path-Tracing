@@ -9,6 +9,7 @@ use larp_game::hooks::{Function, Hooks};
 
 mod addon_records;
 mod aim_selection;
+mod anim_walk;
 mod at_speed;
 mod batch_contexts;
 mod beside;
@@ -32,6 +33,7 @@ pub mod first_person;
 mod gradient;
 mod hair;
 mod hand_over;
+mod highfps_fixes;
 pub mod hud_width;
 mod image;
 mod interior_bounds;
@@ -41,6 +43,7 @@ pub(crate) mod jobs;
 mod junctionguard;
 mod kind_lookup;
 pub(crate) mod lamp_shadows;
+mod lamp_sort;
 mod masked_stores;
 pub(crate) mod mirror_trees;
 mod model_check;
@@ -61,6 +64,7 @@ mod pt_plants;
 pub mod rain;
 mod rain_range;
 mod ranges;
+mod ray_bodies;
 pub(crate) mod ray_pool;
 pub(crate) mod ray_scene;
 mod record_room;
@@ -69,11 +73,15 @@ pub(crate) mod reflections;
 mod release_lists;
 mod rt_gather;
 mod save_wait;
+mod script_rate;
 pub mod shapes;
 mod shared_pages;
 mod small;
+mod stability_fixes;
+mod stale_job;
 mod steady_reflections;
 mod street_lamps;
+mod sun_every_pixel;
 mod tables;
 pub(crate) mod texture_distance;
 mod textures;
@@ -114,6 +122,7 @@ mod wheelguard;
 pub mod wide;
 mod wide_clear;
 pub mod wide_interface;
+mod world_clear;
 
 pub use small::leave_out_levels;
 
@@ -170,6 +179,13 @@ unsafe fn instead(base: usize, both: [((usize, &[u8]), usize); 2], what: &str) -
     Ok(())
 }
 
+/// A fix that does not find the code it was written for is left out, and the log says so.
+fn or_without(placed: Result<(), String>) {
+    if let Err(why) = placed {
+        tracing::warn!("{why}; left out");
+    }
+}
+
 /// Whether a switch is on: it is unless the environment says `0`, `off`, `false` or `no`.
 fn on_unless_off(name: &str) -> bool {
     !std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
@@ -178,6 +194,11 @@ fn on_unless_off(name: &str) -> bool {
 /// Alias used by guards adapted from Tequila / LarpSandwich Native.
 fn enabled(name: &str) -> bool {
     on_unless_off(name)
+}
+
+#[cfg(test)]
+pub(super) fn enabled_with(_name: &str, value: Option<&std::ffi::OsStr>) -> bool {
+    !value.is_some_and(|v| matches!(v.to_string_lossy().trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
 }
 
 /// How many bytes the program mapped at `base` takes, by its own headers.
@@ -190,12 +211,30 @@ unsafe fn image_bytes(base: usize) -> usize {
     unsafe { get::<u32>(base + get::<u32>(base + 0x3C) as usize + 0x50) as usize }
 }
 
+#[cfg(test)]
+static TEST_TLS_ZERO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+pub(super) fn use_slot_zero_for_tests() {
+    TEST_TLS_ZERO.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The calling thread's block of the program's thread-local data (nought: it has none).
 pub(crate) fn thread_block() -> usize {
     let array: usize;
     // SAFETY: the thread's own pointer to its array of blocks.
     unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
-    match larp_loader::title_tls_index() {
+    let slot = larp_loader::title_tls_index().or_else(|| {
+        #[cfg(test)]
+        {
+            TEST_TLS_ZERO.load(std::sync::atomic::Ordering::Relaxed).then_some(0)
+        }
+        #[cfg(not(test))]
+        {
+            None
+        }
+    });
+    match slot {
         // SAFETY: the array has a place for every module with such data.
         Some(slot) if array != 0 => unsafe { ((array + slot as usize * 8) as *const usize).read() },
         _ => 0,
@@ -229,6 +268,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         pt_plants::install(base);
         ray_pool::install(base, crate::render::card_memory());
         far_objects::install(base);
+        ray_bodies::install(base);
         steady_reflections::install(base);
         drawn_steps::install(base);
         photo_mode::install(crate::title::BUILD, base);
@@ -260,7 +300,10 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         // Only a successful tree_quality installation owns all three group vtable slots.
         model_detail::install(base, trees)?;
         tree_fade::install(crate::title::BUILD, base);
-        lamp_shadows::install(base);
+        // Verify untouched retail bytes for SIMD lamp_sort before lamp_shadows hooks +0x16C_85A7, then cooperate with zero RVA overlap.
+        lamp_sort::prepare(base);
+        let lamp_shadows_on = lamp_shadows::install(base);
+        lamp_sort::finish(base, lamp_shadows_on);
         mirror_trees::install(base);
         rt_gather::install(base);
         beside::install(base);
@@ -289,6 +332,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     entity_components::install(base);
     page_transitions::install(base);
     model_check::install(base);
+    anim_walk::install(base);
     kind_lookup::install(base);
     addon_records::install(base);
     uploads::install(base);
@@ -304,6 +348,17 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     unsafe {
         gradient::install(crate::title::BUILD, base)?;
         fade_in::install(crate::title::BUILD, base)?;
+    }
+    // (Tequila v2.0.0 Batch 2: world clear order, script frame rate, 5 high-FPS fixes after water_step + fade_in,
+    // stale-job guard, full-res sun shadow mask everywhere, and 7 title stability faults.)
+    // SAFETY: by contract; water_step and fade_in are already in place.
+    unsafe {
+        world_clear::install(base);
+        script_rate::install(base);
+        highfps_fixes::install(base);
+        or_without(stale_job::install(base));
+        or_without(sun_every_pixel::install(base));
+        stability_fixes::install(base);
     }
     watchdog::begin();
     // (Both are on unless `LARP_WEATHER_FIX=0`, `LARP_RAIN_FIX=0` or the setting `rain_fix` say otherwise.)

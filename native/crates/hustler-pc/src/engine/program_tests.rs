@@ -11,6 +11,29 @@ pub(crate) struct Laid {
 }
 
 #[allow(dead_code)]
+impl Laid {
+    /// The program's code as it is now.
+    pub(super) fn code(&self) -> &[u8] {
+        let text = self.text();
+        // SAFETY: the section lies in the program, which stays.
+        unsafe { std::slice::from_raw_parts((self.base + text.start) as *const u8, text.len()) }
+    }
+
+    fn text(&self) -> std::ops::Range<usize> {
+        let text = self.info.sections.iter().find(|s| s.name.starts_with(".text")).expect("it has code");
+        text.rva as usize..(text.rva + text.virtual_size) as usize
+    }
+
+    /// Something in `place` is not as it was in `before` ([`Self::code`]), and nothing outside of it.
+    pub(super) fn assert_changed_only_in(&self, before: &[u8], place: std::ops::Range<usize>) {
+        let first = self.text().start;
+        let changed: Vec<usize> = self.code().iter().zip(before).enumerate().filter(|(_, (now, was))| now != was).map(|(at, _)| first + at).collect();
+        assert!(!changed.is_empty(), "nothing was changed in {place:x?}");
+        assert!(changed.iter().all(|at| place.contains(at)), "changed outside of {place:x?}: {changed:x?}");
+    }
+}
+
+#[allow(dead_code)]
 pub(crate) fn lay_out() -> Laid {
     let file = std::fs::read(std::env::var_os("TEQUILA_TEST_PROGRAM").expect("TEQUILA_TEST_PROGRAM")).unwrap();
     assert_eq!(blake3::hash(&file).to_hex().as_str(), crate::title::BUILD, "another build of the game");

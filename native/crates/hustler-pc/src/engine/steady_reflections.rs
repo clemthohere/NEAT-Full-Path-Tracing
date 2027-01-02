@@ -62,7 +62,7 @@ const KIND_BIT: u32 = 12;
 const KIND_MASK: u32 = 0x7FF_F000;
 const KINDS: usize = KIND_MASK.count_ones() as usize;
 /// People and vehicles, as their constructors number them.
-const MOVING: [usize; 2] = [1, 4];
+pub(super) const MOVING: [usize; 2] = [1, 4];
 
 /// How much of the engine's angle is enough to stay: 15 percent less, about 18 percent farther away. The sway needs 4 percent.
 const STAY: f32 = 0.85;
