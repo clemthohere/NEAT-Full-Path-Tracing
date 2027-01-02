@@ -281,6 +281,7 @@ fn redact_secrets(line: &str) -> String {
         let sep = &tail[..1];
         let after = &tail[1..];
         let key = head
+            .trim_end()
             .trim_end_matches(['"', '\''])
             .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
             .next()
@@ -304,10 +305,26 @@ fn redact_secrets(line: &str) -> String {
                         .find(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '}')
                         .unwrap_or(trimmed.len() - scheme)
             };
-            if value_len > 0 {
+            let candidate = &trimmed[..value_len];
+            let tail_after = &trimmed[value_len..];
+            // A log prefix like `Token: "api_key": "..."` or `Auth: Authorization: Bearer ...`
+            // precedes a nested secret key rather than the secret value itself; let the next
+            // iteration redact the nested key's value instead of eating the key name.
+            let nested_key = if sep == ":" {
+                if let Some(k) = candidate.strip_suffix(':') {
+                    (!tail_after.trim_start().is_empty()).then_some(k)
+                } else if tail_after.trim_start().starts_with([':', '=']) {
+                    Some(candidate.trim_matches(['"', '\'']))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if value_len > 0 && !nested_key.is_some_and(looks_secret) {
                 out.push_str(&after[..skipped]);
                 out.push_str(REDACTED);
-                rest = &trimmed[value_len..];
+                rest = tail_after;
                 continue;
             }
         }

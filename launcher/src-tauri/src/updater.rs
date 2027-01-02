@@ -252,8 +252,12 @@ fn release_asset(repo: &str, tag: &str, name: &str, url: &str) -> bool {
     {
         return false;
     }
-    let expected = format!("/{repo}/releases/download/{tag}/{name}");
-    parsed.path().eq_ignore_ascii_case(&expected)
+    // `url::Url::parse` normalizes away default `:443`, dot segments, and empty `?`/`#` suffixes;
+    // require the raw URL itself to match the canonical `https://github.com/...` form.
+    let expected = format!("https://github.com/{repo}/releases/download/{tag}/{name}");
+    url.starts_with("https://github.com/")
+        && url.eq_ignore_ascii_case(&expected)
+        && parsed.as_str().eq_ignore_ascii_case(&expected)
 }
 
 fn http_client(timeout: Duration) -> Result<Client> {
