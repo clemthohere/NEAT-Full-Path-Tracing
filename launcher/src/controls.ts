@@ -147,7 +147,7 @@ export const launchFields: LaunchFieldMeta[] = [
   },
   {
     key: 'renderScale',
-    label: 'Render scale',
+    label: 'Render scale (no upscaler)',
     description: 'How much of the resolution the game draws when no upscaler is on. The rest comes from its own temporal upscaler.',
     control: 'select',
     choices: [
@@ -157,6 +157,18 @@ export const launchFields: LaunchFieldMeta[] = [
       ['0.67', '67% (as the console)'],
       ['0.5', '50%'],
     ],
+  },
+  {
+    key: 'fineHair',
+    label: 'Finer hair',
+    description: 'Draws finer strand hair when upscaling is on. Default on; turn off for the console\'s thicker strands.',
+    control: 'toggle',
+  },
+  {
+    key: 'consoleDetail',
+    label: 'Console-level detail',
+    description: 'Disables NEAT\'s extended LOD, model, ped, texture and tree draw-distance boosts to match the console\'s baseline detail and reduce CPU/VRAM load.',
+    control: 'toggle',
   },
   {
     key: 'rrModel',
@@ -469,7 +481,6 @@ export const autoCenterOptions: SegmentedOption[] = [
 
 /** Keys that the game never gets, and what they do instead. */
 export const programKeys: Record<string, string> = {
-  F7: 'changes the view',
   F9: 'shows the performance overlay',
   F10: 'opens the settings',
 }
@@ -527,11 +538,20 @@ export const keybindGroups: KeybindGroupMeta[] = [
     title: 'Menus & D-Pad',
     actions: [
       { key: 'Menu', label: 'Pause Menu', pad: 'Menu', description: 'Opens the game pause menu and map.' },
-      { key: 'View', label: 'Map / View', pad: 'View', description: 'Sends the View button to open the map. Hold D-Pad Down and press Space for Quick Navigation camera cycling; press F7 for first-person view.' },
+      { key: 'View', label: 'Map / View', pad: 'View', description: 'Sends the View button to open the map. Hold D-Pad Down and press Space for Quick Navigation camera cycling; press your First Person hotkey (F7 by default) for first-person view.' },
       { key: 'DpadUp', label: 'D-Pad Up / Phone', pad: 'D-Up', description: 'Opens phone / navigates up.' },
       { key: 'DpadDown', label: 'D-Pad Down', pad: 'D-Down', description: 'Hold for Quick Navigation. Press Space while holding to cycle cameras.' },
       { key: 'DpadLeft', label: 'D-Pad Left', pad: 'D-Left', description: 'Left contextual action / radio.' },
       { key: 'DpadRight', label: 'Interact / D-Pad Right', pad: 'D-Right', description: 'Context interact, partner menu, and headlights fallback (E or Right).' },
+    ],
+  },
+  {
+    title: 'NEAT Hotkeys',
+    actions: [
+      { key: 'ToggleOnFoot', label: 'Keyboard Driving (Hotkey)', pad: 'Hotkey', description: 'Switches keys between driving and on-foot actions (F11 by default; clear to disable).' },
+      { key: 'ToggleCursorLock', label: 'Release Mouse (Hotkey)', pad: 'Hotkey', description: 'Releases the mouse from the game window and takes it back (F12 by default; clear to disable).' },
+      { key: 'ToggleFirstPerson', label: 'First Person (Hotkey)', pad: 'Hotkey', description: 'Toggles first-person camera on foot and in vehicles (F7 by default; clear to disable).' },
+      { key: 'CycleAutoCenter', label: 'Vehicle Auto-Center (Hotkey)', pad: 'Hotkey', description: 'Cycles vehicle camera auto-center mode (F8 by default; clear to disable).' },
     ],
   },
   {
@@ -630,8 +650,8 @@ export const sections: FieldSection[] = [
   {
     tab: 'graphics',
     title: 'World & Camera',
-    words: 'World crowd traffic draw distance camera fov first person',
-    keys: ['draw_scale', 'crowd_density', 'traffic_density', 'first_person', 'first_person_fov'],
+    words: 'World crowd traffic draw distance camera fov first person third person console detail lod',
+    keys: ['consoleDetail', 'draw_scale', 'crowd_density', 'traffic_density', 'first_person', 'first_person_fov', 'third_person_fov'],
   },
   {
     tab: 'graphics',
@@ -642,8 +662,8 @@ export const sections: FieldSection[] = [
   {
     tab: 'upscaling',
     title: 'Upscaling',
-    words: 'Upscaling dlss dlaa',
-    keys: ['upscaler', 'upscaler_mode', 'upscaler_sharpening', 'renderScale'],
+    words: 'Upscaling dlss dlaa render scale hair',
+    keys: ['upscaler', 'upscaler_mode', 'upscaler_sharpening', 'fineHair', 'renderScale'],
   },
   {
     tab: 'upscaling',
@@ -682,8 +702,8 @@ export const sections: FieldSection[] = [
   {
     tab: 'game',
     title: 'Game',
-    words: 'Game language intro weather rain mods mission',
-    keys: ['gameLanguage', 'skipIntro', 'exit_game_menu', 'weatherFix', 'rain_fix', 'mods', 'parachuteGuard'],
+    words: 'Game language intro weather rain mods mission power idle pause quit',
+    keys: ['gameLanguage', 'skipIntro', 'exit_game_menu', 'pause_idle', 'weatherFix', 'rain_fix', 'mods', 'parachuteGuard'],
   },
   {
     tab: 'game',
@@ -745,10 +765,10 @@ export const friendlyDescriptions: Record<string, string> = {
   hdr_ui_nits: 'Game HUD and menu brightness in HDR (48–500 nits, 203 default).',
   hdr_paper_white: 'NEAT F9/F10 overlay brightness in HDR (80–500 nits, 150 default).',
   hdr_gamut_target: 'Target display gamut for PhotopicDRT (Auto detects your display EDID gamut, or force DCI-P3 / BT.2020).',
-  resolution: 'Output display resolution. Rendering above native screen resolution increases GPU load.',
-  frame_rate: 'Maximum rendered FPS cap. Frame Generation multiplies on top of this limit.',
+  resolution: 'Output display resolution. Auto fits the largest game resolution to your screen (up to 4K) while respecting any resolution chosen in-game.',
+  frame_rate: 'Maximum rendered FPS cap (preset or any integer 10–1000). Frame Generation multiplies on top of this limit.',
   upscaler: 'Render at a lower internal resolution and reconstruct cleanly with NVIDIA DLSS.',
-  upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (needs the most VRAM).',
+  upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Use the Render Scale slider below for any value from 33% to 100%.',
   ray_reconstruction: "NVIDIA's AI denoiser for ray-traced light, shadows and reflections. Needs nvngx_dlssd.dll from Runtimes.",
   rr_raw: 'Reflections at the full size that is drawn, given to Ray Reconstruction untouched. The sharpest picture; Off is faster.',
   reflection_rays: 'Full traces every reflection. Game looks in the picture first and traces only the rest, which is faster.',
@@ -760,15 +780,18 @@ export const friendlyDescriptions: Record<string, string> = {
   motion_blur: 'Camera and object motion blur.',
   motion_blur_limit: 'The longest that a blur can get. The game has 16.',
   motion_blur_scale: 'How strong the blur is. 1 is as the game has it.',
-  depth_of_field: 'Blurs what is out of focus. Off keeps the background sharp.',
+  depth_of_field: 'Blurs what is out of focus. Cutscenes only keeps gameplay sharp while preserving cinematic blur in cutscenes.',
   vignette: 'Darkens the corners of the picture.',
   aim_vignette: 'Darkens the edges while you aim or move fast (game build 1.0.2.1).',
   dark_edges: 'Darkens the top, the bottom and the sides of the picture.',
   heat_haze: 'Air shimmers over hot ground.',
   yellow_filter: "How much of the game's warm yellow-green tint stays. 100% is the game's own look, 0% takes it all away.",
   taa: "The game's own edge smoothing. An upscaler takes its place.",
-  first_person: "Shows the game through the character's eyes, on foot and while driving. F7 changes it anytime (game build 1.0.2.1).",
+  first_person: "Shows the game through the character's eyes, on foot and while driving. Your First Person hotkey (F7 by default) changes it anytime (game build 1.0.2.1).",
   first_person_fov: 'How wide the first-person view is. Zooming in still works.',
+  third_person_fov: 'How wide the third-person camera view is (70°–120°). Aiming and cutscenes keep their own zoom.',
+  exit_game_menu: 'Adds Exit Game under Pause → Game with the native QUIT GAME? dialog showing when your last autosave was written.',
+  pause_idle: 'Lowers the frame rate to 5 FPS while paused or with F10 open after you leave the mouse, keyboard, and controller idle. Wakes immediately on any input.',
   panel_scale: 'Size of the F9 overlay. Large sizes shrink to fit the screen.',
   panel_side: 'The corner of the screen that the F9 overlay is in.',
   hdr_exposure: 'Linear exposure multiplier before tone mapping (1.00 neutral).',
@@ -892,10 +915,41 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
     { value: 'off', label: 'Off' },
     { value: 'on', label: 'On', matches: ['default', 'on'] },
   ],
+  depth_of_field: [
+    { value: 'off', label: 'Off' },
+    { value: 'cutscenes', label: 'Cutscenes only' },
+    { value: 'on', label: 'On', matches: ['default', 'on'] },
+  ],
+  pause_idle: [
+    { value: 'off', label: 'Off', matches: ['default', 'off'] },
+    { value: '1 min', label: '1 min' },
+    { value: '5 min', label: '5 min' },
+  ],
   panel_side: [
     { value: 'left', label: 'Left' },
     { value: 'right', label: 'Right', matches: ['default', 'right'] },
   ],
+}
+
+/** The game's own sizes (`TITLE_SIZES` in native/crates/larp-game/src/settings.rs), largest first. */
+const titleSizes: readonly [number, number][] = [[3840, 2160], [2560, 1440], [1920, 1080], [1664, 936], [1280, 720]]
+
+/**
+ * What Resolution on Auto resolves to (`auto_size` in src-tauri/src/hardware.rs); undefined while unknown.
+ * Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6`), adapted to NEAT's Series X profile.
+ */
+export function autoResolution(
+  launch: { ultrawide: boolean },
+  display?: { displayWidth?: number | null; displayHeight?: number | null } | null,
+  inFile?: string | null,
+): string | undefined {
+  if (inFile && !(launch.ultrawide && titleSizes.some(([w, h]) => `${w}x${h}` === inFile))) return inFile
+  const width = display?.displayWidth
+  const height = display?.displayHeight
+  if (!width || !height) return undefined
+  if (launch.ultrawide) return `${width}x${height}`
+  const [w, h] = titleSizes.find(([tw, th]) => tw <= Math.min(width, 3840) && th <= height) ?? titleSizes[titleSizes.length - 1]
+  return `${w}x${h}`
 }
 
 /** Saved choices that are no longer offered, for the game does nothing with them: DLSS takes their place. */

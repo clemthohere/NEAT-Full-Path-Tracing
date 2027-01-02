@@ -128,6 +128,10 @@ pub struct LaunchOptions {
     pub dstorage_cache_gb: Option<u64>,
     pub cache_max_gb: Option<u64>,
     pub disable_d3d_implicit_cache: bool,
+    /// Finer strand hair when an upscaler is on (`LARP_PC_RENDER_HAIR=0` when off; default on).
+    pub fine_hair: bool,
+    /// Console-level detail: disables NEAT's extended LOD and draw-distance boosts.
+    pub console_detail: bool,
     pub use_mfg_unlocker: bool,
     pub mfg_unlocker: PathBuf,
 }
@@ -259,6 +263,8 @@ impl Default for LaunchOptions {
             dstorage_cache_gb: None,
             cache_max_gb: None,
             disable_d3d_implicit_cache: true,
+            fine_hair: true,
+            console_detail: false,
             use_mfg_unlocker: false,
             mfg_unlocker: PathBuf::new(),
         }

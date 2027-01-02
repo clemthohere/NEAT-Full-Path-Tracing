@@ -79,6 +79,8 @@ export interface LaunchOptions {
   dstorageCacheGb: number | null
   cacheMaxGb: number | null
   disableD3dImplicitCache: boolean
+  fineHair: boolean
+  consoleDetail: boolean
   useMfgUnlocker: boolean
   mfgUnlocker: string
 }
@@ -172,9 +174,12 @@ export interface UpdateProgress {
 
 export interface Hardware {
   gpu: string | null
+  displayWidth?: number | null
+  displayHeight?: number | null
   vramBytes: number | null
   logicalCores: number
   os: string
+  smtTip?: { cores: number; logical: number } | null
 }
 
 export interface ProcessStatus {

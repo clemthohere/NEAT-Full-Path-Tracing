@@ -24,6 +24,9 @@ pub fn limit(most: Option<u32>) {
 }
 
 pub(super) fn most() -> Option<u32> {
+    if super::idle::rests() {
+        return Some(super::idle::RATE);
+    }
     Some(MOST.load(Relaxed)).filter(|&n| n > 0)
 }
 

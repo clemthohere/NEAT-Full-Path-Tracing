@@ -10,7 +10,7 @@ use serde::Serialize;
 #[allow(dead_code)]
 #[path = "../../../native/crates/larp-game/src/settings.rs"]
 mod title;
-pub use title::{Page, SETTINGS};
+pub use title::{Page, SETTINGS, TITLE_SIZES};
 
 pub type Values = BTreeMap<String, String>;
 pub const DEFAULT: &str = "default";
@@ -161,7 +161,22 @@ fn is_default_value(def: &title::Setting, value: &str) -> bool {
         || (def.target == title::Target::UpscalerScale && value.eq_ignore_ascii_case("auto"))
 }
 
-fn parse_value(def: &title::Setting, value: &str) -> Option<&'static str> {
+/// A part of the output's width that `upscaler_mode` takes beside its named steps.
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6`).
+pub(crate) fn custom_scale(value: &str) -> Option<f64> {
+    value.parse().ok().filter(|scale| (0.33..=1.0).contains(scale))
+}
+
+/// A whole-number FPS cap in `10..=1000` that `frame_rate` takes beside its named presets.
+pub(crate) fn custom_frame_rate(value: &str) -> Option<u32> {
+    let trimmed = value.trim();
+    trimmed
+        .parse::<u32>()
+        .ok()
+        .filter(|&n| (10..=1000).contains(&n) && n.to_string() == trimmed)
+}
+
+fn parse_value<'a>(def: &title::Setting, value: &'a str) -> Option<&'a str> {
     if is_default_value(def, value) {
         return Some(DEFAULT);
     }
@@ -175,6 +190,12 @@ fn parse_value(def: &title::Setting, value: &str) -> Option<&'static str> {
                 .find(|choice| (choice.value - number).abs() < 1e-4)
         })
         .map(|choice| choice.text)
+        .or_else(|| {
+            Some(value).filter(|value| {
+                (def.key == "upscaler_mode" && custom_scale(value).is_some())
+                    || (def.key == "frame_rate" && custom_frame_rate(value).is_some())
+            })
+        })
 }
 
 fn parse(text: &str) -> Values {
@@ -459,6 +480,22 @@ fn comment_only(line: &str) -> Option<String> {
     Some(format!("{leading}{}", &value[i..]))
 }
 
+/// The Resolution chosen in the game's menu or by hand in `settings.ini`; none on `default` or
+/// without a line the game can read. Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6`).
+pub fn chosen_resolution(data_dir: &Path) -> Result<Option<String>> {
+    let text = read_optional(&path(data_dir))?;
+    let lines = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(entry)
+        .filter(|(key, _)| *key == "resolution");
+    let last = lines
+        .map(|(_, value)| value)
+        .filter(|value| value.eq_ignore_ascii_case(DEFAULT) || title::output_choice(value).is_some())
+        .last();
+    Ok(last.and_then(title::output_choice).map(|(w, h)| format!("{w}x{h}")))
+}
+
 fn rewrite(text: &str, changes: &Values) -> Result<String> {
     let defs: HashMap<_, _> = launcher_settings().map(|def| (def.key, def)).collect();
     for (key, value) in changes {
@@ -467,7 +504,10 @@ fn rewrite(text: &str, changes: &Values) -> Result<String> {
             .with_context(|| format!("Unknown setting {key}"))?;
         ensure!(!def.at_launch(), "{key} is a launch setting");
         ensure!(
-            value == DEFAULT || def.choices.iter().any(|choice| choice.text == value),
+            value == DEFAULT
+                || def.choices.iter().any(|choice| choice.text == value)
+                || (def.key == "upscaler_mode" && custom_scale(value).is_some())
+                || (def.key == "frame_rate" && custom_frame_rate(value).is_some()),
             "Invalid value for {}",
             def.label
         );
@@ -811,5 +851,35 @@ mod tests {
         let merged = load_console_defaults(temp.path());
         assert_eq!(merged.get("particle_quality").map(String::as_str), Some("high"));
         assert_eq!(merged.get("grass_lod").map(String::as_str), Some("1.35"));
+    }
+
+    #[test]
+    fn custom_render_scale_fps_cap_dof_cutscenes_and_chosen_resolution_round_trip() {
+        let temp = tempfile::tempdir().unwrap();
+        let edits = Values::from([
+            ("upscaler_mode".into(), "0.75".into()),
+            ("frame_rate".into(), "90".into()),
+            ("depth_of_field".into(), "cutscenes".into()),
+            ("third_person_fov".into(), "100".into()),
+            ("pause_idle".into(), "5 min".into()),
+        ]);
+        let loaded = save(temp.path(), &edits).unwrap();
+        assert_eq!(loaded["upscaler_mode"], "0.75");
+        assert_eq!(loaded["frame_rate"], "90");
+        assert_eq!(loaded["depth_of_field"], "cutscenes");
+        assert_eq!(loaded["third_person_fov"], "100");
+        assert_eq!(loaded["pause_idle"], "5 min");
+
+        // Out-of-range custom values are rejected.
+        for (key, bad) in [("upscaler_mode", "0.20"), ("upscaler_mode", "1.10"), ("frame_rate", "5"), ("frame_rate", "1001")] {
+            assert!(rewrite("", &Values::from([(key.into(), bad.into())])).is_err(), "{key}={bad}");
+        }
+
+        // chosen_resolution reads the last valid resolution line in settings.ini.
+        assert_eq!(chosen_resolution(temp.path()).unwrap(), None);
+        atomic_write(&path(temp.path()), b"[picture]\r\nresolution = 2560x1440\r\n").unwrap();
+        assert_eq!(chosen_resolution(temp.path()).unwrap().as_deref(), Some("2560x1440"));
+        atomic_write(&path(temp.path()), b"[picture]\r\nresolution = 2560x1440\r\nresolution = default\r\n").unwrap();
+        assert_eq!(chosen_resolution(temp.path()).unwrap(), None);
     }
 }

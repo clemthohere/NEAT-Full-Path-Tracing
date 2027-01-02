@@ -84,6 +84,10 @@ pub enum Target {
     FirstPerson,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
     FirstPersonFov,
+    /// Third-person horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
+    ThirdPersonFov,
+    /// Paused and untouched for so many seconds, the game goes at 5 frames a second (0: never).
+    PauseIdle,
     /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
     /// title's own look).
     ScreenEffect(ScreenEffect),
@@ -161,7 +165,8 @@ impl Target {
             Target::FrameGenerator => Some("dlss"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
-            Target::FirstPersonFov => Some("game"),
+            Target::FirstPersonFov | Target::ThirdPersonFov => Some("game"),
+            Target::PauseIdle => Some("off"),
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr | Target::DolbyVision => Some("off"),
@@ -208,6 +213,8 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::ThirdPersonFov
+            | Target::PauseIdle
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
@@ -412,6 +419,7 @@ macro_rules! degrees {
 }
 
 const SWITCH: &[Choice] = &[c("off", 0.0), c("on", 1.0)];
+const DEPTH_OF_FIELD: &[Choice] = &[c("off", 0.0), c("cutscenes", 2.0), c("on", 1.0)];
 /// The title's quality levels (its enum table 0x146D70D18 also has
 /// Custom 4 and Special 5, which are not offered).
 const QUALITY: &[Choice] = &[c("low", 0.0), c("medium", 1.0), c("high", 2.0), c("ultra", 3.0)];
@@ -835,9 +843,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "depth_of_field",
         page: Page::Picture,
         label: "Depth of field",
-        about: "Off: no blur, everything stays in focus.",
+        about: "Off: no blur. Cutscenes: blur only during cutscenes.",
         target: Target::ScreenEffect(ScreenEffect::DepthOfField),
-        choices: SWITCH,
+        choices: DEPTH_OF_FIELD,
         when: When::Now,
         env: Some("LARP_DEPTH_OF_FIELD"),
     },
@@ -866,6 +874,32 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: None,
+    },
+    Setting {
+        key: "third_person_fov",
+        page: Page::Picture,
+        label: "Third-person FOV",
+        about: "Horizontal field of view at 16:9 on foot and in vehicles. Zoom still works.",
+        target: Target::ThirdPersonFov,
+        choices: degrees![
+            70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+            80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+            90, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+            100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+            110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
+        ],
+        when: When::Now,
+        env: Some("LARP_THIRD_PERSON_FOV"),
+    },
+    Setting {
+        key: "pause_idle",
+        page: Page::Picture,
+        label: "Idle power saver",
+        about: "Paused and untouched for this long, drops to 5 FPS until you move or press.",
+        target: Target::PauseIdle,
+        choices: &[c("off", 0.0), c("1 min", 60.0), c("5 min", 300.0)],
+        when: When::Now,
+        env: Some("LARP_PAUSE_IDLE_SECS"),
     },
     Setting {
         key: "vignette",
@@ -1467,7 +1501,7 @@ mod tests {
             let s = SETTINGS.iter().find(|s| s.key == key).expect(key);
             assert!(matches!(s.target, Target::ScreenEffect(_)), "{key}");
             assert_eq!(s.page, Page::Picture, "{key}");
-            assert_eq!(s.choices, SWITCH, "{key}");
+            assert_eq!(s.choices, if key == "depth_of_field" { DEPTH_OF_FIELD } else { SWITCH }, "{key}");
             assert_eq!(s.target.layer_default(), Some("on"), "{key}");
             assert!(!s.target.in_block(), "{key}");
             assert!(!s.at_launch(), "{key}");

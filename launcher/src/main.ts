@@ -7,6 +7,7 @@ import {
   advancedGroup,
   advancedGroups,
   autoCenterOptions,
+  autoResolution,
   friendlyDescriptions,
   gameTabPathKeys,
   icons,
@@ -35,6 +36,16 @@ import {
   type QualityPresetId,
   type SegmentedOption,
 } from './controls'
+import {
+  MAX_PERCENT,
+  MIN_PERCENT,
+  RENDER_SCALE_PRESETS,
+  customScale,
+  drawnSize,
+  modeOfPercent,
+  percentOfMode,
+  scaleOfMode,
+} from './render-scale'
 import {
   applyThemeToDocument,
   buildThemeForPreset,
@@ -146,11 +157,13 @@ const TITLE_CASE: Values = {
   sdr: 'SDR',
   dci_p3: 'DCI-P3',
   bt2020: 'BT.2020',
+  cutscenes: 'Cutscenes only',
 }
 
 type CacheScope = 'pipelines' | 'textures' | 'old' | 'all'
 
 const MAX_LOG_LINES = 8000
+const SMT_TIP_KEY = 'neat.smtTipDismissed'
 const app = document.querySelector<HTMLDivElement>('#app')!
 
 /* Application State */
@@ -158,6 +171,13 @@ let boot: Bootstrap
 let config: Config
 let tab: Tab = 'Play'
 let hardware: Hardware | undefined
+let gameResolution: string | null = null
+let smtTipDismissed = false
+try {
+  smtTipDismissed = localStorage.getItem(SMT_TIP_KEY) === '1'
+} catch {
+  // No storage: dismissal lasts for this session only.
+}
 let values: Values = {}
 let consoleDefaults: Values = {}
 let definitions = new Map<string, Definition>()
@@ -434,7 +454,7 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const fg = settingValue('frame_generation')
   const fgOff = fg === 'default' || fg === 'off'
 
-  if (key === 'upscaler_mode' || key === 'upscaler_sharpening') {
+  if (key === 'upscaler_mode' || key === 'upscaler_sharpening' || key === 'fineHair') {
     if (up === 'off') return { disabled: true, offHint: 'Only when Upscaler is enabled.' }
   }
   if (key === 'renderScale' && up !== 'off') return { disabled: true, offHint: 'Only when Upscaler is Off.' }
@@ -1139,7 +1159,7 @@ function sliderText(key: string, step: string): string {
   const number = Number(step)
   if (!Number.isFinite(number)) return formatChoiceLabel(step)
   if (key === 'gamma') return `${step} · ${(number * 0.0533 + 1.6).toFixed(2)}γ`
-  if (key === 'first_person_fov') return `${step}°`
+  if (key === 'first_person_fov' || key === 'third_person_fov') return `${step}°`
   if (key.endsWith('_nits') || key === 'hdr_paper_white') return `${step} nits`
   return String(number)
 }
@@ -1155,15 +1175,26 @@ function formatSliderReadout(
   return { text: sliderText(key, step), isDefault: !isTitleModified(key), index, max, pct: (index / max) * 100 }
 }
 
-/** Without a size of the player's the game keeps the console's, whatever the screen has. */
-const consoleOutput = "Console's own (4K)"
+function parseResolutionPair(text: string | null | undefined): { width: number; height: number } | null {
+  const m = String(text ?? '').trim().match(/^(\d+)x(\d+)$/i)
+  if (!m) return null
+  const width = Number(m[1])
+  const height = Number(m[2])
+  return width > 0 && height > 0 ? { width, height } : null
+}
+
+/** Auto and the size it resolves to: the one chosen in-game, else the largest game size fitting the display. */
+function autoResolutionLabel(): string {
+  const size = autoResolution(config.launch, hardware, gameResolution)
+  return size ? `Auto (${formatChoiceLabel(size)})` : 'Auto (4K)'
+}
 
 function renderResolutionSelectHtml(id: string): string {
   const resDef = definitions.get('resolution')
   const choices = resDef?.choices ?? ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160']
   const current = config.launch.resolution
   const opts: [string, string][] = [
-    ['default', consoleOutput],
+    ['default', autoResolutionLabel()],
     ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
   ]
   return `
@@ -1175,13 +1206,110 @@ function renderResolutionSelectHtml(id: string): string {
     </div>`
 }
 
+function customModeOption(mode: string): [string, string][] {
+  return customScale(mode) === null ? [] : [[mode, `Custom (${percentOfMode(mode)}%)`]]
+}
+
+function renderScaleReadout(mode: string): { share: string; name: string; sizes: string; note: string } {
+  const upscaler = settingValue('upscaler')
+  if (upscaler === 'off') {
+    return { share: '—', name: '', sizes: '', note: "Upscaler is off: the game's own scaler sets the internal size." }
+  }
+  const preset = RENDER_SCALE_PRESETS.find(p => p.mode === mode)
+  const share = `${percentOfMode(mode)}%`
+  const name = mode === 'default' ? 'Auto (Quality)' : preset ? formatChoiceLabel(mode) : 'Custom'
+  const output =
+    parseResolutionPair(config.launch.resolution) ??
+    parseResolutionPair(autoResolution(config.launch, hardware, gameResolution)) ??
+    { width: 3840, height: 2160 }
+  const drawn = drawnSize(output, scaleOfMode(mode), {
+    dlss: isNvidiaGpu() && (upscaler === 'dlss' || upscaler === 'default'),
+  })
+  const note = drawn.held ? 'Clamped to the widest internal size the engine can light (4096 px).' : ''
+  return { share, name, sizes: `${drawn.width}×${drawn.height} → ${output.width}×${output.height}`, note }
+}
+
+/** Fine 33–100% upscaler render scale slider rendered directly below Upscaler quality. */
+function renderRenderScaleRow(dim: { disabled: boolean }): string {
+  const mode = settingValue('upscaler_mode')
+  const off = settingValue('upscaler') === 'off'
+  const disabled = off || dim.disabled ? ' disabled' : ''
+  const percent = percentOfMode(mode)
+  const at = (value: number) => (value - MIN_PERCENT) / (MAX_PERCENT - MIN_PERCENT)
+  const view = renderScaleReadout(mode)
+  const ticks = RENDER_SCALE_PRESETS.map(p => (
+    `<button type="button" class="scale-tick" style="--at:${at(p.percent)}" data-seg-kind="setting" data-seg-key="upscaler_mode" data-seg-value="${esc(p.mode)}" aria-pressed="${mode === p.mode}" title="${esc(`${formatChoiceLabel(p.mode)} (${p.percent}%)`)}" aria-label="${esc(`${formatChoiceLabel(p.mode)} (${p.percent}%)`)}"${disabled}>${p.tick}</button>`
+  )).join('')
+  return `
+    <div class="setting-row render-scale-row ${isTitleModified('upscaler_mode') ? 'is-modified' : ''} ${off || dim.disabled ? 'is-dimmed' : ''}" data-row-key="upscalerRenderScale">
+      <div class="setting-info">
+        <div class="setting-label-row">
+          <label class="setting-label" for="setting-render-scale">Render scale (33–100%)</label>
+          <span class="mod-dot" title="Modified from default"></span>
+        </div>
+        <p class="setting-desc">Share of the output width the upscaler draws from. Drag for any percentage from 33% to 100%, or click a mark for a preset.</p>
+      </div>
+      <div class="setting-control-cell wide">
+        <button type="button" class="btn sm icon-only ghost revert-btn" data-revert-kind="setting" data-revert-key="upscaler_mode"
+          title="Reset Render scale" aria-label="Reset Render scale"${disabled}>${icons.revert}</button>
+        <div class="render-scale">
+          <div class="render-scale-readout">
+            <strong id="render-scale-share">${esc(view.share)}</strong>
+            <span id="render-scale-name">${esc(view.name)}</span>
+            <span class="render-scale-sizes" id="render-scale-sizes">${esc(view.sizes)}</span>
+          </div>
+          <input type="range" id="setting-render-scale" class="slider-input ${mode === 'default' ? 'is-default' : ''}" data-render-scale
+            min="${MIN_PERCENT}" max="${MAX_PERCENT}" step="1" value="${percent}" style="--fill:${at(percent) * 100}%"
+            aria-valuetext="${esc([view.share, view.name, view.sizes].filter(Boolean).join(', '))}"${disabled}>
+          <div class="scale-ticks">${ticks}</div>
+          <p class="render-scale-note" id="render-scale-note">${esc(view.note)}</p>
+        </div>
+      </div>
+    </div>`
+}
+
+function previewRenderScale(slider: HTMLInputElement): void {
+  const mode = modeOfPercent(Number(slider.value))
+  const view = renderScaleReadout(mode)
+  for (const part of ['share', 'name', 'sizes', 'note'] as const) {
+    const node = el(`render-scale-${part}`)
+    if (node) node.textContent = view[part]
+  }
+  slider.style.setProperty('--fill', `${((Number(slider.value) - MIN_PERCENT) / (MAX_PERCENT - MIN_PERCENT)) * 100}%`)
+  slider.classList.remove('is-default')
+  slider.setAttribute('aria-valuetext', [view.share, view.name, view.sizes].filter(Boolean).join(', '))
+}
+
+/** Non-blocking advisory banner for AMD Ryzen X3D CPUs reporting 1 logical thread per core (SMT disabled). */
+function renderSmtTip(): void {
+  const host = el('smt-tip')
+  if (!host) return
+  const threads = hardware?.smtTip
+  host.hidden = smtTipDismissed || !threads || (tab !== 'Play' && tab !== 'Setup')
+  if (host.hidden || !threads) return
+  host.innerHTML = `<div class="notice-body"><strong>AMD X3D SMT may be disabled</strong><span>Windows reports ${threads.cores} cores and ${threads.logical} logical processors. If you experience stuttering, check SMT and motherboard gaming presets such as X3D Turbo Mode in your BIOS.</span><div class="notice-actions"><button type="button" class="btn sm" data-action="dismiss-smt-tip"><span>Dismiss</span></button></div></div>`
+}
+
+function dismissSmtTip(): void {
+  smtTipDismissed = true
+  try {
+    localStorage.setItem(SMT_TIP_KEY, '1')
+  } catch {
+    // No storage: dismissal lasts for this session only.
+  }
+  renderSmtTip()
+}
+
 function renderUpscalerModeSelectHtml(id: string, disabled = false): string {
   const def = definitions.get('upscaler_mode')
   const choices = def?.choices ?? ['native', 'ultra quality', 'quality', 'balanced', 'performance', 'ultra performance']
   const raw = settingValue('upscaler_mode')
-  // Unset/'default' is the engine's own scale: Quality (2/3) (dlss.rs scale_of).
+  // Unset/'default' is the engine's own scale: Quality (2/3).
   const current = raw === 'default' ? 'quality' : raw
-  const opts: [string, string][] = choices.map(c => [c, formatChoiceLabel(c)] as [string, string])
+  const opts: [string, string][] = [
+    ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
+    ...customModeOption(current),
+  ]
   return `
     <div class="select-wrap">
       <select id="${id}" class="select-native" data-setting="upscaler_mode"${disabled ? ' disabled' : ''}>
@@ -1663,6 +1791,17 @@ function renderTitleSettingRow(def: Definition): string {
   } else if (!isRes && segmentedTitleControls[def.key]) {
     const segOptions = def.key === 'frame_generation' ? frameGenerationOptions() : segmentedTitleControls[def.key]
     controlHtml = renderSegmentedHtml('setting', def.key, current, segOptions, dim.disabled)
+    if (def.key === 'frame_rate') {
+      const presetValues = new Set(segOptions.flatMap(o => o.matches ?? [o.value]))
+      const customVal = presetValues.has(current) ? '' : current
+      controlHtml = `
+        <div class="fps-cap-stack">
+          ${controlHtml}
+          <input id="${id}-custom" class="input fps-custom-input" type="number" data-custom-fps
+            min="10" max="1000" step="1" placeholder="10–1000" value="${esc(customVal)}"
+            title="Custom FPS cap (10–1000)" aria-label="Custom FPS cap (10–1000)"${dim.disabled ? ' disabled' : ''}>
+        </div>`
+    }
   } else if (!isRes && isBinarySwitchDef(def)) {
     const effectiveDefault = defaultChoice(def.key) ?? consoleDefaults[def.key]
     const offMatches = effectiveDefault === 'off' ? ['default', 'off'] : undefined
@@ -1684,12 +1823,15 @@ function renderTitleSettingRow(def: Definition): string {
     const selectedVal = concrete && current === 'default' ? concrete : current
     const consoleVal = !isRes ? consoleDefaults[def.key] : undefined
     const opts: [string, string][] = concrete
-      ? choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string])
+      ? [
+          ...choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
+          ...(def.key === 'upscaler_mode' ? customModeOption(selectedVal) : []),
+        ]
       : [
           [
             'default',
             isRes
-              ? consoleOutput
+              ? autoResolutionLabel()
               : def.defaultDetail
                 ? formatChoiceLabel(def.defaultDetail)
                 : consoleVal
@@ -1697,6 +1839,7 @@ function renderTitleSettingRow(def: Definition): string {
                   : 'Console default',
           ],
           ...choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
+          ...(def.key === 'upscaler_mode' ? customModeOption(selectedVal) : []),
         ]
     const attr = isRes ? 'data-option="resolution"' : `data-setting="${esc(def.key)}"`
     controlHtml = `
@@ -1723,7 +1866,7 @@ function renderTitleSettingRow(def: Definition): string {
           title="Reset ${esc(def.label)}" aria-label="Reset ${esc(def.label)}"${dim.disabled ? ' disabled' : ''}>${icons.revert}</button>
         ${controlHtml}
       </div>
-    </div>`
+    </div>${def.key === 'upscaler_mode' ? renderRenderScaleRow(dim) : ''}`
 }
 
 function renderLaunchFieldRow(field: LaunchFieldMeta): string {
@@ -2176,6 +2319,9 @@ function scheduleBindingsSave(label = 'Saved', delay = 180): void {
   }, delay)
 }
 
+const OWN_HOTKEYS = new Set(['ToggleOnFoot', 'ToggleCursorLock', 'ToggleFirstPerson', 'CycleAutoCenter'])
+const OWN_FORBIDDEN = new Set(['Mouse1', 'Mouse2', 'Mouse3', 'Mouse4', 'Mouse5', 'WheelUp', 'WheelDown', 'Alt', 'LAlt', 'RAlt'])
+
 function commitCapturedKey(token: string): void {
   if (!capturingBind || !bindingsState) return
   if (programKeys[token]) {
@@ -2183,6 +2329,10 @@ function commitCapturedKey(token: string): void {
     return
   }
   const { action, index } = capturingBind
+  if (OWN_HOTKEYS.has(action) && OWN_FORBIDDEN.has(token)) {
+    setNotice(`${token} cannot be used for a NEAT hotkey (mouse, wheel and Alt are reserved). Press a keyboard key.`, true)
+    return
+  }
   capturingBind = null
   const current = [...(bindingsState.keys[action] ?? [])]
   const existingIdx = current.findIndex(k => k.toLowerCase() === token.toLowerCase())
@@ -3954,16 +4104,19 @@ async function refreshSettings(report = false): Promise<void> {
   if (savingCount > 0 || Object.keys(pendingSettingWrites).length > 0 || !config.paths.dataDir) return
   const request = ++settingsRequest
   try {
-    const [snapshot, defaultsSnap] = await Promise.all([
+    const [snapshot, defaultsSnap, chosenRes] = await Promise.all([
       invoke<Values>('load_settings', { dataDir: config.paths.dataDir }),
       invoke<Values>('load_console_defaults', { dataDir: config.paths.dataDir }).catch(() => ({} as Values)),
+      invoke<string | null>('chosen_resolution', { dataDir: config.paths.dataDir }).catch(() => null),
     ])
     if (request !== settingsRequest) return
     const changed =
       JSON.stringify(snapshot) !== JSON.stringify(values) ||
-      JSON.stringify(defaultsSnap) !== JSON.stringify(consoleDefaults)
+      JSON.stringify(defaultsSnap) !== JSON.stringify(consoleDefaults) ||
+      chosenRes !== gameResolution
     values = snapshot
     consoleDefaults = defaultsSnap
+    gameResolution = chosenRes
     migrateRemovedChoices()
     if (changed) {
       if (tab === 'Play') updateQuickGraphics()
@@ -4550,6 +4703,7 @@ function selectTab(next: Tab, focus = false): void {
   if (tab !== next) {
     tab = next
     if (notice && !notice.error) setNotice()
+    renderSmtTip()
     renderPane()
     const canvas = el('canvas')
     if (canvas) canvas.scrollTop = 0
@@ -4571,6 +4725,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
   switch (name) {
     case 'dismiss-notice':
       setNotice()
+      break
+    case 'dismiss-smt-tip':
+      dismissSmtTip()
       break
     case 'undo-apply':
       if (beforeApply) {
@@ -5180,6 +5337,24 @@ function wireEvents(): void {
       return
     } else if (target.dataset.path) {
       void changePath(target.dataset.path as ShownPath, target.value.trim())
+    } else if (target.dataset.renderScale !== undefined) {
+      saveTitleSetting('upscaler_mode', modeOfPercent(Number(target.value)))
+      refreshSettingsViewPreservingFocus()
+    } else if (target.dataset.customFps !== undefined) {
+      const raw = target.value.trim()
+      if (!raw) {
+        saveTitleSetting('frame_rate', 'default')
+        refreshSettingsViewPreservingFocus()
+      } else {
+        const n = Number.parseInt(raw, 10)
+        if (Number.isFinite(n) && String(n) === raw && n >= 10 && n <= 1000) {
+          saveTitleSetting('frame_rate', String(n))
+          refreshSettingsViewPreservingFocus()
+        } else {
+          setNotice('FPS cap must be a whole number from 10 to 1000.', true)
+          refreshSettingsViewPreservingFocus()
+        }
+      }
     } else if (target.dataset.setting) {
       saveTitleSetting(target.dataset.setting, target.value)
       refreshSettingsViewPreservingFocus()
@@ -5231,6 +5406,8 @@ function wireEvents(): void {
       const clr = el('console-search-clear')
       if (clr) clr.hidden = !logSearch
       appendConsoleLines(logLines, true)
+    } else if (target.dataset.renderScale !== undefined) {
+      previewRenderScale(target)
     } else if (target.dataset.slider) {
       const key = target.dataset.slider
       const step = sliderSteps(key)[Number.parseInt(target.value, 10)] ?? 'default'
@@ -5595,6 +5772,7 @@ function mountShell(): void {
           <div class="canvas-inner">
             <div class="update-banner" id="update-banner" role="region" aria-label="NEAT update" hidden></div>
             <div class="notice" id="notice" role="status" hidden></div>
+            <div class="notice" id="smt-tip" role="status" hidden></div>
             <div id="pane" role="tabpanel"></div>
           </div>
         </main>
@@ -5769,10 +5947,11 @@ async function main(): Promise<void> {
   void invoke<Hardware>('hardware_info')
     .then(result => {
       hardware = result
+      renderSmtTip()
       if (tab === 'Play') {
         updateFactsBar()
         updateQuickGraphics()
-      } else if (tab === 'Settings' && settingsTab === 'upscaling') {
+      } else if (tab === 'Settings' && (settingsTab === 'upscaling' || settingsTab === 'graphics')) {
         drawSettingsTabContent()
       }
       const meta = el('topbar-meta')

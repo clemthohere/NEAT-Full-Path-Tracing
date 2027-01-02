@@ -74,6 +74,7 @@ pub(crate) mod handles;
 pub mod hdr;
 mod hdr_hooks;
 mod hooks;
+pub(crate) mod idle;
 pub(crate) mod kept;
 pub(crate) mod labels;
 mod layouts;

@@ -629,6 +629,38 @@ fn check_controllers(procs: &[String]) -> Check {
     }
 }
 
+// (Not MSI Afterburner itself: what it draws in a game is drawn by RivaTuner Statistics Server.)
+// Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6`) `pcsetup.rs` (GPL-3.0-or-later).
+const OVERLAYS: &[(&str, &str)] = &[("rtss.exe", "RivaTuner Statistics Server")];
+
+fn check_overlays(procs: &[String]) -> Option<Check> {
+    let found = running(OVERLAYS, procs);
+    (!found.is_empty()).then(|| {
+        Check::new(
+            "overlays",
+            "Overlays",
+            Status::Warn,
+            format!(
+                "{} running: its overlay (used by MSI Afterburner OSD) can crash Frame Generation or cost frames. Close it if you have problems.",
+                found.join(", ")
+            ),
+        )
+    })
+}
+
+fn check_smt(tip: Option<crate::hardware::SmtThreads>) -> Option<Check> {
+    let threads = tip?;
+    Some(Check::new(
+        "smt",
+        "AMD X3D SMT",
+        Status::Warn,
+        format!(
+            "Windows reports {} cores and {} logical processors on an X3D CPU. If you experience stuttering, check SMT and motherboard gaming presets such as X3D Turbo Mode in your BIOS.",
+            threads.cores, threads.logical
+        ),
+    ))
+}
+
 fn free_gb(path: &Path) -> Option<f64> {
     crate::cache::drive_free_bytes(path).map(|bytes| bytes as f64 / (1u64 << 30) as f64)
 }
@@ -681,6 +713,8 @@ pub fn run_checks(config: &Config, root: &Path, texture: &str) -> Vec<Check> {
         checks.push(check_shader_replace(config, root));
     }
     checks.push(check_controllers(&procs));
+    checks.extend(check_overlays(&procs));
+    checks.extend(check_smt(crate::hardware::smt_tip()));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
     checks
 }
@@ -1055,5 +1089,18 @@ mod tests {
 
         let after = check_shader_replace(&cfg, temp.path());
         assert_eq!(after.status, Status::Ok);
+    }
+
+    #[test]
+    fn afterburner_without_rivatuner_is_no_overlay() {
+        let procs = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(check_overlays(&procs(&["msiafterburner.exe"])).is_none());
+        let found = check_overlays(&procs(&["msiafterburner.exe", "rtss.exe"])).unwrap();
+        assert_eq!(found.status, Status::Warn);
+        assert!(found.detail.contains("RivaTuner Statistics Server"), "{}", found.detail);
+        assert!(check_smt(None).is_none());
+        let smt = check_smt(Some(crate::hardware::SmtThreads { cores: 8, logical: 8 })).unwrap();
+        assert_eq!(smt.status, Status::Warn);
+        assert!(smt.detail.contains("8 cores and 8 logical"), "{}", smt.detail);
     }
 }

@@ -51,7 +51,28 @@ pub const ACTION_KEYS: &[&str] = &[
     "LookDown",
     "LookLeft",
     "LookRight",
+    "ToggleOnFoot",
+    "ToggleCursorLock",
+    "ToggleFirstPerson",
+    "CycleAutoCenter",
 ];
+
+/// NEAT's own live hotkeys and their defaults when omitted from an older bindings.ini.
+const OWN_KEYS: &[(&str, &str)] = &[
+    ("ToggleOnFoot", "F11"),
+    ("ToggleCursorLock", "F12"),
+    ("ToggleFirstPerson", "F7"),
+    ("CycleAutoCenter", "F8"),
+];
+
+fn is_own_action(action: &str) -> bool {
+    OWN_KEYS.iter().any(|(name, _)| *name == action)
+}
+
+/// Keys only: the mouse is the game's, F9/F10 are the panels', and Alt belongs to Windows.
+fn can_be_own(code: u8) -> bool {
+    !matches!(code, 0x01 | 0x02 | 0x04 | 0x05 | 0x06 | 0x0E | 0x0F | 0x12 | 0xA4 | 0xA5 | 0x78 | 0x79)
+}
 
 /// Those with room for one key, of a list the first, and the key they have in a file that does not name them.
 pub const ONE_KEY: &[(&str, &str)] = &[
@@ -182,7 +203,7 @@ pub const KEY_NAMES: &[(u8, &[&str])] = &[
 pub const DEFAULT_INI: &str = "\
 # Save to reload bindings while playing, or use F10 -> Controls.
 # Restart to change Enabled, NativeAim, MenuMouse or prompt icons.
-# Live hotkeys: F11 = on-foot mode, F12 = cursor lock, F8 = auto-center, [/] = AimSensitivity (F5/F6 left to mods such as quicksave)
+# Live hotkeys: [/] = AimSensitivity, and the last four lines (F5/F6 left to mods such as quicksave)
 Sensitivity = 0.135
 NativeAim = 1
 AimSensitivity = 0.0015
@@ -235,6 +256,11 @@ LookUp = I
 LookDown = K
 LookLeft = J
 LookRight = L
+# NEAT's own hotkeys. none turns one off. A game control on the same key has it first.
+ToggleOnFoot = F11
+ToggleCursorLock = F12
+ToggleFirstPerson = F7
+CycleAutoCenter = F8
 ";
 
 /// What the launcher writes there: the camera behind a car goes back only if the player asks for it.
@@ -305,7 +331,10 @@ impl Bindings {
     /// Whether every action has the same keys, whatever names they go by.
     fn same_keys(&self, other: &Self) -> bool {
         let keys = |b: &Self, action| b.keys.get(action).map(|keys| keys.iter().map(|name| key(name)).collect::<Vec<_>>());
-        ACTION_KEYS.iter().all(|&action| keys(self, action) == keys(other, action))
+        ACTION_KEYS
+            .iter()
+            .filter(|&&action| !is_own_action(action))
+            .all(|&action| keys(self, action) == keys(other, action))
     }
 }
 
@@ -485,9 +514,16 @@ impl Decoded {
     }
 
     fn bind(&mut self, action: &'static str, value: &str) -> bool {
-        self.has_actions = true;
         let (names, all) = keys_of(value);
         let bound = self.bindings.keys.entry(action.to_owned()).or_default();
+        if is_own_action(action) {
+            let (valid, bad): (Vec<_>, Vec<_>) =
+                names.into_iter().partition(|name| key(name).is_some_and(can_be_own));
+            *bound = valid;
+            self.named.insert(action);
+            return all && bad.is_empty();
+        }
+        self.has_actions = true;
         if ONE_KEY.iter().any(|(one, _)| *one == action) {
             // (The last line counts, and one with something wrong in it not at all.)
             if !all {
@@ -517,6 +553,9 @@ impl Decoded {
         };
         usual("Focus", "CapsLock");
         for (action, name) in ONE_KEY {
+            usual(action, name);
+        }
+        for (action, name) in OWN_KEYS {
             usual(action, name);
         }
         if !PITCH.iter().any(|(action, _)| named.contains(action)) {
@@ -559,7 +598,16 @@ fn checked(name: &str, value: &str) -> Result<String> {
         "Prompts" => normalize_prompts(value).context("Prompts must be auto, keys, xbox, or playstation")?.to_owned(),
         "VehicleAutoCenter" => normalize_auto_center(value).context("Vehicle auto-center must be auto, off, or on")?.to_owned(),
         action if ACTION_KEYS.contains(&action) && !is_unbound(value) => {
-            value.split(',').map(normalize_key).collect::<Result<Vec<_>>>()?.join(", ")
+            let keys = value.split(',').map(normalize_key).collect::<Result<Vec<_>>>()?;
+            if is_own_action(action) {
+                for k in &keys {
+                    ensure!(
+                        key(k).is_some_and(can_be_own),
+                        "{k} cannot be used for a NEAT hotkey (mouse, Alt, F9 and F10 are reserved)"
+                    );
+                }
+            }
+            keys.join(", ")
         }
         _ => value.to_owned(),
     })
@@ -577,7 +625,7 @@ fn edit(text: &str, before: &Bindings, after: &Bindings) -> Result<String> {
         return Ok(text.to_owned());
     }
     let mut text = text.to_owned();
-    if changes.iter().any(|(name, _)| ACTION_KEYS.contains(name)) {
+    if changes.iter().any(|(name, _)| ACTION_KEYS.contains(name) && !is_own_action(name)) {
         let mut now = decode(&text);
         if !now.has_actions {
             // (With its first action the others would lose their keys.)
@@ -800,5 +848,31 @@ mod tests {
             assert_eq!(reset(), Some((name.to_owned(), text.to_owned())));
             assert_eq!(load(&path).unwrap().bindings, Bindings::default());
         }
+    }
+
+    #[test]
+    fn own_hotkeys_backfill_customize_clear_and_reject_reserved() {
+        // Older bindings.ini without the four NEAT hotkeys gets NEAT defaults.
+        let (legacy, wrong) = parse("MoveUp = W\n");
+        assert!(wrong.is_empty());
+        assert_eq!(legacy.keys["ToggleOnFoot"], vec!["F11"]);
+        assert_eq!(legacy.keys["ToggleCursorLock"], vec!["F12"]);
+        assert_eq!(legacy.keys["ToggleFirstPerson"], vec!["F7"]);
+        assert_eq!(legacy.keys["CycleAutoCenter"], vec!["F8"]);
+
+        // Customizing or clearing to none works and preserves normal actions.
+        let (custom, wrong) = parse("ToggleFirstPerson = F4, Home\nToggleCursorLock = none\n");
+        assert!(wrong.is_empty());
+        assert_eq!(custom.keys["ToggleFirstPerson"], vec!["F4", "Home"]);
+        assert!(custom.keys["ToggleCursorLock"].is_empty());
+        assert_eq!(custom.keys["MoveUp"], vec!["W"]);
+
+        // Mouse/Alt/F9/F10 are rejected for own hotkeys.
+        let page = Bindings::default();
+        assert!(edit(&new_file(), &page, &with(&page, "ToggleFirstPerson", &["Mouse1"])).is_err());
+        assert!(edit(&new_file(), &page, &with(&page, "ToggleFirstPerson", &["F10"])).is_err());
+        assert!(edit(&new_file(), &page, &with(&page, "ToggleFirstPerson", &["Alt"])).is_err());
+        let saved = edit(&new_file(), &page, &with(&page, "ToggleFirstPerson", &[])).unwrap();
+        assert!(saved.contains("ToggleFirstPerson = none"));
     }
 }

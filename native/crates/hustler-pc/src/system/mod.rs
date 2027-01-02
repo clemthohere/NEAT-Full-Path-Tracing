@@ -17,6 +17,7 @@ pub mod program;
 mod reads;
 mod room;
 mod saves;
+pub(crate) use saves::last_autosave;
 mod services;
 mod store;
 mod streamed;

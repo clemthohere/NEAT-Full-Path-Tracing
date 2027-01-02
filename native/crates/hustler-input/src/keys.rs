@@ -15,9 +15,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 /// The mouse's buttons, as virtual keys.
 pub(crate) const MOUSE: Keys = Keys([1 << 1 | 1 << 2 | 1 << 4 | 1 << 5 | 1 << 6, 0, 0, 0]);
-/// F7, F9 and F10 are the program's own (first person, the figures' panel, the settings).
+/// F9 and F10 are the program's own (the figures' panel and the settings).
 pub(crate) const fn is_ours(vk: u8) -> bool {
-    matches!(vk, 0x76 | 0x78 | 0x79)
+    matches!(vk, 0x78 | 0x79)
 }
 
 /// The keys the game may be given: of Shift, Ctrl and Alt the side, never the key without one, and none of ours.
@@ -282,7 +282,7 @@ pub(crate) fn was_unfocused() -> bool {
 }
 
 /// The key of a message, with its side.
-fn key(vk: u8, lparam: isize) -> u8 {
+pub(crate) fn key(vk: u8, lparam: isize) -> u8 {
     let extended = lparam & 1 << 24 != 0;
     match vk {
         0x10 if (lparam >> 16) & 0xFF == 0x36 => 0xA1,
@@ -534,10 +534,10 @@ mod tests {
             assert!(count.get() <= 16 + 5);
         }
         assert_eq!(seen.get(), GAME_KEYS);
-        for vk in [0, 3, 7, 0x10, 0x11, 0x12, 0x76, 0x78, 0x79, 0xFF] {
+        for vk in [0, 3, 7, 0x10, 0x11, 0x12, 0x78, 0x79, 0xFF] {
             assert!(!GAME_KEYS.has(vk));
         }
-        assert_eq!(GAME_KEYS.iter().count(), 5 + 247 - 6);
+        assert_eq!(GAME_KEYS.iter().count(), 5 + 247 - 5);
     }
 
     #[test]
