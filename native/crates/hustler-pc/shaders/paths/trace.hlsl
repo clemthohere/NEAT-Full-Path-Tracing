@@ -376,29 +376,37 @@ void pairsBy(uint2 view, uint2 said, uint3 v, out float2 a, out float2 b, out fl
     b = select(floats, asfloat(y), max(float2((q.y << 16) >> 16, q.y >> 16) / 32767.0, -1.0) * scale);
     c = select(floats, asfloat(z), max(float2((q.z << 16) >> 16, q.z >> 16) / 32767.0, -1.0) * scale);
 }
-// Twice the size of a triangle as it was made, by where its corners are in the
-// title's own list of them: three floats each (3), or steps of 24, 24 and 16 bits
-// (2) whose lengths stand at 112. 0: not known.
-float madeBy(uint2 view, uint3 v)
+// Edges of a triangle in object space from the title's vertex buffer (3: float3, 2: quantized 24/24/16-bit).
+bool triangleEdges(uint2 view, uint3 v, out float3 e, out float3 f)
 {
+    e = 0.0; f = 0.0;
     ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
     uint s = view.y, w = b.Load(s), form = w & 31u;
     float3 far_ = asfloat(b.Load3(112u + s));
     uint3 at = ((w >> 3) & 60u) * v + ((w >> 7) & 0x1fffffcu) + s;
-    float3 e, f;
     if (form == 3u)
     {
         float3 p = asfloat(b.Load3(at.x));
         e = asfloat(b.Load3(at.y)) - p; f = asfloat(b.Load3(at.z)) - p;
+        return true;
     }
-    else if (form == 2u)
+    if (form == 2u)
     {
         uint2 p = b.Load2(at.x), q = b.Load2(at.y), r = b.Load2(at.z);
         int3 o = int3(p.x >> 8, (p.x & 255u) | ((p.y & 65535u) << 8), p.y >> 16);
         e = float3(int3(q.x >> 8, (q.x & 255u) | ((q.y & 65535u) << 8), q.y >> 16) - o) * far_;
         f = float3(int3(r.x >> 8, (r.x & 255u) | ((r.y & 65535u) << 8), r.y >> 16) - o) * far_;
+        return true;
     }
-    else return 0.0;
+    return false;
+}
+// Twice the size of a triangle as it was made, by where its corners are in the
+// title's own list of them: three floats each (3), or steps of 24, 24 and 16 bits
+// (2) whose lengths stand at 112. 0: not known.
+float madeBy(uint2 view, uint3 v)
+{
+    float3 e, f;
+    if (!triangleEdges(view, v, e, f)) return 0.0;
     float area = length(cross(e, f));
     return isfinite(area) ? area : 0.0;
 }
@@ -763,6 +771,62 @@ static bool gMirrored = false; // whether the place is seen in a mirror
 #endif
 #include "suns.hlsli"
 #include "tint.hlsli"
+// Normal-map relief for what smooth mirrors show within 15 m (Point 7 step 4; Lengyel 2001 / Schuler 2007 analytical
+// triangle TBN using gTurned right after intersect1 + rounded). Smoothly fades 12..15 m and stays strictly inside the
+// geometric hemisphere and view-facing half-space.
+#define MIRROR_NORM_FAR 15.0
+float3 mirrorNormal(Hit h, float3 geomN, float3 d, float spread)
+{
+    if (!gKnown || !h.shaped || !(h.t < MIRROR_NORM_FAR) || !(spread < 0.1)) return h.normal;
+    Thing its_ = thingOf(h.record);
+    uint number = its_.head.x >> 22;
+    if (its_.its.w == 0u || number >= 512u) return h.normal;
+    uint normSlot = normalSlotOf(number);
+    if (normSlot == 0u) return h.normal;
+    uint normHandle = matWord(its_.its.w + normSlot * 4u), slot = normHandle & 0x7ffffffu;
+    if (slot < 16u || slot >= NOTHING) return h.normal;
+    uint k = kindOf(slot);
+    if (k != 4u && k != 5u) return h.normal;
+    uint amiss = gAmiss, amissOf = gAmissOf, wrong = gWrong;
+    uint stood = kinds.Load(viewOf(its_.verts) << 2), listed = kinds.Load(viewOf(its_.head.w) << 2);
+    uint2 vb = bytesBy(viewOf(its_.verts), stood, IS_VERTICES);
+    if (vb.x == NO_BYTES) { gAmiss = amiss; gAmissOf = amissOf; gWrong = wrong; return h.normal; }
+    uint3 v = cornersBy(its_.head, h.prim, listed);
+    float3 e1, e2;
+    if (!triangleEdges(vb, v, e1, e2)) { gAmiss = amiss; gAmissOf = amissOf; gWrong = wrong; return h.normal; }
+    gVb = vb.x; gVs = vb.y; gV = v; gW3 = float3(1.0 - h.bary.x - h.bary.y, h.bary);
+    Uv uv0 = placed(coordinates(12u), number, h.instance, recordWord(h.record, 96));
+    float det = uv0.e.x * uv0.f.y - uv0.e.y * uv0.f.x;
+    if (!(abs(det) > 1e-8) || !isfinite(det)) { gAmiss = amiss; gAmissOf = amissOf; gWrong = wrong; return h.normal; }
+    float3 E1 = mul(gTurned, e1), E2 = mul(gTurned, e2);
+    float invDet = 1.0 / det;
+    float3 tRaw = (uv0.f.y * E1 - uv0.e.y * E2) * invDet;
+    float3 bRaw = (-uv0.f.x * E1 + uv0.e.x * E2) * invDet;
+    float3 n = h.normal;
+    float3 t = tRaw - n * dot(n, tRaw);
+    float tl = dot(t, t);
+    if (!(tl > 1e-10) || !isfinite(tl)) { gAmiss = amiss; gAmissOf = amissOf; gWrong = wrong; return n; }
+    t *= rsqrt(tl);
+    float3 b = cross(n, t);
+    if (dot(b, bRaw) < 0.0) b = -b;
+    float area = length(cross(e1, e2));
+    gArea = isfinite(area) ? h.stretch * area : 0.0; gFoot = 0.0015 + spread * h.t; gShaped = gArea > 0.0;
+    float4 ns = tap(normHandle, k, uv0, float4(0.5, 0.5, 1.0, 1.0));
+    gAmiss = amiss; gAmissOf = amissOf; gWrong = wrong;
+    float2 nxy = ns.xy * 2.0 - 1.0;
+    float len2 = dot(nxy, nxy);
+    if (!all(isfinite(nxy)) || len2 >= 0.98) return n;
+    float fade = saturate((MIRROR_NORM_FAR - h.t) * (1.0 / 3.0));
+    nxy *= fade;
+    len2 = dot(nxy, nxy);
+    if (len2 > 0.7225) { nxy *= 0.85 * rsqrt(len2); len2 = 0.7225; }
+    float nz = sqrt(max(1e-4, 1.0 - len2));
+    float3 mapped = normalize(t * nxy.x + b * nxy.y + n * nz);
+    float nd = dot(mapped, -d);
+    if (nd < 0.05) mapped = normalize(mapped - d * (0.05 - nd));
+    if (!all(isfinite(mapped)) || dot(mapped, geomN) < 0.35 || dot(mapped, -d) < 0.02) return n;
+    return mapped;
+}
 // The title's generic GI colour: diffuse texture times the tint palette row
 // picked by the vertex colour. Filtered at the footprint of a diffuse ray.
 bool family0(uint head) { uint f = head & 7u; return f == 0u || f == 3u || f == 4u; }
@@ -826,13 +890,15 @@ float3 hairColour(float3 p); // path.hlsl
 static uint gHead; // its record's first word, for "glow" right after "albedo"
 float3 albedo(Hit h, float footprint, out uint what)
 {
-    what = 0; gVarnish = false; gFinished = false; gOwn = 0.3;
+    what = 0; gVarnish = false; gFinished = false; gCoat = 0.0; gOwn = 0.3;
     Thing its_ = thingOf(h.record);
     uint4 head = its_.head;
     gHead = head.x;
     gCut = cutOut(its_) || (head.x & 7u) == 3u;
     bool generic = ((head.x >> 16) & 1u) || family0(head.x);
     uint family = head.x & 7u;
+    // People's hair shells (material 84) use hairColour directly without triggering unruled(84).
+    if (head.x >> 22 == 84u) { what = 1; return hairColour(h.position); }
     // (for "glow" too, that comes right after)
     uint stood = kinds.Load(viewOf(its_.verts) << 2), listed = kinds.Load(viewOf(head.w) << 2);
     uint2 vb = bytesBy(viewOf(its_.verts), stood, IS_VERTICES);
@@ -862,7 +928,7 @@ float3 albedo(Hit h, float footprint, out uint what)
             world.Store2(at + 4u, uint2(head.x, gAmiss | (gAmiss >> 24 ? 0u : kindOf(min(gAmiss, NOTHING)) << 24)));
             world.InterlockedOr(at + 12u, gAmissOf | (its_.its.w ? 0u : 32u), times);
             uint plain = kindOf(viewOf(its_.its.x));
-            if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; }
+            if (family0(head.x) && !carPart(head.x >> 22) && (plain == 4u || plain == 5u)) { ruled = false; gFinished = false; gVarnish = false; gCoat = 0.0; }
         }
         if (ruled)
         {
@@ -874,7 +940,6 @@ float3 albedo(Hit h, float footprint, out uint what)
         }
     }
     if (family == 2u) { what = 1; return 0.28; } // vehicles: a paint mask, not a colour
-    if (head.x >> 22 == 84u) { what = 1; return hairColour(h.position); }
     if (its_.its.x == 0u)                        // far trees: impostors
     {
         if (family == 3u) { what = 1; return float3(0.09, 0.12, 0.04); }

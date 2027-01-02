@@ -477,6 +477,12 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // people far away (4). Nothing else may be kept here: when
 // a counter shared the place of the coats, cars came out in any colour.
 #define OFF_WORN 10368u
+// Learned second-layer clearcoat / wet-film table for hit surfaces ("coatSeen", stages.hlsl; "coatOfHit", path.hlsl):
+// 256 entries x 8 bytes = 2048 bytes in [10432..12480) between OFF_WORN and OFF_MET (0 MiB VRAM delta).
+// Word 0: 24-bit hash tag (bits 8..31) | 7-bit coat roughness (bits 1..7) | 1-bit water flag (bit 0).
+// Word 1: 10-bit material number (bits 0..9) | 6-bit confidence share (bits 10..15) | 16-bit last tick (bits 16..31).
+#define OFF_COATS 10432u
+#define COATS 256u
 // For the log: what light meets on its way to 16 places ("ask"), 16 x 64 bytes.
 #define OFF_MET 12480u
 // One bit for each number of a material that shone in the last picture where a mirror asked it (16 x 32), for

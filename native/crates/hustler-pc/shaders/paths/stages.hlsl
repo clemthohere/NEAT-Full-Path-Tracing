@@ -483,7 +483,7 @@ void starts(uint3 id : SV_DispatchThreadID)
     header();
     if (any(id.xy >= gFull) || gFull.x * gFull.y > PIXELS) return;
     uint index = id.y * gFull.x + id.x;
-    uint3 g = world.Load3(OFF_FG + index * 16u);
+    uint4 g = world.Load4(OFF_FG + index * 16u);
     float z = asfloat(g.x);
     if (!(z > 0.0 && z < FAR_FADE)) return;
     float3 p = viewRay(id.xy) * z, n = plane(int2(id.xy), p, z, unpackNormal(g.y));
@@ -493,13 +493,20 @@ void starts(uint3 id : SV_DispatchThreadID)
     [branch] if (TWO_SCENES && !outer.found && z < GAP_Z && !isPlant(stuff) && !isHair(stuff, gTick) && inGap(p, -normalize(p), z)) { outer.before = GAP_OUT; outer.found = true; }
     [branch] if (TWO_SCENES && !outer.person && z < GAP_Z && n.z < -0.7) outer.before = max(outer.before, inSlit(p, n, -normalize(p), z));
     world.Store(OFF_SUN + index * 4u, (world.Load(OFF_SUN + index * 4u) & 255u) | packOuter(outer));
-    // Now and then what lets light through here is looked up, for the rays that meet it ("sheetOf").
+    // Now and then what lets light through here, or wears a second layer (varnish / wet film), is looked up for secondary rays.
     uint dice = hash32(index ^ hash32(gTick * 0x9e3779b9u));
-    float thin = (dice & 63u) || outer.person || isPlant(stuff) || isHair(stuff, gTick) ? 0.0 : thinAt(index);
-    [branch] if (thinEnough(thin) && isNear(p) && block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.06) >= 0.0)
+    bool plainPixel = !(dice & 63u) && !outer.person && !isPlant(stuff) && !isHair(stuff, gTick);
+    float thin = plainPixel ? thinAt(index) : 0.0;
+    bool wantsSheet = thinEnough(thin);
+    bool velvetOnly = ((stuff >> 23) & 7u) == (gTick & 7u) && (stuff & STUFF_VELVET) != 0u && !(g.z & 128u);
+    bool hasCoat = WET && (g.w >> 31) != 0u && !velvetOnly;
+    bool wantsCoat = plainPixel && (hasCoat || !(dice & 1023u));
+    [branch] if ((wantsSheet || wantsCoat) && isNear(p) && block(1u, LAMP_SEES, p + n * 0.04, -n, 0.0, 0.06) >= 0.0)
     {
         uint its = gBlocker;
-        sheetSeen(its, stuff, thin, alone(p, n), float(dice >> 8) * 0x1p-24);
+        float u = float(dice >> 8) * 0x1p-24;
+        if (wantsSheet) sheetSeen(its, stuff, thin, alone(p, n), u);
+        if (wantsCoat) coatSeen(its, hasCoat, float((g.w >> 24) & 127u) / 127.0, (g.z & 128u) != 0u, u);
     }
     tellWrong();
 }
@@ -791,7 +798,12 @@ void shoot(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     bool cell = (ray.x & OF_CELL) != 0u, below = !h.kind && s.way.z < 0.0;
     if ((s.kind == 2u || cell) && ((below && (!cell || !clear(s.from + float3(0.0, 0.0, 0.125), s.way, 1.5)))
         || buried(s.from, s.way, s.begin, h.kind ? min(h.t, 0.5) : 0.5, h.kind && h.t < 0.5))) { h = (Hit)0; h.prim = 1u; }
-    else if (h.kind && s.spread < 0.1) h.normal = rounded(h, s.way);
+    else if (h.kind && s.spread < 0.1)
+    {
+        float3 geomN = h.normal;
+        h.normal = rounded(h, s.way);
+        if (h.t < MIRROR_NORM_FAR) h.normal = mirrorNormal(h, geomN, s.way, s.spread);
+    }
     uint area = f32tof16(clamp(h.stretch, 0.0, 65000.0));
     uint2 there = h.kind ? uint2((asuint(max(h.t, 1e-6)) & ~15u) | lift, packNormal(h.normal)) : 0u;
     if (glazed && (h.kind || !h.prim)) there = uint2(h.kind ? there.x | 0x80000000u : 0u, (h.kind ? fewer(there.y) : 1u) | packGlaze(left, hash32(i ^ gTick * 0x9e3779b9u)));

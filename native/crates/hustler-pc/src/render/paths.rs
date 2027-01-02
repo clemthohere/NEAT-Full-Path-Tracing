@@ -12,6 +12,8 @@
 //!
 //! Everything of the frame lies in one buffer of ours, [`World`], whose layout is `shaders/paths/shared.hlsli`'s. While the setting is off there is no
 //! such buffer, nothing is dispatched and nothing of the engine's is left out.
+#[cfg(test)]
+mod materials_tests;
 pub(super) mod passes;
 mod sorted;
 pub(super) mod tables;

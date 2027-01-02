@@ -14,6 +14,7 @@ static bool gShaped;
 
 static bool gVarnish = false; // it is painted: see "varnish"
 static float2 gFinish;        // how much of a metal it is, and how rough
+static float2 gCoat = 0.0;    // clearcoat second layer: weight, perceptual roughness (vehicles)
 // How it shines, for whoever asks beside its colour ("gAsks"): that is known, and then stands in "gFinish"; what else than metal
 // of it mirrors is 0.04 and 0.04 times "gSheen".
 static bool gAsks = false, gFinished = false;
@@ -222,9 +223,9 @@ float3 linearOf(float3 c) { return select(c > 0.04045, pow(max((c + 0.055) / 1.0
 // title roughens what is seen at a slant a little more, and has scratches and dirt over some: left out, as the colour leaves them out.)
 float3 sheenOf(uint picture, Uv u, uint constant)
 {
-    uint amiss = gAmiss; // (without it a thing is no other colour)
+    uint amiss = gAmiss, amissOf = gAmissOf; // (without it a thing is no other colour)
     float4 m = tap(picture, u, float4(0.0, -1.0, 0.0, 0.0));
-    gAmiss = amiss;
+    gAmiss = amiss; gAmissOf = amissOf;
     return float3(m.xy, constant < NO_SHEEN ? matReal(constant) : 0.0);
 }
 void finished(float3 sheen)
@@ -261,7 +262,9 @@ float3 layered(uint list, uint constants, Uv uv0, uint row, uint which)
         else if (many == 3u) part = saturate(i == 0u ? 3.0 * red : (i == 1u ? 3.0 * (red - 0.34) : 3.0612247 * (red - 0.6733333)));
         if (many > 1u && !(part > 0.0)) break;
         uint x = LAYERS[at + 2u + i * 3u], y = LAYERS[at + 3u + i * 3u], z = LAYERS[at + 4u + i * 3u], w = constants + PLACE(z, 0u);
+        uint amissM = gAmiss, amissOfM = gAmissOf;
         float4 mask = tap(matWord(list + PLACE(x, 1u)), either(SET(y, 2u) == 1.0, uv0, uv1), 0.0);
+        gAmiss = amissM; gAmissOf = amissOfM;
         float amount = dot(mask, float4(matReal(w), matReal(w + 4u), matReal(w + 8u), matReal(w + 12u)));
         if (SET(y, 3u) != 0.0) amount = 1.0 - amount;
         amount = saturate(amount * part + part);
@@ -640,9 +643,9 @@ bool painted(uint number, uint family, uint record, uint instance, out float3 co
     }
     if (number != 191u)
     {
-        // The varnish makes it as smooth as itself: polished paint and dull paint differ by that alone.
+        // Preserve base paint/metal finish separately from the dielectric clearcoat layer ("varnish" / "truth").
         if (listed_ && ours && !rim && !far) soiled(list, look, flags, (which_ & 8u) != 0u, 1.0 - own.y, colour, gFinish, coated, fold);
-        gFinish.y = lerp(gFinish.y, max(coated.y * coated.y, 0.001), saturate(coated.x));
+        gCoat = all(isfinite(coated)) ? float2(saturate(coated.x), clamp(coated.y, 0.02, 1.0)) : 0.0;
         if (gAsks) { gFinished = all(isfinite(gFinish)); gSheen = 0.0; }
         colour *= fold;
     }
@@ -729,7 +732,8 @@ bool said(uint number, uint instance, uint at, out float4 its)
     its = 0.0;
     uint rows = rawWord(gLists.zw, ((instance >> 10) & 8191u) * 68u + 56u);
     at += (instance & 1023u) * 64u;
-    if (rows == 0xffffffffu) unruled(number);
+    // Ruled materials (e.g. 27, 287) whose instance lacks a per-part table fall back cleanly without polluting materials_without_a_rule.
+    if (rows == 0xffffffffu && ruleOf(number & 511u) == 0u) unruled(number);
     if (!ownWord(rows, at, rows)) return false;
     its = bytes4(rows) / 255.0;
     return true;
@@ -744,6 +748,15 @@ uint fromList(uint list, uint k)
     [branch] if (k > 7u) its = matWord(list + k * 4u);
     return its;
 }
+// Verified normal-map texture slot in the material's list, or 0 where not known.
+// Matches the engine's deferred G-buffer layout (PS_DeferredTextured / PS_DeferredTexturedStdNC: spec slot + 1).
+uint normalSlotOf(uint number)
+{
+    if (number >= 512u) return 0u;
+    uint row = FINISHES[(SHINES_AS[number >> 2] >> ((number & 3u) * 8u)) & 31u];
+    uint how = row & 255u, pic = (row >> 8) & 255u;
+    return (how == 1u || how == 4u) && pic >= 1u ? pic + 1u : 0u;
+}
 // How a material shines that one picture, or none, says it of: "uv0" as its colour has it.
 void shines(uint number, uint instance, uint list, uint constants, Uv uv0)
 {
@@ -753,7 +766,12 @@ void shines(uint number, uint instance, uint list, uint constants, Uv uv0)
     {
         float4 its = 0.0;
         if (matReal(constant) == 0.0) its.zw = float2(matReal(constant + 4u), matReal(constant + 8u));
-        else if (!said(number, instance, 60u, its)) return;
+        else if (!said(number, instance, 60u, its))
+        {
+            float2 fallback = float2(matReal(constant + 4u), matReal(constant + 8u));
+            if (!all(isfinite(fallback)) || any(fallback < 0.0) || any(fallback > 1.0)) return;
+            its.zw = fallback;
+        }
         finished(float3(its.zw, 0.0));
         return;
     }
@@ -843,7 +861,9 @@ bool titleColour(uint4 head, uint record, uint instance, float u, out float3 col
             float wear = 0.0;
             if (width != 0.0) 
             {
+                uint amissW = gAmiss, amissOfW = gAmissOf;
                 float4 its = tap(select(kind == 5u, gNext.x, gFirst.y), uv0, select(kind == 5u, 0.0, 1.0).xxxx);
+                gAmiss = amissW; gAmissOf = amissOfW;
                 wear = select(kind == 5u, its.z, 1.0 - its.w);
             }
             float keep = 1.0 - wear * width, sharp = smooth3(saturate(2.0 * keep));

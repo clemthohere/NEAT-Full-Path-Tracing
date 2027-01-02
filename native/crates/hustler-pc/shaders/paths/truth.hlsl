@@ -336,7 +336,12 @@ float3 truly(float3 o, float3 d, float start, float wide, bool behind, float3 fa
                 even = glossWhole(m.f0, sqrt(m.alpha), max(dot(h.normal, v), 0.02), m.more);
                 m.dull *= 1.0 - max(even.x, max(even.y, even.z));
             }
-            else { m.f0 = lerp(0.04, a, metal); m.alpha = max(rough * rough, 0.02); }
+            else
+            {
+                // Preserve vehicle clearcoat polish from gCoat (Rule 5: keep truth.hlsl lean for WARP).
+                float r = lerp(rough, max(gCoat.y * gCoat.y, 0.001), saturate(gCoat.x));
+                m.f0 = lerp(0.04, a, metal); m.alpha = max(r * r, 0.02);
+            }
         }
         [branch] if (b == 0u && gFromPlace)
         {

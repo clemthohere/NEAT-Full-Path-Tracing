@@ -535,32 +535,50 @@ float3 lookOn(Look k)
     return all(isfinite(all_)) ? max(all_, 0.0) : 0.0;
 }
 // What the varnish of a painted thing, or its metal, shows to whoever looks at
-// it in a mirror: the sky or what stands there, and the sun. Without it cars in
-// windows looked like clay. (This is the sun; the rest is for "lookOn".)
-float3 varnish(Hit h, float3 d, float3 a, float2 finish, out float3 coat, out Look k_)
+// it in a mirror: dual-layer dielectric clearcoat (F0 = 0.04) over attenuated
+// metallic/paint base, with unbiased stochastic lobe selection (1 ray) and dual-lobe sun highlight.
+// Energy conservation: fCoat + (1 - fCoat) * fBase <= 1.0 per channel at every angle.
+float3 varnish(Hit h, float3 d, float3 a, float2 finish, float2 clearcoat, out float3 coat, out Look k_)
 {
-    float nv = saturate(-dot(h.normal, d)), rough = saturate(finish.y), alpha = max(rough * rough, 0.02);
-    float3 f = lerp(0.04, a, saturate(finish.x));
-    f += (max(1.0 - rough, f) - f) * pow(1.0 - nv, 5.0);
-    coat = saturate(f);
+    float nv = saturate(-dot(h.normal, d)), baseRough = saturate(finish.y), baseAlpha = max(baseRough * baseRough, 0.02);
+    float coatW = saturate(clearcoat.x), coatRough = clamp(clearcoat.y, 0.02, 1.0), coatAlpha = max(coatRough * coatRough, 0.004);
+    float k5 = pow(1.0 - nv, 5.0);
+    float fCoat = coatW * (0.04 + 0.96 * k5);
+    float underT = 1.0 - fCoat;
+    float3 fBase = lerp(0.04, a, saturate(finish.x));
+    fBase += (max(1.0 - baseRough, fBase) - fBase) * k5;
+    float3 fBaseEff = underT * fBase;
+    float3 fTotal = saturate(fCoat.xxx + fBaseEff);
+    coat = fTotal;
+    // Unbiased stochastic lobe pick between dielectric clearcoat and underlying metallic/paint base.
+    float baseL = lum(fBaseEff);
+    float pCoat = coatW > 0.01 ? (baseL > 1e-4 ? clamp(fCoat / (fCoat + baseL), 0.1, 0.9) : 1.0) : 0.0;
+    bool pickCoat = pCoat > 0.0 && rnd() < pCoat;
+    float lobeRough = pickCoat ? coatRough : baseRough;
+    float lobeAlpha = pickCoat ? coatAlpha : baseAlpha;
+    float3 lobeShare = pickCoat ? (fCoat / max(pCoat, 1e-4)).xxx : (fBaseEff / max(1.0 - pCoat, 1e-4));
     // Polished paint is a mirror; what is dull sends each way its own share, as a facet of it lies.
     float3 t, k;
     frame(h.normal, t, k);
-    float3 lean_ = facet(float3(-dot(d, t), -dot(d, k), max(nv, 0.02)), max(mirrorSpread(rough), 1e-5).xx, rnd2());
+    float3 lean_ = facet(float3(-dot(d, t), -dot(d, k), max(nv, 0.02)), max(mirrorSpread(lobeRough), 1e-5).xx, rnd2());
     float3 o = h.position + h.normal * 0.012, r = reflect(d, t * lean_.x + k * lean_.y + h.normal * lean_.z), light = 0.0;
     uint4 sun = facts.Load4(48);
     float3 l = asfloat(sun.xyz), m = normalize(l - d);
     float nl = dot(h.normal, l);
     if (sun.w && nl > 0.0)
     {
-        float sa = max(alpha, 0.06), nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m)), a2 = sa * sa, e = nh * nh * (a2 - 1.0) + 1.0;
-        float g = min(a2 * INV_PI * nl / max(e * e * 4.0 * lh * lh, 1e-6), 3.0);
-        if (g > 0.02 && sunny(o, inSun(l)))
-            light += f * g * asfloat(facts.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * panes();
+        float nh = saturate(dot(h.normal, m)), lh = saturate(dot(l, m));
+        float saBase = max(baseAlpha, 0.06), a2Base = saBase * saBase, eBase = nh * nh * (a2Base - 1.0) + 1.0;
+        float gBase = min(a2Base * INV_PI * nl / max(eBase * eBase * 4.0 * lh * lh, 1e-6), 3.0);
+        float saCoat = max(coatAlpha, 0.03), a2Coat = saCoat * saCoat, eCoat = nh * nh * (a2Coat - 1.0) + 1.0;
+        float gCoat_ = coatW > 0.01 ? min(a2Coat * INV_PI * nl / max(eCoat * eCoat * 4.0 * lh * lh, 1e-6), 6.0) : 0.0;
+        float3 specSun = fBaseEff * gBase + fCoat.xxx * gCoat_;
+        if (most(specSun) > 0.01 && sunny(o, inSun(l)))
+            light += specSun * asfloat(facts.Load3(64)) * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * panes();
     }
     k_ = (Look)0;
-    k_.on = dot(r, h.normal) > 0.0; k_.fine = rough < 0.35;
-    k_.ways = 1u; k_.from = o; k_.way = r; k_.end = reach; k_.wide = 0.05 + 0.5 * alpha; k_.share = f;
+    k_.on = dot(r, h.normal) > 0.0; k_.fine = lobeRough < 0.35;
+    k_.ways = 1u; k_.from = o; k_.way = r; k_.end = reach; k_.wide = 0.05 + 0.5 * lobeAlpha; k_.share = lobeShare;
     return light;
 }
 // What water shows to whoever looks at it in a mirror: the sky and what stands around it, off its
@@ -674,6 +692,48 @@ Sheet sheetOf(uint record)
     s.through = any(cloth > 0.0) ? cloth : (thin * CLOTH_MOST).xxx;
     return s;
 }
+// Second layers (varnished wood, wet ground) learned from primary pixels ("paint" / "secondLayer") for secondary ray hits (Point 7 step 5).
+struct Coat { float weight, rough, f0; bool water; };
+Coat noCoat() { Coat c = { 0.0, 1.0, 0.04, false }; return c; }
+uint2 coatKey(uint record, uint head) { uint k = hash32(recordWord(record, 52) * 0x9e3779b1u + (head >> 22)); return uint2(OFF_COATS + (k >> 24) * 8u, k << 8); }
+void coatSeen(uint record, bool hasCoat, float rough, bool water, float by)
+{
+    uint head = recordWord(record, 0);
+    uint fam = head & 7u;
+    if ((fam != 0u && fam != 4u) || carPart(head >> 22)) return;
+    uint2 key = coatKey(record, head);
+    uint2 was = world.Load2(key.x);
+    bool same = ((was.x ^ key.y) >> 8) == 0u && (was.y & 1023u) == (head >> 22);
+    if (!hasCoat && !same) return;
+    float share = same ? float((was.y >> 10) & 63u) / 63.0 : 0.25;
+    float r = same ? float((was.x >> 1) & 127u) / 127.0 : rough;
+    bool w = hasCoat ? water : (same && (was.x & 1u) != 0u);
+    if (hasCoat) r = same ? lerp(r, rough, 1.0 / 8.0) : rough;
+    share = lerp(share, hasCoat ? 1.0 : 0.0, hasCoat ? 1.0 / 8.0 : 1.0 / 4.0);
+    uint r7 = min(uint(saturate(r) * 126.0 + by), 127u);
+    uint s6 = min(uint(saturate(share) * 62.0 + by), 63u);
+    uint tick16 = hasCoat ? (gTick & 0xffffu) : (same ? (was.y >> 16) : (gTick & 0xffffu));
+    world.Store2(key.x, uint2(key.y | (r7 << 1) | (w ? 1u : 0u), (head >> 22) | (s6 << 10) | (tick16 << 16)));
+}
+Coat coatOfHit(uint record)
+{
+    if (!WET || !GLOSSY) return noCoat();
+    uint head = recordWord(record, 0);
+    uint fam = head & 7u;
+    if ((fam != 0u && fam != 4u) || carPart(head >> 22)) return noCoat();
+    uint2 key = coatKey(record, head);
+    uint2 both = world.Load2(key.x);
+    if (((both.x ^ key.y) >> 8) != 0u || (both.y & 1023u) != (head >> 22)) return noCoat();
+    uint age = (gTick - (both.y >> 16)) & 0xffffu;
+    float share = float((both.y >> 10) & 63u) / 63.0;
+    if (age > 120u || share < 0.35) return noCoat();
+    Coat c;
+    c.water = (both.x & 1u) != 0u;
+    c.rough = clamp(float((both.x >> 1) & 127u) / 127.0, 0.02, 0.85);
+    c.f0 = c.water ? 0.02 : 0.04;
+    c.weight = saturate((share - 0.35) / 0.45);
+    return c;
+}
 // What the place a way has met gives by itself: its glow, and all the light the
 // cache has there (true: the way ends). "spread" is how wide the ray is a metre
 // away; "behind" what the sun adds through a leaf if nothing hides it from it.
@@ -748,7 +808,7 @@ bool sunnyPart(float3 place, float3 n, Lit l)
 // goes from place to place kept it for each pixel all the way, through the longest part of its work.)
 void forget()
 {
-    gGloss = (Gloss)0; gGlints = 0.0; gShineTo = 0.0; gShineF0 = 0.0; gShines = 0.0; gSheen = 0.0; gFinish = 0.0; gGlows = 0.0; gSheet = noSheet(); gLeaf = false; gVehicle = false;
+    gGloss = (Gloss)0; gGlints = 0.0; gShineTo = 0.0; gShineF0 = 0.0; gShines = 0.0; gSheen = 0.0; gFinish = 0.0; gCoat = 0.0; gGlows = 0.0; gSheet = noSheet(); gLeaf = false; gVehicle = false;
 }
 bool isVehicle(uint record) { uint head = recordWord(record, 0); return (head & 7u) == 2u || carPart(head >> 22); }
 bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout float3 light, out float3 behind)
@@ -765,6 +825,7 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     gAsks = false;
     bool painted_ = gVarnish && FIRST(b) && spread < 0.1;
     float2 finish = gFinish;
+    float2 carCoat = gCoat;
     gGlows = glow(h, d);
 #ifdef LENSES
     if (FIRST(b)) gShown = gGlows;
@@ -797,15 +858,20 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
             behind = through * a * float3(0.9, 1.0, 0.5) * asfloat(facts.Load3(64)) *
                 (back * INV_PI * cloudAt(h.position + gCam.position - asfloat(facts.Load3(80))) * gSheet.through * straightOn(gSheet.ahead, -dot(d, asfloat(sun.xyz))));
     }
+    Coat topCoat = noCoat();
+    if (gVarnish && carCoat.x > 0.01) { topCoat.weight = carCoat.x; topCoat.rough = carCoat.y; topCoat.f0 = 0.04; topCoat.water = false; }
+    else if (!gVarnish && !leaf && gKnown) topCoat = coatOfHit(h.record);
+    bool hasTopCoat = topCoat.weight > 0.01;
+    if (hasTopCoat && !gGloss.on && !painted_ && FIRST(b) && !gCoarse && spread < 0.3 && GLOSSY) gGloss.on = true;
     gGloss.on = gGloss.on && !painted_ && !any(behind > 0.0);
-    gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (finish.y < MIRROR_ROUGH ? 2u : 1u) : 0u;
+    gFlat = gGloss.on && spread >= 0.1 && mirrorLike(h) ? (min(shines_ ? finish.y : 1.0, hasTopCoat ? topCoat.rough : 1.0) < MIRROR_ROUGH ? 2u : 1u) : 0u;
     gSunApart = gFromPlace && gFlat == 2u;
     // (What is painted first and by itself: the ray to what stands in its varnish ("lookOn") is where the most is held at once.)
     [branch] if (painted_)
     {
         float3 coat;
         Look k;
-        light += came * varnish(h, d, a, finish, coat, k);
+        light += came * varnish(h, d, a, finish, carCoat, coat, k);
         k.share *= came;
 #ifdef LOOKS_LAST
         gLook = k;
@@ -816,22 +882,55 @@ bool meet(Hit h, float3 d, uint b, float spread, inout float3 through, inout flo
     }
     else
     {
+        float nv = saturate(-dot(h.normal, d));
+        float3 coatEven = 0.0, coatMore = 1.0;
+        if (hasTopCoat && !leaf) coatEven = glossWhole(topCoat.f0.xxx, clamp(topCoat.rough, 0.02, 1.0), nv, coatMore) * topCoat.weight;
+        float underT = saturate(1.0 - most(coatEven));
         [branch] if (gGloss.on)
         {
-            gGloss.lit = false; gGloss.to = -d; gGloss.rough = finish.y;
-            gGloss.f0 = glossOf(a, finish.x);
-            even = glossWhole(gGloss.f0, sqrt(glossAlpha(spread)), saturate(-dot(h.normal, d)), more);
-            a *= (1.0 - finish.x) * (1.0 - max(even.x, max(even.y, even.z)));
+            gGloss.lit = false; gGloss.to = -d;
+            if (shines_)
+            {
+                float3 baseF0 = glossOf(a, finish.x);
+                float baseR = finish.y;
+                gGloss.rough = baseR;
+                gGloss.f0 = baseF0;
+                float3 baseEven = glossWhole(baseF0, sqrt(glossAlpha(spread)), nv, more);
+                if (hasTopCoat)
+                {
+                    float3 baseEff = underT * baseEven;
+                    float wCoat = lum(coatEven), wBase = lum(baseEff);
+                    gGloss.f0 = saturate(topCoat.f0.xxx * topCoat.weight + underT * baseF0);
+                    gGloss.rough = lerp(baseR, topCoat.rough, saturate(wCoat / max(wCoat + wBase, 1e-4)));
+                    even = saturate(coatEven + baseEff);
+                    more = lerp(more, coatMore, saturate(wCoat / max(wCoat + wBase, 1e-4)));
+                    a *= (1.0 - finish.x) * underT * (1.0 - most(baseEven));
+                }
+                else
+                {
+                    even = baseEven;
+                    a *= (1.0 - finish.x) * (1.0 - most(baseEven));
+                }
+            }
+            else
+            {
+                // Learned second layer (varnished wood / wet ground) over a matte base.
+                gGloss.f0 = saturate(topCoat.f0.xxx * topCoat.weight);
+                gGloss.rough = topCoat.rough;
+                even = glossWhole(gGloss.f0, sqrt(glossAlpha(spread)), nv, more);
+                a *= 1.0 - most(even);
+            }
         }
         // Every other place sends that on with its colour, as much of it as goes all around: matte, a brown room gave back a twentieth less of its light at each step,
         // and more of its blue, for what mirrors has no colour. (Not leaves, which the sun comes through. A pane that throws the sun mirrors the rest alone: "thrownOn"
         // has the sun.)
-        else if (shines_ && !leaf)
+        else if ((shines_ || hasTopCoat) && !leaf)
         {
-            float metal = saturate(finish.x), rough = clamp(finish.y, 0.06, 1.0);
-            even = glossWhole(glossOf(a, metal), rough, saturate(-dot(h.normal, d)), more);
-            a *= (1.0 - metal) * (1.0 - max(even.x, max(even.y, even.z)));
-            dimmed = rough < MIRROR_ROUGH && mirrorLike(h);
+            float metal = shines_ ? saturate(finish.x) : 0.0, rough = shines_ ? clamp(finish.y, 0.06, 1.0) : 1.0;
+            float3 baseEven = shines_ ? glossWhole(glossOf(a, metal), rough, nv, more) : 0.0;
+            even = saturate(coatEven + underT * baseEven);
+            a *= (1.0 - metal) * underT * (1.0 - most(baseEven));
+            dimmed = min(rough, hasTopCoat ? topCoat.rough : 1.0) < MIRROR_ROUGH && mirrorLike(h);
             if (!dimmed) a += even;
         }
         through *= a;
@@ -1039,8 +1138,9 @@ float3 lead(Hit h, bool met, float3 through, float3 behind, float3 o, float3 d, 
                 }
                 if (sharp)
                 {
-                    float3 seen;
+                    float3 seen, geomN = h.normal;
                     h.normal = rounded(h, d);
+                    if (h.t < MIRROR_NORM_FAR) h.normal = mirrorNormal(h, geomN, d, spread);
                     if (shownThen(h.position, h.normal, false, seen))
                     {
 #ifdef LENSES
