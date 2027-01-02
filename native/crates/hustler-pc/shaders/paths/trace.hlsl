@@ -1104,7 +1104,7 @@ void ready(uint lane : SV_GroupIndex)
     // Point 8 step 2 (PHOTOREALISM_PLAN.md §8): lamps tell their cells.
     // Run once per new tick so repeated glass/water/light ready() calls in the same frame keep this frame's events intact.
     uint prevLampTick = world.Load(OFF_QUICK_META + 8u);
-    bool doQuickLamps = QUICK && prevLampTick != tick;
+    bool doQuickLamps = QUICK && !EARLY && prevLampTick != tick;
     bool hadPrevLamps = prevLampTick != 0u && tick - prevLampTick <= 2u;
     uint prevHalf = same_ ? to_ : (to_ ^ 1u);
     uint oldCount = same_ ? min(world.Load(OFF_QUICK_META + 12u), 256u) : had_;

@@ -20,11 +20,28 @@
 #define PROBE_STAGE 0x51c40000u
 #define DOOR_RADIUS 2.0
 
-// Compact 11-bit / 10-bit positive float packing (top bits of IEEE f16, 1.5% / 3.1% step, 0 -> 0).
+// Compact 13-bit / 11-bit / 10-bit positive float packing (top bits of IEEE f16) and 10-bit octahedral normal.
+uint packF13(float x) { return (f32tof16(clamp(x, 0.0, 65000.0)) >> 2) & 0x1fffu; }
+float unpackF13(uint v) { return f16tof32((v & 0x1fffu) << 2); }
 uint packF11(float x) { return (f32tof16(clamp(x, 0.0, 65000.0)) >> 4) & 0x7ffu; }
 float unpackF11(uint v) { return f16tof32((v & 0x7ffu) << 4); }
 uint packF10(float x) { return (f32tof16(clamp(x, 0.0, 65000.0)) >> 5) & 0x3ffu; }
 float unpackF10(uint v) { return f16tof32((v & 0x3ffu) << 5); }
+uint packOct10(float3 n)
+{
+    float s = abs(n.x) + abs(n.y) + abs(n.z);
+    float2 p = s > 1e-6 ? n.xy / s : float2(0.0, 0.0);
+    if (n.z < 0.0) p = (1.0 - abs(p.yx)) * select(p >= 0.0, float2(1.0, 1.0), float2(-1.0, -1.0));
+    uint2 q = uint2(clamp(round((p * 0.5 + 0.5) * 31.0), 0.0, 31.0));
+    return q.x | (q.y << 5);
+}
+float3 unpackOct10(uint v)
+{
+    float2 p = float2(v & 31u, (v >> 5) & 31u) * (2.0 / 31.0) - 1.0;
+    float3 n = float3(p.x, p.y, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * select(n.xy >= 0.0, float2(1.0, 1.0), float2(-1.0, -1.0));
+    return normalize(n);
+}
 
 // Deterministic, lamp-list-order-invariant direct light at (p, n) for change detection.
 // Uses top-4 brightest lamps from gridAt(p) (always inside deterministic GRID_SURE=8) + sun.
@@ -148,21 +165,22 @@ void recordMoved(float3 oldWorld, float3 newWorld, uint side)
     }
 }
 
+static const uint2 TILE_OFFSETS[4] = { uint2(3u, 3u), uint2(1u, 1u), uint2(6u, 6u), uint2(1u, 6u) };
+
 // Finds a valid non-sky pixel inside tile `tile`, preferring its center.
-bool tileSurface(uint2 tile, out uint2 pix, out uint inTile, out float z, out float3 pRel, out float3 n)
+bool tileSurface(uint2 tile, out uint2 pix, out uint offIdx, out float z, out float3 pRel, out float3 n)
 {
-    static const uint2 OFFSETS[4] = { uint2(3u, 3u), uint2(1u, 1u), uint2(6u, 6u), uint2(1u, 6u) };
-    pix = 0u; inTile = 0u; z = 0.0; pRel = 0.0; n = float3(0.0, 0.0, 1.0);
+    pix = 0u; offIdx = 0u; z = 0.0; pRel = 0.0; n = float3(0.0, 0.0, 1.0);
     [unroll] for (uint k = 0u; k < 4u; k++)
     {
-        uint2 q = min(tile * 8u + OFFSETS[k], gFull - 1u);
+        uint2 q = min(tile * 8u + TILE_OFFSETS[k], gFull - 1u);
         uint idx = q.y * gFull.x + q.x;
         uint2 fg = world.Load2(OFF_FG + idx * 16u);
         float d = asfloat(fg.x);
         if (d > 0.0 && d < FAR_FADE)
         {
             pix = q;
-            inTile = (q.y & 7u) * 8u + (q.x & 7u);
+            offIdx = k;
             z = d;
             pRel = viewRay(q) * d;
             n = unpackNormal(fg.y);
@@ -172,9 +190,10 @@ bool tileSurface(uint2 tile, out uint2 pix, out uint inTile, out float z, out fl
     return false;
 }
 
-uint2 packProbe(uint inTile, uint age, uint tick, bool valid, bool hasHit, float z, float dirExp, float bncExp, float dist)
+uint2 packProbe(uint offIdx, uint age, uint tick, bool valid, bool hasHit, uint nPack, uint zPack, float dirExp, float bncExp, float dist)
 {
-    uint w0 = (inTile & 63u) | ((age & 7u) << 6) | ((tick & 31u) << 9) | (valid ? (1u << 14) : 0u) | (hasHit ? (1u << 15) : 0u) | (f32tof16(clamp(z, 0.0, 65000.0)) << 16);
+    uint w0 = (offIdx & 3u) | ((age & 7u) << 2) | ((tick & 3u) << 5) | (valid ? (1u << 7) : 0u) | (hasHit ? (1u << 8) : 0u)
+        | ((nPack & 0x3ffu) << 9) | ((zPack & 0x1fffu) << 19);
     uint w1 = packF11(dirExp) | (packF11(bncExp) << 11) | (packF10(dist) << 22);
     return uint2(w0, w1);
 }
@@ -198,10 +217,10 @@ void tileChange(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3
     if (inTile)
     {
         uint2 pix;
-        uint inTileIdx;
+        uint offIdx;
         float zCur;
         float3 pCur, nCur;
-        bool hasSurf = tileSurface(id.xy, pix, inTileIdx, zCur, pCur, nCur);
+        bool hasSurf = tileSurface(id.xy, pix, offIdx, zCur, pCur, nCur);
         if (!hasSurf)
         {
             world.Store2(tileProbeAt(id.xy, gFull.x, side), 0u);
@@ -233,24 +252,22 @@ void tileChange(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3
                 if (isfinite(pc)) prevChange = saturate(pc);
 
                 uint2 probe = world.Load2(tileProbeAt(prevTile, gFull.x, side ^ 1u));
-                bool valid = (probe.x & (1u << 14)) != 0u;
-                uint prevTick5 = (probe.x >> 9) & 31u;
-                float prevZ = f16tof32(probe.x >> 16);
-                if (valid && prevTick5 == ((gTick - 1u) & 31u) && prevZ > 0.0 && prevZ < FAR_FADE)
+                bool valid = (probe.x & (1u << 7)) != 0u;
+                uint prevTick2 = (probe.x >> 5) & 3u;
+                uint prevZPack = (probe.x >> 19) & 0x1fffu;
+                float prevZ = unpackF13(prevZPack);
+                if (valid && prevTick2 == ((gTick - 1u) & 3u) && prevZ > 0.0 && prevZ < FAR_FADE)
                 {
-                    uint prevInTile = probe.x & 63u;
-                    uint prevAge = (probe.x >> 6) & 7u;
-                    bool prevHasHit = (probe.x & (1u << 15)) != 0u;
-                    uint2 prevPix2 = min(prevTile * 8u + uint2(prevInTile & 7u, prevInTile >> 3), gFull - 1u);
+                    uint prevOffIdx = probe.x & 3u;
+                    uint prevAge = (probe.x >> 2) & 7u;
+                    bool prevHasHit = (probe.x & (1u << 8)) != 0u;
+                    uint prevNPack = (probe.x >> 9) & 0x3ffu;
+                    uint2 prevPix2 = min(prevTile * 8u + TILE_OFFSETS[prevOffIdx], gFull - 1u);
                     uint prevPix = prevPix2.y * gFull.x + prevPix2.x;
                     float2 prevNdc = (float2(prevPix2) + 0.5) / float2(gFull) * 2.0 - 1.0;
                     float3 prevWorld = gOld.position + (gOld.x * prevNdc.x - gOld.y * prevNdc.y + gOld.z) * prevZ;
                     float3 fromNow = prevWorld - gCam.position;
-
-                    // Reconstruct surface normal from previous tile's geometric plane if available, else current normal.
-                    uint4 evenOld = world.Load4(evenAt(prevTile, gFull.x, side ^ 1u));
-                    float3 prevN = (asfloat(evenOld.z) > 0.0 && isfinite(asfloat(evenOld.z))) ? unpackNormal(evenOld.w) : nCur;
-                    if (!all(isfinite(prevN)) || dot(prevN, prevN) < 0.5) prevN = nCur;
+                    float3 prevN = unpackOct10(prevNPack);
 
                     // Verify surface continuity before comparing (avoids false positives on disocclusion edges).
                     if (dot(prevN, nCur) > 0.75 && distance(fromNow, pCur) < 1.5 + 0.12 * zCur)
@@ -289,14 +306,27 @@ void tileChange(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3
                         if (staticCam && !hitChanged && prevAge < 7u)
                         {
                             keepProbe = true;
-                            newProbe = packProbe(prevInTile, prevAge + 1u, gTick, true, hasHitNow, prevZ, dirNow * gCam.exposure, bncNow * gCam.exposure, distNow);
+                            newProbe = packProbe(prevOffIdx, prevAge + 1u, gTick, true, hasHitNow, prevNPack, prevZPack, dirNow * gCam.exposure, bncNow * gCam.exposure, distNow);
                         }
                     }
-                    else if (all(prevTile == id.xy) && distance(gCam.position, gOld.position) < 0.02 && abs(prevZ - zCur) > 0.20 && abs(prevZ - zCur) < 8.0)
+                    else if (all(prevTile == id.xy) && distance(gCam.position, gOld.position) < 0.02 && abs(prevZ - zCur) > 0.25 && abs(prevZ - zCur) < 8.0)
                     {
-                        // Stationary camera, primary surface itself moved (e.g. a door right in front swung open or shut).
-                        raw = max(raw, 0.90);
-                        recordMoved(prevWorld, pCur + gCam.position, side);
+                        // Stationary camera, primary surface depth jumped: guard against sub-pixel TAA/DLSS jitter
+                        // across static silhouettes (3x3 neighborhood must all shift for a real moving door/occluder).
+                        bool silhouette = false;
+                        float tol = 0.15 + 0.05 * prevZ;
+                        [loop] for (int dy = -1; dy <= 1 && !silhouette; dy++)
+                            [loop] for (int dx = -1; dx <= 1 && !silhouette; dx++)
+                            {
+                                int2 np = clamp(int2(prevPix2) + int2(dx, dy), int2(0, 0), int2(gFull) - 1);
+                                float nz = asfloat(world.Load(OFF_FG + (uint(np.y) * gFull.x + uint(np.x)) * 16u));
+                                if (nz > 0.0 && abs(nz - prevZ) <= tol) silhouette = true;
+                            }
+                        if (!silhouette)
+                        {
+                            raw = max(raw, 0.90);
+                            recordMoved(prevWorld, pCur + gCam.position, side);
+                        }
                     }
                 }
             }
@@ -304,11 +334,15 @@ void tileChange(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3
             if (!keepProbe)
             {
                 uint curPix = pix.y * gFull.x + pix.x;
+                uint nPack = packOct10(nCur);
+                uint zPack = packF13(zCur);
+                float3 nUse = unpackOct10(nPack);
+                float3 pUse = viewRay(pix) * unpackF13(zPack);
                 float dirCur, bncCur, distCur;
                 bool hasHitCur;
                 float3 rayDirCur;
-                evalProbe(pCur, nCur, curPix, gTick, dirCur, bncCur, distCur, hasHitCur, rayDirCur);
-                newProbe = packProbe(inTileIdx, 0u, gTick, true, hasHitCur, zCur, dirCur * gCam.exposure, bncCur * gCam.exposure, distCur);
+                evalProbe(pUse, nUse, curPix, gTick, dirCur, bncCur, distCur, hasHitCur, rayDirCur);
+                newProbe = packProbe(offIdx, 0u, gTick, true, hasHitCur, nPack, zPack, dirCur * gCam.exposure, bncCur * gCam.exposure, distCur);
             }
             world.Store2(tileProbeAt(id.xy, gFull.x, side), newProbe);
 

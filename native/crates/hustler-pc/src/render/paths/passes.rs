@@ -764,7 +764,7 @@ impl<'a> Run<'a> {
             (self.mark)("paths: hints, lamps, cells, starts");
             if self.words[8] & super::QUICK != 0 {
                 self.beside(Program::Lent, LENT_GROUPS);
-                self.beside(Program::Grid, GRID_GROUPS);
+                self.go(Program::Grid, GRID_GROUPS);
                 self.beside(Program::TileChange, [self.full[0].div_ceil(8), self.full[1].div_ceil(8), 1]);
                 self.picture(Program::Starts);
                 self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
