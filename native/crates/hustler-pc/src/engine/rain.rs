@@ -787,11 +787,18 @@ impl Types {
                 }
             }
         }
+        let (prev_closed, next_closed) =
+            (prev_how.map_or(0.0, |_| 1.0), next_how.map_or(0.0, |_| 1.0));
+        let closed = if blend.next < 0 {
+            prev_closed
+        } else {
+            prev_closed * (1.0 - interp) + next_closed * interp
+        };
         Some(Plan {
             patches,
             intensity: amount.min(1.0),
             how: blend_how((prev, prev_how), (next, next_how), interp),
-            closed: blend_rain(prev_how.map_or(0.0, |_| 1.0), blend.next, next_how.map_or(0.0, |_| 1.0), interp),
+            closed,
         })
     }
 
