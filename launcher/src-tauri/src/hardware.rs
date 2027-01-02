@@ -32,9 +32,9 @@ pub struct Hardware {
     pub gpu: Option<String>,
     pub display_width: Option<u32>,
     pub display_height: Option<u32>,
-    vram_bytes: Option<usize>,
-    logical_cores: usize,
-    os: String,
+    pub vram_bytes: Option<usize>,
+    pub logical_cores: usize,
+    pub os: String,
     pub monitors: Vec<MonitorInfo>,
     /// Whether Resizable BAR is active on an NVIDIA GPU (`None` if non-NVIDIA or unknown).
     pub rebar: Option<bool>,
