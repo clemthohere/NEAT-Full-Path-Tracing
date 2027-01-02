@@ -16,6 +16,8 @@ use windows::core::{Interface, PCSTR};
 use super::{crash, driver_profile, sampler_places, strayed};
 use crate::d3d::err;
 
+#[path = "astray.rs"]
+mod astray;
 #[path = "governor.rs"]
 pub(super) mod governor;
 #[path = "residency.rs"]
@@ -146,10 +148,47 @@ pub(super) const SHORT: u64 = 768 << 20;
 static IS_SHORT: AtomicBool = AtomicBool::new(false);
 static WAS_SHORT: AtomicBool = AtomicBool::new(false);
 
+/// Only frame-end polling shares a sample. Allocations and diagnostics still ask DXGI directly.
+#[derive(Default)]
+struct LookCache {
+    sample: Mutex<Option<(Instant, u64, u64)>>,
+    invalid: AtomicBool,
+}
+
+static LOOK_CACHE: LookCache = LookCache { sample: Mutex::new(None), invalid: AtomicBool::new(false) };
+
+impl LookCache {
+    fn poll(&self, now: Instant, enabled: bool, query: impl FnOnce() -> Option<[u64; 2]>) -> Option<[u64; 2]> {
+        if !enabled {
+            return query();
+        }
+        let mut sample = self.sample.lock().unwrap_or_else(PoisonError::into_inner);
+        // Clear before querying so an invalidation racing DXGI still forces another poll next frame.
+        if !self.invalid.swap(false, Relaxed)
+            && let Some((at, used, budget)) = *sample
+            && now.duration_since(at) < Duration::from_millis(50)
+        {
+            return Some([used, budget]);
+        }
+        let memory = query();
+        *sample = memory.map(|[used, budget]| (now, used, budget));
+        memory
+    }
+
+    fn invalidate(&self) {
+        self.invalid.store(true, Relaxed);
+    }
+}
+
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
+    static CACHE: OnceLock<bool> = OnceLock::new();
+    let cache = *CACHE.get_or_init(|| says("LARP_PC_CARD_POLL_CACHE"));
+    if cache && super::budget_news::came(adapter) {
+        LOOK_CACHE.invalidate();
+    }
     let now = Instant::now();
-    let memory = memory_used();
+    let memory = LOOK_CACHE.poll(now, cache, || memory_of(DXGI_MEMORY_SEGMENT_GROUP_LOCAL));
     governor::frame(now, memory);
     let short = memory.is_some_and(|[used, room]| used + SHORT > room);
     if short || governor::tight() {
@@ -238,8 +277,8 @@ pub(super) fn memory_line([used, room, beside]: [u64; 3]) -> String {
     format!("{} of {} MiB on the card, {} beside it{moved}", used >> 20, room >> 20, beside >> 20)
 }
 
-/// What this process has of one kind of memory, and what Windows gives it.
-fn memory_of(kind: DXGI_MEMORY_SEGMENT_GROUP) -> Option<[u64; 2]> {
+/// The card as Windows knows it, once there is one.
+fn adapter() -> Option<&'static IDXGIAdapter3> {
     static ADAPTER: OnceLock<Option<IDXGIAdapter3>> = OnceLock::new();
     let device = &get()?.device;
     // SAFETY: plain creations and questions.
@@ -247,9 +286,14 @@ fn memory_of(kind: DXGI_MEMORY_SEGMENT_GROUP) -> Option<[u64; 2]> {
         let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).ok()?;
         factory.EnumAdapterByLuid(device.GetAdapterLuid()).ok()
     });
+    adapter.as_ref()
+}
+
+/// What this process has of one kind of memory, and what Windows gives it.
+fn memory_of(kind: DXGI_MEMORY_SEGMENT_GROUP) -> Option<[u64; 2]> {
     let mut said = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-    // SAFETY: as above.
-    unsafe { adapter.as_ref()?.QueryVideoMemoryInfo(0, kind, &mut said) }.ok()?;
+    // SAFETY: a plain question.
+    unsafe { adapter()?.QueryVideoMemoryInfo(0, kind, &mut said) }.ok()?;
     Some([said.CurrentUsage, said.Budget])
 }
 
@@ -439,5 +483,29 @@ mod tests {
         assert!(shares_memory(true, Some([[2 << 30, 1 << 30], [14 << 30, 0]])));
         // A 2 GiB BIOS UMA carveout where DXGI places all unified memory in LOCAL (`non_local_room == 0`).
         assert!(shares_memory(false, Some([[8 << 30, 5 << 30], [0, 0]])));
+    }
+
+    #[test]
+    fn news_of_the_room_reaches_the_next_frame_and_costs_one_question() {
+        let start = Instant::now();
+        let run = |news: bool| {
+            let (cache, mut asked, mut knew) = (LookCache::default(), 0, None);
+            for ms in (0..100u64).step_by(10) {
+                if news && ms == 10 {
+                    cache.invalidate();
+                }
+                let room = if ms == 0 { 8 } else { 5 };
+                let said = cache.poll(start + Duration::from_millis(ms), true, || {
+                    asked += 1;
+                    Some([4, room])
+                });
+                if said == Some([4, 5]) {
+                    knew.get_or_insert(ms);
+                }
+            }
+            (knew, asked)
+        };
+        assert_eq!(run(true), (Some(10), 3)); // at 0, 10 and 60 ms
+        assert_eq!(run(false), (Some(50), 2)); // at 0 and 50 ms
     }
 }
