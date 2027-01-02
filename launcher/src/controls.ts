@@ -69,6 +69,15 @@ export const onlyConsole = {
 
 export const launchFields: LaunchFieldMeta[] = [
   {
+    key: 'display',
+    label: 'Display',
+    description: 'Which monitor the game opens on (sets LARP_DISPLAY). Primary display follows Windows.',
+    control: 'select',
+    choices: [
+      ['default', 'Primary display'],
+    ],
+  },
+  {
     key: 'allowTearing',
     label: 'Allow tearing (VRR, low latency)',
     description: 'Shows each frame at once, for the lowest latency and for G-SYNC or FreeSync. Turn it off if you see a horizontal tear line on a screen without variable refresh.',
@@ -563,7 +572,7 @@ export const sections: FieldSection[] = [
   {
     tab: 'graphics',
     words: 'Display screen monitor window ultrawide',
-    keys: ['console', 'path_tracing', 'display_mode', 'resolution', 'hud_placement', 'frame_rate', 'vsync', 'allowTearing', 'gamma'],
+    keys: ['console', 'path_tracing', 'display_mode', 'display', 'resolution', 'hud_placement', 'frame_rate', 'vsync', 'allowTearing', 'gamma'],
   },
   {
     tab: 'graphics',

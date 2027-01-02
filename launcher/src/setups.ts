@@ -9,6 +9,7 @@ const MARK = 'NEAT1.'
 /** What belongs to somebody's screen or taste rather than to a setup, and stays out of a code. */
 export const OWN = [
   'resolution',
+  'display',
   'display_mode',
   'vsync',
   'allowTearing',

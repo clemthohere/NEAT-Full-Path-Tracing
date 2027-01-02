@@ -83,6 +83,7 @@ pub(super) fn usual() -> Duration {
 
 /// It shows another one.
 pub(super) fn shown() {
+    crate::mods::late_plugins::refresh();
     static RATE: Mutex<Option<Rate>> = Mutex::new(None);
     let (now, drawn) = (Instant::now(), DRAWN.load(Relaxed));
     let (past, slow) = {

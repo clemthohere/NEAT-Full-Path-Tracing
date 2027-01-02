@@ -460,6 +460,50 @@ fn hags_check(mode: Option<u32>, build: u32) -> Check {
     }
 }
 
+/// The size of the window onto the card's memory in `nvidia-smi -q -d MEMORY`, in MiB.
+/// Adapted from Tequila v1.0.0 (`launcher/src-tauri/src/pcsetup.rs`, GPL-3.0-or-later).
+fn bar1(text: &str) -> Option<u64> {
+    let (_, after) = text.split_once("BAR1 Memory Usage")?;
+    let line = after.lines().find(|line| line.trim_start().starts_with("Total"))?;
+    line.split_once(':')?.1.split_whitespace().next()?.parse().ok()
+}
+
+/// Without Resizable BAR the window is 256 MiB; with it, larger (usually full VRAM, or a larger partial BAR).
+fn is_rebar(bar1_mib: u64) -> bool {
+    bar1_mib > 256
+}
+
+/// Whether the processor sees an expanded BAR1 window on an NVIDIA card, as its driver says. `None`: another vendor or unavailable.
+pub fn detect_rebar_for_vendor(vendor: u32) -> Option<bool> {
+    // Ask for memory alone so serial numbers are never queried.
+    let said = (vendor == 0x10de)
+        .then(|| run("nvidia-smi.exe", &["-q", "-d", "MEMORY"]))
+        .flatten()?;
+    Some(is_rebar(bar1(&said)?))
+}
+
+/// Non-blocking pre-Play Resizable BAR guidance for NVIDIA GPUs running Native.
+fn check_rebar(facts: &Facts, native: bool) -> Option<Check> {
+    native
+        .then(|| detect_rebar_for_vendor(facts.vendor))
+        .flatten()
+        .map(told_rebar)
+}
+
+fn told_rebar(on: bool) -> Check {
+    let title = "Resizable BAR";
+    if on {
+        return Check::new("rebar", title, Status::Ok, "On (CPU-visible GPU upload heaps available for Native).");
+    }
+    Check::new(
+        "rebar",
+        title,
+        Status::Warn,
+        "Off: turn Resizable BAR on in your BIOS (Resizable BAR and Above 4G Decoding on, CSM off) for optimal Native performance. \
+         NVIDIA Control Panel -> Help -> System Information then shows \"Resizable BAR: Yes\". If it is on in BIOS and still off here, update your motherboard BIOS (RTX 30 cards may also need NVIDIA's VBIOS update).",
+    )
+}
+
 /// Files of the game dump whose absence the title asserts on.
 const GAME_FILES: &[(&str, &str)] = &[
     ("appdata0.rpf", "appdata0.rpf next to game_scarlett_master.exe"),
@@ -668,6 +712,7 @@ pub fn run_checks(config: &Config, root: &Path, texture: &str) -> Vec<Check> {
     checks.extend(check_nvprofile(&facts, exe, root));
     checks.extend(check_gpu_preference(&facts, exe, root));
     checks.extend(check_hags(&facts));
+    checks.extend(check_rebar(&facts, crate::native::present(root)));
     checks.push(check_game_files(&config.paths.game_dir));
     if !crate::native::present(root) {
         checks.push(Check::new(
@@ -1055,5 +1100,23 @@ mod tests {
 
         let after = check_shader_replace(&cfg, temp.path());
         assert_eq!(after.status, Status::Ok);
+    }
+
+    #[test]
+    fn resizable_bar_is_read_from_the_size_of_the_window() {
+        let text = "    FB Memory Usage\n        Total                     : 8188 MiB\n    BAR1 Memory Usage\n        Total                     : 8192 MiB\n        Used                      : 8135 MiB\n";
+        assert_eq!(bar1(text), Some(8192));
+        assert_eq!(bar1("    BAR1 Memory Usage\n        Total : 256 MiB\n"), Some(256));
+        assert!(is_rebar(8192) && is_rebar(16384));
+        assert!(!is_rebar(256) && !is_rebar(0));
+    }
+
+    #[test]
+    fn missing_resizable_bar_is_told_before_play() {
+        let (on, off) = (told_rebar(true), told_rebar(false));
+        assert_eq!((on.status, off.status, off.id), (Status::Ok, Status::Warn, "rebar"));
+        assert!(off.detail.contains("BIOS") && off.detail.contains("Above 4G Decoding"));
+        assert!(check_rebar(&Facts { vendor: 0x10de, ..Facts::default() }, false).is_none());
+        assert!(check_rebar(&Facts { vendor: 0x1002, ..Facts::default() }, true).is_none());
     }
 }

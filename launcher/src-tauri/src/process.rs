@@ -394,6 +394,7 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_CACHE_MAX_GB",
     "LARP_D3D_IMPLICIT_CACHE",
     "LARP_DSTORAGE_CACHE_GB",
+    "LARP_DISPLAY",
 ];
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
@@ -413,6 +414,7 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
     let on = |on: bool| on.then(|| "1".to_owned());
     let other = |value: &str, default: &str| (value != default).then(|| value.to_owned());
     [
+        ("LARP_DISPLAY", launch.display.trim().parse::<usize>().ok().filter(|&n| n > 0).map(|n| n.to_string())),
         ("LARP_ANISO", (launch.anisotropy != 16).then(|| launch.anisotropy.to_string())),
         ("LARP_ANISO_ALL", on(launch.anisotropy_all && launch.anisotropy != 0)),
         ("LARP_MIRROR_TREES", (launch.mirror_trees != 4).then(|| launch.mirror_trees.to_string())),
@@ -441,6 +443,31 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))
     .collect()
+}
+
+/// Snapshot of non-default `LARP_*` launch overrides for anonymized diagnostic reports.
+pub fn launch_env_snapshot(launch: &config::LaunchOptions) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = told(launch)
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+    if launch.resolution != crate::settings::DEFAULT {
+        env.push(("LARP_RESOLUTION".into(), launch.resolution.clone()));
+    }
+    if !launch.allow_tearing {
+        env.push(("LARP_NO_TEARING".into(), "1".into()));
+    }
+    if launch.vsync {
+        env.push(("LARP_VSYNC".into(), "1".into()));
+    }
+    if launch.perf_overlay {
+        env.push(("LARP_PERF_OVERLAY".into(), launch.perf_overlay_size.clone()));
+    }
+    if let Some(mb) = launch.stream_budget {
+        env.push(("LARP_STREAM_BUDGET_MB".into(), mb.to_string()));
+    }
+    env.sort_by(|a, b| a.0.cmp(&b.0));
+    env
 }
 
 fn prepare_args(mode: &str) -> &'static [&'static str] {
@@ -2095,6 +2122,7 @@ mod tests {
         };
         let launch = &mut config.launch;
         launch.resolution = "1920x1080".into();
+        launch.display = "2".into();
         launch.dlss_preset = "k".into();
         launch.dlss_int8 = "m-int8".into();
         launch.gi_ultra_range = "wide".into();
@@ -2117,6 +2145,7 @@ mod tests {
             .collect();
         for key in [
             "LARP_RESOLUTION",
+            "LARP_DISPLAY",
             "LARP_NO_TEARING",
             "LARP_MIP_BIAS",
             "LARP_CACHE_MAX_GB",
@@ -2269,6 +2298,7 @@ mod tests {
 
         assert_eq!(told(&config::LaunchOptions::default()), []);
         let all = told(&config::LaunchOptions {
+            display: "2".into(),
             anisotropy: 8,
             anisotropy_all: true,
             mirror_trees: 1,
@@ -2295,7 +2325,7 @@ mod tests {
             parachute_guard: true,
             ..Default::default()
         });
-        assert_eq!(all.len(), 24);
+        assert_eq!(all.len(), 25);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");

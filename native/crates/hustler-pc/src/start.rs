@@ -182,7 +182,8 @@ fn set_up() -> Result<Option<usize>, String> {
     // (Those may leave no long stretch of low addresses.)
     render::space::keep_low_addresses();
     // (Others' changes go into the program as it is, before ours.)
-    mods::load_mods([own.info.size_of_image, own.info.entry_rva]);
+    let (vicehook_clients, bbc_clients) = mods::load_mods(own.info.size_of_image, own.info.entry_rva);
+    mods::truekeys::begin(&at.game, own.info.size_of_image);
     let image = larp_loader::own_program(own.info, at.game.join(title::PROGRAM)).map_err(said)?;
     let base = image.base();
     settings::load(at.data.join("settings.ini"));
@@ -202,12 +203,15 @@ fn set_up() -> Result<Option<usize>, String> {
         hustler_sound::install(base, hustler_sound::Host::from_env())?;
         engine::install(base)?;
         settings::install(base)?;
+        // Classic ViceHook ASI clients wait for VISE's async bridge before loading.
+        vicehook_clients.finish();
         render::install(base, &places)?;
         panels::install();
         trophies::install(base, &at.data);
         // (Only with `LARP_SCENE`: a test's.)
         scene::install(base, image.info(), &game.temporary);
         system::install(title::BUILD, base, game)?;
+        mods::truekeys_mod::start(&image, &at.game, &at.program);
         hustler_input::install(base, host)?;
         settings::apply_controls();
         crate::scripthook::install(title::BUILD, base);
@@ -218,6 +222,15 @@ fn set_up() -> Result<Option<usize>, String> {
     let programs: Vec<_> = std::iter::once((title::PROGRAM, &image)).chain(libraries.iter().map(|(name, library)| (&**name, library))).collect();
     // (Only with `LARP_PC_CENSUS`.)
     system::census::install(&programs)?;
+    // Notify BBC-compatible mods on this thread after binding imports, before handing control to the title.
+    // SAFETY: the verified image and its TLS are live, and title code has not run.
+    unsafe { bbc_clients.start(base, larp_loader::title_tls_index(), &at.program) };
+    // Give late plugins a bounded window after imports are bound and attach Opus listener if present.
+    mods::late_plugins::start(&image);
+    if mods::title_watch::active() {
+        // SAFETY: the program of this build; nothing of it has run.
+        unsafe { mods::title_watch::lookup::stand_aside(base) };
+    }
     tracing::info!("everything is in place; the game begins");
     // SAFETY: all that the program and its libraries ask for is filled in.
     unsafe { image.enter(libraries, || {}) }.map(Some).map_err(said)

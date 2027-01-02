@@ -13,6 +13,18 @@ unsafe extern "C" {
     fn mi_option_set_default(option: i32, value: std::ffi::c_long);
 }
 
+/// Windows calls this while it starts the program, before any thread the imported libraries made can run: VISE's, which `xinput1_4.dll` starts,
+/// reads the title's `SizeOfImage` from the headers once.
+/// Ported from Tequila v1.1.0 (`native/apps/game/src/lib.rs`, GPL-3.0-or-later).
+#[unsafe(no_mangle)]
+pub extern "system" fn DllMain(_module: *mut std::ffi::c_void, reason: u32, _reserved: *mut std::ffi::c_void) -> i32 {
+    const PROCESS_ATTACH: u32 = 1;
+    if reason == PROCESS_ATTACH {
+        hustler_pc::mods::title_size_at_load();
+    }
+    1
+}
+
 /// The program's beginning: ours is set up on this thread, then it goes on at the game's own beginning, with the stack as Windows gave it.
 ///
 /// # Safety
