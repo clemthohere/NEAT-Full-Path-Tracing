@@ -57,11 +57,19 @@ uint3 packsFor(uint n) { uint g = (n + PACK - 1u) / PACK; return uint3(min(g, 25
 // The cells' rays are the first in the row, then come the picture's.
 uint cellRays() { return CELL_RAYS * min(world.Load(OFF_CACHE), TODO_MAX); }
 uint inRow() { return min(cellRays() + world.Load(OFF_RAYS), RAYS); }
-void seedFor(uint2 ray, uint stage)
+void seedFor(uint2 ray, uint stage, uint tick)
 {
     uint own = ray.x & ~KNOWN;
     if (own & OF_CELL) own = (own & 0x3f800000u) | world.Load(OFF_TODO + (own & 0x7fffffu) * 4u); // the same from frame to frame
-    gSeed = hash32(own * 0x9e3779b1u + stage) ^ hash32(gTick >> 10u);
+    gSeed = hash32(own * 0x9e3779b1u + stage) ^ hash32(tick >> 10u);
+    gDiceTick = tick;
+    gDimension = 0u;
+}
+void seedFor(uint2 ray, uint stage) { seedFor(ray, stage, gTick); }
+void seedWay(uint index, uint sample, uint tick)
+{
+    gSeed = hash32(index + sample * 0x51ed270bu) ^ hash32(tick >> 10u);
+    gDiceTick = tick;
     gDimension = 0u;
 }
 struct Start { uint kind; float3 from, way, face; float begin, spread; }; // ("face": which way its place faces)

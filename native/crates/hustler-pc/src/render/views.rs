@@ -3513,7 +3513,9 @@ mod tests {
             let shape_depth = [3, 0, 0, 0, 64, 0, 64, 1 | 1 << 16, 118, 1, 0, 0, 6, 0];
             let _t1 = v.textures.of(0x9100, &shape_color).expect("color 1");
             let _t2 = v.textures.of(0x9101, &shape_color).expect("color 2");
-            let _depth = v.textures.of(0x9102, &shape_depth).expect("depth");
+            let depth = v.textures.of(0x9102, &shape_depth).expect("depth");
+            // Materialize the depth texture's shader-write twin before binding persistent `twin_slot` (`own_beside` leaves persistent slots empty until twins exist).
+            assert!(v.textures.to_write(0x9102, &depth));
 
             let each = TITLE.div_ceil(ROUND);
             let live_slots = [17u32, 17 + SHARDS as u32, 42, each * 3 + 9];
@@ -3525,6 +3527,7 @@ mod tests {
             }
             let twin_slot = 55u32;
             v.own(twin_slot, 0x9102, &shape_depth, Some(&[56, 4, 0, 0, 0, 0, 0, 0, 0, 0]), true);
+            assert_ne!(v.stands_in[twin_slot as usize].load(Acquire), 0);
             assert!(!v.is_stale(twin_slot));
 
             for &slot in &stale_unkept {

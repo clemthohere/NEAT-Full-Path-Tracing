@@ -250,9 +250,11 @@ impl Recorder {
             let run = passes::Run::new(list, own, world, &r.signatures[2], scenes, r.views.kinds_at(), &words, picture, unsorted, &mut mark);
             match what {
                 Frame::Light => {
-                    paths::made(crate::render::frames::now());
-                    let mut run = run.light();
-                    if let Some(to) = told::due(&r.device, crate::render::frames::now()) {
+                    let now = crate::render::frames::now();
+                    paths::made(now);
+                    let compare = (paths::comparing() && own.compare_ready()).then(|| told::compare_due(&r.device, now)).flatten();
+                    let mut run = run.light(compare.as_ref());
+                    if let Some(to) = told::due(&r.device, now) {
                         run.notes(to);
                         told::fetch(list);
                     }

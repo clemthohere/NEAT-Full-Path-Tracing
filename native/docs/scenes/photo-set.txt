@@ -1,0 +1,260 @@
+# Fixed 12-scene baseline for PHOTOREALISM_PLAN.md (Point 0 step 4), hardened for RTX 5080 verification:
+#   LARP_RESOLUTION=2560x1440  LARP_PATH_TELL=1  LARP_PC_RENDER_TIMES=2  LARP_SCENE_SHEETS=none  LARP_SCENE_END=quit
+#
+# Hardening rules baked in:
+#   1. Dry-first ordering: all dry (`set wet 0`) scenes capture before `set wet 1` (`wet_night` is last).
+#   2. Motel-lamp ordering: `clock 12:00` is always set BEFORE `go room` so the ceiling lamp stays off for interior GI truth.
+#   3. Transit-bus clearance: `drive_noon` flies at z = 5.2 (pitch -5) so the deterministic transit bus clears cleanly below the camera.
+#   4. Rule 8 motion pairs: includes 0.5 s camera-in-motion (`motion_cam_a/b`) and character-in-motion (`motion_char_a/b`) F6 pairs.
+#   5. Compare harness: enables `set path_compare on` during static street capture (`path tracing: compared` + `compare.json`), off for drive bench.
+#
+# Scenes (12):
+#   1. noon_street    + -truth   noon sunlit street (also runs `path_compare` for `compare.json`)
+#   2. late_sun       + -truth   17:00 low sun street & shade
+#   3. overcast       + -truth   12:00 overcast street
+#   4. face_sun       + -truth   face in 16:45 low sun (skin folds & ear scattering)
+#   5. hair_back      + -truth   hair against 16:45 low sun (outline & strand transmittance)
+#   6. face_lamp      + -truth   face by 22:00 streetlamp
+#   7. room_day       + -truth   motel room by day (clock 12:00 before `go room`)
+#   8. bath           + -truth   motel bathroom by day
+#   9. pool           + -truth   noon sunlit terrace, foliage & pool
+#  10. fog_dawn       + -truth   06:30 fog at dawn
+#  11. drive_noon                72 km/h empty-street drive (z = 5.2 bus-clear spline) + 0.5 s camera & character motion F6 pairs
+#  12. wet_night      + -truth   22:00 rainy wet street & puddles (last, after all dry shots)
+#
+# Judge with:
+#   python native/tools/truth.py --folder FOLDER
+#   python native/tools/material_rules.py --from-compare FOLDER/compare.json
+
+empty on
+set wet 0
+set path_tracing normal
+
+# --- 1. Noon street (+ compare.json) ---
+go street -652.87 -182.82 2.39 0
+player hide
+clock 12:00
+weather sunny
+set path_compare on
+camera -663 -173.7 3.9 -3 0
+wait 15
+ready 90
+wait 8
+freeze on
+wait 5
+shot noon_street
+set path_reference on
+wait 60
+shot noon_street-truth
+set path_reference off
+set path_compare off
+freeze off
+
+# --- 2. Late sun (17:00) ---
+clock 17:00
+weather sunny
+camera -663 -173.7 3.9 -3 0
+wait 12
+ready 60
+wait 8
+freeze on
+wait 5
+shot late_sun
+set path_reference on
+wait 60
+shot late_sun-truth
+set path_reference off
+freeze off
+
+# --- 3. Overcast (12:00) ---
+clock 12:00
+weather overcast
+camera -652.87 -185.7 3.9 -6 0
+wait 20
+ready 60
+wait 8
+freeze on
+wait 5
+shot overcast
+set path_reference on
+wait 60
+shot overcast-truth
+set path_reference off
+freeze off
+
+# --- 4. Face in the sun (16:45) ---
+player show
+go face_sun -652.87 -182.82 2.39 270
+clock 16:45
+weather sunny
+camera near 1.0 0 0.65 0 90 35
+wait 12
+clock 16:45
+ready 60
+wait 6
+freeze on
+wait 4
+shot face_sun
+set path_reference on
+wait 60
+shot face_sun-truth
+set path_reference off
+freeze off
+
+# --- 5. Hair against light (16:45) ---
+go hair_back -652.87 -182.82 2.39 90
+clock 16:45
+weather sunny
+camera near 1.2 0 0.7 0 90 35
+wait 10
+clock 16:45
+ready 60
+wait 6
+freeze on
+wait 4
+shot hair_back
+set path_reference on
+wait 60
+shot hair_back-truth
+set path_reference off
+freeze off
+
+# --- 6. Face by a lamp (22:00) ---
+go face_lamp -652.87 -182.82 2.39 0
+clock 22:00
+weather sunny
+camera near 0 1.1 0.65 0 180 40
+wait 15
+ready 60
+wait 6
+freeze on
+wait 4
+shot face_lamp
+set path_reference on
+wait 60
+shot face_lamp-truth
+set path_reference off
+freeze off
+
+# --- 7. Room by day (clock 12:00 BEFORE go room so ceiling lamp stays off) ---
+clock 12:00
+weather sunny
+go room -5366.82 3487.82 65.85 119
+player hide
+camera -5366.32 3487.71 67.51 -10 161 65
+wait 15
+ready 90
+wait 8
+freeze on
+wait 6
+shot room_day
+set path_reference on
+wait 60
+shot room_day-truth
+set path_reference off
+freeze off
+
+# --- 8. Bath by day ---
+camera -5371.20 3484.10 66.95 -33 214 50
+wait 8
+ready 60
+wait 6
+freeze on
+wait 6
+shot bath
+set path_reference on
+wait 60
+shot bath-truth
+set path_reference off
+freeze off
+
+# --- 9. Pool & sunlit terrace (noon) ---
+clock 12:00
+weather sunny
+go street -652.87 -182.82 2.39 0
+wait 5
+go pool -300 -900 air:250 90
+camera near 0 0 4 -10 90 60
+wait 12
+ready 90
+wait 8
+freeze on
+wait 4
+shot pool
+set path_reference on
+wait 60
+shot pool-truth
+set path_reference off
+freeze off
+
+# --- 10. Fog at dawn (06:30) ---
+go street -652.87 -182.82 2.39 0
+clock 6:30
+weather fog
+camera -652.87 -185.7 3.9 -6 0
+wait 15
+ready 60
+wait 6
+freeze on
+wait 4
+shot fog_dawn
+set path_reference on
+wait 60
+shot fog_dawn-truth
+set path_reference off
+freeze off
+
+# --- 11. Drive at 72 km/h (z = 5.2 transit-bus clearance) + 0.5 s motion F6 pairs ---
+clock 12:00
+weather sunny
+camera -663 -173.7 5.2 -5 0
+wait 12
+ready 60
+wait 3
+fly -663 -73.7 5.2 -5 0 5
+fly -663 -173.7 5.2 -5 0 5
+fly -663 -73.7 5.2 -5 0 5
+fly -663 -173.7 5.2 -5 0 5
+fly -663 -73.7 5.2 -5 0 5
+wait 2.5
+shot motion_cam_a
+wait 0.5
+shot motion_cam_b
+wait 2.5
+shot drive_noon
+# Character-in-motion 0.5 s F6 pair (walking with live orbiting follow camera)
+player show
+go char_move -652.87 -182.82 2.39 0
+camera off
+clock 16:45
+weather sunny
+wait 6
+ready 60
+stick l 0 1
+stick r 0.35 0
+wait 1.0
+shot motion_char_a
+wait 0.5
+shot motion_char_b
+stick l 0 0
+stick r 0 0
+
+# --- 12. Wet street at night (LAST: set wet 1 after all dry shots) ---
+player hide
+go wet_street -652.87 -182.82 2.39 0
+clock 22:00
+weather rain
+set wet 1
+camera -663 -173.7 3.9 -3 0
+wait 18
+ready 60
+wait 8
+freeze on
+wait 5
+shot wet_night
+set path_reference on
+wait 60
+shot wet_night-truth
+set path_reference off
+freeze off
+set wet 0

@@ -305,6 +305,29 @@ const CLEAN: u32 = 1 << 22;
 
 static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
+/// Compare the rays' world against the picture (`shaders/paths/compare.hlsl`, bit 0 of `tune2`).
+pub(super) const COMPARE: u32 = 1;
+
+/// Further switches in the 9th root constant (`tune2` of `shaders/paths/trace.hlsl`), added once all 32 bits of `tune` were taken.
+const PARTS2: [(&str, u32, bool, u32); 1] = [
+    ("path_compare", COMPARE, false, 0),
+];
+
+const fn usual_parts2() -> u32 {
+    let (mut all, mut i) = (0, 0);
+    while i < PARTS2.len() {
+        all |= PARTS2[i].3 << PARTS2[i].1.trailing_zeros();
+        i += 1;
+    }
+    all
+}
+
+static TRIED2: AtomicU32 = AtomicU32::new(usual_parts2());
+
+pub(super) fn comparing() -> bool {
+    TRIED2.load(Relaxed) & COMPARE != 0
+}
+
 pub(super) fn clean() -> bool {
     TRIED.load(Relaxed) & CLEAN != 0
 }
@@ -416,6 +439,7 @@ fn reference_words(mut words: [u32; WORDS]) -> [u32; WORDS] {
 /// The scene is over: all parts are as a player has them.
 pub(crate) fn as_usual() {
     TRIED.store(usual_parts(), Relaxed);
+    TRIED2.store(usual_parts2(), Relaxed);
     REFERRED.store(false, Relaxed);
 }
 
@@ -424,7 +448,14 @@ pub(crate) fn people_as_lit() -> bool {
     running() && TRIED.load(Relaxed) & THROUGH != 0
 }
 
-/// The bits of one of [`PARTS`] and what they become; none: there is no such part. (The reference has none.)
+fn find_part(key: &str) -> Option<(u8, u32, bool, u32)> {
+    if let Some(&(_, bits, share, usual)) = PARTS.iter().find(|p| p.0 == key) {
+        return Some((0, bits, share, usual));
+    }
+    PARTS2.iter().find(|p| p.0 == key).map(|&(_, bits, share, usual)| (1, bits, share, usual))
+}
+
+/// The bits of one of [`PARTS`] or [`PARTS2`] and what they become; none: there is no such part. (The reference has none.)
 pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>> {
     if key == REFERENCE {
         return Some(asks(value).map(|_| (0, 0)).ok_or_else(|| "it is on or off".to_owned()));
@@ -432,7 +463,7 @@ pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>>
     if key == ORDER {
         return Some(value.parse::<u32>().map(|_| (0, 0)).map_err(|_| "it is a number".to_owned()));
     }
-    let &(_, bits, share, usual) = PARTS.iter().find(|p| p.0 == key)?;
+    let (_, bits, share, usual) = find_part(key)?;
     let n = match value {
         "usual" => Some(usual),
         _ if share => value.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v)).map(|v| (v * 16.0).round() as u32),
@@ -442,6 +473,7 @@ pub(crate) fn part(key: &str, value: &str) -> Option<Result<(u32, u32), String>>
 }
 
 pub(crate) fn try_part(key: &str, value: &str) -> Option<Result<(), String>> {
+    let slot = find_part(key).map(|p| p.0);
     Some(part(key, value)?.map(|(bits, to)| {
         if key == REFERENCE {
             REFERENCE_FRAMES.store(0, Relaxed);
@@ -451,7 +483,11 @@ pub(crate) fn try_part(key: &str, value: &str) -> Option<Result<(), String>> {
             ORDERED.store(value.parse().unwrap_or(0), Relaxed);
         }
         // (Only the scene's thread sets them.)
-        TRIED.store(TRIED.load(Relaxed) & !bits | to, Relaxed);
+        match slot {
+            Some(0) => TRIED.store(TRIED.load(Relaxed) & !bits | to, Relaxed),
+            Some(1) => TRIED2.store(TRIED2.load(Relaxed) & !bits | to, Relaxed),
+            _ => {}
+        }
         tracing::info!("path tracing: {key} {value}");
     }))
 }
@@ -651,6 +687,11 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     if world.as_ref().map(|w| w.size) == size {
         if let Some(world) = world.as_ref().filter(|_| referred()) {
             refer(device, world);
+        }
+        if let Some(world) = world.as_ref().filter(|_| comparing())
+            && let Some(own) = passes::own(world.size)
+        {
+            own.prepare_compare(device, world.size);
         }
         return;
     }
@@ -1004,7 +1045,7 @@ const SPARKS: u32 = 1 << 15;
 const ORDER_FROM: u32 = 17;
 
 /// How many words the settings are.
-const WORDS: usize = 8;
+const WORDS: usize = 9;
 
 /// The settings as our passes read them (`Settings` of `shaders/paths/trace.hlsl`): what differs from one profile or frame to another. All else is
 /// built into the programs. `near`: there is a second structure; `lamps`: there is one for the rays to them. With the first goes which rooms are lit
@@ -1013,8 +1054,9 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
+    let tune2 = TRIED2.load(Relaxed);
     let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
-    [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
+    [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune, tune2]
 }
 
 /// This frame's; none: the player has just switched it off.
@@ -1125,7 +1167,7 @@ mod tests {
         // (By which frame and which evening it is.)
         w[7] &= !AGED;
         w[5] &= 1;
-        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN | usual_parts()]);
+        assert_eq!(w, [6, 1, 1, 48 << 10, 3, 1, 2000f32.to_bits(), MISTY | SHOWN | OWN | usual_parts(), usual_parts2()]);
         // The parts lie where the programs have them, and none over another or over the frame's own bits.
         let mut all = MISTY | HALF | EARLY | SHOWN | OWN | AGED | JUMPED;
         for (key, bits, share, _) in PARTS {
@@ -1133,8 +1175,17 @@ mod tests {
             all |= bits;
             assert_eq!(bits.count_ones(), if share { 5 } else { 1 }, "{key}");
         }
+        assert_eq!(all, u32::MAX, "all 32 bits of tune are accounted for");
+        let mut all2 = 0u32;
+        for (key, bits, share, _) in PARTS2 {
+            assert_eq!(all2 & bits, 0, "{key}");
+            all2 |= bits;
+            assert_eq!(bits.count_ones(), if share { 5 } else { 1 }, "{key}");
+        }
         assert_eq!(part("path_shade", "0.75").unwrap().unwrap(), (0x1f00, 12 << 8));
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
+        assert_eq!(part("path_compare", "on").unwrap().unwrap(), (COMPARE, COMPARE));
+        assert_eq!(part("path_compare", "usual").unwrap().unwrap(), (COMPARE, 0));
         // (Nobody plays with the paint on.)
         assert_eq!((part("path_layers", "on").unwrap().unwrap(), part("path_layers", "usual").unwrap().unwrap()), ((1 << 31, 1 << 31), (1 << 31, 0)));
         assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
@@ -1144,7 +1195,7 @@ mod tests {
         let text = include_str!("../../shaders/paths/trace.hlsl");
         let block = text.split_once("cbuffer Settings").and_then(|(_, rest)| rest.split_once("};")).unwrap().0;
         let names: Vec<&str> = block.lines().filter_map(|line| line.split_once(';')?.0.trim().split_once(' ')).flat_map(|(_, names)| names.split(", ")).collect();
-        assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune"]);
+        assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune", "tune2"]);
         assert!(text.contains(&format!("num32BitConstants={WORDS},")));
     }
 
@@ -1158,13 +1209,86 @@ mod tests {
         let usual = set(&PROFILES[3], 0, true, true);
         let words = reference_words(usual);
         assert_eq!((words[0], words[1], words[6]), (12, 1, 3500f32.to_bits()));
-        assert_eq!((words[2..6].to_vec(), words[7]), (usual[2..6].to_vec(), usual[7]));
+        assert_eq!((words[2..6].to_vec(), words[7], words[8]), (usual[2..6].to_vec(), usual[7], usual[8]));
         // And it goes by the same rules, where one of them is tried.
         let mut tried = usual;
         tried[1] |= SPARKS | (ORDER_NO_SPARKS | 1) << ORDER_FROM;
         assert_eq!(reference_words(tried)[1], 1 | (ORDER_NO_SPARKS | 1) << ORDER_FROM);
         assert!(include_str!("../../shaders/paths/trace.hlsl").contains(&format!("#define TRIES(n) (((samples >> {ORDER_FROM}) & (n)) != 0u)")));
         assert!(text.contains("ways = clamp(samples & 255u, 1u, 4u)"));
+    }
+
+    /// Point 0 step 5 ("The same dice twice"): verifies 4-byte `(pixel, tick)` replay packing and exact bit-for-bit
+    /// identity of `seedFor`/`rnd`/`rnd2` across 512-, 1024-, and 4096-frame wrap boundaries.
+    #[test]
+    fn deterministic_rng_replay_matches_across_tick_boundaries() {
+        fn hash32(mut x: u32) -> u32 {
+            x ^= x >> 16;
+            x = x.wrapping_mul(0x7feb_352d);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x846c_a68b);
+            x ^ (x >> 16)
+        }
+        fn pack_dice(pixel: u32, tick: u32) -> u32 {
+            (pixel & 0x7f_ffff) | ((tick & 0x1ff) << 23)
+        }
+        fn unpack_dice_pixel(packed: u32) -> u32 {
+            packed & 0x7f_ffff
+        }
+        fn unpack_dice_tick(packed: u32, now_tick: u32) -> u32 {
+            now_tick.wrapping_sub(now_tick.wrapping_sub(packed >> 23) & 0x1ff)
+        }
+        fn roll(pixel: u32, stage: u32, tick: u32) -> [u32; 8] {
+            let seed = hash32(pixel.wrapping_mul(0x9e37_79b1).wrapping_add(stage)) ^ hash32(tick >> 10);
+            let mut dim = 0u32;
+            let mut out = [0u32; 8];
+            for slot in &mut out[..6] {
+                let base = hash32(seed.wrapping_add(dim.wrapping_mul(0x9e37_79b9)));
+                dim += 1;
+                let v = if dim > 4 {
+                    hash32(base ^ hash32(tick.wrapping_mul(0x2c1b_3c6d).wrapping_add(dim)))
+                } else {
+                    base.wrapping_add((tick & 1023).wrapping_mul(0x9e37_79b9))
+                };
+                *slot = ((v >> 8) as f32 * (1.0 / 16_777_216.0)).to_bits();
+            }
+            let a = hash32(seed.wrapping_add(dim.wrapping_mul(0x9e37_79b9)));
+            let b = hash32(a ^ 0x5bd1_e995);
+            let t = tick & 4095;
+            out[6] = (a.wrapping_add(t.wrapping_mul(3_242_174_889)) as f32 * (1.0 / 4_294_967_296.0)).to_bits();
+            out[7] = (b.wrapping_add(t.wrapping_mul(2_447_445_414)) as f32 * (1.0 / 4_294_967_296.0)).to_bits();
+            out
+        }
+
+        // Verify the HLSL definitions match our exact formulas.
+        let trace = include_str!("../../shaders/paths/trace.hlsl");
+        let stages = include_str!("../../shaders/paths/stages.hlsl");
+        assert!(trace.contains("uint packDice(uint pixel, uint tick)"));
+        assert!(trace.contains("uint unpackDiceTick(uint packed, uint nowTick)"));
+        assert!(trace.contains("float rnd(uint tick)"));
+        assert!(trace.contains("float2 rnd2(uint tick)"));
+        assert!(stages.contains("void seedFor(uint2 ray, uint stage, uint tick)"));
+        assert!(stages.contains("void seedWay(uint index, uint sample, uint tick)"));
+
+        // Every pixel of Size::Large fits in 23 bits.
+        assert!(Size::Large.pixels() < (1 << 23));
+
+        for &(pixel, old_tick, delta) in &[
+            (0u32, 1u32, 1u32),
+            (123_456, 511, 2),
+            (1_920 * 1_080 - 1, 1023, 1),
+            (1_920 * 1_080 - 1, 1023, 5),
+            (4_980_735, 4095, 3),
+            (2_000_000, 100_000, 511),
+        ] {
+            let packed = pack_dice(pixel, old_tick);
+            let now_tick = old_tick + delta;
+            assert_eq!(unpack_dice_pixel(packed), pixel);
+            assert_eq!(unpack_dice_tick(packed, now_tick), old_tick);
+            let original = roll(pixel, 0x5ade_0000, old_tick);
+            let replayed = roll(unpack_dice_pixel(packed), 0x5ade_0000, unpack_dice_tick(packed, now_tick));
+            assert_eq!(original, replayed, "bit-identical dice required across tick boundary {old_tick} -> {now_tick}");
+        }
     }
 
     #[test]

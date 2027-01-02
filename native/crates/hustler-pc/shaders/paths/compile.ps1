@@ -47,6 +47,7 @@ stages mix mix
 people flesh flesh
 stages evenFind evenFind
 stages even even
+compare compare compare
 truth truth truth
 trace settings settings
 trace farAge farAge

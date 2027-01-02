@@ -4,7 +4,7 @@
 #include "shared.hlsli"
 
 // (The sampler is written out as one the driver has a place for before all others, src/render/sampler_places.rs: it compiles that place into the program.)
-#define RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants=8,b0), " \
+#define RS "RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants=9,b0), " \
     "UAV(u0), SRV(t5), SRV(t6), UAV(u3), SRV(t0), SRV(t1), SRV(t2), SRV(t7), SRV(t3), SRV(t4, flags = DATA_VOLATILE), CBV(b1), " \
     "StaticSampler(s0,filter=FILTER_MIN_MAG_MIP_LINEAR,addressU=TEXTURE_ADDRESS_WRAP,addressV=TEXTURE_ADDRESS_WRAP,addressW=TEXTURE_ADDRESS_WRAP," \
     "mipLODBias=0,maxAnisotropy=1,comparisonFunc=COMPARISON_NEVER,borderColor=STATIC_BORDER_COLOR_TRANSPARENT_BLACK,minLOD=0,maxLOD=12)"
@@ -18,7 +18,9 @@ cbuffer Settings : register(b0)
     uint second;  // whether there is a structure of what is near, and which night it is ("WINDOWS_NIGHT")
     float reach;  // how far rays go
     uint tune;
+    uint tune2;   // further switches ("PARTS2" of render/paths.rs)
 };
+#define COMPARE (tune2 & 1u) // compare the rays' world with the picture (compare.hlsl)
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":
@@ -78,7 +80,7 @@ ByteAddressBuffer kinds : register(t1); // what each of the title's views is: "k
 SamplerState wrapLinear : register(s0);
 
 static float gLevel; // log average of the last frame's light, exposed
-static uint gTick, gRecordView, gRecordShift;
+static uint gTick, gDiceTick, gRecordView, gRecordShift;
 static uint2 gFull;
 static Camera gCam;
 void materialHeader(uint4 lists, uint4 looks, uint listed);
@@ -230,6 +232,7 @@ void header()
         if (facts.Load(40) != gTick) sunsRecords();
     }
 #endif
+    gDiceTick = gTick;
 }
 float3 viewRay(uint2 full)
 {
@@ -241,23 +244,29 @@ float3 viewRay(uint2 full)
 uint hash32(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
 static uint gSeed;
 static uint gDimension;
-float rnd()
+// 4-byte replay key for a pixel's way (Points 8 & 9): 23-bit pixel index (< PIXELS) + 9-bit frame tag (reconstructs exact tick within 511 frames).
+uint packDice(uint pixel, uint tick) { return (pixel & 0x7fffffu) | ((tick & 0x1ffu) << 23); }
+uint unpackDicePixel(uint packed) { return packed & 0x7fffffu; }
+uint unpackDiceTick(uint packed, uint nowTick) { return nowTick - ((nowTick - (packed >> 23)) & 0x1ffu); }
+float rnd(uint tick)
 {
     // One low-discrepancy sequence in time per pixel and dimension.
     uint base = hash32(gSeed + gDimension * 0x9e3779b9u);
     gDimension++;
-    uint v = base + (gTick & 1023u) * 0x9e3779b9u;
-    if (gDimension > 4u) v = hash32(base ^ hash32(gTick * 0x2c1b3c6du + gDimension));
+    uint v = base + (tick & 1023u) * 0x9e3779b9u;
+    if (gDimension > 4u) v = hash32(base ^ hash32(tick * 0x2c1b3c6du + gDimension));
     return float(v >> 8) * (1.0 / 16777216.0);
 }
-float2 rnd2()
+float rnd() { return rnd(gDiceTick); }
+float2 rnd2(uint tick)
 {
     uint a = hash32(gSeed + gDimension * 0x9e3779b9u);
     uint b = hash32(a ^ 0x5bd1e995u);
     gDimension += 2u;
-    uint t = gTick & 4095u;
+    uint t = tick & 4095u;
     return float2(a + t * 3242174889u, b + t * 2447445414u) * (1.0 / 4294967296.0);
 }
+float2 rnd2() { return rnd2(gDiceTick); }
 // The first ray of each pixel: neighbours in the picture take neighbouring
 // places of one even sequence, so a few pixels together see all around.
 uint hilbert(uint2 p)
@@ -1813,7 +1822,7 @@ void settings()
     header();
     if (FINE) mistKept();
     world.Store(380, asuint(cloudAt(0.0)));
-    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u));
+    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u) | (COMPARE ? 64u : 0u));
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
     world.Store(OFF_PATH + 480u, world.Load(OFF_PATH + 456u));
     world.Store4(OFF_PATH + 440u, 0);

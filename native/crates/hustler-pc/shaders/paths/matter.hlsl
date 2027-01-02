@@ -158,6 +158,18 @@ void matter(uint3 id : SV_DispatchThreadID)
     }
     else world.Store(OFF_DYE + (id.y * f.x + id.x) * 4u, secondLayer(id.xy, kind, (asuint(whose.Load(int3(id.xy, 0)).y) & 7u) == 2u));
     world.Store(stuffAt(id.y * f.x + id.x), v);
+    // Only when a scene enables `set path_compare on` (bit 64 of OFF_PATH + 392): stash the picture's base colour and metalness in OFF_THRU
+    // (free scratch before `aim` writes it) so `compare.hlsl` can measure material error with 0 extra VRAM.
+    [branch] if ((world.Load(OFF_PATH + 392u) & 64u) != 0u)
+    {
+        float3 f0 = shines.Load(int3(id.xy, 0)).xyz;
+        f0 *= f0;
+        f0 *= 2.0 - f0;
+        float metal = saturate((max(f0.x, max(f0.y, f0.z)) - 0.08) * 10.0);
+        float3 base = lerp(saturate(sorts.Load(int3(id.xy, 0)).xyz), saturate(f0), metal);
+        uint3 c = uint3(sqrt(base) * 255.0 + 0.5);
+        world.Store(OFF_THRU + (id.y * f.x + id.x) * 4u, c.x | (c.y << 8) | (c.z << 16) | (uint(metal * 255.0 + 0.5) << 24));
+    }
     // For the log.
     uint2 sum = uint2(WaveActiveCountBits(woven), WaveActiveCountBits(velvet));
     uint unused, thins = WaveActiveCountBits(cloth || thin > 5u), plants = WaveActiveCountBits(plant), theirs = WaveActiveSum(plant ? thin : 0u);

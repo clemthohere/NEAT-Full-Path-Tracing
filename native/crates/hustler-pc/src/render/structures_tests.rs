@@ -446,10 +446,11 @@ fn sun_small_props_merge_compacts_only_0x04_and_deduplicates() {
     );
 
     // Source probes TLAS must remain completely untouched.
+    // At x=4.0, (4.0, 12, 0x05, 0, blas_b) at z=3.0 stands in front of (4.0, 3, 0x01, 0, blas_a) at z=5.0.
     s.show(probes_at);
     let probes_got = s.hits();
     assert_eq!(probes_got[0], hit(110000, 3.0, 1));
-    assert_eq!(probes_got[2], hit(30000, 5.0, 1));
+    assert_eq!(probes_got[2], hit(120000, 3.0, 1));
     assert_eq!(probes_got[5], hit(90000, 3.0, 1));
     println!("sun_small_props WARP verified: {} sun hits, {} probes hits", got.iter().filter(|&&h| h != MISS).count(), probes_got.iter().filter(|&&h| h != MISS).count());
 

@@ -183,13 +183,14 @@ programs! {
     GlassPut "glassPut" Some(Kit::GlassPut),
     NoPanes "noPanes" Some(Kit::PaneTiles),
     WaterPut "waterPut" Some(Kit::Gleam),
-    // The reference of the scenes. The last one: it is made with the others only where somebody says so ([`Own::prepare_reference`]).
+    // Scene-only diagnostics, compiled only when a scene asks for them ([`Own::prepare_compare`], [`Own::prepare_reference`]).
+    Compare "compare" None,
     Truth "truth" None,
 }
 
 /// All that the light of a player is made with.
-const USUAL: &[Program] = Program::ALL.split_last().unwrap().1;
-const _: () = assert!(matches!(Program::ALL.last(), Some(Program::Truth)));
+const USUAL: &[Program] = Program::ALL.split_at(Program::ALL.len() - 2).0;
+const _: () = assert!(matches!(Program::ALL, [.., Program::Compare, Program::Truth]));
 
 /// A root signature with what the recorder sets in it, for programs that run on the engine's tables.
 pub(crate) struct Given {
@@ -323,6 +324,8 @@ pub(crate) struct Own {
     states: Vec<Option<ID3D12PipelineState>>,
     /// The shading once more, where the card puts threads in order.
     sorted: Option<Sorted>,
+    /// [`Program::Compare`], once a scene has asked for `set path_compare on`.
+    compare: OnceLock<Option<ID3D12PipelineState>>,
     /// [`Program::Truth`], once a scene has asked for it: no player's card is given it, and if one refuses it all else goes on.
     truth: OnceLock<Option<ID3D12PipelineState>>,
 }
@@ -385,6 +388,7 @@ impl Own {
             }
         });
         let mut states: Vec<Option<ID3D12PipelineState>> = Program::ALL.iter().map(|_| None).collect();
+        let compare = OnceLock::new();
         let truth = OnceLock::new();
         let (mut objects, mut refused, mut unsorted) = ([None, None, None], Vec::new(), Vec::new());
         for (piece, made) in pieces.iter().zip(made) {
@@ -416,7 +420,32 @@ impl Own {
             return Err(format!("{} of {}: {}", refused.len(), pieces.len(), refused.join("; ")));
         }
         tracing::info!(by_the_card = sorted.is_some(), "path tracing: how its hits are sorted");
-        Ok(Own { on, states, sorted, truth })
+        Ok(Own { on, states, sorted, compare, truth })
+    }
+
+    /// Begins to make the compare program, once: compiled only when a scene runs `set path_compare on`.
+    pub(super) fn prepare_compare(&'static self, device: &ID3D12Device, size: Size) {
+        static BEGUN: [OnceLock<()>; 2] = [OnceLock::new(), OnceLock::new()];
+        if self.compare.get().is_some() || BEGUN[size as usize].set(()).is_err() {
+            return;
+        }
+        let device = device.clone();
+        let make = move || {
+            let began = Instant::now();
+            let made = state(&device, &self.on.root, Program::Compare, size);
+            match &made {
+                Ok(_) => tracing::info!(?size, ms = began.elapsed().as_millis() as u64, "path tracing: the compare program is there"),
+                Err(why) => tracing::warn!(?size, why, "path tracing: the compare program was refused"),
+            }
+            let _ = self.compare.set(made.ok());
+        };
+        if let Err(why) = std::thread::Builder::new().name("path tracing's compare".into()).spawn(make) {
+            tracing::warn!(%why, "path tracing: no thread to make the compare program");
+        }
+    }
+
+    pub(crate) fn compare_ready(&self) -> bool {
+        self.compare.get().is_some_and(Option::is_some)
     }
 
     /// Begins to make the program of the reference, once: a driver that has never seen it needs some seconds.
@@ -715,7 +744,7 @@ impl<'a> Run<'a> {
     ///
     /// # Safety
     /// The materials, the lamps, the sky and the picture of the frame were taken over ([`Kit`]).
-    pub(crate) unsafe fn light(mut self) -> Run<'a> {
+    pub(crate) unsafe fn light(mut self, compare: Option<&super::told::CompareJob>) -> Run<'a> {
         const LIT: [u32; 3] = [64, (CELLS_LIT / 64 / 64) as u32, 1];
         // SAFETY: the caller's.
         unsafe {
@@ -736,6 +765,17 @@ impl<'a> Run<'a> {
             self.beside(Program::Grid, GRID_GROUPS);
             self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
             self.picture(Program::Starts);
+            // Compare runs before `aim` overwrites OFF_THRU (where `matter` stashed picture colour & metal when `path_compare on`).
+            if let (Some(job), Some(Some(pso))) = (compare.filter(|_| self.words[8] & super::COMPARE != 0), self.own.compare.get()) {
+                (self.mark)("paths: compare");
+                job.zero(self.list);
+                self.list.SetComputeRootUnorderedAccessView(4, job.va);
+                self.list.SetPipelineState(pso);
+                self.list.Dispatch(self.full[0], self.full[1], 1);
+                done(self.list);
+                job.fetch(self.list);
+                self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[Orders::Rays as usize].1);
+            }
             // The cells' rays and the picture's have places of their own in one row.
             (self.mark)("paths: aim");
             self.beside(Program::CellsAim, LIT);
@@ -770,8 +810,8 @@ impl<'a> Run<'a> {
             }
             self.picture(Program::Mix);
             if let Some([[a, b], [c, d]]) = super::told::places().filter(|_| self.own.has(Program::Ask)) {
-                let [_, _, picks, _, _, near, reach, tune] = self.words;
-                self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune], 0);
+                let [_, _, picks, _, _, near, reach, tune, tune2] = self.words;
+                self.list.SetComputeRoot32BitConstants(0, &[a, b, picks, c, d, near, reach, tune, tune2], 0);
                 self.go(Program::Ask, [2, 1, 1]);
                 self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
             }
@@ -1026,6 +1066,23 @@ mod tests {
         assert!(missing.is_empty(), "kind, space, first and last register: {}", missing.join("\n"));
     }
 
+    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and `Settings`/`Compare`/`Matter` DXILs create valid PSOs.
+    #[test]
+    fn compare_and_settings_create_9word_pso_on_warp() {
+        let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
+        for size in [Size::Usual, Size::Large] {
+            let sigs = Signatures::new(&gpu.device, size).expect("9-word root signatures");
+            for program in [Program::Settings, Program::Compare] {
+                state(&gpu.device, &sigs.root, program, size).unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
+            }
+            let matter_kit = Program::Matter.kit().expect("Matter kit");
+            state(&gpu.device, &sigs.kits[matter_kit as usize].signature, Program::Matter, size)
+                .unwrap_or_else(|why| panic!("{size:?} matter: {why}"));
+        }
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
     /// The whole of it, made by the card the tests draw with.
     #[test]
     #[ignore = "takes the driver half a minute the first time"]
@@ -1038,6 +1095,9 @@ mod tests {
                     let sorts = sorted::sorts(&gpu.device);
                     let there = own.states.iter().flatten().count();
                     println!("{size:?}: {there} of {} there; the card sorts: {sorts}, by programs of ours: {}", own.states.len(), own.sorted.is_some());
+                    if let Err(why) = state(&gpu.device, &own.on.root, Program::Compare, size) {
+                        refused.push(format!("{size:?}: compare: {why}"));
+                    }
                     if let Err(why) = state(&gpu.device, &own.on.root, Program::Truth, size) {
                         refused.push(format!("{size:?}: the reference: {why}"));
                     }

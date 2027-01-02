@@ -68,6 +68,7 @@ pub(crate) fn fetch(list: &ID3D12GraphicsCommandList7) {
 
 /// A frame ended: what has come by now is said.
 pub(super) fn frame(now: u64) {
+    compare_frame(now);
     let mut notes = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(n) = notes.as_mut().filter(|n| n.asked.is_some_and(|asked| now >= asked + GONE)) else { return };
     n.asked = None;
@@ -615,4 +616,317 @@ fn colour(v: u32) -> [f32; 3] {
 fn half(v: u16) -> f32 {
     let (e, m) = (i32::from(v >> 10 & 31), f32::from(v & 1023) / 1024.0);
     if e == 0 { m * 2f32.powi(-14) } else { (1.0 + m) * 2f32.powi(e - 15) }
+}
+
+// ------------------------------------------------------------ compare (Point 0 step 2)
+/// 512 material numbers (0..511) plus slot 512 for rays that hit nothing at all (`shaders/paths/compare.hlsl`).
+pub(super) const COMPARE_BUCKETS: usize = 513;
+const COMPARE_STRIDE_WORDS: usize = 8;
+pub(super) const COMPARE_BYTES: u64 = (COMPARE_BUCKETS * COMPARE_STRIDE_WORDS * 4) as u64;
+const COMPARE_EVERY: u64 = 60;
+
+struct CompareBuffers {
+    gpu: ID3D12Resource,
+    va: u64,
+    zero: ID3D12Resource,
+    back: ID3D12Resource,
+    asked: Option<u64>,
+    last: u64,
+}
+
+static COMPARE_STATE: Mutex<Option<CompareBuffers>> = Mutex::new(None);
+
+/// Handle handed to `passes::Run::light` for one frame's `compare` pass (lazy; 0 bytes VRAM unless `set path_compare on`).
+pub(crate) struct CompareJob {
+    gpu: ID3D12Resource,
+    zero: ID3D12Resource,
+    back: ID3D12Resource,
+    pub(crate) va: u64,
+}
+
+impl CompareJob {
+    /// Zeroes the 16 KiB compare accumulator buffer before dispatching `compare.hlsl`.
+    ///
+    /// # Safety
+    /// `list` is open and no prior work is reading or writing `gpu`.
+    pub(crate) unsafe fn zero(&self, list: &crate::render::tape::List) {
+        let before = D3D12_GLOBAL_BARRIER {
+            SyncBefore: super::passes::OURS,
+            SyncAfter: D3D12_BARRIER_SYNC_COPY,
+            AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+            AccessAfter: D3D12_BARRIER_ACCESS_COPY_DEST,
+        };
+        let after = D3D12_GLOBAL_BARRIER {
+            SyncBefore: D3D12_BARRIER_SYNC_COPY,
+            SyncAfter: super::passes::OURS,
+            AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+            AccessAfter: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+        };
+        super::passes::put(list, &[before]);
+        // SAFETY: both buffers are `COMPARE_BYTES` long and live for the frame.
+        unsafe { list.CopyBufferRegion(&self.gpu, 0, &self.zero, 0, COMPARE_BYTES) };
+        super::passes::put(list, &[after]);
+    }
+
+    /// Copies the finished compare accumulators to readback memory.
+    ///
+    /// # Safety
+    /// `list` is open and `compare.hlsl` has finished writing `gpu`.
+    pub(crate) unsafe fn fetch(&self, list: &crate::render::tape::List) {
+        let before = D3D12_GLOBAL_BARRIER {
+            SyncBefore: super::passes::OURS,
+            SyncAfter: D3D12_BARRIER_SYNC_COPY,
+            AccessBefore: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+            AccessAfter: D3D12_BARRIER_ACCESS_COPY_SOURCE,
+        };
+        let after = D3D12_GLOBAL_BARRIER {
+            SyncBefore: D3D12_BARRIER_SYNC_COPY,
+            SyncAfter: super::passes::OURS,
+            AccessBefore: D3D12_BARRIER_ACCESS_COPY_SOURCE,
+            AccessAfter: D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+        };
+        super::passes::put(list, &[before]);
+        // SAFETY: both buffers are `COMPARE_BYTES` long and live for the frame.
+        unsafe { list.CopyBufferRegion(&self.back, 0, &self.gpu, 0, COMPARE_BYTES) };
+        super::passes::put(list, &[after]);
+    }
+}
+
+fn upload_zero(device: &ID3D12Device, bytes: u64) -> Option<ID3D12Resource> {
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() };
+    let desc = crate::render::space::buffer_desc(bytes, D3D12_RESOURCE_FLAG_NONE);
+    let mut r: Option<ID3D12Resource> = None;
+    // SAFETY: plain committed upload buffer creation and zero-fill.
+    unsafe {
+        device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, None, &mut r).ok()?;
+        let r = r?;
+        let mut p = std::ptr::null_mut();
+        r.Map(0, None, Some(&mut p)).ok()?;
+        std::ptr::write_bytes(p.cast::<u8>(), 0, bytes as usize);
+        r.Unmap(0, None);
+        Some(r)
+    }
+}
+
+/// Allocates compare buffers on first use and returns a job when a compare sample is due.
+pub(crate) fn compare_due(device: &ID3D12Device, now: u64) -> Option<CompareJob> {
+    let mut state = COMPARE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    if state.is_none() {
+        let gpu = own_buffer(device, COMPARE_BYTES).ok()?;
+        // SAFETY: a live buffer.
+        let va = unsafe { gpu.GetGPUVirtualAddress() };
+        let zero = upload_zero(device, COMPARE_BYTES)?;
+        let back = sheet::buffer(device, COMPARE_BYTES, D3D12_HEAP_TYPE_READBACK).ok()?;
+        // Run promptly once enabled (2 frames to let `matter.hlsl` populate OFF_THRU after `settings` sets bit 64).
+        *state = Some(CompareBuffers { gpu, va, zero, back, asked: None, last: now.saturating_sub(COMPARE_EVERY - 2) });
+    }
+    let c = state.as_mut()?;
+    (c.asked.is_none() && now >= c.last + COMPARE_EVERY).then(|| {
+        (c.asked, c.last) = (Some(now), now);
+        CompareJob { gpu: c.gpu.clone(), zero: c.zero.clone(), back: c.back.clone(), va: c.va }
+    })
+}
+
+fn compare_frame(now: u64) {
+    let mut state = COMPARE_STATE.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(c) = state.as_mut().filter(|c| c.asked.is_some_and(|asked| now >= asked + GONE)) else { return };
+    c.asked = None;
+    let mut words = vec![0u32; COMPARE_BUCKETS * COMPARE_STRIDE_WORDS];
+    let mut place = std::ptr::null_mut();
+    // SAFETY: readback buffer of COMPARE_BYTES that the GPU finished `GONE` frames ago.
+    unsafe {
+        if c.back.Map(0, None, Some(&mut place)).is_err() {
+            return;
+        }
+        std::ptr::copy_nonoverlapping(place.cast::<u32>(), words.as_mut_ptr(), words.len());
+        c.back.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
+    }
+    drop(state);
+    report_compare(now, &words, compare_json_path().as_deref());
+}
+
+fn compare_json_path() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("LARP_COMPARE_JSON").filter(|v| !v.is_empty()) {
+        return Some(std::path::PathBuf::from(p));
+    }
+    if let Some(dir) = std::env::var_os("LARP_SCENE_SHOTS").filter(|v| !v.is_empty()) {
+        return Some(std::path::PathBuf::from(dir).join("compare.json"));
+    }
+    if let Some(log) = std::env::var_os("LARP_LOG_FILE").filter(|v| !v.is_empty()) {
+        let path = std::path::PathBuf::from(log);
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            return Some(parent.join("compare.json"));
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CompareRow {
+    material: Option<u32>,
+    pixels: u32,
+    missing: u32,
+    matched: u32,
+    colour_off: f64,
+    normal_off: f64,
+    metal_off: f64,
+    rough_off: f64,
+    has_rule: bool,
+    has_finish: bool,
+    score: f64,
+}
+
+#[derive(Debug, Clone)]
+struct CompareReport {
+    frame: u64,
+    total_pixels: u64,
+    missing_pixels: u64,
+    matched_pixels: u64,
+    rows: Vec<CompareRow>,
+}
+
+fn decode_compare(frame: u64, words: &[u32]) -> CompareReport {
+    let mut rows = Vec::new();
+    let (mut total_pixels, mut missing_pixels, mut matched_pixels) = (0u64, 0u64, 0u64);
+    for (idx, chunk) in words.chunks_exact(COMPARE_STRIDE_WORDS).take(COMPARE_BUCKETS).enumerate() {
+        let pixels = chunk[0];
+        if pixels == 0 {
+            continue;
+        }
+        let (missing, matched) = (chunk[1], chunk[2]);
+        let denom = f64::from(matched.max(1)) * 256.0;
+        let colour_off = if matched > 0 { f64::from(chunk[3]) / denom } else { 0.0 };
+        let normal_off = if matched > 0 { f64::from(chunk[4]) / denom } else { 0.0 };
+        let metal_off = if matched > 0 { f64::from(chunk[5]) / denom } else { 0.0 };
+        let rough_off = if matched > 0 { f64::from(chunk[6]) / denom } else { 0.0 };
+        let flags = chunk[7];
+        let score = f64::from(missing) + f64::from(matched) * (colour_off + 0.5 * (normal_off + metal_off + rough_off));
+        total_pixels += u64::from(pixels);
+        missing_pixels += u64::from(missing);
+        matched_pixels += u64::from(matched);
+        rows.push(CompareRow {
+            material: (idx < 512).then_some(idx as u32),
+            pixels,
+            missing,
+            matched,
+            colour_off,
+            normal_off,
+            metal_off,
+            rough_off,
+            has_rule: flags & 1 != 0,
+            has_finish: flags & 2 != 0,
+            score,
+        });
+    }
+    rows.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| b.pixels.cmp(&a.pixels)).then_with(|| a.material.cmp(&b.material)));
+    CompareReport { frame, total_pixels, missing_pixels, matched_pixels, rows }
+}
+
+fn format_compare_row(r: &CompareRow) -> String {
+    let label = r.material.map_or_else(|| "miss".to_owned(), |m| format!("mat {m}"));
+    let miss_pct = 100.0 * f64::from(r.missing) / f64::from(r.pixels.max(1));
+    format!(
+        "{label}: {} px ({:.1}% miss, col {:.3}, nrm {:.3}, met {:.3}, rgh {:.3}, rule={}, fin={})",
+        r.pixels, miss_pct, r.colour_off, r.normal_off, r.metal_off, r.rough_off, u8::from(r.has_rule), u8::from(r.has_finish)
+    )
+}
+
+fn format_compare_json(report: &CompareReport) -> String {
+    use std::fmt::Write;
+    let miss_pct = if report.total_pixels > 0 { 100.0 * report.missing_pixels as f64 / report.total_pixels as f64 } else { 0.0 };
+    let mut out = String::with_capacity(2048);
+    let _ = writeln!(out, "{{");
+    let _ = writeln!(out, "  \"frame\": {},", report.frame);
+    let _ = writeln!(out, "  \"total_pixels\": {},", report.total_pixels);
+    let _ = writeln!(out, "  \"missing_pixels\": {},", report.missing_pixels);
+    let _ = writeln!(out, "  \"matched_pixels\": {},", report.matched_pixels);
+    let _ = writeln!(out, "  \"missing_pct\": {:.4},", miss_pct);
+    let write_list = |out: &mut String, name: &str, items: &[CompareRow], trailing_comma: bool| {
+        let _ = writeln!(out, "  \"{name}\": [");
+        for (i, r) in items.iter().enumerate() {
+            let mat = r.material.map_or_else(|| "null".to_owned(), |m| m.to_string());
+            let mp = 100.0 * f64::from(r.missing) / f64::from(r.pixels.max(1));
+            let comma = if i + 1 < items.len() { "," } else { "" };
+            let _ = writeln!(
+                out,
+                "    {{\"material\": {mat}, \"pixels\": {}, \"missing\": {}, \"missing_pct\": {:.4}, \"matched\": {}, \"colour_off\": {:.5}, \"normal_off\": {:.5}, \"metal_off\": {:.5}, \"rough_off\": {:.5}, \"has_rule\": {}, \"has_finish\": {}, \"score\": {:.2}}}{comma}",
+                r.pixels, r.missing, mp, r.matched, r.colour_off, r.normal_off, r.metal_off, r.rough_off, r.has_rule, r.has_finish, r.score
+            );
+        }
+        let _ = writeln!(out, "  ]{}", if trailing_comma { "," } else { "" });
+    };
+    let top_n = report.rows.len().min(16);
+    write_list(&mut out, "worst_16", &report.rows[..top_n], true);
+    write_list(&mut out, "materials", &report.rows, false);
+    let _ = writeln!(out, "}}");
+    out
+}
+
+fn report_compare(frame: u64, words: &[u32], json_path: Option<&std::path::Path>) {
+    let report = decode_compare(frame, words);
+    if report.total_pixels == 0 {
+        return;
+    }
+    let miss_pct = 100.0 * report.missing_pixels as f64 / report.total_pixels as f64;
+    let worst: Vec<String> = report.rows.iter().take(16).map(format_compare_row).collect();
+    tracing::info!(
+        frame,
+        total_pixels = report.total_pixels,
+        missing_pixels = report.missing_pixels,
+        missing_pct = format_args!("{miss_pct:.2}%"),
+        worst = ?worst,
+        "path tracing: compared"
+    );
+    if let Some(path) = json_path {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let json = format_compare_json(&report);
+        if let Err(why) = std::fs::write(path, json) {
+            tracing::warn!(?path, %why, "path tracing: could not write compare.json");
+        }
+    }
+}
+
+#[cfg(test)]
+mod compare_tests {
+    use super::*;
+
+    #[test]
+    fn compare_decodes_ranks_top16_and_formats_json() {
+        let mut words = vec![0u32; COMPARE_BUCKETS * COMPARE_STRIDE_WORDS];
+        // Populate 20 materials + misses (slot 512) to verify top-16 truncation and exact averages.
+        for m in 0..20u32 {
+            let base = m as usize * COMPARE_STRIDE_WORDS;
+            words[base] = 100 + m * 10; // pixels
+            words[base + 1] = m * 5;    // missing
+            words[base + 2] = 100 + m * 5; // matched
+            words[base + 3] = (100 + m * 5) * 64;  // colour_off = 0.25
+            words[base + 4] = (100 + m * 5) * 32;  // normal_off = 0.125
+            words[base + 5] = (100 + m * 5) * 16;  // metal_off = 0.0625
+            words[base + 6] = (100 + m * 5) * 128; // rough_off = 0.5
+            words[base + 7] = if m % 2 == 0 { 3 } else { 1 };
+        }
+        // Miss bucket (512): 500 missed pixels -> should rank #1!
+        let miss = 512 * COMPARE_STRIDE_WORDS;
+        words[miss] = 500;
+        words[miss + 1] = 500;
+
+        let report = decode_compare(42, &words);
+        assert_eq!(report.rows.len(), 21);
+        assert_eq!(report.rows[0].material, None, "500-px miss bucket must rank #1");
+        assert_eq!(report.rows[1].material, Some(19));
+        assert!((report.rows[1].colour_off - 0.25).abs() < 1e-6);
+        assert!((report.rows[1].normal_off - 0.125).abs() < 1e-6);
+        assert!((report.rows[1].metal_off - 0.0625).abs() < 1e-6);
+        assert!((report.rows[1].rough_off - 0.5).abs() < 1e-6);
+        assert!(!report.rows[1].has_finish && report.rows[1].has_rule);
+        assert!(report.rows[2].has_finish && report.rows[2].has_rule);
+
+        let json = format_compare_json(&report);
+        assert!(json.contains("\"frame\": 42"));
+        assert!(json.contains("\"worst_16\": ["));
+        assert!(json.contains("\"material\": null, \"pixels\": 500"));
+        assert_eq!(json.split("\"worst_16\": [").nth(1).unwrap().split("],").next().unwrap().matches("\"material\":").count(), 16);
+    }
 }
