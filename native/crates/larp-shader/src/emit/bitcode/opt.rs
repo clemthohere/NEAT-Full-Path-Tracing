@@ -75,6 +75,7 @@ use crate::emit::shader::{
 mod amd_branches;
 mod guarded;
 mod lanes;
+mod trial;
 use amd_branches::AmdBranches;
 
 /// Dead-code elimination.
@@ -627,7 +628,7 @@ enum UsageCall {
 
 /// The blocks reached from the entry, each after the blocks that dominate
 /// it, and each block's children in the dominator tree.
-struct Tree {
+pub(super) struct Tree {
     order: Vec<usize>,
     children: Vec<Vec<usize>>,
     /// Per block: the reached blocks that branch to it, once per edge.
@@ -637,6 +638,11 @@ struct Tree {
 }
 
 impl Tree {
+    /// Whether block `a` dominates block `b` (both reached).
+    pub(super) fn dominates(&self, a: usize, b: usize) -> bool {
+        Module::dominates(&self.idom, a, b)
+    }
+
     fn common(&self, mut a: usize, mut b: usize) -> usize {
         while a != b {
             if self.depth[a] >= self.depth[b] {
@@ -3521,7 +3527,7 @@ impl Module {
         seen
     }
 
-    fn dominator_tree(&self) -> Tree {
+    pub(super) fn dominator_tree(&self) -> Tree {
         let n = self.blocks.len();
         let succs = |b: usize| successors(self.blocks[b].term);
         // Reverse postorder, as `write` lays the blocks out.

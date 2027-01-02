@@ -2435,6 +2435,9 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         // always reports AMD and is not the host's adapter.
         larp_shader::emit::set_host_nvidia(nvidia);
         larp_shader::emit::set_host_amd(amd);
+        larp_shader::emit::set_host_wine(on_wine());
+        // (The same process may have made programs for the native renderer before.)
+        larp_shader::emit::set_lane_picks_checked(false);
         larp_shader::emit::set_host_rdna2(rdna2);
         let rx_9000 = larp_shader::emit::set_host_rx_9000(desc.VendorId, desc.DeviceId);
         if amd {
@@ -15940,7 +15943,7 @@ unsafe extern "system" {
 }
 
 /// Whether we run under Wine (ntdll exports `wine_get_version`).
-pub(crate) fn on_wine() -> bool {
+pub fn on_wine() -> bool {
     static WINE: OnceLock<bool> = OnceLock::new();
     *WINE.get_or_init(|| {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};

@@ -186,6 +186,14 @@ fn explicit_format_buffer_loads_use_the_raw_heap_guard() {
 }
 
 #[test]
+fn raw_heap_load_guard_runs_on_amd_and_wine_lane_picks() {
+    assert!(!super::picks_need_a_buffer_for(false, false));
+    assert!(super::picks_need_a_buffer_for(true, false));
+    assert!(super::picks_need_a_buffer_for(false, true));
+    assert!(super::picks_need_a_buffer_for(true, true));
+}
+
+#[test]
 fn ray_start_clamps_before_validation_and_preserves_nan_bits() {
     for x in [
         f32::NEG_INFINITY,

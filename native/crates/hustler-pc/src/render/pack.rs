@@ -221,11 +221,18 @@ struct BuiltinNative {
 
 const ROAD: u64 = 0xd4f7_cbbb_f181_e452;
 
+/// Surfaces with lit windows, whose curve is asked at four places of the pixel (`tower_window.hlsli`).
+/// `LARP_TOWER_WINDOWS=0` returns them to the pack. Ported from Tequila v2.0.0 (`d9757d4d`, freshdyn0
+/// after LarpSandwich Native / MochaMishu).
+const WINDOWS: [u64; 2] = [0x7bde_fdfd_e461_f6e3, 0xee41_ebc3_eb3f_bbdc];
+
 /// PT-active subset of Tequila's optimized native shaders (volumetric clouds/fog, async instance
-/// update, and road/G-buffer pixel shaders that still execute when NEAT Path Tracing is active).
+/// update, and road/G-buffer/tower-window pixel shaders that still execute when NEAT Path Tracing is active).
 const BUILTIN_NATIVE: &[BuiltinNative] = &[
     BuiltinNative { hash: 0xa3d1_a26a_d0c8_c2cd, stage: Stage::Compute, expected_binds: "25f52bc05b2cda15", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/a3d1a26ad0c8c2cd.compute.dxil") },
     BuiltinNative { hash: 0x8bbc_bda6_008e_aa37, stage: Stage::Compute, expected_binds: "830e17076b798c16", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/8bbcbda6008eaa37.compute.dxil") },
+    BuiltinNative { hash: 0x7bde_fdfd_e461_f6e3, stage: Stage::Pixel, expected_binds: "424d2e3960730684", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/7bdefdfde461f6e3.pixel.dxil") },
+    BuiltinNative { hash: 0x7bde_fdfd_e461_f6e3, stage: Stage::Quad, expected_binds: "06273df02bf5ba90", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/7bdefdfde461f6e3.quad-mask-pixel.dxil") },
     BuiltinNative { hash: 0xd4f7_cbbb_f181_e452, stage: Stage::Pixel, expected_binds: "f2ed702b30a30473", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/d4f7cbbbf181e452.pixel.dxil") },
     BuiltinNative { hash: 0xd4f7_cbbb_f181_e452, stage: Stage::Quad, expected_binds: "f8e43aa648f034b1", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/d4f7cbbbf181e452.quad-mask-pixel.dxil") },
     BuiltinNative { hash: 0x48e7_4d16_cbfa_45e3, stage: Stage::Pixel, expected_binds: "42fdd800ffe05c54", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/48e74d16cbfa45e3.pixel.dxil") },
@@ -233,6 +240,8 @@ const BUILTIN_NATIVE: &[BuiltinNative] = &[
     BuiltinNative { hash: 0x5b6e_ed17_c131_f881, stage: Stage::Compute, expected_binds: "99f67003c4a64cfc", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/5b6eed17c131f881.compute.dxil") },
     BuiltinNative { hash: 0xe5a6_ec76_5799_0b89, stage: Stage::Pixel, expected_binds: "a5d7b90b4626ae78", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/e5a6ec7657990b89.pixel.dxil") },
     BuiltinNative { hash: 0xe5a6_ec76_5799_0b89, stage: Stage::Quad, expected_binds: "7e298cd268871ac2", nvidia_only: false, dxil: include_bytes!("../../shaders/native_overrides/e5a6ec7657990b89.quad-mask-pixel.dxil") },
+    BuiltinNative { hash: 0xee41_ebc3_eb3f_bbdc, stage: Stage::Pixel, expected_binds: "d4da1e5a1aa48930", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/ee41ebc3eb3fbbdc.pixel.dxil") },
+    BuiltinNative { hash: 0xee41_ebc3_eb3f_bbdc, stage: Stage::Quad, expected_binds: "4ee8e35acbdeeaa1", nvidia_only: true, dxil: include_bytes!("../../shaders/native_overrides/ee41ebc3eb3fbbdc.quad-mask-pixel.dxil") },
 ];
 
 struct Builtins {
@@ -240,6 +249,7 @@ struct Builtins {
     shaders: &'static [BuiltinNative],
     nvidia: bool,
     road_normals: bool,
+    windows: bool,
 }
 
 /// Says once for each program that an embedded one stays out because the pack binds that program otherwise (Tequila v2.0.0 `fc852abd`, napfkuchen1).
@@ -253,19 +263,24 @@ fn refused(hash: u64, stage: Stage, expected: &str, found: &str) {
 }
 
 impl Builtins {
-    fn new(shaders: &'static [BuiltinNative], setting: Option<&str>, nvidia: bool, road_normals: bool) -> Self {
+    fn new(shaders: &'static [BuiltinNative], setting: Option<&str>, nvidia: bool, road_normals: bool, windows: bool) -> Self {
         let off = setting.is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        Self { enabled: !off, shaders: if off { &[] } else { shaders }, nvidia, road_normals }
+        Self { enabled: !off, shaders: if off { &[] } else { shaders }, nvidia, road_normals, windows }
     }
 
     fn from_env() -> Self {
         let setting = std::env::var("LARP_PC_NATIVE_SHADERS").ok();
-        let road_normals = !std::env::var("LARP_PC_ROAD_NORMALS").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        Self::new(BUILTIN_NATIVE, setting.as_deref(), super::card::is_nvidias(), road_normals)
+        let off = |name| std::env::var(name).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
+        let road_normals = !off("LARP_PC_ROAD_NORMALS");
+        let windows = !off("LARP_TOWER_WINDOWS");
+        Self::new(BUILTIN_NATIVE, setting.as_deref(), super::card::is_nvidias(), road_normals, windows)
     }
 
     fn builtin_native(&self, hash: u64, stage: Stage, bindings_bytes: &[u8]) -> Option<Code> {
         if hash == ROAD && !self.road_normals {
+            return None;
+        }
+        if !self.windows && WINDOWS.contains(&hash) {
             return None;
         }
         let shader = self.shaders.iter().find(|s| s.hash == hash && s.stage == stage && (!s.nvidia_only || self.nvidia))?;
@@ -748,7 +763,7 @@ pub(crate) mod tests {
 
     #[test]
     fn builtin_native_overrides_have_valid_dxbc_containers() {
-        assert_eq!(BUILTIN_NATIVE.len(), 9);
+        assert_eq!(BUILTIN_NATIVE.len(), 13);
         for shader in BUILTIN_NATIVE {
             assert_eq!(shader.expected_binds.len(), 16, "{:016x} {:?}", shader.hash, shader.stage);
             assert!(shader.expected_binds.bytes().all(|b| b.is_ascii_hexdigit()), "{:016x}", shader.hash);
@@ -766,30 +781,43 @@ pub(crate) mod tests {
             BuiltinNative { hash: 0x1111, stage: Stage::Pixel, expected_binds: digest, nvidia_only: false, dxil: b"native-any" },
             BuiltinNative { hash: 0x2222, stage: Stage::Pixel, expected_binds: digest, nvidia_only: true, dxil: b"native-nv" },
             BuiltinNative { hash: ROAD, stage: Stage::Pixel, expected_binds: digest, nvidia_only: false, dxil: b"native-road" },
+            BuiltinNative { hash: WINDOWS[0], stage: Stage::Pixel, expected_binds: digest, nvidia_only: true, dxil: b"native-win0" },
+            BuiltinNative { hash: WINDOWS[1], stage: Stage::Pixel, expected_binds: digest, nvidia_only: true, dxil: b"native-win1" },
         ]));
 
         // Matching digest returns override; mismatched bindings fall back.
-        let on_nv = Builtins::new(sample, None, true, true);
+        let on_nv = Builtins::new(sample, None, true, true, true);
         assert_eq!(on_nv.builtin_native(0x1111, Stage::Pixel, &bindings).as_deref(), Some(&b"native-any"[..]));
         assert_eq!(on_nv.builtin_native(0x2222, Stage::Pixel, &bindings).as_deref(), Some(&b"native-nv"[..]));
         assert_eq!(on_nv.builtin_native(ROAD, Stage::Pixel, &bindings).as_deref(), Some(&b"native-road"[..]));
+        assert_eq!(on_nv.builtin_native(WINDOWS[0], Stage::Pixel, &bindings).as_deref(), Some(&b"native-win0"[..]));
+        assert_eq!(on_nv.builtin_native(WINDOWS[1], Stage::Pixel, &bindings).as_deref(), Some(&b"native-win1"[..]));
         assert!(on_nv.builtin_native(0x1111, Stage::Pixel, b"different-bindings").is_none());
         assert!(on_nv.builtin_native(0x1111, Stage::Quad, &bindings).is_none());
 
         // Non-NVIDIA skips nvidia_only entries.
-        let non_nv = Builtins::new(sample, None, false, true);
+        let non_nv = Builtins::new(sample, None, false, true, true);
         assert_eq!(non_nv.builtin_native(0x1111, Stage::Pixel, &bindings).as_deref(), Some(&b"native-any"[..]));
         assert!(non_nv.builtin_native(0x2222, Stage::Pixel, &bindings).is_none());
+        assert!(non_nv.builtin_native(WINDOWS[0], Stage::Pixel, &bindings).is_none());
 
         // Road-normal switch gates only ROAD.
-        let no_road = Builtins::new(sample, None, true, false);
+        let no_road = Builtins::new(sample, None, true, false, true);
         assert_eq!(no_road.builtin_native(0x1111, Stage::Pixel, &bindings).as_deref(), Some(&b"native-any"[..]));
         assert!(no_road.builtin_native(ROAD, Stage::Pixel, &bindings).is_none());
+        assert_eq!(no_road.builtin_native(WINDOWS[0], Stage::Pixel, &bindings).as_deref(), Some(&b"native-win0"[..]));
+
+        // Tower-window switch gates both WINDOWS hashes together.
+        let no_windows = Builtins::new(sample, None, true, true, false);
+        assert_eq!(no_windows.builtin_native(ROAD, Stage::Pixel, &bindings).as_deref(), Some(&b"native-road"[..]));
+        assert!(no_windows.builtin_native(WINDOWS[0], Stage::Pixel, &bindings).is_none());
+        assert!(no_windows.builtin_native(WINDOWS[1], Stage::Pixel, &bindings).is_none());
 
         // Master switch disables all builtin overrides.
-        let off = Builtins::new(sample, Some("0"), true, true);
+        let off = Builtins::new(sample, Some("0"), true, true, true);
         assert!(off.builtin_native(0x1111, Stage::Pixel, &bindings).is_none());
         assert!(off.builtin_native(ROAD, Stage::Pixel, &bindings).is_none());
+        assert!(off.builtin_native(WINDOWS[0], Stage::Pixel, &bindings).is_none());
 
         // End-to-end Pack::program uses matching builtin and falls back on mismatch.
         let mut p = pack(
@@ -802,6 +830,14 @@ pub(crate) mod tests {
         p.builtins = on_nv;
         assert_eq!(&p.find(0x1111, Stage::Pixel).unwrap().code[..], b"native-any");
         assert_eq!(&p.find(0x2222, Stage::Pixel).unwrap().code[..], b"pack-other-binds");
+    }
+
+    #[test]
+    fn tower_windows_go_back_to_the_pack_together() {
+        for hash in WINDOWS {
+            let of = |stage| BUILTIN_NATIVE.iter().filter(move |s| s.hash == hash && s.stage == stage).count();
+            assert_eq!((of(Stage::Pixel), of(Stage::Quad)), (1, 1), "{hash:016x}");
+        }
     }
 
     #[test]

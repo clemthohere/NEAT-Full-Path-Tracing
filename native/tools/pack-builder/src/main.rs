@@ -1535,14 +1535,18 @@ fn setup_host(no_probe: bool, no_view_limits: bool) -> Result<String, String> {
                         && o4.Native16BitShaderOpsSupported.as_bool();
                     let nvidia = desc.VendorId == 0x10de;
                     let amd = desc.VendorId == 0x1002;
+                    let wine = larp_gpu::on_wine();
                     emit::set_host_nvidia(nvidia);
                     emit::set_host_amd(amd);
+                    emit::set_host_wine(wine);
+                    // The native renderer makes its table of strides with the heap, or does not start.
+                    emit::set_lane_picks_checked(wine);
                     emit::set_host_rdna2(amd && emit::rdna2_device(desc.DeviceId));
                     emit::set_host_rx_9000(desc.VendorId, desc.DeviceId);
                     emit::set_host_max_wave(o1.WaveLaneCountMax);
                     emit::set_host_native_fp16(fp16);
                     Ok(format!(
-                        "{} vendor={:#06x} device={:#06x} wave={}..{} fp16={}",
+                        "{} vendor={:#06x} device={:#06x} wave={}..{} fp16={} wine={}",
                         String::from_utf16_lossy(&desc.Description)
                             .trim_end_matches('\0')
                             .trim(),
@@ -1550,7 +1554,8 @@ fn setup_host(no_probe: bool, no_view_limits: bool) -> Result<String, String> {
                         desc.DeviceId,
                         o1.WaveLaneCountMin,
                         o1.WaveLaneCountMax,
-                        fp16
+                        fp16,
+                        wine
                     ))
                 }
             })();
