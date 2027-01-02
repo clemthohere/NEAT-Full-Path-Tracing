@@ -85,6 +85,10 @@ mod tests {
     #[test]
     fn what_is_no_memory_is_refused_without_a_call() {
         let Some(gpu) = Gpu::get() else { return };
-        assert!(raise(&gpu.device, &gpu.queue).is_err());
+        // `ID3D12Device` is not an `ID3D12Pageable` (unlike `ID3D12CommandQueue`, which inherits `ID3D12Pageable`
+        // and causes `SetResidencyPriority` on WARP to trigger `DXGI_ERROR_INVALID_CALL` device removal).
+        assert!(raise(&gpu.device, &gpu.device).is_err());
+        // SAFETY: plain device health check.
+        assert!(unsafe { gpu.device.GetDeviceRemovedReason() }.is_ok());
     }
 }

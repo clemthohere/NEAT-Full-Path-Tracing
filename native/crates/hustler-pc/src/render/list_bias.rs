@@ -68,10 +68,17 @@ pub(super) fn can(device: &ID3D12Device) -> bool {
         if asked.is_err() || !options.DynamicDepthBiasSupported.as_bool() {
             return false;
         }
-        let list = device
-            .CreateCommandAllocator::<ID3D12CommandAllocator>(D3D12_COMMAND_LIST_TYPE_DIRECT)
-            .and_then(|a| device.CreateCommandList::<_, _, ID3D12GraphicsCommandList>(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None));
-        list.is_ok_and(|list| list.cast::<ID3D12GraphicsCommandList9>().is_ok() && list.Close().is_ok())
+        let Ok(allocator) = device.CreateCommandAllocator::<ID3D12CommandAllocator>(D3D12_COMMAND_LIST_TYPE_DIRECT) else {
+            return false;
+        };
+        let Ok(list) = device.CreateCommandList::<_, _, ID3D12GraphicsCommandList>(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None) else {
+            return false;
+        };
+        let has_v9 = list.cast::<ID3D12GraphicsCommandList9>().is_ok();
+        let closed = list.Close().is_ok();
+        drop(list);
+        drop(allocator);
+        has_v9 && closed
     }
 }
 
