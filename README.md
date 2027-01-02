@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.4"><strong>Download NEAT v0.18.4 (version 18.4)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.5"><strong>Download NEAT v0.18.5 (version 18.5)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -126,7 +126,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 As of 30 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 18.4** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 18.5** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -270,6 +270,15 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 ---
 
 ## What is new
+
+### Version 18.5
+
+- **Crisp lamp & contact shadows:** lamps cast shadows with the game's dedicated shadow radius (`shadowSize`) rather than brightness radius, and shadows begin right where objects touch tables, walls, and floors (`startOf`, `fromFloor`), eliminating thin bright gaps and baseboard rims.
+- **Whole-tube specular & full light beside lamps:** metal and chrome beside light tubes shine continuously along the whole tube (`alongTube`, `onThisLamp`), and walls right beside lamps or tubes receive full, even light (`gClose = 1e-4`) without 8×8 tile stepping.
+- **Backlit curtains & cleaner reflections:** curtains, blinds, and plants beside lamps are lit as a whole with per-lamp transmission (`sendsThrough`), mirrors reflect sea, rivers, and pools (`gSea`) with accurate per-instance colours and hair without relief black dots or dark horizon bands, and dark night water suppresses lone bright firefly dots.
+- **Faster ray programs:** sky misses skip unused hit records, `cellsFind` and `hints` reduce per wave (`WaveActiveCountBits`/`WaveActiveSum` with uniform early-exit), `inOrder` builds its prefix sum in one wave, `weigh` skips behind-surface tubes, and `glow` reuses the record header read by `albedo`.
+
+Verified across all 11 WARP reference scenes (`200–300` `truth` samples), Windows CI (`1,102/1,102` tests + `155/155` launcher), and our RTX 5080 Laptop test PC across an 8-shot static + 4-shot 0.5 s in-motion 1440p shipping-path suite and noon 72 km/h drive benchmarks (**`36.7 fps`** avg / **`37.2 fps`** median, **`39.3–39.9 fps`** still, `9.3 ms` PT GPU, `12,361 MB` Max VRAM, **`0 MiB`** WDDM demoted — `+1.1 fps` avg / `+2.0 fps` med faster than version 18.4) with zero errors, zero motion artifacts, and zero shader-pack rebuild needed when updating from version 18.4.
 
 ### Version 18.4
 
@@ -476,7 +485,7 @@ Kept for historical comparison under their original test conditions (measured on
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.18.4](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.4) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.18.5](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.5) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -502,7 +511,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.4`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.5`.
 
 ---
 
@@ -541,9 +550,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.4 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.5 |
 | `hustler-17` | Integration branch (tracks `hustler-NEAT-path-tracing`) |
-| [`v0.18.4`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.4) (tag) | Version 18.4, the download |
+| [`v0.18.5`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.5) (tag) | Version 18.5, the download |
+| [`v0.18.4`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.4) (tag) | Version 18.4 |
 | [`v0.18.3`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.3) (tag) | Version 18.3 |
 | [`v0.18.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.2) (tag) | Version 18.2 |
 | [`v0.18.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.1) (tag) | Version 18.1 |

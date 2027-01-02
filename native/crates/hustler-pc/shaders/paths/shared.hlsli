@@ -1,10 +1,11 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Shared layout of the private "world" buffer of the path tracer.
 //    0 tick            4 magic          8 how far the near structure goes   16 full w,h
 //   28 exposure      32 record view,shift,tick,-
 //   48 sun dir, ok    64 sun rgb, lamp count
 //   80 lamp camera (absolute), lamp tick
 //   96 sky tick       112 what of the title's own is left out      124 how bright the picture is
+//  120 by how much what counts in steps of that is more in those of this frame
 //  128 two cameras of 96 bytes (parity of tick)
 //  384 counters (32 dwords)
 //  512 lamp mask (8 dwords)
@@ -30,6 +31,7 @@
 #define OFF_SKY 1024u
 #define OFF_LAMP 16384u
 #define LAMP_SIZE 96u
+#define LAMP_PLAIN 4096u // in the first word of its OFF_CLIP: it throws no shadow in the title
 // What each of the title's lamps was in the last frame, 248 x 32 bytes.
 #define OFF_OLD 40960u
 // The beam of each of our lamps, 256 x 32 bytes: the picture of it, how its
@@ -421,7 +423,6 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define REST_SIZE 32u
 #define REST_BRIGHT 4e6 // one find of it is no brighter, against the picture's usual ("restTold"),
 #define REST_FINE 32.0  // and is counted in such parts
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // How open each hint is to the sky (counted over at least HINT_OPEN rays) and to the zenith (HINT_UP_LEAST upward rays).
 #define OFF_HINT_SKY (OFF_REST + FLUX_TILES * 2u * REST_SIZE)
 #define HINT_OPEN 64u
@@ -429,7 +430,6 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define OFF_HINT_UP (OFF_HINT_SKY + HINTS * 4u)
 #define HINT_UP_LEAST 16u
 #define HINT_UP_KNOWN 0x10000u
-// From VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 // Distant lamps from the title's tiled picture lists that its rays do not know ("farLamps"), kept for a while when looking away:
 // 4: how many of ours its rays know, 8: bounce multiplier, 12: tick of the 128-byte active tiled lamp mask (16..143).
 // Then FAR_N heads of 32 bytes (key, last tick, seen count, score; world pos, what) and bodies of FAR_SIZE bytes ("lampKeep").
@@ -486,8 +486,9 @@ float fogSlice(float z) { return float(FOG_Z) * log2(max(z, FOG_NEAR) / FOG_NEAR
 // series (8, "series"), the seconds (4), the tick of the series (4).
 #define OFF_MOVES 13904u
 // The table of the title's that says how dirty and worn each vehicle is ("materials", 8).
-// Adapted from VIPT 0.4.0 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
 #define OFF_STATES 13928u
+// The colours that lights of a kind share, so that the title can change them all at once ("materials", 8).
+#define OFF_SHARED 13936u
 // For the log: how often a number of the title's led to a view of another kind than it is read as, and to which last ("looked": 9 x 8 bytes),
 // then the head and the triangle of a thing without a list of corners.
 #define OFF_WRONG 13952u

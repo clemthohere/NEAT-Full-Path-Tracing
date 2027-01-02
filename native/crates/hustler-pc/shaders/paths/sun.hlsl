@@ -1,4 +1,4 @@
-// From VIPT 0.3.4 by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later.
+// From VIPT by noasden (https://github.com/noasden/VIPT), GPL-3.0-or-later, changed for NEAT.
 // Runs on the root signatures of two of the title's shadow passes.
 // "sunRecords", on the title's own traces of the sun: CS_RTDistantShadowTrace32_Tiled
 // (a1b20bc47e3c9597) and those of the near things, which keep the same tables:
