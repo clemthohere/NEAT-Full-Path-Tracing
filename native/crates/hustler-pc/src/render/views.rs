@@ -136,6 +136,7 @@ impl Mapped {
         unsafe {
             device.CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut r).map_err(err("a mapped buffer"))?;
             let resource = r.ok_or("no buffer")?;
+            super::residency_priority::keep(device, &resource, desc.Width);
             let mut cpu = std::ptr::null_mut();
             resource.Map(0, None, Some(&mut cpu)).map_err(err("its mapping"))?;
             super::crash::lies(resource.GetGPUVirtualAddress(), bytes, whose);

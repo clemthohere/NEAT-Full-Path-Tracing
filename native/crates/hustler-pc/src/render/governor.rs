@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use super::astray::Astray;
 use super::residency::{self, Local};
 
 const MIB: u64 = 1 << 20;
@@ -100,6 +101,7 @@ struct Watch {
     last: Option<(Instant, Local)>,
     rule: Rule,
     look: Option<Look>,
+    astray: Astray,
 }
 
 impl Watch {
@@ -172,6 +174,15 @@ pub(super) fn frame(now: Instant, memory: Option<[u64; 2]>) {
         return;
     };
     watch.update(now, card.memory, memory, || residency::read(&card.device));
+    let outside = watch.look.map(|look| (look.local.demoted, look.free));
+    if watch.astray.step(now, outside) {
+        let (away, free) = outside.unwrap_or_default();
+        tracing::warn!(
+            "PC renderer: Windows keeps {} MiB of the card's memory outside it with {} MiB free, and the game crawls (stray GPU upload heaps detected)",
+            away >> 20,
+            free >> 20,
+        );
+    }
     TARGET.store(watch.look.map_or(u64::MAX, Look::target), Relaxed);
     TIGHT.store(watch.rule.tight, Relaxed);
     URGENT.store(watch.rule.urgent, Relaxed);

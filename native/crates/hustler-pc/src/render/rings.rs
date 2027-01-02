@@ -7,7 +7,10 @@
 //!
 //! Atomics over the bus are slow. The bounds of the particles' emitters (3 of 512 with 28 bytes) are seven of them for each particle, and the program
 //! that moves the particles (660814153af43185) took 0.30 to 0.55 ms with them in the title's memory in a storm, and 0.033 to 0.043 with them in the card's.
-//! (Measured by Tequila, whose module this is: github.com/recompdev/tequila 252087f5, GPL-3.0.)
+//! The list of what the reflections' rays hit (8192 with 8 bytes) is written once for each hit. Over the bus its program (6d7fe7745ab9c6d8) took 2.5
+//! to 2.8 ms with Max Ray Tracing where a door of glass fills the picture, and the sound over HDMI (Dolby Atmos) dropped out; in the card's memory
+//! it takes 0.4 to 0.5, and nothing drops out. Found, mended and measured by Edward Nygma on an RTX 5090 (Ememas07#75, Tequila v1.1.0 `985fd302`, GPL-3.0-or-later).
+//! (Measured by Tequila, whose module this is: github.com/recompdev/tequila 252087f5 & 985fd302, GPL-3.0.)
 //!
 //! `LARP_PC_RENDER_RINGS=0`: they stay in the title's memory, as before there was this.
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::*};
@@ -22,10 +25,12 @@ use crate::title::get;
 const PLACE: usize = 64 << 10;
 const PLACES: usize = 64;
 
-/// Whether a buffer both use is better off in the card's memory: the bounds of the particles' emitters.
+/// Whether a buffer both use is better off in the card's memory: the bounds of the particles' emitters, and what the reflections' rays hit. (One of the
+/// latter fills a [`PLACE`].)
 pub(super) fn alone(count: u32, stride: u16, bind: u16) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    (count, stride & 0xfff, bind) == (512, 28, 0x88) && *ON.get_or_init(|| !std::env::var("LARP_PC_RENDER_RINGS").is_ok_and(|v| v.trim() == "0"))
+    matches!((count, stride & 0xfff, bind), (512, 28, 0x88) | (8192, 8, 0x88))
+        && *ON.get_or_init(|| !std::env::var("LARP_PC_RENDER_RINGS").is_ok_and(|v| v.trim() == "0"))
 }
 
 /// One copy on its way: the list it is in, its place, whose bytes they are and where they go.
@@ -187,11 +192,16 @@ mod tests {
     #[test]
     fn only_the_bounds_of_the_particles_are_the_cards_alone() {
         assert!(alone(512, 28, 0x88));
+        assert!(alone(8192, 8, 0x88));
         // (The engine keeps other things in the upper bits of a stride.)
         assert!(alone(512, 0x1000 | 28, 0x88));
-        for (count, stride, bind) in [(3584, 4, 0x88), (512, 28, 0x188), (511, 28, 0x88), (512, 32, 0x88)] {
+        assert!(alone(8192, 0x1000 | 8, 0x88));
+        for (count, stride, bind) in
+            [(3584, 4, 0x88), (512, 28, 0x188), (511, 28, 0x88), (512, 32, 0x88), (8192, 8, 0x188), (8191, 8, 0x88), (8192, 4, 0x88), (512, 8, 0x88)]
+        {
             assert!(!alone(count, stride, bind), "{count} of {stride}, {bind:#x}");
         }
+        assert!([512 * 28, 8192 * 8].iter().all(|len| *len <= PLACE), "a copy of it fits in a place");
     }
 
     #[test]
