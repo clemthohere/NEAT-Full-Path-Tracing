@@ -305,8 +305,8 @@ mod tests {
         let mut off: f32;
         // SAFETY: the stub reads the element behind rdi and writes rax and two registers.
         unsafe {
-            std::arch::asm!("push rdi", "mov rdi, {of}", "call {at}", "pop rdi",
-                of = in(reg) element.as_ptr(), at = in(reg) at, out("rax") _,
+            std::arch::asm!("call {at}",
+                in("rdi") element.as_ptr(), at = in(reg) at, out("rax") _,
                 inout("xmm0") 1f32 => _, out("xmm1") off, out("xmm2") _,
                 in("xmm8") width, in("xmm9") height);
         }

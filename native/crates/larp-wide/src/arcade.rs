@@ -686,8 +686,8 @@ mod tests {
         let (mut wide, mut high): (f32, f32);
         // SAFETY: the stub reads what stands around the zone behind rdi and writes registers alone.
         unsafe {
-            std::arch::asm!("push rdi", "mov rdi, {of}", "call {at}", "pop rdi",
-                of = in(reg) zone.as_ptr(), at = in(reg) at,
+            std::arch::asm!("call {at}",
+                in("rdi") zone.as_ptr(), at = in(reg) at,
                 inout("rax") down => _, inout("rcx") across => _, out("rdx") _, out("r8") _,
                 out("r9") _, in("xmm0") 0f32, out("xmm8") wide, out("xmm9") high);
         }

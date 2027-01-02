@@ -296,9 +296,9 @@ mod tests {
     fn the_slider_gets_its_ends_and_nothing_beside_them() {
         let at = code(&ends_stub(0.5));
         let mut slider = [9f32; 0x60 / 4 + 1];
-        // SAFETY: the stub writes sixteen bytes behind rsi.
+        // SAFETY: the stub writes sixteen bytes behind rsi and leaves rsi unchanged.
         unsafe {
-            std::arch::asm!("push rsi", "mov rsi, {to}", "call {at}", "pop rsi", to = in(reg) slider.as_mut_ptr(), at = in(reg) at, out("rax") _);
+            std::arch::asm!("call {at}", in("rsi") slider.as_mut_ptr(), at = in(reg) at, out("rax") _);
         }
         assert_eq!(slider[0x50 / 4..], [0.5, 0.93, 1.0, 1.0, 9.0]);
         assert_eq!(slider[0x4C / 4], 9.0);
@@ -335,9 +335,9 @@ mod tests {
         let mut lay = |name: u32| {
             frame[NAME / 4] = name;
             let (x, y, w, h): (f32, f32, f32, f32);
-            // SAFETY: the stub reads the name behind rdi and writes registers alone.
+            // SAFETY: the stub reads the name behind rdi and writes only the listed registers.
             unsafe {
-                std::arch::asm!("push rdi", "mov rdi, {of}", "call {at}", "pop rdi", of = in(reg) frame.as_ptr(), at = in(reg) at,
+                std::arch::asm!("call {at}", in("rdi") frame.as_ptr(), at = in(reg) at,
                     inout("xmm0") 144f32 => _, inout("xmm1") 2560f32 => _, in("xmm8") 5120f32, in("xmm9") 1440f32, in("xmm11") 0.5f32,
                     out("xmm12") x, out("xmm13") y, out("xmm14") w, out("xmm15") h);
             }
