@@ -1003,6 +1003,37 @@ const SPARKS: u32 = 1 << 15;
 /// From which bit of it on the bits of [`ORDER`] lie (`TRIES` of `shaders/paths/trace.hlsl`).
 const ORDER_FROM: u32 = 17;
 
+/// Fixes on top of VIPT 0.4.2, ported from Tequila v2.0.0 (thefrizzynero, dev#410).
+/// They live in bits 25..26 of the `second` word (`FIX_ROUND` and on of `shaders/paths/shared.hlsli`).
+/// `LARP_VIPT_QUALITY=0` leaves them all off; `0xN` keeps only those bits.
+/// Note: Tequila's FIX_NEAR and FIX_SENDS are already implemented in NEAT — `gapOf()` reads per-lamp
+/// gaps from `o.held`, and `sendsThrough()` reads per-lamp transmission from `OFF_BEAM` (same source
+/// as Tequila's `lampSends`).
+const FIX_ROUND: u32 = 1 << 25;
+const FIX_SEED: u32 = 1 << 26;
+const FIXES: u32 = FIX_ROUND | FIX_SEED;
+
+/// What `LARP_VIPT_QUALITY` leaves of [`FIXES`]: `0` nothing, a number that begins with `0x` those bits alone.
+fn fixes_for(asked: Option<&str>) -> u32 {
+    let asked = asked.map_or("", str::trim);
+    if let Some(bits) = asked.strip_prefix("0x").or_else(|| asked.strip_prefix("0X")) {
+        return u32::from_str_radix(bits, 16).map_or(FIXES, |bits| (bits << 25) & FIXES);
+    }
+    if ["0", "off", "false", "no"].iter().any(|o| asked.eq_ignore_ascii_case(o)) { 0 } else { FIXES }
+}
+
+/// The fixes this run has, from `LARP_VIPT_QUALITY` (all of them unless it says otherwise).
+fn fixes() -> u32 {
+    static ONCE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| {
+        let fixes = fixes_for(std::env::var("LARP_VIPT_QUALITY").ok().as_deref());
+        if fixes != FIXES {
+            tracing::info!("path tracing: LARP_VIPT_QUALITY leaves {fixes:#x} of {FIXES:#x}");
+        }
+        fixes
+    })
+}
+
 /// How many words the settings are.
 const WORDS: usize = 8;
 
@@ -1014,7 +1045,7 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
     let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
-    [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune]
+    [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1 | fixes(), p.reach.to_bits(), tune]
 }
 
 /// This frame's; none: the player has just switched it off.
@@ -1146,6 +1177,34 @@ mod tests {
         let names: Vec<&str> = block.lines().filter_map(|line| line.split_once(';')?.0.trim().split_once(' ')).flat_map(|(_, names)| names.split(", ")).collect();
         assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune"]);
         assert!(text.contains(&format!("num32BitConstants={WORDS},")));
+    }
+
+    #[test]
+    fn the_fixes_are_where_the_programs_have_them() {
+        // (All on unless LARP_VIPT_QUALITY says otherwise; 0xN keeps only those bits.)
+        assert_eq!(fixes_for(None), FIXES);
+        assert_eq!(fixes_for(Some("")), FIXES);
+        assert_eq!(fixes_for(Some("1")), FIXES);
+        assert_eq!(fixes_for(Some("on")), FIXES);
+        assert_eq!(fixes_for(Some("0")), 0);
+        assert_eq!(fixes_for(Some(" 0 ")), 0);
+        assert_eq!(fixes_for(Some("off")), 0);
+        assert_eq!(fixes_for(Some("False")), 0);
+        assert_eq!(fixes_for(Some("0x0")), 0);
+        assert_eq!(fixes_for(Some("0x1")), FIX_ROUND);
+        assert_eq!(fixes_for(Some("0x2")), FIX_SEED);
+        assert_eq!(fixes_for(Some("0x3")), FIXES);
+        assert_eq!(fixes_for(Some("0xzz")), FIXES);
+        // The bits lie in the second word, above the night's 24 bits and the near bit.
+        assert_eq!(FIX_ROUND, 1 << 25);
+        assert_eq!(FIX_SEED, 1 << 26);
+        assert_eq!(FIXES & 0x1ff_ffff, 0, "fixes do not overlap near/night bits");
+        // The programs read them where shared.hlsli says.
+        let shared = include_str!("../../shaders/paths/shared.hlsli");
+        assert!(shared.contains("#define FIX_ROUND 0x1u"));
+        assert!(shared.contains("#define FIX_SEED 0x2u"));
+        let trace = include_str!("../../shaders/paths/trace.hlsl");
+        assert!(trace.contains("#define FIX(bit) (((second >> 25) & (bit)) != 0u)"));
     }
 
     #[test]
