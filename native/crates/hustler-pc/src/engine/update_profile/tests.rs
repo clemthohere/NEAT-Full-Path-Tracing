@@ -151,8 +151,8 @@ fn the_places_are_the_programs() {
     let info = larp_pe::ImageInfo::parse(&file).unwrap();
     let mut laid = vec![0u8; info.size_of_image as usize];
     for s in &info.sections {
-        let len = (s.raw_size as usize).min(file.len().saturating_sub(s.raw_offset as usize)).min(laid.len().saturating_sub(s.rva as usize));
-        laid[s.rva as usize..s.rva as usize + len].copy_from_slice(&file[s.raw_offset as usize..s.raw_offset as usize + len]);
+        let len = (s.file_size as usize).min(file.len().saturating_sub(s.file_offset as usize)).min(laid.len().saturating_sub(s.rva as usize));
+        laid[s.rva as usize..s.rva as usize + len].copy_from_slice(&file[s.file_offset as usize..s.file_offset as usize + len]);
     }
     let base = laid.as_ptr() as usize;
     let read = |rva: usize| u32::from_le_bytes(laid[rva..rva + 4].try_into().unwrap());
