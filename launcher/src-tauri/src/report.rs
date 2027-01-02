@@ -569,7 +569,7 @@ mod tests {
         let mut names = Vec::new();
         for i in 0..archive.len() {
             let mut f = archive.by_index(i).unwrap();
-            let name = f.name().to_owned();
+            let name = f.name().unwrap().to_owned();
             let mut body = String::new();
             f.read_to_string(&mut body).unwrap();
             for forbidden in [

@@ -2296,6 +2296,7 @@ mod tests {
 
         assert_eq!(told(&config::LaunchOptions::default()), []);
         let all = told(&config::LaunchOptions {
+            display: "2".into(),
             anisotropy: 8,
             anisotropy_all: true,
             mirror_trees: 1,
@@ -2322,7 +2323,7 @@ mod tests {
             parachute_guard: true,
             ..Default::default()
         });
-        assert_eq!(all.len(), 24);
+        assert_eq!(all.len(), 25);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");
