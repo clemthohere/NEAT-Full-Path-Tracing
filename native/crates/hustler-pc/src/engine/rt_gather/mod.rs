@@ -671,6 +671,7 @@ mod tests {
         let least_off = LEAST_LOAD - WALK;
         let batch_off = BATCH_LOAD - WALK;
         walk[least_off..least_off + 4].copy_from_slice(&LEAST_CODE);
+        walk[least_off + 4..least_off + 8].fill(0);
         walk[batch_off..batch_off + 9].copy_from_slice(&BATCH_ORIG);
         let expected_hash = blake3::hash(&walk).to_hex().to_string();
         // Now place mirror_trees constants inside the same reserved range past WALK.

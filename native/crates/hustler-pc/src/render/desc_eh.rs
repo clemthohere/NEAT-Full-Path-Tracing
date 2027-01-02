@@ -270,10 +270,23 @@ mod tests {
         ctx: Memory,
     }
 
+    fn is_software(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> bool {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory4};
+        // SAFETY: plain DXGI queries on a live D3D12 device.
+        unsafe {
+            let Ok(factory): windows::core::Result<IDXGIFactory4> = CreateDXGIFactory1() else { return false };
+            let Ok(adapter): windows::core::Result<IDXGIAdapter1> = factory.EnumAdapterByLuid(device.GetAdapterLuid()) else { return false };
+            adapter.GetDesc1().is_ok_and(|desc| desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
+        }
+    }
+
     impl Desk {
         fn new() -> Option<Desk> {
             let gpu = Gpu::get()?;
             let d = &gpu.device;
+            if is_software(d) {
+                return None;
+            }
             let space = Arc::new(Space::new(d).unwrap());
             space.hold(MEMORY, 1 << 20).unwrap();
             let tables = Arc::new(Mapped::new(d, WORDS + 65536).unwrap());
