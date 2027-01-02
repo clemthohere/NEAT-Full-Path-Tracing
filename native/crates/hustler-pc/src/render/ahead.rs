@@ -211,18 +211,20 @@ impl Drawn {
         Ok((Drawn { known: Mutex::new((file, known)) }, order.iter().map(|&i| said.met[i].0.clone()).collect()))
     }
 
-    /// Something is drawn with a pipeline. `words`: how the engine described it.
-    pub(crate) fn note(&self, of: &Pipeline, quad: bool, words: &[u8]) {
+    /// Something is drawn with a pipeline. `words`: how the engine described it. Whether it was newly noted.
+    pub(crate) fn note(&self, of: &Pipeline, quad: bool, words: &[u8]) -> bool {
         let name = name_of(of, quad);
         let mut k = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         let (file, known) = &mut *k;
         if !known.insert(name) {
-            return;
+            return false;
         }
         // (Not written: it is not known, then, and may be noted again.)
         if whole_or_not(file, |file| file.write_all(&record(words, u32::from(quad)))).is_err() {
             known.remove(&name);
+            return false;
         }
+        true
     }
 
     /// These were drawn with in the last minutes, the latest first: the next start makes them before others.
@@ -512,7 +514,7 @@ mod tests {
             let (drawn, all) = Drawn::open(&at).expect("a list");
             (drawn, all.iter().map(|(p, _)| p.compute.unwrap()).collect::<Vec<_>>())
         };
-        let note = |d: &Drawn, all: &[u64]| all.iter().for_each(|&h| d.note(&of(&compute(h)), false, &compute(h)));
+        let note = |d: &Drawn, all: &[u64]| all.iter().for_each(|&h| { let _ = d.note(&of(&compute(h)), false, &compute(h)); });
         let (drawn, _) = open();
         note(&drawn, &[1, 2, 3, 4, 5]);
         drawn.lately(&[]);

@@ -640,6 +640,24 @@ impl<'a> List<'a> {
         unsafe { self.draws_from_now(set) }
     }
 
+    /// Sets the dynamic depth bias (`ID3D12GraphicsCommandList9::RSSetDepthBias`), ported from Tequila v1.1.0 (`278f5bc4`).
+    pub(crate) unsafe fn RSSetDepthBias(&self, bias: f32, clamp: f32, slope: f32) {
+        // SAFETY: the caller's; `list_bias::can` verified `ID3D12GraphicsCommandList9` before any listed pipeline was made.
+        unsafe {
+            self.tell(
+                &[],
+                move |l, _: &[u64]| {
+                    if let Ok(list9) = l.cast::<ID3D12GraphicsCommandList9>() {
+                        list9.RSSetDepthBias(bias, clamp, slope);
+                    } else {
+                        WITHOUT.set(true);
+                    }
+                },
+                false,
+            )
+        }
+    }
+
     pub(crate) unsafe fn SetPipelineState1(&self, to: &ID3D12StateObject) {
         let to = Bare::of(to);
         let set = move |l: &Api| {

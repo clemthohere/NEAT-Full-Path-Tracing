@@ -1,9 +1,10 @@
 //! Puts the renderer together and in the engine's place (`docs/PC_RENDER.md`, "Switches").
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 
 use super::ahead::{Drawn, OFTEN, Wanted, often};
 use super::broken::Broken;
@@ -252,6 +253,21 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
             }
         };
         thread("pc-pipelines".into(), Box::new(turns))?;
+    }
+    if super::kin::wanted() {
+        let (r, lists, before) = (r.clone(), known(places), before.clone());
+        let follow = move || {
+            // SAFETY: a plain call on the thread itself.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+            r.programs.follow(|| {
+                let began = Instant::now();
+                let kin = super::kin::Listed::of(lists.iter().map(|l| l.as_path()), &before);
+                drop((lists, before));
+                tracing::info!(ms = began.elapsed().as_millis() as u64, "pc-kin: what stands beside what is known (LARP_SHADER_KIN=0: no guesses in play)");
+                kin
+            });
+        };
+        thread("pc-kin".into(), Box::new(follow))?;
     }
     {
         let (r, own, lists) = (r.clone(), prepare::own_list(places), known(places));

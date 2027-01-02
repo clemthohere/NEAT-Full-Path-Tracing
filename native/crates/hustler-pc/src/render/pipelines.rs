@@ -49,7 +49,7 @@ use super::formats::{Formats, plain};
 use super::pack::{Code, Pack};
 use super::plan::{Plan, Source};
 use super::tape::List;
-use super::{frames, joined, meshtrim, micromaps, rectangles, rootsig, sampler_places, slow, values};
+use super::{frames, joined, list_bias, meshtrim, micromaps, rectangles, rootsig, sampler_places, slow, values};
 
 /// shaders/quad_mask.hlsl, as its header says how.
 pub const QUAD_MASK_SHADER: &[u8] = include_bytes!("../../shaders/quad_mask.dxil");
@@ -97,6 +97,8 @@ pub struct Made {
     /// list has to have both set (`SetDescriptorHeaps`) before it sets a signature.
     pub signature: Option<ID3D12RootSignature>,
     pub rectangles: Rectangles,
+    /// It has no depth bias of its own: the list has to be told one whenever it is set ([`list_bias`]).
+    pub(super) listed: bool,
     /// The state, in a box of its own. Null: there is none (yet, or any more).
     state: AtomicPtr<State>,
     /// Why there is none and never will be.
@@ -110,6 +112,8 @@ pub struct Made {
     recipe: Option<Recipe>,
     /// By what its description says ([`super::ahead::name_of`]).
     name: Name,
+    /// The same for whoever writes down what was drawn with. Another one only where several of the engine's share this: then that of the first.
+    said: Name,
     /// The last turn ([`Pipelines::turn`]) in which a draw wanted it. 0: none did.
     last: AtomicU32,
     /// How often in a row there was no memory for its state, and before which turn it is not asked for again because of that ([`Self::later`]).
@@ -497,6 +501,7 @@ impl Made {
             plan,
             signature,
             rectangles,
+            listed: false,
             state: AtomicPtr::default(),
             failed: OnceLock::new(),
             done: Mutex::new(false),
@@ -504,6 +509,7 @@ impl Made {
             asked: AtomicU8::new(NOT_ASKED),
             recipe,
             name,
+            said: name,
             last: AtomicU32::new(0),
             short: AtomicU8::new(0),
             from: AtomicU32::new(0),
@@ -567,6 +573,8 @@ struct Shared {
     broken: OnceLock<Broken>,
     /// The most threads that make things ahead at a time: a draw that waits finds another.
     most_ahead: usize,
+    /// Lists set the depth bias of shadows ([`list_bias`]).
+    list_bias: bool,
     formats: Formats,
     /// By [`key`].
     all: Mutex<HashMap<Vec<u8>, Arc<Made>>>,
@@ -647,6 +655,11 @@ impl Pipelines {
 
     /// The same, which keeps what the driver makes.
     pub(crate) fn with(device: &ID3D12Device, pack: Arc<Pack>, threads: usize, compiled: Option<Compiled>) -> Result<Self, String> {
+        Self::biased(device, pack, threads, compiled, list_bias::on(device))
+    }
+
+    /// `list_bias`: lists set the depth bias of shadows ([`list_bias`]).
+    pub(super) fn biased(device: &ID3D12Device, pack: Arc<Pack>, threads: usize, compiled: Option<Compiled>, list_bias: bool) -> Result<Self, String> {
         let shared = Arc::new(Shared {
             device: device.cast().map_err(|e| format!("a device without pipeline streams: {e}"))?,
             pack,
@@ -654,6 +667,7 @@ impl Pipelines {
             finished: OnceLock::new(),
             broken: OnceLock::new(),
             most_ahead: if threads > 2 { threads - 2 } else { usize::MAX },
+            list_bias,
             formats: Formats::of(device),
             all: Mutex::default(),
             signatures: Mutex::default(),
@@ -962,9 +976,14 @@ impl Pipelines {
         now
     }
 
+    /// Whether this one's depth bias is the list's: others that differ in that alone are kept under the same name.
+    pub(super) fn listed(&self, of: &Pipeline) -> bool {
+        self.shared.listed(of)
+    }
+
     /// The names of the pipelines draws wanted since a turn, the latest first.
     pub(crate) fn wanted_since(&self, turn: u32) -> Vec<Name> {
-        let mut of: Vec<(u32, Name)> = lock(&self.shared.there).iter().map(|m| (m.last.load(Ordering::Relaxed), m.name)).filter(|(last, _)| *last >= turn.max(1)).collect();
+        let mut of: Vec<(u32, Name)> = lock(&self.shared.there).iter().map(|m| (m.last.load(Ordering::Relaxed), m.said)).filter(|(last, _)| *last >= turn.max(1)).collect();
         of.sort_by_key(|(last, _)| std::cmp::Reverse(*last));
         of.into_iter().map(|(_, name)| name).collect()
     }
@@ -1018,6 +1037,10 @@ impl Drop for Made {
 }
 
 impl Shared {
+    fn listed(&self, of: &Pipeline) -> bool {
+        self.list_bias && of.graphics.as_ref().is_some_and(|g| list_bias::of(g).is_some())
+    }
+
     fn get(&self, of: &Pipeline, quad: bool, urgency: u8) -> Arc<Made> {
         let made = self.known(of, quad);
         self.ask(&made, urgency);
@@ -1026,7 +1049,7 @@ impl Shared {
 
     fn known(&self, of: &Pipeline, quad: bool) -> Arc<Made> {
         let quad = quad && of.compute.is_none_or(|h| self.pack.raw(h).is_some());
-        let key = key(of, quad);
+        let key = key_of(of, quad, self.listed(of));
         let known = lock(&self.all).get(&key).cloned();
         known.unwrap_or_else(|| {
             let name = compiled::name(NAMELESS, &key);
@@ -1065,7 +1088,11 @@ impl Shared {
     /// Everything but the pipeline state.
     fn describe(&self, of: &Pipeline, quad: bool, name: Name) -> Result<Made, String> {
         let (plan, recipe) = self.recipe(of, quad)?;
-        Ok(Made::new(plan, Some(recipe.signature.clone()), recipe.rectangles, Some(recipe), name))
+        let mut made = Made::new(plan, Some(recipe.signature.clone()), recipe.rectangles, Some(recipe), name);
+        if self.listed(of) {
+            (made.listed, made.said) = (true, super::ahead::name_of(of, quad));
+        }
+        Ok(made)
     }
 
     /// What a pipeline reads, and what it is made of.
@@ -1082,7 +1109,8 @@ impl Shared {
             Pixel::MaskAlone => stages.push((Stage::Quad, &QUAD_MASK_BINDINGS)),
         }
         let rootsig::Signature { bytes, plan } = rootsig::build(&stages, inputs).map_err(|e| format!("{programs}: {e}"))?;
-        let name = compiled::name(compiled::name(NAMELESS, &key(of, quad)), &bytes);
+        let listed = self.listed(of);
+        let name = compiled::name(compiled::name(NAMELESS, &key_of(of, quad, listed)), &bytes);
         // (The places of its samplers are part of the name: what was kept under another assignment is not read, [`sampler_places::places`].)
         let samplers: Vec<_> = stages.iter().map(|&(_, b)| &b.static_samplers[..]).collect();
         let name = compiled::name(name, &sampler_places::places(&samplers));
@@ -1095,7 +1123,7 @@ impl Shared {
         // (Told to the driver, so part of the name as well.)
         let traces = plan.stages.iter().any(|s| !s.structures.is_empty()) && micromaps::usable(&self.device);
         let name = if traces { compiled::name(name, b"micromaps") } else { name };
-        Ok((plan, Recipe { signature, programs, rectangles, graphics: of.graphics.as_ref().map(|g| self.state_of(g, quad)), name, lasting, traces }))
+        Ok((plan, Recipe { signature, programs, rectangles, graphics: of.graphics.as_ref().map(|g| self.state_of(g, quad, listed)), listed, name, lasting, traces }))
     }
 
     /// The one object of a root signature, and of a plan over it.
@@ -1114,8 +1142,8 @@ impl Shared {
         Ok((signature.clone(), plan))
     }
 
-    /// The engine's state as the card takes it.
-    fn state_of(&self, g: &Graphics, quad: bool) -> Graphics {
+    /// The engine's state as the card takes it. `listed`: without the depth bias.
+    fn state_of(&self, g: &Graphics, quad: bool, listed: bool) -> Graphics {
         let mut targets = g.targets;
         for f in &mut targets.RTFormats {
             *f = self.formats.target(*f);
@@ -1123,6 +1151,7 @@ impl Shared {
         Graphics {
             blend: blend(&g.blend, &g.targets),
             sample_mask: if quad { u32::MAX } else { g.sample_mask },
+            rasterizer: if listed { list_bias::without(g.rasterizer) } else { g.rasterizer },
             inputs: g.inputs.iter().map(|i| Input { format: plain(i.format), ..i.clone() }).collect(),
             topology: if matches!(g.topology, TOPOLOGY_RECTANGLES | TOPOLOGY_QUADS) { D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE.0 } else { g.topology },
             targets,
@@ -1501,6 +1530,8 @@ struct Recipe {
     rectangles: Rectangles,
     /// As the card takes it ([`Shared::state_of`]). None for a compute program.
     graphics: Option<Graphics>,
+    /// The list sets its depth bias.
+    listed: bool,
     /// A name for the description and the root signature; with those of the codes it is what the pipeline is kept under.
     name: Name,
     /// What is compiled in one run is of use in the next ([`sampler_places`]).
@@ -1623,8 +1654,15 @@ impl Recipe {
         let (first, pixel) = trimmed.as_ref().map_or((first, pixel), |[first, pixel]| (first, Some(pixel)));
         let mut stream = Stream::default();
         stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, self.signature.as_raw());
+        let mut flags = D3D12_PIPELINE_STATE_FLAG_NONE;
         if self.traces {
-            stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, micromaps::TRACES_THEM);
+            flags |= micromaps::TRACES_THEM;
+        }
+        if self.listed {
+            flags |= D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS;
+        }
+        if flags != D3D12_PIPELINE_STATE_FLAG_NONE {
+            stream.add(D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, flags);
         }
         if let Some(b) = before {
             let blob = D3D12_CACHED_PIPELINE_STATE { pCachedBlob: b.as_ptr().cast(), CachedBlobSizeInBytes: b.len() };
@@ -1773,6 +1811,13 @@ fn blend(engine: &D3D12_BLEND_DESC, targets: &D3D12_RT_FORMAT_ARRAY) -> D3D12_BL
 /// Everything a pipeline is made of, in bytes: the same bytes are the same pipeline. The structures are taken apart without a rest, so
 /// that a field added to one of them is missed here by the compiler and not by the game.
 pub(super) fn key(p: &Pipeline, quad: bool) -> Vec<u8> {
+    key_of(p, quad, false)
+}
+
+/// `listed`: the key of all that differ in their depth bias alone, which is no other pipeline's.
+fn key_of(p: &Pipeline, quad: bool, listed: bool) -> Vec<u8> {
+    /// Beside the number of forced samples, which is 16 at the most.
+    const LISTED: u32 = 1 << 31;
     let mut out = Vec::with_capacity(1024);
     let Pipeline { compute, mesh, vertex, pixel, graphics } = p;
     out.push(u8::from(quad));
@@ -1804,9 +1849,9 @@ pub(super) fn key(p: &Pipeline, quad: bool) -> Vec<u8> {
         AntialiasedLineEnable,
         ForcedSampleCount,
         ConservativeRaster,
-    } = *rasterizer;
+    } = if listed { list_bias::without(*rasterizer) } else { *rasterizer };
     w(&[FillMode.0, CullMode.0, FrontCounterClockwise.0, DepthBias, DepthClipEnable.0, MultisampleEnable.0, AntialiasedLineEnable.0, ConservativeRaster.0].map(|v| v as u32));
-    w(&[DepthBiasClamp.to_bits(), SlopeScaledDepthBias.to_bits(), ForcedSampleCount]);
+    w(&[DepthBiasClamp.to_bits(), SlopeScaledDepthBias.to_bits(), if listed { ForcedSampleCount | LISTED } else { ForcedSampleCount }]);
     let D3D12_DEPTH_STENCIL_DESC1 { DepthEnable, DepthWriteMask, DepthFunc, StencilEnable, StencilReadMask, StencilWriteMask, FrontFace, BackFace, DepthBoundsTestEnable } = *depth;
     w(&[DepthEnable.0, DepthWriteMask.0, DepthFunc.0, StencilEnable.0, i32::from(StencilReadMask), i32::from(StencilWriteMask), DepthBoundsTestEnable.0].map(|v| v as u32));
     for face in [FrontFace, BackFace] {
