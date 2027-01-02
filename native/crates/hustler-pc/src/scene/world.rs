@@ -247,7 +247,7 @@ impl World for Natives<'_> {
         camera::show(self, pose)
     }
     fn title_cameras(&self) {
-        camera::end();
+        camera::end(self);
     }
     fn room(&self, at: [f32; 3]) -> Option<(i32, bool)> {
         if !self.has(Native::GetInteriorAtCoords) || !self.has(Native::IsInteriorReady) {

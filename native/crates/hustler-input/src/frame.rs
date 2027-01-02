@@ -60,6 +60,11 @@ pub(crate) fn is_the_pads() -> bool {
     THE_GAMES.load(Relaxed)
 }
 
+#[cfg(test)]
+pub(crate) fn play(on: bool) {
+    THE_GAMES.store(on, Relaxed);
+}
+
 fn clock() -> u64 {
     static BEGAN: OnceLock<Instant> = OnceLock::new();
     BEGAN.get_or_init(Instant::now).elapsed().as_millis() as u64
@@ -238,6 +243,8 @@ impl Reader {
             read(out);
             self.in_hand.first(out);
         });
+        self.auto.streams = crate::haptics::streams();
+        playstation::beside_remapper(self.auto.twins.any());
         let mut pads = self.pads;
         if focused {
             self.auto.motor_targets(mode, &pads, &self.reports, &mut self.motors);

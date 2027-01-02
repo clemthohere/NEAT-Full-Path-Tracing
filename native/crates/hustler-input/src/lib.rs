@@ -11,6 +11,7 @@
 mod band;
 mod controls_ini;
 mod create_tap;
+mod driving;
 mod engine;
 mod feedback;
 mod feel;
@@ -194,6 +195,7 @@ pub unsafe fn install(base: usize, host: Host) -> Result<(), String> {
             prompts::install(&image);
         }
         playstation::install_hook(base, size);
+        driving::install(base, size);
         haptics::install(base, size);
         mapmark::install(base);
         if !truekeys() {

@@ -49,10 +49,16 @@ export interface LaunchOptions {
   rainFix: boolean
   districtLogos: boolean
   dsTriggers: boolean
+  dsTriggerStyle: string
   dsTriggerStrength: string
+  dsCarFeel: boolean
   dsLightbar: string
   dsHaptics: boolean
   dsHapticsStrength: string
+  dsRoadFeel: string
+  dsKnocks: boolean
+  triggerFullLeft: string
+  triggerFullRight: string
   dsTouchpad: string
   xboxImpulseTriggers: boolean
   mouseKeyboard: boolean
