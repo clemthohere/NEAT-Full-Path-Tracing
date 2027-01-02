@@ -69,6 +69,15 @@ export const onlyConsole = {
 
 export const launchFields: LaunchFieldMeta[] = [
   {
+    key: 'display',
+    label: 'Display',
+    description: 'Which monitor the game opens on (sets LARP_DISPLAY). Primary display follows Windows.',
+    control: 'select',
+    choices: [
+      ['default', 'Primary display'],
+    ],
+  },
+  {
     key: 'allowTearing',
     label: 'Allow tearing (VRR, low latency)',
     description: 'Shows each frame at once, for the lowest latency and for G-SYNC or FreeSync. Turn it off if you see a horizontal tear line on a screen without variable refresh.',
@@ -562,8 +571,8 @@ export interface FieldSection {
 export const sections: FieldSection[] = [
   {
     tab: 'graphics',
-    words: 'Display screen monitor window',
-    keys: ['console', 'path_tracing', 'display_mode', 'resolution', 'frame_rate', 'vsync', 'allowTearing', 'gamma'],
+    words: 'Display screen monitor window ultrawide',
+    keys: ['console', 'path_tracing', 'display_mode', 'display', 'resolution', 'hud_placement', 'frame_rate', 'vsync', 'allowTearing', 'gamma'],
   },
   {
     tab: 'graphics',
@@ -745,7 +754,8 @@ export const friendlyDescriptions: Record<string, string> = {
   hdr_ui_nits: 'Game HUD and menu brightness in HDR (48–500 nits, 203 default).',
   hdr_paper_white: 'NEAT F9/F10 overlay brightness in HDR (80–500 nits, 150 default).',
   hdr_gamut_target: 'Target display gamut for PhotopicDRT (Auto detects your display EDID gamut, or force DCI-P3 / BT.2020).',
-  resolution: 'Output display resolution. Rendering above native screen resolution increases GPU load.',
+  resolution: 'Output display resolution, including 16:10, 21:9, 32:10, 32:9, and custom even W×H sizes (640–7680 × 360–4320). Rendering above native screen resolution increases GPU load.',
+  hud_placement: "Where the HUD, menus, and mini-game HUD sit on screens wider than 16:9: centered in a 16:9 frame or at the screen edges. Backgrounds, the map, and fades always fill the screen. Takes effect on next launch.",
   frame_rate: 'Maximum rendered FPS cap. Frame Generation multiplies on top of this limit.',
   upscaler: 'Render at a lower internal resolution and reconstruct cleanly with NVIDIA DLSS.',
   upscaler_mode: 'Higher quality renders more native pixels; Performance gives more FPS. Native / DLAA renders at full resolution for the best image (needs the most VRAM).',
@@ -817,6 +827,10 @@ export const segmentedTitleControls: Record<string, SegmentedOption[]> = {
   display_mode: [
     { value: 'default', label: 'Borderless', matches: ['default', 'borderless'] },
     { value: 'windowed', label: 'Windowed' },
+  ],
+  hud_placement: [
+    { value: 'default', label: 'Centered', matches: ['default', 'centered'] },
+    { value: 'screen edges', label: 'Screen edges' },
   ],
   hdr: [
     { value: 'default', label: 'Off', matches: ['default', 'off'] },
@@ -1221,4 +1235,40 @@ export const icons = {
   winMax: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>`,
   winRestore: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="3.2" y="5" width="7.8" height="7.8" rx="1"/><path d="M5.5 5V3.8a1 1 0 0 1 1-1h5.8a1 1 0 0 1 1 1v5.8a1 1 0 0 1-1 1H11"/></svg>`,
   winClose: `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>`,
+}
+
+// Adapted from VK (GPL-3.0-or-later, `launcher/src/controls.ts` of 3592afcf, by skuzadev)
+// and Tequila v1.0.0 (`daab60c`, GPL-3.0-or-later, adding 32:10).
+export const aspectRatios = ['16:9', '16:10', '21:9', '32:10', '32:9', '3:2', '4:3'] as const
+export type Aspect = (typeof aspectRatios)[number]
+
+const sides = (size: string): [number, number] => size.split('x').map(Number) as [number, number]
+
+/** The shape of a size, within 3 %. */
+export function resolutionAspect(size: string): Aspect | undefined {
+  const [width, height] = sides(size)
+  if (!width || !height) return undefined
+  return aspectRatios.find(ratio => {
+    const [x, y] = ratio.split(':').map(Number)
+    const a = width * y
+    const b = height * x
+    return Math.max(a, b) * 100 <= Math.min(a, b) * 103
+  })
+}
+
+/** The Resolution a shape stands for: the one chosen if it has that shape, else the largest that fits the screen. */
+export function resolutionForAspect(
+  aspect: string,
+  current: string,
+  sizes: readonly string[],
+  display?: { displayWidth?: number | null; displayHeight?: number | null },
+): string {
+  if (aspect === 'default') return 'default'
+  if (resolutionAspect(current) === aspect) return current
+  const group = sizes.filter(size => resolutionAspect(size) === aspect)
+  const fits = group.find(size => {
+    const [width, height] = sides(size)
+    return width <= (display?.displayWidth || 2560) && height <= (display?.displayHeight || 1440)
+  })
+  return fits ?? group.at(-1) ?? current
 }

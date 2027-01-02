@@ -39,8 +39,16 @@ pub(super) fn imports() -> Vec<Ours> {
     ]
 }
 
-/// Where the engine writes to address nought on purpose, to end itself: when it has made no progress for half a minute ([`super::window`]).
-const STOOD_STILL: [usize; 2] = [0x221_5C35, 0x221_5DA9];
+/// Where the engine writes to address nought on purpose, to end itself: when it has made no progress for half a minute ([`super::window`]). The first
+/// is a routine that the thread with the clock calls before it would do so itself, at the next two. Parts of the engine that take long put routines of
+/// their own in its place: the last four.
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6` / `3de3787c`, GPL-3.0-or-later)
+/// and Darner `35ce526b` by trustno1-coder.
+const STOOD_STILL: [usize; 7] = [0x23C_F683, 0x221_5C35, 0x221_5DA9, 0x258_B000, 0x29E_0880, 0x390_E0C0, 0x402_AC70];
+
+fn stood_still(rva: usize) -> bool {
+    STOOD_STILL.contains(&rva)
+}
 
 /// Ours has its say when the game ends without being asked.
 pub(super) fn install() {
@@ -50,7 +58,7 @@ pub(super) fn install() {
 /// The process is about to end, for the code at `at` crashed. What was handed in to be saved still goes to disk, and nothing goes on shaking.
 fn crashed(at: usize) {
     // (The thread that ends the game only looks at the clock. What the others wait for is what one wants to know.)
-    if STOOD_STILL.contains(&at.wrapping_sub(super::base())) {
+    if stood_still(at.wrapping_sub(super::base())) {
         tracing::error!("the game has stood still for half a minute and ends itself; this is where its threads are:");
         larp_loader::dump_stacks();
     }
@@ -345,5 +353,28 @@ mod tests {
     #[test]
     fn who_asked_can_be_said() {
         assert!(!from().is_empty());
+    }
+
+    #[test]
+    fn every_known_standstill_place_is_recognised() {
+        for place in STOOD_STILL {
+            assert!(stood_still(place), "+{place:#x}");
+        }
+        assert!(!stood_still(0x23C_F68E) && !stood_still(0));
+    }
+
+    /// In the program itself: each of them is such a write, and there is no other.
+    #[test]
+    #[ignore = "set HUSTLER_TEST_PROGRAM to the player's program"]
+    fn every_place_where_the_engine_ends_itself_is_known() {
+        const WRITES_TO_NOUGHT: [u8; 7] = [0xC7, 0x04, 0x25, 0, 0, 0, 0]; // mov dword ptr [0], ...
+        let file = std::fs::read(std::env::var_os("HUSTLER_TEST_PROGRAM").expect("HUSTLER_TEST_PROGRAM")).unwrap();
+        assert_eq!(blake3::hash(&file).to_hex().as_str(), crate::title::BUILD, "another build of the game");
+        let info = larp_pe::ImageInfo::parse(&file).unwrap();
+        for place in STOOD_STILL {
+            let at = info.rva_to_file_offset(place as u32).unwrap() as usize;
+            assert_eq!(file[at..at + 7], WRITES_TO_NOUGHT, "+{place:#x}");
+        }
+        assert_eq!(file.windows(7).filter(|w| *w == WRITES_TO_NOUGHT).count(), STOOD_STILL.len());
     }
 }

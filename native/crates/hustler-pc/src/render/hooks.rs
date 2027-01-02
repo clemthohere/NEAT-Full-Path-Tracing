@@ -109,6 +109,14 @@ pub(super) fn base() -> Option<usize> {
     STATE.get().map(|s| s.base)
 }
 
+/// Buffer heaps made and retired since startup, for opt-in submit-stall telemetry (`submit_warm_eh`).
+pub(super) fn space_heaps() -> [u64; 2] {
+    STATE.get().map_or([0; 2], |s| {
+        let c = &s.r.space.counts;
+        [c.ahead.load(Relaxed) + c.at_once.load(Relaxed), c.heaps_gone.load(Relaxed)]
+    })
+}
+
 /// The bytes the card has memory of its own for because of a buffer object, if it has: their address and number.
 pub(super) fn held(object: usize) -> Option<(u64, u64)> {
     STATE.get().and_then(|s| s.buffers.held(object))
@@ -1135,6 +1143,7 @@ extern "system" fn page(ctx: usize, pointer: usize, bytes: usize) -> u64 {
 extern "system" fn heaps_turn() {
     super::tickpace::met();
     let Some(s) = STATE.get() else { return };
+    larp_wide::frame();
     listening("the frame heaps' turn", |s| {
         // SAFETY: the engine's image.
         let all = s.r.space.cached().map_or(Vec::new(), |c| unsafe { s.stock.unsaid(c) });

@@ -1783,6 +1783,8 @@ struct Lower<'a> {
     /// View shifts read from the host's table by heap slot
     /// ([`super::shader::SLOT_SHIFTS`]), by block and descriptor load.
     shifts: HashMap<(usize, Site, u8), V>,
+    /// Per-block deduplication cache for [`Self::listed_shift_bounded`].
+    listed_shifts: HashMap<(usize, V, bool, bool), (V, u32)>,
     /// 12-20 (twins). The packed dword of the host's per-slot table of
     /// alternate views ([`Self::native_packed`]), by block and title slot.
     packed: HashMap<(usize, V), V>,
@@ -3921,6 +3923,8 @@ thread_local! {
     static LOCAL_WAVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_idle_lds_reads`].
     static IDLE_LDS_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// See [`with_first_bits_of_nothing`].
+    static FIRST_BITS_OF_NOTHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_local_waves_any`].
     static LOCAL_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_made`].
@@ -3969,6 +3973,23 @@ pub(super) fn with_idle_lds_reads<R>(on: bool, f: impl FnOnce() -> R) -> R {
     crate::with_translation_setting(&IDLE_LDS_READS, on, f)
 }
 
+/// Runs `f` with (`on`) the lowest set bit of a scalar that has none given as 0, where it is -1
+/// otherwise, as on the console: for a program that goes that many rounds without a look at the
+/// number first. For the programs [`super::by_hash::first_bits_of_nothing`] names (Tequila v1.1.0
+/// `fb02cd7b`, #465 / Darner `210767a8` by trustno1-coder, GPL-3.0-or-later), so that every other
+/// program is lowered as before.
+pub(super) fn with_first_bits_of_nothing<R>(on: bool, f: impl FnOnce() -> R) -> R {
+    crate::with_translation_setting(&FIRST_BITS_OF_NOTHING, on, f)
+}
+
+/// `r`, the place of a first set bit, with 0 for "none" (-1).
+fn nought_for_no_bit(s: &mut Shader, c: usize, r: V) -> V {
+    // (Of the answers, -1 and 0 to 31, the first alone has a sign: r & ~(r >> 31).)
+    let (sign, ones) = (s.m.i32(31), s.m.i32(u32::MAX));
+    let none = s.m.bin(c, Bin::AShr, r, sign);
+    let some = s.m.bin(c, Bin::Xor, none, ones);
+    s.m.bin(c, Bin::And, r, some)
+}
 /// Runs `f` with console wave64 programs on 32-lane hosts lowered with each
 /// host wave as a wave of its own ("local"): no exchange between the two
 /// halves of a console wave, so no barriers and no need for every lane to
@@ -4925,6 +4946,7 @@ impl<'a> Lower<'a> {
             handles: HashMap::new(),
             strides: HashMap::new(),
             shifts: HashMap::new(),
+            listed_shifts: HashMap::new(),
             packed: HashMap::new(),
             constants: HashMap::new(),
             edges: HashMap::new(),
@@ -11104,10 +11126,14 @@ impl<'a> Lower<'a> {
             "s_ff1_i32_b32" | "s_bcnt1_i32_b32" => {
                 // First set bit (-1 for zero, as DXIL's), or the bit count.
                 let a = src32(self, 0)?;
-                let op = if name == "s_ff1_i32_b32" { 32 } else { 31 };
-                let r = self
+                let first = name == "s_ff1_i32_b32";
+                let op = if first { 32 } else { 31 };
+                let mut r = self
                     .s
                     .op(c, "unaryBits.i32", Attr::ReadNone, self.s.t.i32, op, &[a]);
+                if first && FIRST_BITS_OF_NOTHING.get() {
+                    r = nought_for_no_bit(&mut self.s, c, r);
+                }
                 (r, None)
             }
             "s_bfe_u32" | "s_bfe_i32" => {
@@ -14520,27 +14546,88 @@ impl<'a> Lower<'a> {
     /// where the word names them there ([`Self::in_heap`]), as the raw
     /// handle of [`Self::listed`] is then the heap view's.
     fn listed_shift(&mut self, src: &Source, index: V) -> V {
-        if !self.through_tables(src, false) {
-            return self.shift_at(index);
+        self.listed_shift_bounded(src, index, true).0
+    }
+
+    /// Bounded [`Self::listed_shift`] of `index`, the word of `src`: avoids `in_heap` branches for
+    /// raw UAVs (`allow_in_heap == false`), folds constant table indices directly, deduplicates
+    /// per block, and masks `BYTES_IN_HEAP` words to slot 0 before `shift_at` in mixed or
+    /// non-tabled raw SRV paths to prevent cold tail misses in `t253` (Tequila v1.1.0).
+    fn listed_shift_bounded(&mut self, src: &Source, index: V, allow_in_heap: bool) -> (V, u32) {
+        let any_tabled = self.through_tables(src, false);
+        if !any_tabled && !allow_in_heap {
+            return (self.shift_at(index), 12);
+        }
+        let all_tabled = any_tabled && self.through_tables(src, true);
+        let key = (self.cur, index, all_tabled, allow_in_heap);
+        if let Some(&v) = self.listed_shifts.get(&key) {
+            return v;
         }
         let c = self.cur;
-        let (in_heap, _, offset) = self.in_heap(index);
-        if self.packed_shifts && self.through_tables(src, true) {
-            // Non-heap table words pack `(shift >> 2)` in bits 28..29 (`shift` in {0, 4, 8, 12}).
-            let s26 = self.s.m.i32(super::shader::SHIFT_PACK_SHIFT - 2);
-            let m12 = self.s.m.i32(12);
-            let shifted = self.s.m.bin(c, Bin::LShr, index, s26);
-            let packed = self.s.m.bin(c, Bin::And, shifted, m12);
-            return self.s.m.select(c, in_heap, offset, packed);
-        }
-        let clean = if self.packed_shifts {
-            let mask = self.s.m.i32(super::shader::TABLE_SLOT_MASK);
-            self.s.m.bin(c, Bin::And, index, mask)
+        let reach_u = super::shader::CONSTANTS_REACH as u32;
+        let pack_shift = super::shader::SHIFT_PACK_SHIFT - 2;
+        let res = if self.packed_shifts && all_tabled {
+            if let Some((_, k)) = self.s.m.int_k(index) {
+                let w = k as u32;
+                if allow_in_heap && w & super::shader::BYTES_IN_HEAP != 0 {
+                    let off = w.wrapping_shl(4).min(reach_u);
+                    (self.s.m.i32(off), off)
+                } else {
+                    let s = (w >> pack_shift) & 12;
+                    (self.s.m.i32(s), s)
+                }
+            } else {
+                let s_pack = self.s.m.i32(pack_shift);
+                let m12 = self.s.m.i32(12);
+                let shifted = self.s.m.bin(c, Bin::LShr, index, s_pack);
+                let packed = self.s.m.bin(c, Bin::And, shifted, m12);
+                if !allow_in_heap {
+                    (packed, 12)
+                } else {
+                    let (in_heap, _, offset) = self.in_heap(index);
+                    (self.s.m.select(c, in_heap, offset, packed), reach_u)
+                }
+            }
+        } else if let Some((_, k)) = self.s.m.int_k(index) {
+            let w = k as u32;
+            if allow_in_heap && w & super::shader::BYTES_IN_HEAP != 0 {
+                let off = w.wrapping_shl(4).min(reach_u);
+                (self.s.m.i32(off), off)
+            } else {
+                let clean = if self.packed_shifts {
+                    self.s.m.i32(w & super::shader::TABLE_SLOT_MASK)
+                } else {
+                    index
+                };
+                (self.shift_at(clean), 12)
+            }
+        } else if !allow_in_heap {
+            let clean = if self.packed_shifts {
+                let mask = self.s.m.i32(super::shader::TABLE_SLOT_MASK);
+                self.s.m.bin(c, Bin::And, index, mask)
+            } else {
+                index
+            };
+            (self.shift_at(clean), 12)
         } else {
-            index
+            let clean = if self.packed_shifts {
+                let mask = self.s.m.i32(super::shader::TABLE_SLOT_MASK);
+                self.s.m.bin(c, Bin::And, index, mask)
+            } else {
+                index
+            };
+            let zero = self.s.m.i32(0);
+            let in_heap = self.s.m.cmp(c, pred::SLT, index, zero);
+            // Bit 31 (`BYTES_IN_HEAP`) is not a real view slot; pass slot 0 to `shift_at`
+            // so `t253` never misses L1$ at `SLOT_STRIDES_COUNT - 1`.
+            let shift_idx = self.s.m.select(c, in_heap, zero, clean);
+            let shift = self.shift_at(shift_idx);
+            let four = self.s.m.i32(4);
+            let offset = self.s.m.bin(c, Bin::Shl, index, four);
+            (self.s.m.select(c, in_heap, offset, shift), reach_u)
         };
-        let shift = self.shift_at(clean);
-        self.s.m.select(c, in_heap, offset, shift)
+        self.listed_shifts.insert(key, res);
+        res
     }
 
     /// The dword of the host's table of view shifts at heap slot `index`

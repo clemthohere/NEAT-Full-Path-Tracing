@@ -2957,3 +2957,58 @@ dd {
 .kb-sens-control .input.num {
   width: 86px;
 }
+
+.resolution-control-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setting-control-cell.wide > .resolution-control-stack > .select-wrap {
+  width: 240px;
+}
+
+.custom-res-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.setting-control-cell .custom-res-inline {
+  justify-content: flex-end;
+}
+
+.custom-res-input {
+  width: 82px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.custom-res-sep {
+  color: var(--text-muted);
+  font-weight: 600;
+  user-select: none;
+}
+
+.custom-res-hint {
+  flex-basis: 100%;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.setting-control-cell .custom-res-hint,
+.setting-control-cell .custom-res-error {
+  text-align: right;
+}
+
+.custom-res-error {
+  flex-basis: 100%;
+  color: var(--danger, #e05d5d);
+  font-size: 12px;
+  line-height: 1.35;
+}

@@ -280,7 +280,7 @@ pub(crate) struct Read {
 
 impl Read {
     fn of(tex: &Weak<Tex>, reads: Reads) -> Option<Read> {
-        let tex = tex.upgrade()?;
+        let tex = Tex::still(tex)?;
         // (Depth is read with the view this renderer gives a depth texture for shaders, as the
         // dispatch's own depth is in `super::hooks`.)
         let format = if reads == Reads::Depth {

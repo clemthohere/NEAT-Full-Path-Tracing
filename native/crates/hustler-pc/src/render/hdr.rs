@@ -112,7 +112,26 @@ pub(super) fn layer_constants() -> [u32; 36] {
     let there = RANGE.get().copied().flatten();
     let active = there.is_some();
     let display_peak = there.map_or(1000.0, |r| peak(r[1]));
-    layer_words(active, display_peak, 203.0, ui_white())
+    layer_words(active, display_peak, white(), ui_white())
+}
+
+/// `LARP_HDR_UI_LIGHT` (on by default across all resolutions; `0`/`off`/`false`: off, Tequila #487):
+/// the interface is laid over the picture as light, using the HDR UI white level.
+#[allow(dead_code)]
+pub(super) fn laid_as_light(shows: bool) -> Option<f32> {
+    static ASKED: OnceLock<Option<bool>> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| {
+        let v = std::env::var("LARP_HDR_UI_LIGHT").ok()?;
+        match v.trim().to_ascii_lowercase().as_str() {
+            "1" | "on" | "true" | "yes" => Some(true),
+            "0" | "off" | "false" | "no" => Some(false),
+            _ => None,
+        }
+    });
+    if !shows || !asked.unwrap_or(true) {
+        return None;
+    }
+    Some(ui_white())
 }
 
 /// Legacy `USER_HDR` word fallback for pre-RenoDX.4 packs (keeps older packs working cleanly without crashes).
@@ -618,6 +637,12 @@ mod tests {
         assert_eq!(f32::from_bits(word(FIRST + FLAGS as u32)), 0.0);
         assert_eq!(white(), 150.0);
         assert_eq!(ui_white(), 203.0);
+    }
+
+    #[test]
+    fn the_interface_is_laid_as_light_only_on_a_screen_in_hdr() {
+        assert!(laid_as_light(true).is_some_and(|white| white >= 48.0));
+        assert_eq!(laid_as_light(false), None);
     }
 
     #[test]

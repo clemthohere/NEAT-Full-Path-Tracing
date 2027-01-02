@@ -114,9 +114,33 @@ fn size(text: &str) -> Option<(u32, u32)> {
     Some((width.parse().ok()?, height.parse().ok()?))
 }
 
-/// Whether the game can make its picture this large. (Its list has sizes of other shapes too, which the native program shows as the next smaller one it has.)
+/// Canonical custom `WxH`: ASCII digits without leading zeroes, even dimensions in `640..=7680` x `360..=4320`.
+/// Matches Tequila v1.0.0 (`b61ebad`, GPL-3.0-or-later) and `launcher/src/custom-resolution.js`.
+pub fn custom_resolution_supported(value: &str) -> bool {
+    let Some((w_str, h_str)) = value.split_once('x') else {
+        return false;
+    };
+    if w_str.is_empty()
+        || h_str.is_empty()
+        || !w_str.bytes().all(|b| b.is_ascii_digit())
+        || !h_str.bytes().all(|b| b.is_ascii_digit())
+        || w_str.starts_with('0')
+        || h_str.starts_with('0')
+    {
+        return false;
+    }
+    let (Ok(w), Ok(h)) = (w_str.parse::<u32>(), h_str.parse::<u32>()) else {
+        return false;
+    };
+    (640..=7680).contains(&w) && (360..=4320).contains(&h) && w % 2 == 0 && h % 2 == 0
+}
+
+/// Whether the game can make its picture this large: any listed resolution preset or valid custom `WxH`.
 pub fn offers_size(text: &str) -> bool {
-    size(text).is_some_and(|(width, height)| title::title_lists(width, height))
+    SETTINGS
+        .iter()
+        .any(|def| def.key == "resolution" && def.choices.iter().any(|choice| choice.text == text))
+        || custom_resolution_supported(text)
 }
 
 /// What the program shows where `text` is asked for: the largest of its sizes that fits into it.

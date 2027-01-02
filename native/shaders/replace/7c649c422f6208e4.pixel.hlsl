@@ -81,12 +81,13 @@ float3 finite_hdr(float3 c)
     return ok ? min(c, 65504.0f) : float3(0.0f, 0.0f, 0.0f);
 }
 
-// Bloom: a texel with any non-finite or negative channel contributes nothing; finite ones are capped
-// at 65504.
+// Bloom: a texel with any non-finite channel contributes nothing. Ringing can leave a single channel
+// below zero: that one is 0 and the others keep their light. Dropping the whole texel makes a dark block
+// of it, seen around the sun. Capped at 65504.
 float3 finite_bloom(float3 b)
 {
-    bool ok = all(isfinite(b)) & all(b >= 0.0f);
-    return ok ? min(b, 65504.0f) : float3(0.0f, 0.0f, 0.0f);
+    bool ok = all(isfinite(b));
+    return ok ? clamp(b, 0.0f, 65504.0f) : float3(0.0f, 0.0f, 0.0f);
 }
 
 float med3(float x, float a, float b)

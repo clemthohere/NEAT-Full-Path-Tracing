@@ -54,6 +54,39 @@ const ASK_STUB: [u8; 18] = [
     0x3a, 0xc3,
 ];
 
+/// A query that resolves the player handle and reads `[rax+0x2b8]` without checking for NULL
+/// (can fire before the world spawns when a host runs script hooks on the first tick).
+/// Ported from Tequila v1.0.0 (`native/crates/tequila-pc/src/engine/guards.rs`, commit `2560917`, GPL-3.0-or-later).
+const PED_FIELD_AT: usize = 0x020F_36D9;
+const PED_FIELD_HAS: [u8; 23] = [
+    0x8B, 0x80, 0xB8, 0x02, 0x00, 0x00, // mov eax, [rax+2b8h]
+    0x48, 0x83, 0xC4, 0x30, // add rsp, 30h
+    0x5E, // pop rsi
+    0xC3, // ret
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+];
+const PED_FIELD_GETS: [u8; 23] = [
+    0x48, 0x85, 0xC0, // test rax, rax
+    0x74, 0x06, // jz done (returns 0)
+    0x8B, 0x80, 0xB8, 0x02, 0x00, 0x00, // mov eax, [rax+2b8h]
+    0x48, 0x83, 0xC4, 0x30, // done: add rsp, 30h
+    0x5E, // pop rsi
+    0xC3, // ret
+    0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+];
+
+/// `test rax, rax` / `je +0x0f`, in a loop over the parts of an object: where a part is gone the title leaves out one test of it and then reads
+/// `[rax+0x58]` all the same (`0xc0000005`, read 0x58, right after the trainer's "clear wanted" and "heal"). From Tequila v1.1.0 (`2bbae26`, #455).
+const PART: usize = 0x00f4_e6fd;
+const PART_OLD: [u8; 5] = [0x48, 0x85, 0xc0, 0x74, 0x0f];
+/// Stand-in: with no part the return goes on to the next one (`+0xf4e887`, where the title goes when the part's entity is gone).
+///
+/// ```text
+/// test rax, rax; je skip; ret
+/// skip: add qword [rsp], 0x185; ret
+/// ```
+const PART_STUB: [u8; 15] = [0x48, 0x85, 0xc0, 0x74, 0x01, 0xc3, 0x48, 0x81, 0x04, 0x24, 0x85, 0x01, 0x00, 0x00, 0xc3];
+
 fn guard_enabled(raw: Option<&str>) -> bool {
     !raw.is_some_and(|v| v.trim() == "0")
 }
@@ -65,31 +98,62 @@ fn build_matches(blake3_hex: &str) -> bool {
 /// # Safety
 /// `base` is the mapped title image and no title thread runs yet.
 pub(super) unsafe fn install(blake3_hex: &str, base: usize) {
-    if !guard_enabled(std::env::var("LARP_CHILD_GUARD").ok().as_deref()) {
-        return;
-    }
     if !build_matches(blake3_hex) {
         return;
     }
-    // SAFETY: the caller's promise; `call_stub` checks the bytes of each site
-    // against the disassembly before it writes anything.
-    let first = unsafe { larp_loader::call_stub(base + PASS_ON, &PASS_ON_OLD, &PASS_ON_STUB) };
-    // SAFETY: as above.
-    let second = unsafe { larp_loader::call_stub(base + ASK, &ASK_OLD, &ASK_STUB) };
-    match (first, second) {
-        (Ok(()), Ok(())) => tracing::info!(
-            "child guard: a child entity with no vtable is skipped (LARP_CHILD_GUARD=0 turns it off)"
-        ),
-        (a, b) => tracing::warn!(pass_on = ?a, ask = ?b, "child guard: not fully installed"),
+    if guard_enabled(std::env::var("LARP_CHILD_GUARD").ok().as_deref()) {
+        // SAFETY: the caller's promise; `call_stub` checks the bytes of each site
+        // against the disassembly before it writes anything.
+        let first = unsafe { larp_loader::call_stub(base + PASS_ON, &PASS_ON_OLD, &PASS_ON_STUB) };
+        // SAFETY: as above.
+        let second = unsafe { larp_loader::call_stub(base + ASK, &ASK_OLD, &ASK_STUB) };
+        // SAFETY: as above.
+        match unsafe { larp_loader::call_stub(base + PART, &PART_OLD, &PART_STUB) } {
+            Ok(()) => tracing::info!("part guard: a part of an object that is gone is skipped (LARP_CHILD_GUARD=0 turns it off)"),
+            Err(why) => tracing::warn!(?why, "part guard: not installed"),
+        }
+        match (first, second) {
+            (Ok(()), Ok(())) => tracing::info!(
+                "child guard: a child entity with no vtable is skipped (LARP_CHILD_GUARD=0 turns it off)"
+            ),
+            (a, b) => tracing::warn!(pass_on = ?a, ask = ?b, "child guard: not fully installed"),
+        }
+    }
+    if guard_enabled(std::env::var("LARP_PED_FIELD_GUARD").ok().as_deref()) {
+        // SAFETY: by contract, before the title starts; `patch` verifies all 23 original bytes first.
+        match unsafe { larp_loader::patch(base + PED_FIELD_AT, &PED_FIELD_HAS, &PED_FIELD_GETS) } {
+            Ok(()) => tracing::info!("entity field guard: null-checked read at +{PED_FIELD_AT:#x} in place (LARP_PED_FIELD_GUARD=0 turns it off)"),
+            Err(error) => tracing::warn!(%error, "entity field guard: skipped"),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ASK, ASK_OLD, ASK_STUB, KNOWN_BUILD, PASS_ON, PASS_ON_OLD, PASS_ON_STUB, build_matches,
-        guard_enabled,
+        ASK, ASK_OLD, ASK_STUB, KNOWN_BUILD, PASS_ON, PASS_ON_OLD, PASS_ON_STUB, PED_FIELD_GETS,
+        build_matches, guard_enabled,
     };
+
+    #[test]
+    fn ped_field_patch_returns_zero_on_null_and_field_otherwise() {
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+        let mut code = vec![0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xC8];
+        code.extend(PED_FIELD_GETS);
+        let mut obj = vec![0u8; 0x2C0];
+        obj[0x2B8..0x2BC].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        unsafe {
+            let page = VirtualAlloc(std::ptr::null(), code.len(), MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            assert!(!page.is_null());
+            page.cast::<u8>().copy_from_nonoverlapping(code.as_ptr(), code.len());
+            let f: extern "system" fn(*const u8) -> u32 = std::mem::transmute(page);
+            assert_eq!(f(std::ptr::null()), 0);
+            assert_eq!(f(obj.as_ptr()), 0x1234_5678);
+            VirtualFree(page, 0, MEM_RELEASE);
+        }
+    }
 
     #[test]
     fn child_guard_defaults_on_and_disables_only_on_zero() {

@@ -50,7 +50,7 @@
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use larp_game::settings::Target;
@@ -609,6 +609,9 @@ pub(crate) fn guides_for(render: [u32; 2], vectors: usize, depth: usize) -> Resu
         .collect();
     let at = pick(&sightings, super::frames::now(), render)?;
     let seen = &all[at];
+    if !seen.guides.iter().all(|t| t.is_live()) {
+        return Err("the engine's surfaces are gone");
+    }
     if !guides_cover(&seen.sizes, render) {
         return Err("a guide is missing or smaller than the scene");
     }
@@ -1339,8 +1342,142 @@ fn sweep_on_reset_with(device: &ID3D12Device, through: impl Fn(Instant) -> bool)
     release_features(ngx, left, "retired before upscaler reset");
 }
 
+/// Whether a card of this name is an RTX 40 or Ada workstation card (`b7fffe3`, GPL-3.0-or-later).
+fn is_ada(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "ADA")
+        || name.contains("L40")
+        || (name.contains("RTX 40") && !name.contains("QUADRO"))
+}
+
+/// [`is_ada`] of the card in use.
+pub(super) fn on_ada() -> bool {
+    static ADA: OnceLock<bool> = OnceLock::new();
+    *ADA.get_or_init(|| super::card::name().is_some_and(is_ada))
+}
+
+/// Redirected glass-ray decimation parameter (`larp_game::KnownBuild::glass_rays`).
+/// Adapted from Darner (GPL-3.0-or-later) via Tequila `c925f15` / `b00bc90`: disables
+/// glass-ray decimation while DLSS Ray Reconstruction is active, restoring the engine's
+/// own parameter whenever RR is off.
+struct GlassRead {
+    engine: usize,
+    ours: usize,
+    raw: f32,
+    aimed: Vec<(usize, Vec<u8>, &'static [u8])>,
+}
+
+impl GlassRead {
+    fn set(&self, off: bool) {
+        // SAFETY: `engine` is the title's live float global and `ours` is our 8-byte
+        // `near_data` slot; both are 4-byte aligned and live for the process.
+        unsafe {
+            let engine = (*(self.engine as *const AtomicU32)).load(Relaxed);
+            (*(self.ours as *const AtomicU32)).store(if off { self.raw.to_bits() } else { engine }, Relaxed);
+        }
+    }
+}
+
+static GLASS_RAYS: OnceLock<Vec<GlassRead>> = OnceLock::new();
+
+fn keep_glass_rays_from(raw_keeps: Option<&str>, glass_switch: Option<&str>) -> bool {
+    let kept_raw = raw_keeps.is_some_and(|s| s.split(',').any(|w| w.trim().eq_ignore_ascii_case("glass")));
+    let disabled = glass_switch.is_some_and(|v| ["0", "off", "false", "no"].contains(&v.trim().to_ascii_lowercase().as_str()));
+    kept_raw || disabled
+}
+
+fn keep_glass_rays() -> bool {
+    keep_glass_rays_from(std::env::var("LARP_RAW_KEEPS").ok().as_deref(), std::env::var("LARP_RR_GLASS_RAYS").ok().as_deref())
+}
+
+fn aimed_patch(expect: &[u8], address: usize, at: usize, ours: usize) -> Option<Vec<u8>> {
+    let end = at.checked_add(expect.len())?;
+    if address.checked_add(4)? > expect.len() {
+        return None;
+    }
+    let disp = i32::try_from(ours as isize - end as isize).ok()?;
+    let mut new = expect.to_vec();
+    new[address..address + 4].copy_from_slice(&disp.to_le_bytes());
+    Some(new)
+}
+
+unsafe fn restore_aimed(aimed: Vec<(usize, Vec<u8>, &'static [u8])>) {
+    for (at, new, old) in aimed {
+        // SAFETY: by contract; bytes are verified before restoring.
+        let _ = unsafe { larp_loader::patch(at, &new, old) };
+    }
+}
+
+unsafe fn install_glass_rays_with(base: usize, build: &larp_game::KnownBuild) -> Vec<GlassRead> {
+    let mut all = Vec::new();
+    for v in build.glass_rays {
+        let engine = base + v.rva;
+        let result = larp_loader::near_data(engine, 8).map_err(|e| e.to_string()).and_then(|ours| {
+            let mut aimed = Vec::new();
+            for p in v.places {
+                let at = base + p.rva;
+                let Some(new) = aimed_patch(p.expect, p.address, at, ours) else {
+                    // SAFETY: by contract.
+                    unsafe { restore_aimed(aimed) };
+                    return Err(format!("+{:#x}: out of reach", p.rva));
+                };
+                // SAFETY: by contract; original bytes verified before patching.
+                if let Err(e) = unsafe { larp_loader::patch(at, p.expect, &new) } {
+                    // SAFETY: by contract.
+                    unsafe { restore_aimed(aimed) };
+                    return Err(format!("+{:#x}: {e}", p.rva));
+                }
+                aimed.push((at, new, p.expect));
+            }
+            Ok(GlassRead { engine, ours, raw: v.raw, aimed })
+        });
+        match result {
+            Ok(one) => {
+                // Start with the title's own value until Ray Reconstruction turns on.
+                one.set(false);
+                all.push(one);
+            }
+            Err(e) => {
+                tracing::warn!("Ray Reconstruction: glass-ray decimation stays enabled ({}): {e}", v.name);
+                for prev in all.drain(..) {
+                    // SAFETY: by contract.
+                    unsafe { restore_aimed(prev.aimed) };
+                }
+                break;
+            }
+        }
+    }
+    all
+}
+
+/// Installs the redirected glass-ray decimation sites at startup (`render/start.rs`).
+///
+/// # Safety
+/// The title image for `crate::title::BUILD` is mapped at `base` and none of its code runs yet.
+pub(super) unsafe fn install_glass_rays(base: usize) {
+    if keep_glass_rays() {
+        return;
+    }
+    let Some(build) = larp_game::identify(crate::title::BUILD) else { return };
+    // SAFETY: by contract.
+    let glass = unsafe { install_glass_rays_with(base, build) };
+    if !glass.is_empty() {
+        tracing::info!("Ray Reconstruction: glass-ray decimation disabled while RR is active (LARP_RR_GLASS_RAYS=0 or LARP_RAW_KEEPS=glass restores)");
+        let _ = GLASS_RAYS.set(glass);
+    }
+}
+
+/// Switches redirected glass-ray parameters between all-4-rays (when DLSS RR is active) and the engine's own values.
+pub(super) fn sync_glass_rays() {
+    if let Some(glass) = GLASS_RAYS.get() {
+        let disable_decimation = active() && rr_wanted() && !rr_broken();
+        glass.iter().for_each(|r| r.set(disable_decimation));
+    }
+}
+
 /// Another frame that counts is over: the renderer's, where everything goes that lists used.
 pub(super) fn frame() {
+    sync_glass_rays();
     let now = FRAMES.fetch_add(1, Relaxed) + 1;
     // (Whoever records with one of them just now has the lock: the next frame does as well.)
     let Ok(mut made) = FEATURES.try_lock() else { return };
@@ -1991,10 +2128,43 @@ fn rr_dispatches(
     Ok(RrDone { mask: mask_bound, hit: hit_bound, spec_mv: spec_mv.is_some() && !left_out(MOTION), quick: stuff.paths.is_some() || super::rrdecode::quickness().is_some() || !left_out(GLOW) })
 }
 
-/// The index in `made` of the feature for these sizes and kind, made on
-/// `list` if it is not there yet. A Ray Reconstruction feature must match
-/// the wanted render size exactly, as the old renderer holds it; both
-/// kinds are keyed by that size here, the match being equality.
+/// Has the card run what `record` puts into a list, on a queue of its own, and waits for that.
+/// Used for safe off-list DLSS SR creation/recreation so NGX never mutates the engine's live
+/// command list or descriptor heaps (Tequila `#491`, GPL-3.0-or-later).
+fn on_a_list_of_ours<T>(device: &ID3D12Device, record: impl FnOnce(&ID3D12GraphicsCommandList7) -> Result<T, String>) -> Result<T, String> {
+    use crate::d3d::err;
+    let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    // SAFETY: plain creations; what the list names stays alive until the card has run it.
+    unsafe {
+        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() }).map_err(err("a queue of ours"))?;
+        let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(kind).map_err(err("memory for a list of ours"))?;
+        let list: ID3D12GraphicsCommandList7 = device.CreateCommandList(0, kind, &allocator, None).map_err(err("a list of ours"))?;
+        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err("a fence of ours"))?;
+        let made = record(&list)?;
+        let run = list.Close().map_err(err("a feature made off-list")).and_then(|()| {
+            queue.ExecuteCommandLists(&[list.cast().ok()]);
+            queue.Signal(&fence, 1).map_err(err("the end of a feature made off-list"))
+        });
+        if let Err(why) = run {
+            // (The card may still be at it.)
+            std::mem::forget((queue, allocator, list, made));
+            return Err(why);
+        }
+        loop {
+            match fence.GetCompletedValue() {
+                // Device removal signals every fence. Never publish a feature from that queue.
+                u64::MAX => return Err("device removed while preparing a feature".into()),
+                0 => std::thread::sleep(Duration::from_millis(1)),
+                _ => return Ok(made),
+            }
+        }
+    }
+}
+
+/// The index in `made` of the feature for these sizes and kind, made if it is
+/// not there yet (Super Resolution off-list on a dedicated queue + fence, `#491`).
+/// A Ray Reconstruction feature must match the wanted render size exactly, as
+/// the old renderer holds it; both kinds are keyed by that size here.
 fn feature_at(
     made: &mut Vec<Feature>,
     list: &ID3D12GraphicsCommandList7,
@@ -2014,17 +2184,23 @@ fn feature_at(
         made[at].used_at = Instant::now();
         return Ok(at);
     }
-    let (handle, params) = create(
-        list,
-        ngx,
-        wanted_render,
-        upscale,
-        flags,
-        quality,
-        if rr { ngx::FEATURE_RAY_RECONSTRUCTION } else { ngx::FEATURE_SUPER_SAMPLING },
-        rr,
-        route,
-    )?;
+    let (handle, params) = if !rr && let Some(card) = super::card::get() {
+        on_a_list_of_ours(&card.device, |own| {
+            create(own, ngx, wanted_render, upscale, flags, quality, ngx::FEATURE_SUPER_SAMPLING, false, route)
+        })?
+    } else {
+        create(
+            list,
+            ngx,
+            wanted_render,
+            upscale,
+            flags,
+            quality,
+            if rr { ngx::FEATURE_RAY_RECONSTRUCTION } else { ngx::FEATURE_SUPER_SAMPLING },
+            rr,
+            route,
+        )?
+    };
     made.push(Feature {
         wanted_render,
         upscale,
@@ -2565,5 +2741,30 @@ mod tests {
         // And no projection where the numbers are none.
         assert!(perspective_lh(0.0, 5000.0, fov as f64, 16.0 / 9.0, false).is_none());
         assert!(perspective_lh(0.15, 0.1, fov as f64, 16.0 / 9.0, false).is_none());
+    }
+
+    #[test]
+    fn is_ada_matches_rtx_40_and_l40_only() {
+        assert_eq!(
+            ["NVIDIA GeForce RTX 4080 SUPER", "NVIDIA GeForce RTX 5070", "NVIDIA RTX 2000 Ada Generation", "AMD Radeon RX 9070"].map(is_ada),
+            [true, false, true, false]
+        );
+        assert!(!["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 2070", "Quadro RTX 4000", "NVIDIA RTX PRO 6000 Blackwell"].into_iter().any(is_ada));
+        assert!(["NVIDIA GeForce RTX 4090", "NVIDIA GeForce RTX 4060 Laptop GPU", "NVIDIA L40S"].into_iter().all(is_ada));
+    }
+
+    #[test]
+    fn glass_rays_opt_out_and_displacement_patching() {
+        assert!(!keep_glass_rays_from(None, None));
+        assert!(!keep_glass_rays_from(Some("screen,earlier"), Some("1")));
+        assert!(keep_glass_rays_from(Some(" Screen , glass "), None));
+        assert!(keep_glass_rays_from(None, Some("0")));
+        assert!(keep_glass_rays_from(None, Some(" off ")));
+        let expect = [0xc5, 0xfa, 0x10, 0x15, 0, 0, 0, 0];
+        let patched = aimed_patch(&expect, 4, 0x1_4000_1000, 0x1_4000_1108).unwrap();
+        assert_eq!(&patched[..4], &expect[..4]);
+        assert_eq!(i32::from_le_bytes(patched[4..8].try_into().unwrap()), 0x100);
+        assert!(aimed_patch(&expect, 5, 0x1_4000_1000, 0x1_4000_1108).is_none());
+        assert!(aimed_patch(&expect, 4, 0x1_4000_1000, 0x2_5000_0000).is_none());
     }
 }

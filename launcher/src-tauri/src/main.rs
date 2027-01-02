@@ -11,8 +11,10 @@ mod native;
 mod parity;
 mod pcsetup;
 mod process;
+mod report;
 mod runtimes;
 mod settings;
+mod support;
 mod trophies;
 mod updater;
 
@@ -300,6 +302,40 @@ async fn install_update(
     .map_err(|error| error.to_string())?
 }
 
+#[tauri::command]
+async fn list_releases() -> Reply<Vec<updater::ReleaseEntry>> {
+    async_runtime::spawn_blocking(|| reply(updater::list_releases()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn install_release(
+    app: AppHandle,
+    state: State<'_, Launcher>,
+    larp_exe: PathBuf,
+    tag: String,
+    asset_url: String,
+    checksums_url: String,
+) -> Reply<updater::UpdateInfo> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        reply((|| {
+            let _operation = state
+                .operations
+                .try_lock()
+                .map_err(|_| anyhow::anyhow!("Another installation or update is already in progress"))?;
+            ensure!(
+                !state.runner.busy(),
+                "Stop the game before switching versions"
+            );
+            updater::install_release(&app, &larp_exe, tag, asset_url, checksums_url)
+        })())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// External setup links the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
@@ -379,6 +415,156 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
             .spawn()
             .context("Opening the logs folder")?;
         Ok(())
+    })())
+}
+
+#[tauri::command]
+async fn create_problem_report(
+    state: State<'_, Launcher>,
+    config: Config,
+    texture: String,
+) -> Reply<report::Report> {
+    let base = state.base.clone();
+    let root = runtime_root(&state, &config);
+    async_runtime::spawn_blocking(move || {
+        let hw = hardware::detect();
+        let checks = pcsetup::run_checks(&config, &root, &texture);
+        let anon = support::Anonymizer::from_env();
+        reply(report::create(
+            &base,
+            &config,
+            &hw,
+            &checks,
+            env!("WHISKEY_BUILD_ID"),
+            &anon,
+        ))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn open_reports_folder(state: State<'_, Launcher>) -> Reply<()> {
+    reply((|| {
+        let dir = report::folder(&state.base);
+        fs::create_dir_all(&dir).context("Creating the reports folder")?;
+        let explorer = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .context("The Windows folder could not be located")?
+            .join("explorer.exe");
+        process::command(explorer)
+            .arg(dir)
+            .spawn()
+            .context("Opening the reports folder")?;
+        Ok(())
+    })())
+}
+
+/// Strip the Windows verbatim `\\?\` prefix returned by `canonicalize()` so ShellLink targets stay clean.
+#[cfg(windows)]
+fn strip_verbatim(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Creates a Windows `.lnk` shortcut at `link_path` pointing to `target_exe` with `args`.
+/// Adapted from Tequila v1.0.0 (`b61ebad` / `808c018`, GPL-3.0-or-later).
+#[cfg(windows)]
+fn create_shortcut_at(link_path: &Path, target_exe: &Path, args: &str) -> Result<()> {
+    let link = link_path.to_path_buf();
+    let target = strip_verbatim(&target_exe.canonicalize().unwrap_or_else(|_| target_exe.to_path_buf()));
+    let arguments = args.to_owned();
+    std::thread::spawn(move || -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::{
+            Win32::{
+                System::Com::{
+                    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
+                    CoInitializeEx, CoUninitialize, IPersistFile,
+                },
+                UI::Shell::{IShellLinkW, ShellLink},
+            },
+            core::{Interface, PCWSTR},
+        };
+        let to_wide = |s: &std::ffi::OsStr| -> Vec<u16> {
+            s.encode_wide().chain(Some(0)).collect()
+        };
+        let target_w = to_wide(target.as_os_str());
+        let args_w = to_wide(std::ffi::OsStr::new(&arguments));
+        let desc_w = to_wide(std::ffi::OsStr::new("Launch NEAT directly into the game"));
+        let work_dir = target.parent().unwrap_or_else(|| Path::new(""));
+        let work_w = to_wide(work_dir.as_os_str());
+        let link_w = to_wide(link.as_os_str());
+        // SAFETY: dedicated STA COM thread creates ShellLink, writes `.lnk`, and uninitializes COM.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+                .ok()
+                .context("Initializing COM for shortcut creation")?;
+            let result = (|| -> Result<()> {
+                let shell_link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                        .context("Creating Windows ShellLink object")?;
+                shell_link
+                    .SetPath(PCWSTR(target_w.as_ptr()))
+                    .context("Setting shortcut target")?;
+                shell_link
+                    .SetArguments(PCWSTR(args_w.as_ptr()))
+                    .context("Setting shortcut arguments")?;
+                shell_link
+                    .SetDescription(PCWSTR(desc_w.as_ptr()))
+                    .context("Setting shortcut description")?;
+                if !work_dir.as_os_str().is_empty() {
+                    shell_link
+                        .SetWorkingDirectory(PCWSTR(work_w.as_ptr()))
+                        .context("Setting shortcut working directory")?;
+                }
+                shell_link
+                    .SetIconLocation(PCWSTR(target_w.as_ptr()), 0)
+                    .context("Setting shortcut icon")?;
+                let persist: IPersistFile = shell_link
+                    .cast()
+                    .context("Querying IPersistFile on ShellLink")?;
+                persist
+                    .Save(PCWSTR(link_w.as_ptr()), true)
+                    .with_context(|| format!("Saving shortcut to {}", link.display()))?;
+                Ok(())
+            })();
+            CoUninitialize();
+            result
+        }
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Shortcut thread panicked"))?
+}
+
+#[cfg(not(windows))]
+fn create_shortcut_at(_link_path: &Path, _target_exe: &Path, _args: &str) -> Result<()> {
+    anyhow::bail!("Desktop shortcuts are only supported on Windows")
+}
+
+#[tauri::command]
+fn create_direct_shortcut(app: AppHandle) -> Reply<String> {
+    reply((|| {
+        let desktop = app
+            .path()
+            .desktop_dir()
+            .or_else(|_| {
+                std::env::var_os("USERPROFILE")
+                    .map(|p| PathBuf::from(p).join("Desktop"))
+                    .context("Could not locate your Desktop folder")
+            })
+            .context("Locating Desktop folder")?;
+        ensure!(desktop.is_dir(), "Desktop folder does not exist: {}", desktop.display());
+        let exe = std::env::current_exe().context("Locating neat-launcher.exe")?;
+        let link = desktop.join("NEAT (Direct Play).lnk");
+        create_shortcut_at(&link, &exe, "--play")?;
+        Ok(link.display().to_string())
     })())
 }
 
@@ -532,6 +718,61 @@ mod play_tests {
         assert!(play_ended(&said(false, false)).unwrap().is_ok());
         assert_eq!(play_ended(&said(false, true)).unwrap().unwrap_err().to_string(), "why");
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn creates_direct_launch_lnk_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let lnk = dir.path().join("NEAT (Direct Play).lnk");
+        let exe = std::env::current_exe().unwrap();
+        let expected = strip_verbatim(&exe.canonicalize().unwrap());
+        create_shortcut_at(&lnk, &exe, "--play").unwrap();
+        let meta = fs::metadata(&lnk).unwrap();
+        assert!(meta.is_file() && meta.len() > 64);
+
+        let lnk_clone = lnk.clone();
+        let (resolved_path, resolved_args) = std::thread::spawn(move || {
+            use std::os::windows::ffi::OsStrExt;
+            use windows::{
+                Win32::{
+                    Storage::FileSystem::WIN32_FIND_DATAW,
+                    System::Com::{
+                        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
+                        CoInitializeEx, CoUninitialize, IPersistFile, STGM_READ,
+                    },
+                    UI::Shell::{IShellLinkW, ShellLink},
+                },
+                core::{Interface, PCWSTR},
+            };
+            let lnk_w: Vec<u16> = lnk_clone.as_os_str().encode_wide().chain(Some(0)).collect();
+            unsafe {
+                CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+                let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                let persist: IPersistFile = sl.cast().unwrap();
+                persist.Load(PCWSTR(lnk_w.as_ptr()), STGM_READ).unwrap();
+                let mut path_buf = [0u16; 1024];
+                let mut find_data = WIN32_FIND_DATAW::default();
+                let mut args_buf = [0u16; 256];
+                sl.GetPath(&mut path_buf, &mut find_data, 0).unwrap();
+                sl.GetArguments(&mut args_buf).unwrap();
+                CoUninitialize();
+                let to_str = |buf: &[u16]| {
+                    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                    String::from_utf16_lossy(&buf[..len])
+                };
+                (to_str(&path_buf), to_str(&args_buf))
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(resolved_args, "--play");
+        assert!(
+            !resolved_path.starts_with(r"\\?\")
+                && resolved_path.eq_ignore_ascii_case(&expected.display().to_string()),
+            "got {resolved_path:?}, expected {:?}",
+            expected.display()
+        );
+    }
 }
 
 fn main() {
@@ -617,7 +858,12 @@ fn main() {
             import_runtime,
             check_update,
             install_update,
+            list_releases,
+            install_release,
             open_logs,
+            create_problem_report,
+            open_reports_folder,
+            create_direct_shortcut,
             open_folder,
             open_license,
             cache_storage_stats,

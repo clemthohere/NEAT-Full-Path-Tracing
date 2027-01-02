@@ -309,6 +309,8 @@ pub struct Own {
     pub hash: [u8; 32],
     /// What this version is called, if it has a name.
     pub name: String,
+    /// Where the original's import table stands; the headers Windows was given point at another.
+    pub(crate) import_table: u32,
 }
 
 /// The program this process was started as, if [`make`] wrote it.
@@ -317,6 +319,28 @@ pub fn own() -> Option<Own> {
     let base = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null()) } as usize;
     // SAFETY: Windows has mapped it whole and checked its headers.
     unsafe { read(base) }
+}
+
+/// The original title's `SizeOfImage`, if `base` is a program [`make`] wrote. Allocates nothing, so it is safe in a `DllMain`.
+/// Ported from Tequila v1.1.0 (`tequila-pc/src/system/program.rs`, GPL-3.0-or-later).
+///
+/// # Safety
+/// `base` is an image Windows has mapped.
+pub(crate) unsafe fn original_size_of_image(base: usize) -> Option<u32> {
+    // SAFETY: the first page of an image holds its headers.
+    let head = unsafe { std::slice::from_raw_parts(base as *const u8, 0x1000) };
+    let (file, opt) = (layout::file_header_offset(head)?, layout::optional_header_offset(head)?);
+    let table = opt + usize::from(read_u16(head, file + 16)?);
+    let row = (0..usize::from(read_u16(head, file + 2)?))
+        .filter_map(|i| head.get(table + i * SECTION..table + (i + 1) * SECTION))
+        .find(|row| row[..8] == DATA[..])?;
+    let (size, rva) = (read_u32(row, 8)?, read_u32(row, 12)?);
+    if (size as usize) < size_of::<Kept>() {
+        return None;
+    }
+    // SAFETY: a mapped section at least as large as what is read.
+    let kept = unsafe { std::ptr::read_unaligned((base + rva as usize) as *const Kept) };
+    (kept.magic == MAGIC).then_some(kept.size_of_image)
 }
 
 /// # Safety
@@ -329,7 +353,6 @@ unsafe fn read(base: usize) -> Option<Own> {
     let word = |at| read_u32(head, at);
     let long = |at| Some(u64::from(word(at)?) | u64::from(word(at + 4)?) << 32);
     let table = opt + usize::from(half(file + 16)?);
-    let image = Mapped { base, size: word(opt + 56)? };
     let sections: Option<Vec<SectionInfo>> = (0..usize::from(half(file + 2)?))
         .map(|i| {
             let row = table + i * SECTION;
@@ -345,6 +368,15 @@ unsafe fn read(base: usize) -> Option<Own> {
         })
         .collect();
     let mut sections = sections?;
+    // Ememas07/tequila (GPL-3.0-or-later). A compatibility patch for classic mods may shrink
+    // `OptionalHeader.SizeOfImage` back to the original game's size, below `.pcdata`.
+    // Cover the actual section table so `read()` still locates `.pcdata` and imports.
+    let sections_end = sections
+        .iter()
+        .map(|s| s.rva.saturating_add(s.virtual_size.max(s.file_size)))
+        .max()
+        .unwrap_or(0);
+    let image = Mapped { base, size: word(opt + 56)?.max(sections_end) };
     let data = sections.iter().find(|s| s.name.as_bytes() == &DATA[..7])?;
     let kept: Kept = image.word(data.rva)?;
     if kept.magic != MAGIC || kept.sections as usize + 2 != sections.len() {
@@ -373,7 +405,7 @@ unsafe fn read(base: usize) -> Option<Own> {
         has_load_config: true,
         codeview: None,
     };
-    Some(Own { info, hash: kept.hash, name: image.text(kept.name)? })
+    Some(Own { info, hash: kept.hash, name: image.text(kept.name)?, import_table: kept.imports })
 }
 
 /// An image in memory, read by the places it names itself.

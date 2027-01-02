@@ -32,7 +32,8 @@ mod record;
 mod reverb;
 mod xma;
 
-pub use imports::imports;
+pub use imports::{enqueue_address, imports};
+pub use opus::observe_opus;
 
 /// What the library needs from the program around it.
 #[derive(Default)]

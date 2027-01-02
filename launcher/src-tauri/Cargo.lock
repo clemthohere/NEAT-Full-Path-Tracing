@@ -1814,9 +1814,10 @@ dependencies = [
 
 [[package]]
 name = "larp-launcher"
-version = "0.18.5"
+version = "0.18.6"
 dependencies = [
  "anyhow",
+ "regex",
  "reqwest 0.12.28",
  "ring",
  "same-file",
@@ -1827,6 +1828,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "url",
  "windows 0.61.3",
  "zip",
 ]

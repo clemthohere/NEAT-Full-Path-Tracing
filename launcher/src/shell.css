@@ -3376,3 +3376,99 @@ button.journal-row[aria-pressed="true"] { background: var(--surface); box-shadow
 :root[data-theme="chalk"] .is-got .trophy-when {
   color: var(--ok);
 }
+
+/* Q11 Launcher QoL: Ctrl+K key hint, ReBAR pre-Play banner, Version Rollback list */
+.search-key {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--fg-subtle);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  pointer-events: none;
+}
+
+.rebar-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, var(--border));
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-elevated));
+  font-size: 13px;
+}
+
+.rebar-banner-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg);
+}
+
+.rebar-banner-copy svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--warn);
+}
+
+.rebar-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.rollback-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.rollback-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.rollback-row.is-current {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.rollback-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rollback-tag {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.rollback-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 999px;
+  color: var(--accent-fg);
+  background: var(--accent);
+}
+

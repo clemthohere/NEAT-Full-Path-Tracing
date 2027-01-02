@@ -301,7 +301,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => None,
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex | Target::HudPlacement => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // `frame_warp` is intentionally settings-only (`env: None`).
         Target::FrameWarp => None,
         // Degrees, using the exact same parse + clamp policy as `larp_gpu::framewarp`.
@@ -456,7 +456,7 @@ fn ours(target: Target, value: Option<f64>) {
             use larp_gpu::overlay::advisor;
             advisor::set_mode(advisor::Mode::from_setting(value));
         }
-        Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => {}
+        Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale | Target::HudPlacement => {}
     }
 }
 
@@ -507,6 +507,7 @@ fn ours_status(def: &Setting) -> String {
         | Target::FramePacing
         | Target::ScreenEffect(_)
         | Target::DrawScale
+        | Target::HudPlacement
         | Target::PanelScale
         | Target::PanelKey
         | Target::Field { .. }
@@ -935,6 +936,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::ColorFilter
+            | Target::HudPlacement
             | Target::PanelScale
             | Target::PanelKey
             | Target::RainFix
@@ -990,6 +992,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::ColorFilter
+            | Target::HudPlacement
             | Target::PanelScale
             | Target::PanelKey
             | Target::RainFix

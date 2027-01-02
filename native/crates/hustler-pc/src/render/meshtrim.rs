@@ -16,6 +16,10 @@ use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
+/// (It changes finished programs as this does.)
+#[path = "untraced_rays_opt.rs"]
+pub(super) mod untraced_rays_opt;
+
 /// Pairs that hold fewer groups at a time than this take part. `LARP_MESH_TRIM`: those below [`ENOUGH`] unset or with `1`, none with `0`, every
 /// pair that gets more of them with `all`. NVIDIA only: [`groups`] was measured there.
 fn below() -> u32 {
@@ -32,6 +36,15 @@ fn asked(value: &str) -> u32 {
         "0" | "off" | "false" => 0,
         "all" => u32::MAX,
         _ => ENOUGH,
+    }
+}
+
+/// `LARP_MESH_PACK` defaults off (`0`); set `1`/`on`/`true` for pairs below [`ENOUGH`] or `all` for every pair.
+fn asked_pack(value: &str) -> u32 {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "on" | "true" => ENOUGH,
+        "all" => u32::MAX,
+        _ => 0,
     }
 }
 
@@ -67,10 +80,16 @@ pub fn room(mesh: &[u8], pixel: &[u8]) -> Option<u32> {
     Some(holds(&mut read.iter().map(|r| r.1)))
 }
 
-/// Whether a pair has so little room that its packed form is worth a look. `LARP_MESH_PACK` has the values of `LARP_MESH_TRIM` ([`below`]).
+/// Whether a pair has so little room that its packed form is worth a look. `LARP_MESH_PACK` defaults off (`0`); set `1` or `all` to enable.
 pub(super) fn packs(mesh: &[u8], pixel: &[u8]) -> bool {
     static BELOW: OnceLock<u32> = OnceLock::new();
-    let below = *BELOW.get_or_init(|| wanted("LARP_MESH_PACK"));
+    let below = *BELOW.get_or_init(|| {
+        if super::card::is_nvidias() {
+            asked_pack(&std::env::var("LARP_MESH_PACK").unwrap_or_default())
+        } else {
+            0
+        }
+    });
     below != 0 && !says_vertices() && room(mesh, pixel).is_some_and(|room| room < below)
 }
 
@@ -1685,6 +1704,10 @@ mod tests {
     #[test]
     fn the_switch_says_which_pairs_take_part() {
         assert_eq!(["", "0", "1", " on ", "all"].map(asked), [ENOUGH, 0, ENOUGH, ENOUGH, u32::MAX]);
+        assert_eq!(
+            ["", "0", "off", "false", "1", " on ", "TRUE", "all"].map(asked_pack),
+            [0, 0, 0, 0, ENOUGH, ENOUGH, ENOUGH, u32::MAX]
+        );
     }
 
     #[test]

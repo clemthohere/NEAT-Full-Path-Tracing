@@ -72,6 +72,11 @@ impl Memory {
         (room / HAND) as usize
     }
 
+    /// Windows can still give memory (4 GB and more), so a driver that refuses everything for want of it has a fault of its own.
+    pub(super) fn is_there(&self) -> bool {
+        self.promise >= 2 * PROMISE
+    }
+
     fn is_scarce(&self) -> bool {
         self.free < self.all / 8
     }
@@ -140,6 +145,8 @@ mod tests {
         assert!(hands(64, 40, 60) > 30);
         // Windows can hardly give more, whatever is free now.
         assert_eq!((hands(16, 8, 4), hands(16, 8, 5)), (0, 2));
+        let there = |promise| Memory { own: GB, all: 16 * GB, free: GB, promise: promise * GB }.is_there();
+        assert!(there(4) && !there(3));
     }
 
     #[test]

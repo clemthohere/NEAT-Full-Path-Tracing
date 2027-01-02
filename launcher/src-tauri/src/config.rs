@@ -47,6 +47,8 @@ pub struct Paths {
 #[serde(remote = "Self", default, rename_all = "camelCase")]
 pub struct LaunchOptions {
     pub resolution: String,
+    /// Target monitor for `LARP_DISPLAY`: `"default"` (primary) or a 1-based monitor index (`"1"`..`"32"`).
+    pub display: String,
     pub skip_intro: bool,
     pub close_on_launch: bool,
     pub stream_budget: Option<u64>,
@@ -201,6 +203,7 @@ impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             resolution: DEFAULT.into(),
+            display: DEFAULT.into(),
             skip_intro: true,
             close_on_launch: true,
             stream_budget: None,
@@ -507,6 +510,14 @@ impl Config {
         ensure!(
             options.game_language == "auto" || GAME_LANGUAGES.contains(&options.game_language.as_str()),
             "Choose a language of the game"
+        );
+        ensure!(
+            options.display == DEFAULT
+                || options
+                    .display
+                    .parse::<usize>()
+                    .is_ok_and(|n| (1..=32).contains(&n)),
+            "Choose the primary display or a display number from 1 to 32"
         );
         ensure!(
             matches!(options.prepare_mode.as_str(), "fast" | "balanced" | "full"),
@@ -879,9 +890,12 @@ mod tests {
         for (saved, shown) in [
             ("default", "default"),
             ("2560x1440", "2560x1440"),
-            ("3440x1440", "2560x1440"),
-            ("1600x900", "1280x720"),
-            ("800x600", "1280x720"),
+            ("3440x1440", "3440x1440"),
+            ("3840x1200", "3840x1200"),
+            ("1600x900", "1600x900"),
+            ("2880x1620", "2880x1620"),
+            ("2560x1441", "2560x1440"),
+            ("320x240", "1280x720"),
         ] {
             let mut launch = LaunchOptions { resolution: saved.into(), ..Default::default() };
             assert_eq!(launch.migrate(), saved != shown, "{saved}");
@@ -891,6 +905,43 @@ mod tests {
             let mut launch = LaunchOptions { mip_bias_mode: saved.into(), ..Default::default() };
             launch.migrate();
             assert_eq!(launch.mip_bias_mode, same);
+        }
+    }
+
+    #[test]
+    fn a_saved_32_10_resolution_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("launcher-config.json"), r#"{"launch":{"resolution":"3840x1200"}}"#).unwrap();
+        let loaded = Config::load(dir.path()).unwrap();
+        loaded.validate().unwrap();
+        assert_eq!(loaded.launch.resolution, "3840x1200");
+    }
+
+    #[test]
+    fn custom_resolutions_accept_even_bounds_and_reject_invalid() {
+        for valid in [DEFAULT, "640x360", "1600x900", "2560x1080", "2880x1620", "3840x1200", "3840x1600", "7680x4320"] {
+            let mut cfg = Config::default();
+            cfg.launch.resolution = valid.into();
+            cfg.validate().unwrap_or_else(|e| panic!("{valid} should be valid: {e}"));
+        }
+        for invalid in [
+            "",
+            "0x0",
+            "638x360",
+            "640x358",
+            "7682x4320",
+            "7680x4322",
+            "9999x9999",
+            "2560x1441",
+            "2561x1440",
+            "01920x1080",
+            "1920X1080",
+            "1920x1080x60",
+            "abc",
+        ] {
+            let mut cfg = Config::default();
+            cfg.launch.resolution = invalid.into();
+            assert!(cfg.validate().is_err(), "{invalid} should be rejected");
         }
     }
 

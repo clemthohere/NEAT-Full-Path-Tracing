@@ -319,6 +319,10 @@ impl Buffers {
         let began = Instant::now();
         // SAFETY: the caller's.
         let s = unsafe { self.seen(object) };
+        if !s.texture() {
+            // SAFETY: the caller's: the lock is open still, and to write.
+            unsafe { super::long_noise::hand_over(from, object, s.len, get(lock + 0x20)) };
+        }
         if let Some(said) = said.filter(|s| s.rows) {
             written::rows_are(s.address, said.bytes.min(s.len));
         }

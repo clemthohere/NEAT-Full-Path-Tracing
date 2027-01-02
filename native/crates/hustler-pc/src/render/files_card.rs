@@ -50,6 +50,8 @@ const CHUNKS_KEPT: usize = 2;
 const CHUNK_RESTS: Duration = Duration::from_secs(30);
 /// Bytes of rows the card gets in one go.
 const AT_ONCE: u64 = 64 << 20;
+/// Pending queue length above which `texture_distance` clamps back to `1.0` while in-world without dropping queued jobs (Tequila `b00bc90`).
+const OVERFLOW_PENDING: usize = 1_000;
 /// Where the card wants a level's rows to begin.
 const PLACEMENT: u64 = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT as u64;
 const PITCH: u32 = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
@@ -948,9 +950,24 @@ pub(super) struct Worker {
     tidied: Option<Instant>,
 }
 
+impl Card {
+    /// When in-world and pending uploads overflow [`OVERFLOW_PENDING`] or VRAM is short,
+    /// clamp `texture_distance` back to `1.0` without dropping queued jobs (Tequila `b00bc90`).
+    fn clamp_on_overflow(&self) {
+        if !super::frames::world_drawn() {
+            return;
+        }
+        let short = super::card::short() || self.short.load(Relaxed);
+        if short || lock(&self.jobs).len() > OVERFLOW_PENDING {
+            crate::engine::texture_distance::clamp_to_game();
+        }
+    }
+}
+
 impl Worker {
     /// Sends what is to be sent, and gives `done` every job the card is through with, in their order. Whether it tidied up.
     pub(super) fn turn(&mut self, card: &Card, done: &mut dyn FnMut(Done)) -> bool {
+        card.clamp_on_overflow();
         loop {
             let jobs = card.next();
             if jobs.is_empty() {

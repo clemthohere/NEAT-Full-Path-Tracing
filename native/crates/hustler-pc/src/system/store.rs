@@ -191,6 +191,12 @@ fn of_others(data: &std::fs::File, known: &HashMap<Key, Place>, is_now: IsNow) -
     files.values().filter(|(key, place, _)| other(key, place)).map(|(.., bytes)| bytes).sum()
 }
 
+/// Whoever found nothing good at `seen` takes only that away: in a full store the texture may have been written over there, and be somewhere else by
+/// now, where it is good. (From EngineHook's `Index::remove_if`, `crates/enginehook-cache/src/index.rs`, GPL-3.0-or-later, via Tequila v1.1.0 `ff28a2c1`.)
+fn remove_if(known: &mut HashMap<Key, Place>, key: &Key, seen: &Place) -> bool {
+    known.get(key) == Some(seen) && known.remove(key).is_some()
+}
+
 impl Store {
     /// Deletes the one in this folder.
     pub(super) fn remove(folder: &Path) {
@@ -276,6 +282,11 @@ impl Store {
     /// Puts what was kept for `key` into `out`, and says how many bytes it has.
     pub(super) fn get(&self, key: &Key, name: &str, out: &mut [u8], room: &mut Vec<u8>) -> Option<usize> {
         let place = *self.known.read().unwrap_or_else(|e| e.into_inner()).get(key)?;
+        self.at(place, key, name, out, room)
+    }
+
+    /// The same, of what lay at `place` when it was looked up. (It may have been written over since.)
+    fn at(&self, place: Place, key: &Key, name: &str, out: &mut [u8], room: &mut Vec<u8>) -> Option<usize> {
         let (all, bytes) = (place.all(), place.bytes as usize);
         if room.len() < all {
             room.resize(all, 0);
@@ -287,7 +298,7 @@ impl Store {
             && there[..all - bytes] == place.head(key, name)
             && crc32(0, &there[all - bytes..]) == place.sum;
         if !right {
-            self.known.write().unwrap_or_else(|e| e.into_inner()).remove(key);
+            remove_if(&mut self.known.write().unwrap_or_else(|e| e.into_inner()), key, &place);
             return None;
         }
         out[..bytes].copy_from_slice(&there[all - bytes..]);
@@ -375,3 +386,26 @@ impl Store {
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod remove_if_tests {
+    use super::*;
+
+    fn key(i: u32) -> Key {
+        let mut key = [3; KEY];
+        key[..4].copy_from_slice(&i.to_le_bytes());
+        Key(key)
+    }
+
+    #[test]
+    fn only_what_was_seen_is_taken_away() {
+        let (old, good) = (Place { at: 48, name: 6, bytes: 100, sum: 1 }, Place { at: 4800, name: 6, bytes: 100, sum: 1 });
+        let mut known = HashMap::from([(key(1), good), (key(2), old)]);
+        // One that is elsewhere by now, and one of other bytes in the same place.
+        assert!(!remove_if(&mut known, &key(1), &old) && !remove_if(&mut known, &key(1), &Place { sum: 2, ..good }));
+        assert_eq!(known.get(&key(1)), Some(&good));
+        assert!(remove_if(&mut known, &key(2), &old));
+        assert!(!remove_if(&mut known, &key(2), &old), "it is gone already");
+        assert_eq!(known.len(), 1);
+    }
+}
