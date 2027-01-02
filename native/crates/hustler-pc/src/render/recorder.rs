@@ -38,6 +38,7 @@ use super::layouts::{self, Bound, Range, Tracker, Writes};
 use super::parts::{self, Parts};
 use super::paths;
 use super::hdr;
+use super::list_bias;
 use super::listing;
 use super::overlap::{self, By, Touch};
 use super::pipelines::{Made, Rectangles};
@@ -702,6 +703,9 @@ pub(crate) struct Recorder {
     fixed: Fixed,
     vertices: Vec<D3D12_VERTEX_BUFFER_VIEW>,
     state: usize,
+    /// The depth bias of the next draw, where its pipeline leaves that to the list, and what the list was told.
+    bias: Option<list_bias::Bias>,
+    told: list_bias::Told,
     targets: Targets,
     /// The targets bound in the list are the context's (views and depth's sampled byte).
     targets_of: Option<([usize; 9], u32)>,
@@ -844,6 +848,8 @@ impl Recorder {
             fixed: Fixed::default(),
             vertices: Vec::new(),
             state: 0,
+            bias: None,
+            told: Default::default(),
             targets_of: None,
             bound: Vec::new(),
             object: 0,
@@ -988,6 +994,7 @@ impl Recorder {
         self.fixed = Fixed::default();
         self.vertices.clear();
         self.state = 0;
+        self.told.forget();
         self.program = None;
         self.targets_of = None;
         self.runs.clear();
@@ -1788,6 +1795,7 @@ impl Recorder {
         // (Who wrote them is waited for as for what the dispatch itself reads.)
         self.tracker.emit_for(list, true);
         self.state = 0;
+        self.told.forget();
         self.sets[1] = Set::default();
         // SAFETY: the caller's.
         Some(unsafe { parts.write(list, asked) })
@@ -2114,6 +2122,7 @@ impl Recorder {
                 r.counts.masked.fetch_add(1, Relaxed);
                 return None;
             }
+            self.bias = p.bias;
             let made = r.programs.ready(p, quad.is_some(), || self.goes_on())?;
             Some((made, quad.map_or(0xf, |quad| engine::turned(quad, (r.engine.shift)()))))
         }
@@ -2324,12 +2333,31 @@ impl Recorder {
             let of = std::ptr::from_ref(made) as usize;
             if self.state != of {
                 self.state = 0;
+                self.told.forget();
                 if !self.shared().programs.set(made, list) {
                     return false;
                 }
                 self.state = of;
             }
+            if made.listed && !self.tell_bias(list) {
+                return false;
+            }
             self.inputs(list, pipe, &roots, signature, &made.plan, quad);
+        }
+        true
+    }
+
+    /// Sets the depth bias of the engine's pipeline behind one of ours that has none of its own ([`list_bias`]). `false`: that cannot be, and a shadow
+    /// without it would lie on what casts it.
+    #[inline]
+    fn tell_bias(&mut self, list: &List) -> bool {
+        let Some(bias) = self.bias else { return false };
+        if self.told.has(bias) {
+            return true;
+        }
+        if !self.told.tell(list, bias) {
+            self.r.why("a list without a call for the depth bias");
+            return false;
         }
         true
     }

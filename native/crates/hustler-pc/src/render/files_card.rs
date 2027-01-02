@@ -22,6 +22,7 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleO
 use windows::core::Interface;
 
 use super::decode::{self, family, members, pc_format, typeless};
+use super::eh_repairs;
 use super::files_tiles::{self as tiles, Key, Read, Rows};
 use super::slow::{self, On};
 use super::space::buffer_desc;
@@ -381,6 +382,15 @@ pub(super) struct Job {
     pub(super) since: Instant,
 }
 
+impl Job {
+    fn copies(&self) -> eh_repairs::Copies {
+        let at = |t: &Arc<Tex>| Arc::as_ptr(t) as usize;
+        let from = self.kept.as_ref().filter(|(_, parts)| !parts.is_empty()).map(|(old, _)| at(old));
+        let fills = from.is_some() || !self.uploads.is_empty();
+        eh_repairs::Copies { handle: self.handle, from, into: at(&self.into), fills }
+    }
+}
+
 struct Event(HANDLE);
 // SAFETY: an event's handle, which any thread may use.
 unsafe impl Send for Event {}
@@ -425,6 +435,8 @@ pub(super) struct Card {
     sent: Mutex<u64>,
     /// Textures in blocks may begin with a level that ends within one.
     broken_blocks: bool,
+    /// Rollback `LARP_PC_EH_REPAIRS=0`: split lists across copy dependencies instead of emitting copy-queue barriers.
+    apart: bool,
     heaps: Mutex<[Vec<Option<Heap>>; 2]>,
     graves: Mutex<Vec<(ID3D12Resource, Place)>>,
     /// Textures that are to lie elsewhere.
@@ -466,6 +478,7 @@ impl Card {
                 fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err("the files' fence"))?,
                 sent: Mutex::new(0),
                 broken_blocks: asked.is_ok() && o.UnalignedBlockTexturesSupported.as_bool(),
+                apart: eh_repairs::on(),
                 heaps: Mutex::default(),
                 graves: Mutex::default(),
                 moves: Mutex::default(),
@@ -910,18 +923,20 @@ fn fill(card: &Card, list: &ID3D12GraphicsCommandList7, jobs: &[Job], held: &mut
         // SAFETY: the list names textures and buffers the jobs and `held` hold, which are kept until it has run.
         unsafe {
             if let Some((Some(old), parts)) = kept {
-                // (The older one may have been filled a moment ago, in this list.)
-                let b = [D3D12_GLOBAL_BARRIER {
-                    SyncBefore: D3D12_BARRIER_SYNC_COPY,
-                    SyncAfter: D3D12_BARRIER_SYNC_COPY,
-                    AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
-                    AccessAfter: D3D12_BARRIER_ACCESS_COPY_SOURCE,
-                }];
-                list.Barrier(&[D3D12_BARRIER_GROUP {
-                    Type: D3D12_BARRIER_TYPE_GLOBAL,
-                    NumBarriers: 1,
-                    Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: b.as_ptr() },
-                }]);
+                // (The older one may have been filled a moment ago: in this list only without `apart`.)
+                if !card.apart {
+                    let b = [D3D12_GLOBAL_BARRIER {
+                        SyncBefore: D3D12_BARRIER_SYNC_COPY,
+                        SyncAfter: D3D12_BARRIER_SYNC_COPY,
+                        AccessBefore: D3D12_BARRIER_ACCESS_COPY_DEST,
+                        AccessAfter: D3D12_BARRIER_ACCESS_COPY_SOURCE,
+                    }];
+                    list.Barrier(&[D3D12_BARRIER_GROUP {
+                        Type: D3D12_BARRIER_TYPE_GLOBAL,
+                        NumBarriers: 1,
+                        Anonymous: D3D12_BARRIER_GROUP_0 { pGlobalBarriers: b.as_ptr() },
+                    }]);
+                }
                 for &(from, to) in parts {
                     list.CopyTextureRegion(&of_part(&into.resource, to), 0, 0, 0, &of_part(&old.resource, from), None);
                 }
@@ -956,19 +971,29 @@ impl Worker {
             if jobs.is_empty() {
                 break;
             }
-            // (What cannot be sent is over as well: its handle must not wait for it.)
-            let mut held = Vec::new();
-            match self.record(card, |list| fill(card, list, &jobs, &mut held)) {
-                Ok((value, recorded)) => self.flights.push_back(Flight { value, jobs, moves: Vec::new(), recorded, _held: held }),
-                Err(why) => {
-                    card.failed(&why);
-                    self.land(card, u64::MAX, done);
-                    for j in jobs {
-                        // (Nothing was copied. One that only is to be shown was filled by another list.)
-                        if j.kept.is_some() || !j.uploads.is_empty() {
-                            j.into.fails();
+            let jobs = if card.apart { eh_repairs::gathered(jobs, Job::copies) } else { jobs };
+            let mut remaining = jobs.into_iter();
+            while remaining.len() > 0 {
+                let take = if card.apart {
+                    eh_repairs::cut(remaining.as_slice().iter().map(Job::copies)).unwrap_or(remaining.len())
+                } else {
+                    remaining.len()
+                };
+                let batch: Vec<Job> = remaining.by_ref().take(take).collect();
+                // (What cannot be sent is over as well: its handle must not wait for it.)
+                let mut held = Vec::new();
+                match self.record(card, |list| fill(card, list, &batch, &mut held)) {
+                    Ok((value, recorded)) => self.flights.push_back(Flight { value, jobs: batch, moves: Vec::new(), recorded, _held: held }),
+                    Err(why) => {
+                        card.failed(&why);
+                        self.land(card, u64::MAX, done);
+                        for j in batch {
+                            // (Nothing was copied. One that only is to be shown was filled by another list.)
+                            if j.kept.is_some() || !j.uploads.is_empty() {
+                                j.into.fails();
+                            }
+                            done(Done::Filled(j));
                         }
-                        done(Done::Filled(j));
                     }
                 }
             }

@@ -5,6 +5,7 @@
 //! is another pipeline.
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,8 @@ use super::ahead::{Beside, Drawn, Wanted};
 use super::created;
 use super::desc::Pipeline;
 use super::fast::Map;
-use super::pipelines::{Made, Pipelines};
+use super::list_bias;
+use super::pipelines::{Made, Missing, Pipelines};
 use super::raw_shadows::Raw;
 use super::slow::{self, On};
 use super::tape::List;
@@ -137,6 +139,8 @@ pub(crate) struct Program {
     quad: OnceLock<Arc<Made>>,
     pub(crate) samples: u32,
     pub(crate) sample_mask: u32,
+    /// Its depth bias, where the list is to set that ([`list_bias`]).
+    pub(super) bias: Option<list_bias::Bias>,
 }
 
 /// The words the engine described an object with.
@@ -157,6 +161,8 @@ pub(crate) struct Programs {
     goes_on: bool,
     /// The list of what is drawn with, for the next start.
     drawn: Option<Drawn>,
+    /// Who hears what nobody ever drew with ([`Self::follow`]).
+    news: OnceLock<Sender<Pipeline>>,
     beside: OnceLock<Beside>,
     pub(crate) counts: Counts,
     failed: Mutex<Vec<String>>,
@@ -180,6 +186,8 @@ pub(crate) struct Counts {
     behind_us: AtomicU64,
     /// Asked for because they were drawn with beside one that a draw missed.
     beside: AtomicU64,
+    /// Pipelines nobody drew with that were taken from disk because of what stands beside them ([`super::kin`]).
+    guesses: AtomicU64,
 }
 
 impl Program {
@@ -221,6 +229,7 @@ impl Programs {
             wait_budget: WaitBudget::new(None),
             goes_on: goes_on(),
             drawn: None,
+            news: OnceLock::new(),
             beside: OnceLock::new(),
             counts: Counts::default(),
             failed: Mutex::default(),
@@ -272,9 +281,41 @@ impl Programs {
     }
 
     fn note(&self, of: &Pipeline, quad: bool, words: &[u8]) {
-        if let Some(d) = &self.drawn {
-            d.note(of, quad, words);
+        if let Some(d) = &self.drawn
+            && d.note(of, quad, words)
+            && !quad
+            && super::frames::world_drawn()
+            && let Some(news) = self.news.get()
+        {
+            let _ = news.send(of.clone());
         }
+    }
+
+    /// Has made what is likely now, whenever play draws with something nobody drew with before ([`super::kin`]). For a thread of its own; `kin` takes its
+    /// time.
+    pub(super) fn follow(&self, kin: impl FnOnce() -> super::kin::Listed) {
+        let (tell, hears) = channel();
+        let mut kin = kin();
+        if self.news.set(tell).is_err() {
+            return;
+        }
+        for of in hears {
+            for likely in kin.met(&of) {
+                if self.counts.guesses.load(Relaxed) < super::kin::MOST && self.guess(&likely) {
+                    self.counts.guesses.fetch_add(1, Relaxed);
+                }
+            }
+        }
+    }
+
+    /// Takes a pipeline from disk that is only likely to be drawn with. (Compiling one takes a hundred times as long: that waits until somebody draws with
+    /// it.) Whether it did: not without memory to spare.
+    fn guess(&self, of: &Pipeline) -> bool {
+        let kept = !super::card::short() && !super::card::governor::tight() && self.pipelines.missing(of, false).is_ok_and(|(m, _)| matches!(m, Missing::Nothing));
+        if kept {
+            drop(self.pipelines.prepare(of, false));
+        }
+        kept
     }
 
     /// What an API object of the engine's draws with. `None`: nobody knows it.
@@ -291,7 +332,8 @@ impl Programs {
                 self.note(&of, false, &words);
                 let (samples, sample_mask) = of.graphics.as_ref().map_or((1, 1), |g| (g.samples.Count.max(1), g.sample_mask));
                 self.counts.objects.fetch_add(1, Relaxed);
-                Some(Arc::new(Program { of, words: words.clone(), whole, quad: OnceLock::new(), samples, sample_mask }))
+                let bias = of.graphics.as_ref().and_then(list_bias::of);
+                Some(Arc::new(Program { of, words: words.clone(), whole, quad: OnceLock::new(), samples, sample_mask, bias }))
             }
             Err(why) => {
                 self.counts.unknown.fetch_add(1, Relaxed);
@@ -444,7 +486,7 @@ impl Programs {
              may stay), {} waiting, {} failed; \
              {} by helpers while the picture stood still (up to {} at a time, and {} times without memory for another, with {} MiB free the last time); \
              {} draws left out until theirs is there ({} deferred by wait budget), {} for good, {} whole meanwhile; waited {} ms, lists went on {} times and their players waited {} ms, \
-             and {} were made with one that was missed; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}; {}",
+             and {} were made with one that was missed; {} guessed from what is beside them; {} root signatures; {}; {} drawn with so far, in all runs; {}; {}; {}",
             n(&c.objects),
             n(&c.unknown),
             s.made,
@@ -468,6 +510,7 @@ impl Programs {
             n(&c.behind),
             n(&c.behind_us) / 1000,
             n(&c.beside),
+            n(&c.guesses),
             s.signatures,
             self.pipelines.kept(),
             self.drawn.as_ref().map_or(0, Drawn::len),
@@ -558,7 +601,7 @@ mod tests {
         let words: Arc<[u8]> = vec![0u8; 4].into();
         let whole = pipelines.get(&of, false);
         assert_eq!(whole.failed(), None);
-        let program = Program { of, words, whole: whole.clone(), quad: OnceLock::new(), samples: 1, sample_mask: 1 };
+        let program = Program { of, words, whole: whole.clone(), quad: OnceLock::new(), samples: 1, sample_mask: 1, bias: None };
         let programs = Programs::new(pipelines, Box::new(|_| None), Duration::from_secs(10)).with_wait_budget(Some(Duration::from_millis(5)));
         let began = Instant::now();
         // In-world graphics draw defers cleanly after ~5 ms instead of blocking for 10 s.
