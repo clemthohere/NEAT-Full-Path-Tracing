@@ -269,8 +269,8 @@ fn view() -> Option<View> {
 /// Behind the engine's order of the frame's lamps: which get a shadow from us.
 extern "system" fn plan(list: usize, end: usize, count: i64, by: usize) {
     let base = BASE.load(Relaxed);
-    // SAFETY: the function whose place this took, with what it was given.
-    unsafe { std::mem::transmute::<usize, extern "system" fn(usize, usize, i64, usize)>(base + ORDERED)(list, end, count, by) };
+    // SAFETY: the function whose place this took (or `lamp_sort`'s SIMD equivalent), with what it was given.
+    unsafe { super::lamp_sort::sort_or_engine(base, list, end, count, by) };
     let mut bits = [0; MOST / 32];
     NAMING.store(false, Relaxed);
     // SAFETY: the list has an entry of 32 bytes for each lamp: which it is, the number of its shadow map (-1: none). The functions are the engine's
@@ -390,10 +390,10 @@ unsafe fn named(lamp: usize, is: Is, was: [u32; 4], record: &[u32; 44]) {
 }
 
 /// # Safety
-/// As [`super::install`].
-pub(super) unsafe fn install(base: usize) {
+/// As [`super::install`]. Returns whether the hook at `ORDER` (`+0x16C_85A7`) was installed.
+pub(super) unsafe fn install(base: usize) -> bool {
     if !super::on_unless_off("LARP_LAMP_SHADOWS") {
-        return;
+        return false;
     }
     let housing = std::env::var("LARP_LAMP_HOUSING").ok().and_then(|v| Housing::of(&v)).unwrap_or(Housing::Own);
     HOUSINGS.store(housing as u8, Relaxed);
@@ -409,8 +409,14 @@ pub(super) unsafe fn install(base: usize) {
             })
     };
     match done {
-        Ok(()) => tracing::info!("the engine: every lamp throws shadows, of walls too (LARP_LAMP_SHADOWS)"),
-        Err(why) => tracing::warn!("the engine: lamps go on shining through walls: {why}"),
+        Ok(()) => {
+            tracing::info!("the engine: every lamp throws shadows, of walls too (LARP_LAMP_SHADOWS)");
+            true
+        }
+        Err(why) => {
+            tracing::warn!("the engine: lamps go on shining through walls: {why}");
+            false
+        }
     }
 }
 

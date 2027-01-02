@@ -14,6 +14,8 @@
 //! What another thread changes meanwhile is read again at the record's own turn, as the engine reads it there (`entry::Held`, `tail::rows_now`), and
 //! what the engine answers by the thread's kind is only asked on the job's thread (`title::Elsewhere`).
 //!
+//! One thing is not the engine's: of several gates or doors in one entity each is posed or not for itself (`parts::poses`; `LARP_RT_POSES=0`: not).
+//!
 //! It goes in at the walk's entry, so `pt_plants`, which has the one call of it, calls this. All code of the engine that is written again here is
 //! compared first ([`REPLACED`]): where another change is in it, the engine's walk stays, as that change would be lost. One such change is known and
 //! followed: the least factor of a tree's distance ([`LEAST_LOAD`]).
@@ -24,10 +26,15 @@
 //!
 //! `LARP_RT_GATHER=0`: the engine's own walk. `alone`: this one without the second thread, to measure.
 //!
+//! `LARP_RT_GATHER_SIMD=0`: the engine's own walk as well. `scalar`, `avx2`: this walk, with the strands' arithmetic one at a time or at most eight
+//! at a time. Without it, or with any other value, the widest form the processor has: AVX-512, which nothing needs, then AVX2. The rest of the walk
+//! is compiled for AVX2, and a processor without it keeps the engine's walk. All forms make the same bits.
+//!
 //! From EngineHook (`crates/enginehook-rt-gather` and `crates/enginehook-adapter/src/rt_gather`, dfd0ad8, GPL-3.0-or-later), which found the walk's
 //! rules and wrote it. Tequila's: where it goes in and what it compares there, the choice of instructions at run time, that it goes on without a
 //! helper that cannot be had, the comparison with the engine's code ([`program`]), and two differences that showed: "near" is asked for an entity of
 //! kind 9 that stands nowhere too, and the geometry of a merged body for one without a picture by that body as well.
+//! Updated from Tequila v2.0.0 (`597056c0` by PETETHEGREEK516, `4330a1b3` by thefrizzynero, GPL-3.0-or-later).
 #![allow(clippy::too_many_arguments, reason = "the engine's functions have them")]
 #![allow(clippy::neg_cmp_op_on_partial_ord, reason = "the engine's branches, for numbers that are none too")]
 
@@ -74,6 +81,11 @@ use title::Title;
 use world::World;
 
 const SWITCH: &str = "LARP_RT_GATHER";
+const SIMD_SWITCH: &str = "LARP_RT_GATHER_SIMD";
+/// `0`: whether strands are posed is asked of their entity's one bit, as the engine does (`parts::poses`).
+const POSES: &str = "LARP_RT_POSES";
+/// Set as the walk goes in; off where it is compared with the engine's.
+static OWN_POSES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The walk, `(scene)`, and its first instructions: `push r15; push r14; push r13`.
 const WALK: usize = 0x326_1FD0;
@@ -294,6 +306,7 @@ impl Places {
             cell_back: m.f32(at(self.cell_back)),
             height_step: m.f32(at(self.height_step)),
             piece_switch: m.u8(at(self.piece_switch)),
+            own_poses: OWN_POSES.load(Ordering::Relaxed),
             heights: at(self.heights),
             heights_count: at(self.heights_count),
             body_axis: m.v4(at(self.body_axis)),
@@ -391,6 +404,16 @@ fn choice(raw: Option<&str>) -> Choice {
     }
 }
 
+/// What `LARP_RT_GATHER_SIMD` allows: the most strands a step, `None` for the engine's own walk.
+fn lanes_allowed(raw: Option<&str>) -> Option<usize> {
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("0" | "off" | "false" | "no") => None,
+        Some("scalar") => Some(1),
+        Some("avx2") => Some(8),
+        _ => Some(lanes::N),
+    }
+}
+
 /// Whether the bytes of one of the engine's functions are those of the build this is written for.
 fn known(base: usize, (at, len, hash): (usize, usize, &str)) -> bool {
     let mut code = vec![0; len];
@@ -438,17 +461,25 @@ fn batch_tan(base: usize) -> Option<usize> {
 pub(super) fn install(base: usize) {
     let choice = choice(std::env::var(SWITCH).ok().as_deref());
     let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let Some(allowed) = lanes_allowed(std::env::var(SIMD_SWITCH).ok().as_deref()) else {
+        tracing::info!("ray tracing: the engine gathers the scene's instances itself ({SIMD_SWITCH}=0)");
+        return;
+    };
     if choice == Choice::Engine || choice == Choice::Helped && !helpers::wanted(processors) {
         tracing::info!("ray tracing: the engine gathers the scene's instances itself ({SWITCH}, {processors} processors)");
         return;
     }
     helpers::take(choice == Choice::Helped);
+    lanes::limit(allowed);
+    let own = !matches!(std::env::var(POSES).as_deref().map(str::trim), Ok("0" | "off" | "false" | "no"));
+    OWN_POSES.store(own, Ordering::Relaxed);
     // SAFETY: the program of this build at `base`, of which nothing runs yet.
     match unsafe { put(base) } {
         Ok(()) => tracing::info!(
-            "ray tracing: the scene's instances are gathered here, {} ({}; {SWITCH}=0: by the engine)",
+            "ray tracing: the scene's instances are gathered here, {} ({}; {SWITCH}=0 or {SIMD_SWITCH}=0: by the engine), gates and doors posed {}",
             if choice == Choice::Helped { "with a second thread" } else { "on one thread" },
-            lanes::form().0
+            lanes::form().0,
+            if own { "each for itself" } else { "as their entity says" }
         ),
         Err(why) => tracing::warn!("ray tracing: the engine gathers the scene's instances itself: {why}"),
     }
@@ -628,6 +659,22 @@ mod tests {
             (Some("no"), Choice::Engine),
         ] {
             assert_eq!(choice(raw), wanted, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn the_widest_form_is_allowed_unless_told() {
+        for (raw, wanted) in [
+            (None, Some(lanes::N)),
+            (Some(""), Some(lanes::N)),
+            (Some("1"), Some(lanes::N)),
+            (Some("avx512"), Some(lanes::N)),
+            (Some(" AVX2 "), Some(8)),
+            (Some("scalar"), Some(1)),
+            (Some("0"), None),
+            (Some("Off"), None),
+        ] {
+            assert_eq!(lanes_allowed(raw), wanted, "{raw:?}");
         }
     }
 
