@@ -35,7 +35,9 @@ pub(crate) mod clock;
 pub(crate) mod compiled;
 mod copies;
 mod crash;
+mod desc_eh;
 mod driver;
+mod driver_cache_eh;
 mod driver_profile;
 pub(crate) mod drops;
 pub(crate) mod created;
@@ -157,11 +159,26 @@ pub(crate) use waits::{go_old, old_by};
 pub use driver_profile::{Room, room_for};
 pub use outgrown::before_card;
 pub use prepare::{compile_everything, compile_in_another, only_compiles};
-pub use start::{Places, install};
+pub use start::Places;
+
+/// Replaces the engine's graphics functions ([`start::install`]), and then how it fills the tables its passes share ([`desc_eh`]).
+///
+/// # Safety
+/// As [`start::install`].
+pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
+    // SAFETY: by contract.
+    unsafe {
+        start::install(base, places)?;
+        desc_eh::install(base);
+    }
+    Ok(())
+}
 
 /// Makes the device this renderer draws with. An error says what the PC's cards lack. Call once, before anything else asks for a device.
 pub fn card() -> Result<(), String> {
-    card::make().map_err(|e| format!("PC renderer: {e}"))
+    let made = card::make().map_err(|e| format!("PC renderer: {e}"));
+    driver_cache_eh::settled();
+    made
 }
 
 /// Wants a list of everything this renderer draws and draws into, at the end of the next frame, and the pictures of the latter if `pictures`: files whose
