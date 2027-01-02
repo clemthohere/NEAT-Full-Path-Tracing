@@ -7,6 +7,8 @@ Goal: a picture that holds up beside a photo. Graphics come first and speed seco
 **What is known and what is not.** "Today" was read in the code or measured before. "Budget" is the most a step may cost, a limit and not a measurement. Where something
 still has to be found out on a card, the step says so.
 
+**Revision 2, 2 January 2027.** The nine points, their order and their budgets are unchanged; this revision adds rules 7 to 10, the open questions and `material_rules.py` in point 0, a card and driver table, what blocks what, and a results template. It comes from a review of the plan, not from new measurements.
+
 ## Order of work
 
 The numbers are those of the list this plan was asked for; 9 was added later the same day. The order differs, because skin and hair need the sun's light to be ours first.
@@ -29,6 +31,8 @@ cloud work, so it also fills the time while 1 and 2 wait for a run on the card. 
 RTX 5080 Laptop). Not all budgets fall due at once: a close face in fog beside water is rare. If all of `normal` grows by more than 3 ms in the usual drive, the dearer half
 of a step goes to `high` and `ultra`.
 
+**What blocks what.** Point 0 blocks every other point. Point 3 blocks 1, 2, 6 and 9. Point 8 step 4 blocks 9 and comes before the thresholds of 8 steps 2 and 3 are made sharp. Point 9 blocks 1 step 6 and the noise work of 6 step 2. Point 2 blocks 4 step 6. Inside point 0, step 7 blocks 1 step 3, 2 steps 1 and 2 and 4 step 3 until its notes exist, and step 8 blocks 7. A blocked step waits; it is not started and found blocked mid-work.
+
 ## Rules for every point
 
 1. **Measure first.** The reference (`truth.hlsl`) or the lab gets the new effect before the normal way does, so there is a number to reach.
@@ -37,6 +41,23 @@ of a step goes to `high` and `ultra`.
 4. **One release for each point**, as soon as its "Done when" holds. Nothing waits for the next point.
 5. **Mind the software card.** Its compiler fails on large programs, so new work gets programs of its own, or shares a ray (`lookOn`), and does not go into `shade` or `truth` as one more block.
 6. **Licences.** NVIDIA's kits for characters, light reuse (RTXDI), light caches and denoising are under NVIDIA's own licence: no code from them. Methods are written anew from papers. The headers of NVAPI are MIT and may be used.
+7. **Budgets are checked.** Each point gets a lab benchmark under one fixed protocol: one scene, one card, one DLSS setting, 300 frames after 30 warm-up frames, and the 99th percentile is the number held against the budget. A point over its budget at `normal` moves its dearer half to `high` and `ultra` before its release, not after.
+8. **Evidence has one shape.** A "Done when" number is per colour channel, over the whole picture unless the point says otherwise, over the same 300 frames, against `truth.hlsl` or the lab reference. `compare` writes `compare.json` beside its log line, so two releases can be diffed. After each card run the results template at the end of this file is filled in beside the point's "Done when".
+9. **Docs and sources are part of done.** A point's release updates CHANGELOG.md, RELEASE_NOTES.md and the results here, and the comment above each new function names the paper it implements from (rule 6). The attribution terms of AGENTS.md and NOTICE.md hold for every new file.
+10. **Memory has one cap.** The memory column sums to 656 MiB at `normal` (16 skin, 256 hair, 128 reused paths, 200 reflected world, 30 fog, 24 glass, 2 light changes). The new structures together stay under 768 MiB at `normal`; run A confirms that cap on the test card and sets the caps for `high` and `ultra`. When the cap is near, `governor.rs` evicts in this order: grass places, decals, far small things, hair heads beyond the nearest two, then the larger reused-path record.
+
+## Cards and drivers
+
+What each point needs, and what happens when the need is missing. Each point logs once which way it went (`hair: lss` or `hair: strips`), so a capture says what it shows.
+
+| Point | Needs | Where | When the need is missing |
+| --- | --- | --- | --- |
+| 2 Hair | NVAPI linear swept spheres (`NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX`, `NvRtCommittedIsLss`, `NvRtCommittedLssHitParameter`) | RTX 50 | RTX 20 to 40: crossed strips. Without NVAPI or memory: the shell stays, as today |
+| 4 Grass | hardware opacity micromaps | RTX 40 and 50 | farther ground keeps the grass's mean colour and roughness; places stay capped at 60,000 and are evicted first |
+| 9 Reused paths | no NVAPI, programs of its own (rule 5) | all RTX | `path_kept` off: the 20 bytes work alone, as today |
+| 1, 3, 5, 6, 7, 8 | no NVAPI, programs of their own or a shared ray (`lookOn`) | all RTX | rule 5 decides the shape of the programs, not the card run |
+| Mega Geometry (on the side) | NVIDIA's NVAPI sample asks for driver 621.01; Direct3D's own way is a preview that needs developer mode | not in this plan | stays out until grass (4) or hair (2) building costs more than its budget |
+| Neural Radiance Cache (on the side) | NVIDIA's library is experimental, brings CUDA, and its licence does not fit | not in this plan | stays out until 8 and 9 are done and the light cache is still the largest error |
 
 ## 0 Ground work
 
@@ -44,14 +65,20 @@ of a step goes to `high` and `ultra`.
    `startOf`, `onThisLamp` and `lampGives`.
 2. **A program that compares the rays' world with the picture** (`compare`, new, `shaders/paths/compare.hlsl`). One ray goes through the middle of each pixel. For each material number it
    adds up: pixels, how many have nothing in the rays' world within 3 cm of the picture's depth, and how far colour, normal, metal and roughness are off.
-   The log line `path tracing: compared` names the 16 worst. It runs only when a scene asks (`set path_compare on`). Points 4 and 7 work down its list.
+   The log line `path tracing: compared` names the 16 worst, and the same list goes to `compare.json` so two runs can be diffed (rule 8). It runs only when a scene asks (`set path_compare on`). Points 4 and 7 work down its list.
 3. **Lab scenes** beside the kitchen: `face` (the made-up head), `strands` (the same with 28,800 hairs), `pool`, `bottle`, `fogroom`, and `switch`, a lamp that goes off at a given frame.
 4. **A fixed set of pictures** on the card, `docs/scenes/photo-set.txt`: noon street, late sun, overcast, face in the sun, face by a lamp, black and fair hair against light, room by day, bath, wet
    street at night, fog at dawn, pool, drive at 72 km/h. Same places, same hours, each with the reference's numbers. This is the baseline table that every point is held against.
 5. **The same dice twice.** A way's chance comes from its pixel and the frame's number (`seedFor`, `rnd`). Both get the frame as a parameter, so that 4 bytes (pixel and frame) are enough to send a way again. Points 8 and 9 need it.
 6. **Room for switches.** All 32 bits of the word that `PARTS` lives in (`tune`) are taken. The settings grow from 8 words to 9 (`WORDS`, and the root constants of each program).
+7. **Open questions, answered in writing.** Three things this plan does not know are researched before the points that need them, each ending in a short note in `native/docs/`:
+   - which program blurs skin, and how its constants make it do nothing (blocks 1 step 3);
+   - the strand and point records of hair, confirmed on the card (blocks 2 steps 1 and 2);
+   - the passes that draw grass and where their places come from (blocks 4 step 3).
+   All three belong to run A. A blocked step waits for its note, and the note says what was found and what in this plan it changes.
+8. **`material_rules.py` recovered.** Write `native/tools/material_rules.py`, the script that makes rules from a resolve program (colour, tint, metal, roughness, glow, cut-out). It is ground work now because `compare` and point 7 read material rules. Done when it regenerates the rules already in `rules.hlsli` and passes the table test of point 7.
 
-**Done when** the twelve baseline pictures and their numbers exist, `compare` has named the worst materials, and a way sent again with its own dice meets the same triangles.
+**Done when** the twelve baseline pictures and their numbers exist, `compare` has named the worst materials and written `compare.json`, a way sent again with its own dice meets the same triangles, the three open questions have their notes, `material_rules.py` regenerates the known rules, and the memory cap of rule 10 is confirmed on the card.
 
 ## 3 Direct sun
 
@@ -97,7 +124,7 @@ The known causes: half is light ways that find the lit skin beside them too seld
    - find the skin there: first in the picture's depth, within 5 cm, else by a short ray through the body (`OF_PEOPLE`);
    - take the light that falls there: sun, lamps and bounced light are all ours after point 3. What the picture shows costs no ray;
    - weigh by profile over chance and give it on. The engine's blur is switched off for these pixels, or light would spread twice. Which program that blur is has to be found first
-     (`LARP_PC_RENDER_LOOK` on a face), and how it is told to do nothing: by its constants, as `mirror_leaves.rs` does.
+     (`LARP_PC_RENDER_LOOK` on a face, the note of point 0 step 7; this step waits for it), and how it is told to do nothing: by its constants, as `mirror_leaves.rs` does.
 4. **Single scattering** for ears, nostrils, lips and fingers against the light: one step inside by the medium's free path, one ray out. The main pass of NVIDIA's own version (2025) takes 2.4 ms on
    an RTX 5090 at 1080p, so ours is for faces nearer than 4 m, every other pixel a frame.
 5. **Highlights**: two lobes instead of one, a sharp oily one and a wide one, with the roughness widened by the pores that are smaller than a pixel. Eyes and wet lips keep their own film.
@@ -122,7 +149,7 @@ engine's, with bands. Against the lab's 28,800 strands the outline has 0.45 to 0
 
 **Steps**
 
-1. On the card, one capture with `LARP_PC_RENDER_LOOK` on those programs: heads, strands and points in a crowd and from near. Log line `hair:` with these counts.
+1. On the card, one capture with `LARP_PC_RENDER_LOOK` on those programs: heads, strands and points in a crowd and from near. Log line `hair:` with these counts. This capture is the hair note of point 0 step 7, and step 2 waits for it.
 2. **Strands for the rays**: new `shaders/hair_points.hlsl` turns the points into places and radii each frame, and new `render/strands.rs` builds them.
    - On RTX 50 cards: linear swept spheres through NVAPI (`NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX`, two points in a row form a piece). NVIDIA measures 22 % less time and 28 % less memory with them than with crossed strips.
    - On RTX 20 to 40 cards: crossed flat strips of triangles.
@@ -148,7 +175,7 @@ is a setting. Without NVAPI or memory the shell stays. **Switch**: `path_strands
 
 1. Run `compare` on the fixed set. Its list of what is missing, by pixels, sets the order of the steps below.
 2. **Small things**: take `more` from 35 m to 60 m and let mirrors see all it has. Build structures for things the engine draws but gives to no list: their corners are in its files, and `structures.rs` builds from there.
-3. **Grass**: find the passes that draw it and where its places come from (`LARP_PC_RENDER_LOOK`, unknown so far). One structure for each kind of tuft with an opacity micromap, one instance for each place within 20 m of the
+3. **Grass**: find the passes that draw it and where its places come from (`LARP_PC_RENDER_LOOK`, the note of point 0 step 7; the building below waits for it). One structure for each kind of tuft with an opacity micromap, one instance for each place within 20 m of the
    camera. Wind by leaning the instance's matrix, which costs no update. Farther away the ground takes the grass's mean colour and roughness.
 4. **Signs, dirt and paint on walls** (decals): the engine lays them over the picture, so mirrors miss them. Keep the nearest 64 with their boxes and pictures, and lay them over what a ray hits.
 5. **Sharper far things**: the next finer model for things that a smooth mirror shows within 30 m.
@@ -201,7 +228,7 @@ mirrors and bounced light. The log names them as `materials_taken_for_matte`.
 **Steps**
 
 1. Collect: the list from all logs there are, then from a drive through city, coast and country. `compare` adds how many rays meet each, and which known rules give a wrong colour.
-2. Write the script that makes the rules (`native/tools/material_rules.py`, the one used before is not in the repository): from a resolve program to colour, tint, metal, roughness, glow and cut-out.
+2. Use the script of point 0 step 8 (`native/tools/material_rules.py`): from a resolve program to colour, tint, metal, roughness, glow and cut-out.
    What it cannot read is done by hand, the most frequent first.
 3. Add them in lots of 16. After each lot: table test, one program compiled in both sizes, `compare`.
 4. **Normal maps in smooth mirrors**: what a mirror shows within 15 m gets the relief of its surface, not only its triangles. Brick and tyres in chrome look flat now.
@@ -241,6 +268,8 @@ kinds of light lose by it:
 **How it works.** The stretch of a way that runs over shiny places is sent again from the other pixel, with the same dice. At the first two places in a row that are dull enough it is joined to the rest, which is known already.
 So whole ways can be shared, not only their first step.
 
+**Before the steps.** The full text of Lin and others 2022 and Lin and others 2026 is read, not only the summaries, and a design note (`native/docs/restir_pt_note.md`) states the method, its formulas and its edge cases, written anew under rule 6. No step of this point starts without that note, and step 3 cites it.
+
 **Steps**
 
 1. **Measure what there is to gain.** New lab scene `gloss`: a room whose floor has stripes of roughness 0.05 to 0.5, a shaded lamp, a chrome bowl. With `night`, `bathlamp`, `foot` and `shelf` that makes five. The lab splits
@@ -278,14 +307,18 @@ Each is short, ends by itself and has one F6 capture. What can be combined is co
 
 | Run | With | Answers |
 | --- | --- | --- |
-| A | point 0 | proves `hustler-vipt-042`, baseline pictures, `compare`, counts of hair, the program that blurs skin, the passes that draw grass |
+| A | point 0 | proves `hustler-vipt-042`, baseline pictures, `compare` and `compare.json`, the three open-question notes, `material_rules.py`, the memory cap of rule 10 |
 | B | 3 and 7 | sun clear, late and overcast; new materials |
 | C | 1 and 8 | faces; switch, door, headlights |
 | D | 2 and 9 | hair against light and in wind; varnished floor, wet street and chrome with reused paths; memory |
 | E | 4 | lawn, shop window, memory in the city drive |
 | F | 5 and 6 | fog at dawn, pool, bottles |
 
-After each run its numbers go into this file beside "Done when", and what was wrong in the plan is put right.
+After each run its numbers go into this file beside "Done when", in this template, and what was wrong in the plan is put right.
+
+| Point | Run | Budget ms, limit / measured | Memory MiB, limit / measured | Done-when numbers, limit / measured | Noise and flashes | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| (point) | (run) | (rule 7 protocol) | (rule 10 cap) | (per channel, 300 frames) | (`tools/blink.py` where the point names it) | (done / moved to `high` / rework) |
 
 ## Sources
 
@@ -294,5 +327,5 @@ After each run its numbers go into this file beside "Done when", and what was wr
 - Fog: [Jendersie and d'Eon 2023](https://research.nvidia.com/labs/rtr/approximate-mie)
 - Light through water: [Ray Tracing Gems II, chapter 30](https://developer.download.nvidia.com/ray-tracing-gems/rtg2-chapter30-preprint.pdf), for comparison only
 - Light changes: [Schied and others 2018](https://momentsingraphics.de/HPG2018.html)
-- Reused paths: [Lin and others 2022](https://research.nvidia.com/labs/rtr/publication/lin2022generalized), [Lin and others 2026](https://research.nvidia.com/labs/rtr/publication/lin2026restirptenhanced/), [NVIDIA's documentation](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/RestirPT.md). Of the two papers only the summaries were read for this plan; their full text comes first in step 3
+- Reused paths: [Lin and others 2022](https://research.nvidia.com/labs/rtr/publication/lin2022generalized), [Lin and others 2026](https://research.nvidia.com/labs/rtr/publication/lin2026restirptenhanced/), [NVIDIA's documentation](https://github.com/NVIDIA-RTX/RTXDI/blob/main/Doc/RestirPT.md). Both papers are read in full before point 9 starts, and its design note comes before its steps
 - On the side: [Mega Geometry](https://github.com/NVIDIA-RTX/RTXMG), [Neural Radiance Cache](https://github.com/NVIDIA-RTX/RTXGI/blob/main/Docs/NrcGuide.md)
