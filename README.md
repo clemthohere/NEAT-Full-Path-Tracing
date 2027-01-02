@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.3"><strong>Download NEAT v0.18.3 (version 18.3)</strong></a>
+  <a href="https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.4"><strong>Download NEAT v0.18.4 (version 18.4)</strong></a>
   · <a href="#performance-at-a-glance">Performance</a> · <a href="#path-tracing-levels">Levels</a> · <a href="#how-neat-compares">Comparison</a> · <a href="#install">Install</a> · <a href="#known-issues">Known issues</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="#license-and-credits">Credits</a>
 </p>
 
@@ -126,7 +126,7 @@ People closer than 14 m get twice as many paths and lamps, up to 4 of each.
 
 As of 30 December 2026, read from each project's own documentation and public source.
 
-| | **NEAT 18.3** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
+| | **NEAT 18.4** | [VIPT](https://github.com/noasden/VIPT) 0.4.0 | [Tequila](https://github.com/recompdev/tequila) 0.8.1 | larp-more-better 0.9.1 | Hustler 0.1.5 |
 | --- | --- | --- | --- | --- | --- |
 | **Renderer** | Native Direct3D 12 | Translation layer (VODKA 0.9.2) | Translation layer; a native one is optional and experimental | Translation layer | Native Direct3D 12 |
 | **Path tracing** | Four levels, on by default | Four presets, on when started with its launcher | Lite and Full, experimental, off by default, only in the native version | Lite and Full, experimental, off by default | None |
@@ -270,6 +270,15 @@ These features work with path tracing on or off unless noted. Raw shadows and th
 ---
 
 ## What is new
+
+### Version 18.4
+
+- **Faster Startup (`Q2`):** first-load startup acceleration with automatic account-screen confirmation, `shaders.rpf` snapshot, reduced file-polling sleeps, shortened opening flight, and NVAPI DRS startup profile reuse.
+- **Streamline DLSS-G camera-cut continuity & FG tick-hold pacing (`Q3`):** keeps Streamline Frame Generation active cleanly across camera cuts (`LARP_PC_SL_KEEP_ON_CUT`) and refines Reflex / tick-hold pacing.
+- **Full-res sun shadows (`Q8`):** blocks blocky dynamic half-resolution CSM fallback (`2048 -> 1024`) by default (`LARP_CSM_NO_HALFRES`), with opt-in `LARP_SHADOW_FIX=1` sharp sun + nighttime local shadow tuning.
+- **DualSense/Xbox input, prompts, haptics, impulse triggers & live F10 controls (`Q6`):** DualSense Bluetooth `0x32` low-CPU haptics, `-6 dB` driving limiter, PS5 feel & 1.3 kHz Kaiser filter, touchpad map pan & pinch-zoom, Create tap-to-View, Xbox impulse triggers with live wheel-slip telemetry, SDL3 pad bridge with Steam Input virtual pad fix, pause-map cursor markers, aircraft flight & radio prompts, and live **F10 → Controls** + launcher settings.
+
+Verified on our RTX 5080 Laptop test PC across a 6-shot 1440p shipping-path suite (7,849 frames) and two noon 72 km/h drive benchmarks (open-road windows **`35.5–35.7 fps`**, median **`35.2 fps`**, `28.4 ms`, **`0 MiB`** WDDM demoted) with zero errors, zero D3D12/TDR faults, and zero shader-pack rebuild needed when updating from version 18.3.
 
 ### Version 18.3
 
@@ -467,7 +476,7 @@ Kept for historical comparison under their original test conditions (measured on
 
 ### Steps
 
-1. Download **`neat-win64.zip`** from [release v0.18.3](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.3) and extract it into a writable folder **outside** your game folder.
+1. Download **`neat-win64.zip`** from [release v0.18.4](https://github.com/clemthohere/NEAT-Full-Path-Tracing/releases/tag/v0.18.4) and extract it into a writable folder **outside** your game folder.
 2. Start `neat-launcher.exe`, choose your game folder, and click **Install Missing** for the official runtimes (Direct3D 12, DLSS, Streamline, XeSS).
 3. Click **Play**. The launcher first builds the native program and its shaders from your copy. This takes a few minutes and is only repeated after a game update, with another graphics card, or when a NEAT update changes the shaders.
 
@@ -493,7 +502,7 @@ cd C:\neat
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
 
-The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.3`.
+The package is `dist\neat-win64.zip`. This builds the newest source. For exactly the released version, use `--branch v0.18.4`.
 
 ---
 
@@ -532,9 +541,10 @@ The package is `dist\neat-win64.zip`. This builds the newest source. For exactly
 
 | Branch | Contents |
 | --- | --- |
-| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.3 |
+| [`hustler-NEAT-path-tracing`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/hustler-NEAT-path-tracing) | **The main branch:** the newest finished version as source, now version 18.4 |
 | `hustler-17` | Integration branch (tracks `hustler-NEAT-path-tracing`) |
-| [`v0.18.3`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.3) (tag) | Version 18.3, the download |
+| [`v0.18.4`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.4) (tag) | Version 18.4, the download |
+| [`v0.18.3`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.3) (tag) | Version 18.3 |
 | [`v0.18.2`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.2) (tag) | Version 18.2 |
 | [`v0.18.1`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.18.1) (tag) | Version 18.1 |
 | [`v0.17.8`](https://github.com/clemthohere/NEAT-Full-Path-Tracing/tree/v0.17.8) (tag) | Version 17.8 |
