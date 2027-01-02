@@ -640,8 +640,10 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
                 (true, "small") => "small",
                 (true, _) => "1",
             },
-        )
-        .env("LARP_ULTRAWIDE", if launch.ultrawide { "1" } else { "0" });
+        );
+    if launch.ultrawide {
+        child.env("LARP_ULTRAWIDE", "1");
+    }
     if !launch.allow_tearing {
         child.env("LARP_NO_TEARING", "1");
     }

@@ -117,6 +117,9 @@ pub enum Target {
     TrafficDensity,
     /// Live reduction of the picture's yellow cast (`larp_gpu::color_filter`).
     ColorFilter,
+    /// Where the HUD, the menus and the HUD of the mini-games stand on a picture wider than 16:9:
+    /// 0 in the 16:9 middle, 1 at the screen's edges.
+    HudPlacement,
     /// Performance overlay size relative to the monitor's text scale.
     PanelScale,
     /// Host virtual key for cycling the performance overlay. Zero disables it.
@@ -164,6 +167,7 @@ impl Target {
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::HdrPaperWhite => Some("150"),
+            Target::HudPlacement => Some("centered"),
             Target::RainFix => Some("launcher"),
             Target::PanelKey => Some("f9"),
             Target::PerfAlerts => Some("auto"),
@@ -208,6 +212,7 @@ impl Target {
             | Target::CrowdDensity
             | Target::TrafficDensity
             | Target::ColorFilter
+            | Target::HudPlacement
             | Target::PanelScale
             | Target::RainFix
             | Target::PanelKey
@@ -268,6 +273,7 @@ pub enum Aspect {
     R16_9,
     R16_10,
     R21_9,
+    R32_10,
     R32_9,
     R3_2,
     R4_3,
@@ -279,6 +285,7 @@ impl Aspect {
             Self::R16_9 => "16:9",
             Self::R16_10 => "16:10",
             Self::R21_9 => "21:9",
+            Self::R32_10 => "32:10",
             Self::R32_9 => "32:9",
             Self::R3_2 => "3:2",
             Self::R4_3 => "4:3",
@@ -296,6 +303,7 @@ pub fn aspect_group(w: u32, h: u32) -> Option<Aspect> {
         (Aspect::R16_9, 16, 9),
         (Aspect::R16_10, 16, 10),
         (Aspect::R21_9, 21, 9),
+        (Aspect::R32_10, 32, 10),
         (Aspect::R32_9, 32, 9),
         (Aspect::R3_2, 3, 2),
         (Aspect::R4_3, 4, 3),
@@ -332,7 +340,8 @@ pub fn ui_plane(width: u32, height: u32) -> (u32, u32) {
 }
 
 /// The size a `LARP_RESOLUTION`-style text names, if it is one of the
-/// Resolution option's choices (case ignored, e.g. `2560x1600`).
+/// Resolution option's choices (case ignored, e.g. `2560x1600`) or a custom
+/// even size from 640x360 to 7680x4320.
 pub fn output_choice(text: &str) -> Option<(u32, u32)> {
     let def = SETTINGS
         .iter()
@@ -341,6 +350,17 @@ pub fn output_choice(text: &str) -> Option<(u32, u32)> {
         .iter()
         .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
         .map(|c| size_of(c.value))
+        .or_else(|| custom_size(text))
+}
+
+/// A size of the player's own (`WxH`, case ignored): both sides even, from
+/// 640x360 to 7680x4320.
+fn custom_size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.trim().split_once(['x', 'X'])?;
+    let side = |t: &str| (!t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())).then(|| t.parse::<u32>().ok())?;
+    let (w, h) = (side(w)?, side(h)?);
+    let fits = (640..=7680).contains(&w) && (360..=4320).contains(&h);
+    (fits && w % 2 == 0 && h % 2 == 0).then_some((w, h))
 }
 
 /// When a changed value reaches the game.
@@ -599,6 +619,7 @@ pub const SETTINGS: &[Setting] = &[
             c("3840x2400", size(3840, 2400)),
             c("3840x2160", size(3840, 2160)),
             c("3840x1600", size(3840, 1600)),
+            c("3840x1200", size(3840, 1200)),
             c("3840x1080", size(3840, 1080)),
             c("3440x1440", size(3440, 1440)),
             c("2880x1920", size(2880, 1920)),
@@ -609,6 +630,7 @@ pub const SETTINGS: &[Setting] = &[
             c("2160x1440", size(2160, 1440)),
             c("1920x1200", size(1920, 1200)),
             c("1920x1080", size(1920, 1080)),
+            c("1920x800", size(1920, 800)),
             c("1680x1050", size(1680, 1050)),
             c("1664x936", size(1664, 936)),
             c("1600x1200", size(1600, 1200)),
@@ -1175,6 +1197,16 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "hud_placement",
+        page: Page::Picture,
+        label: "HUD placement",
+        about: "Where the HUD, the menus and the HUD of the mini-games are on a picture wider than 16:9: in the 16:9 middle or at the screen's edges. Backgrounds, the map and fades fill the screen either way.",
+        target: Target::HudPlacement,
+        choices: &[c("centered", 0.0), c("screen edges", 1.0)],
+        when: When::Start("the interface is laid out for one place, before the game begins"),
+        env: Some("LARP_HUD_PLACEMENT"),
+    },
+    Setting {
         key: "panel_scale",
         page: Page::Picture,
         label: "Performance overlay size",
@@ -1345,7 +1377,7 @@ mod tests {
     fn resolution_offers_listed_and_patched_sizes_in_descending_order() {
         let def = SETTINGS.iter().find(|s| s.key == "resolution").unwrap();
         let sizes: Vec<(u32, u32)> = def.choices.iter().map(|c| size_of(c.value)).collect();
-        assert_eq!(sizes.len(), 24);
+        assert_eq!(sizes.len(), 26);
         assert!(sizes.windows(2).all(|pair| pair[0] > pair[1]));
         for (w, h) in TITLE_SIZES {
             assert!(sizes.contains(&(w, h)), "{w}x{h}");
@@ -1361,14 +1393,19 @@ mod tests {
                 assert!((640..=7680).contains(&w) && (360..=4320).contains(&h));
             }
         }
+        assert_eq!(aspect_group(3840, 1200), Some(Aspect::R32_10));
         assert_eq!(ui_plane(2560, 1600), (3840, 2400));
         assert_eq!(ui_plane(1920, 1200), (3840, 2400));
         assert_eq!(ui_plane(3840, 2400), (3878, 2424));
         assert_eq!(ui_plane(5120, 2160), (5171, 2182));
         assert_eq!(ui_plane(1920, 1080), (3840, 2160));
         assert_eq!(output_choice(" 2560x1600 "), Some((2560, 1600)));
+        assert_eq!(output_choice("3840x1200"), Some((3840, 1200)));
+        assert_eq!(output_choice("2880x1620"), Some((2880, 1620)));
         assert!(!title_lists(2560, 1600));
         assert_eq!(output_choice("3441x1440"), None);
+        assert_eq!(output_choice("638x360"), None);
+        assert_eq!(output_choice("7682x4320"), None);
     }
 
     #[test]

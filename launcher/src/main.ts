@@ -6,6 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import {
   advancedGroup,
   advancedGroups,
+  aspectRatios,
   autoCenterOptions,
   friendlyDescriptions,
   gameTabPathKeys,
@@ -23,6 +24,7 @@ import {
   promptStyleOptions,
   qualityGroupShortLabels,
   qualityPresets,
+  resolutionAspect,
   runtimeHighlights,
   sections,
   sectionsOf,
@@ -35,6 +37,7 @@ import {
   type QualityPresetId,
   type SegmentedOption,
 } from './controls'
+import { CUSTOM_RES_BOUNDS, parseCustomResolution } from './custom-resolution'
 import {
   applyThemeToDocument,
   buildThemeForPreset,
@@ -1158,20 +1161,95 @@ function formatSliderReadout(
 /** Without a size of the player's the game keeps the console's, whatever the screen has. */
 const consoleOutput = "Console's own (4K)"
 
-function renderResolutionSelectHtml(id: string): string {
-  const resDef = definitions.get('resolution')
-  const choices = resDef?.choices ?? ['1280x720', '1600x900', '1920x1080', '2560x1440', '3840x2160']
-  const current = config.launch.resolution
-  const opts: [string, string][] = [
-    ['default', consoleOutput],
-    ...choices.map(c => [c, formatChoiceLabel(c)] as [string, string]),
-  ]
+let customResOpen = false
+let customResDraftW: string | null = null
+let customResDraftH: string | null = null
+let customResError = ''
+
+function resetCustomResDraft(): void {
+  customResOpen = false
+  customResDraftW = null
+  customResDraftH = null
+  customResError = ''
+}
+
+function resolutionChoices(): readonly string[] {
+  return definitions.get('resolution')?.choices ?? ['3840x2160', '2560x1440', '1920x1080', '1280x720']
+}
+
+function isPresetResolution(value: string): boolean {
+  return value === 'default' || resolutionChoices().includes(value)
+}
+
+function currentCustomResInputs(current: string): [string, string] {
+  const match = /^(\d+)x(\d+)$/.exec(current)
+  const baseW = match ? match[1] : '2560'
+  const baseH = match ? match[2] : '1440'
+  return [customResDraftW ?? baseW, customResDraftH ?? baseH]
+}
+
+function renderCustomResolutionControlsHtml(current: string, disabled = false): string {
+  const isCustomSaved = !isPresetResolution(current)
+  if (!customResOpen && !isCustomSaved) return ''
+  const [wVal, hVal] = currentCustomResInputs(current)
+  const dis = disabled ? ' disabled' : ''
   return `
-    <div class="select-wrap">
-      <select id="${id}" class="select-native" data-option="resolution">
-        ${opts.map(([v, l]) => `<option value="${esc(v)}"${current === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
-      </select>
-      <span class="select-chevron">${icons.chevron}</span>
+    <div class="custom-res-inline">
+      <input type="text" inputmode="numeric" class="input custom-res-input" data-custom-res="w"
+        value="${esc(wVal)}" placeholder="Width" aria-label="Custom resolution width"
+        autocomplete="off" spellcheck="false"${dis}>
+      <span class="custom-res-sep" aria-hidden="true">×</span>
+      <input type="text" inputmode="numeric" class="input custom-res-input" data-custom-res="h"
+        value="${esc(hVal)}" placeholder="Height" aria-label="Custom resolution height"
+        autocomplete="off" spellcheck="false"${dis}>
+      <button type="button" class="btn sm primary" data-action="apply-custom-res"${dis}>Apply</button>
+      <span class="custom-res-hint">Even numbers, ${CUSTOM_RES_BOUNDS.minWidth}–${CUSTOM_RES_BOUNDS.maxWidth} × ${CUSTOM_RES_BOUNDS.minHeight}–${CUSTOM_RES_BOUNDS.maxHeight}</span>
+      ${customResError ? `<span class="custom-res-error" role="alert">${esc(customResError)}</span>` : ''}
+    </div>`
+}
+
+function applyCustomResolution(): void {
+  const [wVal, hVal] = currentCustomResInputs(config.launch.resolution)
+  const parsed = parseCustomResolution(wVal, hVal)
+  if ('error' in parsed) {
+    customResError = parsed.error
+    refreshSettingsViewPreservingFocus()
+    return
+  }
+  customResError = ''
+  customResDraftW = null
+  customResDraftH = null
+  customResOpen = !isPresetResolution(parsed.value)
+  setLaunchOptionValue('resolution', parsed.value)
+}
+
+function resolutionOptionsHtml(choices: readonly string[], current: string): string {
+  const option = (size: string) => `<option value="${esc(size)}"${current === size ? ' selected' : ''}>${esc(formatChoiceLabel(size))}</option>`
+  const chosen = resolutionAspect(current)
+  const order = chosen ? [chosen, ...aspectRatios.filter(a => a !== chosen)] : aspectRatios
+  return order
+    .map(aspect => ({ aspect, sizes: choices.filter(size => resolutionAspect(size) === aspect) }))
+    .filter(group => group.sizes.length)
+    .map(group => `<optgroup label="${group.aspect}">${group.sizes.map(option).join('')}</optgroup>`)
+    .join('')
+}
+
+function renderResolutionSelectHtml(id: string, disabled = false): string {
+  const current = config.launch.resolution
+  const isCustomSaved = !isPresetResolution(current)
+  const showCustom = customResOpen || isCustomSaved
+  const customLabel = isCustomSaved ? `Custom (${formatChoiceLabel(current)})…` : 'Custom…'
+  return `
+    <div class="resolution-control-stack">
+      <div class="select-wrap">
+        <select id="${id}" class="select-native" data-option="resolution"${disabled ? ' disabled' : ''}>
+          <option value="default"${current === 'default' && !customResOpen ? ' selected' : ''}>${esc(consoleOutput)}</option>
+          ${resolutionOptionsHtml(resolutionChoices(), showCustom ? '' : current)}
+          <option value="custom"${showCustom ? ' selected' : ''}>${esc(customLabel)}</option>
+        </select>
+        <span class="select-chevron">${icons.chevron}</span>
+      </div>
+      ${renderCustomResolutionControlsHtml(current, disabled)}
     </div>`
 }
 
@@ -1677,31 +1755,31 @@ function renderTitleSettingRow(def: Definition): string {
       ],
       dim.disabled,
     )
+  } else if (isRes) {
+    cellClass += ' wide'
+    controlHtml = renderResolutionSelectHtml(id, dim.disabled)
   } else {
     cellClass += ' wide'
     const choices = def.choices
-    const concrete = !isRes ? defaultChoice(def.key) : undefined
+    const concrete = defaultChoice(def.key)
     const selectedVal = concrete && current === 'default' ? concrete : current
-    const consoleVal = !isRes ? consoleDefaults[def.key] : undefined
+    const consoleVal = consoleDefaults[def.key]
     const opts: [string, string][] = concrete
       ? choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string])
       : [
           [
             'default',
-            isRes
-              ? consoleOutput
-              : def.defaultDetail
-                ? formatChoiceLabel(def.defaultDetail)
-                : consoleVal
-                  ? `Console default (${formatChoiceLabel(consoleVal)})`
-                  : 'Console default',
+            def.defaultDetail
+              ? formatChoiceLabel(def.defaultDetail)
+              : consoleVal
+                ? `Console default (${formatChoiceLabel(consoleVal)})`
+                : 'Console default',
           ],
           ...choices.map(choice => [choice, formatChoiceLabel(choice)] as [string, string]),
         ]
-    const attr = isRes ? 'data-option="resolution"' : `data-setting="${esc(def.key)}"`
     controlHtml = `
       <div class="select-wrap">
-        <select id="${id}" class="select-native" ${attr}${dim.disabled ? ' disabled' : ''}>
+        <select id="${id}" class="select-native" data-setting="${esc(def.key)}"${dim.disabled ? ' disabled' : ''}>
           ${opts.map(([v, l]) => `<option value="${esc(v)}"${selectedVal === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}
         </select>
         <span class="select-chevron">${icons.chevron}</span>
@@ -3307,19 +3385,29 @@ function syncSliderInPlace(key: string): void {
 }
 
 function refreshSettingsViewPreservingFocus(): void {
+  const activeEl = document.activeElement
+  const activeCustomRes = activeEl instanceof HTMLElement ? activeEl.dataset.customRes : undefined
   if (tab === 'Play') {
     updateQuickGraphics()
+    if (activeCustomRes) {
+      document
+        .querySelector<HTMLElement>(`input[data-custom-res="${CSS.escape(activeCustomRes)}"]`)
+        ?.focus({ preventScroll: true })
+    }
     return
   }
   if (tab !== 'Settings') return
-  const activeEl = document.activeElement
   const activeKey =
     activeEl instanceof HTMLElement
       ? activeEl.id || activeEl.dataset.segKey || activeEl.dataset.option || activeEl.dataset.setting
       : undefined
   const activeSegVal = activeEl instanceof HTMLElement ? activeEl.dataset.segValue : undefined
   drawSettingsTabContent()
-  if (activeKey) {
+  if (activeCustomRes) {
+    document
+      .querySelector<HTMLElement>(`input[data-custom-res="${CSS.escape(activeCustomRes)}"]`)
+      ?.focus({ preventScroll: true })
+  } else if (activeKey) {
     const nextFocus = activeSegVal
       ? document.querySelector<HTMLElement>(
           `button[data-seg-key="${CSS.escape(activeKey)}"][data-seg-value="${CSS.escape(activeSegVal)}"]`,
@@ -4234,6 +4322,19 @@ function setLaunchOptionValue(key: keyof LaunchOptions, value: string | boolean 
 
 function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: keyof LaunchOptions): void {
   if (!target.reportValidity()) return
+  if (key === 'resolution') {
+    if (target.value === 'custom') {
+      customResOpen = true
+      customResError = ''
+      const [w, h] = currentCustomResInputs(config.launch.resolution)
+      customResDraftW = w
+      customResDraftH = h
+      refreshSettingsViewPreservingFocus()
+      document.querySelector<HTMLInputElement>('input[data-custom-res="w"]')?.focus()
+      return
+    }
+    resetCustomResDraft()
+  }
   const field = launchFields.find(f => f.key === key)
   let value: string | boolean | number | null = target.value
   if (target instanceof HTMLInputElement) {
@@ -4277,6 +4378,7 @@ async function resetActiveSettingsTab(): Promise<void> {
     let launchChanged = false
     for (const key of keys) {
       if (key === 'resolution') {
+        resetCustomResDraft()
         config.launch.resolution = boot.defaultLaunch.resolution
         launchChanged = true
         continue
@@ -4701,6 +4803,9 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'apply-best-preset':
       applyBestPreset()
       break
+    case 'apply-custom-res':
+      applyCustomResolution()
+      break
     case 'install-required-runtimes': {
       const ids = missingRequiredPackages().map(p => p.id)
       if (ids.length) await installRuntimeIds(ids)
@@ -5118,6 +5223,7 @@ function wireEvents(): void {
           saveTitleSetting(key, defaultTitleValue(key))
           refreshSettingsViewPreservingFocus()
         } else {
+          if (key === 'resolution') resetCustomResDraft()
           const defVal = boot.defaultLaunch[key as keyof LaunchOptions]
           setLaunchOptionValue(key as keyof LaunchOptions, defVal)
         }
@@ -5221,6 +5327,15 @@ function wireEvents(): void {
   app.addEventListener('input', event => {
     const target = event.target as HTMLInputElement
 
+    if (target.dataset.customRes === 'w' || target.dataset.customRes === 'h') {
+      if (target.dataset.customRes === 'w') customResDraftW = target.value
+      else customResDraftH = target.value
+      if (customResError) {
+        customResError = ''
+        target.closest('.custom-res-inline')?.querySelector('.custom-res-error')?.remove()
+      }
+      return
+    }
     if (target.id === 'setup-code') {
       void readPastedCode(target.value)
     } else if (target.id === 'setting-search') {
@@ -5304,6 +5419,15 @@ function wireEvents(): void {
   document.addEventListener(
     'keydown',
     event => {
+      if (
+        event.key === 'Enter' &&
+        event.target instanceof HTMLInputElement &&
+        (event.target.dataset.customRes === 'w' || event.target.dataset.customRes === 'h')
+      ) {
+        event.preventDefault()
+        applyCustomResolution()
+        return
+      }
       if (capturingBind) {
         event.preventDefault()
         event.stopPropagation()

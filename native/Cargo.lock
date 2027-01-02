@@ -130,6 +130,7 @@ dependencies = [
  "larp-loader",
  "larp-pe",
  "larp-shader",
+ "larp-wide",
  "memchr",
  "tracing",
  "windows",
@@ -274,6 +275,13 @@ version = "0.1.0"
 dependencies = [
  "tracy-client",
  "tracy-client-sys",
+ "windows-sys",
+]
+
+[[package]]
+name = "larp-wide"
+version = "0.1.0"
+dependencies = [
  "windows-sys",
 ]
 

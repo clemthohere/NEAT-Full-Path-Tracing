@@ -143,6 +143,7 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::DrawScale => part(text, 0.2, 1.5),
         Target::CrowdDensity | Target::TrafficDensity => part(text, 0.0, 1.5),
         Target::ColorFilter => part(text, 0.0, 1.0),
+        Target::OutputSize { .. } => larp_game::settings::output_choice(text).map(|(w, h)| size(w, h)),
         Target::DisplayMode => match word.as_str() {
             "windowed" | "window" | "0" => Some(0.0),
             "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => Some(1.0),
@@ -639,12 +640,17 @@ pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
     wanted(Target::ScreenEffect(effect)) != Some(0.0)
 }
 
-/// The size of the picture if it is given: the engine has a list of them, and of another size the largest of those in it is taken.
+/// The size of the picture if it is given by `LARP_RESOLUTION` or `ultrawide\uw-options.ini` (`LARP_ULTRAWIDE=1`).
 pub fn output() -> Option<(u32, u32)> {
-    let guard = state();
-    let given = guard.as_ref()?.opts.iter().find(|o| o.def.at_launch())?.value()?;
-    let (w, h) = size_of(given);
-    Some(listed(w, h))
+    output_of(&state().as_ref()?.opts)
+}
+
+fn output_of(opts: &[Opt]) -> Option<(u32, u32)> {
+    let given = opts.iter().find(|o| o.def.at_launch())?.value();
+    if let Some(output) = engine::wide::asked().filter(|_| given.is_none_or(|v| title_lists(size_of(v).0, size_of(v).1))) {
+        return Some(output);
+    }
+    given.map(size_of)
 }
 
 fn listed(w: u32, h: u32) -> (u32, u32) {
@@ -943,8 +949,9 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
         }
         // The size of the picture is settled once: the engine makes its pictures once.
         if let Some(o) = s.opts.iter().find(|o| o.def.at_launch()) {
-            let (w, h) = size_of(block.has(o.def.target).unwrap_or_default());
-            let (w, h) = *s.output.get_or_insert(if title_lists(w, h) { (w, h) } else { listed(w, h) });
+            let (w, h) = output_of(&s.opts).unwrap_or_else(|| size_of(block.has(o.def.target).unwrap_or_default()));
+            let accepted = title_lists(w, h) || engine::wide::plane().is_some() || engine::shapes::fitted();
+            let (w, h) = *s.output.get_or_insert(if accepted { (w, h) } else { listed(w, h) });
             block.takes(o.def.target, size(w, h));
             interface(block, (w, h));
             ours.push(format!("the picture is {w}x{h}"));
@@ -953,8 +960,9 @@ unsafe fn applying(s: &mut State, block: Block) -> Option<String> {
     first.then(|| ours.join(", "))
 }
 
-/// The engine can draw its interface into a picture of its own over the other one. It is to have one of 3840x2160 unless the picture is as large
-/// itself: the memory for both is measured for that ([`engine::budget`]).
+/// The engine can draw its interface into a picture of its own over the other one. It is to have one of 3840x2160 (or of the
+/// picture's shape if it is laid out for that: [`engine::wide`]) unless the picture is 3840x2160 itself with no wide plane:
+/// the memory for both is measured for that ([`engine::budget`]).
 ///
 /// # Safety
 /// As for [`applying`].
@@ -964,12 +972,13 @@ unsafe fn interface(block: Block, output: (u32, u32)) {
     const HEIGHT: usize = 0x640;
     // SAFETY: by contract; read in the engine's code.
     unsafe {
-        if output == (3840, 2160) {
+        if output == (3840, 2160) && engine::wide::plane().is_none() {
             block.put(OWN, Kind::Bool, 0.0);
         } else {
             block.put(OWN, Kind::Bool, 1.0);
-            block.put(WIDTH, Kind::U32, 3840.0);
-            block.put(HEIGHT, Kind::U32, 2160.0);
+            let (width, height) = engine::wide::plane().unwrap_or((3840, 2160));
+            block.put(WIDTH, Kind::U32, f64::from(width));
+            block.put(HEIGHT, Kind::U32, f64::from(height));
         }
     }
 }
@@ -1101,7 +1110,18 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // SAFETY: by contract; the bytes are compared.
     unsafe {
         if let Some((w, h)) = output() {
+            // (The game is worth more than the shape of its interface.)
+            let wide = engine::wide::install(base, w, h).unwrap_or_else(|why| {
+                tracing::error!("{why}; the interface keeps 16:9");
+                false
+            });
             engine::budget::fit(base, w, h)?;
+            if let Some(interface) = engine::wide::plane().filter(|_| wide) {
+                let edges = wanted(Target::HudPlacement) == Some(1.0);
+                engine::wide_interface::install(base, (w, h), interface, edges);
+            } else {
+                engine::shapes::fit(base, w, h)?;
+            }
         }
         let ours = [(f, apply as *const () as usize, &ORIGINAL), (&manager.needs_update, asked as *const () as usize, &ASKED)];
         for (f, ours, original) in ours {
@@ -1159,6 +1179,11 @@ mod tests {
             ("display_mode", "fullscreen", Some(1.0)),
             ("resolution", "2560x1440", Some(size(2560, 1440))),
             ("resolution", "2560x1441", None),
+            ("resolution", "1920x1200", Some(size(1920, 1200))),
+            ("resolution", "3840x1200", Some(size(3840, 1200))),
+            ("resolution", "2880x1620", Some(size(2880, 1620))),
+            ("hud_placement", "centered", Some(0.0)),
+            ("hud_placement", "Screen Edges", Some(1.0)),
             ("hdr", "true", Some(1.0)),
             ("beer_rr", "on", Some(1.0)),
             ("rr_raw", "1", Some(1.0)),
