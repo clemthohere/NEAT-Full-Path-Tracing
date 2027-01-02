@@ -19,6 +19,7 @@ cbuffer Settings : register(b0)
     float reach;  // how far rays go
     uint tune;
 };
+#define FIX(bit) (((leftOut >> 8) & (bit)) == 0u)
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":
@@ -89,6 +90,8 @@ void materialFacts();
 // The bytes of a picture's description taken for a buffer's address cost the card.
 #define NOTHING 606782u  // a picture of nothing: noughts
 #define NO_BYTES 606786u // the same as a buffer
+// A view slot that is 0 or past the end of the title's heap is no view of a picture or buffer (FIX_VIEWS).
+#define NO_VIEW(slot) (FIX(FIX_VIEWS) && ((slot) == 0u || (slot) >= NOTHING))
 uint viewOf(uint handle) { return min(handle & 0x7ffffffu, NOTHING); }
 uint kindOf(uint slot) { return kinds.Load(slot << 2) >> 8; }
 // "so": the view is what is read there. If not, and it is one, that is counted for the log, by what it was to be:
@@ -276,10 +279,18 @@ uint hilbert(uint2 p)
     }
     return i;
 }
-float2 evenly(uint2 p, uint t, uint2 shift = 0u)
+float2 evenly(uint2 p, uint t, uint2 shift = 0u, uint phase = 0u)
 {
-    uint i = hilbert(p) + 288u * (t & 1023u);
+    uint i = phase + hilbert(p) + 288u * (t & 1023u);
     return float2(i * 3242174889u + shift.x, i * 2447445414u + shift.y) * (1.0 / 4294967296.0);
+}
+// hilbert repeats every 64 pixels; shift the sequence per 8x8 tile while keeping
+// neighbouring samples stratified and the temporal step intact (Tequila v2.0.0 558658b6).
+float2 sunSample(uint2 p, uint2 shift, uint tileMask = ~7u)
+{
+    uint2 tile = p & tileMask;
+    uint phase = hash32(tile.x | (tile.y << 16));
+    return evenly(p, gTick, shift, phase);
 }
 float3 cosineSample(float3 n, float2 u)
 {
@@ -441,13 +452,14 @@ bool filled(Thing t, uint prim, float2 bary, bool leaf, float level, float least
     Texture2D<float4> its = ResourceDescriptorHeap[NonUniformResourceIndex(picture)];
     return or(its.SampleLevel(wrapLinear, uv, level).w >= least, and(!leaf, !all(isfinite(uv))));
 }
-bool holeless(Thing t, uint prim, float2 bary) { return viewOf(t.its.x) == 0u || filled(t, prim, bary, false, 1.0, max(t.least, 0.1)); }
+bool holeless(Thing t, uint prim, float2 bary) { uint slot = viewOf(t.its.x); return slot == 0u || NO_VIEW(slot) || filled(t, prim, bary, false, 1.0, max(t.least, 0.1)); }
 // The cut-out test of the title's own resolve: type 3, alpha at least 0.1.
 bool solidBy(Thing t, uint prim, float2 bary)
 {
     if (gSea && isWater(t.head.x)) return true;
     if (t.head.x & SEE_THROUGH) { gPane = gPane || isPane(t.head.x); return false; }
-    bool leaf = (t.head.x & 7u) == 3u, none = viewOf(t.its.x) == 0u;
+    uint slot = viewOf(t.its.x);
+    bool leaf = (t.head.x & 7u) == 3u, none = slot == 0u || NO_VIEW(slot);
     if (!leaf && (none || !cutOut(t))) return true;
     // Trees far off, without a texture of their own: about half of them holes.
     if (none) return (hash32(prim * 0x9e3779b1u ^ uint(bary.x * 48.0) * 0x85ebca77u ^ uint(bary.y * 48.0) * 0xc2b2ae3du) & 255u) < 140u;
@@ -477,9 +489,8 @@ struct Hit
 #define WALKS(q, limit, stops) \
     { uint n = 0; while (q.Proceed()) { \
         if (++n > limit) { q.Abort(); break; } \
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE) { \
-            uint r = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u; \
-            if (stops) q.CommitNonOpaqueTriangleHit(); } } }
+        uint r = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u; \
+        if (stops) q.CommitNonOpaqueTriangleHit(); } }
 
 static float3x3 gTurned; // how the thing hit last stands in the world
 // Which things a ray meets, by the bits the title gives them. Light that bounces: all but what is
@@ -542,13 +553,52 @@ float farFrom(float3 o, float3 d, float tmin)
 Hit intersect(float3 o, float3 d, float tmin, float tmax)
 {
     Hit h = (Hit)0;
-    if (isNear(o)) h = intersect1(1u, o, d, tmin, tmax);
-    float from = farFrom(o, d, tmin), to = h.kind ? h.t : tmax;
-    if (from < to)
+    bool near_ = isNear(o);
+    float from = farFrom(o, d, tmin);
+    if (!near_ && !(from < tmax)) return h;
+    QUERY(RAY_FLAG_CULL_BACK_FACING_TRIANGLES) q;
+    uint hitWhich = 0u, hitInst = 0u, hitGeom = 0u;
+    float3x3 hitTurned = (float3x3)0;
+    // One walk for both structures: near (scene1) then far (scene, from farFrom). (Tequila v2.0.0 b0ec9756)
+    [loop] for (uint step_ = near_ ? 0u : 1u; step_ < 2u; step_++)
     {
-        Hit g = intersect1(0u, o, d, from, to);
-        if (g.kind) return g;
+        float lo = step_ == 0u ? tmin : from, hi = h.kind ? h.t : tmax;
+        if (!(lo < hi)) break;
+        RayDesc r = { o, lo, d, hi };
+        if (step_ == 0u) q.TraceRayInline(scene1, RAY_FLAG_NONE, gSees, r);
+        else q.TraceRayInline(scene, RAY_FLAG_NONE, gSees, r);
+        WALK(q, 96u)
+        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) continue;
+        h.kind = 1;
+        h.t = q.CommittedRayT();
+        h.bary = q.CommittedTriangleBarycentrics();
+        h.prim = q.CommittedPrimitiveIndex();
+        h.instance = q.CommittedInstanceID();
+        hitGeom = q.CommittedGeometryIndex();
+        h.record = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + hitGeom) * 116u;
+        hitWhich = step_ == 0u ? 1u : 0u;
+        hitInst = q.CommittedInstanceIndex();
+        hitTurned = (float3x3)q.CommittedObjectToWorld3x4();
     }
+    if (!h.kind) return h;
+    h.position = o + d * h.t;
+    h.normal = -d;
+    uint off = hitWhich ? instances1.Load(4u * hitInst) : instances.Load(4u * hitInst);
+    if (off == 0xffffffffu) return h;
+    uint count = triangles.Load(off);
+    uint2 bounds = triangles.Load2(off + 4u * (hitGeom + 1u));
+    if (hitGeom >= count || bounds.y <= bounds.x || h.prim >= bounds.y - bounds.x) return h;
+    uint facing = triangles.Load(off + 4u * (count + 2u) + 4u * (bounds.x + h.prim));
+    if (facing == 0x80008000u) return h;
+    float3 made = octDecode(float2(int2(facing << 16, facing) >> 16) * (0.5 / 32767.0) + 0.5);
+    gTurned = hitTurned;
+    float3 n = float3(dot(cross(hitTurned[1], hitTurned[2]), made), dot(cross(hitTurned[2], hitTurned[0]), made), dot(cross(hitTurned[0], hitTurned[1]), made));
+    float l = length(n);
+    if (!(l > 1e-12) || !isfinite(l)) return h;
+    n /= l;
+    h.normal = dot(n, d) > 0.0 ? -n : n;
+    h.stretch = l;
+    h.shaped = true;
     return h;
 }
 // The rays' models are coarse: what a mirror shows of them is as round as their
@@ -557,6 +607,12 @@ Hit intersect(float3 o, float3 d, float tmin, float tmax)
 float3 cornerNormal(uint w, uint rule)
 {
     if (rule == 0u) return float3(w & 1023u, (w >> 10) & 1023u, (w >> 20) & 1023u) * (2.0 / 1023.0) - 1.0;
+    // ("octDecode" takes 0 to 1 and spreads it itself: spread twice, every such normal was wrong. Found by Cobalt 1.0.5.)
+    if (FIX(FIX_ROUND))
+    {
+        if (rule == 1u || int(w) < 0) return octDecode(float2(w & 1023u, (w >> 10) & 1023u) / 1023.0);
+        return octDecode(float2(w & 255u, (w >> 8) & 255u) / 255.0);
+    }
     if (rule == 1u || int(w) < 0) return octDecode(float2(w & 1023u, (w >> 10) & 1023u) * (2.0 / 1023.0) - 1.0);
     return octDecode(float2(w & 255u, (w >> 8) & 255u) * (2.0 / 255.0) - 1.0);
 }
@@ -576,12 +632,13 @@ float3 rounded(Hit h, float3 d)
     uint3 v = cornersBy(head, h.prim, listed), w;
     if (own)
     {
-        if (!looked((stood >> 8) == 12u, from, IS_NORMALS)) return h.normal;
-        Buffer<uint> b = ResourceDescriptorHeap[NonUniformResourceIndex(apart)];
+        if (NO_VIEW(from) || !looked((stood >> 8) == 12u, from, IS_NORMALS)) return h.normal;
+        Buffer<uint> b = ResourceDescriptorHeap[NonUniformResourceIndex(from)];
         w = uint3(b[(place.x + v.x) * place.y], b[(place.x + v.y) * place.y], b[(place.x + v.z) * place.y]);
     }
     else
     {
+        if (NO_VIEW(from)) return h.normal;
         uint2 view = bytesBy(from, stood, IS_VERTICES);
         ByteAddressBuffer b = ResourceDescriptorHeap[NonUniformResourceIndex(view.x)];
         uint3 at = place.z + v * place.w + view.y;
@@ -689,6 +746,41 @@ bool clearOfOwn(float3 o, float3 d, float tmin, float tmax, uint which = RAY_FLA
         && stops(r, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT()))
     return q.CommittedStatus() == COMMITTED_NOTHING;
 }
+#ifdef ONE_WALK
+bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
+{
+    float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
+    gPane = false;
+    gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.tmax = tmax; gWay.sees = sees;
+    // One walk for near (scene1), its back-face retry, and far (scene). (Tequila v2.0.0 b0ec9756)
+    uint step_ = isNear(o) ? 0u : 2u; // 0: scene1, 1: scene1 front-only retry, 2: scene
+    if (step_ == 2u && from >= tmax) return true;
+    QUERY(RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH) q;
+    [loop] while (true)
+    {
+        if (step_ == 2u && from >= tmax) return true;
+        RayDesc w = { o, step_ == 2u ? from : tmin, d, tmax };
+        uint mask = step_ == 2u && sees == (SUN_SEES | 0x04u) ? (sees & ~0x04u) : sees;
+        if (step_ == 0u) q.TraceRayInline(scene1, RAY_FLAG_NONE, mask, w);
+        else if (step_ == 1u) q.TraceRayInline(scene1, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, w);
+        else q.TraceRayInline(scene, RAY_FLAG_CULL_BACK_FACING_TRIANGLES, mask, w);
+        WALK_CLEAR(q)
+        if (q.CommittedStatus() == COMMITTED_NOTHING)
+        {
+            if (step_ == 2u) return true;
+            step_ = 2u;
+            continue;
+        }
+        if (step_ == 0u && fromBehind(q.CommittedTriangleFrontFace(), q.CommittedRayT(), BLOCKER(q)))
+        {
+            step_ = 1u;
+            continue;
+        }
+        return false;
+    }
+    return false;
+}
+#else
 bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
 {
     float tmin = min(gSkip, 0.5 * tmax), from = farFrom(o, d, tmin);
@@ -696,8 +788,12 @@ bool clear(float3 o, float3 d, float tmax, uint sees = LAMP_SEES)
     gWay.o = o; gWay.d = d; gWay.tmin = tmin; gWay.tmax = tmax; gWay.sees = sees;
     return (!isNear(o) || clear1(1u, sees, o, d, tmin, tmax)) && (from >= tmax || clear1(0u, sees == (SUN_SEES | 0x04u) ? (sees & ~0x04u) : sees, o, d, from, tmax));
 }
-// The way to a lamp.
-bool clearToLamp(float3 o, float3 d, float tmax) { return clearOfOwn(o, d, OWN_FROM, tmax) && clear(o, d, tmax); }
+#endif
+// The way to a lamp. ("farOwn": ray end in ofLamps from title's w104 gap, FIX_NEAR.)
+bool clearToLamp(float3 o, float3 d, float tmax, float farOwn = -1.0)
+{
+    return clearOfOwn(o, d, OWN_FROM, farOwn > 0.0 ? farOwn : tmax) && clear(o, d, tmax);
+}
 // The rays' models are coarse: light that comes in flat along a surface ran into the next facet of that same surface, and
 // the side of a mattress was full of long dark spots. Right before a surface what lies nearly as it does counts as
 // itself; what stands on it does not. From where on all counts (below 0: something is in the way before that).
@@ -724,11 +820,12 @@ float pastItself(float3 o, float3 d, float3 n, float from)
 // all within OWN_FROM of it would be lit through it when the light comes in flat. What stands there is met from a little
 // higher up as well, where nothing that lies as the place does is in the way, and from its front.
 #define OWN_ABOVE 0.02
-bool seesLamp(float3 o, float3 d, float3 n, float tmax, float skip, bool plain)
+bool seesLamp(float3 o, float3 d, float3 n, float tmax, float skip, bool plain, float farOwn = -1.0)
 {
+    float ownMax = farOwn > 0.0 ? farOwn : tmax;
     bool grazing = plain && skip < FLAT_REACH && tmax > 2.0 * FLAT_REACH && dot(d, n) < FLAT;
-    if (!clearOfOwn(o, d, max(skip, OWN_FROM), tmax)) return false;
-    if (plain && skip < OWN_FROM && tmax > OWN_FROM && !clearOfOwn(o + n * (grazing ? OWN_ABOVE : 0.005), d, 0.0, min(OWN_FROM + 0.01, tmax), RAY_FLAG_CULL_BACK_FACING_TRIANGLES)) return false;
+    if (!clearOfOwn(o, d, max(skip, OWN_FROM), ownMax)) return false;
+    if (plain && skip < OWN_FROM && ownMax > OWN_FROM && !clearOfOwn(o + n * (grazing ? OWN_ABOVE : 0.005), d, 0.0, min(OWN_FROM + 0.01, ownMax), RAY_FLAG_CULL_BACK_FACING_TRIANGLES)) return false;
     gSkip = grazing ? pastItself(o, d, n, skip) : skip;
     bool sees = gSkip >= 0.0 && clear(o, d, tmax);
     gSkip = 0.0;
@@ -843,7 +940,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     uint list = listed >> 8;
     if (list != 1u && list != TEXELS && its_.its.x != 0u) world.Store2(OFF_WRONG + 72u, uint2(head.x, h.prim));
     gArea = h.stretch * madeBy(vb, gV); gFoot = footprint; gShaped = h.shaped && gArea > 0.0;
-    if (gKnown)
+    if (gKnown && !NO_VIEW(viewOf(its_.verts)))
     {
         float3 own = 0.0;
         float u = float(hash32(gSeed ^ (gTick * 0x9e3779b9u) ^ (h.prim * 0x85ebca6bu)) >> 8) * (1.0 / 16777216.0);
@@ -887,7 +984,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     {
         uv = uv * its_.xform.xy + its_.xform.zw;
     }
-    if (!all(isfinite(uv))) return 0.32;
+    if (!all(isfinite(uv)) || NO_VIEW(viewOf(its_.its.x))) return 0.32;
     Texture2D<float4> t = ResourceDescriptorHeap[NonUniformResourceIndex(flatOf(its_.its.x, IS_COLOUR))];
     float2 size; float mips;
     t.GetDimensions(0, size.x, size.y, mips);
@@ -898,7 +995,7 @@ float3 albedo(Hit h, float footprint, out uint what)
     if (family == 1u) colour = lerp(clamp(lum(colour), 0.08, 0.45), colour, 0.25); // people: tint masks
     what = 1;
     uint palette = its_.its.z & 0x7ffffffu;
-    if (generic && palette != 0u && isRow(viewOf(palette), IS_ROW))
+    if (generic && palette != 0u && !NO_VIEW(viewOf(palette)) && !NO_VIEW(gVb) && isRow(viewOf(palette), IS_ROW))
     {
         Texture1D<float4> p = ResourceDescriptorHeap[NonUniformResourceIndex(palette)];
         uint w; p.GetDimensions(w);
@@ -995,11 +1092,26 @@ Lamp lampWhole(uint i)
 }
 float gapOf(Lamp o, float3 l)
 {
-    float gap = max(LAMP_GAP, float(o.held & 65535u) * 0.001);
+    uint raw = o.held & 65535u;
+    float gap = max(LAMP_GAP, raw < 65535u ? float(raw) * 0.001 : 0.0);
     if ((o.haze & 0x800000u) != 0u) gap = max(gap, 1.2);
     return o.held >> 21 ? max(gap, min(float(o.held >> 21) * 0.001 / max(-dot(l, o.axis), 0.2), LENT_FAR)) : gap;
 }
 float gapOf(uint i, float3 l) { return gapOf(lampOf(i), l); }
+// In ofLamps (the title's own lamp-ray structure, which skips lamp fittings via 0xFFC000), end rays at the title's
+// own w104 distance (FIX_NEAR) instead of LAMP_GAP, while keeping vehicle and lent gaps.
+float gapOfOwn(Lamp o, float3 l)
+{
+    if (!FIX(FIX_NEAR)) return gapOf(o, l);
+    uint raw = o.held & 65535u;
+    float gap = raw < 65535u ? max(float(raw) * 0.001, 0.005) : LAMP_GAP;
+    if ((o.haze & 0x800000u) != 0u) gap = max(gap, 1.2);
+    return o.held >> 21 ? max(gap, min(float(o.held >> 21) * 0.001 / max(-dot(l, o.axis), 0.2), LENT_FAR)) : gap;
+}
+// Whether this pixel is indoors by the title's stencil ("place"), where the lamp lights the outdoors alone (FIX_INDOOR).
+static bool gIndoor = false;
+bool lampBarred(Lamp o) { return gIndoor && (o.clip & LAMP_OUTDOORS) != 0u; }
+bool lampBarred(uint i) { return gIndoor && (lampClip(i) & LAMP_OUTDOORS) != 0u; }
 // The lamp in place "j" of those near a place, whose words "low" and "high" are ("grid").
 uint lampHere(uint4 low, uint4 high, uint j)
 {
@@ -1326,6 +1438,20 @@ float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, world.Load(OF
 #else
 float doors(Lamp o, float3 v) { return doors(o.side, o.g.x, o.e.z, o.beam1.x, v, o.axis); }
 #endif
+// A surface near a lamp has its light as from a ball, not from a point: what is around a bulb and turned away from its
+// middle is lit too, as the title has it ("round_light_at" of tiled_lighting.hlsli, FIX_BALL).
+static bool gBall = false;
+// How much a surface gets of that, as a cosine. "c": the cosine to its middle, below 0 if that lies behind the surface;
+// "s2": its size over its distance, squared (1 where the surface touches it).
+float roundFaces(float c, float s2)
+{
+    s2 = clamp(s2, 1e-4, 0.9999);
+    if (c > 0.0 && c * c > s2) return min(c, 1.0);
+    float sine = sqrt(max(1.0 - c * c, 1e-6));
+    float x = sqrt(1.0 / s2 - 1.0), y = clamp(-x * c / sine, -1.0, 1.0), k = sine * sqrt(max(1.0 - y * y, 0.0));
+    float e = (c * acos(y) - x * k) * s2 + atan(k / max(x, 1e-4));
+    return max(e, 0.0) * INV_PI / s2;
+}
 float share(Lamp o) { return f16tof32(o.clip >> 16); }
 float share(uint i) { return f16tof32(lampClip(i) >> 16); }
 // Cheap bound used only to choose; the chosen light is evaluated in full.
@@ -1341,6 +1467,11 @@ float guessed(Lamp o, float3 p, float3 n, out float leans)
     float3 l = v * rsqrt(max(d2, 1e-8));
     float side = saturate(dot(n, l));
     if (o.type == 2u) { leans = saturate(dot(n, l) + 0.3); side = 1.0; }
+    if (gBall && o.type != 3u)
+    {
+        float faces = roundFaces(dot(n, l), o.size * o.size / max(d2, 1e-8));
+        if (o.type == 2u) leans = max(leans, faces); else side = max(side, faces);
+    }
     float value = o.bright * w * side / (d2 + gClose);
     if (o.type == 1u)
     {
@@ -1360,6 +1491,11 @@ float3 guesses(Lamp o, float3 p, float3 n, float3 m, float3 c)
     float d2 = dot(v, v), w = window(d2, o.reach);
     if (w <= 0.0) return 0.0;
     float3 l = v * rsqrt(max(d2, 1e-8)), side = o.type == 2u ? float3(saturate(dot(n, l) + 0.3), 1.0, 1.0) : saturate(float3(dot(n, l), dot(m, l), dot(c, l)));
+    if (gBall && o.type != 3u)
+    {
+        float faces = roundFaces(dot(n, l), o.size * o.size / max(d2, 1e-8));
+        side.x = max(side.x, faces);
+    }
     if (!any(side > 0.0)) return 0.0;
     float value = o.bright * w / (d2 + gClose);
     if (o.type == 1u)
@@ -1383,7 +1519,7 @@ float3 beam(Lamp o, float3 v, float3 l, float d2)
     if (b.x == 0u || type == 3u) return 1.0;
     float3 axis = o.axis, side = o.side, across = cross(axis, side), t;
     uint slot = min(b.x, NOTHING);
-    if (!(type == 1u ? isFlat(slot, IS_LAMP) : isRound(slot, IS_LAMP))) return 1.0;
+    if (NO_VIEW(slot) || !(type == 1u ? isFlat(slot, IS_LAMP) : isRound(slot, IS_LAMP))) return 1.0;
     if (type == 1u)
     {
 #ifdef SORTED
@@ -1429,6 +1565,11 @@ float3 lampLight(Lamp o, float3 p, float3 n, float least, out float3 l, out floa
     float3 to = l;
     [branch] if (gNear > 0.0) { v = lifted(v, n); d2 = dot(v, v); to = v * rsqrt(max(d2, 1e-8)); }
     cosine = saturate(dot(n, to));
+    if (gBall && type != 3u)
+    {
+        float3 o_ = type == 1u ? v + axis * (float(o.more >> 24) / 255.0) : v;
+        cosine = roundFaces(dot(n, to), r2 / max(dot(o_, o_) + (type == 1u ? r2 : 0.0), 1e-8));
+    }
     float faces = max(cosine, least), near = gClose, value = fade * faces * r2 / (d2 + near);
     if (type == 1u)
     {
@@ -1682,7 +1823,7 @@ template<uint MOST> float3 direct(float3 p, float3 n, uint turns, float near)
         if (gOtherSide && ownGlass(lamp, dist, l)) continue;
         float often = gWorth > 0.0 ? min(lum(v) * gWorth / WORTH_LEAST, 1.0) : 1.0;
         if (often < 1.0 && rnd() >= often) continue;
-        if (clearToLamp(o, l, max(dist - gapOf(lamp, l), 0.01)))
+        if (clearToLamp(o, l, max(dist - gapOf(lamp, l), 0.01), max(dist - gapOfOwn(lamp, l), 0.01)))
         {
             v *= panes();
             e += v / often; gLit |= 2u;
@@ -1820,7 +1961,7 @@ void settings()
     world.Store(OFF_PATH + 456u, 0);
     uint2 sum = world.Load2(704);
     float level = sum.y > 16u ? exp2(float(sum.x) / (256.0 * float(sum.y)) - 24.0) : 0.05;
-    world.Store(112, leftOut);
+    world.Store(112, leftOut & 0xffu);
     // The hints count in steps of how bright the picture was ("gLevel"). By how much such a step is another
     // now: else what they give back on a wall went up and down with whatever else came into the picture.
     float step_ = gLevel * gCam.exposure / max(level * camera(gTick ^ 1u).exposure, 1e-20);
@@ -1889,7 +2030,8 @@ bool solidShadow(uint record, uint prim, float2 bary, uint instance, float3 p)
     Thing t = thingOf(record);
     if (t.head.y & 32u) { float s = silhouette(instance, p); return s >= 0.0 && s >= t.least; }
     if (t.head.x & SEE_THROUGH) return false;
-    bool leaf = (t.head.x & 7u) == 3u, none = viewOf(t.its.x) == 0u;
+    uint slot = viewOf(t.its.x);
+    bool leaf = (t.head.x & 7u) == 3u, none = slot == 0u || NO_VIEW(slot);
     if (!leaf && (none || !cutOut(t))) return true;
     // Trees far off as the eye sees them: the ones above cast their shade.
     if (none) return false;
@@ -1905,7 +2047,7 @@ bool stopsSun(uint record, uint prim, float2 bary, bool front, uint instance, fl
     if (t.head.y & 32u) { float s = silhouette(instance, p); return s >= 0.0 && s >= t.least; }
     bool leaf = (t.head.x & 7u) == 3u;
     uint slot = viewOf(t.its.x);
-    if (slot == 0u) return false;
+    if (slot == 0u || NO_VIEW(slot)) return false;
     if ((t.head.x & 245760u) || !(t.least > 0.0)) return leaf && isFlat(slot, IS_CUT);
     // (A sheet with one side only is there for those who look at it.)
     if (!leaf && ((t.head.x & SEE_THROUGH) || !(front || (t.head.x & 256u)))) return false;
@@ -1924,13 +2066,10 @@ float block(uint which, uint mask, float3 o, float3 d, float tmin, float tmax)
     while (q.Proceed())
     {
         if (++n > 64u) { q.Abort(); break; }
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
-        {
-            uint record = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u;
-            float3 at = o + d * q.CandidateTriangleRayT();
-            if (gSunRays ? stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), at)
-                         : solidShadow(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), at)) q.CommitNonOpaqueTriangleHit();
-        }
+        uint record = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u;
+        float3 at = o + d * q.CandidateTriangleRayT();
+        if (gSunRays ? stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), at)
+                     : solidShadow(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateInstanceID(), at)) q.CommitNonOpaqueTriangleHit();
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
     gBlocker = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;
@@ -2127,11 +2266,8 @@ float building(float3 o, float3 d, float tmin, float tmax)
     while (q.Proceed())
     {
         if (++n > 64u) { q.Abort(); break; }
-        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
-        {
-            uint record = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u;
-            if (stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT())) q.CommitNonOpaqueTriangleHit();
-        }
+        uint record = ((q.CandidateInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CandidateGeometryIndex()) * 116u;
+        if (stopsSun(record, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleFrontFace(), q.CandidateInstanceID(), o + d * q.CandidateTriangleRayT())) q.CommitNonOpaqueTriangleHit();
     }
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
     gBlocker = ((q.CommittedInstanceContributionToHitGroupIndex() & 0xffffffu) + q.CommittedGeometryIndex()) * 116u;

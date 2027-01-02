@@ -76,7 +76,8 @@ void putLight(uint3 id : SV_DispatchThreadID)
     if (all(id.xy == 0u)) { MARK(4u) world.Store2(OFF_PATH + 404u, full); }
     float part = share(id.xy, full);
     bool packed = cbMain_d[2].w != 0u;
-    bool tight = cbTone_d[42].x != 0u, empty = (cut() & 4u) != 0u;
+    uint cuts = cut();
+    bool tight = cbTone_d[42].x != 0u, empty = (cuts & 4u) != 0u;
     if (empty && bare(id.xy, full))
     {
         if (packed) lightPacked[id.xy] = asfloat(pack9e5(0.0)).xxxx; else lightFloat[id.xy] = 0.0;
@@ -102,7 +103,7 @@ void putLight(uint3 id : SV_DispatchThreadID)
         float3 behind = tight ? unpack9e5(asuint(thruPacked[id.xy].x)) : thruFloat[id.xy].rgb;
         uint v = skin ? 0xffffffffu : beside;
         // Not known before this frame: about what comes to its front.
-        float3 far_ = v != 0xffffffffu ? unpack9e5(v) : cut() & 5u ? 0.6 * ours : behind;
+        float3 far_ = v != 0xffffffffu ? unpack9e5(v) : cuts & 5u ? 0.6 * ours : behind;
         behind = lerp(behind, far_, part);
         if (tight) thruPacked[id.xy] = asfloat(pack9e5(behind)).xxxx; else thruFloat[id.xy] = float4(behind, 0.0);
     }
@@ -285,13 +286,13 @@ void wideCone(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= full) || (world.Load(OFF_PATH + 392u) & 4u) == 0u) return;
     float4 v = cone[id.xy];
     uint2 f = world.Load2(16);
+    float part = share(id.xy, full); // (read before writing OFF_FG, Tequila v2.0.0 f6b5aa27)
     if (world.Load(4) == MAGIC && all(full == f.xy) && f.x * f.y <= PIXELS)
     {
         // As it was, for "light": it has the grass, the rays' scene has not.
         uint3 c = uint3(saturate(v.xyz) * 255.0 + 0.5);
         world.Store(OFF_FG + (id.y * f.x + id.x) * 16u + 12u, c.x | c.y << 8 | c.z << 16);
     }
-    float part = share(id.xy, full);
     if (part <= 0.0) return;
     float3 way = v.xyz * 2.0 - 1.0;
     float size = length(way);
@@ -309,7 +310,7 @@ ByteAddressBuffer shifts : register(t253, space1);
 #define TOLD_NAMES 16u
 #define TOLD_LAMPS 512u
 #define TOLD_FIT 4096u
-uint lampWord(uint at) { return lampBuf.Load(at + ((ud[1].w >> 28) & 12u)); }
+uint4 lampWords(uint at) { return lampBuf.Load4(at + ((ud[1].w >> 28) & 12u)); }
 [numthreads(32, 1, 1)]
 void lampsNone(uint3 id : SV_DispatchThreadID)
 {
@@ -325,10 +326,11 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     RWByteAddressBuffer told = ResourceDescriptorHeap[TOLD_OPEN];
     if (i < TOLD_LAMPS) told.Store(TOLD_NAMES + i * 4u, 0xffffffffu);
     if (i >= 1024u || at + 512u > size || (world.Load(OFF_PATH + 392u) & 2u) == 0u) return;
-    float3 place = asfloat(uint3(lampWord(at), lampWord(at + 4u), lampWord(at + 8u)));
+    uint4 first = lampWords(at), second = lampWords(at + 16u), third = lampWords(at + 32u);
+    float3 place = asfloat(first.xyz);
     if (all(place == 0.0) || !all(isfinite(place))) return;
     // Those that light nobody but people ("ALIKE" of trace.hlsl) go, and none of ours comes in their place.
-    if ((world.Load(OFF_PATH + 392u) & 16u) && (lampWord(at + 24u) & 0x20000u))
+    if ((world.Load(OFF_PATH + 392u) & 16u) && (second.z & 0x20000u))
     {
         world.Store(OFF_NAME + i * 4u, 255u);
         world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
@@ -340,23 +342,32 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     uint count = min(world.Load(76), 256u);
     float nearest = 3e38;
     // The two lists name the same lamp differently: its reach, cone and size tell.
-    uint3 own = uint3(asuint(f16tof32(lampWord(at + 12u) & 65535u)), lampWord(at + 28u), lampWord(at + 44u));
-    uint mark = 0u, which = 255u, type = lampWord(at + 24u) >> 30;
+    uint3 own = uint3(asuint(f16tof32(first.w & 65535u)), second.w, third.w);
+    uint mark = 0u, which = 255u, type = second.z >> 30;
     bool beside = false;
     // Both lists are of this frame: the same lamp lies in the very same place.
-    [loop] for (uint k = 0; k < count; k++)
+    // (Four at a time, Tequila v2.0.0 f6b5aa27: few threads run here, hide memory latency.)
+    [loop] for (uint from = 0; from < count; from += 4u)
     {
-        uint a = OFF_LAMP + k * LAMP_SIZE;
-        uint v = world.Load(a + 76u);
-        float away = distance(asfloat(world.Load3(a)), place);
-        uint4 its = world.Load4(a + 56u);
-        // Two lamps may share a place, a long one that makes a fitting shine and
-        // a small one that lights the room: ours may have only one of them, and
-        // the other is not to go with it.
-        if (away < 0.02 && (world.Load(a + 28u) != type || its.z != own.z || (world.Load(a + 12u) != own.x && its.x != own.y))) { beside = true; continue; }
-        away += world.Load(a + 12u) == own.x && its.x == own.y ? 0.0 : 0.01;
-        if (away < 0.02 && away < nearest) { mark = v; which = k; }
-        nearest = min(nearest, away);
+        uint4 bodies[4];
+        uint n;
+        [unroll] for (n = 0u; n < 4u; n++) bodies[n] = world.Load4(OFF_LAMP + (from + n) * LAMP_SIZE);
+        [unroll] for (n = 0u; n < 4u; n++)
+        {
+            uint k = from + n, a = OFF_LAMP + k * LAMP_SIZE;
+            uint4 body = bodies[n];
+            float away = distance(asfloat(body.xyz), place);
+            if (k >= count || (!(away < 0.02) && !(away < nearest))) continue;
+            uint v = world.Load(a + 76u);
+            uint4 its = world.Load4(a + 56u);
+            // Two lamps may share a place, a long one that makes a fitting shine and
+            // a small one that lights the room: ours may have only one of them, and
+            // the other is not to go with it.
+            if (away < 0.02 && (world.Load(a + 28u) != type || its.z != own.z || (body.w != own.x && its.x != own.y))) { beside = true; continue; }
+            away += body.w == own.x && its.x == own.y ? 0.0 : 0.01;
+            if (away < 0.02 && away < nearest) { mark = v; which = k; }
+            nearest = min(nearest, away);
+        }
     }
     world.InterlockedMin(OFF_PATH + 436u, asuint(nearest));
     if (mark != 0u) world.InterlockedAdd(OFF_PATH + 504u, 1u);
@@ -369,7 +380,7 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
     // Its place in the world, for the next frame's light to shine with it. The
     // title stops only once ours did: neither both nor none, or it flickers.
     // (The lowest bit: it throws no shadow in the title. This list is sure to say so.)
-    world.Store4(OFF_GONE + slot * 16u, uint4(asuint(place + asfloat(world.Load3(80))), (mark & ~3u) | (lampWord(at + 24u) & 0x10000000u ? 0u : 1u)));
+    world.Store4(OFF_GONE + slot * 16u, uint4(asuint(place + asfloat(world.Load3(80))), (mark & ~3u) | (second.z & 0x10000000u ? 0u : 1u)));
     if ((mark & 2u) == 0u)
     {
         world.InterlockedOr(OFF_PATH + (i >> 5) * 4u, 1u << (i & 31u));
@@ -382,14 +393,15 @@ void lampsKnown(uint3 id : SV_DispatchThreadID)
 void lampsTold(uint3 id : SV_DispatchThreadID)
 {
     RWByteAddressBuffer told = ResourceDescriptorHeap[TOLD_OPEN];
-    uint width = world.Load(16), wide = (width + 7u) >> 3;
+    uint2 full = world.Load2(16);
+    uint wide = (full.x + 7u) >> 3, high = (full.y + 7u) >> 3;
     if (all(id.xy == 0u))
     {
         uint slot = min(lists.Load(((ud[1].x + 768u) >> 5) << 2), 999999u);
         ByteAddressBuffer scene = ResourceDescriptorHeap[slot];
         told.Store2(0u, uint2((world.Load(OFF_PATH + 392u) & 2u) ? scene.Load((1808u + shifts.Load(slot << 2)) & ~3u) : 0u, wide));
     }
-    if (id.x < wide) told.Store2(TOLD_FIT + (id.y * wide + id.x) * 8u, world.Load2(fitAt(id.xy, width)));
+    if (id.x < wide && id.y < high) told.Store2(TOLD_FIT + (id.y * wide + id.x) * 8u, world.Load2(fitAt(id.xy, full.x)));
 }
 // Takes them out of every tile's lamps: ours light the pixel already.
 [numthreads(8, 8, 1)]
@@ -438,13 +450,21 @@ void lampsSame(uint3 id : SV_DispatchThreadID)
     uint a = OFF_LAMP + id.x * LAMP_SIZE, v = world.Load(a + 76u), count = min(world.Load(OFF_PATH + 396u), 256u);
     float3 p = asfloat(world.Load3(a)) + asfloat(world.Load3(80));
     bool gone = false, same = false, plain = false;
-    [loop] for (uint k = 0; k < count && !same; k++)
+    // (Four at a time, as in "lampsKnown", Tequila v2.0.0 f6b5aa27.)
+    [loop] for (uint k = 0; k < count && !same; k += 4u)
     {
-        uint4 g = world.Load4(OFF_GONE + k * 16u);
-        float away = distance(asfloat(g.xyz), p);
-        same = (g.w & ~3u) == (v & ~3u) && away < SAME_LAMP;
-        if (same || (away < 0.1 && !gone)) plain = (g.w & 1u) != 0u;
-        gone = gone || same || away < 0.1;
+        uint4 four[4];
+        uint i;
+        [unroll] for (i = 0u; i < 4u; i++) four[i] = world.Load4(OFF_GONE + (k + i) * 16u);
+        [unroll] for (i = 0u; i < 4u; i++)
+        {
+            uint4 g = four[i];
+            if (same || k + i >= count) continue;
+            float away = distance(asfloat(g.xyz), p);
+            same = (g.w & ~3u) == (v & ~3u) && away < SAME_LAMP;
+            if (same || (away < 0.1 && !gone)) plain = (g.w & 1u) != 0u;
+            gone = gone || same || away < 0.1;
+        }
     }
     world.Store(a + 76u, gone ? v & ~2u : v | 2u);
     if (plain) world.Store(OFF_CLIP + id.x * 256u, world.Load(OFF_CLIP + id.x * 256u) | LAMP_PLAIN);

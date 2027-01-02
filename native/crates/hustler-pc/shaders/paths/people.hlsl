@@ -65,7 +65,7 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
         uint i = lampHere(low, high, j);
         [branch] if (!cell) i = min(lampFar(j), 255u);
         Lamp o = lampOf(i);
-        if (i >= gCount || o.gleam < 0.0 || (o.clip & notFor(true))) continue;
+        if (i >= gCount || o.gleam < 0.0 || (o.clip & notFor(true)) || lampBarred(o)) continue;
         float3 l = normalize(o.at - p);
         float w = guess(o, p, s.hair ? l : n);
         if (w > 0.0 && s.hair) w *= lum(hairBehind(s, l, colour, 0.3)) + 1e-3;
@@ -101,7 +101,7 @@ float3 oneLamp(uint own, Pixel s, float3 p, float3 n, float3 from, uint2 fit)
     to /= span;
     if (!s.hair && !(dot(to, n) > 0.0)) return 0.0;
     gSkip = 0.004;
-    bool gets = clearToLamp(from, to, max(span - max(gapOf(lamp, to), held), 0.01));
+    bool gets = clearToLamp(from, to, max(span - max(gapOf(lamp, to), held), 0.01), max(span - max(gapOfOwn(lamp, to), held), 0.01));
     gSkip = 0.0;
     if (!gets) return 0.0;
     e *= panes();
@@ -179,6 +179,7 @@ void flesh(uint3 id : SV_DispatchThreadID)
     float z = asfloat(g.x);
     if (!known || !(hair || outer.person) || !(z > 0.0 && z < (hair ? HAIR_FAR : SKIN_FAR))) return;
     Place o = place(id.xy, index, g, z);
+    gIndoor = FIX(FIX_INDOOR) && stencilled(id.xy);
     if (!isNear(o.s.p)) return;
     loadLamps();
     axes();

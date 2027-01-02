@@ -18,9 +18,29 @@
 // 16384 lamps, 256 x 96 bytes
 // 65536 pixels
 #define MAGIC 0x50543237u
-// How many pixels the picture may have; the larger card's build keeps more
-// (-DBIG; render/paths.rs, Size).
-#ifdef BIG
+// What is put right on top of VIPT 0.4.2, a bit each (ported from Tequila v2.0.0 6fe7e00c / Cobalt 1.0.5 / thefrizzynero; LARP_VIPT_QUALITY).
+#define FIX_ROUND 0x1u // the corners' normals are unpacked once
+#define FIX_VIEWS 0x2u // what names no view of the title's is not read
+#define FIX_SEED 0x4u // a cell that grew begins with the mean of the smaller ones
+#define FIX_CLOSE 0x8u // of many lamps in a tile the eight that the eye passes closest
+#define FIX_TILES 0x10u // what a tile knew of the lamps is of the place it showed
+#define FIX_CALM 0x20u // what was cut of bright rays comes back slowly
+#define FIX_SAME 0x40u // the way a tile's light comes from is kept for the same surface alone
+#define FIX_CLOTH 0x80u // lamps that come in flat over what people wear
+#define FIX_OWN 0x100u // what holds for leaves and curtains holds for their own pixels alone
+#define FIX_PLANTS 0x200u // the shade among plants by the matter, and none indoors
+#define FIX_RECALL 0x400u // the last frame's way only from the same face
+#define FIX_BALL 0x800u // what is close to a lamp gets its light as from a ball
+#define FIX_SENDS 0x1000u // through a leaf as much of a lamp as the title sends on
+#define FIX_INDOOR 0x2000u // lamps of the outdoors alone light nothing indoors
+#define FIX_NEAR 0x4000u // rays to a lamp end where the title's own do
+#define FIX_BACK 0x8000u // what is turned away from the sun keeps the title's shade
+#define FIX_SHEER 0x10000u // and so does what is thin, whichever way it is turned
+#define FIX_CRISP 0x20000u // the shade of leaves close by is the rays' own
+// How many pixels the picture may have: usual, large (-DBIG), or native 4K (-DUHD; render/paths.rs, Size).
+#if defined(UHD)
+#define PIXELS 8294400u
+#elif defined(BIG)
 #define PIXELS 4980736u
 #else
 #define PIXELS 2097152u
@@ -32,6 +52,7 @@
 #define OFF_LAMP 16384u
 #define LAMP_SIZE 96u
 #define LAMP_PLAIN 4096u // in the first word of its OFF_CLIP: it throws no shadow in the title
+#define LAMP_OUTDOORS 8192u // and: by the title's own mark it lights nothing indoors
 // What each of the title's lamps was in the last frame, 248 x 32 bytes.
 #define OFF_OLD 40960u
 // The beam of each of our lamps, 256 x 32 bytes: the picture of it, how its
@@ -316,7 +337,7 @@ uint sunAt(uint i) { return OFF_SUNS + 16u + SUNS * 4u + i * 128u; }
 // really gets there (3 x 8 bits, MIST_LEFT), how often it was looked at (8: 0 never, 1 only for the lamps).
 // Then the sums from the eye to the far end of each cell, by how much the haze takes on its way, 12 bytes: the light the title lacks, that of its lamps, and
 // what of that is there.
-#ifdef BIG
+#if defined(BIG) || defined(UHD)
 #define MIST_X 240u
 #define MIST_Y 108u
 #else

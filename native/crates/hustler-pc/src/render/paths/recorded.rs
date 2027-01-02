@@ -78,34 +78,35 @@ impl Recorder {
         unsafe {
             // (Only the second gather has what cloth is like at hand, and it may come behind our light: it is for the next frame's.)
             if role == Role::GatherB {
-                self.beside_theirs(list, pipe, &world, own, &[(Cloth, ONCE)]);
+                self.beside_theirs(list, pipe, &world, own, &[(Cloth, ONCE)], false);
             }
             match role {
                 Role::Probes => {
-                    self.beside_theirs(list, pipe, &world, own, &[(Records, ONCE)]);
+                    self.beside_theirs(list, pipe, &world, own, &[(Records, ONCE)], false);
                 }
                 Role::Lights if !std::mem::replace(&mut self.done.lit, true) => {
-                    let steps = [(LampsBegin, ONCE), (LampsMask, [64, 1, 1]), (LampsCopy, [4, 1, 1]), (Sky, [4, 4, 1]), (Clouds, [32, 32, 1]), (TheirHaze, [1, 2, 1]), (SkyFine, [32, 32, 1])];
-                    self.beside_theirs(list, pipe, &world, own, &steps);
+                    // LampsMask, Sky, SkyFine, Clouds and TheirHaze are mutually independent after LampsBegin; LampsCopy reads LampsMask.
+                    let steps = [(LampsBegin, ONCE), (LampsMask, [64, 1, 1]), (Sky, [4, 4, 1]), (SkyFine, [32, 32, 1]), (Clouds, [32, 32, 1]), (TheirHaze, [1, 2, 1]), (LampsCopy, [4, 1, 1])];
+                    self.beside_theirs(list, pipe, &world, own, &steps, false);
                 }
                 // (Each time: the tables may move from frame to frame.)
-                Role::Materials => _ = self.beside_theirs(list, pipe, &world, own, &[(Materials, ONCE)]),
-                Role::Series => _ = self.beside_theirs(list, pipe, &world, own, &[(Series, ONCE)]),
+                Role::Materials => _ = self.beside_theirs(list, pipe, &world, own, &[(Materials, ONCE)], false),
+                Role::Series => _ = self.beside_theirs(list, pipe, &world, own, &[(Series, ONCE)], false),
                 Role::SunRays | Role::SunRaysUntiled if !std::mem::replace(&mut self.done.noted, true) => {
-                    _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)]);
+                    _ = self.beside_theirs(list, pipe, &world, own, &[(SunRecords, ONCE)], false);
                 }
                 Role::LampRays => {
                     self.note_lamps(pipe);
                     if paths::running() && !self.done.told {
                         let steps = [(LampsNoneYet, ONCE), (LampsKnownYet, [16, 1, 1]), (LampsTold, every(groups(picture, 64)))];
-                        self.done.told = self.beside_theirs(list, pipe, &world, own, &steps);
+                        self.done.told = self.beside_theirs(list, pipe, &world, own, &steps, false);
                     }
                 }
-                Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)]),
+                Role::LampShadows => _ = self.beside_theirs(list, pipe, &world, own, &[(NightInputs, ONCE)], false),
                 Role::HazeLamps | Role::Haze if paths::running() && paths::fine() && !std::mem::replace(&mut self.done.hazed, true) => {
-                    self.beside_theirs(list, pipe, &world, own, &[(MistBefore, full)]);
+                    self.beside_theirs(list, pipe, &world, own, &[(MistBefore, full)], false);
                 }
-                Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)]),
+                Role::SunFirst if paths::running() => self.done.sunlit = self.beside_theirs(list, pipe, &world, own, &[(SunInputs, ONCE)], false),
                 Role::GatherA | Role::GatherB if !std::mem::replace(&mut self.done.gathered, true) => {
                     let Some(scenes) = self.scenes() else {
                         paths::rests();
@@ -120,7 +121,7 @@ impl Recorder {
                     } else {
                         [(PictureB, full), (LampsSameB, [4, 1, 1]), (BeginB, ONCE), (PaintB, full)]
                     };
-                    if self.beside_theirs(list, pipe, &world, own, &steps) {
+                    if self.beside_theirs(list, pipe, &world, own, &steps, true) {
                         self.traced(list, &world, own, &scenes, picture, Frame::Light);
                     } else {
                         paths::rests();
@@ -128,14 +129,14 @@ impl Recorder {
                 }
                 Role::Glass if paths::running() => {
                     let Some(scenes) = self.scenes() else { return };
-                    self.done.glass = self.beside_theirs(list, pipe, &world, own, &[(GlassInputs, full)]);
+                    self.done.glass = self.beside_theirs(list, pipe, &world, own, &[(GlassInputs, full)], true);
                     if self.done.glass {
                         self.traced(list, &world, own, &scenes, picture, Frame::Glass);
                     }
                 }
                 Role::Water if paths::running() => {
                     let Some(scenes) = self.scenes() else { return };
-                    self.done.water = self.beside_theirs(list, pipe, &world, own, &[(WaterBegin, ONCE), (WaterInputs, full)]);
+                    self.done.water = self.beside_theirs(list, pipe, &world, own, &[(WaterBegin, ONCE), (WaterInputs, full)], true);
                     if self.done.water {
                         self.traced(list, &world, own, &scenes, picture, Frame::Water);
                     }
@@ -203,11 +204,13 @@ impl Recorder {
             _ => return,
         };
         // SAFETY: the caller's.
-        unsafe { self.beside_theirs(list, pipe, &world, own, steps) };
+        unsafe { self.beside_theirs(list, pipe, &world, own, steps, false) };
     }
 
     /// Runs programs of ours with the tables of the engine's dispatch. `false`: there are none.
-    unsafe fn beside_theirs(&mut self, list: &List, pipe: Pipe, world: &World, own: &Own, steps: &[Step]) -> bool {
+    /// `then_ours`: our own traced pass runs right next (which emits its own barrier before starting, Tequila v2.0.0 `4f18400f`).
+    unsafe fn beside_theirs(&mut self, list: &List, pipe: Pipe, world: &World, own: &Own, steps: &[Step], then_ours: bool) -> bool {
+        let fast = paths::fast_barriers();
         // SAFETY: the caller's; every program runs with the root signature and the plan it was made with.
         unsafe {
             let Some(roots) = self.tables_now(pipe) else { return false };
@@ -215,7 +218,10 @@ impl Recorder {
             // (What the engine said waits says nothing of ours: they wait for everything, and what comes behind them does.)
             self.tracker.memory();
             self.tracker.emit(list);
-            for &(program, [x, y, z]) in steps {
+            for (i, &(program, [x, y, z])) in steps.iter().enumerate() {
+                if fast && i > 0 && !beside_the_last(program) {
+                    passes::done(list);
+                }
                 let Some(given) = own.given(program) else { return false };
                 self.mark(kind_of(program.name()), || format!("paths: {}", program.name()));
                 let state = own.state(program);
@@ -223,6 +229,11 @@ impl Recorder {
                 list.SetPipelineState(state);
                 self.inputs(list, pipe, &roots, &given.signature, &given.plan, 0);
                 list.Dispatch(x, y, z);
+                if !fast {
+                    passes::seen(list);
+                }
+            }
+            if fast && !then_ours {
                 passes::seen(list);
             }
         }
@@ -342,4 +353,11 @@ enum Frame {
 /// A kind of work for the card's clock, by its name (one of ours is always the same string).
 fn kind_of(name: &'static str) -> u64 {
     name.as_ptr() as u64 | 1 << 62
+}
+
+/// Programs beside the engine's that touch disjoint memory from the step immediately before them (`4f18400f`),
+/// so they can overlap without a global barrier between them.
+fn beside_the_last(program: Program) -> bool {
+    use Program::*;
+    matches!(program, Sky | SkyFine | Clouds | TheirHaze | LampsSameA | LampsSameB | PutWaves | FogLight | MistLamps | AirKnown)
 }

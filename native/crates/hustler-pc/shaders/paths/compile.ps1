@@ -14,8 +14,8 @@ if (!(Test-Path (Join-Path (Split-Path $Dxc) 'dxil.dll'))) { throw "no dxil.dll 
 $all = @'
 path cellsFind cellsFind
 path skin skin
-path fog fog -DHAZE
-mist mist mist -DHAZE
+path fog fog -DHAZE -DONE_WALK
+mist mist mist -DHAZE -DONE_WALK
 stages tally tally
 stages tallyMore tallyMore
 stages cellsAim cellsAim
@@ -29,12 +29,12 @@ stages starts starts
 stages aim aim
 stages shoot shoot
 stages shade shade -DLIGHT_ONES
-stages shadeHeavy shadeHeavy -DHEAVY
+stages shadeHeavy shadeHeavy -DHEAVY -DONE_WALK
 stages shadeSorted shadeSorted -DLIGHT_ONES -DSORTED
-stages shadeSorted heavySorted -DHEAVY -DSORTED
+stages shadeSorted heavySorted -DHEAVY -DSORTED -DONE_WALK
 stages leafSun leafSun
-stages goOn goOn -DGOING
-stages goOnSorted goOnSorted -DGOING -DSORTED
+stages goOn goOn -DGOING -DONE_WALK
+stages goOnSorted goOnSorted -DGOING -DSORTED -DONE_WALK
 stages settle settle
 stages settleGleam settleGleam
 stages choose choose
@@ -47,7 +47,7 @@ stages mix mix
 people flesh flesh
 stages evenFind evenFind
 stages even even
-truth truth truth
+truth truth truth -DONE_WALK
 trace settings settings
 trace farAge farAge
 trace farAdd farAdd
@@ -107,10 +107,10 @@ pane waterInputs waterInputs -DWATER
 pane waterPut waterPut -DPUT -DWATER
 glass glassFind glassFind
 glass glassTally glassTally
-glass glassTrace glassTrace
+glass glassTrace glassTrace -DONE_WALK
 glass waterFind waterFind -DWATER
 glass waterTally waterTally -DWATER
-glass waterTrace waterTrace -DWATER
+glass waterTrace waterTrace -DWATER -DONE_WALK
 glass waterMix waterMix -DWATER
 '@ -split "`r?`n" | Where-Object { $_ } | ForEach-Object { , ($_ -split ' ') }
 
@@ -137,7 +137,7 @@ $names = @($all | ForEach-Object { $_[2] })
 
 $Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 if ($Only.Count) { $all = @($all | Where-Object { $Only -contains $_[2] }) }
-$jobs = foreach ($size in 'usual', 'large') {
+$jobs = foreach ($size in 'usual', 'large', 'uhd') {
     New-Item -ItemType Directory -Force (Join-Path $PSScriptRoot $size) | Out-Null
     foreach ($job in $all) { @{ size = $size; job = $job } }
 }
@@ -150,6 +150,7 @@ foreach ($each in $jobs) {
     while (@($running | Where-Object { !$_.process.HasExited }).Count -ge $Threads) { Start-Sleep -Milliseconds 40 }
     $source, $entry, $name, $options = $each.job
     if ($each.size -eq 'large') { $options = @($options) + '-DBIG' }
+    elseif ($each.size -eq 'uhd') { $options = @($options) + '-DUHD' }
     $start = New-Object Diagnostics.ProcessStartInfo $Dxc
     # (The other programs of the file have no place in a library, which the compiler says of each.)
     $target = if ($options -contains '-DSORTED') { "-T lib_6_9 -exports $entry -Wno-misplaced-attributes" } else { "-T cs_6_6 -E $entry" }

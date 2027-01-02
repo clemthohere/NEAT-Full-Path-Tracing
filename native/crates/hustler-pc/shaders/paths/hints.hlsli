@@ -418,6 +418,13 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         // came since is none either: believed as one, the mean went up at once and was gone ten frames later.)
         float l = lum(back), held = clamp(l, soon.x / CUT_STRAY, soon.x * CUT_RARE);
         if (held != l) { back *= l > 0.0 ? held / l : 0.0; of_ = min(of_, 2.0 * soon.y); }
+        // (After Cobalt 1.0.5 / Tequila v2.0.0 6fe7e00c.) Limit per-frame lift after a stray bright ray
+        // (e.g. a passing headlight on a dark road), while still following real light changes (anew).
+        if (FIX(FIX_CALM) && !(anew > 0.05))
+        {
+            float before = cutWays(kept.w) > CUT_LEAST ? lum(asfloat(kept.xyz)) * gStep : 0.0, most = before + 0.02 * (before + worth_ / max(told_.w, 1e-3)), much = lum(back);
+            if (much > most) back *= most / much;
+        }
         // Over as many frames as it takes, the rays and those that got to the sky alike.
         uint sky = world.Load(OFF_HINT + hint * 16u + 12u), was = sky >> 24, ago = world.Load(OFF_HINT_SKY + hint * 4u);
         came += ago & ~HINT_OPENED;

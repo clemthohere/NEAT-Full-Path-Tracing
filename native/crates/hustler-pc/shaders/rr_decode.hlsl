@@ -554,9 +554,11 @@ void as_traced(uint2 pixel, float3 ray, inout float3 alb, inout float3 specular,
     uint stuff = paths.Load(STUFF_AT + index_of(pixel) * 4u);
     bool velvet = (stuff & 0x400000u) != 0u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u);
     bool hair = (stuff & 0xfc7f0000u) == 0x4000000u && ((stuff >> 23) & 7u) == (paths.Load(0) & 7u);
-    bool person = (paths.Load(RAISE_SUN + index_of(pixel) * 4u) & 0xc0000000u) == 0xc0000000u;
-    float raise = (hair || person) ? 1.0 : relief(pixel);
-    [branch] if ((over.y >> 31) != 0u)
+    bool person = hair || (paths.Load(RAISE_SUN + index_of(pixel) * 4u) & 0xc0000000u) == 0xc0000000u;
+    float raise = person ? 1.0 : relief(pixel);
+    // Keep characters' decoded G-buffer guides intact instead of overwriting them with clearcoat/velvet/wet-film second layers (Tequila v2.0.0 c74cb348).
+    bool keep_person = person && (paths_say & 0x2000000u) != 0u;
+    [branch] if (!keep_person && (over.y >> 31) != 0u)
     {
         float second = float((over.y >> 24) & 127u) / 127.0;
         // Water on it, and what else mirrors there ("filmAt" of paths/path.hlsl; not of people's hair).
@@ -1988,7 +1990,8 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
         uint idx = index_of(id.xy);
         uint2 over = paths.Load2(FACE_AT + idx * 16u + 8u);
         float top = float((over.y >> 24) & 127u) / 127.0;
-        [branch] if ((over.y >> 31) != 0u && (paths_say & 0x1000000u) == 0u)
+        bool person_layer = (paths_say & 0x2000000u) != 0u && (paths.Load(RAISE_SUN + idx * 4u) & 0xc0000000u) == 0xc0000000u;
+        [branch] if (!person_layer && (over.y >> 31) != 0u && (paths_say & 0x1000000u) == 0u)
         {
             uint stuff = paths.Load(STUFF_AT + idx * 4u);
             uint path_film = 0u;

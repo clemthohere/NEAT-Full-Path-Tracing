@@ -302,7 +302,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     if (!cellAsked(at, true, c)) return;
     gSeed = hash32(c.cell * 0x9e3779b1u + 0x1b873593u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
-    float3 before = asfloat(c.was.xyz), before1 = asfloat(c.was1.xyz), sun = 0.0, rest = 0.0;
+    float3 before = asfloat(c.was.xyz), before1 = asfloat(c.was1.xyz), sun = 0.0, rest = 0.0, peak = 0.0;
     float sure = c.sure, turns = float(CELL_RAYS);
     // Only what no light is gets cut: beside a lamp close to its wall rays often find a
     // thousand times what is usual, and all places that wall lights went without it.
@@ -322,6 +322,7 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     {
         uint2 found = world.Load2(foundAt(first + i));
         float3 d = unpackNormal(world.Load(rayAt(first + i) + 4u)), came = aired(c.p + c.n * CELL_OUT, d, f16tof32(found.y & 32767u), unpack9(found.x) / max(gCam.exposure, 1e-20), 0.0);
+        peak = max(peak, came);
         float room = 0.0;
         if (hinted)
         {
@@ -339,7 +340,11 @@ void cellsSettle(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (most(came) > bright) { bright = most(came); brightest = i; }
         rest += bounded(came, (top + 8.0 * INV_PI * lum(before1)) * wider + room) * PI;
     }
-    rest /= turns;
+    // A hint can under-predict a bright direction and raise one sample far above
+    // the radiance returned by any ray (Tequila v2.0.0 a49b0c0f). In a closed
+    // room the rays can all read the cache itself. Keep the diffuse average
+    // within the incident range in each channel before feeding it back.
+    rest = min(rest / turns, peak * PI);
     // What bounces is much the same on the cells beside: they share what they
     // know, so that each stands for many rays and still follows at once. Far
     // brighter or darker ones lie behind a wall.
@@ -409,7 +414,7 @@ uint waysAsked(Pixel s) { return min((samples & 255u) * (s.person && s.z < 14.0 
 // room for more, but no pixel gets more there than the most thorough profile has
 // at 1712 x 960, where that room is its bound (2.6): a finer picture needs fewer
 // for each, not more.
-#ifdef BIG
+#if defined(BIG) || defined(UHD)
 uint rayShare() { return min(clamp(gFull.x * gFull.y / 8u * 21u, 4194304u, RAYS), RAYS - cellRays()); }
 #else
 uint rayShare() { return RAYS - cellRays(); }
@@ -522,9 +527,16 @@ groupshared uint gsWant, gsFrom, gsAsked;
 groupshared uint gsHintPick[2], gsHint[2], gsLeansPick;
 groupshared float3 gsHintAt[2], gsHintNormal[2], gsHintPlane;
 groupshared float4 gsHintMirror[2]; // which way what mirrors there faces, and how rough it is
-groupshared float gsHintWay[128]; // what each way is worth (which way it is: "hintWay", a number the compiler knows where the loop is written out)
+// The middle of each way and what it is worth in each of the two hints, four in a row read at once (Tequila v2.0.0 ec5fdc80).
+groupshared float4 gsHintX[16], gsHintY[16], gsHintZ[16], gsHintWorth[32];
 groupshared float gsHintFine[128]; // the same of the parts of those four that are known more finely
 groupshared uint gsHintFines[2];
+float4 hintFourBy(uint k, float4 worth, float3 n)
+{
+    float4 x = gsHintX[k], y = gsHintY[k], z = gsHintZ[k];
+    return worth * float4(hintFaces(float3(x.x, y.x, z.x), n), hintFaces(float3(x.y, y.y, z.y), n), hintFaces(float3(x.z, y.z, z.z), n), hintFaces(float3(x.w, y.w, z.w), n));
+}
+float4 hintFour(uint which, uint k, float3 n) { return hintFourBy(k, gsHintWorth[which * 16u + k], n); }
 bool sameFace(uint which, float3 p, float3 n, float z) { return dot(n, gsHintNormal[which]) > 0.5 && abs(dot(p - gsHintAt[which], gsHintNormal[which])) < 0.02 * z + 0.1; }
 bool hintFits(uint which, float3 p, float3 n, float z) { return gsHint[which] != NO_HINT && sameFace(which, p, n, z); }
 // Whether a mirror finds together with the pixels around ("glitter").
@@ -583,10 +595,12 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
     GroupMemoryBarrierWithGroupSync();
     if (lane == 0u && gsHintPick[1] == 0xffffffffu) { gsHintAt[1] = gsHintAt[0]; gsHintNormal[1] = gsHintNormal[0]; if (gsLeansPick == 0xffffffffu) gsHintMirror[1] = gsHintMirror[0]; }
     GroupMemoryBarrierWithGroupSync();
+    float3 middle = hintWay(lane, 0.5);
+    gsHintX[lane >> 2][lane & 3u] = middle.x; gsHintY[lane >> 2][lane & 3u] = middle.y; gsHintZ[lane >> 2][lane & 3u] = middle.z;
     [unroll] for (uint v = 0; v < 2u; v++)
     {
         uint table = OFF_HINT_WAY + gsHint[v] * HINT_BYTES + lane * 8u;
-        gsHintWay[v * 64u + lane] = gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table));
+        gsHintWorth[v * 16u + (lane >> 2)][lane & 3u] = gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table));
         gsHintFine[v * 64u + lane] = gsHint[v] == NO_HINT ? 0.0 : asfloat(world.Load(table + 512u));
         if (lane == 0u) gsHintFines[v] = gsHint[v] == NO_HINT ? 0u : finesOf(gsHint[v]);
     }
@@ -634,7 +648,8 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         {
             [unroll] for (uint r = 0; r < 8u; r++)
             {
-                [unroll] for (uint b = 0; b < 8u; b++) rows[r] += gsHintWay[which * 64u + r * 8u + b] * hintFaces(hintWay(r * 8u + b, 0.5), s.n);
+                float4 a = hintFour(which, r * 2u, s.n), b = hintFour(which, r * 2u + 1u, s.n);
+                rows[r] = (a.x + a.y) + (a.z + a.w) + (b.x + b.y) + (b.z + b.w);
                 all_ += rows[r];
             }
             if (all_ > 1e-12 && isfinite(all_)) { hinted = gsHint[which] << 18 | asuint(all_) >> 13; all_ = hintTotal(hinted); }
@@ -687,16 +702,28 @@ void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
                 if (hinted && rnd() < HINT_SHARE)
                 {
                     float left = rnd() * all_;
-                    // The row of eight first, then the one in it.
-                    uint b = 0u, end;
-                    [unroll] for (uint r = 0; r < 7u; r++) if (b == r * 8u && left >= rows[r]) { left -= rows[r]; b += 8u; }
+                    // The row of eight first, then four at a time within it.
+                    uint r = 0u;
+                    [unroll] for (uint rr = 0u; rr < 7u; rr++) if (r == rr && left >= rows[rr]) { left -= rows[rr]; r++; }
+                    uint b = r * 8u;
                     float its = 0.0, worth_ = 0.0;
-                    [loop] for (end = b + 8u; b < end; b++)
+                    [unroll] for (uint half_ = 0u; half_ < 2u; half_++)
                     {
-                        worth_ = gsHintWay[which * 64u + b];
-                        its = worth_ * hintFaces(hintWay(b, 0.5), s.n);
-                        if (left < its || b + 1u == end) break;
-                        left -= its;
+                        uint k4 = r * 2u + half_;
+                        float4 w4 = gsHintWorth[which * 16u + k4];
+                        float4 four = hintFourBy(k4, w4, s.n);
+                        float4 rem = float4(left, left - four.x, left - four.x - four.y, left - four.x - four.y - four.z);
+                        float after = rem.w - four.w;
+                        if (after < 0.0 || half_ == 1u)
+                        {
+                            uint sub = rem.y < 0.0 ? 0u : rem.z < 0.0 ? 1u : rem.w < 0.0 ? 2u : 3u;
+                            b = k4 * 4u + sub;
+                            left = rem[sub];
+                            its = four[sub];
+                            worth_ = w4[sub];
+                            break;
+                        }
+                        left = after;
                     }
                     uint fine = fineOf(gsHintFines[which], b);
                     if (fine < FINER)
@@ -1954,6 +1981,8 @@ uint chooseWay(uint2 id, uint index, Place o, float top, out float3 way, out flo
 }
 // Lamps whose own bulb this tile shows: the title goes on lighting it with those.
 groupshared uint gsNear[8], gsNearN, gsFit;
+#define CLOSE_BY 32u
+groupshared uint gsClose[CLOSE_BY]; // how far the eye passes it by, and its number (FIX_CLOSE)
 bool fitted(uint i)
 {
     uint n = min(gsNearN, 8u);
@@ -2067,6 +2096,7 @@ void chooseLamps(Pixel s, uint fresh, Mirrors v, uint at, bool front)
         float q = w / total;
         [unroll] for (uint t = 0; t < 4u; t++)
         {
+            [branch] if (t >= fresh) break;
             if (u[t] < q) { pick[t] = i; chosen[t] = w; u[t] = u[t] / q; }
             else u[t] = (u[t] - q) / max(1.0 - q, 1e-6);
             u[t] = min(u[t], 0.99999994);
@@ -2116,14 +2146,24 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         if (deep < 0.1 || deep > 80.0 || dot(off, off) > wide * wide) continue;
         uint to;
         InterlockedAdd(gsNearN, 1u, to);
-        if (to < 8u) gsNear[to] = i;
+        if (FIX(FIX_CLOSE)) { if (to < CLOSE_BY) gsClose[to] = uint(saturate(sqrt(dot(off, off)) / max(wide, 1e-3)) * 65535.0) << 8 | i; }
+        else if (to < 8u) gsNear[to] = i;
     }
     GroupMemoryBarrierWithGroupSync();
+    // (After Cobalt 1.0.5, FIX_CLOSE.) Of more than eight, keep the closest so lamp ownership does not pop frame-to-frame.
+    uint closeBy = min(gsNearN, CLOSE_BY);
+    if (FIX(FIX_CLOSE) && lane < closeBy)
+    {
+        uint before = 0u;
+        [loop] for (uint b = 0u; b < closeBy; b++) before += gsClose[b] < gsClose[lane] ? 1u : 0u;
+        if (before < 8u) gsNear[before] = gsClose[lane] & 255u;
+    }
     // What the last frame knew of the lamps where this tile was then, there and in
     // the three tiles next to it.
     uint side_ = gTick & 1u, closest = 0u;
     int2 first_ = 0;
     bool knew = false;
+    float2 deeps = 0.0;
     if (gsZhi != 0u && all(world.Load3(OFF_SEEN + (side_ ^ 1u) * 16u) == uint3(gTick - 1u, gFull)))
     {
         Camera old = gOld;
@@ -2131,6 +2171,7 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         axes(FACT_OLD);
         float deep = dot(p, gZ);
         float2 was = (float2(dot(p, gX), -dot(p, gY)) / max(deep, 1e-4) * 0.5 + 0.5) * float2(gFull) / 8.0 - 0.5;
+        deeps = float2(deep, dot(middle * asfloat(gsZhi) + gCam.position - old.position, gZ));
         axes();
         knew = deep > 0.05 && all(was > -1.0) && all(was < float2(gFull) / 8.0);
         first_ = int2(floor(was));
@@ -2140,9 +2181,17 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     {
         int2 t = first_ + int2((lane / SEEN_N) & 1u, lane / (2u * SEEN_N));
         uint2 e = knew && all(t >= 0) && all(t < int2((gFull + 7u) >> 3)) ? world.Load2(seenAt(uint2(t), gFull.x, side_ ^ 1u) + (lane % SEEN_N) * 8u) : uint2(NO_LAMP, 0u);
+        // (After Cobalt 1.0.5, FIX_TILES.) Validate tile lamp history against the depth stored by evenFind.
+        if (FIX(FIX_TILES) && (e.x & 255u) != NO_LAMP)
+        {
+            float there = asfloat(world.Load(evenAt(uint2(t), gFull.x, side_ ^ 1u) + 8u));
+            if (!(there > 0.0)) e.y = (e.y & 0xffffff00u) | min(e.y & 255u, 6u);
+            else if (there < deeps.x * 0.95 - 0.1 || there > deeps.y * 1.05 + 0.1) e = uint2(NO_LAMP, 0u);
+        }
         gsPast[lane] = e;
         gsLow[e.x & 255u] = 4095u;
     }
+    GroupMemoryBarrierWithGroupSync(); // (gsNear[0..8] is whole from here on)
     if (gsNearN && all(id.xy < gFull))
     {
         uint shows = 0u, nears = min(gsNearN, 8u);
@@ -2208,6 +2257,8 @@ void choose(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     GroupMemoryBarrierWithGroupSync();
     if (!known) return;
     Place o = place(id.xy, index, g, z);
+    gIndoor = FIX(FIX_INDOOR) && stencilled(id.xy);
+    gBall = FIX(FIX_BALL);
     gSeed = hash32(index + 0x1b56c4e9u) ^ hash32(gTick >> 10u);
     gDimension = 0u;
     uint at = lampsAt(index), n = slots();
@@ -2287,6 +2338,55 @@ bool builtIn(uint i, float3 p, float u)
     return (o.clip & LAMP_PLAIN) && o.type == 2u && length(lampNear(o, p) - p) < 0.6 - 0.3 * u;
 }
 #define ROUND_FACE 0.12 // how large such a face is thought to be
+// Whether a lamp's ball stands on the horizon of the surface at p: its middle above, a part of it below (FIX_BALL).
+bool ballOver(uint i, float3 p, float3 n, out float3 middle)
+{
+    uint a = OFF_LAMP + i * LAMP_SIZE, type = world.Load(a + 28);
+    float3 v = asfloat(world.Load3(a)) + asfloat(facts.Load3(80)) - gCam.position - p;
+    if (type == 2u)
+    {
+        float3 axis = asfloat(world.Load3(a + 32));
+        float half_ = 0.5 * f16tof32(world.Load(a + 64) >> 16);
+        v += axis * clamp(dot(-v, axis), -half_, half_);
+    }
+    middle = p + v;
+    float d2 = dot(v, v), c = dot(n, v), r2 = asfloat(world.Load(a + 44));
+    return type != 3u && c > 0.0 && c * c * (type == 1u ? d2 + r2 : d2) < r2 * d2;
+}
+// (After Cobalt 1.0.5, FIX_CLOTH.) Grazing lamps over clothing ignore coarse self-shadowing faces over OWN_NEAR.
+#define OWN_NEAR 0.15 // the stretch for the flattest lamps
+#define OWN_FLAT 0.2  // the sine of how high a lamp stands over the cloth: up to here all of the stretch,
+#define OWN_UP 0.5    // from here on none of it
+float firstNear(float3 o, float3 d, float tmin, float tmax, uint flags, out uint family, out bool back)
+{
+    RayDesc r = { o, tmin, d, tmax };
+    QUERY(RAY_FLAG_NONE) q;
+    q.TraceRayInline(scene1, flags, LAMP_SEES, r);
+    WALK_CLEAR(q)
+    family = 0u; back = false;
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return -1.0;
+    family = recordWord(BLOCKER(q), 0) & 7u;
+    back = !q.CommittedTriangleFrontFace();
+    return q.CommittedRayT();
+}
+bool clearButOwn(float3 o, float3 d, float tmin, float tmax)
+{
+    uint flags = RAY_FLAG_NONE;
+    [loop] for (uint turn = 0u; turn < 6u; turn++)
+    {
+        uint family; bool back;
+        float t = firstNear(o, d, tmin, tmax, flags, family, back);
+        if (t < 0.0) return true;
+        if (family == 1u)
+        {
+            tmin = t + 0.002;
+            if (tmin >= tmax) return true;
+        }
+        else if (back && family == 0u && flags == RAY_FLAG_NONE) flags = RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+        else return false;
+    }
+    return true;
+}
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void look(uint3 id : SV_DispatchThreadID)
@@ -2319,10 +2419,11 @@ void look(uint3 id : SV_DispatchThreadID)
         uint slot = firstbitlow(todo), v = a[slot], its = v;
         todo &= todo - 1u;
         float held;
-        float3 o = from, gn = facing_, to = onThisLamp(v & 255u, p, spotFor(index, slot), held), left = 1.0, way = to - p;
+        uint which = v & 255u;
+        float3 o = from, gn = facing_, to = onThisLamp(which, p, spotFor(index, slot), held), left = 1.0, way = to - p;
         float dice = float(hash32((index * 8u + slot) * 0x9e3779b1u ^ hash32(gTick)) >> 8) * 0x1p-24;
         bool behind = two && slot >= n, shade = false;
-        if (!behind && builtIn(v & 255u, p, dice)) continue;
+        if (!behind && builtIn(which, p, dice)) continue;
         if (behind)
         {
             if (deep < 0.0) deep = behindThin(p, facing_, under, isPlant(stuff));
@@ -2332,14 +2433,28 @@ void look(uint3 id : SV_DispatchThreadID)
         to -= o;
         float span = max(length(to), 1e-4);
         float3 d = to / span;
-        float far = max(span - max(gapOf(v & 255u, d), held), 0.01);
+        Lamp lamp = lampOf(which);
+        float far = max(span - max(gapOf(lamp, d), held), 0.01), farOwn = max(span - max(gapOfOwn(lamp, d), held), 0.01);
         // Round things are made of flat faces, and shaded as if they were round. One
         // that is just turned away from the lamp would be black among lit ones: from
         // a little above it, the ray tells whether something is in the way.
         float lean = dot(shade ? way : d, gn);
         bool round_ = !behind && lean <= 0.0 && lean > -0.3 && dot(d, unpackNormal(g.y)) > 0.0;
         if (round_) o += gn * (0.003 - ROUND_FACE * lean);
-        if (!round_ && !(lean > 0.0)) its = v | LAMP_HIDDEN;
+        // What of the lamp's ball lies below the surface's own horizon is left out of its light already ("roundFaces").
+        float3 middle;
+        if (FIX(FIX_BALL) && !behind && !round_ && lean <= 0.0 && ballOver(which, p, gn, middle))
+        {
+            to = middle - o;
+            span = max(length(to), 1e-4);
+            d = to / span;
+            far = max(span - max(gapOf(lamp, d), held), 0.01);
+            farOwn = max(span - max(gapOfOwn(lamp, d), held), 0.01);
+            lean = dot(d, gn);
+        }
+        float high = dot(d, unpackNormal(g.y));
+        float flat_ = FIX(FIX_CLOTH) && !behind && person && !hair && z < 14.0 ? 1.0 - smoothstep(OWN_FLAT, OWN_UP, high) : 0.0;
+        if (!round_ && !(lean > 0.0) && !(flat_ > 0.0 && high > 0.0)) its = v | LAMP_HIDDEN;
         else if (!shade)
         {
             // (Half the way at the most: what holds the lamp is no shade.)
@@ -2347,7 +2462,19 @@ void look(uint3 id : SV_DispatchThreadID)
             bool open = any(left > 0.0);
             rays += open ? 1u : 0u;
             gSkip = person ? 0.004 : (outer.found ? 0.0 : 0.003); // (none, from where the start is known to lie free: "startOf")
-            open = open && !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person);
+            gPane = false;
+            if (open && flat_ > 0.0)
+            {
+                float near_ = min(OWN_NEAR * flat_, far);
+                open = clearOfOwn(o, d, max(near_, OWN_FROM), farOwn);
+                if (open && isNear(o) && near_ > gSkip) open = clearButOwn(o, d, gSkip, near_);
+                gSkip = max(gSkip - near_, 0.0);
+                if (open && far > near_) open = clear(o + d * near_, d, far - near_);
+            }
+            else
+            {
+                open = open && !(!person && dot(gn, facing_) > 0.0 && intoSeen(p, d, gn, far)) && seesLamp(o, d, gn, far, gSkip, !person, farOwn);
+            }
             gSkip = 0.0;
             if (!open) its = v | LAMP_HIDDEN;
             else if (gPane || any(left < 1.0))
@@ -2821,6 +2948,7 @@ struct Given { float3 light, back, gleam, over, plain, from; };
 // "layers": which of them there are; "grain": which one has the grain (4: none); "ahead" ("aheadOf"): of light from behind, else below 0.
 void lampGives(Lamp i, float3 much, Pixel s, uint lane, uint layers, uint grain, float ahead, inout Given o)
 {
+    if (lampBarred(i)) return;
     float3 l, soft; float away, cosine;
     float3 bare = lampLight(i, s.p, s.n, LAMP_FACES, l, away, cosine) * much;
     if (!any(bare != 0.0) || !all(isfinite(bare))) return;
@@ -3523,11 +3651,28 @@ void restTold(uint2 tile)
 // Where the light of a tile comes from, for the engine's own passes: that of the lamps, or what bounces (OFF_RISE). It is a mean, and kept.
 void tileFrom(uint2 tile_, uint two)
 {
+    // (After Cobalt 1.0.5, FIX_SAME.) After a fast turn this tile shows another surface: drop the old tile light direction
+    // instead of blending across unrelated surfaces for ten frames.
+    bool same = true;
+    if (FIX(FIX_SAME))
+    {
+        uint2 mid = min(tile_ * 8u + 3u, gFull - 1u);
+        uint midIdx = mid.y * gFull.x + mid.x;
+        float here = asfloat(world.Load(OFF_FG + midIdx * 16u)), unused_;
+        uint4 had = world.Load4(evenAt(tile_, gFull.x, (gTick & 1u) ^ 1u));
+        float there = asfloat(had.z);
+        if (here > 0.0 && here < FAR_FADE && f16tof32(had.y >> 16) > 0.0 && there > 0.0)
+        {
+            float2 ndc = (float2(mid) + 0.5) / float2(gFull) * 2.0 - 1.0;
+            float3 p = viewRay(mid) * here;
+            same = evenLike(p, planeAt(midIdx, unused_), (gOld.z + gOld.x * ndc.x - gOld.y * ndc.y) * there - (gCam.position - gOld.position), unpackNormal(had.w));
+        }
+    }
     uint tile = OFF_RISE + 16u + (tile_.y * ((gFull.x + 7u) >> 3) + tile_.x) * 16u + two * 8u;
     float3 now = 0.0;
     [unroll] for (uint k = 0; k < 16u; k++) now += gsCameFrom[k] / 16.0;
     float4 was = unpackHalf4(world.Load2(tile));
-    if (was.w == 1.0 && all(isfinite(was.rgb))) now = lerp(was.rgb, now, 0.15);
+    if (same && was.w == 1.0 && all(isfinite(was.rgb))) now = lerp(was.rgb, now, 0.15);
     uint3 h = f32tof16(now); // (both signs: not packHalf4)
     world.Store2(tile, uint2(h.x | h.y << 16, h.z | 0x3c000000u));
 }
@@ -3543,6 +3688,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
     if (any(group.xy * 8u >= gFull) || gFull.x * gFull.y > PIXELS) return;
     loadLamps();
     gTells = ((id.x + 2u * id.y + gTick) & 3u) == 0u;
+    gBall = FIX(FIX_BALL);
     if (lane < 4u) gsNew[lane] = 0u;
     if (lane == 0u) { gsNobody = 0u; gsOwnShade = 0u; }
     if (lane < SEEN_N)
@@ -3564,6 +3710,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
         if (known)
         {
             Place o = place(id.xy, index, g, z);
+            gIndoor = FIX(FIX_INDOOR) && stencilled(id.xy);
             s = o.s; thin = o.thin; ahead = o.ahead;
             layers = layersOf(lane, o);
             if (grainy(o))
