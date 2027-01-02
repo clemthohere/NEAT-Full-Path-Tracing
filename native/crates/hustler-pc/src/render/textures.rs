@@ -6,6 +6,7 @@
 //! that; until then the views of it show nothing (`views.rs`). Between lists every one of them lies in the layout COMMON: shaders read it and copies take it
 //! there without a barrier, on any queue (`barriers.rs` moves it out and home within a list).
 
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{
     AtomicBool, AtomicU8, AtomicU32, AtomicU64,
@@ -24,6 +25,9 @@ use super::fast::Map;
 use super::resources::{self, Name, Way, What};
 use super::space::{Space, Wants};
 use crate::d3d::err;
+
+#[path = "textures/spare.rs"]
+mod spare;
 
 pub(crate) const TARGET: u32 = 1;
 pub(crate) const DEPTH: u32 = 2;
@@ -596,6 +600,43 @@ struct Cards {
     /// Of [`STAND_INS`]: whether the other one is needed.
     stand_in: [bool; 3],
     device: ID3D12Device10,
+    /// `LARP_PC_TARGET_SPARE=0`: none (Tequila v1.1.0 `a9528118`).
+    spares: Option<spare::Spares>,
+}
+
+/// Cache-line-padded shard of live textures keyed by engine object address.
+/// Ported from Tequila v1.1.0 (`f939c947`, GPL-3.0-or-later); rollback: `LARP_PC_TEXTURES_SHARD=0`.
+#[repr(align(64))]
+struct LiveShard(RwLock<Map<usize, Arc<Tex>>>);
+
+struct LiveTable {
+    shards: Box<[LiveShard]>,
+}
+
+impl LiveTable {
+    const SHARDS: usize = 32;
+
+    fn new(sharded: bool) -> Self {
+        let count = if sharded { Self::SHARDS } else { 1 };
+        let shards = (0..count).map(|_| LiveShard(RwLock::new(Map::default()))).collect();
+        Self { shards }
+    }
+
+    #[inline]
+    fn shard(&self, object: usize) -> &RwLock<Map<usize, Arc<Tex>>> {
+        let idx = (object.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 59) & (self.shards.len() - 1);
+        &self.shards[idx].0
+    }
+
+    #[inline]
+    fn read(&self, object: usize) -> std::sync::RwLockReadGuard<'_, Map<usize, Arc<Tex>>> {
+        self.shard(object).read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[inline]
+    fn write(&self, object: usize) -> std::sync::RwLockWriteGuard<'_, Map<usize, Arc<Tex>>> {
+        self.shard(object).write().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 /// A texture that was given up: in which frame, and whether it was to go before that has passed, but somebody had it.
@@ -620,7 +661,7 @@ struct Thrift {
 /// See the module.
 pub(crate) struct Textures {
     cards: Cards,
-    by_object: RwLock<Map<usize, Arc<Tex>>>,
+    by_object: LiveTable,
     /// Objects of textures the card writes, by the address of their memory: the last that was made there.
     targets: RwLock<Map<u64, usize>>,
     /// Objects of textures that are only copied into, by the address of their memory or their handle.
@@ -686,6 +727,31 @@ pub(crate) struct Counts {
     before: [AtomicU64; 2],
 }
 
+/// Creates a committed default-heap texture with optional castable formats and clear value.
+fn committed(
+    device: &ID3D12Device10,
+    desc: &D3D12_RESOURCE_DESC1,
+    layout: D3D12_BARRIER_LAYOUT,
+    casts: &[DXGI_FORMAT],
+    clear: Option<&D3D12_CLEAR_VALUE>,
+) -> windows::core::Result<Option<ID3D12Resource>> {
+    let mut r: Option<ID3D12Resource> = None;
+    // SAFETY: a plain creation; the descriptions and the list live for the call.
+    unsafe {
+        device.CreateCommittedResource3(
+            &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            D3D12_HEAP_FLAG_NONE,
+            desc,
+            layout,
+            clear.map(|c| c as *const D3D12_CLEAR_VALUE),
+            None,
+            if casts.is_empty() { None } else { Some(casts) },
+            &mut r,
+        )?;
+    }
+    Ok(r)
+}
+
 /// A texture of the title's in a format and with flags of the card's.
 fn description(title: &Shape, format: u32, flags: u32) -> D3D12_RESOURCE_DESC1 {
     D3D12_RESOURCE_DESC1 {
@@ -711,9 +777,11 @@ impl Textures {
             let r = unsafe { device.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, (&raw mut s).cast(), size_of_val(&s) as u32) };
             r.is_err() || s.Support1.0 & both != both
         });
+        let device: ID3D12Device10 = device.cast().map_err(err("the device is no ID3D12Device10"))?;
+        let spares = if spare::Spares::wanted() { spare::Spares::new(&device) } else { None };
         Ok(Textures {
-            cards: Cards { stand_in, device: device.cast().map_err(err("the device is no ID3D12Device10"))? },
-            by_object: RwLock::default(),
+            cards: Cards { stand_in, device, spares },
+            by_object: LiveTable::new(super::card::says("LARP_PC_TEXTURES_SHARD")),
             targets: RwLock::default(),
             copied: RwLock::default(),
             next: AtomicU32::new(1),
@@ -791,21 +859,7 @@ impl Textures {
     fn create(&self, title: &Shape, format: u32, flags: u32, casts: &[u32]) -> windows::core::Result<Option<ID3D12Resource>> {
         let list: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
         let desc = description(title, format, flags);
-        let mut r: Option<ID3D12Resource> = None;
-        // SAFETY: a plain creation; the descriptions and the list live for the call.
-        unsafe {
-            self.cards.device.CreateCommittedResource3(
-                &D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
-                D3D12_HEAP_FLAG_NONE,
-                &desc,
-                D3D12_BARRIER_LAYOUT_COMMON,
-                None,
-                None,
-                if list.is_empty() { None } else { Some(&list) },
-                &mut r,
-            )?;
-        }
-        Ok(r)
+        committed(&self.cards.device, &desc, D3D12_BARRIER_LAYOUT_COMMON, &list, None)
     }
 
     fn size(&self, title: &Shape, format: u32, flags: u32) -> u64 {
@@ -843,9 +897,21 @@ impl Textures {
     /// Makes a texture for a description.
     pub(crate) fn make(&self, title: Shape) -> Result<Tex, String> {
         let (format, mut casts, flags) = self.plan(&title);
+        let list: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
+        let original = description(&title, format, flags);
+        let spares = self.cards.spares.as_ref().filter(|_| flags & (TARGET | DEPTH | UNORDERED) != 0);
+        let spares = spares.map(|s| (s, spare::Recipe::new(original, D3D12_BARRIER_LAYOUT_COMMON, Cow::Owned(list), None)));
         let mut used = format;
-        let mut made = self.create(&title, format, flags, &casts);
-        if !matches!(made, Ok(Some(_))) && !casts.is_empty() {
+        let mut prepared_bytes = None;
+        let mut made = match spares.as_ref().and_then(|(s, r)| s.take(r)) {
+            Some((resource, bytes)) => {
+                prepared_bytes = Some(bytes);
+                Ok(Some(resource))
+            }
+            None => self.create(&title, format, flags, &casts),
+        };
+        let as_asked = matches!(made, Ok(Some(_)));
+        if !as_asked && !casts.is_empty() {
             // Typeless shows as all of its family; only what other families read is lost.
             casts.clear();
             used = family(format);
@@ -856,7 +922,11 @@ impl Textures {
             Ok(None) => return Err(format!("{title:?}: nothing came back")),
             Err(e) => return Err(format!("{title:?} as format {used}: {e}")),
         };
-        let own_bytes = self.size(&title, used, flags);
+        let own_bytes = prepared_bytes.unwrap_or_else(|| self.size(&title, used, flags));
+        // (What the engine makes while it starts is one of a kind, or all of the kind at once.)
+        if let Some((spares, recipe)) = spares.filter(|_| as_asked && self.frame.load(Relaxed) >= 60) {
+            spares.ask(recipe, own_bytes);
+        }
         let mut all = own_bytes;
         let planes = if matches!(used, 19 | 44) { 2 } else { 1 };
         // (24-bit depth is copied to and from nothing else; the console has none.)
@@ -934,7 +1004,7 @@ impl Textures {
         self.name(t, twins.all());
         self.counts.bytes.fetch_add(twins.bytes, Relaxed);
         {
-            let all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
+            let all = self.by_object.write(object);
             if all.get(&object).is_none_or(|l| l.id != t.id) {
                 // (The engine gave the texture up meanwhile. Nobody has seen these.)
                 self.counts.given_up.fetch_add(twins.bytes, Relaxed);
@@ -958,7 +1028,7 @@ impl Textures {
         let _making = b.making.try_lock().ok()?;
         let now = self.frame.load(Relaxed);
         let twins = {
-            let all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
+            let all = self.by_object.write(object);
             all.get(&object).filter(|l| l.id == t.id)?;
             let mut twins = b.twins.write().unwrap_or_else(|e| e.into_inner());
             // (A recorder that named them in a barrier holds them, and gets no others before it is through.)
@@ -988,14 +1058,15 @@ impl Textures {
         if !self.thrift.evict || !tight || !now.is_multiple_of(LOOKS) {
             return;
         }
-        let mut idle: Vec<(u64, usize, Arc<Tex>)> = {
-            let all = self.by_object.read().unwrap_or_else(|e| e.into_inner());
-            let of = |(&object, t): (&usize, &Arc<Tex>)| {
-                let b = t.beside.as_ref().filter(|b| b.ready.load(Relaxed) && b.is_idle(now))?;
-                Some((b.used.load(Relaxed), object, t.clone()))
-            };
-            all.iter().filter_map(of).collect()
-        };
+        let mut idle: Vec<(u64, usize, Arc<Tex>)> = Vec::new();
+        for shard in &self.by_object.shards {
+            let all = shard.0.read().unwrap_or_else(|e| e.into_inner());
+            for (&object, t) in all.iter() {
+                if let Some(b) = t.beside.as_ref().filter(|b| b.ready.load(Relaxed) && b.is_idle(now)) {
+                    idle.push((b.used.load(Relaxed), object, t.clone()));
+                }
+            }
+        }
         idle.sort_unstable_by_key(|&(used, object, _)| (used, object));
         let (mut count, mut bytes) = (0, 0);
         for (_, object, t) in idle {
@@ -1079,7 +1150,7 @@ impl Textures {
     pub(crate) fn of(&self, object: usize, words: &[u32; 14]) -> Option<Arc<Tex>> {
         let shape = Shape::of(words);
         let there = |all: &Map<usize, Arc<Tex>>| all.get(&object).filter(|t| t.fits(&shape)).cloned();
-        let known = there(&self.by_object.read().unwrap_or_else(|e| e.into_inner()));
+        let known = there(&self.by_object.read(object));
         if known.is_some() {
             return known;
         }
@@ -1090,7 +1161,7 @@ impl Textures {
                 #[cfg(test)]
                 tests::MEANWHILE.take().into_iter().for_each(|f| f());
                 let before = {
-                    let mut all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
+                    let mut all = self.by_object.write(object);
                     if let Some(first) = there(&all) {
                         // (Nobody has seen this one.)
                         self.counts.given_up.fetch_add(t.bytes(), Relaxed);
@@ -1148,7 +1219,7 @@ impl Textures {
 
     /// Texture `id` is an object's no longer: it goes as said above. (The object may have another by now.)
     fn released(&self, object: usize, id: u32) {
-        let mut all = self.by_object.write().unwrap_or_else(|e| e.into_inner());
+        let mut all = self.by_object.write(object);
         if all.get(&object).is_some_and(|t| t.id == id)
             && let Some(t) = all.remove(&object)
         {
@@ -1328,6 +1399,9 @@ impl Textures {
             }
         }
         let (count, bytes) = (went.len(), went.iter().map(|t| t.bytes()).sum::<u64>());
+        if let Some(spares) = &self.cards.spares {
+            spares.release();
+        }
         // (Released outside the lock. Nothing shows them: whoever made room saw to that.)
         drop(went);
         drop(left(|id| these.contains(&id)));
@@ -1342,7 +1416,7 @@ impl Textures {
     /// The texture of an object, if it has one.
     #[inline]
     pub(crate) fn get(&self, object: usize) -> Option<Arc<Tex>> {
-        self.by_object.read().unwrap_or_else(|e| e.into_inner()).get(&object).cloned()
+        self.by_object.read(object).get(&object).cloned()
     }
 
     /// A texture in memory at `address` is ours because something is copied into it.
@@ -1408,12 +1482,23 @@ impl Textures {
 
     /// Every texture there is, for the debug view.
     pub(crate) fn all(&self) -> Vec<(usize, Arc<Tex>)> {
-        self.by_object.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(&o, t)| (o, t.clone())).collect()
+        let mut out = Vec::new();
+        for shard in &self.by_object.shards {
+            let all = shard.0.read().unwrap_or_else(|e| e.into_inner());
+            out.extend(all.iter().map(|(&o, t)| (o, t.clone())));
+        }
+        out
     }
 
     /// The one with this number.
     pub(super) fn numbered(&self, id: u32) -> Option<Arc<Tex>> {
-        self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().find(|t| t.id == id).cloned()
+        for shard in &self.by_object.shards {
+            let all = shard.0.read().unwrap_or_else(|e| e.into_inner());
+            if let Some(found) = all.values().find(|t| t.id == id) {
+                return Some(found.clone());
+            }
+        }
+        None
     }
 
     pub(crate) fn line(&self) -> String {
@@ -1423,9 +1508,17 @@ impl Textures {
         let since: [f64; 5] = std::array::from_fn(|i| now[i].saturating_sub(before[i]) as f64);
         let a_frame = |i: usize| since[i] / since[0].max(1.0);
         const MIB: f64 = (1 << 20) as f64;
-        let (there, bytes) = self.by_object.read().unwrap_or_else(|e| e.into_inner()).values().fold((0, 0), |(n, all), t| (n + 1, all + t.bytes()));
+        let (mut there, mut bytes) = (0usize, 0u64);
+        for shard in &self.by_object.shards {
+            let all = shard.0.read().unwrap_or_else(|e| e.into_inner());
+            for t in all.values() {
+                there += 1;
+                bytes += t.bytes();
+            }
+        }
+        let spares_line = self.cards.spares.as_ref().map(spare::Spares::line).unwrap_or_default();
         format!(
-            "textures: {there} there with {} MiB; {} made ({} at a used address, {} released, {} failed, {} depth ones with another for shaders to write [{} evicted ({} MiB), {} rebuilt, {} refused], {} in place of a file's), {} MiB asked for in all; {} the title's processor \
+            "textures: {there} there with {} MiB; {} made ({} at a used address, {} released, {} failed, {} depth ones with another for shaders to write [{} evicted ({} MiB), {} rebuilt, {} refused], {} in place of a file's), {} MiB asked for in all{spares_line}; {} the title's processor \
              may read, for which {} copies carried {} MiB ({} put off by a frame, {} with {} MiB left out as nobody has the address; in each of the last {} frames {:.1} with {:.2} MiB, and {:.1} \
              with {:.2} MiB left out)",
             bytes >> 20,

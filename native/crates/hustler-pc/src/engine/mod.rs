@@ -41,6 +41,7 @@ pub(crate) mod jobs;
 mod junctionguard;
 mod kind_lookup;
 pub(crate) mod lamp_shadows;
+mod masked_stores;
 pub(crate) mod mirror_trees;
 mod model_check;
 mod model_detail;
@@ -53,6 +54,9 @@ mod page_transitions;
 mod patch_pair;
 mod people;
 mod phone;
+mod photo_mode;
+#[cfg(test)]
+mod program_tests;
 mod pt_plants;
 pub mod rain;
 mod rain_range;
@@ -63,6 +67,7 @@ mod record_room;
 mod record_sets;
 pub(crate) mod reflections;
 mod release_lists;
+mod rt_gather;
 mod save_wait;
 pub mod shapes;
 mod shared_pages;
@@ -73,6 +78,13 @@ mod tables;
 pub(crate) mod texture_distance;
 mod textures;
 pub mod threads;
+mod tick_2628;
+mod tick_4da0;
+mod tick_4dcd;
+mod tick_63cd0;
+mod tick_96f50;
+mod tick_cscene_b;
+mod tick_world;
 pub(crate) mod timecycle;
 mod title_cap_eh;
 mod title_code;
@@ -100,6 +112,7 @@ pub(crate) mod weather;
 pub(crate) mod wet_ground;
 mod wheelguard;
 pub mod wide;
+mod wide_clear;
 pub mod wide_interface;
 
 pub use small::leave_out_levels;
@@ -218,6 +231,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         far_objects::install(base);
         steady_reflections::install(base);
         drawn_steps::install(base);
+        photo_mode::install(crate::title::BUILD, base);
         phone::install(base)?;
         save_wait::install(base)?;
         model_waits::install(base)?;
@@ -248,6 +262,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         tree_fade::install(crate::title::BUILD, base);
         lamp_shadows::install(base);
         mirror_trees::install(base);
+        rt_gather::install(base);
         beside::install(base);
         occlusion::install(base);
         water_order::install(base, bytes);
@@ -299,6 +314,19 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     // (Only with `LARP_UPDATE_PROFILE`. It changes nothing of the program's.)
     // SAFETY: by contract.
     unsafe { update_profile::start(base, bytes) };
+    // (Tequila v1.1.0 N5 CPU/GPU micro-wins; zero RVA overlap with NEAT hooks.)
+    // SAFETY: the program of this build is mapped at `base` and nothing runs yet.
+    unsafe {
+        tick_cscene_b::install(base)?;
+        tick_96f50::install(crate::title::BUILD, base);
+        tick_2628::install(crate::title::BUILD, base)?;
+        tick_63cd0::install(base);
+        tick_world::install(base);
+        masked_stores::install(base);
+    }
+    wide_clear::install(base);
+    tick_4dcd::install(base);
+    tick_4da0::install(base);
     tracing::info!("the engine: every change is in place");
     Ok(())
 }

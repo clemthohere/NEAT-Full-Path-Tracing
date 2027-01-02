@@ -221,6 +221,7 @@ pub fn window_message(window: isize, message: u32, wparam: usize, lparam: isize)
     static ONCE: Once = Once::new();
     survived(&ONCE, "a message of the window's was not understood", || {
         keys::window_message(message, wparam, lparam);
+        frame::window_message(message, lparam);
         mnk::window_message(window as _, message, wparam, lparam)
     })?
 }
@@ -266,6 +267,23 @@ pub fn is_button(name: &str) -> bool {
 /// How long ago the player last did something in the game's window with a pad, a key or the mouse, in a panel of ours too; `None`: nothing yet. What a script of inputs or a scene presses is nobody's hand.
 pub fn untouched_for() -> Option<std::time::Duration> {
     frame::untouched_for()
+}
+
+/// Whether the title is paused, by its own flags or its pause menu, or shows its map, with somebody playing.
+pub fn paused() -> bool {
+    // SAFETY: the host owns the verified retail image until the program exits.
+    HOST.get().is_some_and(|host| unsafe { mouselook::paused(host.image.base()) })
+}
+
+/// Whether the title's Photo Mode is currently active (`*CPhotoModeMgr == 2`).
+pub fn photo_mode() -> bool {
+    // SAFETY: the host owns the verified retail image until the program exits.
+    HOST.get().is_some_and(|host| unsafe { mouselook::photo_mode(host.image.base()) })
+}
+
+/// Whether somebody presses something this very moment, whatever the frames do. (While they go on, [`untouched_for`] says it.)
+pub fn stirs() -> bool {
+    frame::stirs()
 }
 
 /// Imports still to bind. If a mod could have chained the shim during startup,

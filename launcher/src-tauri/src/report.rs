@@ -545,6 +545,8 @@ mod tests {
 
         let hw = Hardware {
             gpu: Some("NVIDIA GeForce RTX 4090".into()),
+            display_width: Some(3840),
+            display_height: Some(2160),
             vram_bytes: Some(24 << 30),
             logical_cores: 16,
             os: "Windows 11 · 10.0.26100".into(),
@@ -556,6 +558,7 @@ mod tests {
                 primary: true,
             }],
             rebar: Some(true),
+            smt_tip: None,
         };
 
         let mut anon = Anonymizer::new(Some(r"C:\Users\JaneDoe"), Some("JaneDoe"));

@@ -35,6 +35,10 @@ const ENGINE_TIME_MS: usize = 0x0abb_ef40;
 const UI_FRONTEND_ACTIVE: usize = 0x0984_8c01;
 const USER_PAUSE: usize = 0x0abb_e2e0;
 const MENU_PAUSE: usize = 0x0abb_e2e1;
+/// Static `.bss` flags byte updated each frame at `+0x073D2B0` from `*CPhotoModeMgr == 2` (bit 5).
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `f88df93c` by Jorge, GPL-3.0-or-later).
+const PHOTO_MODE_FLAGS: usize = 0x0a02_cf1c;
+const PHOTO_MODE_BIT: u8 = 0x20;
 const SYS_PAUSE: usize = 0x0744_6278;
 const EXTRA_PAUSE: usize = 0x0745_3ed0;
 const UI_MODAL_MGR: usize = 0x09e2_4df8;
@@ -925,6 +929,19 @@ pub fn radial_wheel_active() -> bool {
         }
         hud_comp_visible(base, entries, count, HUD_QUICK_SELECT)
     }
+}
+
+fn photo_mode_flag(byte: u8) -> bool {
+    byte & PHOTO_MODE_BIT != 0
+}
+
+/// Whether the title's Photo Mode is currently active (`*CPhotoModeMgr == 2`, bit 5 of `+0x0A02CF1C`).
+///
+/// # Safety
+/// `base` is the mapped retail title image.
+pub(crate) unsafe fn photo_mode(base: usize) -> bool {
+    // SAFETY: static `.bss` byte in the mapped image; zero pointer chasing.
+    unsafe { photo_mode_flag(((base + PHOTO_MODE_FLAGS) as *const u8).read_volatile()) }
 }
 
 /// Whether the title is paused or showing its map/frontend/pause menu (Darner aaf197f7, GPL-3.0-or-later).
@@ -2079,5 +2096,15 @@ mod tests {
         assert!(!lock.record(10_000, 42, true));
         assert!(!lock.record(56_000, 42, true));
         assert!(lock.record(106_000, 42, true));
+    }
+
+    #[test]
+    fn photo_mode_flag_checks_only_bit_five() {
+        use super::photo_mode_flag;
+        assert!(!photo_mode_flag(0x00));
+        assert!(!photo_mode_flag(0x1F));
+        assert!(photo_mode_flag(0x20));
+        assert!(!photo_mode_flag(0xDF));
+        assert!(photo_mode_flag(0xFF));
     }
 }

@@ -19,6 +19,7 @@ use serde::Serialize;
 
 pub const DISABLED: &str = "disabled";
 pub const REMOVED: &str = "removed";
+pub const COMPAT: &str = "compat";
 pub const ORDER: &str = "load-order.txt";
 const ORDER_SAYS: &str = "# Load order: one mod file name per line, the first loads first.";
 
@@ -210,6 +211,11 @@ pub fn name_of(path: &Path) -> String {
 
 pub fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
+}
+
+/// Returns the enclosing game folder if `path` lies inside a folder containing the game executable.
+pub fn game_folder_of(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|dir| dir.join(crate::config::GAME_EXE).is_file())
 }
 
 #[cfg(test)]

@@ -72,9 +72,60 @@ pub(crate) fn touched() {
     }
 }
 
+use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+
+/// A free mouse (on the pause menu, the map, a panel): it holds no button down and is no raw look, so only its messages say that somebody uses it.
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `6b0d1a65`, GPL-3.0-or-later).
+struct FreeMouse {
+    /// Where its cursor was when it last counted, or was first seen.
+    at: Option<[i32; 2]>,
+}
+
+impl FreeMouse {
+    /// So many pixels are a hand's. Windows says "moved" of a cursor at rest too, and the desk may be knocked.
+    const MOVED: i32 = 4;
+    const NEW: Self = Self { at: None };
+
+    /// Whether a message of the window's says that somebody uses it.
+    fn is_used(&mut self, message: u32, lparam: isize) -> bool {
+        match message {
+            wm::WM_MOUSEMOVE => {
+                let now = [i32::from(lparam as i16), i32::from((lparam >> 16) as i16)];
+                let from = *self.at.get_or_insert(now);
+                let dx = i64::from(now[0]) - i64::from(from[0]);
+                let dy = i64::from(now[1]) - i64::from(from[1]);
+                let moved = dx * dx + dy * dy >= i64::from(Self::MOVED).pow(2);
+                if moved {
+                    self.at = Some(now);
+                }
+                moved
+            }
+            wm::WM_MOUSEWHEEL | wm::WM_MOUSEHWHEEL => true,
+            _ => false,
+        }
+    }
+}
+
+/// The window's messages about a free mouse: they come between the frames, however few those are.
+pub(crate) fn window_message(message: u32, lparam: isize) {
+    static MOUSE: Mutex<FreeMouse> = Mutex::new(FreeMouse::NEW);
+    if matches!(message, wm::WM_MOUSEMOVE | wm::WM_MOUSEWHEEL | wm::WM_MOUSEHWHEEL) && lock(&MOUSE).is_used(message, lparam) {
+        touched();
+    }
+}
+
 pub(crate) fn untouched_for() -> Option<Duration> {
     let at = TOUCHED.load(Relaxed);
     (at != 0).then(|| Duration::from_millis((clock() + 1).saturating_sub(at)))
+}
+
+/// Something is pressed now: a key or a button of the mouse in the game's window, or an Xbox pad. Then it was touched.
+pub(crate) fn stirs() -> bool {
+    let stirs = keys::window().is_some() && (!keys::down().is_empty() || crate::xinput::pressed());
+    if stirs {
+        touched();
+    }
+    stirs
 }
 
 pub(crate) fn hold_stick(right: bool, at: Option<(f32, f32)>) {
@@ -553,6 +604,24 @@ mod tests {
         assert_eq!((shown.pad.buttons, shown.before), (0, A));
         shown.next(with(0, 0.5));
         assert_eq!((shown.pad.buttons, shown.before), (0, 0));
+    }
+
+    #[test]
+    fn a_free_mouse_counts_once_it_moves_or_its_wheel_turns() {
+        let at = |x: i16, y: i16| (isize::from(y) << 16) | (x as u16 as isize);
+        let mut mouse = FreeMouse::NEW;
+        let mut moves = |x, y| mouse.is_used(wm::WM_MOUSEMOVE, at(x, y));
+        assert!(!moves(500, 300), "a first message says where the cursor is, not that it moved");
+        assert!(!moves(500, 300), "Windows says so of a cursor at rest too");
+        assert!(!moves(502, 299) && !moves(499, 301), "a knock on the desk");
+        assert!(moves(504, 300));
+        assert!(!moves(505, 300), "from where it counted last");
+        assert!(moves(505, 304));
+        // Left of the window and above it.
+        assert!(moves(-3, -2) && !moves(-4, -2));
+        assert!(moves(i16::MIN, i16::MIN) && moves(i16::MAX, i16::MAX), "cursor warps cannot overflow the distance check");
+        assert!(mouse.is_used(wm::WM_MOUSEWHEEL, 0) && mouse.is_used(wm::WM_MOUSEHWHEEL, 0));
+        assert!(!mouse.is_used(wm::WM_SETCURSOR, 0) && !mouse.is_used(wm::WM_PAINT, 0));
     }
 
     /// Without the focus, so the keys' part is not in it ([`crate::keys`] measures that), and without PlayStation pads.

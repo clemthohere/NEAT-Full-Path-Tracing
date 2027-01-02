@@ -145,12 +145,24 @@ pub fn open() -> bool {
     OPEN.load(Relaxed)
 }
 
+fn hide_overlay_in_photo_mode() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LARP_PHOTO_MODE_HIDE_OVERLAY").is_ok_and(|v| v.trim() == "0"))
+}
+
+fn should_hide_panes(photo_mode: bool, menu_open: bool, hide_enabled: bool) -> bool {
+    hide_enabled && photo_mode && !menu_open
+}
+
 /// What lies over a picture of this size.
 pub(crate) fn over(size: [u32; 2]) -> Vec<Arc<Pane>> {
     let picture = u64::from(size[0]) << 32 | u64::from(size[1]);
     if PICTURE.load(Relaxed) != picture {
         PICTURE.store(picture, Relaxed);
         tell(Event::Changed);
+    }
+    if should_hide_panes(hustler_input::photo_mode(), open(), hide_overlay_in_photo_mode()) {
+        return Vec::new();
     }
     if ANY.load(Acquire) { lock(&PANES).clone() } else { Vec::new() }
 }
@@ -321,8 +333,30 @@ fn item(o: &settings::Shown) -> Item {
     let is = match &o.fixed {
         Some((value, by)) => Is::Fixed { value: value.clone(), by },
         None => {
-            let usual = if o.usual.is_empty() { "default".into() } else { format!("default ({})", o.usual) };
-            let of = std::iter::once(usual).chain(o.def.choices.iter().map(|c| c.text.to_owned())).collect();
+            let usual = if o.def.target == Target::UpscalerScale
+                && let Ok(scale) = o.usual.parse::<f32>()
+            {
+                format!("custom ({:.0}%)", scale * 100.0)
+            } else if o.def.key == "frame_rate"
+                && o.usual.parse::<u32>().is_ok()
+                && !o.def.choices.iter().any(|c| c.text == o.usual)
+            {
+                format!("custom ({})", o.usual)
+            } else if o.usual.is_empty() {
+                "default".into()
+            } else {
+                format!("default ({})", o.usual)
+            };
+            let label_choice = |text: &str| {
+                if o.def.key == "depth_of_field" && text == "cutscenes" {
+                    "cutscenes only".to_owned()
+                } else if matches!(o.def.target, Target::FirstPersonFov | Target::ThirdPersonFov) {
+                    format!("{text} deg")
+                } else {
+                    text.to_owned()
+                }
+            };
+            let of = std::iter::once(usual).chain(o.def.choices.iter().map(|c| label_choice(c.text))).collect();
             Is::One { of, at: o.pick.map_or(0, |pick| pick + 1) }
         }
     };
@@ -623,5 +657,13 @@ mod tests {
         assert!(banner_visible(0, true) && banner_visible(9, true));
         let text = compiling_page(1234).text().join("|");
         assert!(text.contains("Compiling pipelines") && text.contains("1234"), "{text}");
+    }
+
+    #[test]
+    fn hides_passive_overlay_in_photo_mode_only_when_no_menu_is_open() {
+        assert!(should_hide_panes(true, false, true));
+        assert!(!should_hide_panes(true, true, true));
+        assert!(!should_hide_panes(false, false, true));
+        assert!(!should_hide_panes(true, false, false));
     }
 }

@@ -3012,3 +3012,109 @@ dd {
   font-size: 12px;
   line-height: 1.35;
 }
+
+/* Upscaler 33-100% Render Scale slider (adapted from Tequila v1.1.0) */
+.render-scale {
+  display: grid;
+  gap: 5px;
+  width: clamp(260px, 28vw, 340px);
+  max-width: 100%;
+}
+
+.render-scale-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.render-scale-readout strong {
+  color: var(--fg);
+  font-size: 14px;
+}
+
+.render-scale-sizes {
+  margin-inline-start: auto;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.scale-ticks {
+  position: relative;
+  height: 24px;
+  margin: 0 8px;
+}
+
+.scale-tick {
+  position: absolute;
+  top: 0;
+  inset-inline-start: calc(var(--at) * 100%);
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 18px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.scale-tick::before {
+  content: '';
+  width: 2px;
+  height: 5px;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+.scale-tick:hover:not(:disabled),
+.scale-tick[aria-pressed='true'] {
+  color: var(--fg);
+}
+
+.scale-tick[aria-pressed='true']::before {
+  background: var(--accent);
+}
+
+.scale-tick:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.render-scale-note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.render-scale-note:empty {
+  display: none;
+}
+
+/* Custom FPS cap input beside preset buttons */
+.fps-cap-stack {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.fps-custom-input {
+  width: 86px;
+  height: 30px;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: center;
+}

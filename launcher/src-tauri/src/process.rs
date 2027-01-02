@@ -395,7 +395,31 @@ const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_D3D_IMPLICIT_CACHE",
     "LARP_DSTORAGE_CACHE_GB",
     "LARP_DISPLAY",
+    "LARP_PC_RENDER_HAIR",
 ];
+
+/// Environment variables disabled when Console-Level Detail is enabled (ported from Tequila v1.1.0,
+/// adapted to NEAT's `LARP_TREE_DISTANCE` key). Not managed, so user overrides pass through.
+const CONSOLE_DETAIL: [(&str, &str); 10] = [
+    ("LARP_MODEL_DETAIL", "0"),
+    ("LARP_PEOPLE_DETAIL", "0"),
+    ("LARP_TEXTURE_DISTANCE", "0"),
+    ("LARP_TEXTURES_AT_SPEED", "0"),
+    ("LARP_TREE_DISTANCE", "0"),
+    ("LARP_TREE_CHANGE", "0"),
+    ("LARP_TREE_FADE", "0"),
+    ("LARP_TREE_FAR_FADE", "0"),
+    ("LARP_LOD_GRADIENT", "0"),
+    ("LARP_FADE_IN", "0"),
+];
+
+fn apply_console_detail(child: &mut Command) {
+    for (name, value) in CONSOLE_DETAIL {
+        if std::env::var_os(name).is_none() {
+            child.env(name, value);
+        }
+    }
+}
 
 /// A `LARP_*` variable (its name in upper case) the launcher owns: cleared before each launch
 /// so a value from an earlier run or the launcher's own environment cannot leak into this one.
@@ -439,6 +463,7 @@ fn told(launch: &config::LaunchOptions) -> Vec<(&'static str, String)> {
         ("LARP_TROPHY_NOTICE", off(launch.trophy_notice)),
         ("LARP_TROPHY_SOUND", other(&launch.trophy_sound, "normal")),
         ("LARP_PARACHUTE_GUARD", on(launch.parachute_guard)),
+        ("LARP_PC_RENDER_HAIR", off(launch.fine_hair)),
     ]
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))
@@ -622,9 +647,16 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
             }
         }
     }
-    if launch.resolution != DEFAULT {
+    // (The variable would win over a Resolution chosen in the game's menu, which settings.ini keeps: Auto leaves that one alone.)
+    let in_file = paths.data_dir.is_absolute()
+        && crate::settings::chosen_resolution(&paths.data_dir).is_ok_and(|size| size.is_some());
+    let auto = crate::hardware::auto_size(launch, crate::hardware::primary_display()).filter(|_| !in_file);
+    if let Some(size) = auto.as_ref().or(Some(&launch.resolution)).filter(|size| *size != DEFAULT) {
         let resolution = SETTINGS.iter().find(|def| def.key == "resolution").unwrap();
-        child.env(resolution.env.unwrap(), &launch.resolution);
+        child.env(resolution.env.unwrap(), size);
+    }
+    if launch.console_detail {
+        apply_console_detail(&mut child);
     }
     if launch.dlss_preset != DEFAULT {
         child.env("LARP_DLSS_PRESET", &launch.dlss_preset);
@@ -2323,12 +2355,51 @@ mod tests {
             trophy_notice: false,
             trophy_sound: "high".into(),
             parachute_guard: true,
+            fine_hair: false,
             ..Default::default()
         });
-        assert_eq!(all.len(), 25);
+        assert_eq!(all.len(), 26);
         for (key, value) in all {
             assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}={value}");
             assert!(is_managed_larp_env(key), "{key} is not managed");
+        }
+        for (key, _) in CONSOLE_DETAIL {
+            assert!(native.contains(&format!("\"{key}\"")), "the native program does not read {key}");
+            assert!(!is_managed_larp_env(key), "{key} must stay unmanaged so user overrides win");
+        }
+    }
+
+    #[test]
+    fn console_detail_sets_all_ten_overrides_only_when_enabled() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("launcher");
+        let game = temp.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join(GAME_EXE), b"exe").unwrap();
+        let mut config = Config {
+            paths: config::Paths {
+                game_dir: game,
+                larp_exe: root.join("neat.exe"),
+                data_dir: temp.path().join("data"),
+                cache_dir: temp.path().join("cache"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let off = prepare_command(&config, &root, Kind::Play).unwrap();
+        let off_keys: Vec<_> = off.get_envs().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        for (key, _) in CONSOLE_DETAIL {
+            assert!(!off_keys.iter().any(|k| k == key), "{key} should not be set when console_detail is false");
+        }
+
+        config.launch.console_detail = true;
+        let on = prepare_command(&config, &root, Kind::Play).unwrap();
+        let on_map: std::collections::HashMap<_, _> = on
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+            .collect();
+        for (key, val) in CONSOLE_DETAIL {
+            assert_eq!(on_map.get(key).map(String::as_str), Some(val), "{key}");
         }
     }
 

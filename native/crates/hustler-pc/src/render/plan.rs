@@ -119,6 +119,65 @@ pub struct Samplers {
     pub param: u32,
 }
 
+/// Compact O(1) lookup index over a slice of `(slot, entry)` pairs sorted by `slot`.
+///
+/// Most root signatures only use slot numbers below 63, so a `u64` bitmask + `count_ones()`
+/// indexes directly into `spans` with zero allocations for empty slices. Any slot >= 63 sets
+/// bit 63 and falls back to `partition_point`.
+///
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `ebb072ef` / `156812b6`, Sebastiannnnnnnnnnnnnnnn, GPL-3.0-or-later).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotIndex {
+    mask: u64,
+    spans: Box<[(u32, u32)]>,
+}
+
+impl SlotIndex {
+    pub fn new(entries: &[(u8, u32)]) -> Self {
+        if entries.is_empty() {
+            return Self::default();
+        }
+        debug_assert!(entries.windows(2).all(|w| w[0].0 <= w[1].0), "entries must be sorted by slot");
+        let mut mask = 0u64;
+        let mut spans = Vec::new();
+        let mut i = 0usize;
+        while i < entries.len() {
+            let slot = entries[i].0;
+            let start = i;
+            i += 1;
+            while i < entries.len() && entries[i].0 == slot {
+                i += 1;
+            }
+            if slot < 63 {
+                mask |= 1u64 << slot;
+                spans.push((start as u32, i as u32));
+            } else {
+                mask |= 1u64 << 63;
+            }
+        }
+        Self { mask, spans: spans.into_boxed_slice() }
+    }
+
+    #[inline]
+    pub fn range<'a>(&self, entries: &'a [(u8, u32)], slot: u8) -> &'a [(u8, u32)] {
+        if slot < 63 {
+            let bit = 1u64 << slot;
+            if self.mask & bit == 0 {
+                return &[];
+            }
+            let idx = (self.mask & (bit - 1)).count_ones() as usize;
+            let (from, to) = self.spans[idx];
+            &entries[from as usize..to as usize]
+        } else if self.mask & (1u64 << 63) == 0 {
+            &[]
+        } else {
+            let from = entries.partition_point(|&(s, _)| s < slot);
+            let len = entries[from..].partition_point(|&(s, _)| s == slot);
+            &entries[from..from + len]
+        }
+    }
+}
+
 /// One program's part of the plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StagePlan {
@@ -138,6 +197,14 @@ pub struct StagePlan {
     pub samplers: Vec<Samplers>,
     /// Entries (slot, entry) whose 16-bit float or signed buffer views are shown as the unsigned format of the same layout.
     pub halves: Vec<(u8, u32)>,
+    pub halves_index: SlotIndex,
+}
+
+impl StagePlan {
+    #[inline]
+    pub fn halves_of(&self, slot: u8) -> &[(u8, u32)] {
+        self.halves_index.range(&self.halves, slot)
+    }
 }
 
 /// The plan of a pipeline.
@@ -147,6 +214,7 @@ pub struct Plan {
     /// binding data, all stages together, sorted, each once): the recorder gives these a descriptor and never the short form that names
     /// bytes of the constants' ring.
     pub slot_entries: Vec<(u8, u32)>,
+    pub slot_index: SlotIndex,
     /// A stage may write to any view of the tables it is given whole: it names none, and it writes ([`super::bindings::Bindings::only_reads`]).
     pub writes_any: bool,
     /// All stages read only views of their tables and root views ([`super::bindings::Bindings::named`]).
@@ -158,4 +226,40 @@ pub struct Plan {
     pub stages: Vec<StagePlan>,
     /// The words of the root signature all this takes (at most 64).
     pub dwords: u32,
+}
+
+impl Plan {
+    #[inline]
+    pub fn slot_entries_of(&self, slot: u8) -> &[(u8, u32)] {
+        self.slot_index.range(&self.slot_entries, slot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn of_table_ref(all: &[(u8, u32)], title_slot: u8) -> &[(u8, u32)] {
+        let from = all.partition_point(|&(s, _)| s < title_slot);
+        let to = all[from..].partition_point(|&(s, _)| s == title_slot) + from;
+        &all[from..to]
+    }
+
+    #[test]
+    fn slot_index_matches_partition_point_across_all_slots() {
+        let sets: &[&[(u8, u32)]] = &[
+            &[],
+            &[(0, 1)],
+            &[(5, 0), (5, 2), (5, 9)],
+            &[(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7)],
+            &[(0, 10), (3, 1), (3, 2), (7, 5), (15, 0), (62, 7), (62, 8), (63, 1), (63, 2), (64, 9), (127, 3), (255, 4)],
+            &[(63, 1), (64, 2), (255, 3)],
+        ];
+        for entries in sets {
+            let idx = SlotIndex::new(entries);
+            for slot in 0u8..=255 {
+                assert_eq!(idx.range(entries, slot), of_table_ref(entries, slot), "slot={slot} entries={entries:?}");
+            }
+        }
+    }
 }

@@ -8,7 +8,7 @@
 
 use larp_loader::callhook::{self, Regs};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 const PUBLISH_CALL: usize = 0x00c6_cb20;
 const PUBLISH: usize = 0x00f5_1cb0;
@@ -25,12 +25,21 @@ const CAMERA: usize = 0x098c_1580;
 const CAMERA_CLASS: usize = 0x098c_1590;
 const CAMERAS: usize = 0x098c_15b4;
 static BASE: AtomicUsize = AtomicUsize::new(0);
-/// The angle the player asks for, in degrees from side to side (a float; 0: the engine's own).
+/// The angle the player asks for in first person, in degrees from side to side (a float; 0: the engine's own).
 static ASKED: AtomicU32 = AtomicU32::new(0);
+/// The angle the player asks for in third person, in degrees from side to side (a float; 0: the engine's own).
+static ASKED_THIRD: AtomicU32 = AtomicU32::new(0);
+static SAID_THIRD: AtomicBool = AtomicBool::new(false);
 
 /// The angle through the player's eyes, in degrees from side to side of a 16:9 picture.
 pub fn set(angle: Option<f32>) {
     ASKED.store(angle.unwrap_or(0.0).to_bits(), Ordering::Release);
+}
+
+/// The angle behind the player (third-person), in degrees from side to side of a 16:9 picture.
+pub fn set_third_person(angle: Option<f32>) {
+    ASKED_THIRD.store(angle.unwrap_or(0.0).to_bits(), Ordering::Release);
+    SAID_THIRD.store(false, Ordering::Relaxed);
 }
 
 fn trace_lens() -> bool {
@@ -74,9 +83,11 @@ impl Selection {
             && matches!(self.class, 0x1f13_c983 | 0xa2e9_2989)
     }
 
+    /// Returns `(is_first_person, native_vertical_fov)` for active third-person (mode 0) or first-person (mode 2) gameplay views.
+    ///
     /// # Safety
     /// A live gameplay selection with its director and a live or null view.
-    unsafe fn lens(self, base: usize, view: usize) -> Option<f32> {
+    unsafe fn lens(self, base: usize, view: usize) -> Option<(bool, f32)> {
         let director = self.director;
         // SAFETY: the live gameplay director's vtable, render state (0x5406d30),
         // contributing camera (0x53af744) and current child (0x420d51a).
@@ -91,17 +102,19 @@ impl Selection {
             }
         }
 
-        // Require actual mode 2, never the requested mode or its fallback.
+        // Require actual mode 0 (third person) or 2 (first person), never a blend or fallback.
         // SAFETY: the accessor returns a live view component or null. The
         // director's independent output frame was copied at 0x53af717.
         unsafe {
-            if view == 0
-                || (view as *const usize).read() != base + VIEW_VTABLE
-                || ((view + VIEW_MODE) as *const u32).read() != 2
-            {
+            if view == 0 || (view as *const usize).read() != base + VIEW_VTABLE {
                 return None;
             }
-            Some(((director + 0x180 + FOV) as *const f32).read())
+            let eyes = match ((view + VIEW_MODE) as *const u32).read() {
+                0 => false,
+                2 => true,
+                _ => return None,
+            };
+            Some((eyes, ((director + 0x180 + FOV) as *const f32).read()))
         }
     }
 }
@@ -109,7 +122,7 @@ impl Selection {
 // SAFETY: called synchronously by the camera thread between selection
 // and publication, with the verified image mapped. The title holds both
 // winning objects alive here. No object pointer survives this call.
-unsafe fn gameplay_lens(base: usize) -> Option<f32> {
+unsafe fn gameplay_lens(base: usize) -> Option<(bool, f32)> {
     // SAFETY: the list counts, winners and class have just been committed
     // by 0xc6c9a7..0xc6caf5. All globals are in this build's mapped data.
     let selected = unsafe {
@@ -129,7 +142,7 @@ unsafe fn gameplay_lens(base: usize) -> Option<f32> {
             | selected.class as usize;
         if PREVIOUS.swap(state, Ordering::Relaxed) != state {
             tracing::info!(
-                "first-person FOV: directors={} cameras={} class={:08x} gameplay={}",
+                "FOV: directors={} cameras={} class={:08x} gameplay={}",
                 selected.directors,
                 selected.cameras,
                 selected.class,
@@ -160,8 +173,8 @@ fn apply(lens: &mut f32, native: f32, horizontal: f32) {
 }
 
 unsafe extern "C" fn before_publish(regs: *mut Regs) {
-    let horizontal = f32::from_bits(ASKED.load(Ordering::Acquire));
-    if horizontal == 0.0 {
+    let asked = [&ASKED_THIRD, &ASKED].map(|angle| f32::from_bits(angle.load(Ordering::Acquire)));
+    if asked == [0.0; 2] {
         return;
     }
     let base = BASE.load(Ordering::Acquire);
@@ -175,18 +188,25 @@ unsafe extern "C" fn before_publish(regs: *mut Regs) {
         return;
     }
     // SAFETY: checked publisher call, during the camera update.
-    if let Some(native) = unsafe { gameplay_lens(base) } {
+    if let Some((eyes, native)) = unsafe { gameplay_lens(base) } {
+        let horizontal = asked[usize::from(eyes)];
+        if horizontal == 0.0 {
+            return;
+        }
         // SAFETY: RCX points at the caller's aligned, private stack frame.
         // Only this field changes. The title publishes it at 0xf5202a.
         let lens = unsafe { &mut *((regs.rcx as usize + FOV) as *mut f32) };
         let before = *lens;
         apply(lens, native, horizontal);
+        if !eyes && !SAID_THIRD.swap(true, Ordering::Relaxed) {
+            tracing::info!("third-person FOV: {horizontal} degrees asked for; the title's lens is {native:.1} degrees high here, now {:.1}", *lens);
+        }
         if trace_lens() {
             static FRAMES: AtomicUsize = AtomicUsize::new(0);
             let n = FRAMES.fetch_add(1, Ordering::Relaxed);
             if n < 3 || n.is_multiple_of(30) {
                 tracing::info!(
-                    "first-person FOV: frame={n} requested={horizontal} native={native:.3} input={before:.3} output={lens:.3}"
+                    "FOV: first_person={eyes} frame={n} requested={horizontal} native={native:.3} input={before:.3} output={lens:.3}"
                 );
             }
         }
@@ -286,12 +306,14 @@ mod tests {
             // SAFETY: aligned local arrays covering all the fields above.
             unsafe { selected.lens(0, view.as_ptr() as usize) }
         };
-        for mode in [0, 1, 3] {
+        for mode in [1, 3] {
             view[VIEW_MODE / 8] = mode;
             assert_eq!(read(&director, &view), None);
         }
+        view[VIEW_MODE / 8] = 0;
+        assert_eq!(read(&director, &view), Some((false, 54.0)));
         view[VIEW_MODE / 8] = 2;
-        assert_eq!(read(&director, &view), Some(54.0));
+        assert_eq!(read(&director, &view), Some((true, 54.0)));
         for offset in [0, 0x238, 0x258, 0x910] {
             let mut other = director;
             other[offset / 8] = 0;

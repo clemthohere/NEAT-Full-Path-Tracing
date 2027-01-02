@@ -31,6 +31,105 @@ pub fn keep(effect: ScreenEffect, kept: bool) {
     WITHOUT[effect].store(!kept, Relaxed);
 }
 
+/// Depth of field stays off in gameplay and turns back on during cutscenes.
+static FOCUS_IN_CUTSCENES_ONLY: AtomicBool = AtomicBool::new(false);
+/// Whether we currently forced depth of field off (`focus` restores `MADE_FOR` only when turning back on).
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+pub fn focus_in_cutscenes_only(only: bool) {
+    FOCUS_IN_CUTSCENES_ONLY.store(only, Relaxed);
+}
+
+fn focus_left_out(cutscene_plays: impl FnOnce() -> bool) -> bool {
+    left_out(FOCUS) || (FOCUS_IN_CUTSCENES_ONLY.load(Relaxed) && !cutscene_plays())
+}
+
+/// Cutscene polling on the title's script thread (`scripthook::each_update`), ported from Tequila v1.1.0
+/// (`recompdev/tequila`, `e08ac30a` / `156812b6`, GPL-3.0-or-later).
+mod cutscenes {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use crate::scripthook::{self, Native};
+
+    const IS_CUTSCENE_PLAYING: Native = Native { rva: 0x04bf_56c0, hash: 0x5729_0336_25ed_a6f2 };
+    /// `IsCutscenePlaying` checks the cutscene state table before reading it; calling before the table exists faults at +0x248.
+    const CUTSCENE_STATES: usize = 0x01d7_b380;
+    const CUTSCENE_STATES_BEGINS: [u8; 12] = [0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x68];
+
+    static WATCHED: AtomicBool = AtomicBool::new(false);
+    static PLAYING: AtomicBool = AtomicBool::new(false);
+    static REGISTERED: AtomicBool = AtomicBool::new(false);
+    static MATCHED: OnceLock<bool> = OnceLock::new();
+
+    pub(super) fn cutscene_states_at(code: &[u8], rva: usize) -> Option<usize> {
+        let rest = code.strip_prefix(&CUTSCENE_STATES_BEGINS)?.strip_prefix(&[0x48, 0x83, 0x3d])?;
+        let far = i32::from_le_bytes(rest.get(..4)?.try_into().ok()?);
+        if rest.get(4..7)? != [0, 0xb0, 1] {
+            return None;
+        }
+        (rva + CUTSCENE_STATES_BEGINS.len() + 8).checked_add_signed(far as isize)
+    }
+
+    fn set_up() -> bool {
+        static AT: OnceLock<Option<usize>> = OnceLock::new();
+        let base = scripthook::base();
+        if base == 0 {
+            return false;
+        }
+        let at = AT.get_or_init(|| {
+            let size = scripthook::image_size(base);
+            let there = |rva: usize, len: usize| rva.checked_add(len).is_some_and(|end| end <= size);
+            if !there(CUTSCENE_STATES, 32) {
+                return None;
+            }
+            // SAFETY: inside the mapped image.
+            let code = unsafe { std::slice::from_raw_parts((base + CUTSCENE_STATES) as *const u8, 32) };
+            let at = cutscene_states_at(code, CUTSCENE_STATES).filter(|&at| at % 8 == 0 && there(at, 8));
+            if at.is_none() {
+                tracing::warn!("depth of field (cutscenes only): cutscene state table code did not match");
+            }
+            at
+        });
+        // SAFETY: aligned pointer in the mapped image's data, written by the title.
+        at.is_some_and(|at| unsafe { &*((base + at) as *const AtomicUsize) }.load(Ordering::Acquire) != 0)
+    }
+
+    fn poll() {
+        if !WATCHED.load(Ordering::Relaxed) {
+            return;
+        }
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+        let now = Instant::now();
+        {
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|at| now.duration_since(at) < Duration::from_millis(250)) {
+                return;
+            }
+            *last = Some(now);
+        }
+        if !*MATCHED.get_or_init(|| scripthook::check(&[IS_CUTSCENE_PLAYING])) || !set_up() {
+            PLAYING.store(false, Ordering::Relaxed);
+            return;
+        }
+        // SAFETY: called on the title's script thread after `scripthook::check` and `set_up` verified the native and state table.
+        let result = unsafe { scripthook::call(IS_CUTSCENE_PLAYING, &[]) };
+        PLAYING.store((result[0] as u32) != 0, Ordering::Relaxed);
+    }
+
+    pub(super) fn register() {
+        if !REGISTERED.swap(true, Ordering::Relaxed) {
+            scripthook::each_update(poll);
+        }
+    }
+
+    pub(super) fn plays() -> bool {
+        WATCHED.store(true, Ordering::Relaxed);
+        PLAYING.load(Ordering::Relaxed)
+    }
+}
+
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static ENGINES_EDGES: AtomicUsize = AtomicUsize::new(0);
 static ENGINES_CORNERS: AtomicUsize = AtomicUsize::new(0);
@@ -76,7 +175,7 @@ extern "system" fn corners(which: usize, out: *mut Corners, settings: usize) {
 /// Whether a frame has shimmering air. The engine asks this before it draws anything of a frame, and leaves out all that has to do with it if not.
 extern "system" fn haze(settings: usize) -> u8 {
     // SAFETY: the engine's own object, on a thread of its that is not at it yet.
-    unsafe { focus(BASE.load(Relaxed) + focus::OBJECT) };
+    unsafe { focus(BASE.load(Relaxed) + focus::OBJECT, cutscenes::plays) };
     if left_out(HAZE) {
         return 0;
     }
@@ -99,7 +198,7 @@ mod focus {
 
 /// # Safety
 /// The engine keeps its object, or nothing, at `kept`; nobody else is at it.
-unsafe fn focus(kept: usize) {
+unsafe fn focus(kept: usize, cutscene_plays: impl FnOnce() -> bool) {
     // SAFETY: by contract.
     unsafe {
         let object = (kept as *const usize).read();
@@ -107,7 +206,13 @@ unsafe fn focus(kept: usize) {
             return;
         }
         let way = (object + focus::WAY) as *mut u32;
-        let wanted = if left_out(FOCUS) { 0 } else { ((object + focus::MADE_FOR) as *const u32).read() };
+        let out = focus_left_out(cutscene_plays);
+        let wanted = match out {
+            true => 0,
+            false if TAKEN.load(Relaxed) => ((object + focus::MADE_FOR) as *const u32).read(),
+            false => return,
+        };
+        TAKEN.store(out, Relaxed);
         if way.read() != wanted {
             way.write(wanted);
         }
@@ -119,6 +224,7 @@ unsafe fn focus(kept: usize) {
 pub(super) unsafe fn install(base: usize) -> Result<(), String> {
     let at = |rva, entry| Function { rva, entry, rip_relative: &[] };
     BASE.store(base, Relaxed);
+    cutscenes::register();
     // SAFETY: by contract; the signatures are read in the engine's code.
     unsafe {
         super::before(base, &at(0x25F_2A60, &[0x48, 0x81, 0xEC, 0xD8, 0, 0, 0]), edges as *const () as usize, &ENGINES_EDGES, "the darker edges")?;
@@ -191,12 +297,13 @@ mod tests {
     #[test]
     fn what_is_out_of_focus_is_blurred_as_it_was_set_up_or_not_at_all() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        focus_in_cutscenes_only(false);
         let mut object = vec![0u32; 0x2A0 / 4];
         let (way, made_for) = (focus::WAY / 4, focus::MADE_FOR / 4);
         (object[way], object[made_for]) = (4, 4);
         let kept = object.as_mut_ptr() as usize;
         // SAFETY: this test's own.
-        let turn = || unsafe { focus(&raw const kept as usize) };
+        let turn = || unsafe { focus(&raw const kept as usize, || panic!("nobody is to be asked")) };
         let now = || unsafe { ((kept + focus::WAY) as *const u32).read() };
         turn();
         assert_eq!(now(), 4);
@@ -206,6 +313,39 @@ mod tests {
         assert_eq!(now(), 4);
         // There is none yet.
         // SAFETY: as above.
-        unsafe { focus(&raw const *Box::new(0usize) as usize) };
+        unsafe { focus(&raw const *Box::new(0usize) as usize, || false) };
+    }
+
+    #[test]
+    fn the_blur_is_there_by_the_choice_and_the_cutscene() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut object = vec![0u32; 0x2A0 / 4];
+        let (way, made_for) = (focus::WAY / 4, focus::MADE_FOR / 4);
+        (object[way], object[made_for]) = (4, 4);
+        let kept = object.as_mut_ptr() as usize;
+        // SAFETY: this test's own.
+        let turn = |plays: bool| unsafe {
+            focus(&raw const kept as usize, || plays);
+            ((kept + focus::WAY) as *const u32).read()
+        };
+        // Off, cutscenes only and on, each in play, in a cutscene and in play again.
+        for (kept_at_all, only, want) in [(false, false, [0, 0, 0]), (true, true, [0, 4, 0]), (true, false, [4, 4, 4])] {
+            keep(ScreenEffect::DepthOfField, kept_at_all);
+            focus_in_cutscenes_only(only);
+            assert_eq!([turn(false), turn(true), turn(false)], want, "kept {kept_at_all}, only {only}");
+        }
+        keep(ScreenEffect::DepthOfField, true);
+        focus_in_cutscenes_only(false);
+        assert_eq!(turn(false), 4);
+    }
+
+    #[test]
+    fn a_cutscene_is_only_asked_about_where_its_states_are_known() {
+        let code = [
+            0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x68,
+            0x48, 0x83, 0x3d, 0x4c, 0x17, 0xc7, 0x08, 0x00, 0xb0, 0x01,
+        ];
+        assert_eq!(cutscenes::cutscene_states_at(&code, 0x01d7_b380), Some(0x0a9e_cae0));
+        assert_eq!(cutscenes::cutscene_states_at(&code[..18], 0x01d7_b380), None);
     }
 }

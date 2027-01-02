@@ -193,6 +193,7 @@ struct Counts {
 
 struct State {
     how: How,
+    explicit: bool,
     base: usize,
     counts: [Counts; 2],
     /// When it began, by both clocks.
@@ -214,10 +215,14 @@ unsafe extern "system" fn gathers(scene: usize) -> usize {
     let Some(s) = STATE.get() else { return engines() };
     // SAFETY: a variable of the engine's.
     let frame = unsafe { get::<u32>(s.base + FRAME) };
-    let on = match s.how {
-        How::Never => false,
-        How::Always => true,
-        How::Turns => frame % 2 == 1,
+    let on = if !s.explicit && super::rt_gather::active() {
+        false
+    } else {
+        match s.how {
+            How::Never => false,
+            How::Always => true,
+            How::Turns => frame % 2 == 1,
+        }
     };
     let c = &s.counts[usize::from(on)];
     let began = ticks();
@@ -270,9 +275,11 @@ fn how(asked: Option<&str>) -> How {
 /// # Safety
 /// See [`super::install`].
 pub(super) unsafe fn install(base: usize) -> Result<(), String> {
-    let how = how(std::env::var("LARP_PC_RAY_SCENE_AHEAD").ok().as_deref());
+    let raw = std::env::var("LARP_PC_RAY_SCENE_AHEAD").ok();
+    let explicit = raw.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let how = how(raw.as_deref());
     ENGINES.store(base + TO, Release);
-    let _ = STATE.set(State { how, base, counts: Default::default(), began: (Instant::now(), ticks()) });
+    let _ = STATE.set(State { how, explicit, base, counts: Default::default(), began: (Instant::now(), ticks()) });
     // SAFETY: by contract; the bytes are compared, and ours takes and gives what the engine's does.
     unsafe { larp_loader::call_site(base + AT, &IS, gathers as *const () as usize) }.map_err(|e| format!("the engine: what rays can hit at +{AT:#x}: {e}"))
 }

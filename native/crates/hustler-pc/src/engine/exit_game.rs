@@ -188,8 +188,154 @@ pub(super) unsafe fn install(base: usize) -> Result<(), String> {
             Ok(()) => tracing::info!("the engine: Exit Game is shown under Pause > Game and ends the title (exit_game_menu)"),
             Err(why) => tracing::warn!("the engine: Exit Game: ends the title, but the item could not be shown by us ({why}); a mod in bin\\mods may already show it"),
         }
+        quit_text::install(base);
     }
     Ok(())
+}
+
+/// Appends the last autosave time to the game's native "QUIT GAME?" confirmation warning
+/// (`"Any unsaved progress will be lost."`) via the title's text lookup (`+0x0375_D280`).
+///
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `1d20470c` by SkullboyNL and `9e7d92bf`
+/// `quit_text.rs`, GPL-3.0-or-later). Chains cleanly onto any existing jump at `+0x0375_D280`.
+mod quit_text {
+    use std::collections::HashMap;
+    use std::ffi::{CStr, CString, c_char, c_void};
+    use std::sync::atomic::{AtomicUsize, Ordering::*};
+    use std::sync::{Mutex, OnceLock, PoisonError};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx};
+
+    /// The text lookup `(context, key, flag) -> UTF-8 text`, and the displaced prologue
+    /// (`push rsi; push rdi; push rbx; sub rsp, 40h`).
+    const TEXT_RVA: usize = 0x0375_D280;
+    const TEXT_CODE: [u8; 12] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x45, 0x31, 0xC9, 0x31, 0xF6];
+    const TEXT_DISPLACED: [u8; 7] = [0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40];
+
+    /// The English body of the game's native Quit Game confirmation screen.
+    const WARNING: &[u8] = b"Any unsaved progress will be lost.";
+
+    type TextFn = unsafe extern "system" fn(*mut c_void, u32, u32) -> *const c_char;
+    static ORIGINAL_TEXT: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Default)]
+    struct Text {
+        checked: Option<Instant>,
+        current: Option<String>,
+        /// The title may retain a returned pointer after the lookup.
+        strings: HashMap<String, CString>,
+    }
+
+    static TEXT: OnceLock<Mutex<Text>> = OnceLock::new();
+
+    fn local_clock(at: SystemTime) -> Option<String> {
+        const UNIX_START: u64 = 116_444_736_000_000_000;
+        let since = at.duration_since(UNIX_EPOCH).ok()?;
+        let ticks = UNIX_START.checked_add(u64::try_from(since.as_nanos() / 100).ok()?)?;
+        let file_time = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        // SAFETY: local structures; null time zone selects the system local time zone.
+        unsafe {
+            if FileTimeToSystemTime(&file_time, &mut utc) == 0
+                || SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) == 0
+            {
+                return None;
+            }
+        }
+        Some(format!("{:02}:{:02}", local.wHour, local.wMinute))
+    }
+
+    pub(super) fn autosave_text(saved: Option<(SystemTime, u64)>) -> String {
+        let Some((clock, minutes)) = saved.and_then(|(at, minutes)| Some((local_clock(at)?, minutes))) else {
+            return "Last autosave: unavailable".to_owned();
+        };
+        let age = match minutes {
+            0 => "just now".to_owned(),
+            1..60 => format!("{minutes} min ago"),
+            60..1440 => format!("{} hr ago", minutes / 60),
+            _ => format!("{} d ago", minutes / 1440),
+        };
+        format!("Last autosave: {clock} ({age})")
+    }
+
+    pub(super) fn with_autosave(warning: &CStr, autosave: &str) -> Option<CString> {
+        (warning.to_bytes() == WARNING)
+            .then(|| CString::new(format!("{}\n{autosave}", warning.to_string_lossy())).ok())
+            .flatten()
+    }
+
+    unsafe fn append(original: *const c_char) -> *const c_char {
+        if original.is_null() || !super::on() {
+            return original;
+        }
+        // SAFETY: the title's text lookup returns either null or a NUL-terminated string.
+        let warning = unsafe { CStr::from_ptr(original) };
+        if warning.to_bytes() != WARNING {
+            return original;
+        }
+        let mut text = TEXT.get_or_init(|| Mutex::new(Text::default())).lock().unwrap_or_else(PoisonError::into_inner);
+        if text.checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(30)) {
+            let saved = crate::system::last_autosave().map(|at| (at, at.elapsed().unwrap_or_default().as_secs() / 60));
+            text.current = Some(autosave_text(saved));
+            text.checked = Some(Instant::now());
+        }
+        let Text { current, strings, .. } = &mut *text;
+        let Some(autosave) = current.as_ref() else { return original };
+        if let Some(combined) = strings.get(autosave) {
+            return combined.as_ptr();
+        }
+        let Some(combined) = with_autosave(warning, autosave) else { return original };
+        if strings.is_empty() {
+            tracing::info!("the engine: Exit Game: added last autosave time to the native QUIT GAME? dialog");
+        }
+        let result = combined.as_ptr();
+        strings.insert(autosave.clone(), combined);
+        result
+    }
+
+    unsafe extern "system" fn text_lookup(ctx: *mut c_void, key: u32, flag: u32) -> *const c_char {
+        // SAFETY: the detour's trampoline or chained target.
+        let f: TextFn = unsafe { std::mem::transmute(ORIGINAL_TEXT.load(Acquire)) };
+        // SAFETY: forwarded arguments of the title's text lookup.
+        let original = unsafe { f(ctx, key, flag) };
+        // SAFETY: NUL-terminated string or null returned by the title.
+        unsafe { append(original) }
+    }
+
+    /// Installs the `text_lookup` hook before the title runs, chaining onto any existing `E9` jump.
+    ///
+    /// # Safety
+    /// The verified retail build is mapped at `base` and no thread is running yet.
+    pub(super) unsafe fn install(base: usize) {
+        let at = base + TEXT_RVA;
+        let hook = text_lookup as TextFn as usize;
+        // SAFETY: inside the mapped title image.
+        let head = unsafe { std::slice::from_raw_parts(at as *const u8, TEXT_CODE.len()) };
+        if head[0] == 0xE9 {
+            let entry: [u8; 5] = head[..5].try_into().unwrap();
+            let to = (at + 5).wrapping_add_signed(i32::from_le_bytes([entry[1], entry[2], entry[3], entry[4]]) as isize);
+            if !super::is_executable(to) {
+                tracing::warn!("the engine: Exit Game: text_lookup jump leads nowhere; autosave line skipped");
+                return;
+            }
+            ORIGINAL_TEXT.store(to, Release);
+            // SAFETY: verified 5-byte jump while idle.
+            if let Err(why) = unsafe { larp_loader::jmp_site(at, &entry, hook) } {
+                tracing::warn!("the engine: Exit Game: could not chain text_lookup ({why}); autosave line skipped");
+            }
+            return;
+        }
+        if head != TEXT_CODE {
+            tracing::warn!("the engine: Exit Game: text_lookup bytes differ at +{TEXT_RVA:#x}; autosave line skipped");
+            return;
+        }
+        // SAFETY: verified prologue while idle.
+        if let Err(why) = unsafe { larp_loader::detour(at, &TEXT_DISPLACED, &[], hook, &ORIGINAL_TEXT) } {
+            tracing::warn!("the engine: Exit Game: could not hook text_lookup ({why}); autosave line skipped");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -304,5 +450,14 @@ mod tests {
         END.store(0, Release);
         CHAINED.store(false, Release);
         set(true);
+    }
+
+    #[test]
+    fn only_the_native_quit_warning_gets_an_autosave_line() {
+        let original = c"Any unsaved progress will be lost.";
+        let text = quit_text::with_autosave(original, "Last autosave: 02:32 (12 min ago)").unwrap();
+        assert_eq!(text.as_c_str(), c"Any unsaved progress will be lost.\nLast autosave: 02:32 (12 min ago)");
+        assert!(quit_text::with_autosave(c"QUIT GAME?", "Last autosave: unavailable").is_none());
+        assert_eq!(quit_text::autosave_text(None), "Last autosave: unavailable");
     }
 }

@@ -27,6 +27,8 @@ struct Opt {
     pick: Option<usize>,
     /// What an environment variable says.
     env: Option<f64>,
+    /// A render scale (0.33..=1.0) or custom FPS cap (10..=1000) between the menu's steps, until the player picks a step or resets it.
+    between: Option<f64>,
     /// What it is where nobody says anything ([`usual`]): the engine's own value as its first settings have it, or a better one.
     own: Option<f64>,
     /// What went into the engine's first settings (inside, none: they were left as they are), of an option that only counts from the next start on.
@@ -35,7 +37,7 @@ struct Opt {
 
 impl Opt {
     fn value(&self) -> Option<f64> {
-        self.env.or_else(|| self.pick.map(|i| self.def.choices[i].value))
+        self.env.or(self.between).or_else(|| self.pick.map(|i| self.def.choices[i].value))
     }
 
     /// A value as the file would have it.
@@ -163,6 +165,14 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
         Target::Reno4(field) => larp_game::settings::reno4_env(field, text),
         Target::HdrUiNits => text.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(48.0, 500.0)),
         Target::HdrPaperWhite => text.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(80.0, 500.0)),
+        Target::UpscalerScale => match choice(of, text).flatten() {
+            Some(i) => Some(of.choices[i].value),
+            None => text.parse::<f64>().ok().filter(|n| (0.33..=1.0).contains(n)),
+        },
+        Target::PauseIdle => match choice(of, text).flatten() {
+            Some(i) => Some(of.choices[i].value),
+            None => text.parse::<u64>().ok().filter(|&n| n <= 86_400).map(|n| n as f64),
+        },
         _ => match (choice(of, text).flatten(), word.as_str()) {
             (Some(i), _) => Some(of.choices[i].value),
             (None, "off" | "false" | "no") => Some(0.0),
@@ -170,6 +180,18 @@ fn meant(of: &Setting, text: &str) -> Option<f64> {
             _ => None,
         },
     }
+}
+
+/// Custom numeric values accepted between named presets in `settings.ini`:
+/// render scale (`0.33..=1.0`) and custom FPS cap (`10..=1000`).
+fn custom_between(of: &Setting, text: &str) -> Option<f64> {
+    if of.target == Target::UpscalerScale {
+        return text.trim().parse::<f64>().ok().filter(|n| (0.33..=1.0).contains(n));
+    }
+    if of.key == "frame_rate" {
+        return text.trim().parse::<u32>().ok().filter(|n| (10..=1000).contains(n)).map(f64::from);
+    }
+    None
 }
 
 fn environment(of: &Setting) -> Option<f64> {
@@ -184,7 +206,7 @@ fn environment(of: &Setting) -> Option<f64> {
 
 /// The options as `file` has them. Of a key that stands there twice the last value counts that is one.
 fn options(path: &Path, file: &file::File) -> Vec<Opt> {
-    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), own: None, begun: None }).collect();
+    let mut opts: Vec<_> = SETTINGS.iter().map(|def| Opt { def, pick: None, env: environment(def), between: None, own: None, begun: None }).collect();
     for line in file.strays() {
         tracing::warn!("settings: {} line {line}: no `key = value`", path.display());
     }
@@ -196,14 +218,23 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
         };
         // (There was a preset for Series S too. The game always runs as Series X, so the name now is that one's; what it set stands in the file, and stays.)
         let was_small = e.key == "graphics_preset" && e.value.eq_ignore_ascii_case("series-s");
-        match choice(o.def, if was_small { "series-x" } else { e.value }) {
+        let pick = choice(o.def, if was_small { "series-x" } else { e.value });
+        if pick.is_none() && let Some(n) = custom_between(o.def, e.value) {
+            o.pick = None;
+            o.between = Some(n);
+            continue;
+        }
+        match pick {
             // (The size of the picture is given at the start of the program.)
             Some(pick) if o.def.at_launch() => {
                 if pick.is_some() {
                     tracing::warn!("settings: {at}: {} is given by {}, not here", e.key, o.def.env.unwrap_or_default());
                 }
             }
-            Some(pick) => o.pick = pick,
+            Some(pick) => {
+                o.pick = pick;
+                o.between = None;
+            }
             None => tracing::warn!("settings: {at}: {} is one of {}, not `{}`", e.key, file::values(o.def), e.value),
         }
     }
@@ -314,7 +345,7 @@ pub(crate) fn apply_controls() {
         .into_iter()
         .flat_map(|s| &s.opts)
         .filter(|o| o.def.page == Page::Controls && o.value().is_some())
-        .map(|o| Opt { def: o.def, pick: o.pick, env: o.env, own: o.own, begun: o.begun })
+        .map(|o| Opt { def: o.def, pick: o.pick, env: o.env, between: o.between, own: o.own, begun: o.begun })
         .collect();
     controls.iter().for_each(tell);
 }
@@ -343,6 +374,8 @@ fn tell(o: &Opt) {
         Target::TextureDetail => engine::leave_out_levels(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => engine::first_person::set(value == Some(1.0)),
         Target::FirstPersonFov => engine::view_angle::set(value.map(|v| v as f32).filter(|&v| v > 0.0)),
+        Target::ThirdPersonFov => engine::view_angle::set_third_person(value.map(|v| v as f32).filter(|&v| v > 0.0)),
+        Target::PauseIdle => crate::render::idle::set(Duration::from_secs(value.unwrap_or(0.0) as u64)),
         Target::CrowdDensity => engine::crowds::set_people(value.map(|v| v as f32)),
         Target::TrafficDensity => engine::crowds::set_cars(value.map(|v| v as f32)),
         Target::ColorFilter => engine::color_filter::set(value.map(|v| v as f32)),
@@ -351,6 +384,9 @@ fn tell(o: &Opt) {
                 crate::reno4::master_vignette(value != Some(0.0));
             }
             engine::effects::keep(effect, value != Some(0.0));
+            if effect == ScreenEffect::DepthOfField {
+                engine::effects::focus_in_cutscenes_only(value == Some(2.0));
+            }
         }
         Target::RainFix => engine::rain::set(value.map(|v| v != 0.0)),
         Target::ExitGameMenu => engine::exit_game::set(value != Some(0.0)),
@@ -683,7 +719,12 @@ pub(crate) fn shown() -> Vec<Shown> {
     let there = |o: &&Opt| !(o.def.at_launch() || o.def.ini_only() || idle(o.def));
     let all = guard.iter().flat_map(|s| &s.opts).filter(there).map(|o| Shown {
         def: o.def,
-        usual: o.def.target.layer_default().map(str::to_owned).or_else(|| o.own.map(|v| o.text(v))).unwrap_or_default(),
+        usual: o
+            .between
+            .map(|v| o.text(v))
+            .or_else(|| o.def.target.layer_default().map(str::to_owned))
+            .or_else(|| o.own.map(|v| o.text(v)))
+            .unwrap_or_default(),
         pick: o.pick,
         fixed: o.env.map(|v| (o.text(v), o.def.env.unwrap_or_default())),
     });
@@ -783,6 +824,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
             return Err(format!("it cannot make them here: {why}"));
         }
     }
+    o.between = None;
     o.pick = pick;
     let def = o.def;
     tracing::info!("settings: {key} = {}", pick.map_or("default", |i| def.choices[i].text));
@@ -799,7 +841,7 @@ fn take(key: &str, pick: Option<usize>) -> Result<(PathBuf, &'static Setting), S
         CHANGED.store(true, Release);
     }
     // (Told with the lock let go: a preset's tell chooses its bundle's settings, which take it again.)
-    let told = Opt { def, pick: o.pick, env: o.env, own: o.own, begun: o.begun };
+    let told = Opt { def, pick: o.pick, env: o.env, between: o.between, own: o.own, begun: o.begun };
     let path = s.path.clone();
     drop(guard);
     if matches!(def.target, Target::FrameGenerator | Target::FrameGeneration) && crate::render::skodar::asked() && !crate::render::skodar::capturing() {
@@ -1155,7 +1197,7 @@ mod tests {
 
     #[test]
     fn the_last_good_value_counts_and_the_environment_before_it() {
-        let mut all = opts("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\nvignette = OFF\nvignette = typo\nheat_haze = off\nheat_haze = default\nwho = 1\nstray\n");
+        let mut all = opts("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 5\nvignette = OFF\nvignette = typo\nheat_haze = off\nheat_haze = default\nwho = 1\nstray\n");
         assert_eq!(opt(&mut all, "frame_rate").value(), Some(40.0));
         assert_eq!((opt(&mut all, "vignette").value(), opt(&mut all, "heat_haze").value()), (Some(0.0), None));
         let rate = opt(&mut all, "frame_rate");
@@ -1699,5 +1741,63 @@ mod tests {
         assert!((hustler_input::vibration::trigger_strength() - 100.0).abs() < 1e-4);
         assert!((hustler_input::strength::lt() - 100.0).abs() < 1e-4);
         assert!((hustler_input::strength::rt() - 100.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn depth_of_field_reads_its_three_values() {
+        let read = |text: &str| opt(&mut opts(&format!("[picture]\ndepth_of_field = {text}\n")), "depth_of_field").value();
+        for (text, want) in [("off", Some(0.0)), ("on", Some(1.0)), ("cutscenes", Some(2.0)), ("Cutscenes", Some(2.0)), ("default", None), ("sometimes", None)] {
+            assert_eq!(read(text), want, "{text}");
+        }
+        let def = SETTINGS.iter().find(|s| s.key == "depth_of_field").unwrap();
+        assert_eq!(def.choices.iter().map(|c| c.text).collect::<Vec<_>>(), ["off", "cutscenes", "on"]);
+        for (text, want) in [("0", 0.0), ("1", 1.0), ("off", 0.0), ("on", 1.0), ("cutscenes", 2.0)] {
+            assert_eq!(meant(def, text), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_render_scale_between_the_steps_counts_from_the_file() {
+        let read = |text: &str| {
+            let mut all = opts(&format!("[picture]\nupscaler_mode = {text}\n"));
+            let o = opt(&mut all, "upscaler_mode");
+            (o.pick.map(|i| o.def.choices[i].text), o.value())
+        };
+        assert_eq!(read("0.75"), (None, Some(0.75)));
+        assert_eq!(read("0.33"), (None, Some(0.33)));
+        assert_eq!(read("0.34"), (None, Some(0.34)));
+        assert_eq!(read("0.99"), (None, Some(0.99)));
+        assert_eq!(read("0.5"), (Some("performance"), Some(0.5)));
+        assert_eq!(read("1.0"), (Some("native"), Some(1.0)));
+        for bad in ["0.32", "1.01", "75", "75%", "NaN"] {
+            assert_eq!(read(bad), (None, None), "{bad}");
+        }
+    }
+
+    #[test]
+    fn custom_fps_cap_between_10_and_1000_counts_from_the_file() {
+        let read = |text: &str| {
+            let mut all = opts(&format!("[picture]\nframe_rate = {text}\n"));
+            let o = opt(&mut all, "frame_rate");
+            (o.pick.map(|i| o.def.choices[i].text), o.value())
+        };
+        assert_eq!(read("10"), (None, Some(10.0)));
+        assert_eq!(read("90"), (None, Some(90.0)));
+        assert_eq!(read("1000"), (None, Some(1000.0)));
+        assert_eq!(read("60"), (Some("60"), Some(60.0)));
+        for bad in ["9", "1001", "0", "-30", "59.94"] {
+            assert_eq!(read(bad), (None, None), "{bad}");
+        }
+    }
+
+    #[test]
+    fn third_person_fov_and_pause_idle_read_from_file_and_env() {
+        let mut all = opts("[picture]\nthird_person_fov = 95\npause_idle = 1 min\n");
+        assert_eq!(opt(&mut all, "third_person_fov").value(), Some(95.0));
+        assert_eq!(opt(&mut all, "pause_idle").value(), Some(60.0));
+        let idle = SETTINGS.iter().find(|s| s.key == "pause_idle").unwrap();
+        assert_eq!(meant(idle, "off"), Some(0.0));
+        assert_eq!(meant(idle, "1 min"), Some(60.0));
+        assert_eq!(meant(idle, "90"), Some(90.0));
     }
 }

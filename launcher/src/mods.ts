@@ -1,8 +1,9 @@
-/* The Mods page: which mods the game loads and in what order, on and off, adding (files, a folder, a .zip, or dropped on the window) and removing.
+/* The Mods page: which mods and virtual overlays (LCP1 / RPF9) the game loads and in what order, on and off,
+ * adding (files, a folder, a .zip, a .patch, or dropped on the window) and removing.
  * The work is done in `src-tauri/src/mods.rs`.
  *
- * From Tequila 0.7.2 (`launcher/src/mods/mods.ts`, recompdev and contributors), whose dropping, report and problem line are modelled on
- * larp-more-better 0.8.1. Both GPL-3.0-or-later. */
+ * From Tequila 0.7.2 & v1.1.0 (`recompdev/tequila` `156812b6`, `launcher/src/mods/mods.ts`, recompdev, albiiced, and contributors),
+ * whose dropping, report and problem line are modelled on larp-more-better 0.8.1. Both GPL-3.0-or-later. */
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -23,9 +24,21 @@ interface ModRow {
   problem: Problem | null
 }
 
+interface OverlayRow {
+  id: string
+  path: string
+  enabled: boolean
+  files: number
+  ranges: number
+  size: number
+  targets: string[]
+  problem: string | null
+}
+
 interface ModList {
   dir: string
   mods: ModRow[]
+  overlays: OverlayRow[]
 }
 
 /** With `conflicts` nothing was installed: the player has to agree first. */
@@ -51,8 +64,8 @@ export interface ModsHost {
   icons: Record<string, string>
 }
 
-const MOD_FILES = ['dll', 'asi', 'zip']
-const SETTINGS_FILES = ['ini', 'json', 'toml', 'cfg', 'txt']
+const MOD_FILES = ['dll', 'asi', 'patch', 'zip']
+const SETTINGS_FILES = ['ini', 'json', 'toml', 'cfg', 'txt', 'lua', 'luau']
 const NEXT_START = 'It counts from the next start of the game.'
 const STILL_BUSY = 'Another change to the mods is still running.'
 
@@ -70,7 +83,7 @@ function problemText(problem: Problem): string {
       return 'Another copy of this mod is there, turned off. Remove one of them.'
     case 'missingDlls': {
       const { names } = problem
-      if (names.some(name => /^vise_core\.dll$/i.test(name))) return 'Will not load: needs VISE, which NEAT does not have.'
+      if (names.some(name => /^vise_core\.dll$/i.test(name))) return 'May not load: needs VISE Runner (vise_core.dll) beside neat.exe or in native/.'
       if (names.every(name => /^(msvcp|vcruntime|concrt)140/i.test(name))) return 'May not load: install the Microsoft Visual C++ Redistributable (x64).'
       return `May not load: needs ${names.join(', ')}.`
     }
@@ -106,15 +119,36 @@ export class ModsPage {
     const { esc, icons } = this.host
     const lock = this.busy || !this.list ? ' disabled' : ''
     const mods = this.list?.mods ?? []
-    const on = mods.filter(mod => mod.position != null).length
+    const overlays = this.list?.overlays ?? []
+    const onMods = mods.filter(mod => mod.position != null).length
+    const onOverlays = overlays.filter(ov => ov.enabled).length
+    const total = mods.length + overlays.length
+    const onTotal = onMods + onOverlays
     const loads = this.host.loads()
-    const summary = this.failed ? 'Mods unavailable' : !this.list ? 'Reading the folder…' : !loads ? 'All mods are off' : mods.length ? `${on} of ${mods.length} on` : 'No mods yet'
+    const summary = this.failed
+      ? 'Mods unavailable'
+      : !this.list
+        ? 'Reading the folder…'
+        : !loads
+          ? 'All mods are off'
+          : total
+            ? `${onTotal} of ${total} on`
+            : 'No mods yet'
     const rows = mods.length
-      ? mods.map(mod => this.renderRow(mod, on)).join('')
-      : this.list
-        ? `<div class="empty-state mods-empty">${icons.upload}<strong>No mods yet</strong>
-            <span>Drop one here: a .zip, a folder, or a .dll or .asi file. Or use Add files.</span></div>`
-        : `<div class="empty-state">${esc(this.failed ?? 'Reading the mods folder…')}</div>`
+      ? mods.map(mod => this.renderRow(mod, onMods)).join('')
+      : overlays.length
+        ? ''
+        : this.list
+          ? `<div class="empty-state mods-empty">${icons.upload}<strong>No mods yet</strong>
+              <span>Drop one here: a .zip mod pack, a folder, a .dll/.asi mod, or an LCP1 .patch overlay. Or use Add files.</span></div>`
+          : `<div class="empty-state">${esc(this.failed ?? 'Reading the mods folder…')}</div>`
+    const modsCard = rows ? `<section class="card" aria-label="Installed mods">${rows}</section>` : ''
+    const overlaysCard = overlays.length
+      ? `<section class="card" aria-label="Virtual overlays">
+          <div class="mods-section-head"><span>Virtual Overlays (LCP1 / RPF9)</span><span>Game files stay untouched</span></div>
+          ${overlays.map(ov => this.renderOverlayRow(ov)).join('')}
+        </section>`
+      : ''
     return `
       <div class="runtimes-stack mods-page">
         <section class="runtimes-header-bar">
@@ -133,7 +167,8 @@ export class ModsPage {
           </div>
         </section>
         ${this.renderCallouts()}
-        <section class="card" aria-label="Installed mods">${rows}</section>
+        ${modsCard}
+        ${overlaysCard}
         ${this.dropping ? '<div class="mods-drop" aria-hidden="true">Drop to install</div>' : ''}
       </div>`
   }
@@ -170,6 +205,34 @@ export class ModsPage {
       </article>`
   }
 
+  private renderOverlayRow(ov: OverlayRow): string {
+    const { esc } = this.host
+    const id = esc(ov.id)
+    const lock = this.busy ? ' disabled' : ''
+    const targetText = ov.targets.length ? ov.targets.join(', ') : 'virtual patch'
+    const rangeWord = ov.ranges === 1 ? 'range' : 'ranges'
+    const says = ov.enabled ? `Virtual overlay on ${targetText} (${ov.ranges} ${rangeWord})` : `Off · ${targetText}`
+    return `
+      <article class="runtime-row">
+        <div class="runtime-info">
+          <div class="runtime-title-line">
+            <span class="dot ${!ov.enabled ? 'hollow' : ov.problem ? 'warn' : 'ok'}"></span>
+            <h2 class="runtime-title" title="${esc(ov.path)}">${id}</h2>
+            <span class="runtime-folder-tag mods-overlay-tag">LCP1</span>
+          </div>
+          <p class="runtime-detail">${esc(says)} · ${this.host.formatBytes(ov.size)}</p>
+          ${ov.problem ? `<p class="mods-problem">Patch damaged or unreadable: ${esc(ov.problem)}</p>` : ''}
+        </div>
+        <div class="runtime-actions">
+          <button type="button" class="btn sm ghost" data-overlay-remove="${id}" aria-label="Remove overlay ${id}"${lock}>Remove</button>
+          <label class="switch">
+            <input type="checkbox" data-overlay-toggle="${id}" aria-label="Enable overlay ${id}"${ov.enabled ? ' checked' : ''}${lock}>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+      </article>`
+  }
+
   private renderCallouts(): string {
     const { esc, icons } = this.host
     const callout = (html: string, actions = '') => `
@@ -177,7 +240,7 @@ export class ModsPage {
         <div class="callout-body"><span class="callout-icon">${icons.info}</span><div class="callout-text">${html}</div></div>
         ${actions && `<div class="callout-actions">${actions}</div>`}
       </div>`
-    let html = callout(`<strong>A mod is a program with full access to your PC.</strong> Only add mods from people you trust. Changes count from the next start.`)
+    let html = callout(`<strong>A mod is a program with full access to your PC.</strong> Only add mods from people you trust. LCP1 &amp; RPF9 overlays are applied virtually in memory without modifying game files. Changes count from the next start.`)
     if (this.pending) {
       const { conflicts } = this.pending
       html += callout(
@@ -272,10 +335,10 @@ export class ModsPage {
 
   private async pick(directory: boolean): Promise<void> {
     const filters = [
-      { name: 'Mods', extensions: MOD_FILES },
-      { name: 'Mods and their settings', extensions: [...MOD_FILES, ...SETTINGS_FILES] },
+      { name: 'Mods & Overlays', extensions: MOD_FILES },
+      { name: 'Mods, scripts & settings', extensions: [...MOD_FILES, ...SETTINGS_FILES] },
     ]
-    const chosen = await open(directory ? { title: 'Choose the folder of a mod', directory } : { title: 'Add mods', multiple: true, filters })
+    const chosen = await open(directory ? { title: 'Choose the folder of a mod', directory } : { title: 'Add mods or overlays', multiple: true, filters })
     if (chosen) await this.install([chosen].flat())
   }
 
@@ -310,16 +373,27 @@ export class ModsPage {
   }
 
   async click(button: HTMLElement): Promise<boolean> {
-    const { modMove, modPosition, modRemove } = button.dataset
+    const { modMove, modPosition, modRemove, overlayRemove } = button.dataset
     if (modMove) await this.change('move_mod', { name: modMove, position: Number(modPosition) })
-    else if (!modRemove) return false
+    else if (overlayRemove) {
+      if (await this.change('remove_overlay', { id: overlayRemove })) {
+        this.host.notice(`Removed virtual overlay ${overlayRemove}. Its files are in the folder "removed".`)
+      }
+    } else if (!modRemove) return false
     else if (await this.change('remove_mod', { name: modRemove })) this.host.notice(`Removed ${modRemove}. Its files are in the folder "removed".`)
     return true
   }
 
   changed(input: HTMLInputElement): boolean {
-    const name = input.dataset.modToggle
-    if (name) void this.change('set_mod_enabled', { name, enabled: input.checked })
-    return !!name
+    const { modToggle, overlayToggle } = input.dataset
+    if (modToggle) {
+      void this.change('set_mod_enabled', { name: modToggle, enabled: input.checked })
+      return true
+    }
+    if (overlayToggle) {
+      void this.change('set_overlay_enabled', { id: overlayToggle, enabled: input.checked })
+      return true
+    }
+    return false
   }
 }

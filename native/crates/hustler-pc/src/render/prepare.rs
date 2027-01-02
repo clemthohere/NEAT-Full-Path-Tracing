@@ -905,6 +905,7 @@ fn all(
     let base = wanted.len();
     let (failed, missing) = (Mutex::new(Vec::<String>::new()), Mutex::new(Vec::<(usize, Missing)>::new()));
     let (suspected, never) = (Mutex::new(HashMap::<usize, usize>::new()), AtomicUsize::new(0));
+    let (listed_names, alike) = (Mutex::new(std::collections::HashSet::<Name>::new()), AtomicUsize::new(0));
     let hdr_variants = Mutex::new(Vec::<(usize, Result<(Missing, Name), String>)>::new());
     let mut looks = |n: usize| look(Far { looked: n as u32, ..Far::default() });
     let looked = each(base, threads, &mut looks, &|i| {
@@ -913,6 +914,11 @@ fn all(
             Ok((Missing::Nothing, name)) => Some(name),
             Ok((Missing::Never, name)) => {
                 never.fetch_add(1, Relaxed);
+                Some(name)
+            }
+            // (Of those that differ in their depth bias alone one is enough.)
+            Ok((_, name)) if pipelines.listed(of) && !lock(&listed_names).insert(name) => {
+                alike.fetch_add(1, Relaxed);
                 Some(name)
             }
             Ok((what, name)) => {
@@ -942,6 +948,9 @@ fn all(
         match result {
             Ok((Missing::Nothing, _)) => {}
             Ok((Missing::Never, _)) => drop(never.fetch_add(1, Relaxed)),
+            Ok((_, name)) if pipelines.listed(&wanted[j].1.0) && !lock(&listed_names).insert(name) => {
+                alike.fetch_add(1, Relaxed);
+            }
             Ok((what, name)) => {
                 lock(&missing).push((j, what));
                 if let Some(&at) = suspects.get(&name) {
@@ -959,7 +968,8 @@ fn all(
     let mut missing = missing.into_inner().unwrap_or_else(PoisonError::into_inner);
     missing.sort_unstable_by_key(|(i, _)| *i);
     let (suspected, never) = (suspected.into_inner().unwrap_or_else(PoisonError::into_inner), never.into_inner());
-    let there = wanted.len() - missing.len() - lock(&failed).len() - never;
+    let many = wanted.len().saturating_sub(alike.into_inner());
+    let there = many.saturating_sub(missing.len() + lock(&failed).len() + never);
     let mut turn = in_turn(&wanted, &missing, &|of| pipelines.work(of));
     let OfOurs { all: ours, finished } = ours;
     let mut ours: Vec<_> = ours.iter().filter(|one| !pipelines.broken().is_some_and(|broken| broken.has(one.name))).collect();

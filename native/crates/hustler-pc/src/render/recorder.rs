@@ -38,6 +38,7 @@ use super::layouts::{self, Bound, Range, Tracker, Writes};
 use super::parts::{self, Parts};
 use super::paths;
 use super::hdr;
+use super::list_bias;
 use super::listing;
 use super::overlap::{self, By, Touch};
 use super::pipelines::{Made, Rectangles};
@@ -702,6 +703,9 @@ pub(crate) struct Recorder {
     fixed: Fixed,
     vertices: Vec<D3D12_VERTEX_BUFFER_VIEW>,
     state: usize,
+    /// The depth bias of the next draw, where its pipeline leaves that to the list, and what the list was told.
+    bias: Option<list_bias::Bias>,
+    told: list_bias::Told,
     targets: Targets,
     /// The targets bound in the list are the context's (views and depth's sampled byte).
     targets_of: Option<([usize; 9], u32)>,
@@ -844,6 +848,8 @@ impl Recorder {
             fixed: Fixed::default(),
             vertices: Vec::new(),
             state: 0,
+            bias: None,
+            told: Default::default(),
             targets_of: None,
             bound: Vec::new(),
             object: 0,
@@ -988,6 +994,7 @@ impl Recorder {
         self.fixed = Fixed::default();
         self.vertices.clear();
         self.state = 0;
+        self.told.forget();
         self.program = None;
         self.targets_of = None;
         self.runs.clear();
@@ -1788,6 +1795,7 @@ impl Recorder {
         // (Who wrote them is waited for as for what the dispatch itself reads.)
         self.tracker.emit_for(list, true);
         self.state = 0;
+        self.told.forget();
         self.sets[1] = Set::default();
         // SAFETY: the caller's.
         Some(unsafe { parts.write(list, asked) })
@@ -2114,6 +2122,7 @@ impl Recorder {
                 r.counts.masked.fetch_add(1, Relaxed);
                 return None;
             }
+            self.bias = p.bias;
             let made = r.programs.ready(p, quad.is_some(), || self.goes_on())?;
             Some((made, quad.map_or(0xf, |quad| engine::turned(quad, (r.engine.shift)()))))
         }
@@ -2324,12 +2333,31 @@ impl Recorder {
             let of = std::ptr::from_ref(made) as usize;
             if self.state != of {
                 self.state = 0;
+                self.told.forget();
                 if !self.shared().programs.set(made, list) {
                     return false;
                 }
                 self.state = of;
             }
+            if made.listed && !self.tell_bias(list) {
+                return false;
+            }
             self.inputs(list, pipe, &roots, signature, &made.plan, quad);
+        }
+        true
+    }
+
+    /// Sets the depth bias of the engine's pipeline behind one of ours that has none of its own ([`list_bias`]). `false`: that cannot be, and a shadow
+    /// without it would lie on what casts it.
+    #[inline]
+    fn tell_bias(&mut self, list: &List) -> bool {
+        let Some(bias) = self.bias else { return false };
+        if self.told.has(bias) {
+            return true;
+        }
+        if !self.told.tell(list, bias) {
+            self.r.why("a list without a call for the depth bias");
+            return false;
         }
         true
     }
@@ -2772,14 +2800,10 @@ impl Recorder {
     ///
     /// Most programs take a word with a short address as well as a slot's number. `plan` names the entries it takes as a number only, and
     /// `halves` those it wants shown another way: a table with such an entry gets words of its own.
-    unsafe fn words(&mut self, n: usize, i: usize, title_slot: u8, packed: bool, plan: &Plan, halves: &[(u8, u32)]) -> u64 {
+    unsafe fn words(&mut self, n: usize, i: usize, title_slot: u8, packed: bool, plan: &Plan, stage: &StagePlan) -> u64 {
         let r = self.shared();
-        let of_table = |all: &[(u8, u32)]| -> (usize, usize) {
-            let from = all.partition_point(|&(s, _)| s < title_slot);
-            (from, all[from..].partition_point(|&(s, _)| s == title_slot) + from)
-        };
-        let ((s0, s1), (h0, h1)) = (of_table(&plan.slot_entries), of_table(halves));
-        let (numbers, halves) = (&plan.slot_entries[s0..s1], &halves[h0..h1]);
+        let numbers = plan.slot_entries_of(title_slot);
+        let halves = stage.halves_of(title_slot);
         // (It is the largest number there is, so it stands last. From LarpSandwich_Native's
         // recorder: a hand-written program names no entries, so every view of this table
         // gets a word of its own below.)
@@ -3010,7 +3034,7 @@ impl Recorder {
                         _ => ctx!(self, constants + 4 * dword as usize),
                     },
                     Source::Table { slot, packed } => match roots.table_at(slot) {
-                        Some(i) => (self.words(n, i, slot, packed, plan, &stage.halves) * 8) as u32,
+                        Some(i) => (self.words(n, i, slot, packed, plan, stage) * 8) as u32,
                         None => {
                             r.why("a program wants a table the engine's layout does not have");
                             0
