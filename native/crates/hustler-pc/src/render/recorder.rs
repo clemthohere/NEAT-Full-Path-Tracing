@@ -2772,14 +2772,10 @@ impl Recorder {
     ///
     /// Most programs take a word with a short address as well as a slot's number. `plan` names the entries it takes as a number only, and
     /// `halves` those it wants shown another way: a table with such an entry gets words of its own.
-    unsafe fn words(&mut self, n: usize, i: usize, title_slot: u8, packed: bool, plan: &Plan, halves: &[(u8, u32)]) -> u64 {
+    unsafe fn words(&mut self, n: usize, i: usize, title_slot: u8, packed: bool, plan: &Plan, stage: &StagePlan) -> u64 {
         let r = self.shared();
-        let of_table = |all: &[(u8, u32)]| -> (usize, usize) {
-            let from = all.partition_point(|&(s, _)| s < title_slot);
-            (from, all[from..].partition_point(|&(s, _)| s == title_slot) + from)
-        };
-        let ((s0, s1), (h0, h1)) = (of_table(&plan.slot_entries), of_table(halves));
-        let (numbers, halves) = (&plan.slot_entries[s0..s1], &halves[h0..h1]);
+        let numbers = plan.slot_entries_of(title_slot);
+        let halves = stage.halves_of(title_slot);
         // (It is the largest number there is, so it stands last. From LarpSandwich_Native's
         // recorder: a hand-written program names no entries, so every view of this table
         // gets a word of its own below.)
@@ -3010,7 +3006,7 @@ impl Recorder {
                         _ => ctx!(self, constants + 4 * dword as usize),
                     },
                     Source::Table { slot, packed } => match roots.table_at(slot) {
-                        Some(i) => (self.words(n, i, slot, packed, plan, &stage.halves) * 8) as u32,
+                        Some(i) => (self.words(n, i, slot, packed, plan, stage) * 8) as u32,
                         None => {
                             r.why("a program wants a table the engine's layout does not have");
                             0

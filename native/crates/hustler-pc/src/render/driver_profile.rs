@@ -93,6 +93,7 @@ impl<T: Into<String>> From<T> for Refused {
 }
 
 /// The driver's functions, by their numbers.
+#[derive(Clone, Copy)]
 struct Driver(unsafe extern "C" fn(u32) -> *const c_void);
 
 impl Driver {
@@ -168,7 +169,7 @@ pub enum Room {
 
 /// Sees to it that the driver keeps enough room for the programs of `program`, which need not run.
 pub fn room_for(program: &Path) -> Room {
-    match set(program, false) {
+    match Driver::load().and_then(|driver| set(driver, program, false)) {
         Ok((_, now)) => Room::There(now),
         Err(Refused(_, ADMINISTRATORS_ONLY)) => Room::Administrator,
         Err(Refused(why, _)) => Room::None(why),
@@ -176,10 +177,9 @@ pub fn room_for(program: &Path) -> Room {
 }
 
 /// Sees to it that the profile of the program at `path` has [`ENOUGH`]. The value there was, and the one there is now.
-fn set(path: &Path, reuse_startup: bool) -> Result<(u32, u32), Refused> {
+fn set(driver: Driver, path: &Path, reuse_startup: bool) -> Result<(u32, u32), Refused> {
     let mut whole = path.to_str().and_then(text).ok_or("the program's path is too long for the driver")?;
     let name = path.file_name().and_then(|n| n.to_str()).and_then(text).ok_or("the program's name is too long for the driver")?;
-    let driver = Driver::load()?;
     // SAFETY: the driver's functions as its header has them; every pointer is to a value of ours that lives through the call.
     unsafe {
         let open: unsafe extern "C" fn(*mut Handle) -> i32 = driver.get(0x0694_d52e)?;
@@ -250,12 +250,24 @@ unsafe fn in_session(driver: &Driver, all: Handle, whole: &mut Text, name: Text)
 }
 
 /// Before the device is made: the setting is there from here on. If it cannot be, the game runs all the same, and the log says what to do. (Test
-/// programs leave the driver's settings alone.)
+/// programs leave the driver's settings alone.) The answer may come beside the device ([`super::driver_cache_eh`]). The driver's library is loaded here
+/// all the same, where other programs' changes to it expect that.
 pub(super) fn ask_for_room() {
     if cfg!(test) {
         return;
     }
-    let there = std::env::current_exe().map_err(|e| Refused::from(e.to_string())).and_then(|path| set(&path, true));
+    let path = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(why) => return told(Err(Refused::from(why.to_string()))),
+    };
+    match Driver::load() {
+        Ok(driver) => super::driver_cache_eh::begin(move || told(set(driver, &path, true))),
+        Err(why) => told(Err(why)),
+    }
+}
+
+/// What came of it, for the log and the menu.
+fn told(there: Result<(u32, u32), Refused>) {
     if let Ok((before, _)) = &there {
         crate::session::room_for_programs(*before);
     }

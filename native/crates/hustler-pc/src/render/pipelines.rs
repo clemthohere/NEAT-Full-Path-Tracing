@@ -487,7 +487,7 @@ impl Made {
 
     /// A pipeline there will be no state of.
     fn refused(why: String, name: Name) -> Self {
-        let made = Self::new(Arc::new(Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, reno4: None, stages: Vec::new(), dwords: 0 }), None, Rectangles::No, None, name);
+        let made = Self::new(Arc::new(Plan { slot_entries: Vec::new(), slot_index: Default::default(), writes_any: false, named: false, system: None, reno4: None, stages: Vec::new(), dwords: 0 }), None, Rectangles::No, None, name);
         made.finish(Err(why));
         made
     }
@@ -2220,7 +2220,7 @@ pub(crate) mod tests {
         let not_blob = |code: windows::core::HRESULT| Refusal::from(windows::core::Error::from(code)).not_blob();
         assert_eq!([E_OUTOFMEMORY, windows::Win32::Foundation::E_INVALIDARG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET].map(not_blob), [true, false, true, true]);
         assert!(!Refusal::from("it does not fit".to_owned()).memory && !Refusal::from("it does not fit".to_owned()).not_blob());
-        let plan = Plan { slot_entries: Vec::new(), writes_any: false, named: false, system: None, reno4: None, stages: Vec::new(), dwords: 0 };
+        let plan = Plan { slot_entries: Vec::new(), slot_index: Default::default(), writes_any: false, named: false, system: None, reno4: None, stages: Vec::new(), dwords: 0 };
         let made = Made::new(Arc::new(plan), None, Rectangles::No, None, 7);
         made.wait_until_over();
         assert!(!made.is_stuck());

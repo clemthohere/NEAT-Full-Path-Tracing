@@ -109,9 +109,21 @@ pub(super) fn base() -> Option<usize> {
     STATE.get().map(|s| s.base)
 }
 
+/// The live renderer, once its hooks are installed.
+pub(super) fn renderer() -> Option<&'static Renderer> {
+    STATE.get().map(|s| &*s.r)
+}
+
 /// The bytes the card has memory of its own for because of a buffer object, if it has: their address and number.
 pub(super) fn held(object: usize) -> Option<(u64, u64)> {
     STATE.get().and_then(|s| s.buffers.held(object))
+}
+
+/// The card wrote bytes into the title's space (via copy or update): any cached CPU shadow over that range is stale.
+pub(super) fn buffer_written(address: u64, len: u64) {
+    if let Some(s) = STATE.get() {
+        s.buffers.invalidate(address, len);
+    }
 }
 
 /// What the processor has at an address in the part of the frames' data it reads too, for the log.

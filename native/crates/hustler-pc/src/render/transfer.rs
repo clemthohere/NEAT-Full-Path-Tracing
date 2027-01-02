@@ -431,6 +431,7 @@ impl Recorder {
         self.reach("a copy", to, len);
         self.reach("a copy", from, len);
         crate::render::whole::card_writes(to, len);
+        crate::render::hooks::buffer_written(to, len);
         if let Some(touch) = self.touch() {
             touch.bytes(r.space.va(to), len, true);
             touch.bytes(r.space.va(from), len, false);
@@ -699,6 +700,7 @@ impl Recorder {
             let (m, mut at) = r.uploads.take(len, 16)?;
             std::ptr::copy_nonoverlapping(get::<*const u8>(from + end::OBJECT), (m.cpu + at as usize) as *mut u8, len as usize);
             self.reach("an update", address, len);
+            crate::render::hooks::buffer_written(address, len);
             if let Some(touch) = self.touch() {
                 touch.bytes(r.space.va(address), len, true);
             }
