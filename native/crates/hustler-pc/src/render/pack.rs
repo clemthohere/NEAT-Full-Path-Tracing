@@ -54,6 +54,21 @@ const WRITTEN: u8 = 5;
 const WRITTEN_PACKED: u8 = 6;
 /// Of a program there is a translation of and one written by hand: the one that is not the usual form.
 const OTHER: u8 = 7;
+/// Finer hair strands & reduced close-up hair blur with DLSS/DLAA (`LARP_PC_RENDER_HAIR`, default on).
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `0551f426` / `83e6347f`, GPL-3.0-or-later).
+pub(super) const FINE_HAIR: u8 = 85;
+pub(super) const STRANDS: u64 = 0x1df9_1ec8_1a67_8fd0;
+pub(super) const HAIR_BLUR: u64 = 0x3c0e_9845_3749_9224;
+
+fn fine_hair_wanted_env(raw: Option<&str>) -> bool {
+    !raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+/// Whether Finer Hair (`LARP_PC_RENDER_HAIR`) is enabled (default ON unless explicitly turned off).
+pub(super) fn fine_hair_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| fine_hair_wanted_env(std::env::var("LARP_PC_RENDER_HAIR").ok().as_deref()))
+}
 
 thread_local! {
     /// Per-thread override of [`super::hdr::never`] while precompiling both SDR (`true`) and HDR (`false`) forms of `hdr_join::ALL` shaders.
@@ -362,6 +377,7 @@ impl Pack {
             .or_else(|| self.ours(hash, stage, WRITTEN))
             .or_else(newer)
             .or_else(builtin)
+            .or_else(|| self.fine_hair(hash, stage))
             .unwrap_or_else(|| {
                 let usual = self.code(entry);
                 if self.builtins.enabled
@@ -374,6 +390,29 @@ impl Pack {
                 usual
             });
         Ok(Program { code, bindings })
+    }
+
+    /// Both finer-hair stages must be present with matching bindings and no shader-folder override.
+    pub(super) fn hair_pair(&self) -> bool {
+        self.others.is_none()
+            && [(STRANDS, Stage::Vertex), (HAIR_BLUR, Stage::Pixel)].into_iter().all(|(hash, stage)| {
+                let Some(base) = self.entry((hash, stage, USUAL)) else { return false };
+                let Some(fine) = self.entry((hash, stage, FINE_HAIR)) else { return false };
+                fine.code > 0 && self.binding_bytes(base) == self.binding_bytes(fine)
+            })
+    }
+
+    /// Returns the `FINE_HAIR` (form 85) code when both stages are available, `LARP_PC_RENDER_HAIR` is on (default), and DLSS is active.
+    fn fine_hair(&self, hash: u64, stage: Stage) -> Option<Code> {
+        let is_hair = (hash == STRANDS && stage == Stage::Vertex) || (hash == HAIR_BLUR && stage == Stage::Pixel);
+        if !is_hair || !fine_hair_enabled() || !self.hair_pair() {
+            return None;
+        }
+        // DLSS is active unless upscaler was explicitly set to off (0.0).
+        if crate::settings::wanted(larp_game::settings::Target::Upscaler) == Some(0.0) {
+            return None;
+        }
+        self.entry((hash, stage, FINE_HAIR)).map(|e| self.code(e))
     }
 
     /// The pack's own code of a program in its usual form, whatever runs in its place.
@@ -465,7 +504,7 @@ fn index(file: &[u8]) -> Result<Vec<Entry>, String> {
         let Some(&stage) = STAGES.get(usize::from(stage)) else {
             return Err(format!("program {hash:016x} of stage number {stage}"));
         };
-        if matches!(form, USUAL | JOINED | RAW | PACKED | WRITTEN | WRITTEN_PACKED | OTHER) {
+        if matches!(form, USUAL | JOINED | RAW | PACKED | WRITTEN | WRITTEN_PACKED | OTHER | FINE_HAIR) {
             out.push(Entry { hash, stage, form, at: at as usize, bindings, code, read: OnceLock::new() });
         }
     }
@@ -749,5 +788,35 @@ pub(crate) mod tests {
         p.builtins = on_nv;
         assert_eq!(&p.find(0x1111, Stage::Pixel).unwrap().code[..], b"native-any");
         assert_eq!(&p.find(0x2222, Stage::Pixel).unwrap().code[..], b"pack-other-binds");
+    }
+
+    #[test]
+    fn fine_hair_requires_both_programs_and_matching_bindings() {
+        let vs = Data::of(VERTEX).written();
+        let ps = Data::of(PIXEL).with_words(3).written();
+        let mut entries = vec![
+            (STRANDS, 1, USUAL, vs.clone(), vec![1]),
+            (STRANDS, 1, FINE_HAIR, vs, vec![2]),
+            (HAIR_BLUR, 2, USUAL, ps.clone(), vec![3]),
+        ];
+        assert!(!pack("hair-one", &entries).hair_pair());
+        entries.push((HAIR_BLUR, 2, FINE_HAIR, ps, vec![4]));
+        let complete = pack("hair-both", &entries);
+        assert!(complete.hair_pair());
+        assert_eq!(&complete.program(STRANDS, Stage::Vertex).unwrap().code[..], &[2]);
+        assert_eq!(&complete.program(HAIR_BLUR, Stage::Pixel).unwrap().code[..], &[4]);
+        entries[3].3 = Data::of(PIXEL).with_words(4).written();
+        assert!(!pack("hair-mismatch", &entries).hair_pair());
+        assert_eq!(&pack("hair-mismatch-fallback", &entries).program(STRANDS, Stage::Vertex).unwrap().code[..], &[1]);
+    }
+
+    #[test]
+    fn fine_hair_env_defaults_on() {
+        assert!(fine_hair_wanted_env(None));
+        assert!(fine_hair_wanted_env(Some("1")));
+        assert!(fine_hair_wanted_env(Some("on")));
+        for off in ["0", "off", "false", "no", "OFF", " 0 "] {
+            assert!(!fine_hair_wanted_env(Some(off)), "{off:?}");
+        }
     }
 }

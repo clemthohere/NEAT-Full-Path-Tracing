@@ -7,7 +7,7 @@ use std::ffi::{CString, c_char, c_void};
 use std::io::{Error, ErrorKind, Read as _, Result as Io, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{E_INVALIDARG, S_OK};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -156,6 +156,10 @@ impl Saved {
     fn bytes(&self) -> u64 {
         self.parts.iter().map(|(_, size)| size).sum()
     }
+
+    fn modified(&self) -> Io<SystemTime> {
+        std::fs::metadata(self.folder.join(MANIFEST))?.modified()
+    }
 }
 
 /// A file or folder itself: something that leads elsewhere is not a save's. (A file OneDrive looks after is marked as well, but it is itself.)
@@ -226,6 +230,25 @@ fn latest(slot: &Path) -> Io<Option<Saved>> {
         }
     }
     if versions.is_empty() { Ok(None) } else { Err(Error::new(ErrorKind::InvalidData, "none of its versions is whole")) }
+}
+
+/// The last complete autosave in the running player's title save directory.
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `1d20470c` by SkullboyNL, GPL-3.0-or-later).
+pub(crate) fn last_autosave() -> Option<SystemTime> {
+    let game = super::GAME.get()?;
+    let configuration = format!("00000000-0000-0000-0000-{:012x}", game.id);
+    let root = game.saves.join(format!("{:016X}", user::ID)).join(configuration);
+    autosave_in(&root)
+}
+
+fn autosave_in(root: &Path) -> Option<SystemTime> {
+    const SLOT: &str = "SARC0015";
+    const PART: &str = "Save Game Data";
+    const LEAST: u64 = 4096;
+    let saved = latest(&slot_folder(root, SLOT)).ok()??;
+    (saved.number != 0 && saved.parts.iter().any(|(part, size)| part == PART && *size >= LEAST))
+        .then(|| saved.modified().ok())
+        .flatten()
 }
 
 /// The folders of all slots.
@@ -1296,6 +1319,25 @@ mod tests {
             // SAFETY: the test's own blocks, all with their answers.
             drop(unsafe { Box::from_raw(block) });
         }
+    }
+
+    #[test]
+    fn last_autosave_ignores_manual_slots_and_incomplete_versions() {
+        let folder = Folder::new();
+        let root = &folder.0;
+        let data = vec![0; 65536];
+        let changes = vec![new("Save Game Data", &data), new("Save Game Header", b"head")];
+        write(root, "SARC0001", None, &changes).unwrap();
+        assert_eq!(autosave_in(root), None);
+
+        write(root, "SARC0015", None, &changes).unwrap();
+        let slot = slot_folder(root, "SARC0015");
+        let saved = std::fs::metadata(slot.join("v1/manifest")).unwrap().modified().unwrap();
+        let unfinished = slot.join("v2");
+        std::fs::create_dir(&unfinished).unwrap();
+        std::fs::copy(slot.join("v1/manifest"), unfinished.join(MANIFEST)).unwrap();
+        write(root, "SARC0001", None, &changes).unwrap();
+        assert_eq!(autosave_in(root), Some(saved));
     }
 
     /// `HUSTLER_TEST_SAVES=<a copy of a configuration's folder>`: each slot written anew has the very files it had. (The oldest had no count of their

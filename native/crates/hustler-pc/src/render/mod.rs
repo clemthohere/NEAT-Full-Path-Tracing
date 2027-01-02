@@ -80,6 +80,7 @@ pub mod hdr;
 mod hdr_hooks;
 mod hitch_chain;
 mod hooks;
+pub(crate) mod idle;
 pub(crate) mod kept;
 mod kin;
 pub(crate) mod labels;

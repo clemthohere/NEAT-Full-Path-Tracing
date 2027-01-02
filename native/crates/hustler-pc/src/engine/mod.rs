@@ -54,6 +54,7 @@ mod page_transitions;
 mod patch_pair;
 mod people;
 mod phone;
+mod photo_mode;
 #[cfg(test)]
 mod program_tests;
 mod pt_plants;
@@ -230,6 +231,7 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         far_objects::install(base);
         steady_reflections::install(base);
         drawn_steps::install(base);
+        photo_mode::install(crate::title::BUILD, base);
         phone::install(base)?;
         save_wait::install(base)?;
         model_waits::install(base)?;

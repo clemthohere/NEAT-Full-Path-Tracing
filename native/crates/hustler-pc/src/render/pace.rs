@@ -156,12 +156,22 @@ impl Pace {
     }
 }
 
-/// Sleeps so long, and no longer.
+/// Sleeps so long, and no longer. Wakes early when the player stirs during idle power saver.
 pub(super) fn sleep(time: Duration) {
     if time.is_zero() {
         return;
     }
     let until = Instant::now() + time;
+    if super::idle::resting() {
+        const STEP: Duration = Duration::from_millis(15);
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            if super::idle::stirs() || left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(STEP));
+        }
+        return;
+    }
     if let Some(most) = time.checked_sub(AWAKE) {
         std::thread::sleep(most);
     }

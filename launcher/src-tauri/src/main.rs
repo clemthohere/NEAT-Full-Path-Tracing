@@ -151,6 +151,12 @@ fn save_settings(state: State<'_, Launcher>, data_dir: PathBuf, changes: Values)
 }
 
 #[tauri::command]
+fn chosen_resolution(state: State<'_, Launcher>, data_dir: PathBuf) -> Reply<Option<String>> {
+    let _lock = state.settings_io.lock().unwrap();
+    reply(config::data_dir(&data_dir).and_then(|dir| settings::chosen_resolution(&dir)))
+}
+
+#[tauri::command]
 fn load_bindings(
     state: State<'_, Launcher>,
     bindings_path: PathBuf,
@@ -848,6 +854,7 @@ fn main() {
             load_settings,
             load_console_defaults,
             save_settings,
+            chosen_resolution,
             load_bindings,
             save_bindings,
             reset_bindings,
