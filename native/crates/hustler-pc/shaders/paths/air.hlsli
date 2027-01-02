@@ -40,8 +40,12 @@ void airWay(float3 at, float3 d, float away, bool up, out float3 left, out float
         float3 bySun = lerp(asfloat(world.Load3(row + 16u)), asfloat(world.Load3(row + 64u)), place - part);
         float3 byAll = lerp(asfloat(world.Load3(row + 32u)), asfloat(world.Load3(row + 80u)), place - part);
         float g = takes.w, wide = max(1.0 + g * g - 2.0 * g * faces, 1e-4);
+        float phase = 0.0795775 * (1.0 - g * g) / (wide * sqrt(wide));
+#ifdef FOG_AGAIN
+        if (FOG_AGAIN) phase = miePhase(faces, g, mieDropletSize(lum(takes.rgb) * 1000.0, 0.0));
+#endif
         float3 lets = exp(-long_[i] * takes.rgb);
-        own += left * (1.0 - lets) * (bySun * (0.0795775 * (1.0 - g * g) / (wide * sqrt(wide))) + byAll) / max(takes.rgb, 1e-6);
+        own += left * (1.0 - lets) * (bySun * phase + byAll) / max(takes.rgb, 1e-6);
         left *= lets;
     }
     if (!all(isfinite(left + own))) { left = 1.0; own = 0.0; }

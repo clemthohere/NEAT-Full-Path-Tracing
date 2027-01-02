@@ -212,6 +212,7 @@ impl Recorder {
         unsafe {
             let Some(roots) = self.tables_now(pipe) else { return false };
             self.world = world.va;
+            self.fog_extra = world.fog_extra_va();
             // (What the engine said waits says nothing of ours: they wait for everything, and what comes behind them does.)
             self.tracker.memory();
             self.tracker.emit(list);

@@ -21,6 +21,8 @@ cbuffer Settings : register(b0)
     uint tune2;   // further switches ("PARTS2" of render/paths.rs)
 };
 #define COMPARE (tune2 & 1u) // compare the rays' world with the picture (compare.hlsl)
+#define FOG_AGAIN (tune2 & 0x20u) // multi-scatter mist + Jendersie-d'Eon Mie phase (mist.hlsl, mistScatter)
+#define SHAFTS (tune2 & 0x40u)    // volumetric ray-traced sun shafts in fog (mist.hlsl)
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":

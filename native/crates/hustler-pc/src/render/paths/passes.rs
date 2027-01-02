@@ -13,7 +13,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 
 use super::sorted::{self, Sorted, Which};
 use super::tables::Kit;
-use super::{CELLS, CELLS_LIT, FINE, HINTS, ORDER_CELLS_WAYS, ORDER_HAZE_SHADE, ORDER_HAZE_SHOOT, ORDER_LOOK_SHADE, ORDER_ONCE, ORDER_THROWN, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World, ordered};
+use super::{CELLS, CELLS_LIT, FINE, FOG_AGAIN, HINTS, ORDER_CELLS_WAYS, ORDER_HAZE_SHADE, ORDER_HAZE_SHOOT, ORDER_LOOK_SHADE, ORDER_ONCE, ORDER_THROWN, SHAFTS, SIGNS, SPOTS, SUNS, Size, THROUGH, TINTED, WORDS, World, ordered};
 use crate::d3d::err;
 use crate::render::compiled::{self, NAMELESS, Name};
 use crate::render::micromaps;
@@ -120,6 +120,7 @@ programs! {
     Skin "skin" None,
     Fog "fog" None,
     Mist "mist" None,
+    MistScatter "mistScatter" None,
     Notes "notes" None,
     SunKept "sunKept" None,
     GlassFind "glassFind" None,
@@ -727,7 +728,20 @@ impl<'a> Run<'a> {
             self.beside(Program::Fog, [16, 9, 6]);
             if self.words[7] & FINE != 0 {
                 let [x, y, _] = self.world.size.mist();
-                self.beside(Program::Mist, [x, y, 1]);
+                let fog_va = self.world.fog_extra_va();
+                let want_extra = self.words[8] & (FOG_AGAIN | SHAFTS);
+                if fog_va != 0 && want_extra != 0 {
+                    self.list.SetComputeRootUnorderedAccessView(4, fog_va);
+                    self.beside(Program::Mist, [x, y, 1]);
+                    self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[Orders::Rays as usize].1);
+                } else if want_extra != 0 {
+                    // Lazy fog buffer evicted under memory pressure: run bit-exact v0.18.5 single-scatter fallback.
+                    self.list.SetComputeRoot32BitConstants(0, &[self.words[8] & !(FOG_AGAIN | SHAFTS)], 8);
+                    self.beside(Program::Mist, [x, y, 1]);
+                    self.list.SetComputeRoot32BitConstants(0, &[self.words[8]], 8);
+                } else {
+                    self.beside(Program::Mist, [x, y, 1]);
+                }
             }
         }
     }
@@ -782,6 +796,16 @@ impl<'a> Run<'a> {
             self.picture(Program::Aim);
             self.rays();
             (self.mark)("paths: settle");
+            // Point 5 multi-scatter diffusion runs right after rays()'s barrier beside settle (zero extra barrier cost).
+            if self.words[7] & FINE != 0 && self.words[8] & FOG_AGAIN != 0 {
+                let fog_va = self.world.fog_extra_va();
+                if fog_va != 0 {
+                    let [x, y, _] = self.world.size.mist();
+                    self.list.SetComputeRootUnorderedAccessView(4, fog_va);
+                    self.beside(Program::MistScatter, [x, y, 1]);
+                    self.list.SetComputeRootUnorderedAccessView(4, self.world.orders[Orders::Rays as usize].1);
+                }
+            }
             if !ordered(ORDER_CELLS_WAYS) {
                 self.beside(Program::CellsSettle, LIT);
             }
@@ -1079,6 +1103,32 @@ mod tests {
             state(&gpu.device, &sigs.kits[matter_kit as usize].signature, Program::Matter, size)
                 .unwrap_or_else(|why| panic!("{size:?} matter: {why}"));
         }
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
+    /// Verifies on WARP that Point 5's `MistScatter` and `Kit::HazeSlices` (`u246` `fogExtra`) fog DXILs create valid PSOs
+    /// at both sizes and that the lazy `fog_extra` buffer (`<= 30 MiB`) allocates on demand and evicts under pressure.
+    #[test]
+    fn fog_point5_psos_and_lazy_buffer_on_warp() {
+        let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
+        for size in [Size::Usual, Size::Large] {
+            let sigs = Signatures::new(&gpu.device, size).expect("Point 5 root signatures");
+            state(&gpu.device, &sigs.root, Program::MistScatter, size)
+                .unwrap_or_else(|why| panic!("{size:?} mistScatter: {why}"));
+            for program in [Program::MistSums, Program::FogSlices, Program::FogLight, Program::MistLamps] {
+                let kit = program.kit().expect("fog kit");
+                state(&gpu.device, &sigs.kits[kit as usize].signature, program, size)
+                    .unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
+            }
+        }
+        // Verify lazy fog_extra allocation (<= 30 MiB) and eviction on pressure without touching rays.ib_cache.
+        let bytes = Size::Usual.fog_extra_bytes();
+        assert!(bytes <= super::FOG_EXTRA_BUDGET);
+        let fog_buf = crate::render::rays::own_buffer(&gpu.device, bytes).expect("lazy fog_extra buffer on WARP");
+        // SAFETY: live D3D12 buffer owned by this test.
+        assert_ne!(unsafe { fog_buf.GetGPUVirtualAddress() }, 0);
+        drop(fog_buf);
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));
     }

@@ -88,3 +88,82 @@ MistLight mistAt(uint side, float3 at)
     o.glows *= total; o.lamps *= total; o.blocked *= total; o.age *= total;
     return o;
 }
+
+// Point 5 (Fog): Jendersie-d'Eon (2023) Mie phase + lazy multi-scatter & volumetric sun-shaft state (<= 30 MiB).
+#include "mie.hlsli"
+#define FOG_EXTRA_MAGIC 0x464f4735u // "FOG5"
+#define FOG_EXTRA_HEAD 256u
+#define FOG_EXTRA_CELL_SOLID 0x80000000u // cell lies behind solid geometry (blocks multi-scatter diffusion across walls)
+#define FOG_EXTRA_FLAG_AGAIN 1u
+#define FOG_EXTRA_FLAG_SHAFTS 2u
+#define MIST_MS_ALBEDO 0.82 // single-scatter fog albedo (< 1.0 -> unconditional energy conservation)
+#define MIST_MS_MOST 16.0   // exposure-normalized luminance cap for multi-scatter halos (T11 HDR safe)
+#define MIST_SHAFT_MOST 24.0 // exposure-normalized luminance cap for volumetric sun shafts (T11 HDR safe)
+
+// Header (256 bytes): 0 magic, 4 tick, 8 scatterSide (0 or 1), 12 active flags (FOG_EXTRA_FLAG_*).
+// Followed by 2 ping-pong grids of MIST_CELLS x 8 bytes:
+//   word0: mistPack(scatterRgb) — multi-scattered radiance (order >= 2) passing through cell, exposure-scaled
+//   word1: sunVis.r (8) | sunVis.g (8) | sunVis.b (8) | shaftAge (7, 0..127) | solid (bit 31)
+uint fogExtraCell(uint3 c, uint side)
+{
+    return FOG_EXTRA_HEAD + ((side & 1u) * MIST_CELLS + (c.y * MIST_X + c.x) * MIST_Z + c.z) * 8u;
+}
+
+struct FogExtra { float3 scatter; float3 sunVis; float shaftAge; bool solid; };
+
+FogExtra fogExtraUnpack(uint2 v)
+{
+    FogExtra e;
+    e.scatter = mistUnpack(v.x);
+    e.sunVis = float3(v.y & 255u, (v.y >> 8) & 255u, (v.y >> 16) & 255u) * (1.0 / 255.0);
+    e.shaftAge = float((v.y >> 24) & 127u);
+    e.solid = (v.y & FOG_EXTRA_CELL_SOLID) != 0u;
+    return e;
+}
+
+uint2 fogExtraPack(FogExtra e, float by)
+{
+    uint3 sv = min(uint3(saturate(e.sunVis) * 255.0 + by), 255u);
+    uint age = min(uint(clamp(e.shaftAge, 0.0, 127.0)), 127u);
+    return uint2(mistPack(e.scatter, by), sv.x | (sv.y << 8) | (sv.z << 16) | (age << 24) | (e.solid ? FOG_EXTRA_CELL_SOLID : 0u));
+}
+
+// Trilinear sample of FogExtra skipping solid-wall cells so multi-scatter and shafts never bleed across walls.
+FogExtra fogExtraAt(RWByteAddressBuffer extra, uint side, float3 at)
+{
+    FogExtra o = (FogExtra)0;
+    int3 base = int3(floor(at - 0.5));
+    float3 f = at - 0.5 - float3(base);
+    float total = 0.0, shaftTotal = 0.0;
+    [loop] for (uint i = 0u; i < 8u; i++)
+    {
+        uint3 k = uint3(i & 1u, (i >> 1) & 1u, i >> 2);
+        float3 part = lerp(1.0 - f, f, float3(k));
+        float w = part.x * part.y * part.z;
+        if (!(w > 1e-3)) continue;
+        uint2 v = extra.Load2(fogExtraCell(uint3(clamp(base + int3(k), 0, int3(MIST_X, MIST_Y, MIST_Z) - 1)), side));
+        if ((v.y & FOG_EXTRA_CELL_SOLID) != 0u) continue;
+        FogExtra e = fogExtraUnpack(v);
+        o.scatter += e.scatter * w;
+        total += w;
+        if (e.shaftAge > 0.0)
+        {
+            o.sunVis += e.sunVis * w;
+            o.shaftAge += e.shaftAge * w;
+            shaftTotal += w;
+        }
+    }
+    if (total > 0.0) o.scatter /= total;
+    if (shaftTotal > 0.0) { o.sunVis /= shaftTotal; o.shaftAge /= shaftTotal; }
+    o.solid = !(total > 0.0);
+    return o;
+}
+
+// Near edges stay with the engine's shadow maps (finer than the mist grid); mid-field shares 50/50 with ray-traced shafts
+// (which know leaves, curtains, tinted glass and people), blending smoothly back to 100% engine past FOG_FAR.
+float fogShaftMapShare(float z)
+{
+    float mid = smoothstep(4.0, 12.0, z) * (1.0 - smoothstep(105.0, 140.0, z));
+    return 1.0 - 0.5 * mid;
+}
+

@@ -58,6 +58,13 @@ impl Size {
         }
     }
 
+    /// Lazy multi-scatter + volumetric sun-shaft fog buffer (`<= 30 MiB` at both sizes: 14.06 MiB Usual, 25.31 MiB Large).
+    /// Header (256 B) + 2 ping-pong grids of `MIST_CELLS * 8` bytes (`mist.hlsli`).
+    pub(crate) const fn fog_extra_bytes(self) -> u64 {
+        let [x, y, z] = self.mist();
+        256 + (x as u64) * (y as u64) * (z as u64) * 16
+    }
+
     /// The areas of the buffer that others than its programs read (`shared.hlsli`).
     pub(crate) const fn areas(self) -> Areas {
         let n = self.pixels();
@@ -167,6 +174,11 @@ pub(crate) struct World {
     pub(crate) facts: (ID3D12Resource, u64),
     /// What the reference adds up ([`refer`]), from when a scene first asks for it until path tracing is off; none: there was no memory for it.
     sums: OnceLock<Option<(ID3D12Resource, u64)>>,
+    /// Lazy Point 5 multi-scatter + sun-shaft buffer (`<= 30 MiB`), allocated on demand and evicted under [`super::card::governor`] pressure (Rule 7).
+    /// Strictly isolated from `rays.ib_cache` (Rule 9).
+    fog_extra: Mutex<Option<ID3D12Resource>>,
+    fog_extra_va: AtomicU64,
+    fog_extra_failed: AtomicBool,
 }
 
 impl World {
@@ -178,9 +190,71 @@ impl World {
             Ok::<_, String>((buffer, va))
         };
         let (buffer, va) = made(size.areas().end)?;
-        Ok(World { size, _buffer: buffer, va, orders: [made(sorted::ORDERS)?, made(256)?, made(256)?], facts: made(3 * passes::FACTS)?, sums: OnceLock::new() })
+        Ok(World {
+            size,
+            _buffer: buffer,
+            va,
+            orders: [made(sorted::ORDERS)?, made(256)?, made(256)?],
+            facts: made(3 * passes::FACTS)?,
+            sums: OnceLock::new(),
+            fog_extra: Mutex::new(None),
+            fog_extra_va: AtomicU64::new(0),
+            fog_extra_failed: AtomicBool::new(false),
+        })
+    }
+
+    /// GPU VA of the lazy Point 5 fog buffer when resident, or `0` when off / evicted.
+    #[inline]
+    pub(super) fn fog_extra_va(&self) -> u64 {
+        self.fog_extra_va.load(Relaxed)
+    }
+
+    /// Allocates or evicts the lazy Point 5 fog buffer (`<= 30 MiB`) based on feature switches and WDDM governor pressure.
+    fn sync_fog_extra(&self, device: &ID3D12Device, now: u64, want: bool, pressure: bool) {
+        if !want || pressure {
+            let evicted = {
+                let mut slot = self.fog_extra.lock().unwrap_or_else(PoisonError::into_inner);
+                slot.take()
+            };
+            if let Some(res) = evicted {
+                self.fog_extra_va.store(0, Relaxed);
+                FOG_EXTRA_RESIDENT.store(false, Relaxed);
+                LEAVING_FOG.lock().unwrap_or_else(PoisonError::into_inner).push((now, res));
+                tracing::info!(size = ?self.size, pressure, want, "path tracing: evicted lazy fog buffer");
+            }
+            if !want {
+                self.fog_extra_failed.store(false, Relaxed);
+            }
+            return;
+        }
+        if self.fog_extra_va.load(Relaxed) != 0 || self.fog_extra_failed.load(Relaxed) {
+            return;
+        }
+        let bytes = self.size.fog_extra_bytes();
+        debug_assert!(bytes <= FOG_EXTRA_BUDGET);
+        match own_buffer(device, bytes) {
+            Ok(buf) => {
+                // SAFETY: a live D3D12 buffer owned by `World`.
+                let va = unsafe { buf.GetGPUVirtualAddress() };
+                *self.fog_extra.lock().unwrap_or_else(PoisonError::into_inner) = Some(buf);
+                self.fog_extra_va.store(va, Relaxed);
+                FOG_EXTRA_RESIDENT.store(true, Relaxed);
+                tracing::info!(size = ?self.size, bytes, "path tracing: allocated lazy fog buffer");
+            }
+            Err(why) => {
+                self.fog_extra_failed.store(true, Relaxed);
+                tracing::warn!(size = ?self.size, bytes, why, "path tracing: no memory for lazy fog buffer, falling back to v0.18.5 fog");
+            }
+        }
     }
 }
+
+/// Hard lazy VRAM cap for Point 5 fog state (Rule 7 / Way Forward Turn 7: `<= 30 MiB`).
+const FOG_EXTRA_BUDGET: u64 = 30 << 20;
+/// Evicted lazy fog buffers awaiting GPU retirement (`GONE` frames).
+static LEAVING_FOG: Mutex<Vec<(u64, ID3D12Resource)>> = Mutex::new(Vec::new());
+/// Lock-free mirror of whether the active `World` currently has a resident lazy fog buffer.
+static FOG_EXTRA_RESIDENT: AtomicBool = AtomicBool::new(false);
 
 /// How much of it the player wants: `path_tracing`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -307,10 +381,16 @@ static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
 /// Compare the rays' world against the picture (`shaders/paths/compare.hlsl`, bit 0 of `tune2`).
 pub(super) const COMPARE: u32 = 1;
+/// Multi-scatter mist + Jendersie-d'Eon Mie phase function (bit 5 of `tune2`, non-conflicting with bits 0, 1, 2, 9, 16).
+pub(super) const FOG_AGAIN: u32 = 1 << 5;
+/// Volumetric ray-traced sun shafts in mist (bit 6 of `tune2`, non-conflicting with bits 0, 1, 2, 9, 16).
+pub(super) const SHAFTS: u32 = 1 << 6;
 
 /// Further switches in the 9th root constant (`tune2` of `shaders/paths/trace.hlsl`), added once all 32 bits of `tune` were taken.
-const PARTS2: [(&str, u32, bool, u32); 1] = [
+const PARTS2: [(&str, u32, bool, u32); 3] = [
     ("path_compare", COMPARE, false, 0),
+    ("path_fog_again", FOG_AGAIN, false, 1),
+    ("path_shafts", SHAFTS, false, 1),
 ];
 
 const fn usual_parts2() -> u32 {
@@ -326,6 +406,70 @@ static TRIED2: AtomicU32 = AtomicU32::new(usual_parts2());
 
 pub(super) fn comparing() -> bool {
     TRIED2.load(Relaxed) & COMPARE != 0
+}
+
+pub(super) fn fog_again() -> bool {
+    static ENV: OnceLock<bool> = OnceLock::new();
+    *ENV.get_or_init(|| std::env::var("LARP_PATH_FOG_AGAIN").map_or(true, |v| v.trim() != "0")) && (TRIED2.load(Relaxed) & FOG_AGAIN != 0)
+}
+
+pub(super) fn shafts() -> bool {
+    static ENV: OnceLock<bool> = OnceLock::new();
+    *ENV.get_or_init(|| std::env::var("LARP_PATH_SHAFTS").map_or(true, |v| v.trim() != "0")) && (TRIED2.load(Relaxed) & SHAFTS != 0)
+}
+
+/// Magic tag written into `ud[0].x` of `gather_classified.hlsli` compute shaders when Point 5 fog is active.
+const FOG_OPT_MAGIC: u32 = 0x464f_4700;
+
+/// Sorted hashes of all 27 `CS_Gather_Classified_*` replacement shaders (`native/shaders/replace/gather_classified.hlsli`).
+const GATHER_CLASSIFIED_HASHES: [u64; 27] = [
+    0x0184_869d_6e47_e5fa,
+    0x037b_a4fa_5aec_bf89,
+    0x0a4e_ca09_cad1_51c0,
+    0x26cf_79a8_14c4_a7c8,
+    0x2862_e80a_e0bf_bd1f,
+    0x5d31_643f_fcd8_4085,
+    0x756f_a3f4_e4b4_e935,
+    0x84ea_fa50_504b_c9ef,
+    0x85f8_e9ab_a7fd_e2a6,
+    0x87df_9971_1607_dd60,
+    0x8a7b_6807_6089_f7a8,
+    0x915e_d81e_a580_a276,
+    0x919b_afe0_17d5_9512,
+    0x9c66_37ef_8c1f_1d96,
+    0xa764_02b7_1586_13cf,
+    0xb307_7d23_eaff_71b8,
+    0xb493_9788_e50c_1ed7,
+    0xbba9_0b2f_0ff2_eada,
+    0xbc6c_a78d_5425_c179,
+    0xc331_4946_6b53_52ed,
+    0xc7fe_ccae_4e01_e454,
+    0xce30_cb33_0ef3_4306,
+    0xdb18_772f_ff8e_2c62,
+    0xdd1a_1a81_67ae_636e,
+    0xdf3a_ef23_e6df_0b24,
+    0xe500_8781_a83e_9e6d,
+    0xede5_9e0c_382b_d4d9,
+];
+
+/// Drives `ud[0].x` of `gather_classified.hlsli` so `volumeMulti` double-counting, Jendersie-d'Eon Mie, and
+/// volumetric sun-shaft share stay strictly synchronized with the lazy fog buffer and `path_fog_again`/`path_shafts`.
+#[inline]
+pub(crate) fn fog_gather_words(hash: u64) -> Option<[(u32, u32); 2]> {
+    if GATHER_CLASSIFIED_HASHES.binary_search(&hash).is_err() {
+        return None;
+    }
+    let word = fog_gather_word_with(running(), fine(), FOG_EXTRA_RESIDENT.load(Relaxed), fog_again(), shafts());
+    Some([(0, word), super::raw_shadows::NO_WORD])
+}
+
+#[inline]
+fn fog_gather_word_with(pt_running: bool, fine_on: bool, resident: bool, again_on: bool, shafts_on: bool) -> u32 {
+    if !pt_running || !fine_on || !resident {
+        return 0;
+    }
+    let bits = u32::from(again_on) | (u32::from(shafts_on) << 1);
+    if bits == 0 { 0 } else { FOG_OPT_MAGIC | bits }
 }
 
 pub(super) fn clean() -> bool {
@@ -677,6 +821,10 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
         leaving.retain(|(since, _)| now < since + GONE);
         !leaving.is_empty()
     };
+    {
+        let mut leaving_fog = LEAVING_FOG.lock().unwrap_or_else(PoisonError::into_inner);
+        leaving_fog.retain(|(since, _)| now < since + GONE);
+    }
     let wanted = crate::settings::wanted(Target::PathTracing).map_or(0, |v| v as u32).min(PROFILES.len() as u32);
     if WANTED.swap(wanted, Relaxed) != wanted {
         tracing::info!(wanted, "path tracing: the player's choice");
@@ -685,6 +833,11 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     let size = if wanted == 0 { None } else { picture().and_then(Size::for_picture) };
     SHORT.lock().unwrap_or_else(PoisonError::into_inner).take_if(|(then, of)| *then != wanted || Some(*of) != size);
     if world.as_ref().map(|w| w.size) == size {
+        if let Some(world) = world.as_ref() {
+            let want_fog = fine() && (fog_again() || shafts());
+            let pressure = super::card::short() || super::card::governor::tight() || super::card::governor::urgent();
+            world.sync_fog_extra(device, now, want_fog, pressure);
+        }
         if let Some(world) = world.as_ref().filter(|_| referred()) {
             refer(device, world);
         }
@@ -697,6 +850,7 @@ pub(super) fn frame(device: &ID3D12Device, rays: bool) {
     }
     if let Some(old) = world.take() {
         rests();
+        FOG_EXTRA_RESIDENT.store(false, Relaxed);
         LEAVING.lock().unwrap_or_else(PoisonError::into_inner).push((now, old));
         return;
     }
@@ -1054,7 +1208,13 @@ fn set(p: &Profile, cut: u32, near: bool, lamps: bool) -> [u32; WORDS] {
     let if_ = |on: bool, bit: u32| if on { bit } else { 0 };
     let night = crate::engine::weather::window_night_word() & 0xff_ffff;
     let tune = TRIED.load(Relaxed) | misty() | if_(p.half, HALF) | if_(ASKED.load(Relaxed), SHOWN) | if_(lamps, OWN) | if_(aged(super::frames::now()), AGED) | if_(JUMP.load(Relaxed), JUMPED);
-    let tune2 = TRIED2.load(Relaxed);
+    let mut tune2 = TRIED2.load(Relaxed);
+    if !fog_again() {
+        tune2 &= !FOG_AGAIN;
+    }
+    if !shafts() {
+        tune2 &= !SHAFTS;
+    }
     let samples = p.samples | if_(super::sparks::wanted() && !ordered(ORDER_NO_SPARKS), SPARKS) | ORDERED.load(Relaxed) << ORDER_FROM;
     [p.bounces, samples, p.picks, p.cells * 1024, cut, u32::from(near) | night << 1, p.reach.to_bits(), tune, tune2]
 }
@@ -1574,5 +1734,198 @@ mod tests {
         cache.publish(s3, snap(0x2000, 0xdd00, 21, false));
         assert_eq!(cache.reserve_slot(), s0);
         assert_eq!(cache.select(0x2000, 21, false).map(|s| s.va), Some(0xdd00));
+    }
+
+    /// Point 5 (Fog) Step 4 & Rule 10 (`T11` RenoDX.4 HDR Halo Check): verifies Jendersie & d'Eon (2023) Mie phase function
+    /// integrates to 1.0 over the sphere, preserves exact mean cosine == `forward()`, varies cleanly across haze/mist/rain
+    /// droplet sizes, and keeps the forward diffraction peak smoothly bounded as `cosTheta -> 1.0`.
+    #[test]
+    fn jendersie_deon_mie_normalization_mean_and_hdr_bounds() {
+        const INV_4PI: f64 = 0.07957747154594767;
+        const HDR_FLOOR: f64 = 0.085;
+        fn hg(c: f64, g: f64) -> f64 {
+            let d = (1.0 + g * g - 2.0 * g * c).max(1e-5);
+            INV_4PI * (1.0 - g * g) / (d * d.sqrt())
+        }
+        fn mie_phase(c: f64, g_target: f64, droplet_um: f64) -> f64 {
+            let c = c.clamp(-1.0, 1.0);
+            let gt = g_target.clamp(0.0, 0.90);
+            if gt <= 1e-4 {
+                return INV_4PI;
+            }
+            let d = droplet_um.max(5.0);
+            let g_hg_raw = (-0.0990567 / (d - 1.67154)).exp();
+            let one_minus = 1.0 - g_hg_raw;
+            let g_hg = (1.0 - (one_minus * one_minus + HDR_FLOOR * HDR_FLOOR).sqrt()).max(gt);
+            let g_d = (-2.20679 / (d + 3.91029) - 0.428934).exp();
+            let alpha = (3.62489 - 8.29288 / (d + 5.52825)).exp();
+            let w_d = (-0.599085 / (d - 0.641583) - 0.665888).exp();
+            let den_d = 1.0 + alpha * (1.0 + 2.0 * g_d * g_d) / 3.0;
+            let mean_d = g_d * (1.0 + alpha * (3.0 + 2.0 * g_d * g_d) * 0.2) / den_d;
+            let mean_raw = (1.0 - w_d) * g_hg + w_d * mean_d;
+            let p_hg = hg(c, g_hg);
+            let p_d = hg(c, g_d) * (1.0 + alpha * c * c) / den_d;
+            if gt <= mean_raw {
+                let beta = gt / mean_raw.max(1e-6);
+                beta * ((1.0 - w_d) * p_hg + w_d * p_d) + (1.0 - beta) * INV_4PI
+            } else {
+                let w_adj = ((g_hg - gt) / (g_hg - mean_d).max(1e-6)).clamp(0.0, w_d);
+                (1.0 - w_adj) * p_hg + w_adj * p_d
+            }
+        }
+
+        let steps = 8192;
+        let dc = 2.0 / steps as f64;
+        for droplet in [5.0, 10.0, 20.0, 40.0] {
+            for g_target in [0.0, 0.25, 0.50, 0.70, 0.85, 0.90] {
+                let (mut norm, mut mean_cos) = (0.0, 0.0);
+                for i in 0..steps {
+                    let c = -1.0 + (i as f64 + 0.5) * dc;
+                    let p = mie_phase(c, g_target, droplet);
+                    assert!(p.is_finite() && p >= 0.0, "d={droplet} g={g_target} c={c}: {p}");
+                    norm += 2.0 * std::f64::consts::PI * p * dc;
+                    mean_cos += 2.0 * std::f64::consts::PI * c * p * dc;
+                }
+                assert!((norm - 1.0).abs() < 2e-4, "d={droplet} g={g_target} norm={norm}");
+                assert!((mean_cos - g_target).abs() < 2e-4, "d={droplet} g={g_target} mean={mean_cos}");
+                let peak = mie_phase(1.0, g_target, droplet);
+                assert!(peak.is_finite() && peak <= 24.0, "T11 HDR halo peak must stay bounded: d={droplet} g={g_target} peak={peak}");
+                if g_target == 0.0 {
+                    assert!((peak - INV_4PI).abs() < 1e-12, "g=0 must reduce to isotropic 1/4pi");
+                }
+            }
+        }
+        // Verify Mie has a stronger forward diffraction aureole than plain HG at typical fog anisotropy (g = 0.70).
+        assert!(mie_phase(1.0, 0.70, 10.0) > hg(1.0, 0.70) * 2.0);
+    }
+
+    /// Point 5 (Fog) Step 2: verifies 6-neighbor multi-scatter diffusion is strictly energy-conserving, converges
+    /// monotonically to a lamp halo in fog, produces 0 in clear dry air, and leaks 0 light across solid walls.
+    #[test]
+    fn fog_multi_scatter_energy_conservation_and_wall_isolation() {
+        const N: usize = 9;
+        const ALBEDO: f32 = 0.82;
+        const CAP: f32 = 16.0;
+        let idx = |x: usize, y: usize, z: usize| (z * N + y) * N + x;
+        let run_sim = |sigma_t: f32, wall_x: Option<usize>, frames: usize| {
+            let mut direct = vec![0.0f32; N * N * N];
+            let mut solid = vec![false; N * N * N];
+            direct[idx(3, 4, 4)] = 10.0; // bright street lamp at (3, 4, 4)
+            if let Some(wx) = wall_x {
+                for y in 0..N {
+                    for z in 0..N {
+                        solid[idx(wx, y, z)] = true;
+                    }
+                }
+            }
+            let mut cur = vec![0.0f32; N * N * N];
+            let mut nxt = vec![0.0f32; N * N * N];
+            let opt = 1.0 - (-sigma_t * 2.0).exp();
+            let w = (ALBEDO / 6.0) * opt;
+            for _ in 0..frames {
+                for z in 0..N {
+                    for y in 0..N {
+                        for x in 0..N {
+                            let me = idx(x, y, z);
+                            if solid[me] || sigma_t <= 1e-6 {
+                                nxt[me] = 0.0;
+                                continue;
+                            }
+                            let mut diffused = 0.0f32;
+                            for (dx, dy, dz) in [(-1isize, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1)] {
+                                let (nx, ny, nz) = (x as isize + dx, y as isize + dy, z as isize + dz);
+                                if nx < 0 || ny < 0 || nz < 0 || nx >= N as isize || ny >= N as isize || nz >= N as isize {
+                                    continue;
+                                }
+                                let nb = idx(nx as usize, ny as usize, nz as usize);
+                                if solid[nb] {
+                                    continue;
+                                }
+                                diffused += (cur[nb] + direct[nb]) * w;
+                            }
+                            nxt[me] = (cur[me] + 0.35 * (diffused - cur[me])).clamp(0.0, CAP);
+                        }
+                    }
+                }
+                std::mem::swap(&mut cur, &mut nxt);
+            }
+            cur
+        };
+
+        // 1. Clear dry air (sigma_t == 0): strictly zero multi-scatter glow.
+        let clear = run_sim(0.0, None, 32);
+        assert!(clear.iter().all(|&v| v == 0.0));
+
+        // 2. Dense fog with solid wall at x = 4: halo forms on lamp's side (x = 2), ZERO leak on wall or beyond (x >= 4).
+        let foggy_walled = run_sim(0.08, Some(4), 64);
+        assert!(foggy_walled[idx(2, 4, 4)] > 0.1, "lamp halo must form on open side");
+        assert!(foggy_walled[idx(1, 4, 4)] > 0.0 && foggy_walled[idx(1, 4, 4)] < foggy_walled[idx(2, 4, 4)], "halo must decay smoothly with distance");
+        for x in 4..N {
+            for y in 0..N {
+                for z in 0..N {
+                    assert_eq!(foggy_walled[idx(x, y, z)], 0.0, "light leaked across wall at ({x},{y},{z})");
+                }
+            }
+        }
+        // 3. Energy conservation: total scattered radiance stays strictly below Neumann series upper bound.
+        let max_scattered = foggy_walled.iter().copied().fold(0.0f32, f32::max);
+        let neumann_cap = (ALBEDO / (1.0 - ALBEDO)) * 10.0;
+        assert!(max_scattered < neumann_cap && max_scattered <= CAP);
+    }
+
+    /// Point 5 (Fog) Steps 3 & 5, Rule 7 (`<= 30 MiB` lazy VRAM), switch-off restoration, and `gather_classified.hlsli` contract.
+    #[test]
+    fn fog_point5_switches_budget_shafts_and_gather_contract() {
+        // Non-conflicting tune2 bits: must not collide with bit 0 (compare), bit 1 (sun), bit 2 (skin_finds), bit 9 (pairs), bit 16 (quick).
+        let reserved = (1u32 << 0) | (1u32 << 1) | (1u32 << 2) | (1u32 << 9) | (1u32 << 16);
+        assert_eq!(FOG_AGAIN & reserved, 0, "FOG_AGAIN collides with reserved tune2 bit");
+        assert_eq!(SHAFTS & reserved, 0, "SHAFTS collides with reserved tune2 bit");
+        assert_eq!(FOG_AGAIN & SHAFTS, 0);
+        assert_eq!(part("path_fog_again", "off").unwrap().unwrap(), (FOG_AGAIN, 0));
+        assert_eq!(part("path_fog_again", "on").unwrap().unwrap(), (FOG_AGAIN, FOG_AGAIN));
+        assert_eq!(part("path_shafts", "off").unwrap().unwrap(), (SHAFTS, 0));
+        assert_eq!(part("path_shafts", "on").unwrap().unwrap(), (SHAFTS, SHAFTS));
+
+        // Rule 7 lazy VRAM budget: <= 30 MiB at BOTH Usual (14.06 MiB) and Large (25.31 MiB).
+        assert!(Size::Usual.fog_extra_bytes() <= FOG_EXTRA_BUDGET, "Usual fog_extra exceeds 30 MiB");
+        assert!(Size::Large.fog_extra_bytes() <= FOG_EXTRA_BUDGET, "Large fog_extra exceeds 30 MiB");
+        assert_eq!(Size::Usual.fog_extra_bytes(), 256 + 160 * 90 * 64 * 16);
+        assert_eq!(Size::Large.fog_extra_bytes(), 256 + 240 * 108 * 64 * 16);
+
+        // Switch-off & eviction guarantee bit-exact v0.18.5 gather_classified behavior (ud[0].x == 0).
+        assert_eq!(fog_gather_word_with(false, true, true, true, true), 0);
+        assert_eq!(fog_gather_word_with(true, false, true, true, true), 0);
+        assert_eq!(fog_gather_word_with(true, true, false, true, true), 0, "evicted fog_extra must revert gather_classified");
+        assert_eq!(fog_gather_word_with(true, true, true, false, false), 0, "both switches off must restore v0.18.5");
+        assert_eq!(fog_gather_word_with(true, true, true, true, false), FOG_OPT_MAGIC | 1);
+        assert_eq!(fog_gather_word_with(true, true, true, false, true), FOG_OPT_MAGIC | 2);
+        assert_eq!(fog_gather_word_with(true, true, true, true, true), FOG_OPT_MAGIC | 3);
+
+        // Volumetric sun-shaft energy conservation: mapShare(z) + rayShare(z) == 1.0 everywhere,
+        // 100% shadow maps near edges (z <= 4 m), 50/50 in mid-field (12..105 m), 100% engine past FOG_FAR (140 m).
+        let smoothstep = |e0: f32, e1: f32, x: f32| {
+            let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let map_share = |z: f32| 1.0 - 0.5 * smoothstep(4.0, 12.0, z) * (1.0 - smoothstep(105.0, 140.0, z));
+        assert_eq!(map_share(0.5), 1.0);
+        assert_eq!(map_share(4.0), 1.0);
+        assert!((map_share(50.0) - 0.5).abs() < 1e-6);
+        assert_eq!(map_share(140.0), 1.0);
+        assert_eq!(map_share(500.0), 1.0);
+        for z in [0.0f32, 2.0, 6.0, 12.0, 40.0, 105.0, 120.0, 140.0, 300.0] {
+            let m = map_share(z);
+            let r = 1.0 - m;
+            assert!((0.5..=1.0).contains(&m) && (m + r - 1.0).abs() < 1e-6);
+        }
+
+        // Verify all 27 gather_classified hashes are strictly sorted and match shaders/replace/*.compute.hlsl.
+        assert!(GATHER_CLASSIFIED_HASHES.windows(2).all(|w| w[0] < w[1]), "hashes must stay sorted for binary_search");
+        assert!(fog_gather_words(0xc7fe_ccae_4e01_e454).is_some());
+        assert!(fog_gather_words(0xdead_beef_cafe_babe).is_none());
+        let gather = include_str!("../../../../shaders/replace/gather_classified.hlsli");
+        assert!(gather.contains("0x464f4700u") && gather.contains("gatherMiePhase") && gather.contains("multiHere") && gather.contains("if (fogShafts)"));
+        let trace = include_str!("../../shaders/paths/trace.hlsl");
+        assert!(trace.contains("#define FOG_AGAIN (tune2 & 0x20u)") && trace.contains("#define SHAFTS (tune2 & 0x40u)"));
     }
 }

@@ -853,6 +853,14 @@ ByteAddressBuffer exposures : register(t129, space1); // the title's, and one th
 ByteAddressBuffer camBuf : register(t130, space1); // its camera, as "view" of gather.hlsl reads it
 RWTexture3D<float4> through : register(u1, space2);
 RWTexture3D<float4> shone : register(u2, space2);
+RWByteAddressBuffer fogExtra : register(u246, space1);
+bool fogExtraMade(uint now, out uint extraSide, out uint extraFlags)
+{
+    uint4 eh = fogExtra.Load4(0u);
+    extraSide = eh.z & 1u;
+    extraFlags = eh.w;
+    return eh.x == FOG_EXTRA_MAGIC && now - eh.y <= 2u && eh.w != 0u;
+}
 // First the finer light, added up along each column of it from the eye on, by how much the haze takes on its way: for the volume here, and for the picture of the
 // haze later ("fogLight"). What is known of it lies in the cells of a camera beside the picture's (mist.hlsli), and all of it may be of the last frame: whichever
 // comes first in a frame, the title's haze or our light. By the title's own camera of this pass it comes to where the picture has it now.
@@ -899,12 +907,44 @@ void mistSums(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         }
         MistCamera its = mistFrom(mistCameraAt(head.y));
         float mid = mistDepth(float(lane) + 0.5);
-        float3 place = mistPlace(its, mistWay(is, uv) * mid + (is.position - its.position));
-        MistLight m = mistAt(head.y & 1u, float3(clamp(place.xy, 0.5, float2(MIST_X, MIST_Y) - 0.5), place.z));
+        float3 viewWay = mistWay(is, uv);
+        float3 place = mistPlace(its, viewWay * mid + (is.position - its.position));
+        float3 clampedPlace = float3(clamp(place.xy, 0.5, float2(MIST_X, MIST_Y) - 0.5), place.z);
+        MistLight m = mistAt(head.y & 1u, clampedPlace);
         if (m.age > 0.0)
         {
             float brighter = is.exposure / max(its.exposure, 1e-20);
             glows = m.glows * brighter; lamps = m.lamps * brighter; left = (m.lamps - m.blocked) * brighter;
+            uint extraSide, extraFlags;
+            if (fogExtraMade(now, extraSide, extraFlags))
+            {
+                FogExtra fe = fogExtraAt(fogExtra, extraSide, clampedPlace);
+                if (!fe.solid)
+                {
+                    if ((extraFlags & FOG_EXTRA_FLAG_AGAIN) != 0u && all(isfinite(fe.scatter)))
+                        glows += fe.scatter * brighter;
+                    if ((extraFlags & FOG_EXTRA_FLAG_SHAFTS) != 0u && fe.shaftAge >= 1.0 && world.Load(60u) != 0u)
+                    {
+                        float rayShare = 1.0 - fogShaftMapShare(mid);
+                        if (rayShare > 0.0)
+                        {
+                            float3 sunDir = asfloat(world.Load3(48u));
+                            float3 sunRgb = asfloat(world.Load3(64u));
+                            float cloud = saturate(asfloat(world.Load(380u)));
+                            float g = clamp(asfloat(world.Load(OFF_AIR + 12u)), 0.0, 0.9);
+                            uint2 airNear = world.Load2(airAt(2u, 6u));
+                            float takes = (now - world.Load(OFF_AIR) <= 8u && (airNear.y >> 16) != 0u)
+                                ? lum(float3(f16tof32(airNear.x), f16tof32(airNear.x >> 16), f16tof32(airNear.y))) : 0.0;
+                            float phase = miePhase(dot(sunDir, normalize(viewWay)), g, mieDropletSize(isfinite(takes) ? takes : 0.0, 0.0));
+                            float3 shaft = max(sunRgb * fe.sunVis, 0.0) * (cloud * phase * rayShare * is.exposure);
+                            float level = max(asfloat(world.Load(124u)), 1e-4);
+                            float shaftLum = lum(shaft);
+                            if (shaftLum > MIST_SHAFT_MOST * level) shaft *= (MIST_SHAFT_MOST * level) / shaftLum;
+                            if (all(isfinite(shaft))) glows += shaft;
+                        }
+                    }
+                }
+            }
             known |= 2u;
         }
         // What comes from walls and streets, between the coarse cells: those lie before the camera of their own frame.

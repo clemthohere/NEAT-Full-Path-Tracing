@@ -723,6 +723,8 @@ pub(crate) struct Recorder {
     /// What of the path traced light is in this segment, and the address of its buffer ([`paths`]).
     done: recorded::Done,
     world: u64,
+    /// Our lazy Point 5 fog buffer (`<= 30 MiB`), bound at `u246, space1` when resident (0 -> `nothing`).
+    fog_extra: u64,
     program: Option<(usize, Arc<Program>)>,
     /// The draw being recorded lights people without the title's bright edges ([`edges`]).
     plain: bool,
@@ -854,6 +856,7 @@ impl Recorder {
             chains: Default::default(),
             done: Default::default(),
             world: 0,
+            fog_extra: 0,
             program: None,
             plain: false,
             runs: Map::default(),
@@ -1632,7 +1635,7 @@ impl Recorder {
             if let Some(of) = shadow {
                 self.sun = super::raw_shadows::word(hash, of, raw, super::frames::now());
             }
-            if let Some(words) = super::mirror_leaves::words(hash).or_else(|| super::steady_light::words(hash)) {
+            if let Some(words) = super::mirror_leaves::words(hash).or_else(|| super::steady_light::words(hash)).or_else(|| super::paths::fog_gather_words(hash)) {
                 self.sun = words;
             }
             // (Its numbers, before anything of its own is set.)
@@ -2969,6 +2972,10 @@ impl Recorder {
                 for v in all {
                     if v.slot == paths::tables::WORLD {
                         self.set(list, n, v.param, kind, self.world);
+                        continue;
+                    }
+                    if v.slot == paths::tables::FOG_EXTRA {
+                        self.set(list, n, v.param, kind, if self.fog_extra != 0 { self.fog_extra } else { nothing });
                         continue;
                     }
                     let i = v.slot.wrapping_sub(first);

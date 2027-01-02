@@ -227,6 +227,23 @@ float3 airLight(float3 d, float away, float3 left, float3 light, float open, flo
     float outdoors = max(open, smoothstep(40.0, 120.0, away)), glow = asfloat(near.x);
     if (glow > 0.0 && gTick - near.y <= AIR_KEPT)
         sky *= lerp(1.0, glow / max(lum(sky), 1e-20), max(outdoors, seen) * (1.0 - smoothstep(HAZE_NEAR.x, HAZE_NEAR.y, away)));
+    if (FOG_AGAIN && facts.Load(60) != 0u && outdoors > 0.0)
+    {
+        float g = asfloat(facts.Load(OFF_AIR + 12u));
+        if (g > 0.05 && g < 1.0)
+        {
+            uint2 airNear = world.Load2(airAt(2u, 6u));
+            float takes = (gTick - facts.Load(OFF_AIR) <= 8u && (airNear.y >> 16) != 0u)
+                ? lum(float3(f16tof32(airNear.x), f16tof32(airNear.x >> 16), f16tof32(airNear.y))) : 0.0;
+            float cosSun = dot(normalize(d), asfloat(facts.Load3(48)));
+            float droplet = mieDropletSize(isfinite(takes) ? takes : 0.0, WET ? 0.25 : 0.0);
+            float mieW = miePhase(cosSun, min(g, 0.9), droplet);
+            float hgW = mieHg(cosSun, min(g, 0.9));
+            // Ratio preserves mean brightness while giving mirrors/glass the same Mie forward diffraction aureole (T11 HDR bounded).
+            float ratio = clamp(mieW / max(hgW, 1e-4), 0.75, 2.25);
+            sky *= lerp(1.0, ratio, outdoors * smoothstep(0.05, 0.40, takes) * saturate(asfloat(facts.Load(380))));
+        }
+    }
     return sky * (1.0 - left) * max(lit * lit, outdoors);
 }
 // What comes along a way, behind the air on it: that takes some and sends on what the sky

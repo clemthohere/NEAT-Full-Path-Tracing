@@ -16,6 +16,7 @@ path cellsFind cellsFind
 path skin skin
 path fog fog -DHAZE
 mist mist mist -DHAZE
+mist mistScatter mistScatter -DHAZE
 stages tally tally
 stages tallyMore tallyMore
 stages cellsAim cellsAim

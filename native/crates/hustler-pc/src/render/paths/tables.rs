@@ -8,6 +8,8 @@ use crate::render::plan::{Source, TableView};
 
 /// `u247, space1`: our buffer ([`super::World`]). No root parameter of the engine's has that number.
 pub(crate) const WORLD: u8 = 247;
+/// `u246, space1`: our lazy multi-scatter + volumetric sun-shaft buffer (`<= 30 MiB`), or `nothing` when off/evicted.
+pub(crate) const FOG_EXTRA: u8 = 246;
 
 /// The places, each with the inputs its programs share. Named for what is read there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +82,8 @@ struct Reads<'a> {
     /// It reads the tables' words itself.
     lists: bool,
     sampler: bool,
+    /// Also binds our lazy Point 5 fog buffer (`u246, space1`).
+    fog_extra: bool,
 }
 
 const FIRST: (u32, Source) = (4, Source::Table { slot: 0, packed: false });
@@ -290,6 +294,7 @@ impl Kit {
                 constants: &[(128, (1, 20))],
                 raws: &[(128, (0, 8)), (129, (0, 6)), (130, (1, 2))],
                 writes: vec![view(1, (1, 11), SPACE), view(2, (1, 12), SPACE)],
+                fog_extra: true,
                 ..none()
             },
             Kit::GlassPut => Reads { count: 12, constants: &[(128, (0, 129))], writes: vec![view(0, (1, 17), PLANE), view(1, (1, 19), PLANE)], ..none() },
@@ -313,7 +318,7 @@ impl Reads<'_> {
             static_samplers: vec![sampler; if self.sampler { 3 } else { 0 }],
             root_cbvs: Vec::new(),
             root_srvs: Vec::new(),
-            root_uavs: vec![WORLD],
+            root_uavs: if self.fog_extra { vec![WORLD, FOG_EXTRA] } else { vec![WORLD] },
             system: self.lists,
             reno4: false,
             cbvs: self.constants.iter().map(|&(register, (slot, entry))| Constants { register, slot, entry }).collect(),

@@ -230,9 +230,45 @@ float litDensity(float lh, float4 cov, float2 n1, float2 n2)
 }
 #endif
 
+// Point 5 (Fog): Approximate Mie droplet phase function, written anew from:
+//   Johannes Jendersie and Eugene d'Eon (2023), "An Approximate Mie Scattering Function for Fog and Cloud Rendering"
+//   (SIGGRAPH 2023 Talks). Exact unit normalization, exact mean cosine == gTarget, and T11 HDR-bounded forward peak.
+float gatherMieHg(float c, float g)
+{
+    float r = rsqrt(max(1.0f + g * g - 2.0f * g * c, 1e-5f));
+    return 0.07957747f * (1.0f - g * g) * (r * r * r);
+}
+float gatherMiePhase(float cosSun, float gTarget, float dropletUm)
+{
+    float gt = clamp(gTarget, 0.0f, 0.90f);
+    if (!(gt > 1e-4f)) return 0.07957747f;
+    float d = max(dropletUm, 5.0f);
+    float gHgRaw = exp(-0.0990567f / (d - 1.67154f));
+    float oneMinus = 1.0f - gHgRaw;
+    float gHg = max(1.0f - sqrt(oneMinus * oneMinus + 0.085f * 0.085f), gt);
+    float gD = exp(-2.20679f / (d + 3.91029f) - 0.428934f);
+    float alpha = exp(3.62489f - 8.29288f / (d + 5.52825f));
+    float wD = exp(-0.599085f / (d - 0.641583f) - 0.665888f);
+    float denD = 1.0f + alpha * (1.0f + 2.0f * gD * gD) * 0.33333334f;
+    float meanD = gD * ((1.0f + alpha * (3.0f + 2.0f * gD * gD) * 0.2f) / max(denD, 1e-6f));
+    float meanRaw = (1.0f - wD) * gHg + wD * meanD;
+    float pHg = gatherMieHg(cosSun, gHg);
+    float pD = gatherMieHg(cosSun, gD) * (1.0f + alpha * cosSun * cosSun) / max(denD, 1e-6f);
+    if (gt <= meanRaw)
+    {
+        float beta = gt / max(meanRaw, 1e-6f);
+        return beta * ((1.0f - wD) * pHg + wD * pD) + (1.0f - beta) * 0.07957747f;
+    }
+    float wAdj = clamp((gHg - gt) / max(gHg - meanD, 1e-6f), 0.0f, wD);
+    return (1.0f - wAdj) * pHg + wAdj * pD;
+}
+
 [numthreads(8, 4, 1)]
 void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID)
 {
+    uint fogOpt = WaveReadLaneFirst(ud[0].x);
+    bool fogAgain = (fogOpt & 0xffffff00u) == 0x464f4700u && (fogOpt & 1u) != 0u;
+    bool fogShafts = (fogOpt & 0xffffff00u) == 0x464f4700u && (fogOpt & 2u) != 0u;
     uint biases = WaveReadLaneFirst(ud[1].z);
     uint sceneAt = (biases & 3u) << 2u;
     uint skyAt = biases & 12u;
@@ -682,7 +718,8 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID)
 #endif
 
             // ---- what the air scatters out of the ray, and the sun's light it sends along it
-            float3 haze = (M[162].xyz * mad(mad(vMie, phaseMie, vRay * phaseRay), sunUp, vMulti)) * density;
+            float3 multiHere = fogAgain ? vMulti * smoothstep(105.0f, 140.0f, tp) : vMulti;
+            float3 haze = (M[162].xyz * mad(mad(vMie, phaseMie, vRay * phaseRay), sunUp, multiHere)) * density;
             float3 extAir = density * vExt;
             float3 loss = density * vScat;
             float airMax = max3(extAir);
@@ -925,13 +962,27 @@ void main(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID)
             float3 sunCloud = sunShare == -1.0f ? litShare.xxx : sun;
             float fallback = saturate(mad(t, M[185].z, M[185].w)) * litShare;
             float3 sunHere = mad(M[160].w, (sunShare < 0.0f ? (noShadow ? fallback : litShare).xxx : sun) - fallback, fallback);
+            if (fogShafts)
+            {
+                float midShare = smoothstep(4.0f, 12.0f, tp) * (1.0f - smoothstep(105.0f, 140.0f, tp));
+                sunHere *= (1.0f - 0.5f * midShare);
+            }
 
             float under = dry ? 1.0f : 0.0f;
             float3 aroundLit = (around * litShare) * (M[161].z * under);
 
             float g = saturate(-2.0f * mad(M[148].z, max3(ext), -1.0f)) * forward;
-            float lobe = rsqrt(mad(minus2Cos, g, mad(g, g, 1.0f)));
-            lobe = 0.07957747f * (mad(-g, g, 1.0f) * ((lobe * lobe) * lobe));
+            float lobe;
+            if (fogAgain)
+            {
+                float dropletUm = lerp(5.0f, 12.0f, smoothstep(0.15f, 0.80f, max3(ext) * 1000.0f));
+                lobe = gatherMiePhase(cosSun, g, dropletUm);
+            }
+            else
+            {
+                lobe = rsqrt(mad(minus2Cos, g, mad(g, g, 1.0f)));
+                lobe = 0.07957747f * (mad(-g, g, 1.0f) * ((lobe * lobe) * lobe));
+            }
             float3 phase = lut * max(0.0f, share.x);
             if (0.0f < share.z)
             {
