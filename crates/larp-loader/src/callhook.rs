@@ -154,6 +154,26 @@ pub unsafe fn redirect_call(site: usize, target: usize, before: Before) -> Resul
     unsafe { write_code(site, &call) }
 }
 
+/// Replaces a 5-byte relative jump (`E9 rel32`) at `site` with a jump to a
+/// nearby relay targeting `to`, preserving an already-installed hook chain.
+///
+/// # Safety
+/// `site` is mapped title code that no thread runs yet.
+pub unsafe fn redirect_jmp_chain(site: usize, to: usize) -> Result<()> {
+    // SAFETY: the caller's mapped code.
+    let found = unsafe { std::slice::from_raw_parts(site as *const u8, 5) };
+    if found[0] != 0xE9 {
+        bail!("bytes at {site:#x} are {found:02x?}, not a relative jump (E9 rel32)");
+    }
+    let mut relay = [0xFF, 0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    relay[6..14].copy_from_slice(&(to as u64).to_le_bytes());
+    let thunk = place(site, &relay)?;
+    let mut jump = vec![0xE9];
+    jump.extend(rel32(site + 5, thunk)?);
+    // SAFETY: the caller's promise.
+    unsafe { write_code(site, &jump) }
+}
+
 /// Turns the function entry at `entry`, whose first bytes must be
 /// `prologue` (whole instructions, position independent, at least 5
 /// bytes), into a jump to a thunk that runs `before`, then the prologue,
