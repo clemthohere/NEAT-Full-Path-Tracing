@@ -183,6 +183,7 @@ programs! {
     GlassPut "glassPut" Some(Kit::GlassPut),
     NoPanes "noPanes" Some(Kit::PaneTiles),
     WaterPut "waterPut" Some(Kit::Gleam),
+    TileChange "tileChange" None,
     // Scene-only diagnostics, compiled only when a scene asks for them ([`Own::prepare_compare`], [`Own::prepare_reference`]).
     Compare "compare" None,
     Truth "truth" None,
@@ -758,13 +759,23 @@ impl<'a> Run<'a> {
             self.go(Program::Ready, [1; 3]);
             self.facts(Orders::Rays);
             // None of these five needs another: which lamps are lent to a pane, from where light comes, the lamps near each place, the cells whose
-            // turn it is, where the picture's rays start.
+            // turn it is, where the picture's rays start. With Point 8 (`path_quick`) enabled, `Grid` stamps lamp-dirty voxels and `TileChange`
+            // computes per-8x8-tile change + moving-occluder invalidation first so `Hints` and `CellsFind` react on the very same frame.
             (self.mark)("paths: hints, lamps, cells, starts");
-            self.beside(Program::Lent, LENT_GROUPS);
-            self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
-            self.beside(Program::Grid, GRID_GROUPS);
-            self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
-            self.picture(Program::Starts);
+            if self.words[8] & super::QUICK != 0 {
+                self.beside(Program::Lent, LENT_GROUPS);
+                self.beside(Program::Grid, GRID_GROUPS);
+                self.beside(Program::TileChange, [self.full[0].div_ceil(8), self.full[1].div_ceil(8), 1]);
+                self.picture(Program::Starts);
+                self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
+                self.go(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
+            } else {
+                self.beside(Program::Lent, LENT_GROUPS);
+                self.beside(Program::Hints, [256, (HINTS / 256) as u32, 1]);
+                self.beside(Program::Grid, GRID_GROUPS);
+                self.beside(Program::CellsFind, [(CELLS / 64) as u32, 1, 1]);
+                self.picture(Program::Starts);
+            }
             // Compare runs before `aim` overwrites OFF_THRU (where `matter` stashed picture colour & metal when `path_compare on`).
             if let (Some(job), Some(Some(pso))) = (compare.filter(|_| self.words[8] & super::COMPARE != 0), self.own.compare.get()) {
                 (self.mark)("paths: compare");
@@ -1078,6 +1089,34 @@ mod tests {
             let matter_kit = Program::Matter.kit().expect("Matter kit");
             state(&gpu.device, &sigs.kits[matter_kit as usize].signature, Program::Matter, size)
                 .unwrap_or_else(|why| panic!("{size:?} matter: {why}"));
+        }
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
+    }
+
+    /// Verifies on WARP that Point 8 (`TileChange`, `Ready`, `Grid`, `CellsFind`, `CellsSettle`, `Settle`, `SettleGleam`,
+    /// `Mist`, `Hints`, `EvenFind`, `GlitterGive`, `Aim`) create valid 9-word PSOs in both sizes with zero debug complaints.
+    #[test]
+    fn point8_quick_passes_create_9word_pso_on_warp() {
+        let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
+        for size in [Size::Usual, Size::Large] {
+            let sigs = Signatures::new(&gpu.device, size).expect("9-word root signatures");
+            for program in [
+                Program::TileChange,
+                Program::Ready,
+                Program::Grid,
+                Program::CellsFind,
+                Program::CellsSettle,
+                Program::Aim,
+                Program::Settle,
+                Program::SettleGleam,
+                Program::EvenFind,
+                Program::GlitterGive,
+                Program::Mist,
+                Program::Hints,
+            ] {
+                state(&gpu.device, &sigs.root, program, size).unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
+            }
         }
         let said = gpu.complaints();
         assert!(said.is_empty(), "{}", said.join(" | "));

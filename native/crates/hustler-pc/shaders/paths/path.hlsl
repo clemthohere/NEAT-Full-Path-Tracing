@@ -1083,25 +1083,57 @@ float3 follow(float3 o, float3 d, float start, float spread, out float away, out
 void cellsFind(uint cell : SV_DispatchThreadID)
 {
     gTick = facts.Load(0);
+    if (QUICK) gCam.position = asfloat(facts.Load3(FACT_CAM + 48u));
     bool exists = cell < CELLS && world.Load(OFF_KEY + cell * 4u) != 0u;
     // Who sleeps wakes to another light: noon has two thousand times that of dusk. Of what a cell knew a seventh went with each turn it had, and twelve seconds on there was
     // more of noon in it than of the evening: walls stood white under a pink sky, and puddles mirrored a promenade in the sun. So all of it goes at once.
     if (exists && JUMPED) world.Store(OFF_LIT + cell * 32u + 12u, 0u);
     bool used = exists && gTick - world.Load(OFF_ASKED + cell * 4u) <= 2u, lit = false;
+    bool tagged = false, straying = false;
     if (used)
     {
         // (One of six is as often as they had it when light's ways all asked them, 300,000 cells on a street: since the last picture answers most of those fewer are asked,
         // and what that leaves is time.)
         float asked_ = max(float(world.Load(OFF_CACHE + 12u)), 1.0), often = min(min(float(budget), max(asked_ / 6.0, float(budget) / 3.0)) / asked_, 1.0);
         // (Where only the rays of other cells ended for some frames nothing in the picture is lit by it directly: half as often does.)
-        uint whose = world.Load(OFF_PLACE + cell * 16u + 8u);
+        uint4 placeW = world.Load4(OFF_PLACE + cell * 16u);
+        uint whose = placeW.z;
         if (!placeOfPicture(whose) || placeAge(whose) > 2u) often *= 0.5;
         // (And so does one that remembers all it can: its light did not change of late, or it would know less, "cellsSettle". What it finds is as much as before and takes
         // twice as long; as soon as it is other than it was, or lamps around come and go, it has its turn as often as all.)
         float sure = f16tof32(world.Load(OFF_LIT + cell * 32u + 12u));
-        if (sure >= CELL_OLD && !(asfloat(facts.Load(992)) > 0.05)) often *= 0.5;
+        if (QUICK)
+        {
+            float3 cellWorld = asfloat(placeW.xyz);
+            tagged = all(isfinite(cellWorld)) && (cellLampChanged(cellWorld) || cellNearMoved(cellWorld));
+            if (!tagged && sure >= CELL_SURE)
+            {
+                uint4 lit0 = world.Load4(OFF_LIT + cell * 32u);
+                uint4 lit1 = world.Load4(OFF_LIT + cell * 32u + 16u);
+                float long_ = lum(asfloat(lit0.xyz)) + lum(asfloat(lit1.xyz));
+                float quick = f16tof32(lit1.w) * 16.0, strays = f16tof32(lit1.w >> 16) * 16.0;
+                straying = all(isfinite(float2(quick, strays))) && isfinite(long_) && abs(quick - long_) > 1.75 * strays + 0.08 * long_;
+            }
+        }
+        if (sure >= CELL_OLD && !(asfloat(facts.Load(992)) > 0.05) && !tagged && !straying) often *= 0.5;
         bool young = sure < CELL_SURE;
         lit = young || frac(float(hash32(cell) >> 8) / 16777216.0 + float(gTick & 4095u) * often) < often;
+    }
+    if (QUICK)
+    {
+        // Point 8 steps 2, 3 & 5: lamp-tagged / door-invalidated cells get priority turns (up to budget/4);
+        // cells whose quick left their mean reserve up to a tenth of each frame's turns (budget/10).
+        uint tagWant = tagged && !lit ? 1u : 0u;
+        uint tagN = WaveActiveCountBits(tagWant != 0u), tagPref = WavePrefixCountBits(tagWant != 0u), tagBase = 0u;
+        if (tagN && WaveIsFirstLane()) world.InterlockedAdd(OFF_CACHE + 24u, tagN, tagBase);
+        tagBase = WaveReadLaneFirst(tagBase);
+        if (tagWant != 0u && tagBase + tagPref < max(budget >> 2, 256u)) lit = true;
+
+        uint strWant = straying && !lit ? 1u : 0u;
+        uint strN = WaveActiveCountBits(strWant != 0u), strPref = WavePrefixCountBits(strWant != 0u), strBase = 0u;
+        if (strN && WaveIsFirstLane()) world.InterlockedAdd(OFF_CACHE + 20u, strN, strBase);
+        strBase = WaveReadLaneFirst(strBase);
+        if (strWant != 0u && strBase + strPref < max(budget / 10u, 128u)) lit = true;
     }
     // A wave counts its own and takes room in the list for all of them at once.
     uint many = WaveActiveCountBits(used), n = WaveActiveCountBits(lit), at = WavePrefixCountBits(lit), first = 0u, unused;

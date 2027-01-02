@@ -21,6 +21,7 @@ cbuffer Settings : register(b0)
     uint tune2;   // further switches ("PARTS2" of render/paths.rs)
 };
 #define COMPARE (tune2 & 1u) // compare the rays' world with the picture (compare.hlsl)
+#define QUICK (tune2 & 0x10000u) // Point 8: lamp-tagged cell aging, tile change detector & moving-occluder invalidation ("path_quick")
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":
@@ -1071,11 +1072,12 @@ float asLamp(uint4 a, uint4 b)
     { float best_ = 1e8; which = 0xffffffffu; \
       [loop] for (uint n_ = 0u; n_ < 512u && best_ > 0.02; n_++) \
       { uint j_ = i + ((n_ & 1u) ? 0u - ((n_ + 1u) >> 1) : n_ >> 1); if (j_ >= many) continue; float f_ = asLamp(me, others[j_]); if (f_ < best_) { best_ = f_; which = j_; } } }
+groupshared uint gsQuickLamps;
 [RootSignature(RS)]
 [numthreads(64, 1, 1)]
 void ready(uint lane : SV_GroupIndex)
 {
-    if (lane == 0u) gsFarSoFar = 0u;
+    if (lane == 0u) { gsFarSoFar = 0u; gsQuickLamps = 0u; }
     uint4 one = world.Load4(OFF_LIST_OF), two = world.Load4(OFF_LIST_OF + 16u);
     uint list_ = world.Load(OFF_GRID_OF), tick = facts.Load(0), now_ = min(facts.Load(76), 256u);
     // (Glass and water may ask before the title has its list of this frame: then it is still that of the last.)
@@ -1099,6 +1101,13 @@ void ready(uint lane : SV_GroupIndex)
     }
     if (lane == 0u && !same_) world.Store3(OFF_LIST_OF + to_ * 16u, uint3(list_, tick, now_));
     AllMemoryBarrierWithGroupSync();
+    // Point 8 step 2 (PHOTOREALISM_PLAN.md §8): lamps tell their cells.
+    // Run once per new tick so repeated glass/water/light ready() calls in the same frame keep this frame's events intact.
+    uint prevLampTick = world.Load(OFF_QUICK_META + 8u);
+    bool doQuickLamps = QUICK && prevLampTick != tick;
+    bool hadPrevLamps = prevLampTick != 0u && tick - prevLampTick <= 2u;
+    uint prevHalf = same_ ? to_ : (to_ ^ 1u);
+    uint oldCount = same_ ? min(world.Load(OFF_QUICK_META + 12u), 256u) : had_;
     [unroll] for (m = 0u; m < 4u; m++)
     {
         // (Each of the other: no two of them are one, or its light would be there twice.)
@@ -1106,6 +1115,76 @@ void ready(uint lane : SV_GroupIndex)
         uint is_ = same_ && i < now_ ? i : 0xffffffffu;
         if (i < had_ && !same_) { LIKEST(is_, gsWas[i], gsIs, now_) if (is_ < 256u && gsMine[is_] != i) is_ = 0xffffffffu; }
         world.Store(OFF_SLOT + i * 4u, is_);
+        if (doQuickLamps && hadPrevLamps && i < oldCount && is_ == 0xffffffffu)
+        {
+            // A lamp from the previous frame vanished (e.g. switched off and dropped from the active list).
+            uint4 oldPrev = world.Load4(lampPrevAt(prevHalf, i));
+            float3 oldRgb = asfloat(oldPrev.xyz);
+            if (lum(oldRgb) > 1e-6)
+            {
+                float reachOld = clamp(rsqrt(max(asfloat(oldPrev.w), 1e-6)), 0.5, 64.0);
+                float3 oldPos = same_ ? asfloat(world.Load3(listAt(to_, i))) : asfloat(gsWas[i].xyz);
+                uint slot_;
+                InterlockedAdd(gsQuickLamps, 1u, slot_);
+                if (slot_ < QUICK_LAMPS_MAX) world.Store4(OFF_QUICK_LAMPS + slot_ * 16u, asuint(float4(oldPos, reachOld)));
+            }
+        }
+    }
+    if (doQuickLamps)
+    {
+        [unroll] for (m = 0u; m < 4u; m++)
+        {
+            i = lane + 64u * m;
+            if (i >= now_) continue;
+            uint a = OFF_LAMP + i * LAMP_SIZE;
+            float3 rgbNow = max(asfloat(world.Load3(a + 16u)), 0.0);
+            float invR2 = asfloat(world.Load(a + 12u));
+            float reachNow = clamp(rsqrt(max(invR2, 1e-6)), 0.5, 64.0);
+            uint was_ = same_ ? (i < oldCount ? i : 0xffffffffu) : gsMine[i];
+            bool changed = false;
+            if (hadPrevLamps)
+            {
+                if (was_ == 0xffffffffu)
+                {
+                    changed = lum(rgbNow) > 1e-6;
+                }
+                else
+                {
+                    uint4 oldPrev = world.Load4(lampPrevAt(prevHalf, was_));
+                    float3 rgbOld = asfloat(oldPrev.xyz);
+                    float lumNow = lum(rgbNow), lumOld = lum(rgbOld), lumMax = max(lumNow, lumOld);
+                    float diff = lum(abs(rgbNow - rgbOld));
+                    float reachOld = clamp(rsqrt(max(asfloat(oldPrev.w), 1e-6)), 0.5, 64.0);
+                    float moved = same_ ? 0.0 : distance(asfloat(gsIs[i].xyz), asfloat(gsWas[was_].xyz));
+                    changed = (lumMax > 1e-6 && diff > 0.10 * lumMax) || moved > 0.25 || abs(reachNow - reachOld) > 0.15 * max(reachNow, reachOld);
+                }
+            }
+            if (same_) world.Store4(listAt(to_, i), gsIs[i]);
+            if (changed)
+            {
+                uint slot_;
+                InterlockedAdd(gsQuickLamps, 1u, slot_);
+                if (slot_ < QUICK_LAMPS_MAX) world.Store4(OFF_QUICK_LAMPS + slot_ * 16u, asuint(float4(asfloat(gsIs[i].xyz), reachNow)));
+                world.InterlockedOr(OFF_QUICK_MASK + (i >> 5) * 4u, 1u << (i & 31u));
+            }
+        }
+        AllMemoryBarrierWithGroupSync();
+        // Write this frame's RGB + invR2 after all lanes have read prevHalf (safe when same_ == true).
+        [unroll] for (m = 0u; m < 4u; m++)
+        {
+            i = lane + 64u * m;
+            if (i < now_)
+            {
+                uint a = OFF_LAMP + i * LAMP_SIZE;
+                world.Store4(lampPrevAt(to_, i), uint4(asuint(max(asfloat(world.Load3(a + 16u)), 0.0)), world.Load(a + 12u)));
+            }
+        }
+        if (lane == 0u)
+        {
+            world.Store(OFF_QUICK_META + 0u, min(gsQuickLamps, QUICK_LAMPS_MAX));
+            world.Store(OFF_QUICK_META + 8u, tick);
+            world.Store(OFF_QUICK_META + 12u, now_);
+        }
     }
     // (What is made ready for glass and water, and then for the light of the same frame, is one copy of the title's lamps: "lent" does for both.)
     uint known = min(facts.Load(76), 256u), copy = world.Load(OFF_GRID_OF);
@@ -1537,6 +1616,63 @@ void hold(inout uint held[8], uint at, uint i)
     uint k = at + 1u, bit = (k & 3u) * 8u;
     held[k >> 2] = (held[k >> 2] & ~(255u << bit)) | (i << bit);
 }
+// Point 8 (PHOTOREALISM_PLAN.md §8; Schied et al. 2018): per-tile change factor and O(1) lamp/door dirty grid queries.
+float tileChangeOf(uint2 tile)
+{
+    if (!QUICK || gFull.x == 0u || gFull.y == 0u) return 0.0;
+    uint2 lim = (gFull + 7u) >> 3;
+    if (any(tile >= lim)) return 0.0;
+    float c = f16tof32(world.Load(tileChangeAt(tile, gFull.x, gTick & 1u)) & 65535u);
+    return isfinite(c) ? saturate(c) : 0.0;
+}
+bool gridLampDirty(float3 pRel)
+{
+    if (!QUICK) return false;
+    uint idx = gridIndexOf(pRel);
+    if (idx == 0xffffffffu) return false;
+    uint stamped = world.Load(OFF_GRID_LAMP + idx * 4u);
+    return stamped != 0u && gTick - stamped <= 2u;
+}
+bool gridDoorDirty(float3 pRel)
+{
+    if (!QUICK) return false;
+    uint idx = gridIndexOf(pRel);
+    if (idx == 0xffffffffu) return false;
+    uint word = world.Load(OFF_GRID_DOOR + (gTick & 1u) * GRID_BITS_BYTES + (idx >> 5) * 4u);
+    return (word & (1u << (idx & 31u))) != 0u;
+}
+// Step 2: checks O(1) lamp-dirty grid voxel; when this frame has changed-lamp spheres, verifies exact lamp reach.
+bool cellLampChanged(float3 pWorld)
+{
+    if (!QUICK) return false;
+    if (!gridLampDirty(pWorld - gCam.position)) return false;
+    uint n = min(world.Load(OFF_QUICK_META + 0u), QUICK_LAMPS_MAX);
+    uint t = world.Load(OFF_QUICK_META + 8u);
+    if (n == 0u || t != gTick) return true;
+    [loop] for (uint e = 0u; e < n; e++)
+    {
+        float4 ev = asfloat(world.Load4(OFF_QUICK_LAMPS + e * 16u));
+        float3 d = pWorld - ev.xyz;
+        if (dot(d, d) <= ev.w * ev.w) return true;
+    }
+    return false;
+}
+// Step 5: checks O(1) door-dirty grid bitmask, then exact 2 m radius around where a moving occluder was and is.
+bool cellNearMoved(float3 pWorld)
+{
+    if (!QUICK) return false;
+    if (!gridDoorDirty(pWorld - gCam.position)) return false;
+    uint n = min(world.Load(OFF_QUICK_META + 4u), QUICK_MOVED_MAX);
+    [loop] for (uint e = 0u; e < n; e++)
+    {
+        float4 a = asfloat(world.Load4(OFF_QUICK_MOVED + e * 32u));
+        float4 b = asfloat(world.Load4(OFF_QUICK_MOVED + e * 32u + 16u));
+        float r2 = a.w * a.w;
+        float3 d0 = pWorld - a.xyz, d1 = pWorld - b.xyz;
+        if (dot(d0, d0) <= r2 || dot(d1, d1) <= r2) return true;
+    }
+    return false;
+}
 // For which copy of the title's lamps, seen from where, "grid" is to be made: once for what
 // glass and water mirror, it does for the light of the same frame.
 uint4 gridFor() { return uint4(world.Load(OFF_GRID_OF), asuint(gCam.position)); }
@@ -1547,11 +1683,31 @@ void gridMade() { world.Store4(OFF_GRID_OF + 16u, gridFor()); }
 void grid(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
 {
     header();
-    if (id.x >= uint(GRID_N.x) || id.y >= uint(GRID_N.y * GRID_N.z) || all(world.Load4(OFF_GRID_OF + 16u) == gridFor())) return;
-    loadLamps();
+    if (id.x >= uint(GRID_N.x) || id.y >= uint(GRID_N.y * GRID_N.z)) return;
     uint3 c = uint3(id.x, id.y % uint(GRID_N.y), id.y / uint(GRID_N.y));
     float3 middle = (float3(int3(c) - GRID_N / 2) + 0.5) * GRID_M;
-    uint index = id.y * uint(GRID_N.x) + id.x, seed = hash32(index ^ hash32(gTick)), n = 0u;
+    uint index = id.y * uint(GRID_N.x) + id.x;
+    if (QUICK && !EARLY)
+    {
+        // Clear next frame's moving-occluder bitmask while tileChange marks this frame's half.
+        if (index < (GRID_BITS_BYTES >> 2))
+            world.Store(OFF_GRID_DOOR + ((gTick & 1u) ^ 1u) * GRID_BITS_BYTES + index * 4u, 0u);
+        uint lampN = min(world.Load(OFF_QUICK_META + 0u), QUICK_LAMPS_MAX);
+        if (lampN > 0u && world.Load(OFF_QUICK_META + 8u) == gTick)
+        {
+            float3 voxelWorld = middle + gCam.position;
+            [loop] for (uint e = 0u; e < lampN; e++)
+            {
+                float4 ev = asfloat(world.Load4(OFF_QUICK_LAMPS + e * 16u));
+                float r = ev.w + 0.8661 * GRID_M;
+                float3 d = voxelWorld - ev.xyz;
+                if (dot(d, d) <= r * r) { world.Store(OFF_GRID_LAMP + index * 4u, gTick); break; }
+            }
+        }
+    }
+    if (all(world.Load4(OFF_GRID_OF + 16u) == gridFor())) return;
+    loadLamps();
+    uint seed = hash32(index ^ hash32(gTick)), n = 0u;
     uint held[8] = { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
     [loop] for (uint i = 0; i < gCount; i++)
     {
@@ -1822,7 +1978,14 @@ void settings()
     header();
     if (FINE) mistKept();
     world.Store(380, asuint(cloudAt(0.0)));
-    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u) | (COMPARE ? 64u : 0u));
+    world.Store(OFF_PATH + 392u, 15u | (ALIKE ? 16u : 0u) | (WET ? 32u : 0u) | (COMPARE ? 64u : 0u) | (QUICK ? 0x10000u : 0u));
+    if (QUICK)
+    {
+        world.Store2(OFF_CACHE + 20u, 0u);
+        world.Store2(OFF_QUICK_META + 0u, 0u);
+        world.Store4(OFF_QUICK_MASK, 0u);
+        world.Store4(OFF_QUICK_MASK + 16u, 0u);
+    }
     world.Store4(OFF_PATH + 464u, world.Load4(OFF_PATH + 440u));
     world.Store(OFF_PATH + 480u, world.Load(OFF_PATH + 456u));
     world.Store4(OFF_PATH + 440u, 0);

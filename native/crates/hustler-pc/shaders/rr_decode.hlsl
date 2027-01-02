@@ -1869,7 +1869,21 @@ void larp_rr_decode(uint3 id : SV_DispatchThreadID)
     color_out[id.xy] = float4(clean, 1.0);
 #ifdef PATHS
     bool ours = traced();
-    quick_out[id.xy] = float((paths_say >> 16) & 255u) / 255.0;
+    float rr_quick = float((paths_say >> 16) & 255u) / 255.0;
+    [branch] if (ours && (paths.Load(PATH_LOOKS) & 0x10000u) != 0u)
+    {
+        uint pt_tick = paths.Load(0);
+        uint2 pt_tile = id.xy >> 3;
+        uint pt_tw = (width + 7u) >> 3;
+        uint pt_idx = pt_tile.y * pt_tw + pt_tile.x;
+        if (pt_idx < TILE_STRIDE_FLUX)
+        {
+            float tc = f16tof32(paths.Load(TILE_CHANGE_AT + ((pt_tick & 1u) * TILE_STRIDE_FLUX + pt_idx) * 4u) & 65535u);
+            if (isfinite(tc) && tc > 0.05)
+                rr_quick = max(rr_quick, saturate(rr_quick + tc * 0.85));
+        }
+    }
+    quick_out[id.xy] = rr_quick;
     sparks_out[id.xy] = 0u;
     [branch] if (ours)
     {

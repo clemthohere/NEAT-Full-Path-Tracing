@@ -48,6 +48,7 @@ people flesh flesh
 stages evenFind evenFind
 stages even even
 compare compare compare
+quick tileChange tileChange
 truth truth truth
 trace settings settings
 trace farAge farAge

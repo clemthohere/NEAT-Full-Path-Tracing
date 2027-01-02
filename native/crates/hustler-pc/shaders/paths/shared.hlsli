@@ -109,11 +109,16 @@ float oursInHaze(float z, float2 rule)
 #define OFF_GRID (OFF_FOG + 64u + FOG_CELLS * 16u)
 #define GRID_M 4.0
 static const int3 GRID_N = int3(48, 48, 12);
-uint gridAt(float3 p)
+uint gridIndexOf(float3 p)
 {
     int3 c = int3(floor(p / GRID_M)) + GRID_N / 2;
-    if (any(c < 0) || any(c >= GRID_N)) return 0u;
-    return OFF_GRID + uint((c.z * GRID_N.y + c.y) * GRID_N.x + c.x) * 32u;
+    if (any(c < 0) || any(c >= GRID_N)) return 0xffffffffu;
+    return uint((c.z * GRID_N.y + c.y) * GRID_N.x + c.x);
+}
+uint gridAt(float3 p)
+{
+    uint idx = gridIndexOf(p);
+    return idx == 0xffffffffu ? 0u : OFF_GRID + idx * 32u;
 }
 // By which of ours a lamp was in the last frame, which it is in this one (0xffffffff: gone, "ready");
 // from 1024 the two ticks OFF_HELD was written at, from 1032 those of OFF_PATHS.
@@ -438,7 +443,33 @@ uint mistSum(uint3 c) { return OFF_MIST_SUM + ((c.y * MIST_X + c.x) * MIST_Z + c
 #define OFF_FAR_HEAD (OFF_FAR + 144u)
 #define OFF_FAR_BODY (OFF_FAR_HEAD + FAR_N * 32u)
 #define FAR_SIZE 384u
-#define OFF_END (OFF_FAR_BODY + FAR_N * FAR_SIZE)
+// Point 8 (Light changes, PHOTOREALISM_PLAN.md §8; Schied et al. 2018):
+//  - OFF_TILE_CHANGE: ping-pong per-8x8-tile change factor (2 * FLUX_TILES * 4 B: f16 smoothed, f16 raw).
+//  - OFF_TILE_PROBE:  per-8x8-tile representative ray record for same-dice re-trace (FLUX_TILES * 16 B).
+//  - OFF_GRID_LAMP:   per-lamp-grid-voxel (48 x 48 x 12) tick of last >10% lamp change reaching it (27648 * 4 B).
+//  - OFF_GRID_DOOR:   ping-pong bitmask of lamp-grid voxels touched by a moving occluder (2 * 3456 B).
+//  - OFF_LAMP_PREV:   lamp RGB + invRange2 matching both halves of OFF_LISTS (2 * 256 * 16 B).
+//  - OFF_QUICK_META:  16 B header (lampCount, movedCount, lampTick, movedTick), 64 changed-lamp spheres (16 B each),
+//                     64 moved-occluder pairs (32 B each: old_pos+rad, new_pos+tick), 32 B changed-lamp mask, 80 B stats.
+// Total delta: 939,904 B (0.90 MiB) at Usual / 2,021,248 B (1.93 MiB) at Large (strictly <= 2 MiB, isolated from rays.ib_cache).
+#define GRID_CELLS 27648u
+#define GRID_BITS_BYTES 3456u
+#define QUICK_LAMPS_MAX 64u
+#define QUICK_MOVED_MAX 64u
+#define OFF_TILE_CHANGE (OFF_FAR_BODY + FAR_N * FAR_SIZE)
+#define OFF_TILE_PROBE (OFF_TILE_CHANGE + FLUX_TILES * 8u)
+#define OFF_GRID_LAMP (OFF_TILE_PROBE + FLUX_TILES * 16u)
+#define OFF_GRID_DOOR (OFF_GRID_LAMP + GRID_CELLS * 4u)
+#define OFF_LAMP_PREV (OFF_GRID_DOOR + GRID_BITS_BYTES * 2u)
+#define OFF_QUICK_META (OFF_LAMP_PREV + 8192u)
+#define OFF_QUICK_LAMPS (OFF_QUICK_META + 16u)
+#define OFF_QUICK_MOVED (OFF_QUICK_LAMPS + QUICK_LAMPS_MAX * 16u)
+#define OFF_QUICK_MASK (OFF_QUICK_MOVED + QUICK_MOVED_MAX * 32u)
+#define QUICK_META_SIZE 3200u
+#define OFF_END (OFF_QUICK_META + QUICK_META_SIZE)
+uint tileChangeAt(uint2 tile, uint width, uint side) { return OFF_TILE_CHANGE + (side * FLUX_TILES + min(tile.y * ((width + 7u) >> 3) + tile.x, FLUX_TILES - 1u)) * 4u; }
+uint tileProbeAt(uint2 tile, uint width, uint side) { return OFF_TILE_PROBE + (side * FLUX_TILES + min(tile.y * ((width + 7u) >> 3) + tile.x, FLUX_TILES - 1u)) * 8u; }
+uint lampPrevAt(uint half_, uint i) { return OFF_LAMP_PREV + (half_ * 256u + i) * 16u; }
 float fogDepth(float k) { return FOG_NEAR * pow(FOG_FAR / FOG_NEAR, k / float(FOG_Z)); }
 float mistDepth(float k) { return MIST_NEAR * pow(FOG_FAR / MIST_NEAR, k / float(MIST_Z)); }
 float mistSlice(float z) { return float(MIST_Z) * log2(max(z, MIST_NEAR) / MIST_NEAR) / log2(FOG_FAR / MIST_NEAR); }

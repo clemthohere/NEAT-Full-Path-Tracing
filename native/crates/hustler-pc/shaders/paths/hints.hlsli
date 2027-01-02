@@ -276,13 +276,14 @@ groupshared float4 gsWaveTold[64]; // what came by how well it is known; that, 1
 groupshared uint2 gsWaveCame[64];  // rays, those of them that went up
 groupshared float gsWaveWorth[64];
 groupshared uint gsWaves[2];
+groupshared float gsHintChanged;
 // What is kept and what the last frame found are in its steps of how bright a picture is. By how much such a step is another in this frame ("settings"): else what
 // the hints give back on a wall went up and down with whatever else came into the picture.
 static float gStep = 1.0;
-float2 hintTold(uint at, uint2 found, bool new_)
+float2 hintTold(uint at, uint2 found, bool new_, float keep)
 {
     uint kept = new_ ? 0u : world.Load(at + 4u);
-    float had = min(f16tof32(kept >> 16), 512.0) * HINT_KEEP, many = had + float(found.y), mean = many > 0.0 ? sq(gStep) * (sq(f16tof32(kept)) * had + float(found.x) * 8.0) / many : 0.0;
+    float had = min(f16tof32(kept >> 16), 512.0) * keep, many = had + float(found.y), mean = many > 0.0 ? sq(gStep) * (sq(f16tof32(kept)) * had + float(found.x) * 8.0) / many : 0.0;
     return isfinite(mean) ? float2(mean, many) : 0.0;
 }
 uint packTold(float2 told) { return f32tof16(min(sqrt(max(told.x, 0.0)), 60000.0)) | f32tof16(min(told.y, 60000.0)) << 16; }
@@ -306,14 +307,41 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     uint4 head = world.Load4(OFF_HINT + hint * 16u);
     bool now = head.x != 0u && gTick - head.y <= 1u, first = head.z >= HINT_NEW;
     if (!now) return; // (all of a group alike: none waits for the others then)
+    if (lane == 0u)
+    {
+        gsWaves[0] = gsWaves[1] = 0u;
+        float ch = asfloat(facts.Load(992));
+        if (!(ch >= 0.0) || !isfinite(ch)) ch = 0.0;
+        if (QUICK)
+        {
+            gFull = facts.Load2(16);
+            gCam = factCamera(FACT_CAM);
+            float3 hw = asfloat(world.Load3(nearAt(hint)));
+            if (all(isfinite(hw)) && any(hw != 0.0))
+            {
+                float3 p = hw - gCam.position;
+                if (gridLampDirty(p) || gridDoorDirty(p)) ch = max(ch, 0.8);
+                axes(FACT_CAM);
+                float deep = dot(p, gZ);
+                if (deep > 0.05)
+                {
+                    float2 uv = float2(dot(p, gX), -dot(p, gY)) / deep * 0.5 + 0.5;
+                    if (all(uv >= 0.0) && all(uv < 1.0))
+                        ch = max(ch, tileChangeOf(uint2(uv * float2(gFull)) >> 3));
+                }
+            }
+        }
+        gsHintChanged = ch;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    float keep_ = QUICK ? lerp(HINT_KEEP, 0.35, saturate(2.0 * gsHintChanged)) : HINT_KEEP;
     uint fines = first ? 0u : finesOf(hint), slot = lane >> 4, mine = (fines >> (slot * 8u)) & 255u;
     uint2 found = world.Load2(new_), finer = world.Load2(new_ + 512u);
-    float2 ownTold = hintTold(at, found, first);
+    float2 ownTold = hintTold(at, found, first, keep_);
     uint ownCame = found.y;
     gsTold[lane] = ownTold; gsCame[lane] = ownCame;
-    gsFine[lane] = mine ? hintTold(at + 512u, finer, first) : 0.0;
+    gsFine[lane] = mine ? hintTold(at + 512u, finer, first, keep_) : 0.0;
     gsFineCame[lane] = mine ? finer.y : 0u;
-    if (lane == 0u) gsWaves[0] = gsWaves[1] = 0u;
     world.Store2(new_, 0u); world.Store2(new_ + 512u, 0u);
     GroupMemoryBarrierWithGroupSync();
     // Of one known in its parts, all of them together.
@@ -397,9 +425,9 @@ void hints(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         which.xyz *= was_; least *= was_;
         float ways = float(cut.w), of_ = cutWays(kept.w);
         float2 soon = cutSoon(kept.w) * float2(gStep, 1.0);
-        // Lamps that go on or off (992: how much changed just now): it is found
+        // Lamps that go on or off (992 or per-tile change): it is found
         // anew then, what is known at once much less.
-        float changed = asfloat(facts.Load(992));
+        float changed = QUICK ? gsHintChanged : asfloat(facts.Load(992));
         float anew = changed >= 0.0 ? saturate(2.0 * changed) : 0.0;
         of_ = min(of_, 1e6) * lerp(CUT_KEEP, 0.02, anew); soon.y = min(soon.y, 1e6) * lerp(CUT_SOON, 0.02, anew);
         back = of_ + ways > 0.0 ? (back * of_ + told) / (of_ + ways) : 0.0;

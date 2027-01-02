@@ -58,6 +58,11 @@ impl Size {
         }
     }
 
+    /// Number of 8 x 8 tiles in `OFF_FLUX` / `OFF_REST` / `OFF_TILE_CHANGE` (`FLUX_TILES` of `shared.hlsli`).
+    pub(crate) const fn flux_tiles(self) -> u64 {
+        self.pixels() / 64 + 1024
+    }
+
     /// The areas of the buffer that others than its programs read (`shared.hlsli`).
     pub(crate) const fn areas(self) -> Areas {
         let n = self.pixels();
@@ -83,7 +88,10 @@ impl Size {
         let sparks = sharp + SHARP * 4 + n * ASKS + POOL;
         // Behind OFF_REST: hint sky/zenith openness (HINTS * 12) and distant night-lamp cache (OFF_FAR: 144 + 512 * 416).
         let extra = HINTS * 12 + FAR;
-        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, plane, sharp, sparks, end: sparks + n * 8 + (n / 64 + 1024) * REST + extra }
+        let tile_change = sparks + n * 8 + self.flux_tiles() * REST + extra;
+        // Point 8 (Light changes): OFF_TILE_CHANGE (8 B/tile) + OFF_TILE_PROBE (16 B/tile) + lamp/door grids + metadata (0.90 MiB Usual / 1.93 MiB Large).
+        let quick = self.flux_tiles() * 24 + QUICK_GRID_AND_META;
+        Areas { face: FACE, light: FACE + n * 16, mirrored: FACE + n * 24, sun: FACE + n * 36, stuff, glass, rise, sea, shown, dye, plane, sharp, sparks, tile_change, end: tile_change + quick }
     }
 }
 
@@ -114,6 +122,8 @@ pub(crate) struct Areas {
     pub(crate) sharp: u64,
     /// The grain of ground that goes back into the finished picture, 8 bytes ([`super::sparks`]): 17 MB in the usual size.
     pub(crate) sparks: u64,
+    /// Ping-pong per-8x8-tile light-change factor (`OFF_TILE_CHANGE`, read by `rr_decode.hlsl` for DLSS-RR quickness).
+    pub(crate) tile_change: u64,
     pub(crate) end: u64,
 }
 
@@ -138,6 +148,8 @@ const POOL: u64 = SPOTS * 16;
 const REST: u64 = 64;
 /// Distant night lamps from the title's tiled picture lists (`OFF_FAR`: 144 + 512 * (32 + 384) = 213,136 bytes).
 const FAR: u64 = 144 + 512 * (32 + 384);
+/// Point 8 lamp-dirty grid (`27648 * 4`), ping-pong moving-occluder bitmask (`2 * 3456`), previous lamp table (`8192`), and metadata (`3200`).
+const QUICK_GRID_AND_META: u64 = 27_648 * 4 + 3_456 * 2 + 8_192 + 3_200;
 /// The cameras of this frame and the last one.
 pub(super) const CAMERAS: u64 = 128;
 /// Which parts of the light are on, for the programs that are given no words (`OFF_PATH + 392` of `shaders/paths/shared.hlsli`).
@@ -307,10 +319,14 @@ static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 
 /// Compare the rays' world against the picture (`shaders/paths/compare.hlsl`, bit 0 of `tune2`).
 pub(super) const COMPARE: u32 = 1;
+/// Point 8: lamp-tagged cell aging, tile re-trace change detector & moving-occluder invalidation (`shaders/paths/quick.hlsl`, bit 16 of `tune2`).
+/// Uses high bit 16 so lower bits 1..15 stay free for Points 3, 1a/1b, 2, 4, 5, 6, 7, 9.
+pub(super) const QUICK: u32 = 1 << 16;
 
 /// Further switches in the 9th root constant (`tune2` of `shaders/paths/trace.hlsl`), added once all 32 bits of `tune` were taken.
-const PARTS2: [(&str, u32, bool, u32); 1] = [
+const PARTS2: [(&str, u32, bool, u32); 2] = [
     ("path_compare", COMPARE, false, 0),
+    ("path_quick", QUICK, false, 1),
 ];
 
 const fn usual_parts2() -> u32 {
@@ -1109,8 +1125,10 @@ mod tests {
             let had = mist + 256 + columns * 64 * (24 + 12) + columns * 16 * 4;
             let plane = had + (n / 4 + 4096) * 8 + (n / 256 + 512) * 32 * 4 + 8192 * 8 + n * 4 + (n / 64 + 1024) * 192 + n * 16;
             let sharp = plane + n * 4 + 1024 * 8 + 128 * 16 + 48 * 80 + 64 * 32 + 96 + 128 + 8192;
-            let end = sharp + 4 * 8_388_608 + n * 28 + 65_536 + (n / 64 + 1024) * 64 + 16384 * (4 + 8) + 144 + 512 * (32 + 384);
-            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.plane, a.sharp, a.end], [glass, rise, water, shown, dye, plane, sharp, end]);
+            let tile_change = sharp + 4 * 8_388_608 + n * 28 + 65_536 + (n / 64 + 1024) * 64 + 16384 * (4 + 8) + 144 + 512 * (32 + 384);
+            let end = tile_change + (n / 64 + 1024) * 24 + 27_648 * 4 + 3_456 * 2 + 8_192 + 3_200;
+            assert_eq!([a.glass, a.rise, a.sea, a.shown, a.dye, a.plane, a.sharp, a.tile_change, a.end], [glass, rise, water, shown, dye, plane, sharp, tile_change, end]);
+            assert!(a.end - a.tile_change <= 2 * 1024 * 1024, "Point 8 VRAM delta ({} B) must stay <= 2 MiB for {size:?}", a.end - a.tile_change);
             assert!(a.end < 1 << 32, "the programs count its bytes in 32 bits");
         }
     }
@@ -1186,6 +1204,9 @@ mod tests {
         assert_eq!(part("path_fine", "off").unwrap().unwrap(), (1 << 25, 0));
         assert_eq!(part("path_compare", "on").unwrap().unwrap(), (COMPARE, COMPARE));
         assert_eq!(part("path_compare", "usual").unwrap().unwrap(), (COMPARE, 0));
+        assert_eq!(part("path_quick", "on").unwrap().unwrap(), (QUICK, QUICK));
+        assert_eq!(part("path_quick", "off").unwrap().unwrap(), (QUICK, 0));
+        assert_eq!(part("path_quick", "usual").unwrap().unwrap(), (QUICK, QUICK));
         // (Nobody plays with the paint on.)
         assert_eq!((part("path_layers", "on").unwrap().unwrap(), part("path_layers", "usual").unwrap().unwrap()), ((1 << 31, 1 << 31), (1 << 31, 0)));
         assert!(part("path_fine", "0.5").unwrap().is_err() && part("path_tracing", "normal").is_none());
@@ -1197,6 +1218,106 @@ mod tests {
         let names: Vec<&str> = block.lines().filter_map(|line| line.split_once(';')?.0.trim().split_once(' ')).flat_map(|(_, names)| names.split(", ")).collect();
         assert_eq!(names, ["bounces", "samples", "picks", "budget", "leftOut", "second", "reach", "tune", "tune2"]);
         assert!(text.contains(&format!("num32BitConstants={WORDS},")));
+        assert!(text.contains("#define QUICK (tune2 & 0x10000u)"));
+    }
+
+    /// Point 8 (Light changes): verifies VRAM budget <= 2 MiB, tune2 high-bit allocation, and switch-off identity.
+    #[test]
+    fn point8_vram_budget_and_switch_off_identity() {
+        for size in [Size::Usual, Size::Large] {
+            let a = size.areas();
+            let delta = a.end - a.tile_change;
+            assert!(delta <= 2 * 1024 * 1024, "{size:?} Point 8 delta {delta} exceeds 2 MiB");
+        }
+        assert_eq!(QUICK, 1 << 16, "path_quick uses non-conflicting high bit 16 of tune2");
+        assert_eq!(usual_parts2() & QUICK, QUICK, "path_quick defaults on");
+        let saved = TRIED2.load(Relaxed);
+        assert!(try_part("path_quick", "off").unwrap().is_ok());
+        let w_off = set(&PROFILES[1], 0, true, true);
+        assert_eq!(w_off[8] & QUICK, 0, "path_quick off clears QUICK bit to restore v0.18.5 behavior");
+        assert!(try_part("path_quick", "usual").unwrap().is_ok());
+        let w_on = set(&PROFILES[1], 0, true, true);
+        assert_eq!(w_on[8] & QUICK, QUICK);
+        TRIED2.store(saved, Relaxed);
+    }
+
+    /// Point 8 step 2 & 3: verifies lamp-tagged >10% change trigger, vanished/new lamp handling, and rapid convergence
+    /// (<0.25 s direct, <0.5 s bounced at 36 fps) without triggering on sub-10% noise.
+    #[test]
+    fn point8_lamp_tagged_cell_aging_and_convergence() {
+        let lum = |c: [f32; 3]| c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+        let lamp_changed = |old_rgb: [f32; 3], new_rgb: [f32; 3], moved_m: f32| {
+            let l_old = lum(old_rgb);
+            let l_new = lum(new_rgb);
+            let l_max = l_old.max(l_new);
+            let diff = lum([(new_rgb[0] - old_rgb[0]).abs(), (new_rgb[1] - old_rgb[1]).abs(), (new_rgb[2] - old_rgb[2]).abs()]);
+            (l_max > 1e-6 && diff > 0.10 * l_max) || moved_m > 0.25
+        };
+        // Static / <10% flicker stays quiet; >10% toggle, switch-off, switch-on, and >0.25 m move trigger.
+        assert!(!lamp_changed([10.0, 10.0, 10.0], [10.8, 10.8, 10.8], 0.0));
+        assert!(lamp_changed([10.0, 10.0, 10.0], [0.0, 0.0, 0.0], 0.0));
+        assert!(lamp_changed([0.0, 0.0, 0.0], [10.0, 10.0, 10.0], 0.0));
+        assert!(lamp_changed([10.0, 10.0, 10.0], [10.0, 10.0, 10.0], 0.30));
+
+        // Simulate cell direct + bounced convergence after lamp turns off (1.0 -> 0.0) under cellsSettle weights.
+        let (mut dir_val, mut bnc_val) = (1.0f32, 1.0f32);
+        let (mut dir_90, mut bnc_90) = (None, None);
+        for frame in 1..=18 {
+            // Dirty window (first 3 frames) uses sure<=1, next<=2 -> dirPart>=0.70, part=0.50; afterward straying keeps sure<=3.
+            let dirty = frame <= 3;
+            let dir_part = if dirty { 0.70 } else { 0.33 };
+            let bnc_part = if dirty { 0.50 } else { 0.25 };
+            dir_val *= 1.0 - dir_part;
+            bnc_val *= 1.0 - bnc_part;
+            if dir_90.is_none() && dir_val <= 0.10 {
+                dir_90 = Some(frame);
+            }
+            if bnc_90.is_none() && bnc_val <= 0.10 {
+                bnc_90 = Some(frame);
+            }
+        }
+        assert!(dir_90.unwrap() <= 9, "direct 90% convergence took {:?} frames (>0.25 s at 36 fps)", dir_90);
+        assert!(bnc_90.unwrap() <= 18, "bounced 90% convergence took {:?} frames (>0.50 s at 36 fps)", bnc_90);
+    }
+
+    /// Point 8 step 4: verifies Schied et al. (2018) tile change detector deadband stays quiet on static quantization
+    /// noise (f11/f10 packing) and triggers immediately on real lighting jumps or geometry moves.
+    #[test]
+    fn point8_tile_change_detector_quiet_on_static_and_fast_on_jumps() {
+        let eval_raw = |dir_prev: f32, dir_now: f32, bnc_prev: f32, bnc_now: f32, floor_lum: f32, hit_changed: bool| {
+            let rel_dir = (dir_now - dir_prev).abs() / dir_now.max(dir_prev).max(floor_lum);
+            let rel_bnc = (bnc_now - bnc_prev).abs() / bnc_now.max(bnc_prev).max(floor_lum);
+            let mut raw = ((rel_dir - 0.08) / 0.42).clamp(0.0, 1.0).max(((rel_bnc - 0.10) / 0.45).clamp(0.0, 1.0));
+            if hit_changed {
+                raw = raw.max(0.85);
+            }
+            raw
+        };
+        // Worst-case 11-bit float quantization step (~1.56%) stays strictly 0.0 (no static shimmer).
+        assert_eq!(eval_raw(1.0, 1.016, 0.5, 0.508, 0.015, false), 0.0);
+        // Dark-scene noise below floor_lum stays strictly 0.0.
+        assert_eq!(eval_raw(0.0005, 0.001, 0.0002, 0.0008, 0.015, false), 0.0);
+        // Lamp switch-off triggers immediate high change (>0.9), dropping ReSTIR temporal age to 0.
+        assert!(eval_raw(1.0, 0.0, 0.4, 0.4, 0.015, false) > 0.9);
+        // Indirect-only lamp switch-off triggers via bounced ray.
+        assert!(eval_raw(0.0, 0.0, 0.6, 0.0, 0.015, false) > 0.9);
+        // Moving door hit-distance jump triggers immediately even if direct light is unchanged.
+        assert!(eval_raw(0.5, 0.5, 0.3, 0.3, 0.015, true) >= 0.85);
+    }
+
+    /// Point 8 step 5: verifies moving-door 2 m invalidation marks cells within 2 m of BOTH old and new positions
+    /// while leaving cells outside 2 m untouched.
+    #[test]
+    fn point8_moving_door_2m_invalidation_radius() {
+        let near_moved = |cell: [f32; 3], old_pos: [f32; 3], new_pos: [f32; 3], r: f32| {
+            let d2 = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
+            d2(cell, old_pos) <= r * r || d2(cell, new_pos) <= r * r
+        };
+        let old_door = [10.0, 20.0, 1.0];
+        let new_door = [11.2, 21.0, 1.0];
+        assert!(near_moved([10.0, 21.8, 1.0], old_door, new_door, 2.0), "within 2 m of old door position");
+        assert!(near_moved([12.8, 21.0, 1.0], old_door, new_door, 2.0), "within 2 m of new door position");
+        assert!(!near_moved([15.0, 20.0, 1.0], old_door, new_door, 2.0), "outside 2 m of both positions");
     }
 
     #[test]

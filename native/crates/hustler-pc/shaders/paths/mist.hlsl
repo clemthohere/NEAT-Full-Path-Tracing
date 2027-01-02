@@ -360,6 +360,11 @@ void mist(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         if (gsDeep[look] <= deep) { look = farthest; deep = min(deep, 0.97 * far); }
         float3 p = mistWay(its, lookAt(column, look)) * deep + beside, view = normalize(p), all_, blocked, mie;
         float g = forward(), turns = max(now.age - 1.0, 0.0), changed = asfloat(facts.Load(992)), carShare;
+        if (QUICK && gFull.x > 0u && gFull.y > 0u)
+        {
+            uint2 mistTile = min(uint2((float2(column) + 0.5) / float2(MIST_X, MIST_Y) * float2(gFull)) >> 3, ((gFull + 7u) >> 3) - 1u);
+            changed = max(changed, tileChangeOf(mistTile));
+        }
         changed = changed >= 0.0 ? saturate(4.0 * changed) : 0.0;
         float localOpen = gsOpen[look] >= 0.0 ? gsOpen[look] : colOpen;
         float outdoor = smoothstep(0.08, 0.25, max(localOpen, 0.7 * colOpen));
