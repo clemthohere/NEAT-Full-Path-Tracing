@@ -73,6 +73,7 @@ pub mod frames;
 pub(crate) mod handles;
 pub mod hdr;
 mod hdr_hooks;
+mod hitch_chain;
 mod hooks;
 pub(crate) mod kept;
 pub(crate) mod labels;

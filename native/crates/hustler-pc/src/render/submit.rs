@@ -37,6 +37,9 @@ use super::recorder::{Lists, Open};
 use super::slow::{self, On};
 use crate::d3d::err;
 
+#[path = "submit_warm_eh.rs"]
+mod warm;
+
 /// The engine's queues: the one for graphics, four for dispatches alone.
 pub(crate) const QUEUES: usize = 5;
 /// The card's queues: one for each of those, and two for the end of a frame that runs beside the next ([`overlap`]): for Ray Reconstruction, and for all
@@ -302,6 +305,8 @@ pub(crate) struct Submission {
     end: Mutex<End>,
     overlaps: overlap::Counts,
     signals: Signals,
+    /// Opt-in telemetry for long `ExecuteCommandLists` calls (`LARP_PC_SUBMIT_WARM=1`).
+    watch: warm::Watch,
     pub(crate) counts: Counts,
 }
 
@@ -336,6 +341,7 @@ impl Submission {
             ready: Default::default(),
             more: Default::default(),
             signals,
+            watch: warm::Watch::new(),
             counts: Counts::default(),
         })
     }
@@ -767,28 +773,33 @@ impl Submission {
     /// The card's queue `to` gets these lists.
     fn call(&self, to: usize, group: &[Option<ID3D12CommandList>]) {
         let queue = &self.cards[to].queue;
-        let began = Instant::now();
-        // (What the lists read is there.)
-        copies::all_made();
-        // (If that fails the device is gone, and the next call says it.)
-        let _ = self.mapper.before(queue);
-        // (Reflex: the first flush of a frame opens its submission; this is where ours execute.)
-        super::reflex::submit_begin();
-        {
-            let _at_it = crate::engine::watchdog::hands_over(to);
-            // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
-            unsafe { queue.ExecuteCommandLists(group) };
-        }
+        let took = self.watch.call(
+            to,
+            group.len(),
+            || {
+                // (What the lists read is there.)
+                copies::all_made();
+                // (If that fails the device is gone, and the next call says it.)
+                let _ = self.mapper.before(queue);
+                // (Reflex: the first flush of a frame opens its submission; this is where ours execute.)
+                super::reflex::submit_begin();
+            },
+            || {
+                let _at_it = crate::engine::watchdog::hands_over(to);
+                // SAFETY: closed lists of the queue's kind, which nobody records into before the card is through with them.
+                unsafe { queue.ExecuteCommandLists(group) };
+            },
+        );
         match to {
             0 => queued::sent(queue),
             ALONE => queued::sent_beside(OF_ALONE, queue),
             LAST => queued::sent_beside(OF_LAST, queue),
             _ => {}
         }
-        labels::went("called", to, began.elapsed().as_micros() as u64, group.len() as u64);
+        labels::went("called", to, took.as_micros() as u64, group.len() as u64);
         self.counts.calls[to].fetch_add(1, Relaxed);
-        self.counts.microseconds.fetch_add(began.elapsed().as_micros() as u64, Relaxed);
-        slow::spent(On::Lists, began.elapsed());
+        self.counts.microseconds.fetch_add(took.as_micros() as u64, Relaxed);
+        slow::spent(On::Lists, took);
     }
 
     /// The engine wants `word` to say `value` when its queue has come so far: the end of a batch.
@@ -1017,7 +1028,7 @@ impl Submission {
              when wanted, {:.1} ms; the card was \
              through with one {} ms after its beginning at the latest since the last line, {open} are begun now, the oldest {} ms ago; {} \
              never ran because the engine's list began anew, {} had none to run in, {} of the wrong kind, {} torn from the one they go on from; {}; the engine's threads waited for a queue {} times \
-             (over at once + soon + woken + not woken), {:.0} ms asleep in all; {} times all but the end of a frame was through first",
+             (over at once + soon + woken + not woken), {:.0} ms asleep in all; {} times all but the end of a frame was through first{}",
             all(&c.ran),
             all(&c.calls),
             self.overlaps.line().unwrap_or_default(),
@@ -1036,6 +1047,7 @@ impl Submission {
             all(&WAITS),
             n(&SLEPT) as f64 / 1000.0,
             n(&c.soon),
+            self.watch.line(),
         )
     }
 }

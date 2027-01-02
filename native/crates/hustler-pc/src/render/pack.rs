@@ -221,6 +221,7 @@ const BUILTIN_NATIVE: &[BuiltinNative] = &[
 ];
 
 struct Builtins {
+    enabled: bool,
     shaders: &'static [BuiltinNative],
     nvidia: bool,
     road_normals: bool,
@@ -229,7 +230,7 @@ struct Builtins {
 impl Builtins {
     fn new(shaders: &'static [BuiltinNative], setting: Option<&str>, nvidia: bool, road_normals: bool) -> Self {
         let off = setting.is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-        Self { shaders: if off { &[] } else { shaders }, nvidia, road_normals }
+        Self { enabled: !off, shaders: if off { &[] } else { shaders }, nvidia, road_normals }
     }
 
     fn from_env() -> Self {
@@ -361,7 +362,17 @@ impl Pack {
             .or_else(|| self.ours(hash, stage, WRITTEN))
             .or_else(newer)
             .or_else(builtin)
-            .unwrap_or_else(|| self.code(entry));
+            .unwrap_or_else(|| {
+                let usual = self.code(entry);
+                if self.builtins.enabled
+                    && !other_wanted(hash)
+                    && !bindings.reno4
+                    && let Some(new) = super::meshtrim::untraced_rays_opt::of(hash, stage, &usual)
+                {
+                    return Code(Held::Here(new));
+                }
+                usual
+            });
         Ok(Program { code, bindings })
     }
 

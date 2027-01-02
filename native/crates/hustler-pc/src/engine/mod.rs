@@ -73,6 +73,7 @@ mod tree_fade;
 mod tree_keys;
 mod tree_quality;
 pub(crate) mod turns;
+mod update_profile;
 mod uploads;
 mod vehicle_lod_distances;
 mod vehicleguard;
@@ -262,6 +263,9 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     rain::install(base, weather::installed());
     // (Stops blocky dynamic half-res CSM fallback by default; `LARP_SHADOW_FIX=1` enables full sun + night shadow tuning.)
     csm_tuning::install(crate::title::BUILD, base);
+    // (Only with `LARP_UPDATE_PROFILE`. It changes nothing of the program's.)
+    // SAFETY: by contract.
+    unsafe { update_profile::start(base, bytes) };
     tracing::info!("the engine: every change is in place");
     Ok(())
 }

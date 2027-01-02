@@ -22,6 +22,7 @@ use windows_sys::Win32::System::Threading::{
     OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION,
     THREAD_QUERY_LIMITED_INFORMATION, THREAD_SUSPEND_RESUME, THREAD_SYNCHRONIZE, WaitForSingleObject,
 };
+use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 
 use crate::crash::{MAX_FRAMES, locate, unwind_into, within_limits};
 
@@ -96,6 +97,14 @@ impl Thread {
     /// What it was named, if it was.
     pub fn name(&self) -> String {
         name_of(self.handle)
+    }
+
+    /// How much it has worked since it began, in cycles of the processor. (It is not stopped for that.)
+    pub fn cycles(&self) -> u64 {
+        let mut cycles = 0;
+        // SAFETY: a thread that is open for queries; writes our own number.
+        unsafe { QueryThreadCycleTime(self.handle, &mut cycles) };
+        cycles
     }
 
     /// Where it is, and the return addresses of those that called, the innermost first. It is stopped for as long as that takes, some ten

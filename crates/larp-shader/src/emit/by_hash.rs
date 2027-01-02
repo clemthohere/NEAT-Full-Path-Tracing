@@ -667,6 +667,24 @@ fn idle_lds_reads_of(h: u64) -> bool {
     IDLE_LDS_READS.contains(&h)
 }
 
+/// The two builds of `CS_DefragHeap_ProcessFreeRequests`, which puts freed places of the visibility
+/// heap together. It goes as many rounds as the number of its lists has bits, with a wait of the
+/// whole group in each, and takes that number from the frame's constants without a look: of 0 the
+/// lowest set bit is -1, and it goes 4,294,967,295 rounds, which no driver lets a card finish. With
+/// `lower::with_first_bits_of_nothing` it is 0 there, and there is nothing to do.
+/// Ported from Tequila v1.1.0 (`recompdev/tequila`, `156812b6` / `fb02cd7b`) and Darner `210767a8`
+/// by trustno1-coder (GPL-3.0-or-later).
+const FIRST_BITS_OF_NOTHING: &[u64] = &[0x8bb2_72e7_63f7_6148, 0x91ca_f91c_fd11_d512];
+
+/// Whether the program in `c` is one of [`FIRST_BITS_OF_NOTHING`].
+pub(super) fn first_bits_of_nothing(c: &Container) -> bool {
+    first_bits_of_nothing_of(hash(c))
+}
+
+fn first_bits_of_nothing_of(h: u64) -> bool {
+    FIRST_BITS_OF_NOTHING.contains(&h)
+}
+
 /// Programs that are one console wave per group and keep wave-uniform data in VGPRs: the
 /// lowering asks [`super::alike`] what every lane of the console wave holds alike and which
 /// blocks the wave reaches together, instead of the plainer `lower::lane_uniform` and
@@ -1141,6 +1159,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.u64(5);
         any = true;
     }
+    if first_bits_of_nothing_of(h) {
+        f.u64(u64::from_le_bytes(*b"no_bits0"));
+        any = true;
+    }
     if stripped_gone_of(h) {
         f.u64(6);
         any = true;
@@ -1436,13 +1458,14 @@ mod loops_open_tests {
 
     #[test]
     fn tables_name_each_program_once() {
-        let tables: [(&str, Vec<u64>); 18] = [
+        let tables: [(&str, Vec<u64>); 19] = [
             ("CUBE_ARRAYS", CUBE_ARRAYS.iter().map(|e| e.0).collect()),
             ("TABLE", TABLE.iter().map(|e| e.0).collect()),
             ("WHOLE", WHOLE.iter().map(|e| e.0).collect()),
             ("PROFILES", PROFILES.iter().map(|e| e.0).collect()),
             ("OWN_BARRIERS", OWN_BARRIERS.iter().map(|e| e.0).collect()),
             ("IDLE_LDS_READS", IDLE_LDS_READS.to_vec()),
+            ("FIRST_BITS_OF_NOTHING", FIRST_BITS_OF_NOTHING.to_vec()),
             ("ALIKE", ALIKE.to_vec()),
             ("HALF_WAVE_LDS", HALF_WAVE_LDS.to_vec()),
             ("BATCHED_LANE_READS", BATCHED_LANE_READS.to_vec()),
@@ -1465,6 +1488,15 @@ mod loops_open_tests {
                 .collect();
             assert!(twice.is_empty(), "{name} names {twice:?} more than once");
         }
+    }
+
+    /// The two builds of the visibility heap's clean-up, and no other, take no rounds for a number of nothing.
+    #[test]
+    fn no_rounds_for_a_number_of_nothing_in_the_heaps_clean_up_only() {
+        for h in [0x8bb2_72e7_63f7_6148, 0x91ca_f91c_fd11_d512] {
+            assert!(first_bits_of_nothing_of(h), "{h:016x}");
+        }
+        assert!(!first_bits_of_nothing_of(0) && !first_bits_of_nothing_of(0xfd67_a8f1_ed9d_bd52));
     }
 
     /// The decoration blur's two programs, and no other, read their table's SRV with bounds.
