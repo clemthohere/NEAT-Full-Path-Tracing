@@ -21,6 +21,7 @@ cbuffer Settings : register(b0)
     uint tune2;   // further switches ("PARTS2" of render/paths.rs)
 };
 #define COMPARE (tune2 & 1u) // compare the rays' world with the picture (compare.hlsl)
+#define PAIRS (tune2 & 0x200u) // symmetric pairwise spatial reconnection for glossy mirrors (Point 9a)
 #define TWO_SCENES (second & 1u)
 #define WINDOWS_NIGHT (second >> 1)  // for which rooms behind windows are lit: the evening's date, and above its 17 bits how many of a hundred
 // "tune":

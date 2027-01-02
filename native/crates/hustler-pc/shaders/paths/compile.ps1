@@ -43,6 +43,7 @@ stages lampsGive lampsGive
 stages ways ways
 stages ask ask
 stages glitterGive glitterGive
+stages pairs pairs
 stages mix mix
 people flesh flesh
 stages evenFind evenFind

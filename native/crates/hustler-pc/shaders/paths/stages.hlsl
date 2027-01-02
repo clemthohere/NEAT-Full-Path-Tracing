@@ -541,6 +541,20 @@ bool grainy(Place o)
     if (!GLITTER || !(o.coatRay || (!o.one && !o.s.person))) return false;
     return mirrorSpread(select(o.coatRay, o.c.rough, o.m.rough)) > GLITTER_LEAST && select(o.coatRay, o.c.much, o.m.much) == 0.0;
 }
+// Glossy isotropic surfaces eligible for Point 9a symmetric pairwise spatial reconnection (Lin et al. 2022/2026; native/docs/restir_pt_note.md).
+bool pairable(Place o)
+{
+    if (!(o.coatRay || (!o.one && !o.s.person))) return false;
+    Pixel by = o.m;
+    if (o.coatRay) by = o.c;
+    return dull_(by) && by.much == 0.0;
+}
+// Bit in "samples" selecting the second pairwise reconnection round at high/ultra (passes.rs).
+#define PAIR_SECOND 0x100u
+// Transient 8-byte/px handoff from "glitterGive" to "pairs" (x: exposed restHere RGB9E5, y: glints lit mask [0..7] | PAIR_AUX_GRAIN).
+// Aliases the dead tail of OFF_RAYS after SettleGleam/Settle finish (above choiceAt [0..16) and cellRays foundAt [16..18), below OFF_STUFF at 32): 0 bytes extra VRAM.
+#define PAIR_AUX_GRAIN 256u
+uint pairAuxAt(uint index) { return OFF_RAYS + 64u + PIXELS * 24u + index * 8u; }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void aim(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -1440,8 +1454,14 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
     axes();
     // What its mirror finds is for the pixels around too, and for them it counts as well that a way found nothing.
     float shown = shownShare(), outdoors = smoothstep(0.15, 0.4, a.sky), top = a.top, away = 0.0, ends = 0.0, alone = 0.0, coatAway = 0.0;
+    bool isGrain = shown > 0.0 && grainy(a.o);
     uint4 shared_ = 0u;
-    if (shown > 0.0 && !a.without && grainy(a.o))
+    if (PAIRS)
+    {
+        if (!a.without && pairable(a.o))
+            shared_ = uint4(uint(saturate(by.rough) * 255.0 + 0.5) << 24, 0u, 0u, (a.o.waits ? 0u : GLITTER_IS) | (a.o.turns ? GLITTER_TURN : 0u));
+    }
+    else if (!a.without && isGrain)
         shared_ = uint4(uint(saturate(by.rough) * 255.0 + 0.5) << 24, 0u, 0u, packEnd(by.n) | (a.o.waits ? 0u : GLITTER_IS) | (a.o.turns ? GLITTER_TURN : 0u));
     float3 gleam = 0.0; uint other = 0u;
     float2 brought = 0.0; // for the log: what they bring, and what the bound leaves of it ("OFF_PARTS")
@@ -1468,16 +1488,18 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         }
         // Some of a mirror's went to what glows too.
         float3 crowd = 0.0;
-        float its_ = 1.0, own = 1.0, spare_ = a.here != NO_HINT ? 2.0 * hintFrom(a.here, d) : 0.0;
+        float its_ = 1.0, own = 1.0, spare_ = a.here != NO_HINT ? 2.0 * hintFrom(a.here, d) : 0.0, there = 0.0;
+        uint which = TILE_SHOWN, its = NO_SPOT;
+        bool isDull = false;
+        Lobe lobe_ = (Lobe)0;
         if (SIGNS && (kind == 3u || !s.person))
         {
-            uint which = NO_SPOT;
             // (Next to each other all ways of a smooth one find the lamp that stands in it: it is as bright there as it is.)
             if (!dull_(m)) { if (found.y & OF_PICTURE) spare_ = max(spare_, min(lum(came), (kind == 3u ? 8.0 : 32.0) * top)); }
             else
             {
-                Lobe lobe_ = lobeOf(m);
-                float there = 0.0; // how likely the ways to spots were to go there, all of them
+                isDull = true;
+                lobe_ = lobeOf(m);
                 [branch] if (shown > 0.0)
                 {
                     there = shownMet(s.from, d, which);
@@ -1487,70 +1509,78 @@ void settleGleam(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
                     {
                         toSpots++;
                         spare_ = max(spare_, shownSpare(which, s.from, lobe_, own));
-                        uint its = gsShown[which] >> 26;
-                        if (taught != NO_HINT && its < SHOWN_OWN) spotTold(gsSpotHint[its / NEAR_SHOWN], NEAR_SPOTS + its % NEAR_SHOWN, came, luck);
+                        uint spotIdx = gsShown[which] >> 26;
+                        if (taught != NO_HINT && spotIdx < SHOWN_OWN) spotTold(gsSpotHint[spotIdx / NEAR_SHOWN], NEAR_SPOTS + spotIdx % NEAR_SHOWN, came, luck);
                     }
                 }
                 else which = TILE_SHOWN;
-                uint its = dist < 5000.0 ? spotMet((found.y & OF_PICTURE) != 0u, s.from + d * dist, endFace(found.y >> 16), came) : NO_SPOT;
+                its = dist < 5000.0 ? spotMet((found.y & OF_PICTURE) != 0u, s.from + d * dist, endFace(found.y >> 16), came) : NO_SPOT;
                 if (its != NO_SPOT)
                 {
                     world.Store(ownAt(a.index), (its & SHOWN_NONE) | gTick << 16);
                     if (taught != NO_HINT && a.hinted && (which == TILE_SHOWN || (gsShown[which] >> 26) == SHOWN_OWN)) spotMissed(a.hinted >> 18, true, its);
                 }
                 [branch] if (!(found.y & OF_PICTURE) && dist < 5000.0 && lum(came) * its_ > 4.0 * (top + room + spare_)) spare_ = max(spare_, lobeFound(s.from + d * dist, endFace(found.y >> 16), s.from, lobe_));
-                if (shared_.w && kind == (a.o.coatRay ? 3u : 1u) && (kind == 3u || !((ray.x >> 25) & 3u)))
+            }
+        }
+        if (shared_.w && (isDull || (PAIRS && dull_(m))) && kind == (a.o.coatRay ? 3u : 1u) && (kind == 3u || !((ray.x >> 25) & 3u)))
+        {
+            // (It counts for one of five in glitter, or full 4x HDR headroom in Point 9a pairs unless redirected to OFF_REST.)
+            float3 light_ = hazed(d, dist, came, outdoors), all2 = light_;
+            bool toCrowd = false;
+            if (SIGNS && isDull && (!PAIRS || isGrain))
+            {
+                // (A sign that has just come nearer or gone farther away has another name, and until that is on the list, what the ways to the old one find is the old one's: as
+                // somebody else's it was there twice, by formula and as found.)
+                if (GLINTS && its != NO_SPOT && which < TILE_SHOWN && shownPlace(its) == TILE_SHOWN && world.Load(spotAt(shownWhich(gsShown[which])) + 4u) != gTick) its = shownWhich(gsShown[which]);
+                if (GLINTS)
                 {
-                    // (It counts for one of five, so the bound is farther off.)
-                    float3 light_ = hazed(d, dist, came, outdoors), all2 = light_;
-                    // (A sign that has just come nearer or gone farther away has another name, and until that is on the list, what the ways to the old one find is the old one's: as
-                    // somebody else's it was there twice, by formula and as found.)
-                    if (GLINTS && its != NO_SPOT && which < TILE_SHOWN && shownPlace(its) == TILE_SHOWN && world.Load(spotAt(shownWhich(gsShown[which])) + 4u) != gTick) its = shownWhich(gsShown[which]);
-                    bool toCrowd = false;
-                    if (GLINTS)
+                    if (its == NO_SPOT) toCrowd = which == TILE_SHOWN && !(spotBright(came) > SPOT_LEAST);
+                    else if (shownPlace(its) == TILE_SHOWN)
                     {
-                        if (its == NO_SPOT) toCrowd = which == TILE_SHOWN && !(spotBright(came) > SPOT_LEAST);
-                        else if (shownPlace(its) == TILE_SHOWN)
-                        {
-                            float spotGives = 0.0;
-                            if (spotHitRate(its, s.from, lobe_, spotGives) < 0.05) toCrowd = !comesIn(its, s.from, wideLobe(s.from, m.n, m.rough));
-                            else if (isfinite(spotGives)) spare_ = max(spare_, SPOT_BOUND * spotGives * gLevel / max(gCam.exposure, 1e-20));
-                        }
+                        float spotGives = 0.0;
+                        if (spotHitRate(its, s.from, lobe_, spotGives) < 0.05) toCrowd = !comesIn(its, s.from, wideLobe(s.from, m.n, m.rough));
+                        else if (isfinite(spotGives)) spare_ = max(spare_, SPOT_BOUND * spotGives * gLevel / max(gCam.exposure, 1e-20));
                     }
-                    light_ *= min(1.0, GLITTER_BOUND * (top + room + spare_) / max(lum(light_) * its_, 1e-20));
-                    // (What glows and is on no list goes to all of the tile, and so does what the bound takes. Not of what is on the list: that light is there whole, by formula.
-                    // Nor of what is about to be on it: the tile has that in a frame or two, and what a sign gave until then stayed for seconds, twice as bright a road.)
-                    if (toCrowd)
-                    {
-                        if (its != NO_SPOT && which == TILE_SHOWN) light_ = 0.0;
-                        crowd = (all2 - light_) * its_;
-                    }
-                    rest = lobe_.alpha * lobe_.alpha * lobe_.seen;
-                    [branch] if (any(crowd > 0.0))
-                    {
-                        float3 all4 = crowd * (shadowing(m, d) * gCam.exposure / gLevel);
-                        uint at = restAt(id.xy >> 3, gFull.x, gTick & 1u);
-                        // (A headlight that comes towards one is 160,000 times as bright as the road and more. At 65,536 at the most, the near road before a car had half of its light.)
-                        if (all(isfinite(all4))) { uint3 v = min(uint3(clamp(all4, 0.0, REST_BRIGHT) * REST_FINE + float(luck >> 8) * 5.9604645e-8), 67108863u); world.InterlockedAdd(at, v.x); world.InterlockedAdd(at + 4u, v.y); world.InterlockedAdd(at + 8u, v.z); }
-                    }
-                    uint way_ = packNormal(d);
-                    shared_.x |= ((way_ >> 4) & 4095u) | (way_ >> 20) << 12;
-                    shared_.y = all(isfinite(light_)) ? pack9(light_ * gCam.exposure) : 0u;
-                    // It is known by the spot that it met, if the tile asks for that, and else by the one that ways there were for the most likely. (Always by the latter,
-                    // what stands before each other changed its name as often as the tile asked for the one more than for the other: "glints" kept the light of a name for
-                    // the frames in which the ways brought it as nobody's. The red hand of a signal, whose face and sides are three spots, was twice as bright in wet ground.)
-                    uint of_ = its == NO_SPOT ? TILE_SHOWN : shownPlace(its);
-                    bool met_ = of_ < TILE_SHOWN || (toCrowd && its != NO_SPOT && which == TILE_SHOWN);
-                    if (of_ == TILE_SHOWN) of_ = which;
-                    shared_.z = f32tof16(min(dist, 60000.0));
-                    if (there > 0.0 && of_ < TILE_SHOWN)
-                    {
-                        shared_.z |= uint(clamp((log2(there / shownChance(gsShown[of_])) + 4.0) * 1900.0, 0.0, 65535.0)) << 16;
-                        shared_.w |= shownWhich(gsShown[of_]) << 16 | GLITTER_SPOT;
-                    }
-                    if (met_) shared_.w |= shownWhich(its) << 16 | GLITTER_MET;
                 }
             }
+            float recBound = (!PAIRS || toCrowd) ? GLITTER_BOUND : 4.0;
+            light_ *= min(1.0, recBound * (top + room + spare_) / max(lum(light_) * its_, 1e-20));
+            // (What glows and is on no list goes to all of the tile, and so does what the bound takes. Not of what is on the list: that light is there whole, by formula.
+            // Nor of what is about to be on it: the tile has that in a frame or two, and what a sign gave until then stayed for seconds, twice as bright a road.)
+            if (toCrowd)
+            {
+                if (its != NO_SPOT && which == TILE_SHOWN) light_ = 0.0;
+                crowd = (all2 - light_) * its_;
+            }
+            if (SIGNS && isDull && (!PAIRS || isGrain))
+            {
+                rest = lobe_.alpha * lobe_.alpha * lobe_.seen;
+                [branch] if (any(crowd > 0.0))
+                {
+                    float3 all4 = crowd * (shadowing(m, d) * gCam.exposure / gLevel);
+                    uint at = restAt(id.xy >> 3, gFull.x, gTick & 1u);
+                    // (A headlight that comes towards one is 160,000 times as bright as the road and more. At 65,536 at the most, the near road before a car had half of its light.)
+                    if (all(isfinite(all4))) { uint3 v = min(uint3(clamp(all4, 0.0, REST_BRIGHT) * REST_FINE + float(luck >> 8) * 5.9604645e-8), 67108863u); world.InterlockedAdd(at, v.x); world.InterlockedAdd(at + 4u, v.y); world.InterlockedAdd(at + 8u, v.z); }
+                }
+            }
+            uint way_ = packNormal(d);
+            shared_.x |= ((way_ >> 4) & 4095u) | (way_ >> 20) << 12;
+            shared_.y = all(isfinite(light_)) ? pack9(light_ * gCam.exposure) : 0u;
+            // It is known by the spot that it met, if the tile asks for that, and else by the one that ways there were for the most likely. (Always by the latter,
+            // what stands before each other changed its name as often as the tile asked for the one more than for the other: "glints" kept the light of a name for
+            // the frames in which the ways brought it as nobody's. The red hand of a signal, whose face and sides are three spots, was twice as bright in wet ground.)
+            uint of_ = its == NO_SPOT ? TILE_SHOWN : shownPlace(its);
+            bool met_ = of_ < TILE_SHOWN || (toCrowd && its != NO_SPOT && which == TILE_SHOWN);
+            if (of_ == TILE_SHOWN) of_ = which;
+            shared_.z = f32tof16(min(dist, 60000.0));
+            if (PAIRS) shared_.w |= (found.y >> 16) & 65535u;
+            if (SIGNS && isDull && there > 0.0 && of_ < TILE_SHOWN)
+            {
+                shared_.z |= uint(clamp((log2(there / shownChance(gsShown[of_])) + 4.0) * 1900.0, 0.0, 65535.0)) << 16;
+                shared_.w |= shownWhich(gsShown[of_]) << 16 | GLITTER_SPOT;
+            }
+            if (SIGNS && isDull && met_) shared_.w |= shownWhich(its) << 16 | GLITTER_MET;
         }
         if (taught != NO_HINT && kind == 1u)
         {
@@ -3634,6 +3664,7 @@ void lampsGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 
 bool sparksOn(Place o) { return SPARKS && !o.s.person && o.coat == o.coatRay && !o.swapped && !(o.thin > 0.0); }
 // What glows, in the grain of the ground: what the ways of the pixels around found ("glitter"), and the light of the signs by formula ("glints"). For "mix", and by itself for the same
 // reason as "lampsGive". The first joins what the mirror's own way found; the second lies in OFF_THRU with grain, and beside what the lamps give without.
+// When PAIRS (Point 9a) is enabled, "glitter" is retired in favour of the symmetric pairwise reconnection pass "pairs", while "glints" and "restHere" remain intact and hand off via pairAuxAt.
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void glitterGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group : SV_GroupID)
@@ -3643,14 +3674,29 @@ void glitterGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint
     fluxFirst(group.xy, lane);
     restFirst(group.xy, lane);
     uint index = id.y * gFull.x + id.x;
-    bool grain = all(id.xy < gFull);
-    uint4 own = 0u;
+    bool inBounds = all(id.xy < gFull);
+    bool grain = inBounds;
+    uint4 own = 0u, g = 0u;
+    Place o = (Place)0;
     if (grain) own = world.Load4(glitterAt(index));
-    grain = grain && (own.w & (GLITTER_IS | GLITTER_TURN));
+    grain = grain && (own.w & (GLITTER_IS | GLITTER_TURN)) != 0u;
+    if (PAIRS && grain)
+    {
+        if (!(shownShare() > 0.0)) grain = false;
+        else
+        {
+            g = world.Load4(OFF_FG + index * 16u);
+            float z = asfloat(g.x);
+            grain = z > 0.0 && z < FAR_FADE;
+            if (grain) { o = place(id.xy, index, g, z); grain = grainy(o); }
+        }
+    }
     gsLean[lane] = -1.0;
     if (grain)
     {
-        float drawn, lean = max(dot(endFace(own.w & 65535u), planeAt(index, drawn)), 0.4);
+        float drawn;
+        float3 grainN = PAIRS ? (o.coatRay ? o.c.n : o.m.n) : endFace(own.w & 65535u);
+        float lean = max(dot(grainN, planeAt(index, drawn)), 0.4);
         gsLean[lane] = 1.0 / (lean * lean) - 1.0;
     }
     GroupMemoryBarrierWithGroupSync();
@@ -3658,14 +3704,14 @@ void glitterGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint
     GroupMemoryBarrierWithGroupSync();
     [branch] if (grain)
     {
-        uint4 g = world.Load4(OFF_FG + index * 16u);
-        Place o = place(id.xy, index, g, asfloat(g.x));
+        if (!PAIRS)
+        {
+            g = world.Load4(OFF_FG + index * 16u);
+            o = place(id.xy, index, g, asfloat(g.x));
+        }
         Pixel by = o.m;
         if (o.coatRay) by = o.c;
         by.t = 0.0; by.much = 0.0; // (what is woven has no such grain)
-        float4 mirror = unpackHalf4(world.Load2(OFF_GLOW + index * 8u));
-        float3 light = o.coatRay ? unpack9(world.Load(otherAt(index))) : mirror.rgb;
-        light /= max(gCam.exposure, 1e-20);
         Lobe lobe = lobeOf(by);
         Asks mine = asksOf(id.xy);
         float3 end = glitterWay(own);
@@ -3677,22 +3723,308 @@ void glitterGive(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint
             glints(id.xy & 7u, lane, lobe, o.s.p, o.s.g, own, chance, mine);
             if (sparksOn(o)) world.Store(lampsAt(index) + 12u, pack9(gPlainSigns * gCam.exposure));
         }
-        glitter(id.xy, index, mine, own, chance, lobe, o.s, by, light);
-        light *= gCam.exposure;
-        if (GLINTS)
-        {
-            float restAlpha = min(lobe.alpha, 0.35);
-            light += restHere(id.xy & 7u, restAlpha * restAlpha * lobe.seen) * smoothstep(GLITTER_LEAST, 3.0 * GLITTER_LEAST, mirrorSpread(by.rough));
-        }
-        // (How far away what it mirrors is, for the denoiser, the one beside it knows then.)
-        if (o.waits) mirror.w = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + min(id.x ^ 1u, gFull.x - 1u)) * 8u + 4u) >> 16);
         world.Store(OFF_THRU + index * 4u, pack9(gOwnSigns * gCam.exposure));
-        if (o.coatRay) world.Store(otherAt(index), pack9(light)); else mirror.rgb = light;
-        if (o.waits || !o.coatRay) world.Store2(OFF_GLOW + index * 8u, packHalf4(mirror.rgb, mirror.w));
+        if (PAIRS)
+        {
+            float3 restLight = 0.0;
+            if (GLINTS)
+            {
+                float restAlpha = min(lobe.alpha, 0.35);
+                restLight = restHere(id.xy & 7u, restAlpha * restAlpha * lobe.seen) * smoothstep(GLITTER_LEAST, 3.0 * GLITTER_LEAST, mirrorSpread(by.rough));
+            }
+            uint litMask = (mine.lowLit.x ? 1u : 0u) | (mine.lowLit.y ? 2u : 0u) | (mine.lowLit.z ? 4u : 0u) | (mine.lowLit.w ? 8u : 0u)
+                         | (mine.highLit.x ? 16u : 0u) | (mine.highLit.y ? 32u : 0u) | (mine.highLit.z ? 64u : 0u) | (mine.highLit.w ? 128u : 0u);
+            world.Store2(pairAuxAt(index), uint2(all(isfinite(restLight)) ? pack9(max(restLight, 0.0)) : 0u, litMask | PAIR_AUX_GRAIN));
+        }
+        else
+        {
+            float4 mirror = unpackHalf4(world.Load2(OFF_GLOW + index * 8u));
+            float3 light = o.coatRay ? unpack9(world.Load(otherAt(index))) : mirror.rgb;
+            light /= max(gCam.exposure, 1e-20);
+            glitter(id.xy, index, mine, own, chance, lobe, o.s, by, light);
+            light *= gCam.exposure;
+            if (GLINTS)
+            {
+                float restAlpha = min(lobe.alpha, 0.35);
+                light += restHere(id.xy & 7u, restAlpha * restAlpha * lobe.seen) * smoothstep(GLITTER_LEAST, 3.0 * GLITTER_LEAST, mirrorSpread(by.rough));
+            }
+            // (How far away what it mirrors is, for the denoiser, the one beside it knows then.)
+            if (o.waits) mirror.w = f16tof32(world.Load(OFF_GLOW + (id.y * gFull.x + min(id.x ^ 1u, gFull.x - 1u)) * 8u + 4u) >> 16);
+            if (o.coatRay) world.Store(otherAt(index), pack9(light)); else mirror.rgb = light;
+            if (o.waits || !o.coatRay) world.Store2(OFF_GLOW + index * 8u, packHalf4(mirror.rgb, mirror.w));
+        }
+    }
+    else if (PAIRS && inBounds)
+    {
+        world.Store2(pairAuxAt(index), uint2(0u, 0u));
     }
     GroupMemoryBarrierWithGroupSync();
     if (GLINTS && lane < TILE_SHOWN) fluxTold(group.xy, lane);
     if (GLINTS && lane == TILE_SHOWN) restTold(group.xy);
+}
+// ------------------------------------------------------- Point 9a: symmetric pairwise spatial reconnection
+// Implements symmetric pairwise spatial path reuse for glossy mirrors from first principles:
+//   - Lin et al. 2022, "Generalized Resampled Importance Sampling: Foundations of ReSTIR", ACM TOG / SIGGRAPH 2022
+//   - Lin et al. 2026, "ReSTIR PT Enhanced" (symmetric pairwise spatial reuse)
+//   - Design note: native/docs/restir_pt_note.md
+// Zero temporal history buffer (0 MiB extra VRAM, 0 temporal RR crawling risk); retires glitter() when PAIRS is active.
+static const uint2 PAIR_MASKS[16] = {
+    uint2(3, 0), uint2(0, 3), uint2(2, 1), uint2(1, 2),
+    uint2(5, 0), uint2(0, 5), uint2(4, 1), uint2(1, 4),
+    uint2(3, 2), uint2(2, 3), uint2(7, 0), uint2(0, 7),
+    uint2(6, 1), uint2(1, 6), uint2(9, 0), uint2(0, 9)
+};
+struct PairPixel
+{
+    uint index;
+    uint2 pos;
+    uint4 own;
+    Place o;
+    Pixel by;
+    Lobe lobe;
+    Asks asks;
+    float3 dir, ny, rad, raw, rawInGlow, restLight;
+    float dist, lobeOwn, pdfOwn;
+    bool sent, ownExcluded;
+};
+Asks pairAsks(uint2 pos, uint litMask, bool hasShown)
+{
+    Asks a = (Asks)0;
+    if (hasShown)
+    {
+        a = asksOf(pos);
+        a.lowLit = (litMask & uint4(1u, 2u, 4u, 8u)) != 0u;
+        a.highLit = (litMask & uint4(16u, 32u, 64u, 128u)) != 0u;
+    }
+    else a.left = 1.0;
+    return a;
+}
+PairPixel loadPairPixel(uint2 pos, uint index, uint4 own, bool hasShown)
+{
+    PairPixel p = (PairPixel)0;
+    p.index = index;
+    p.pos = pos;
+    p.own = own;
+    uint4 g = world.Load4(OFF_FG + index * 16u);
+    float z = asfloat(g.x);
+    p.o = place(pos, index, g, z);
+    p.by = p.o.m;
+    if (p.o.coatRay) p.by = p.o.c;
+    p.by.t = 0.0; p.by.much = 0.0;
+    p.lobe = lobeOf(p.by);
+    uint2 aux = world.Load2(pairAuxAt(index));
+    p.restLight = unpack9(aux.x);
+    p.asks = pairAsks(pos, aux.y & 255u, hasShown);
+    p.sent = (own.w & GLITTER_IS) != 0u;
+    p.dist = f16tof32(own.z & 65535u);
+    p.dir = glitterWay(own);
+    p.ny = endFace(own.w & 65535u);
+    p.rad = unpack9(own.y) / max(gCam.exposure, 1e-20);
+    p.lobeOwn = lobeChance(p.lobe, p.dir);
+    p.pdfOwn = (p.sent && p.dist > 0.0 && dot(p.dir, p.by.n) > 0.0)
+        ? (hasShown ? asked(p.asks, own) : 0.0) + p.asks.left * p.lobeOwn : 0.0;
+    p.ownExcluded = hasShown && (isLit(p.asks, own) || isCrowd(p.asks, own));
+    p.rawInGlow = (p.pdfOwn > 0.0 && own.y != 0u) ? p.rad * (shadowing(p.by, p.dir) * p.lobeOwn / p.pdfOwn) : 0.0;
+    p.raw = p.ownExcluded ? 0.0 : p.rawInGlow;
+    return p;
+}
+// Symmetric surface compatibility check (Lin et al. 2022/2026): strictly invariant under swapping A and B.
+bool pairsCompatible(PairPixel a, PairPixel b)
+{
+    if (a.o.coatRay != b.o.coatRay) return false;
+    float zAvg = 0.5 * (a.o.s.z + b.o.s.z);
+    float planeDiff = max(abs(dot(b.o.s.p - a.o.s.p, a.o.s.g)), abs(dot(a.o.s.p - b.o.s.p, b.o.s.g)));
+    float minAlpha = min(a.lobe.alpha, b.lobe.alpha);
+    float maxAlpha = max(a.lobe.alpha, b.lobe.alpha);
+    return dot(a.o.s.g, b.o.s.g) > 0.90
+        && planeDiff <= 0.02 + 0.01 * zAvg
+        && dot(a.by.n, b.by.n) > 0.75
+        && abs(a.by.rough - b.by.rough) <= 0.15
+        && maxAlpha <= 3.0 * max(minAlpha, LOBE_LEAST);
+}
+// Evaluate one half of a symmetric pair shift (src -> dst): traces at most one visibility ray from dst to src's hit,
+// and uses the exact same visibility result for both src's self-MIS weight and dst's reconnected sample (Lin et al. 2026).
+void pairShiftHalf(PairPixel src, PairPixel dst, float minReconnectDist, bool hasShown, inout uint rays,
+                   out float3 srcSelf, out float3 dstFromSrc, out float dstDist)
+{
+    srcSelf = src.raw;
+    dstFromSrc = 0.0;
+    dstDist = 0.0;
+    if (!src.sent || !(src.dist > 0.0) || !(src.pdfOwn > 0.0) || src.own.y == 0u) return;
+    bool dstExcluded = hasShown && (isLit(dst.asks, src.own) || isCrowd(dst.asks, src.own));
+    if (src.ownExcluded && dstExcluded) return;
+    if (hasShown && isCrowd(dst.asks, src.own)) return;
+    bool isSky = src.dist > 5000.0;
+    float3 wDst = src.dir;
+    float rDst = src.dist;
+    float jac = 1.0;
+    bool geomOk = dot(src.dir, src.by.n) > 0.0 && dot(src.dir, src.o.s.g) > 0.0;
+    if (!isSky)
+    {
+        float3 hitPos = src.o.s.from + src.dir * src.dist;
+        float3 toHit = hitPos - dst.o.s.from;
+        float r2 = dot(toHit, toHit);
+        rDst = sqrt(max(r2, 1e-10));
+        wDst = toHit / rDst;
+        float cSrc = dot(src.dir, src.ny), cDst = dot(wDst, src.ny);
+        bool sameSide = cSrc * cDst > 0.0 && abs(cSrc) > 0.02 && abs(cDst) > 0.02;
+        jac = sameSide ? (src.dist * src.dist / max(r2, 1e-10)) * (abs(cDst) / abs(cSrc)) : 0.0;
+        geomOk = geomOk && (min(src.dist, rDst) > minReconnectDist) && (jac > 0.3333333 && jac < 3.0);
+    }
+    geomOk = geomOk && dot(wDst, dst.by.n) > 0.0 && dot(wDst, dst.o.s.g) > 0.0;
+    if (!geomOk) return;
+    rays++;
+    bool open = clear(dst.o.s.from, wDst, isSky ? reach : max(0.995 * rDst - 0.008, 0.002), LIGHT_SEES);
+    if (!open) return;
+    float lobeDst = lobeChance(dst.lobe, wDst);
+    if (!(lobeDst > 0.0)) return;
+    float spotDst = hasShown ? asked(dst.asks, src.own) : 0.0;
+    float qDstAtSrc = spotDst + dst.asks.left * lobeDst * jac;
+    if (!src.ownExcluded && dst.sent)
+    {
+        float denomSrc = src.pdfOwn + qDstAtSrc;
+        if (denomSrc > 0.0) srcSelf = src.rad * (shadowing(src.by, src.dir) * src.lobeOwn / denomSrc);
+    }
+    if (!dstExcluded)
+    {
+        float pDstAtDst = spotDst / jac + dst.asks.left * lobeDst;
+        float qSrcAtDst = src.pdfOwn / jac;
+        float denomDst = dst.sent ? (pDstAtDst + qSrcAtDst) : max(qSrcAtDst, 0.1 * dst.asks.left * lobeDst);
+        if (denomDst > 0.0)
+        {
+            dstFromSrc = src.rad * (shadowing(dst.by, wDst) * lobeDst / denomDst);
+            dstDist = rDst;
+        }
+    }
+}
+// Write reconnected glossy radiance + luminance-weighted harmonic virtual hit distance (DLSS-RR contract).
+void pairStore(PairPixel p, float3 selfLight, float3 otherLight, float otherDist, bool twoRounds, bool finalRound)
+{
+    float3 combined = selfLight + otherLight;
+    if (!all(isfinite(combined))) combined = p.raw;
+    combined = max(combined, 0.0);
+    float wSelf = p.sent && p.dist > 0.0 ? max(lum(selfLight), 1e-6) : 0.0;
+    float wOther = otherDist > 0.0 ? max(lum(otherLight), 1e-6) : 0.0;
+    float pairAway = (wSelf + wOther > 0.0)
+        ? (wSelf + wOther) / (wSelf / max(p.dist, 1e-3) + wOther / max(otherDist, 1e-3))
+        : p.dist;
+    float4 mirror = unpackHalf4(world.Load2(OFF_GLOW + p.index * 8u));
+    if (p.o.waits && !(pairAway > 0.0))
+        pairAway = f16tof32(world.Load(OFF_GLOW + (p.pos.y * gFull.x + min(p.pos.x ^ 1u, gFull.x - 1u)) * 8u + 4u) >> 16);
+    uint many = (p.o.coatRay || !p.sent) ? 1u : max(waysOf(p.o.s, p.pos), 1u);
+    float3 outExposed;
+    if (!twoRounds && many == 1u)
+    {
+        outExposed = combined * gCam.exposure + p.restLight;
+    }
+    else
+    {
+        float3 curExposed = p.o.coatRay ? unpack9(world.Load(otherAt(p.index))) : mirror.rgb;
+        float weight = twoRounds ? 0.5 : 1.0;
+        float3 delta = (combined - p.rawInGlow) * (weight * gCam.exposure / float(many));
+        outExposed = max(curExposed + delta, 0.0) + (finalRound ? p.restLight : 0.0);
+    }
+    if (!all(isfinite(outExposed))) outExposed = max(p.raw * gCam.exposure, 0.0) + (finalRound ? p.restLight : 0.0);
+    bool ownsAway = p.o.farOfTop ? p.o.coatRay : !p.o.coatRay;
+    if (ownsAway && pairAway > 0.0 && isfinite(pairAway))
+    {
+        if (twoRounds && finalRound && mirror.w > 0.0) mirror.w = 2.0 / (1.0 / max(mirror.w, 1e-3) + 1.0 / max(pairAway, 1e-3));
+        else mirror.w = pairAway;
+    }
+    if (p.o.coatRay) world.Store(otherAt(p.index), pack9(outExposed)); else mirror.rgb = outExposed;
+    if (!p.o.coatRay || ownsAway || p.o.waits) world.Store2(OFF_GLOW + p.index * 8u, packHalf4(mirror.rgb, mirror.w));
+}
+// Fallback for checkerboard waiting pixels (o.waits) whose main partner crossed a surface discontinuity:
+// reconnect from the immediate opposite-parity neighbour (x ^ 1, y).
+void pairWaitFallback(PairPixel waitPx, float pairRnd, bool hasShown, inout uint rays, out float3 fromNb, out float nbDist)
+{
+    fromNb = 0.0;
+    nbDist = 0.0;
+    if (waitPx.sent) return;
+    int2 q = int2(waitPx.pos.x ^ 1u, waitPx.pos.y);
+    if (q.x >= int(gFull.x)) return;
+    uint qIdx = uint(q.y) * gFull.x + uint(q.x);
+    uint4 qOwn = world.Load4(glitterAt(qIdx));
+    if (!(qOwn.w & GLITTER_IS)) return;
+    PairPixel nb = loadPairPixel(uint2(q), qIdx, qOwn, hasShown);
+    if (!pairsCompatible(nb, waitPx)) return;
+    float sep = length(waitPx.o.s.from - nb.o.s.from);
+    float minDist = sep / max(min(nb.lobe.alpha, waitPx.lobe.alpha) * 2.5, 0.08) * lerp(0.85, 1.15, pairRnd);
+    float3 unusedSelf;
+    pairShiftHalf(nb, waitPx, minDist, hasShown, rays, unusedSelf, fromNb, nbDist);
+}
+[RootSignature(RS)]
+[numthreads(128, 1, 1)]
+void pairs(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+    header();
+    if (gFull.x * gFull.y > PIXELS || !PAIRS) return;
+    axes();
+    bool secondRound = (samples & PAIR_SECOND) != 0u;
+    bool twoRounds = (samples & 255u) >= 2u;
+    bool finalRound = !twoRounds || secondRound;
+    uint round = secondRound ? 1u : 0u;
+    // Per-frame even origin shift (preserves checkerboard parity) + per-tile odd-parity XOR involution (Lin et al. 2026).
+    uint frameHash = hash32(packDice(round + 1u, gTick) ^ (gTick * 0x9e3779b9u));
+    int2 originShift = int2((frameHash & 7u) * 2u, ((frameHash >> 3) & 7u) * 2u);
+    uint tileKey = packDice(((group.y & 0x7ffu) << 11) | (group.x & 0x7ffu), gTick);
+    uint m0 = hash32(tileKey) & 15u;
+    uint mIdx = secondRound ? (hash32(tileKey ^ 0x85ebca77u) & 15u) : m0;
+    if (secondRound && mIdx == m0) mIdx = (m0 + 5u) & 15u;
+    uint2 mask2 = PAIR_MASKS[mIdx];
+    uint mask = (mask2.y << 4) | mask2.x;
+    uint topBit = firstbithigh(mask);
+    uint lowMask = (1u << topBit) - 1u;
+    uint localA = ((lane & ~lowMask) << 1) | (lane & lowMask);
+    uint localB = localA ^ mask;
+    int2 tileBase = int2(group.xy * 16u) - originShift;
+    int2 pA = tileBase + int2(localA & 15u, localA >> 4);
+    int2 pB = tileBase + int2(localB & 15u, localB >> 4);
+    bool inA = all(pA >= 0) && all(pA < int2(gFull));
+    bool inB = all(pB >= 0) && all(pB < int2(gFull));
+    if (!inA && !inB) return;
+    uint idxA = inA ? uint(pA.y) * gFull.x + uint(pA.x) : 0u;
+    uint idxB = inB ? uint(pB.y) * gFull.x + uint(pB.x) : 0u;
+    uint4 ownA = inA ? world.Load4(glitterAt(idxA)) : 0u;
+    uint4 ownB = inB ? world.Load4(glitterAt(idxB)) : 0u;
+    bool actA = inA && (ownA.w & (GLITTER_IS | GLITTER_TURN)) != 0u;
+    bool actB = inB && (ownB.w & (GLITTER_IS | GLITTER_TURN)) != 0u;
+    if (!actA && !actB) return;
+    bool hasShown = shownShare() > 0.0;
+    uint rays = 0u;
+    PairPixel a = (PairPixel)0, b = (PairPixel)0;
+    if (actA) a = loadPairPixel(uint2(pA), idxA, ownA, hasShown);
+    if (actB) b = loadPairPixel(uint2(pB), idxB, ownB, hasShown);
+    float pairRnd = float(hash32(packDice(actA && actB ? min(idxA, idxB) : (actA ? idxA : idxB), gTick) ^ (round * 0x51ed270bu)) >> 8) * 0x1p-24;
+    if (actA && actB && pairsCompatible(a, b))
+    {
+        float sep = length(b.o.s.from - a.o.s.from);
+        float minReconnectDist = sep / max(min(a.lobe.alpha, b.lobe.alpha) * 2.5, 0.08) * lerp(0.85, 1.15, pairRnd);
+        float3 aSelf, bFromA, bSelf, aFromB;
+        float distBfromA, distAfromB;
+        pairShiftHalf(a, b, minReconnectDist, hasShown, rays, aSelf, bFromA, distBfromA);
+        pairShiftHalf(b, a, minReconnectDist, hasShown, rays, bSelf, aFromB, distAfromB);
+        pairStore(a, aSelf, aFromB, distAfromB, twoRounds, finalRound);
+        pairStore(b, bSelf, bFromA, distBfromA, twoRounds, finalRound);
+    }
+    else
+    {
+        if (actA)
+        {
+            float3 fromNb; float nbDist;
+            pairWaitFallback(a, pairRnd, hasShown, rays, fromNb, nbDist);
+            pairStore(a, a.raw, fromNb, nbDist, twoRounds, finalRound);
+        }
+        if (actB)
+        {
+            float3 fromNb; float nbDist;
+            pairWaitFallback(b, pairRnd, hasShown, rays, fromNb, nbDist);
+            pairStore(b, b.raw, fromNb, nbDist, twoRounds, finalRound);
+        }
+    }
+    uint sum = WaveActiveSum(rays), unused;
+    if (sum > 0u && WaveIsFirstLane()) world.InterlockedAdd(OFF_CNT + 8u, sum, unused);
+    tellWrong();
 }
 [RootSignature(RS)]
 [numthreads(8, 8, 1)]
@@ -3810,7 +4142,8 @@ void mix(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 group 
         float back_ = 1.0 / max(gCam.exposure, 1e-20);
         lampLit = unpack9(lamps.x) * back_; lampSpots = unpack9(lamps.y) * back_; coatSpots = unpack9(lamps.z) * back_; lampBack = unpack9(lamps.w) * back_;
         if (TINTED && suns_) lampLit = bounded(lampLit + unpack9(sunlit_) * back_, 8.0 * top);
-        [branch] if (GLITTER && (glitters & (GLITTER_IS | GLITTER_TURN)))
+        bool glitterSign = GLITTER && (glitters & (GLITTER_IS | GLITTER_TURN)) != 0u && (!PAIRS || (shownShare() > 0.0 && grainy(o)));
+        [branch] if (glitterSign)
         {
             signs2_[0] = unpack9(world.Load(OFF_THRU + index * 4u)) * back_;
             lamps2_[0] = o.coatRay ? coatSpots : lampSpots;

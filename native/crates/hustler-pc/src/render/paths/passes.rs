@@ -113,6 +113,7 @@ programs! {
     Ways "ways" None,
     Ask "ask" None,
     GlitterGive "glitterGive" None,
+    Pairs "pairs" None,
     Mix "mix" None,
     Flesh "flesh" None,
     EvenFind "evenFind" None,
@@ -791,7 +792,7 @@ impl<'a> Run<'a> {
             self.beside(Program::SettleGleam, [self.full[0], self.full[1], 1]);
             self.picture(Program::Settle);
             // What glows shows in the grain of the ground, and "ways" has nothing to do with that.
-            let (signs, tinted) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0);
+            let (signs, tinted, pairs) = (self.words[7] & SIGNS != 0, self.words[7] & TINTED != 0, self.words[8] & super::PAIRS != 0);
             (self.mark)("paths: ways, glitter, through people");
             if ordered(ORDER_CELLS_WAYS) {
                 self.beside(Program::CellsSettle, LIT);
@@ -803,9 +804,27 @@ impl<'a> Run<'a> {
             // (What comes through people is for "mix", and "ways" has nothing to do with it.)
             self.through();
             self.picture(Program::Ways);
+            if pairs {
+                // Point 9a: symmetric pairwise spatial reconnection (1 pair at low/normal, 2 rounds at high/ultra).
+                // Runs after GlitterGive (pairAuxAt) and Ways; Signs updates OFF_SPOTS/OFF_POOL only so it overlaps cleanly.
+                const PAIR_SECOND: u32 = 0x100;
+                (self.mark)("paths: pairs");
+                if signs {
+                    self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
+                }
+                let groups = [self.full[0].div_ceil(2) + 1, self.full[1].div_ceil(2) + 1, 1];
+                self.go(Program::Pairs, groups);
+                if (self.words[1] & 255) >= 2 {
+                    let mut second = self.words;
+                    second[1] |= PAIR_SECOND;
+                    self.list.SetComputeRoot32BitConstants(0, &second, 0);
+                    self.go(Program::Pairs, groups);
+                    self.list.SetComputeRoot32BitConstants(0, &self.words, 0);
+                }
+            }
             // Then what glows is put in order beside the next ones, for the next frame's ways.
             (self.mark)("paths: mix");
-            if signs {
+            if signs && !pairs {
                 self.beside(Program::Signs, [(SPOTS / 64) as u32, 1, 1]);
             }
             self.picture(Program::Mix);
@@ -1066,13 +1085,13 @@ mod tests {
         assert!(missing.is_empty(), "kind, space, first and last register: {}", missing.join("\n"));
     }
 
-    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and `Settings`/`Compare`/`Matter` DXILs create valid PSOs.
+    /// Verifies on WARP that the widened 9-word root signature (`WORDS = 9`) and `Settings`/`Compare`/`Matter`/`Pairs` DXILs create valid PSOs.
     #[test]
     fn compare_and_settings_create_9word_pso_on_warp() {
         let Some(gpu) = crate::render::testgpu::Gpu::get() else { return };
         for size in [Size::Usual, Size::Large] {
             let sigs = Signatures::new(&gpu.device, size).expect("9-word root signatures");
-            for program in [Program::Settings, Program::Compare] {
+            for program in [Program::Settings, Program::Compare, Program::SettleGleam, Program::GlitterGive, Program::Pairs, Program::Mix] {
                 state(&gpu.device, &sigs.root, program, size).unwrap_or_else(|why| panic!("{size:?} {}: {why}", program.name()));
             }
             let matter_kit = Program::Matter.kit().expect("Matter kit");

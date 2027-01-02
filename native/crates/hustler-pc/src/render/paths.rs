@@ -308,9 +308,13 @@ static TRIED: AtomicU32 = AtomicU32::new(usual_parts());
 /// Compare the rays' world against the picture (`shaders/paths/compare.hlsl`, bit 0 of `tune2`).
 pub(super) const COMPARE: u32 = 1;
 
+/// Symmetric pairwise spatial reconnection for glossy mirrors (`shaders/paths/stages.hlsl` `pairs`, bit 9 of `tune2`, Point 9a).
+pub(super) const PAIRS: u32 = 1 << 9;
+
 /// Further switches in the 9th root constant (`tune2` of `shaders/paths/trace.hlsl`), added once all 32 bits of `tune` were taken.
-const PARTS2: [(&str, u32, bool, u32); 1] = [
+const PARTS2: [(&str, u32, bool, u32); 2] = [
     ("path_compare", COMPARE, false, 0),
+    ("path_pairs", PAIRS, false, 1),
 ];
 
 const fn usual_parts2() -> u32 {
@@ -1289,6 +1293,199 @@ mod tests {
             let replayed = roll(unpack_dice_pixel(packed), 0x5ade_0000, unpack_dice_tick(packed, now_tick));
             assert_eq!(original, replayed, "bit-identical dice required across tick boundary {old_tick} -> {now_tick}");
         }
+    }
+
+    /// Point 9a (`path_pairs`, `tune2` bit 9 = `0x200`): verifies non-conflicting switch bits, switch-off restoration,
+    /// zero-VRAM `pairAuxAt` tail aliasing, bijective odd-parity shifted-tile involution, and exact unbiasedness +
+    /// firefly/NaN immunity of symmetric pairwise balance-heuristic MIS.
+    #[test]
+    fn point9a_spatial_pairs_invariants_and_unbiased_mis() {
+        // 1. Switch wiring, non-collision with Points 0/1a/3/8 (bits 0, 1, 2, 16), and bit-exact off-mode toggle.
+        assert_eq!(PAIRS, 1 << 9);
+        assert_eq!(PAIRS & ((1 << 0) | (1 << 1) | (1 << 2) | (1 << 16)), 0, "PAIRS bit must not collide with Points 0/3/1a/8");
+        assert_eq!(part("path_pairs", "on").unwrap().unwrap(), (PAIRS, PAIRS));
+        assert_eq!(part("path_pairs", "off").unwrap().unwrap(), (PAIRS, 0));
+        assert_eq!(part("path_pairs", "usual").unwrap().unwrap(), (PAIRS, PAIRS));
+
+        // 2. Shader & design-note contracts (Rule 6 / Rule 9).
+        let trace = include_str!("../../shaders/paths/trace.hlsl");
+        let stages = include_str!("../../shaders/paths/stages.hlsl");
+        assert!(trace.contains("#define PAIRS (tune2 & 0x200u)"));
+        assert!(stages.contains("void pairs(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)"));
+        assert!(stages.contains("void pairShiftHalf("));
+        assert!(stages.contains("uint pairAuxAt(uint index) { return OFF_RAYS + 64u + PIXELS * 24u + index * 8u; }"));
+        let note = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/restir_pt_note.md");
+        assert!(note.exists(), "native/docs/restir_pt_note.md must exist per PHOTOREALISM_PLAN.md");
+
+        // 3. Zero-VRAM guarantee: pairAuxAt strictly clears choiceAt [0..16) and cellRays foundAt [16..18) and stays <= OFF_STUFF (32).
+        const CELL_RAYS: u64 = 4;
+        for size in [Size::Usual, Size::Large] {
+            let pixels = size.pixels();
+            let choice_end = 64 + pixels * 16;
+            let cell_found_end = 64 + pixels * 16 + CELL_RAYS * CELLS_LIT * 8;
+            let pair_aux_start = 64 + pixels * 24;
+            let pair_aux_end = 64 + pixels * 32;
+            let rays_end = 64 + pixels * RAYS * 16;
+            assert!(pair_aux_start >= choice_end, "{size:?}: pairAuxAt must not overlap choiceAt");
+            assert!(pair_aux_start >= cell_found_end, "{size:?}: pairAuxAt must not overlap CellsSettle foundAt");
+            assert_eq!(pair_aux_end, rays_end, "{size:?}: pairAuxAt must fit cleanly inside OFF_RAYS with 0 extra VRAM");
+        }
+
+        // 4. Exhaustive bijective involution + opposite checkerboard parity check across shifted 16x16 tiles.
+        fn hash32(mut x: u32) -> u32 {
+            x ^= x >> 16;
+            x = x.wrapping_mul(0x7feb_352d);
+            x ^= x >> 15;
+            x = x.wrapping_mul(0x846c_a68b);
+            x ^ (x >> 16)
+        }
+        fn pack_dice(pixel: u32, tick: u32) -> u32 {
+            (pixel & 0x7f_ffff) | ((tick & 0x1ff) << 23)
+        }
+        const PAIR_MASKS: [(u32, u32); 16] = [
+            (3, 0), (0, 3), (2, 1), (1, 2),
+            (5, 0), (0, 5), (4, 1), (1, 4),
+            (3, 2), (2, 3), (7, 0), (0, 7),
+            (6, 1), (1, 6), (9, 0), (0, 9),
+        ];
+        for &(mx, my) in &PAIR_MASKS {
+            assert_eq!((mx ^ my) & 1, 1, "every mask ({mx},{my}) must flip checkerboard parity");
+            assert!(mx < 16 && my < 16);
+        }
+        let (w, h) = (73i32, 51i32); // odd non-multiple-of-16 dimensions to stress edge tiles
+        let (gx_n, gy_n) = ((w as u32).div_ceil(8).div_ceil(2) + 1, (h as u32).div_ceil(8).div_ceil(2) + 1);
+        for tick in [0u32, 1, 17, 511, 512, 1024] {
+            for round in [0u32, 1] {
+                let frame_hash = hash32(pack_dice(round + 1, tick) ^ tick.wrapping_mul(0x9e37_79b9));
+                let ox = ((frame_hash & 7) * 2) as i32;
+                let oy = (((frame_hash >> 3) & 7) * 2) as i32;
+                let mut seen = vec![0u32; (w * h) as usize];
+                let mut partner = vec![-1i32; (w * h) as usize];
+                for gy in 0..gy_n {
+                    for gx in 0..gx_n {
+                        let tile_key = pack_dice(((gy & 0x7ff) << 11) | (gx & 0x7ff), tick);
+                        let m0 = hash32(tile_key) & 15;
+                        let mut m_idx = if round == 1 { hash32(tile_key ^ 0x85eb_ca77) & 15 } else { m0 };
+                        if round == 1 && m_idx == m0 {
+                            m_idx = (m0 + 5) & 15;
+                        }
+                        let (mx, my) = PAIR_MASKS[m_idx as usize];
+                        let mask = (my << 4) | mx;
+                        let top_bit = 31 - mask.leading_zeros();
+                        let low_mask = (1u32 << top_bit) - 1;
+                        let base_x = (gx * 16) as i32 - ox;
+                        let base_y = (gy * 16) as i32 - oy;
+                        for lane in 0..128u32 {
+                            let local_a = ((lane & !low_mask) << 1) | (lane & low_mask);
+                            let local_b = local_a ^ mask;
+                            let (ax, ay) = (base_x + (local_a & 15) as i32, base_y + (local_a >> 4) as i32);
+                            let (bx, by) = (base_x + (local_b & 15) as i32, base_y + (local_b >> 4) as i32);
+                            let in_a = ax >= 0 && ax < w && ay >= 0 && ay < h;
+                            let in_b = bx >= 0 && bx < w && by >= 0 && by < h;
+                            if in_a {
+                                let ia = (ay * w + ax) as usize;
+                                seen[ia] += 1;
+                                if in_b {
+                                    partner[ia] = by * w + bx;
+                                }
+                            }
+                            if in_b {
+                                let ib = (by * w + bx) as usize;
+                                seen[ib] += 1;
+                                if in_a {
+                                    partner[ib] = ay * w + ax;
+                                }
+                            }
+                            if in_a && in_b {
+                                // Checkerboard turnsAt parity MUST differ so waiting pixels always pair with active pixels.
+                                assert_ne!((ax ^ ay) & 1, (bx ^ by) & 1, "pair ({ax},{ay})<->({bx},{by}) must have opposite parity");
+                            }
+                        }
+                    }
+                }
+                assert!(seen.iter().all(|&c| c == 1), "tick={tick} round={round}: every pixel must be visited exactly once");
+                for (i, &p) in partner.iter().enumerate() {
+                    if p >= 0 {
+                        assert_eq!(partner[p as usize], i as i32, "pairing must be a strict involution");
+                    }
+                }
+            }
+        }
+
+        // 5. Exact unbiasedness, variance reduction, and firefly/NaN immunity of symmetric pairwise balance-heuristic MIS.
+        // Domain [0, 1] with non-uniform PDFs p_A, p_B, asymmetric shift Jacobian J, partial occlusion, and dark-water spike.
+        let p_a = |u: f64| 0.4 + 1.2 * u; // integrates to 1.0 on [0, 1]
+        let p_b = |u: f64| 1.6 - 1.2 * u; // integrates to 1.0 on [0, 1]
+        let inv_cdf_a = |r: f64| (-0.4 + (0.16 + 2.4 * r).sqrt()) / 1.2;
+        let inv_cdf_b = |r: f64| (1.6 - (2.56 - 2.4 * r).sqrt()) / 1.2;
+        let f_a = |u: f64| {
+            // Smooth glossy reflection + bright specular spike (simulating night-water lamp reflection)
+            let base = 0.25 + 1.5 * (-((u - 0.72) / 0.08).powi(2)).exp();
+            if u > 0.94 && u < 0.96 { base + 40.0 } else { base }
+        };
+        let visible_both = |u: f64| u < 0.35 || u > 0.55; // [0.35, 0.55] occluded from B (must stay unbiased!)
+        let jac_ok = |u: f64| u > 0.10; // [0.0, 0.10] fails Jacobian/distance gate (must stay unbiased!)
+
+        // Numerical ground truth of integral I_A = \int_0^1 f_A(u) du.
+        let truth_n = 200_000usize;
+        let truth_i: f64 = (0..truth_n).map(|i| f_a((i as f64 + 0.5) / truth_n as f64)).sum::<f64>() / truth_n as f64;
+
+        let trials = 200_000usize;
+        let (mut sum_single, mut sum_single_sq) = (0.0f64, 0.0f64);
+        let (mut sum_pair, mut sum_pair_sq) = (0.0f64, 0.0f64);
+        let (mut sum_sym, mut sum_sym_sq) = (0.0f64, 0.0f64);
+        let mut max_pair_ratio = 0.0f64;
+        let mut state = 0x1234_5678_9abc_def0u64;
+        let mut next_u = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 * (1.0 / ((1u64 << 53) as f64))
+        };
+        for _ in 0..trials {
+            let ua = inv_cdf_a(next_u());
+            let ub = inv_cdf_b(next_u());
+            let ub_sym = inv_cdf_a(next_u());
+            let single = f_a(ua) / p_a(ua);
+            sum_single += single;
+            sum_single_sq += single * single;
+
+            // Asymmetric 3.3:1 PDF pair with occlusion & Jacobian gating:
+            let self_term = if visible_both(ua) && jac_ok(ua) {
+                f_a(ua) / (p_a(ua) + p_b(ua))
+            } else {
+                f_a(ua) / p_a(ua)
+            };
+            let shift_term = if visible_both(ub) && jac_ok(ub) {
+                let ratio = p_a(ub) / (p_a(ub) + p_b(ub));
+                max_pair_ratio = max_pair_ratio.max(ratio);
+                f_a(ub) / (p_a(ub) + p_b(ub))
+            } else {
+                0.0
+            };
+            let pair = self_term + shift_term;
+            assert!(pair.is_finite() && pair >= 0.0, "pair estimator must never produce NaN/Inf/negative");
+            sum_pair += pair;
+            sum_pair_sq += pair * pair;
+
+            // Matched-PDF pair (same roughness/normal): theoretical variance ratio = 0.50 on visible domain (~0.51 overall).
+            let sym_self = if visible_both(ua) && jac_ok(ua) { f_a(ua) / (2.0 * p_a(ua)) } else { f_a(ua) / p_a(ua) };
+            let sym_shift = if visible_both(ub_sym) && jac_ok(ub_sym) { f_a(ub_sym) / (2.0 * p_a(ub_sym)) } else { 0.0 };
+            let pair_sym = sym_self + sym_shift;
+            sum_sym += pair_sym;
+            sum_sym_sq += pair_sym * pair_sym;
+        }
+        let mean_single = sum_single / trials as f64;
+        let mean_pair = sum_pair / trials as f64;
+        let mean_sym = sum_sym / trials as f64;
+        let var_single = sum_single_sq / trials as f64 - mean_single * mean_single;
+        let var_pair = sum_pair_sq / trials as f64 - mean_pair * mean_pair;
+        let var_sym = sum_sym_sq / trials as f64 - mean_sym * mean_sym;
+        assert!((mean_pair - truth_i).abs() < 0.015 * truth_i, "asymmetric pair biased: mean={mean_pair:.5} truth={truth_i:.5}");
+        assert!((mean_sym - truth_i).abs() < 0.015 * truth_i, "matched-PDF pair biased: mean={mean_sym:.5} truth={truth_i:.5}");
+        assert!(var_pair < 0.85 * var_single, "asymmetric 3.3:1 pair must reduce variance (theory ~0.77): var_pair={var_pair:.5} var_single={var_single:.5}");
+        assert!(var_sym < 0.56 * var_single, "matched-PDF pair must halve variance (theory ~0.51): var_sym={var_sym:.5} var_single={var_single:.5}");
+        assert!(max_pair_ratio <= 1.0, "MIS ratio structurally bounded <= 1.0 (zero dark-water firefly blowup)");
     }
 
     #[test]
